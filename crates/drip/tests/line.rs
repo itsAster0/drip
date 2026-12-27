@@ -192,6 +192,7 @@ fn tab_knows_the_project() {
         values("drip test main.drip a"),
         ["a tap counts", "android/"]
     );
+    assert_eq!(values("drip test . a"), ["a tap counts", "android/"]);
     assert_eq!(values("drip test main.drip \"a t"), ["a tap counts"]);
     assert_eq!(values("drip explain e04")[0], "e040");
     assert!(values("drip guide s").contains(&"switches".into()));

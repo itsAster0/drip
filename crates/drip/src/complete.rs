@@ -182,12 +182,22 @@ fn of(value: impl Into<OsString>, about: &str) -> CompletionCandidate {
     CompletionCandidate::new(value).help(about)
 }
 
-/// The `.drip` files before the cursor.
+/// The `.drip` files before the cursor, expanding any folders.
 fn files_before() -> Vec<PathBuf> {
     let words = WORDS.get().map_or(&[][..], |all| all);
     let before = words.split_last().map_or(&[][..], |it| it.1);
-    let files = before.iter().filter(|it| it.ends_with(".drip"));
-    files.map(PathBuf::from).collect()
+    let mut files = Vec::new();
+    for word in before {
+        let path = Path::new(word);
+        if word.ends_with(".drip") {
+            files.push(path.to_path_buf());
+        } else if path.is_dir()
+            && let Ok(found) = app::files_in(path)
+        {
+            files.extend(found.into_iter().map(PathBuf::from));
+        }
+    }
+    files
 }
 
 /// The folder of the app before the cursor.

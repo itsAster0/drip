@@ -1346,9 +1346,11 @@ already knows what is in it, so nothing asks for a type or converts one.
 
 ### Sharing with Rust
 
-`int` is `i64`, `num` is `f64`, `[int]` is `&[i64]`, `[num]` is `&[f64]` and `text` is `&str`. A plugin borrows them
-without a copy. Records are kept in columns, so a function that wants a slice of structs gets a copy. One that takes
-columns doesn't need it.
+A plugin in Rust gets owned values copied across the border: `int`, `duration`, `time` and `date` are `i64`, `num` is
+`f64`, `bool` is `bool`, `text` is `String`, `[T]` is `Vec<T>`, `[K: V]` is `drip_plugin::Map<K, V>`, `T?` is
+`Option<T>`, and each `type` or `enum` is a generated `struct` or `enum`. Nothing borrows from the VM's heap or columns,
+so a plugin can keep its inputs or move them to another thread and answer later while the engine goes on.
+[native.md](native.md#in-kotlin) has the full table.
 
 ### Work on whole columns
 

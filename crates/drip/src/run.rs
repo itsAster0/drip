@@ -501,17 +501,51 @@ pub fn show_wrong(
     false
 }
 
-/// `drip test app.drip`: runs the tests of these files, each one on its own. What isn't a file is a part of the name of a test.
+/// `drip test app.drip` or `drip test .`: runs the tests of these files and folders, each one on its own.
+/// What isn't a file or folder is a part of the name of a test.
 pub fn test(asked: &[String]) -> bool {
     let began = Instant::now();
-    let is_file = |it: &&String| it.ends_with(".drip") || Path::new(it).is_file();
-    let files: Vec<String> = asked.iter().filter(is_file).cloned().collect();
-    let names: Vec<&String> = asked.iter().filter(|it| !is_file(it)).collect();
-    if files.is_empty() {
-        paint::err("Name the file with the tests too, such as `drip test main.drip \"a tap\"`");
+    let is_path = |it: &&String| {
+        let path = Path::new(it);
+        it.ends_with(".drip") || path.is_file() || path.is_dir()
+    };
+    let mut files: Vec<String> = Vec::new();
+    let mut had_path = false;
+    let mut problems: Vec<String> = Vec::new();
+    for it in asked.iter().filter(is_path) {
+        had_path = true;
+        let path = Path::new(it);
+        if path.is_dir() {
+            match crate::app::files_in(path) {
+                Ok(found) if found.is_empty() => {
+                    problems.push(format!("{it}: no `.drip` files found"));
+                }
+                Ok(found) => {
+                    for file in found {
+                        if !files.contains(&file) {
+                            files.push(file);
+                        }
+                    }
+                }
+                Err(problem) => problems.push(problem),
+            }
+        } else if !files.contains(it) {
+            files.push(it.clone());
+        }
+    }
+    let names: Vec<&String> = asked.iter().filter(|it| !is_path(it)).collect();
+    if !had_path {
+        paint::err(
+            "Name the file or folder with the tests too, such as `drip test .` or `drip test main.drip \"a tap\"`",
+        );
         return false;
     }
-    let (apps, problems) = load(&files);
+    let (apps, load_problems) = if files.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        load(&files)
+    };
+    problems.extend(load_problems);
     for problem in &problems {
         paint::err(problem);
     }

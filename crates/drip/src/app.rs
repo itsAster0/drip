@@ -550,6 +550,48 @@ pub fn named(name: &str) -> Result<Option<App>, String> {
     Ok(Some(app))
 }
 
+/// Every `.drip` file belonging to this folder (following app folder rules), sorted by path.
+pub fn files_in(dir: &Path) -> Result<Vec<String>, String> {
+    let open = Open::new();
+    let canon_dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let probe_name = canon_dir
+        .file_name()
+        .and_then(|it| it.to_str())
+        .filter(|it| !it.is_empty())
+        .unwrap_or("_");
+    let target = if dir == Path::new(".") {
+        Path::new("")
+    } else {
+        dir
+    };
+    let (home, plugin) = home_of(&target.join(format!("{probe_name}.drip")), &open);
+    let request = if plugin {
+        Request::Plugins
+    } else {
+        Request::App
+    };
+    let index = Index::read(&home, &open, request).map_err(|problem| problem.message)?;
+    let cwd = std::env::current_dir()
+        .ok()
+        .and_then(|p| std::fs::canonicalize(p).ok());
+    let pool = if plugin { &index.plugins } else { &index.files };
+    let mut found = Vec::new();
+    for path in pool.values() {
+        let Ok(canon) = std::fs::canonicalize(path) else {
+            continue;
+        };
+        if canon.starts_with(&canon_dir) {
+            let shown = cwd
+                .as_deref()
+                .and_then(|cwd| canon.strip_prefix(cwd).ok())
+                .map_or_else(|| path.display().to_string(), |p| p.display().to_string());
+            found.push(shown);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 /// The names that a `use` here could take, and whether each is a plugin.
 pub fn names() -> Vec<(String, bool)> {
     let open = Open::new();

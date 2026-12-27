@@ -157,16 +157,17 @@ pub enum Command {
         languages: Vec<String>,
     },
 
-    /// Runs the tests of files
+    /// Runs the tests of files or folders
     ///
     /// Every test runs on its own, and waiting takes no time. A failed one shows the line with both sides, and what the screen had.
     ///
-    /// What isn't a file is a part of a test's name, and then only the tests with one of these names run.
+    /// A folder runs the tests of every file in it, following the app's folders. What isn't a file or folder is a part of a test's name, and then only the tests with one of these names run.
     #[command(after_help = "Examples:
+  drip test .
   drip test main.drip
   drip test main.drip \"a tap\"      only the tests with this in their name")]
     Test {
-        /// The files, and parts of names of tests
+        /// The files or folders, and parts of names of tests
         #[arg(required = true, value_name = "files or tests", add = test_files())]
         files: Vec<String>,
     },

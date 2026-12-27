@@ -5,6 +5,7 @@ import android.security.keystore.KeyProperties
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
@@ -16,6 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 import javax.security.auth.x500.X500Principal
 
@@ -60,9 +62,9 @@ internal object Web {
         val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, null) }
         val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trusted) }
         val context = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trust.trustManagers, null) }
-        val server = context.serverSocketFactory.createServerSocket(0)
+        val server = context.serverSocketFactory.createServerSocket(0).apply { receiveBufferSize = SOCKET_BUFFER }
         val nobody = ServerSocket(0).run { localPort.also { close() } }
-        HttpsURLConnection.setDefaultSSLSocketFactory(context.socketFactory)
+        HttpsURLConnection.setDefaultSSLSocketFactory(SmallBuffers(context.socketFactory))
         // The certificate has no list of hosts. `wrong.` stands for a server with the certificate of another one.
         HttpsURLConnection.setDefaultHostnameVerifier { host, _ -> host == "localhost" }
 
@@ -84,6 +86,7 @@ internal object Web {
     private fun thread(run: () -> Unit) = Thread(run, "web").apply { isDaemon = true }.start()
 
     private fun serve(socket: Socket) = try {
+        socket.sendBufferSize = SOCKET_BUFFER
         socket.use {
             val from = BufferedInputStream(it.getInputStream())
             val (method, path) = from.line().split(" ")
@@ -128,5 +131,27 @@ internal object Web {
             if (byte == '\n'.code) return line.toString().trimEnd('\r')
             line.append(byte.toChar())
         }
+    }
+
+    /** Caps loopback TCP buffers so kernel autotuning (`tcp_rmem` up to 16 MB) can't hide client backpressure. */
+    private const val SOCKET_BUFFER = 64 * 1024
+
+    private class SmallBuffers(private val inner: SSLSocketFactory) : SSLSocketFactory() {
+        private fun Socket.cap(): Socket = apply {
+            receiveBufferSize = SOCKET_BUFFER
+            sendBufferSize = SOCKET_BUFFER
+        }
+
+        override fun getDefaultCipherSuites(): Array<String> = inner.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = inner.supportedCipherSuites
+        override fun createSocket(): Socket = inner.createSocket().cap()
+        override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+            inner.createSocket(s, host, port, autoClose).cap()
+        override fun createSocket(host: String, port: Int): Socket = inner.createSocket(host, port).cap()
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            inner.createSocket(host, port, localHost, localPort).cap()
+        override fun createSocket(host: InetAddress, port: Int): Socket = inner.createSocket(host, port).cap()
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            inner.createSocket(address, port, localAddress, localPort).cap()
     }
 }

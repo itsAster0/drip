@@ -181,3 +181,63 @@ fn docs_in_a_repository_of_standalone_plugins() {
     app.run("", &["check", "plugins/clock.drip"], true);
     app.run("", &["check", "timetable/week.drip"], false);
 }
+
+#[test]
+fn drip_test_runs_all_files_of_an_app_with_folders() {
+    let app = Project::new("test-all");
+    // Unreached helper file with its own test, a nested plugin with a test, and a separate nested app.
+    app.write("extra/math.drip", "test \"extra\" { check(2 + 2 == 4) }\n");
+    app.write(
+        "plugins/clock/clock.drip",
+        "pub let hours = 24\ntest \"clock\" { check(hours == 24) }\n",
+    );
+    app.write("other/main.drip", "test \"other app\" { check(1 == 2) }\n");
+    fs::create_dir_all(app.0.join("empty")).unwrap();
+
+    // `.` runs every app file across folders, skipping plugins and nested apps.
+    let all = app.run("", &["test", "."], true);
+    assert!(
+        all.contains("passed: days")
+            && all.contains("passed: size")
+            && all.contains("passed: extra")
+            && !all.contains("clock")
+            && !all.contains("other app")
+            && all.contains("3 tests: 3 passed"),
+        "{all}"
+    );
+
+    // A name filter still narrows across all folders.
+    let one = app.run("", &["test", ".", "days"], true);
+    assert!(
+        one.contains("passed: days") && one.contains("1 test: 1 passed"),
+        "{one}"
+    );
+
+    // A subfolder runs only files inside that subfolder, using the app root.
+    let sub = app.run("", &["test", "timetable"], true);
+    assert!(
+        sub.contains("passed: days") && sub.contains("1 test: 1 passed"),
+        "{sub}"
+    );
+    let inside = app.run("timetable", &["test", "."], true);
+    assert!(
+        inside.contains("passed: days") && inside.contains("1 test: 1 passed"),
+        "{inside}"
+    );
+    let up = app.run("timetable", &["test", ".."], true);
+    assert!(up.contains("3 tests: 3 passed"), "{up}");
+
+    // `plugins` runs plugin tests, and an empty folder fails clearly.
+    let plugins = app.run("", &["test", "plugins"], true);
+    assert!(
+        plugins.contains("passed: clock") && plugins.contains("1 test: 1 passed"),
+        "{plugins}"
+    );
+    let empty = app.run("", &["test", "empty"], false);
+    assert!(empty.contains("no `.drip` files"), "{empty}");
+
+    // Duplicate module names still fail cleanly.
+    app.write("spare/otp.drip", "");
+    let dup = app.run("", &["test", "."], false);
+    assert!(dup.contains("rename"), "{dup}");
+}
