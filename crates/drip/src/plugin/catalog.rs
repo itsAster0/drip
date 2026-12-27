@@ -56,6 +56,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "feel",
+        about: "Touch feedback for a choice, a success or an error",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "form",
         about: "Generated forms with validation and saved drafts",
         deps: &[],
