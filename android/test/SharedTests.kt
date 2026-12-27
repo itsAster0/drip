@@ -781,4 +781,262 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("tuesday day settled") { activeFlightsNow().isEmpty() && textView("Probability and Statistics") != null }
         same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "week troubles")
     },
+
+    "flights: go, back, first frame, mid-flight, touch in first moment, accessibility, remove animations" to {
+        shows("Operating Systems")
+        shows("Data Structures")
+        settle()
+
+        fun activeFlightsNow(): List<SharedFlight> {
+            val found = ArrayList<SharedFlight>()
+            fun walk(view: android.view.View) {
+                if (view is BoxPart) view.flight?.let { found += it }
+                if (view is android.view.ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+            }
+            walk(renderer.view)
+            return found
+        }
+        fun textView(label: String): android.view.View? {
+            fun walk(view: android.view.View): android.view.View? {
+                if (view is TextPart && view.lines?.words == label) return view
+                if (view is android.view.ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))?.let { return it }
+                return null
+            }
+            return walk(renderer.view)
+        }
+        fun tapLabel(label: String) {
+            val (x, y) = main {
+                val v = textView(label) ?: throw Wrong("missing $label")
+                IntArray(2).also(v::getLocationOnScreen).let { it[0] + v.width / 2 to it[1] + v.height / 2 }
+            }
+            down(x, y)
+            SystemClock.sleep(20)
+            up(x, y)
+        }
+        fun cardBounds(label: String): FloatArray = main {
+            val v = textView(label) ?: throw Wrong("missing $label")
+            val box = v.parent as BoxPart
+            val out = FloatArray(4)
+            drip.renderer.windowRect(renderer.screen.root, box, out)
+            out
+        }
+
+        // 1. Measure row bounds on Home before go(Detail).
+        val rowBefore = cardBounds("Data Structures")
+        val goFrames = Collections.synchronizedList(ArrayList<FloatArray>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                activeFlightsNow().firstOrNull()?.let { f ->
+                    goFrames += floatArrayOf(f.curLeft, f.curTop, f.curWidth, f.curHeight)
+                }
+                true
+            }
+        }
+        val blocks = java.util.concurrent.atomic.AtomicInteger()
+        drip.demo.DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+
+        tapLabel("Data Structures")
+        until("go flight started") { activeFlightsNow().size == 1 }
+        // Tap DetailHit in the very first moment while Home is still fading out above Detail!
+        val detailHit = main {
+            val v = textView("DetailHit") ?: throw Wrong("missing DetailHit")
+            IntArray(2).also(v::getLocationOnScreen).let { it[0] + v.width / 2 to it[1] + v.height / 2 }
+        }
+        down(detailHit.first, detailHit.second)
+        SystemClock.sleep(20)
+        up(detailHit.first, detailHit.second)
+        SystemClock.sleep(160)
+        savePng("flights-go-mid", rawPixels())
+        // Screen reader mid-flight: only Detail's card is visible, never Home's rows!
+        val midSpoken = said("flights-go-access")
+        check(midSpoken.any { "Detailed schedule and notes" in it }) { "Detail missing in accessibility: $midSpoken" }
+        check(midSpoken.none { "Computer Networks" in it }) { "Departing Home leaked into accessibility: $midSpoken" }
+        until("go flight ended") { activeFlightsNow().isEmpty() && textView("Detailed schedule and notes") != null }
+        drip.demo.DemoActivity.watch = null
+        savePng("flights-detail", rawPixels())
+
+        // Verify first frame matched rowBefore with zero jump, and DetailHit registered without hitting HomeHit.
+        check(goFrames.size >= 3) { "expected multiple go frames, got ${goFrames.size}" }
+        val firstGo = goFrames.first()
+        check(
+            abs(firstGo[0] - rowBefore[0]) < 2f && abs(firstGo[1] - rowBefore[1]) < 2f &&
+                abs(firstGo[2] - rowBefore[2]) < 2f && abs(firstGo[3] - rowBefore[3]) < 2f,
+        ) { "first go frame jumped: first=${firstGo.toList()} rowBefore=${rowBefore.toList()}" }
+        shows("hits=1 home=0")
+        val detailRect = cardBounds("Data Structures")
+        check(detailRect[3] > rowBefore[3] + 150f) { "Detail card should be taller: detail=${detailRect.toList()} row=${rowBefore.toList()}" }
+        // At most 3 blocks: go, DetailHit tap, and 200ms fade drop (zero per-frame blocks!).
+        check(blocks.get() <= 3) { "unexpected engine blocks during flight: ${blocks.get()}" }
+
+        // 2. Back flight (with hardware Back key): first frame matches detailRect, mid-flight screenshot, settles at rowBefore.
+        goFrames.clear()
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        until("back flight started") { activeFlightsNow().size == 1 }
+        SystemClock.sleep(100)
+        savePng("flights-back-mid", rawPixels())
+        until("back flight ended") { activeFlightsNow().isEmpty() && textView("Computer Networks") != null }
+        check(goFrames.size >= 2) { "expected multiple back frames, got ${goFrames.size}" }
+        val firstBack = goFrames.first()
+        check(
+            abs(firstBack[0] - detailRect[0]) < 2f && abs(firstBack[1] - detailRect[1]) < 2f &&
+                abs(firstBack[2] - detailRect[2]) < 2f && abs(firstBack[3] - detailRect[3]) < 2f,
+        ) { "first back frame jumped: first=${firstBack.toList()} detail=${detailRect.toList()}" }
+        val rowAfter = cardBounds("Data Structures")
+        check(abs(rowAfter[1] - rowBefore[1]) < 2f && abs(rowAfter[3] - rowBefore[3]) < 2f) {
+            "row changed after back: before=${rowBefore.toList()} after=${rowAfter.toList()}"
+        }
+
+        // 3. Remove animations: no flight on go or back!
+        withAnimatorScale("0") {
+            goFrames.clear()
+            tapLabel("Data Structures")
+            shows("Detailed schedule and notes")
+            same(0, goFrames.size, "no flight with remove animations on go")
+            key(android.view.KeyEvent.KEYCODE_BACK)
+            shows("Computer Networks")
+            same(0, goFrames.size, "no flight with remove animations on back")
+        }
+        same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "flights troubles")
+    },
+
+    "flights: open, dialog, twice, two go, offscreen, removed row, interrupted and rotation" to {
+        shows("Operating Systems")
+        settle()
+
+        fun activeFlightsNow(): List<SharedFlight> {
+            val found = ArrayList<SharedFlight>()
+            fun walk(view: android.view.View) {
+                if (view is BoxPart) view.flight?.let { found += it }
+                if (view is android.view.ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+            }
+            walk(renderer.view)
+            return found
+        }
+        fun textView(label: String): android.view.View? {
+            fun walk(view: android.view.View): android.view.View? {
+                if (view is TextPart && view.lines?.words == label) return view
+                if (view is android.view.ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))?.let { return it }
+                return null
+            }
+            return walk(renderer.view)
+        }
+        fun tapLabel(label: String) {
+            val (x, y) = main {
+                val v = textView(label) ?: throw Wrong("missing $label")
+                IntArray(2).also(v::getLocationOnScreen).let { it[0] + v.width / 2 to it[1] + v.height / 2 }
+            }
+            down(x, y)
+            SystemClock.sleep(20)
+            up(x, y)
+        }
+
+        // 1. No key on both sides (Plain): zero flights.
+        tapLabel("Plain")
+        shows("Plain screen")
+        same(0, main { activeFlightsNow().size }, "Plain has no flight")
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        shows("Operating Systems")
+        same(0, main { activeFlightsNow().size }, "Back from Plain has no flight")
+
+        // 2. `open` (TabTwo) pairs across screens and back.
+        tapLabel("Tab")
+        until("open TabTwo flight") { activeFlightsNow().size == 1 }
+        until("TabTwo settled") { activeFlightsNow().isEmpty() && textView("TabTwo OS") != null }
+        tapLabel("HomeTab")
+        until("open Home flight") { activeFlightsNow().size == 1 }
+        until("Home settled") { activeFlightsNow().isEmpty() && textView("Computer Networks") != null }
+
+        // 3. Dialog over Home: opening/closing does NOT fly; DlgGo flies from Home -> Detail!
+        tapLabel("Dlg")
+        shows("Dlg card")
+        same(0, main { activeFlightsNow().size }, "opening dialog does not fly")
+        tapLabel("CloseDlg")
+        until("dialog closed") { textView("Dlg card") == null }
+        same(0, main { activeFlightsNow().size }, "closing dialog does not fly")
+        tapLabel("Dlg")
+        shows("DlgGo")
+        tapLabel("DlgGo")
+        until("DlgGo flight") { activeFlightsNow().size == 1 }
+        until("Detail from Dlg settled") { activeFlightsNow().isEmpty() && textView("Detailed schedule and notes") != null }
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        until("back to Dlg settled") { activeFlightsNow().isEmpty() && textView("CloseDlg") != null }
+        tapLabel("CloseDlg")
+        until("back on Home") { textView("Dlg card") == null }
+
+        // 4. Two `go` in one block (TwoGo -> Middle -> Detail) and Twice (screen opened twice).
+        tapLabel("TwoGo")
+        until("TwoGo flight") { activeFlightsNow().size == 1 }
+        until("TwoGo Detail settled") { activeFlightsNow().isEmpty() && textView("Detailed schedule and notes") != null }
+        tapLabel("Twice")
+        until("Twice flight") { activeFlightsNow().size == 1 }
+        until("Twice settled") { activeFlightsNow().isEmpty() }
+        key(android.view.KeyEvent.KEYCODE_BACK) // -> first Detail
+        until("back 1 settled") { activeFlightsNow().isEmpty() }
+        key(android.view.KeyEvent.KEYCODE_BACK) // -> Middle
+        until("back to Middle flight") { activeFlightsNow().size == 1 }
+        until("Middle settled") { activeFlightsNow().isEmpty() && textView("Middle OS") != null }
+        key(android.view.KeyEvent.KEYCODE_BACK) // -> Home
+        until("back to Home settled") { activeFlightsNow().isEmpty() && textView("Computer Networks") != null }
+
+        // 5. Scrolled out of sight ("far"): zero flights on go and back.
+        tapLabel("Far")
+        shows("Far page")
+        same(0, main { activeFlightsNow().size }, "offscreen row must not fly on go")
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        shows("Computer Networks")
+        same(0, main { activeFlightsNow().size }, "offscreen row must not fly on back")
+
+        // 6. Interrupted mid-flight: back while flying in, go again while flying back (with spring!).
+        tapLabel("Spring")
+        tapLabel("Data Structures")
+        until("spring go active") { activeFlightsNow().size == 1 }
+        val goFlight = main { activeFlightsNow().first() }
+        val revFrames = Collections.synchronizedList(ArrayList<Float>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                activeFlightsNow().firstOrNull()?.let { f ->
+                    if (f !== goFlight && revFrames.size < 3) revFrames += f.curHeight
+                }
+                true
+            }
+        }
+        SystemClock.sleep(20)
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        until("spring back active") {
+            val f = activeFlightsNow().firstOrNull()
+            f != null && f !== goFlight && revFrames.isNotEmpty()
+        }
+        val revFlight = main { activeFlightsNow().first() }
+        // `goFlight.curHeight` is sampled at the exact handoff instant inside `captureShared`.
+        val handoffH = main { goFlight.curHeight }
+        val revH = revFrames.first()
+        check(handoffH in 180f..615f) { "expected mid-flight handoff height, got $handoffH" }
+        check(abs(revH - handoffH) < 45f) { "mid-flight reversal jumped: handoffH=$handoffH revH=$revH" }
+        savePng("flights-rev-mid", rawPixels())
+        SystemClock.sleep(40)
+        // Tap the flying card itself while still flying back to go again!
+        val (fx, fy) = main {
+            val f = activeFlightsNow().first()
+            val rootLoc = IntArray(2).also(renderer.view::getLocationOnScreen)
+            (rootLoc[0] + f.curLeft + f.curWidth / 2f).toInt() to (rootLoc[1] + f.curTop + f.curHeight / 2f).toInt()
+        }
+        down(fx, fy)
+        SystemClock.sleep(20)
+        up(fx, fy)
+        until("re-go active") {
+            val f = activeFlightsNow().firstOrNull()
+            f != null && f !== revFlight && textView("Detailed schedule and notes") != null
+        }
+        // 7. Turn phone mid-flight: active flight cancels cleanly and settles in landscape.
+        turn(true)
+        until("landscape settled") { renderer.view.width > renderer.view.height && activeFlightsNow().isEmpty() }
+        turn(false)
+        until("portrait settled") { renderer.view.height > renderer.view.width && activeFlightsNow().isEmpty() }
+
+        // 8. Script removes partner row below before back(): no flight!
+        tapLabel("DropBack")
+        shows("Computer Networks")
+        same(0, main { activeFlightsNow().size }, "removed row must not fly")
+        same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "flights edge troubles")
+    },
 )

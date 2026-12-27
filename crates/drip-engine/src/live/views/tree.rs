@@ -1011,7 +1011,11 @@ impl Views {
     /// The part on top that lies over the screen.
     pub(super) fn on_top(&self) -> Option<Id> {
         let tree = self.tree.as_ref()?;
-        let is = |node: &Id| self.heard_by(*node).is_some_and(|it| it.2 == Means::Above);
+        let top = self.screens.last()?.number;
+        let is = |node: &Id| {
+            self.heard_by(*node)
+                .is_some_and(|it| it.2 == Means::Above && self.screen_of(it.0) == top)
+        };
         tree.kids(WINDOW).iter().rev().copied().find(is)
     }
 
@@ -1377,6 +1381,20 @@ impl Views {
 
     pub(in crate::live) fn is_wide(&self) -> bool {
         self.looks.now & WIDE != 0
+    }
+
+    pub(super) fn less_motion(&self) -> bool {
+        self.looks.now & LESS_MOTION != 0
+    }
+
+    pub(super) fn usual_motion(tree: &mut Tree) -> u16 {
+        motion(tree, USUAL)
+    }
+
+    /// The topmost non-`over` page currently on the stack: `(screen_number, page_root_node)`.
+    pub(super) fn top_page(&self) -> Option<(u64, Id)> {
+        let screen = self.screens.iter().rev().find(|it| !it.over)?;
+        Some((screen.number, self.view(screen.view).root))
     }
 }
 

@@ -234,10 +234,15 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (flight != null && !inFlightTouch) return false
+        if (flight != null && !inFlightTouch || access.exiting) return false
         val taken = passOn(event)
         if (event.ends) drag?.gone(event)
         return taken
+    }
+
+    override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {
+        if (access.exiting) return
+        super.addFocusables(views, direction, mode)
     }
 
     private fun passOn(event: MotionEvent): Boolean {

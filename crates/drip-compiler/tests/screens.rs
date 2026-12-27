@@ -5543,17 +5543,31 @@ fn shared_scoped_to_one_screen_works_with_above_and_drops_exiting_parent_ghost()
     );
     assert!(phone.has("In page"));
 
-    // Navigating to Other() with the same `shared: "card"` key must NOT pair across screens.
+    // Navigating to Other() with the same `shared: "card"` key pairs across screens, and back() pairs back!
     phone.press("Other", "");
     assert_eq!(
         phone.window.screen.shared.len(),
-        0,
-        "different screens must not pair yet"
+        1,
+        "Home -> Other must pair matching shared key"
     );
+    assert_eq!(phone.window.screen.shared[0].3, 0, "plain go uses along=0");
     assert!(phone.has("On other"));
+    assert!(
+        !phone.has("In page"),
+        "departing shared box must be dropped from fading page immediately"
+    );
     phone.press("Back", "");
-    assert_eq!(phone.window.screen.shared.len(), 0);
+    assert_eq!(
+        phone.window.screen.shared.len(),
+        1,
+        "Other -> Home must pair back"
+    );
+    assert_eq!(phone.window.screen.shared[0].3, 0);
     assert!(phone.has("In page"));
+    assert!(!phone.has("On other"));
+    // Advance clock past the 200ms page fade so Home is alone again.
+    phone.live.tick(&mut phone.said, 1_300);
+    phone.draw();
 
     // Paired child with `transition: 0ms` inside a parent with `exit: .fade` must leave no old ghost!
     phone.press("Child", "");
@@ -5640,4 +5654,286 @@ fn covered_scrolls_and_pager_return_in_the_first_back_frame() {
         phone.back();
         check(&phone, 60);
     }
+}
+
+#[test]
+fn shared_between_screens_go_back_open_tabs_dialogs_twice_two_gos_and_interrupts() {
+    let mut phone = Phone::new(
+        r#"
+        state items = ["a", "b"]
+        screen Home() {
+          column(width: .fill, height: .fill) {
+            row {
+              button("GoA") { go(Detail("a")) }
+              button("GoNoMatch") { go(Plain()) }
+              button("OpenTab") { open(TabTwo()) }
+              button("AskDlg") { go(OverDlg()) }
+              button("TwoGos") {
+                go(Middle())
+                go(Detail("a"))
+              }
+            }
+            for k in items {
+              box(shared: k, transition: 300ms, width: 120, height: 48) { text("Row {k}") }
+            }
+          }
+        }
+        screen Detail(k: text) {
+          column(width: .fill, height: .fill) {
+            box(shared: k, transition: 300ms, width: 320, height: 180) { text("Detail {k}") }
+            button("Back") { back() }
+            button("RemoveAndBack") {
+              items = ["b"]
+              back()
+            }
+            button("Again") { go(Detail(k)) }
+            button("TabSwap") {
+              back()
+              go(TabTwo())
+            }
+          }
+        }
+        screen Middle() {
+          column(width: .fill, height: .fill) {
+            box(shared: "a", transition: 300ms, width: 200, height: 90) { text("Middle a") }
+            button("Back") { back() }
+          }
+        }
+        screen Plain() {
+          column(width: .fill, height: .fill) {
+            text("Plain page")
+            button("Back") { back() }
+          }
+        }
+        screen TabTwo() {
+          column(width: .fill, height: .fill) {
+            box(shared: "a", transition: 300ms, width: 180, height: 80) { text("TabTwo a") }
+            button("BackHome") { open(Home()) }
+          }
+        }
+        screen OverDlg() over dialog {
+          column {
+            box(shared: "a", transition: 300ms, width: 160, height: 60) { text("Dlg a") }
+            button("CloseDlg") { back() }
+            button("GoFromDlg") { go(Detail("a")) }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let mut now = 1_000;
+    let mut advance = |phone: &mut Phone| {
+        now += 300;
+        phone.live.tick(&mut phone.said, now);
+        phone.draw();
+    };
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+
+    // 1. No key on both sides: Home -> Plain drops Home immediately (1 window child, no fade, no share).
+    phone.press("GoNoMatch", "");
+    assert!(phone.window.screen.shared.is_empty());
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.press("Back", "");
+    assert!(phone.window.screen.shared.is_empty());
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+
+    // 2. go(Detail("a")): pairs a, keeps fading Home above Detail with HIDDEN|DISABLED says (24), drops `from`.
+    phone.press("GoA", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert_eq!(phone.window.screen.shared[0].3, 0);
+    let win_kids = &phone.window.screen.nodes[&0].kids;
+    assert_eq!(win_kids.len(), 2, "arriving Detail + fading Home");
+    let fading_home = &phone.window.screen.nodes[&win_kids[1]];
+    assert_eq!(fading_home.says.state, 24, "fading page is hidden+disabled");
+    assert!(!phone.has("Row a"), "from node dropped immediately");
+    assert!(phone.has("Detail a"));
+
+    // 3. Interrupted mid-flight: press Back before 200ms fade ends -> drops stale fading Home, pairs Detail -> Home!
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert_eq!(
+        phone.window.screen.nodes[&0].kids.len(),
+        2,
+        "stale fading Home dropped; only arriving Home + fading Detail remain"
+    );
+    assert!(phone.has("Row a"));
+    assert!(!phone.has("Detail a"));
+    advance(&mut phone);
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+
+    // 4. Screen opened twice: Home -> Detail("a") -> Detail("a") -> Back -> Back.
+    phone.press("GoA", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    phone.press("Again", "");
+    assert_eq!(
+        phone.window.screen.shared.len(),
+        1,
+        "second instance of Detail pairs with first instance"
+    );
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    advance(&mut phone);
+
+    // 5. Dialog over Home: opening and closing OverDlg does NOT pair with Home; GoFromDlg pairs Home -> Detail!
+    phone.press("AskDlg", "");
+    assert!(
+        phone.window.screen.shared.is_empty(),
+        "dialog over page must not pair with base page"
+    );
+    phone.press("CloseDlg", "");
+    assert!(
+        phone.window.screen.shared.is_empty(),
+        "closing dialog must not pair with base page"
+    );
+    phone.press("AskDlg", "");
+    let home_row_a = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, n)| {
+            n.kids
+                .iter()
+                .any(|k| {
+                    phone.window.screen.nodes[k]
+                        .content
+                        .as_ref()
+                        .is_some_and(|c| format!("{c:?}").contains("Row a"))
+                })
+                .then_some(id)
+        })
+        .expect("Row a on Home");
+    phone.press("GoFromDlg", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert_eq!(
+        phone.window.screen.shared[0].1, home_row_a,
+        "GoFromDlg pairs from Home's box, not dialog's box"
+    );
+    // Android 14 KEYCODE_BACK sends backs(true) before back(): waking OverDlg below Detail
+    // must not steal Event::Back from Detail, and Detail -> Home still pairs.
+    phone.live.deliver(&mut phone.said, &[14, 1, 0]).unwrap();
+    phone.draw();
+    phone.back();
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("Dlg a"), "OverDlg must stay after Detail closes");
+    assert!(!phone.has("Detail a"), "Detail must close on Back");
+    phone.press("CloseDlg", "");
+    advance(&mut phone);
+
+    // 6. Two `go` in one block: Home -> (Middle, Detail) pairs Home directly with Detail; Back pairs Detail -> Middle.
+    phone.press("TwoGos", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("Detail a"));
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("Middle a"));
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("Row a"));
+    advance(&mut phone);
+
+    // 7. `open` and tab switch (`back(); go(...)`): both pair across screens.
+    phone.press("OpenTab", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("TabTwo a"));
+    phone.press("BackHome", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("Row a"));
+    phone.press("GoA", "");
+    phone.press("TabSwap", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("TabTwo a"));
+    phone.press("BackHome", "");
+    advance(&mut phone);
+
+    // 8. Script removes partner row below before back(): no flight, no fade.
+    phone.press("GoA", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    advance(&mut phone);
+    phone.press("RemoveAndBack", "");
+    assert!(
+        phone.window.screen.shared.is_empty(),
+        "removed partner row must not fly"
+    );
+    assert_eq!(
+        phone.window.screen.nodes[&0].kids.len(),
+        1,
+        "without partner, departing page drops immediately"
+    );
+}
+
+#[test]
+fn shared_between_screens_skips_offscreen_and_less_motion() {
+    let mut phone = Phone::new(
+        r#"
+        screen Home() {
+          column(width: .fill, height: .fill) {
+            row {
+              button("GoFar") { go(Detail("far")) }
+              button("GoNear") { go(Detail("near")) }
+            }
+            scroll(width: .fill, height: .fill) {
+              column(width: .fill) {
+                box(shared: "near", transition: 300ms, width: 120, height: 60) { text("Near") }
+                box(width: .fill, height: 2000) { text("Spacer") }
+                box(shared: "far", transition: 300ms, width: 120, height: 60) { text("Far") }
+              }
+            }
+          }
+        }
+        screen Detail(k: text) {
+          column(width: .fill, height: .fill) {
+            box(shared: k, transition: 300ms, width: 300, height: 160) { text("Detail {k}") }
+            button("Back") { back() }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+
+    // "far" is at y > 2000 (completely below 800px window): neither go nor back pairs it!
+    phone.press("GoFar", "");
+    assert!(
+        phone.window.screen.shared.is_empty(),
+        "offscreen departing partner must not fly"
+    );
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.press("Back", "");
+    assert!(
+        phone.window.screen.shared.is_empty(),
+        "offscreen arriving partner must not fly"
+    );
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+
+    // "near" is visible: pairs on go and back when less_motion is false.
+    phone.press("GoNear", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    phone.live.tick(&mut phone.said, 1_300);
+    phone.draw();
+
+    // With less_motion = true: no flight and no page fade.
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, false))
+        .unwrap();
+    phone.draw();
+    phone.press("GoNear", "");
+    assert!(phone.window.screen.shared.is_empty());
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.press("Back", "");
+    assert!(phone.window.screen.shared.is_empty());
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
 }

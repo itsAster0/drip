@@ -16,6 +16,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
@@ -487,12 +488,27 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     /** The dialog that lies over all the rest. */
     private var over: View? = null
 
-    /** Lets a screen reader announce a new dialog by the first thing in it. */
+    /** The active top page, so a screen reader moves its focus when a new screen replaces it. */
+    private var page: View? = null
+
+    /** Lets a screen reader announce a new dialog or move focus to a new page. */
     fun named() {
         val now = (childCount - 1 downTo 0).map(::getChildAt).firstOrNull { (it as Part).access.over }
-        if (now === over) return
-        over = now
-        (now as Part?)?.access?.announce()
+        if (now !== over) {
+            over = now
+            (now as Part?)?.access?.announce()
+        }
+        val active = (childCount - 1 downTo 0).map(::getChildAt).firstOrNull {
+            val access = (it as Part).access
+            !access.over && !access.exiting && it.importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        if (active !== page) {
+            val had = page != null
+            page = active
+            if (had && over == null && active != null && screen.spoken) {
+                active.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            }
+        }
     }
 
     /** What is behind a dialog can't be reached by a finger, so a screen reader doesn't find it either. */
@@ -604,6 +620,9 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
+        if (oldWidth != 0 && (width != oldWidth || height != oldHeight)) {
+            for (i in screen.flights.indices.reversed()) screen.flights[i].cancel()
+        }
         tell()
     }
 

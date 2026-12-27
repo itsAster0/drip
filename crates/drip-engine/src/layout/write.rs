@@ -2,7 +2,7 @@
 
 use super::solve::{X, Y};
 use super::wire::{Limited, Look, Mistake, Says, Wire, put_short};
-use super::{Content, FAR, Id, Kind, Measure, NOBODY, Paint, Tree, WINDOW, slot};
+use super::{Content, CrossShare, FAR, Id, Kind, Measure, NOBODY, Paint, Tree, WINDOW, slot};
 
 /// The numbers of the changes in docs/screen.md.
 pub(super) mod change {
@@ -84,7 +84,13 @@ impl Tree {
             light.put(&mut out);
         }
         // Pair departing and arriving shared parts before writing, so paired parts suppress enter/exit.
-        let paired = self.pair_shared();
+        let cross = if bare {
+            self.cross_share = CrossShare::None;
+            CrossShare::None
+        } else {
+            std::mem::take(&mut self.cross_share)
+        };
+        let paired = self.pair_shared(cross);
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
         let mut left_over = std::mem::take(&mut self.room.left_over);
         self.write(0, 0, [0; 2], &mut left_over, &mut out);
@@ -95,6 +101,27 @@ impl Tree {
                 from.put(&mut out);
                 motion.put(&mut out);
                 along.put(&mut out);
+            }
+        }
+        // If a page switch happened while an older departing page was still fading out, drop that older page immediately.
+        if paired.drop_leaving_pages {
+            let mut stale_pages = Vec::new();
+            self.leaving.retain(|&(id, _)| {
+                let n = slot(id);
+                let drop_it = self.paint[n].made
+                    && self.paint[n].host == WINDOW
+                    && Some(id) != paired.fade_root;
+                if drop_it {
+                    self.paint[n].leaving = false;
+                    self.paint[n].goes = false;
+                    stale_pages.push(id);
+                }
+                !drop_it
+            });
+            for id in stale_pages {
+                if self.paint[slot(id)].made {
+                    self.drop_now(slot(id), &mut out);
+                }
             }
         }
         left_over.append(&mut self.gone);
@@ -500,10 +527,15 @@ impl Tree {
         }
     }
 
-    /// Pairs departing `shared` nodes (made, leaving screen) with arriving ones (not yet made, on screen) within the same screen scope.
-    fn pair_shared(&mut self) -> PairedShared {
+    /// Pairs departing `shared` nodes (made, leaving screen) with arriving ones (not yet made, on screen) within the same screen scope,
+    /// and across the two pages that changed places when `cross` names them.
+    fn pair_shared(&mut self, cross: CrossShare) -> PairedShared {
+        let mut out = PairedShared::default();
+        if matches!(cross, CrossShare::Plain { .. }) {
+            out.drop_leaving_pages = true;
+        }
         if self.shared_nodes.is_empty() {
-            return PairedShared::default();
+            return out;
         }
         self.shared_nodes.retain(|&id| {
             let n = slot(id);
@@ -513,6 +545,11 @@ impl Tree {
         });
         let mut departing = std::collections::HashMap::new();
         let mut arriving = Vec::new();
+        let mut cross_already_made = Vec::new();
+        let cross_to = match cross {
+            CrossShare::Plain { to, .. } => Some(to),
+            CrossShare::None => None,
+        };
         for &id in &self.shared_nodes {
             let n = slot(id);
             if id == WINDOW || self.paint[n].shared_dup || !matches!(self.part(n), 1 | 8) {
@@ -520,38 +557,236 @@ impl Tree {
             }
             let on_screen = self.is_on_screen(n);
             if self.paint[n].made && !on_screen {
-                if let Some((scope, key, _)) = &self.paint[n].shared {
+                if !self.is_in_leaving(n)
+                    && let Some((scope, key, _)) = &self.paint[n].shared
+                {
                     departing.entry((*scope, key.clone())).or_insert(id);
                 }
             } else if !self.paint[n].made && on_screen {
                 arriving.push(id);
+            } else if on_screen
+                && let Some((scope, key, motion)) = &self.paint[n].shared
+                && Some(*scope) == cross_to
+            {
+                // The page below may already be `made` (e.g. Android 14 back key sends `backs` just before `back`).
+                cross_already_made.push((id, key.clone(), *motion));
             }
         }
-        if departing.is_empty() || arriving.is_empty() {
-            return PairedShared::default();
+        if departing.is_empty() || (arriving.is_empty() && cross_already_made.is_empty()) {
+            return out;
         }
-        let mut out = PairedShared::default();
+        // Same-screen pairs take priority over cross-screen pairs.
+        let mut cross_arriving = cross_already_made;
         for to in arriving {
             let Some((scope, key, motion)) = self.paint[slot(to)].shared.clone() else {
                 continue;
             };
-            let Some(from) = departing.remove(&(scope, key)) else {
-                continue;
-            };
-            // Paired parts move from their partner instead of playing enter/exit.
-            self.paint[slot(to)].comes = false;
-            self.paint[slot(from)].goes = false;
-            self.paint[slot(from)].ways.exit = super::Way::None;
-            if std::mem::take(&mut self.paint[slot(from)].leaving) {
-                self.leaving.retain(|it| it.0 != from);
+            if let Some(from) = departing.remove(&(scope, key.clone())) {
+                self.pair_one(to, from, motion, 0, &mut out);
+            } else if let CrossShare::Plain { to: to_scope, .. } = cross
+                && scope == to_scope
+            {
+                cross_arriving.push((to, key, motion));
             }
-            out.from.push(from);
-            let motion = self.in_table(motion);
-            if motion != 0 {
-                out.shares.push((to, from, motion, 0));
+        }
+        if let CrossShare::Plain {
+            from: from_scope,
+            from_root,
+            fade_motion,
+            ..
+        } = cross
+        {
+            let mut flew = false;
+            for (to, key, motion) in cross_arriving {
+                let Some(&from) = departing.get(&(from_scope, key.clone())) else {
+                    continue;
+                };
+                if !self.is_departing_in_sight(from) || !self.is_arriving_in_sight(to) {
+                    continue;
+                }
+                departing.remove(&(from_scope, key));
+                let motion = self.in_table(motion);
+                if motion != 0 {
+                    flew = true;
+                }
+                self.pair_one(to, from, motion, 0, &mut out);
+            }
+            let fade_motion = self.in_table(fade_motion);
+            if flew
+                && fade_motion != 0
+                && let Some(root) = from_root
+                && slot(root) < self.nodes.len()
+                && self.nodes[slot(root)].id == root
+                && self.paint[slot(root)].made
+                && !self.is_on_screen(slot(root))
+                && !self.paint[slot(root)].leaving
+            {
+                let n = slot(root);
+                self.paint[n].goes = true;
+                self.paint[n].ways = super::Ways {
+                    enter: super::Way::None,
+                    exit: super::Way::Fade,
+                    motion: fade_motion,
+                };
+                out.fade_root = Some(root);
             }
         }
         out
+    }
+
+    fn pair_one(&mut self, to: Id, from: Id, motion: u16, along: u8, out: &mut PairedShared) {
+        // Paired parts move from their partner instead of playing enter/exit.
+        self.paint[slot(to)].comes = false;
+        self.paint[slot(from)].goes = false;
+        self.paint[slot(from)].ways.exit = super::Way::None;
+        if std::mem::take(&mut self.paint[slot(from)].leaving) {
+            self.leaving.retain(|it| it.0 != from);
+        }
+        out.from.push(from);
+        let motion = self.in_table(motion);
+        if motion != 0 {
+            out.shares.push((to, from, motion, along));
+        }
+    }
+
+    /// Whether a departing (`made`) box has a non-empty intersection with its ancestor scroll viewports, clipping boxes and the window.
+    fn is_departing_in_sight(&self, id: Id) -> bool {
+        let n = slot(id);
+        let Some([x, y, w, h]) = self.paint[n].place else {
+            return false;
+        };
+        if w <= 0 || h <= 0 {
+            return false;
+        }
+        let mut rect = [x, y, x.saturating_add(w), y.saturating_add(h)];
+        let mut cur = self.paint[n].host;
+        while cur != NOBODY {
+            let h_slot = slot(cur);
+            if cur == WINDOW {
+                let win = self.nodes[0].size;
+                if win[X] > 0 && win[Y] > 0 {
+                    intersect(&mut rect, [0, 0, win[X], win[Y]]);
+                }
+                break;
+            }
+            let Some([hx, hy, hw, hh]) = self.paint[h_slot].place else {
+                return false;
+            };
+            if self.paint[h_slot].scroll.is_some() {
+                let default_x = if self.right_to_left {
+                    self.paint[h_slot].furthest
+                } else {
+                    0
+                };
+                let sc = self.paint[h_slot].scrolled.unwrap_or([default_x, 0]);
+                let sx = sc[X].saturating_add(self.paint[h_slot].shift[X]);
+                let sy = sc[Y].saturating_add(self.paint[h_slot].shift[Y]);
+                shift_rect(&mut rect, -sx, -sy);
+                intersect(&mut rect, [0, 0, hw, hh]);
+            } else if self.paint[h_slot]
+                .look
+                .now
+                .as_ref()
+                .is_some_and(|l| l.cut_off)
+            {
+                intersect(&mut rect, [0, 0, hw, hh]);
+            }
+            shift_rect(&mut rect, hx, hy);
+            if rect[0] >= rect[2] || rect[1] >= rect[3] {
+                return false;
+            }
+            cur = self.paint[h_slot].host;
+        }
+        rect[0] < rect[2] && rect[1] < rect[3]
+    }
+
+    /// Whether an arriving (alive, laid-out) box has a non-empty intersection with its ancestor scroll viewports, clipping boxes and the window.
+    fn is_arriving_in_sight(&self, id: Id) -> bool {
+        let n = slot(id);
+        let [w, h] = self.nodes[n].size;
+        if w <= 0 || h <= 0 {
+            return false;
+        }
+        let mut rect = [0, 0, w, h];
+        let mut cur = id;
+        while cur != WINDOW {
+            let c = slot(cur);
+            shift_rect(&mut rect, self.nodes[c].at[X], self.nodes[c].at[Y]);
+            let parent = self.nodes[c].parent;
+            if parent == NOBODY {
+                return false;
+            }
+            if parent == WINDOW {
+                let win = self.nodes[0].size;
+                if win[X] > 0 && win[Y] > 0 {
+                    intersect(&mut rect, [0, 0, win[X], win[Y]]);
+                }
+                break;
+            }
+            let p = slot(parent);
+            if let Some(Kind::Scroll { across }) = self.nodes[p].kind {
+                let fx = (self.nodes[p].inside[X] - self.nodes[p].size[X]).max(0);
+                let fy = (self.nodes[p].inside[Y] - self.nodes[p].size[Y]).max(0);
+                let sc = if let Some(&(_, to, _)) = self
+                    .scroll_to
+                    .iter()
+                    .rev()
+                    .find(|&&(sid, ..)| sid == parent)
+                {
+                    let x = if self.right_to_left {
+                        fx.saturating_sub(to[X])
+                    } else {
+                        to[X]
+                    };
+                    [x.clamp(0, fx), to[Y].clamp(0, fy)]
+                } else if let Some(sc) = self.paint[p].scrolled {
+                    [
+                        sc[X].saturating_add(self.paint[p].shift[X]).clamp(0, fx),
+                        sc[Y].saturating_add(self.paint[p].shift[Y]).clamp(0, fy),
+                    ]
+                } else if let Some(rest) =
+                    self.paint[p].moves.as_ref().and_then(|m| m.rest.as_ref())
+                    && let Some(&(pos, _)) = self.places(p).iter().find(|it| it.1 == rest.at)
+                {
+                    let pos = pos.round() as i32;
+                    if across {
+                        [pos.clamp(0, fx), 0]
+                    } else {
+                        [0, pos.clamp(0, fy)]
+                    }
+                } else {
+                    [if self.right_to_left { fx } else { 0 }, 0]
+                };
+                shift_rect(&mut rect, -sc[X], -sc[Y]);
+                intersect(
+                    &mut rect,
+                    [0, 0, self.nodes[p].size[X], self.nodes[p].size[Y]],
+                );
+            } else if self.paint[p].look.now.as_ref().is_some_and(|l| l.cut_off) {
+                intersect(
+                    &mut rect,
+                    [0, 0, self.nodes[p].size[X], self.nodes[p].size[Y]],
+                );
+            }
+            if rect[0] >= rect[2] || rect[1] >= rect[3] {
+                return false;
+            }
+            cur = parent;
+        }
+        rect[0] < rect[2] && rect[1] < rect[3]
+    }
+
+    /// Whether `n` or any of its rendered ancestors was already marked `leaving` on an earlier frame.
+    fn is_in_leaving(&self, n: usize) -> bool {
+        let mut cur = self.nodes[n].id;
+        while cur != NOBODY && cur != WINDOW {
+            let s = slot(cur);
+            if self.paint[s].leaving {
+                return true;
+            }
+            cur = self.paint[s].host;
+        }
+        false
     }
 
     fn is_on_screen(&self, n: usize) -> bool {
@@ -566,10 +801,26 @@ impl Tree {
     }
 }
 
+fn shift_rect(rect: &mut [i32; 4], dx: i32, dy: i32) {
+    rect[0] = rect[0].saturating_add(dx);
+    rect[1] = rect[1].saturating_add(dy);
+    rect[2] = rect[2].saturating_add(dx);
+    rect[3] = rect[3].saturating_add(dy);
+}
+
+fn intersect(rect: &mut [i32; 4], bounds: [i32; 4]) {
+    rect[0] = rect[0].max(bounds[0]);
+    rect[1] = rect[1].max(bounds[1]);
+    rect[2] = rect[2].min(bounds[2]);
+    rect[3] = rect[3].min(bounds[3]);
+}
+
 #[derive(Default)]
 struct PairedShared {
     shares: Vec<(Id, Id, u16, u8)>,
     from: Vec<Id>,
+    fade_root: Option<Id>,
+    drop_leaving_pages: bool,
 }
 
 /// Marks the most items that are already in the right order. The others have to move.

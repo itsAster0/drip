@@ -372,6 +372,21 @@ struct Paint {
     shared_dup: bool,
 }
 
+/// Cross-screen pairing mode for the next `present()`.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum CrossShare {
+    #[default]
+    None,
+    /// Plain screen change (`go`, `back`, `open`): pair departing nodes on `from` with arriving nodes on `to` (`along = 0`).
+    /// When at least one pair flies and `fade_motion != 0`, `from_root` fades out over the arriving page.
+    Plain {
+        from: u64,
+        to: u64,
+        from_root: Option<Id>,
+        fade_motion: u16,
+    },
+}
+
 pub struct Tree {
     nodes: Vec<Node>,
     paint: Vec<Paint>,
@@ -405,6 +420,8 @@ pub struct Tree {
     movers: Vec<Id>,
     /// Nodes carrying a `shared` key (or that did before leaving).
     shared_nodes: Vec<Id>,
+    /// Cross-screen pairing mode for the next `present()`.
+    cross_share: CrossShare,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
     answers: HashMap<Vec<u8>, [i32; 3]>,
@@ -547,6 +564,7 @@ impl Tree {
             scroll_to: Vec::new(),
             movers: Vec::new(),
             shared_nodes: Vec::new(),
+            cross_share: CrossShare::None,
             asks: Vec::new(),
             answers: HashMap::new(),
             older_answers: HashMap::new(),
@@ -732,6 +750,7 @@ impl Tree {
     pub fn begin_again(&mut self) {
         self.gone.clear();
         self.leaving.clear();
+        self.cross_share = CrossShare::None;
         self.lost = false;
         self.typing = self.typing.filter(|&id| self.known(id).is_ok());
         self.bare = true;
@@ -1257,6 +1276,11 @@ impl Tree {
 
     pub fn has_shared(&self) -> bool {
         !self.shared_nodes.is_empty()
+    }
+
+    /// Sets cross-screen pairing for the next `present()`.
+    pub fn set_cross_share(&mut self, cross: CrossShare) {
+        self.cross_share = cross;
     }
 
     /// The window of the phone, in pixels. `unit` is how many pixels one unit of a script has.

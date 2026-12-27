@@ -14,6 +14,9 @@ internal class Access(private val view: View, private val screen: Screen) {
     /** It lies over the screen, as a dialog does. */
     val over get() = says?.has(Says.OVER) == true
 
+    /** A departing page or box fading out: invisible to screen readers, Tab and fingers. */
+    val exiting get() = says?.run { role == 0 && has(Says.HIDDEN) && has(Says.DISABLED) && label.isEmpty() && value.isEmpty() } == true
+
     /** The user can do something with it, or could if it weren't off. */
     private val isControl get() = says?.run { role != 0 && role != 5 && role != 6 && role != 10 && !has(Says.HIDDEN) } == true
     private val means get() = says?.run { (role != 0 || label.isNotEmpty()) && !has(Says.HIDDEN) } == true

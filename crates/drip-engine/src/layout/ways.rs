@@ -192,6 +192,15 @@ impl Tree {
         if longest == 0 {
             return false;
         }
+        // Hide the exiting subtree from screen readers, Tab and fingers from the first frame.
+        start(out, change::SAYS, self.nodes[n].id);
+        super::wire::Says {
+            role: super::Role::None,
+            state: 24,
+            label: String::new(),
+            value: String::new(),
+        }
+        .put(out);
         self.paint[n].leaving = true;
         self.leaving.push((self.nodes[n].id, self.now + longest));
         true

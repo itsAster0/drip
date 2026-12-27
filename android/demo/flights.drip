@@ -1,0 +1,130 @@
+// Cross-screen shared element flights for emulator tests.
+
+type Item { key id: text, name: text, room: text, tone: Color }
+
+let initial = [
+  Item { id: "c1", name: "Operating Systems", room: "423", tone: #E2DFFF }
+  Item { id: "c2", name: "Data Structures", room: "210", tone: #BEF7D6 }
+  Item { id: "c3", name: "Computer Networks", room: "305", tone: #B9F3F6 }
+]
+
+state items = initial
+state detail_taps = 0
+state home_taps = 0
+state use_spring = false
+
+screen Home() {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 10) {
+    row(gap: 6) {
+      button("HomeHit") { home_taps += 1 }
+      button("Plain") { go(Plain()) }
+      button("Tab") { open(TabTwo()) }
+      button("Dlg") { go(OverDlg()) }
+    }
+    row(gap: 6) {
+      button("TwoGo") {
+        go(Middle())
+        go(Detail(items[0]))
+      }
+      button("Far") { go(FarDetail()) }
+      button("Spring") { use_spring = !use_spring }
+    }
+    text("home={home_taps} detail={detail_taps}")
+    scroll(width: .fill, height: .fill) {
+      column(width: .fill, gap: 10) {
+        for one in items {
+          box(
+            shared: one.id,
+            transition: if use_spring { spring(120, damping: 0.8) } else { 600ms },
+            width: .fill,
+            corners: 16,
+            pad: 14,
+            fill: one.tone,
+          ) {
+            tap { go(Detail(one)) }
+            text(one.name)
+            text("Room {one.room}")
+          }
+        }
+        box(width: .fill, height: 2200) { text("Spacer") }
+        box(shared: "far", transition: 600ms, width: .fill, height: 60, corners: 12, pad: 12, fill: #FFDFD1) {
+          text("Far row")
+        }
+      }
+    }
+  }
+}
+
+screen Detail(one: Item) {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 12) {
+    row(gap: 6) {
+      button("DetailHit") { detail_taps += 1 }
+      button("Back") { back() }
+      button("Twice") { go(Detail(one)) }
+      button("DropBack") {
+        items = items.filter(it => it.id != one.id)
+        back()
+      }
+    }
+    text("hits={detail_taps} home={home_taps}")
+    box(
+      shared: one.id,
+      transition: if use_spring { spring(120, damping: 0.8) } else { 600ms },
+      width: .fill,
+      height: 240,
+      corners: 36,
+      pad: 20,
+      fill: one.tone,
+    ) {
+      text(one.name, font: font("Sans", 24, bold: true))
+      text("Room {one.room}")
+      text("Detailed schedule and notes")
+    }
+  }
+}
+
+screen Plain() {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 12) {
+    text("Plain screen")
+    button("Back") { back() }
+  }
+}
+
+screen TabTwo() {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 12) {
+    button("HomeTab") { open(Home()) }
+    box(shared: "c1", transition: 600ms, width: .fill, height: 180, corners: 28, pad: 18, fill: #E2DFFF) {
+      text("TabTwo OS")
+    }
+  }
+}
+
+screen Middle() {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 12) {
+    button("Back") { back() }
+    box(shared: "c1", transition: 600ms, width: .fill, height: 140, corners: 24, pad: 16, fill: #E2DFFF) {
+      text("Middle OS")
+    }
+  }
+}
+
+screen FarDetail() {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 12) {
+    button("Back") { back() }
+    box(shared: "far", transition: 600ms, width: .fill, height: 180, corners: 28, pad: 16, fill: #FFDFD1) {
+      text("Far page")
+    }
+  }
+}
+
+screen OverDlg() over dialog {
+  column(gap: 10) {
+    box(shared: "c1", transition: 600ms, width: 180, height: 60, corners: 12, fill: #FFDFD1) {
+      text("Dlg card")
+    }
+    button("CloseDlg") { back() }
+    button("DlgGo") { go(Detail(items[0])) }
+  }
+}
+
+fn main() { open(Home()) }

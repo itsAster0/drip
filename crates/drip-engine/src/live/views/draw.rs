@@ -110,6 +110,7 @@ impl<I: Interpreter> Live<I> {
                 // Nobody is there who could answer.
                 Means::Ask if self.views.screens.is_empty() => self.views.asked = Some(0),
                 Means::Go | Means::Open | Means::Ask => {
+                    self.views.peeks = None;
                     while means == Means::Open && !self.views.screens.is_empty() {
                         let last = self.views.screens.len() - 1;
                         self.close_screen(out, last, None);
@@ -300,17 +301,43 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
+        let curr_page = self.views.top_page();
+        let shown_page = self.views.shown_page;
+        let peeks = self.views.peeks;
+        let less_motion = self.views.less_motion();
         let tree = self.views.tree.as_mut().expect("drawing gave it back");
         tree.set_colors(self.views.looks.colors());
         let looks = &self.views.looks;
         tree.set_light(looks.is_light(tree.behind_bars()));
         tree.set_now(self.sources.now);
+        let cross = if peeks.is_none()
+            && let (Some((from_num, from_root)), Some((to_num, _))) = (shown_page, curr_page)
+            && from_num != to_num
+        {
+            let fade_motion = if less_motion {
+                0
+            } else {
+                Views::usual_motion(tree)
+            };
+            layout::CrossShare::Plain {
+                from: from_num,
+                to: to_num,
+                from_root: (from_root != NONE).then_some(from_root),
+                fade_motion,
+            }
+        } else {
+            layout::CrossShare::None
+        };
+        tree.set_cross_share(cross);
         let mut tree = self.views.tree.take().expect("drawing gave it back");
         let bytes = good.and_then(|()| {
             let live = &RefCell::new((&mut *self, &mut *out));
             tree.present(&mut Hands { live, measure })
         });
         self.views.tree = Some(tree);
+        if bytes.is_ok() {
+            self.views.shown_page = curr_page;
+        }
         if std::mem::take(&mut self.views.left) {
             self.tidy(out);
         }
@@ -338,12 +365,14 @@ impl<I: Interpreter + Draws> Live<I> {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
         tree.begin_again();
         self.views.hidden = false;
+        self.views.peeks = None;
     }
 
     /// The user has left, and nobody draws the screens until [`begin_again`](Self::begin_again). They stay as they are, but what they show
     /// isn't fetched any more.
     pub fn hide_all(&mut self, out: &mut impl Outside) {
         self.views.hidden = true;
+        self.views.peeks = None;
         self.cover_sources(out);
         // Nobody sees what one that stays connected would bring.
         self.disconnect(out);

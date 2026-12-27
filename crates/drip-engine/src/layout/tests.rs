@@ -3471,3 +3471,106 @@ fn marks_and_passed_validate_and_sync() {
     false.put(&mut bad_mark);
     assert!(screen.apply(&bad_mark).is_err());
 }
+
+#[test]
+fn cross_share_plain_pairs_fades_and_checks_visibility() {
+    let mut tree = window(400, 800);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let m = tree.motion_for(Motion::Time {
+        ms: 300.0,
+        curve: [0.25, 0.1, 0.25, 1.0],
+    });
+    let fade = tree.motion_for(Motion::Time {
+        ms: 200.0,
+        curve: [0.25, 0.1, 0.25, 1.0],
+    });
+    let page1 = put(&mut tree, WINDOW, DOWN, sized(FILL, FILL));
+    let scroll1 = put(
+        &mut tree,
+        page1,
+        Kind::Scroll { across: false },
+        sized(FILL, FILL),
+    );
+    let near1 = put(
+        &mut tree,
+        scroll1,
+        Kind::Box,
+        sized(Size::Fixed(120.0), Size::Fixed(60.0)),
+    );
+    let _spacer = put(
+        &mut tree,
+        scroll1,
+        Kind::Box,
+        sized(FILL, Size::Fixed(2000.0)),
+    );
+    let far1 = put(
+        &mut tree,
+        scroll1,
+        Kind::Box,
+        sized(Size::Fixed(120.0), Size::Fixed(60.0)),
+    );
+    tree.set_shared_in(near1, Some((1, "t:near".into(), m)))
+        .unwrap();
+    tree.set_shared_in(far1, Some((1, "t:far".into(), m)))
+        .unwrap();
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+
+    // Switch page 1 -> page 2: `near` is in sight and pairs; `far` is scrolled out of sight and does not.
+    tree.remove(page1).unwrap();
+    let page2 = put(&mut tree, WINDOW, DOWN, sized(FILL, FILL));
+    let near2 = put(
+        &mut tree,
+        page2,
+        Kind::Box,
+        sized(Size::Fixed(260.0), Size::Fixed(140.0)),
+    );
+    let far2 = put(
+        &mut tree,
+        page2,
+        Kind::Box,
+        sized(Size::Fixed(260.0), Size::Fixed(140.0)),
+    );
+    tree.set_shared_in(near2, Some((2, "t:near".into(), m)))
+        .unwrap();
+    tree.set_shared_in(far2, Some((2, "t:far".into(), m)))
+        .unwrap();
+    tree.set_cross_share(CrossShare::Plain {
+        from: 1,
+        to: 2,
+        from_root: Some(page1),
+        fade_motion: fade,
+    });
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.shared, vec![(near2, near1, m, 0)]);
+    // `page1` stays alive fading out with HIDDEN|DISABLED says (24), and `near1` was dropped immediately.
+    assert!(screen.nodes.contains_key(&page1));
+    assert_eq!(screen.nodes[&page1].says.state, 24);
+    assert!(!screen.nodes.contains_key(&near1));
+    assert!(screen.nodes.contains_key(&near2));
+
+    // Mid-fade switch page 2 -> page 3 drops stale fading `page1` immediately.
+    tree.remove(page2).unwrap();
+    let page3 = put(&mut tree, WINDOW, DOWN, sized(FILL, FILL));
+    let near3 = put(
+        &mut tree,
+        page3,
+        Kind::Box,
+        sized(Size::Fixed(120.0), Size::Fixed(60.0)),
+    );
+    tree.set_shared_in(near3, Some((3, "t:near".into(), m)))
+        .unwrap();
+    tree.set_cross_share(CrossShare::Plain {
+        from: 2,
+        to: 3,
+        from_root: Some(page2),
+        fade_motion: fade,
+    });
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.shared, vec![(near3, near2, m, 0)]);
+    assert!(
+        !screen.nodes.contains_key(&page1),
+        "stale fading page1 dropped"
+    );
+    assert!(screen.nodes.contains_key(&page2), "new fading page2 kept");
+}
