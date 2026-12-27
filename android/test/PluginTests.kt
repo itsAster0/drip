@@ -413,6 +413,28 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("failed 4 Too much text to paste", read())
         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip()
     },
+    "plugins: simultaneous activities answer their own caller and skip cancelled calls" to {
+        val script = Script(this)
+        script.app.activity = activity
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) = ActivityResult(Activity.RESULT_OK, Intent(intent.action))
+        }
+        runner.addMonitor(monitor)
+        try {
+            main {
+                for (name in listOf("first", "second", "gone")) {
+                    val id = script.begin(Kinds.text) { call ->
+                        call.launch(Intent(name)) { _, reply -> call.done("$name ${reply?.action}") }
+                    }
+                    if (name == "gone") script.app.cancelled(id)
+                }
+            }
+            same(setOf("first first", "second second"), setOf(script.next(), script.next()))
+            same(null, script.next(100))
+        } finally {
+            runner.removeMonitor(monitor)
+        }
+    },
     "table_android gives a table to a new release, and an older one finds what it had" to {
         val file = File(files("tables"), "table.db")
         var store = Store(file)

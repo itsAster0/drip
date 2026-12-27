@@ -2,6 +2,7 @@ package drip.plugin
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -305,6 +306,29 @@ class Tries<T> internal constructor(number: Long, app: App, name: String, opens:
     }
 
     fun fail(why: Error) = results(true, why) { if (packed) it.add(null) else kind.zeros(it) }
+
+    /** Starts a phone activity and receives its reply on the main thread. Each waiting call owns its own destination. */
+    @Suppress("DEPRECATION")
+    fun launch(intent: Intent, receive: (Int, Intent?) -> Unit) = main {
+        val screen = app.activity ?: return@main fail(Error.Denied)
+        val manager = screen.fragmentManager
+        if (screen.isFinishing || screen.isDestroyed || manager.isStateSaved) return@main fail(Error.Denied)
+        val reply = ActivityReply()
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        onCancel {
+            cancelled.set(true)
+            app.main { reply.forget() }
+        }
+        if (cancelled.get()) return@main
+        reply.receive = { result, data -> if (!cancelled.get()) guard { receive(result, data) } }
+        manager.beginTransaction().add(reply, null).commitNow()
+        try {
+            reply.startActivityForResult(intent, 1)
+        } catch (_: Exception) {
+            reply.forget()
+            fail(Error.Failed("This phone can't open the requested screen"))
+        }
+    }
 
     private fun failure(why: Error): List<Any?> = Slots().apply {
         add(true)
