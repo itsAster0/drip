@@ -231,6 +231,67 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "shared: a closed page hands over a part that still landed, and the app can close" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val back = renderer.screen.back
+            fun now(write: Writer.() -> Unit) {
+                val block = Writer.block().apply(write).take()
+                onEngine { renderer.present(block) }
+                main {}
+            }
+            show {
+                motions(1).timed(3000f, 0f, 0f, 1f, 1f)
+                look(0, sFilled(S_WHITE))
+                sBox(0, 10, 0, 100, 200, 200, 200, sFilled(S_RED))
+                sBox(10, 11, 0, 0, 0, 100, 100, sFilled(S_GREEN))
+            }
+            now {
+                sBox(0, 20, 0, 700, 1200, 300, 300, sFilled(S_BLUE))
+                share(20, 10, 1)
+                drop(10)
+            }
+            until("on its way") { flightOf(20)!!.curLeft > 200f }
+            main { back.begin(false) }
+            now {
+                sBox(0, 30, 0, 100, 900, 200, 200, sFilled(S_RED))
+                share(30, 20, 1, 1)
+            }
+            main { back.go(0.2f) }
+            fun seen() = main {
+                flightOf(30)!!.let { it.sample(SystemClock.uptimeMillis()); listOf(it.curLeft, it.curTop, it.curWidth, it.curHeight) }
+            }
+            val before = seen()
+            main { back.goThrough() }
+            now {
+                share(30, 20, 1)
+                drop(20)
+            }
+            val after = seen()
+            // The first flight and the new one both move a little between the two looks.
+            for (i in before.indices) check(abs(before[i] - after[i]) < 60f) { "jumped from $before to $after" }
+            same(1, main { renderer.screen.flights.size })
+            same(0, main { back.shared })
+            val picture = rawPixels()
+            savePng("shared-back-handed", picture)
+            val at = seen()
+            val inside = picture.getPixel(at[0].toInt() + 40, at[1].toInt() + 40)
+            check(inside ushr 8 and 0xFF > 60) { "the first part's content is gone: ${Integer.toHexString(inside)}" }
+
+            main { back.begin(false) }
+            now {
+                sBox(0, 40, 0, 700, 1200, 300, 300, sFilled(S_BLUE))
+                share(40, 30, 1, 1)
+            }
+            main {
+                back.go(0.5f)
+                renderer.screen.close()
+                same(true, renderer.screen.flights.isEmpty(), "closed with nothing left")
+                same(null, flightOf(30))
+                same(null, flightOf(40))
+            }
+        }
+    },
+
     "shared: back gesture ends in the first frame or loses a partner" to {
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             val back = renderer.screen.back
