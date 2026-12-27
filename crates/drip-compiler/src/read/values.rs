@@ -166,6 +166,13 @@ impl Reader<'_> {
                 let kind = match self.state_or_source()? {
                     ItemKind::Source(source) => StmtKind::Source(source),
                     ItemKind::State(state) => StmtKind::State(state),
+                    ItemKind::SourcePlace(_) => {
+                        self.error(
+                            "`saved source in` belongs in `app.drip` or a `scope`",
+                            "move it to `app.drip`, inside a `scope`, or write `saved(in: .device) source` on one source",
+                        );
+                        return Err(Stop);
+                    }
                     _ => return Err(Stop),
                 };
                 return Ok(Some(kind));

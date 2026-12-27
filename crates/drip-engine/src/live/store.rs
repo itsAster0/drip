@@ -54,7 +54,7 @@ struct Known {
     shapes: Rc<Shapes>,
     shape: u16,
     private: bool,
-    /// Where the app wants it. For a source that is `Open::place` alone.
+    /// Where the app wants it. For a source, `Place::Device` or `Place::Cache`; user edits move `Open::place` to `Place::Files`.
     place: Place,
     /// `Shapes::describe`
     described: Vec<u8>,
@@ -125,9 +125,9 @@ pub struct Store {
     begun: Vec<(u64, u32)>,
     /// The events that set something in the answer of a source, each with the start of its key. Those that are over leave at `write`.
     unsure: BTreeSet<(Vec<u8>, u64)>,
-    /// The answers of sources that left the cache because of an event that isn't over, by the start of their key. Each with its scope and value,
-    /// and all who set something in it since. When all of that is taken back, it goes back to the cache.
-    left_cache: BTreeMap<Vec<u8>, (u64, u32, Vec<By>)>,
+    /// The answers of sources that moved to `Files` because of an event that isn't over, by the start of their key. Each with its scope
+    /// and value, and all who set something in it since. When all of that is taken back, it goes back to the source's own place.
+    left_source: BTreeMap<Vec<u8>, (u64, u32, Vec<By>)>,
     pub(super) changes: Changes,
     /// The starts of keys whose values another release kept elsewhere, or not sealed though they are private now. With the place.
     moved: BTreeMap<Vec<u8>, (Option<Place>, bool)>,
@@ -184,7 +184,7 @@ impl Store {
             touched: Vec::new(),
             begun: Vec::new(),
             unsure: BTreeSet::new(),
-            left_cache: BTreeMap::new(),
+            left_source: BTreeMap::new(),
             changes: Changes::new(),
             moved: BTreeMap::new(),
             forgotten: Vec::new(),
@@ -254,6 +254,22 @@ impl Store {
         if self.states.values().any(|known| known.private) {
             self.room.look_for_plain();
         }
+        let has_device_source = self
+            .states
+            .values()
+            .any(|k| k.source.is_some() && k.source_place() == Place::Device);
+        let has_cache_source = self
+            .states
+            .values()
+            .any(|k| k.source.is_some() && k.source_place() == Place::Cache);
+        if (has_device_source && self.saved.cache_size() > 0)
+            || (has_cache_source && self.saved.device_size() > 0)
+        {
+            self.room.look_for_moves();
+        }
+        if self.saved.device_size() > 0 {
+            self.room.look_for_orphans();
+        }
     }
 
     pub fn unload(&mut self, version: u64) {
@@ -297,7 +313,7 @@ impl Store {
 
     pub fn close(&mut self, scope: u64) {
         self.scopes.remove(&scope);
-        self.left_cache.retain(|_, it| it.0 != scope);
+        self.left_source.retain(|_, it| it.0 != scope);
         self.open.retain(|at, _| at.0 != scope);
         self.fetched.retain(|at, _| at.0 != scope);
         self.turned.retain(|at| at.0 != scope);
@@ -412,6 +428,77 @@ impl Store {
         };
         let mut scopes = around.iter().zip(key.scopes.iter().rev());
         around.len() == key.scopes.len() && scopes.all(|(kind, scope)| is(kind, scope.name))
+    }
+
+    /// The scopes around a key match this state's CURRENT scope names (not `was` names).
+    fn fits_current(&self, known: &Known, key: &Parts) -> bool {
+        let around = self.around(known.state.kind);
+        let mut scopes = around.iter().zip(key.scopes.iter().rev());
+        around.len() == key.scopes.len() && scopes.all(|(kind, scope)| *kind.name == *scope.name)
+    }
+
+    /// The known source state (value slot) whose CURRENT name and CURRENT scopes match `key`.
+    pub(super) fn current_source(&self, key: &Parts) -> Option<(Place, bool)> {
+        let base = value_of(key.name);
+        let known = self.states.values().find(|known| {
+            known.source.as_ref().is_some_and(|it| it.1 == 0)
+                && &*known.name == base
+                && self.fits_current(known, key)
+        })?;
+        Some((known.source_place(), known.private))
+    }
+
+    /// The known state (current name or any `was` name, including scope `was` names) whose base name matches `key`.
+    /// Returns `Some(true)` for a source state, `Some(false)` for a plain `saved` state, `None` for no known state.
+    pub(super) fn state_kind_for(&self, key: &Parts) -> Option<bool> {
+        let base = value_of(key.name);
+        let known = self.states.values().find(|known| {
+            let mut names = known.was.iter().map(|(name, _)| name).chain([&known.name]);
+            names.any(|name| value_of(name) == base) && self.fits(known, key)
+        })?;
+        Some(known.source.is_some())
+    }
+
+    /// Whether `value` (the first slot of a source's value state) belongs in `.device` or `.cache`.
+    fn source_place_of(&self, value: u32) -> Place {
+        self.states
+            .get(&value)
+            .map_or(Place::Cache, |known| known.source_place())
+    }
+
+    /// Whether `key` in `Place::Device` belongs to a fetched source answer (and may be trimmed) rather than a plain `saved(in: .device)`.
+    pub(super) fn is_device_answer_key(&self, key: &[u8], pending: Option<&Changes>) -> bool {
+        let Some(parts) = super::room::parts_of(key) else {
+            return false;
+        };
+        let base = value_of(parts.name);
+        if let Some(is_source) = self.state_kind_for(&parts) {
+            return is_source || super::room::is_source_meta(parts.name);
+        }
+        let answer = key_of(&key[..parts.before], base);
+        self.has_device_source_sibling(&answer, pending)
+    }
+
+    pub(super) fn has_device_source_sibling(
+        &self,
+        answer: &[u8],
+        pending: Option<&Changes>,
+    ) -> bool {
+        for suffix in [" updated", " old", " used"] {
+            let sibling = super::room::state_of(answer, suffix);
+            if let Some(changes) = pending
+                && let Some(change) = changes.get(&sibling)
+            {
+                if change.as_ref().is_some_and(|v| v.place == Place::Device) {
+                    return true;
+                }
+                continue;
+            }
+            if matches!(self.saved.find(&sibling), Some((_, Place::Device))) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether the value with this key is private now, also under a name from before.
@@ -602,8 +689,8 @@ impl Store {
             let place = match known.source {
                 None => known.place,
                 Some(_) => match self.saved.find(&key_of(&path, value_of(&name))) {
-                    None | Some((_, Place::Cache)) => Place::Cache,
-                    Some(_) => Place::Files,
+                    Some((_, Place::Files)) => Place::Files,
+                    _ => known.source_place(),
                 },
             };
             let mut open = Open {
@@ -659,11 +746,25 @@ impl Store {
             for (key, _) in self.saved.under(&found) {
                 let was = self.saved.find(key).map_or(open.place, |it| it.1);
                 let moves = to.is_some_and(|to| to != was);
-                if moves && was == Place::Cache {
+                if moves && was == Place::Cache && open.known.source.is_none() {
                     self.changes.insert(time_of_use(&open.key), None);
                 }
                 if moves || open.known.private && !self.saved.is_private(key) {
                     self.moved.insert(found.clone(), (to, open.known.private));
+                }
+            }
+            if open.known.source.as_ref().is_some_and(|it| it.1 == 0)
+                && let Some(to) = to
+            {
+                let used_key = time_of_use(&open.key);
+                if let Some((_, was)) = self.saved.find(&used_key)
+                    && was != to
+                {
+                    if to == Place::Files {
+                        self.changes.insert(used_key, None);
+                    } else {
+                        self.moved.insert(used_key.to_vec(), (Some(to), false));
+                    }
                 }
             }
             self.open.insert((scope, first), open);
@@ -694,7 +795,7 @@ impl Store {
             touch.by = touch.by.filter(|by| !which(by));
         }
         let mut back = vec![];
-        self.left_cache.retain(|_, (scope, value, by)| {
+        self.left_source.retain(|_, (scope, value, by)| {
             let had = by.len();
             by.retain(|by| !which(by));
             if by.is_empty() && had > 0 {
@@ -703,7 +804,8 @@ impl Store {
             !by.is_empty()
         });
         for (scope, value) in back {
-            self.own(scope, value, Place::Cache);
+            let place = self.source_place_of(value);
+            self.own(scope, value, place);
         }
     }
 
@@ -763,7 +865,7 @@ impl Store {
     /// Keeps an entry for each source in which an event set something that isn't over yet.
     fn note_unsure(&mut self, waits: impl Fn(u64) -> bool) {
         // Once one of them is over, what it set stays.
-        self.left_cache
+        self.left_source
             .retain(|_, (_, _, all)| all.iter().all(|by| waits(by.event)));
         let all = std::mem::take(&mut self.unsure);
         let (wait, over): (BTreeSet<_>, _) = all.into_iter().partition(|it| waits(it.1));
@@ -787,7 +889,8 @@ impl Store {
 
     /// The engine emptied the value of a source, so nothing in it belongs to the user any more.
     pub fn emptied(&mut self, scope: u64, value: u32) {
-        self.own(scope, value, Place::Cache);
+        let place = self.source_place_of(value);
+        self.own(scope, value, place);
     }
 
     /// All states of a source are in this place from now on.
@@ -795,6 +898,7 @@ impl Store {
         let Some(name) = self.states.get(&value).map(|it| it.name.clone()) else {
             return;
         };
+        let mut clear_used = None;
         for (_, open) in self.open.range_mut((scope, 0)..=(scope, u32::MAX)) {
             let of = open.known.source.as_ref();
             if open.place != place && of.is_some_and(|it| it.0 == name) {
@@ -802,7 +906,15 @@ impl Store {
                 // All of it goes to the other file.
                 open.changed
                     .extend(open.entries.keys().map(|&entry| entry as u32));
+                if place == Place::Files && of.is_some_and(|it| it.1 == 0) {
+                    clear_used = Some(time_of_use(&open.key));
+                }
             }
+        }
+        if let Some(used_key) = clear_used
+            && self.saved.get(&used_key).is_some()
+        {
+            self.changes.insert(used_key, None);
         }
     }
 
@@ -868,11 +980,11 @@ impl Store {
                 continue;
             };
             self.own(scope, value, Place::Files);
-            if was == Place::Cache {
+            if was != Place::Files {
                 let new = || (scope, value, vec![]);
-                self.left_cache.entry(answer.clone()).or_insert_with(new);
+                self.left_source.entry(answer.clone()).or_insert_with(new);
             }
-            if let Some((_, _, all)) = self.left_cache.get_mut(&answer)
+            if let Some((_, _, all)) = self.left_source.get_mut(&answer)
                 && !all.contains(&by)
             {
                 all.push(by);
@@ -895,7 +1007,7 @@ impl Store {
         for path in std::iter::once(path).chain(older) {
             self.open.retain(|_, open| !open.key.starts_with(&path));
             self.unsure.retain(|it| !it.0.starts_with(&path));
-            self.left_cache.retain(|it, _| !it.starts_with(&path));
+            self.left_source.retain(|it, _| !it.starts_with(&path));
             self.changes.retain(|key, _| !key.starts_with(&path));
             remove(&self.saved, &path, &mut self.changes);
             self.forgotten.push(path);
@@ -925,14 +1037,14 @@ impl Store {
         let set = self.open.values().filter(plain).filter(|open| open.given);
         let set: Vec<Vec<u8>> = set.map(|open| open.key.clone()).collect();
         for key in set {
-            self.used_now(&key, now);
+            self.used_now(&key, Place::Cache, now);
         }
         self.touched.clear();
         self.note_unsure(waits);
         self.move_all();
         let forgotten = std::mem::take(&mut self.forgotten);
         let mut changes = std::mem::take(&mut self.changes);
-        if self.saved.over(&changes) > 0 {
+        if self.over(&changes) > 0 {
             let shown = shown(self);
             self.fit(&mut changes, &shown);
         }
@@ -942,7 +1054,9 @@ impl Store {
         } else if changes.is_empty() && forgotten.is_empty() {
             Ok(())
         } else {
-            self.saved.write(changes, !forgotten.is_empty())
+            let dev = self.device_evictable_if_needed(&changes);
+            self.saved
+                .write_with_evictable(changes, !forgotten.is_empty(), dev)
         };
         if result.is_err() && !forgotten.is_empty() {
             let mut changes = Changes::new();
@@ -963,6 +1077,14 @@ impl Store {
 }
 
 impl Known {
+    /// For a `saved source`: `Place::Device` if requested, otherwise `Place::Cache`.
+    pub(super) fn source_place(&self) -> Place {
+        match self.place {
+            Place::Device => Place::Device,
+            _ => Place::Cache,
+        }
+    }
+
     /// Reads what the files have. Nothing when it doesn't fit.
     fn reader<'a>(&'a self, found: &Found, itself: &'a [u8]) -> Option<Reader<'a>> {
         let shape = found.turn.map_or(self.shape, |turn| turn.shape);

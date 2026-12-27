@@ -55,7 +55,7 @@ impl Given {
 
 /// What a source is, out of its declaration.
 struct Parts<'t> {
-    saved: bool,
+    saved: Option<drip_code::Place>,
     inputs: &'t [Input],
     ty: &'t Type,
     fetch: &'t Body,
@@ -128,8 +128,12 @@ impl<'t> Lower<'t> {
         at
     }
 
-    /// The type of a state, its name, the scope that it's in, and whether it's saved.
-    pub(super) fn source_state(&self, id: Id, own: Own) -> (Type, String, Option<Id>, bool) {
+    /// The type of a state, its name, the scope that it's in, and where it's saved (if at all).
+    pub(super) fn source_state(
+        &self,
+        id: Id,
+        own: Own,
+    ) -> (Type, String, Option<Id>, Option<drip_code::Place>) {
         let parts = self.source_parts(id);
         let (name, ty) = match own {
             Own::Value => ("", self.value_named(id)),
@@ -143,7 +147,12 @@ impl<'t> Lower<'t> {
         };
         let kept = matches!(own, Own::Value | Own::Updated | Own::Old);
         let name = format!("{}{name}", self.types.path(id));
-        (ty, name, self.source_scope(id), parts.saved && kept)
+        (
+            ty,
+            name,
+            self.source_scope(id),
+            parts.saved.filter(|_| kept),
+        )
     }
 
     /// Everything about the value counts for its time too, or an old time would make an empty value look fresh.
@@ -239,7 +248,7 @@ impl<'t> Lower<'t> {
         self.start_source(id, source, age.unwrap_or(parts.fetch));
         self.f.first = true;
         let (ty, _, _, saved) = self.source_state(source, own);
-        if saved {
+        if saved.is_some() {
             let state = self.state_at[&Hidden::Source(source, own)];
             self.keep(state, &ty);
             if own == Own::Value {
@@ -1318,7 +1327,7 @@ pub(crate) fn saved(app: &App) -> Vec<SavedType> {
                 };
                 (ty, false)
             }
-            DeclKind::Source { saved: true, .. } => {
+            DeclKind::Source { saved: Some(_), .. } => {
                 let given = lower.given_by(id);
                 let ty = lower.value_named(id);
                 if !lower.has_own(&lower.types.stored(&ty), &given, &mut vec![]) {

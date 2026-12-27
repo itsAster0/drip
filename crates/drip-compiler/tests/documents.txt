@@ -502,3 +502,8 @@ HERE
 === counts.md: use counts
 >>> app
 HERE
+=== sources.md: saved(in: .device) source passes: [Pass] = fetch_passes() fresh for 12h
+type Pass { key id: text, seat: text }
+fn fetch_passes() -> [Pass]! { [] }
+fn fetch_alerts(id: text) -> [text]! { [] }
+HERE

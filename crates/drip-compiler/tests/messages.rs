@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 108] = [
+const MISTAKES: [(&str, &str, &str); 113] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -391,9 +391,34 @@ const MISTAKES: [(&str, &str, &str); 108] = [
         "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`",
     ),
     (
-        "saved(in: .cache) source a: int = f()",
-        "1:6 A `saved source` has no place of its own",
-        "leave this out. What was fetched is in the cache, and what the user set in it stays",
+        "saved(in: .files) source a: int = f()",
+        "1:12 `files` is no place for a `saved`",
+        "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`",
+    ),
+    (
+        "saved source in .files",
+        "1:18 `files` is no place for a `saved source`",
+        "write `.device` for answers that stay on this phone, or `.cache` for answers the phone may clear",
+    ),
+    (
+        "saved source in device",
+        "1:17 `device` is no place for a `saved source`",
+        "write `.device` for answers that stay on this phone, or `.cache` for answers the phone may clear",
+    ),
+    (
+        "saved in .device",
+        "1:7 A place for all answers is written `saved source in .device`",
+        "write `saved source in .device` (only `saved source` answers use it, not plain `saved` values)",
+    ),
+    (
+        "scope Account(key id: text) saved(in: .device) { }",
+        "1:29 Write `saved source in .device` inside the scope, not on its header",
+        "put `saved source in .device` inside `{ .. }` so it applies only to `saved source` answers, not plain `saved` values",
+    ),
+    (
+        "pub saved source in .device",
+        "1:1 `pub` means nothing here",
+        "leave it out",
     ),
     (
         "saved source a: int",

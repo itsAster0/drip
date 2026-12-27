@@ -2916,3 +2916,33 @@ fn a_page_offers_both_ways_to_read_rows_and_fields() {
         "{text}"
     );
 }
+
+#[test]
+fn app_drip_sets_saved_source_place_for_main_drip() {
+    let files = [
+        ("app.drip", "saved source in .device\n"),
+        (
+            "main.drip",
+            "saved plain = 0\nsaved source tickets: [text] = load()\nsaved(in: .cache) source news: [text] = load()\nfn load() -> [text]! { [\"ok\"] }\nfn main() -> text { \"{plain} {tickets.value.len} {news.value.len}\" }\n",
+        ),
+    ];
+    let (folder, code, text) = drip("source-place", &files, &["build", "main.drip", "out.mod"]);
+    assert_eq!(code, 0, "{text}");
+    let bytes = std::fs::read(folder.join("out.mod")).unwrap();
+    let module = drip_code::decode(&bytes).unwrap();
+    let place = |name: &str| {
+        module
+            .states
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.place)
+    };
+    assert_eq!(place("main.plain"), Some(drip_code::Place::Files));
+    assert_eq!(place("main.tickets"), Some(drip_code::Place::Device));
+    assert_eq!(
+        place("main.tickets updated"),
+        Some(drip_code::Place::Device)
+    );
+    assert_eq!(place("main.tickets old"), Some(drip_code::Place::Device));
+    assert_eq!(place("main.news"), Some(drip_code::Place::Cache));
+}

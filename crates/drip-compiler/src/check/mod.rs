@@ -217,6 +217,10 @@ pub(crate) struct Ctx {
 
 pub(crate) struct Checker<'a> {
     pub settings: drip_code::settings::Settings,
+    /// `saved source in .device` (or `.cache`) in `app.drip`: default for all `saved source` in app files.
+    pub source_place: Option<(drip_code::Place, usize, Span)>,
+    /// `saved source in .device` (or `.cache`) inside a `scope`.
+    pub scope_source_places: HashMap<Id, (drip_code::Place, Span)>,
     pub env_names: HashMap<String, usize>,
     pub plugin_settings: Vec<crate::settings::PluginSetting>,
     pub set_at: HashMap<String, (usize, Span)>,
@@ -616,6 +620,8 @@ impl<'a> Checker<'a> {
             env_names,
             plugin_settings,
             settings,
+            source_place: None,
+            scope_source_places: HashMap::new(),
             set_at,
             trees,
             written,

@@ -272,6 +272,45 @@ impl<'a> Checker<'a> {
                 }
                 return;
             }
+            ItemKind::SourcePlace(place) => {
+                if let Some(scope) = scope {
+                    if let Some(&(_, first)) = self.scope_source_places.get(&scope) {
+                        let scope_name = self.decls[scope].name.clone();
+                        self.error_in(
+                            file,
+                            "E097",
+                            item.span,
+                            format!("`saved source in` is set twice in `{scope_name}`"),
+                            "keep only one line",
+                        )
+                        .note(file, first, "first set here");
+                    } else {
+                        self.scope_source_places.insert(scope, (*place, item.span));
+                    }
+                } else if self.files[file].name != "app"
+                    || matches!(self.files[file].from, From::Plugin)
+                {
+                    self.error_in(
+                        file,
+                        "E097",
+                        item.span,
+                        "Only `app.drip` sets the place for all `saved source` answers",
+                        "move this line into `app.drip`, put it inside a `scope`, or write `saved(in: .device) source` on one source",
+                    );
+                } else if let Some((_, first_file, first_span)) = self.source_place {
+                    self.error_in(
+                        file,
+                        "E097",
+                        item.span,
+                        "`saved source in` is set twice",
+                        "keep only one line",
+                    )
+                    .note(first_file, first_span, "first set here");
+                } else {
+                    self.source_place = Some((*place, file, item.span));
+                }
+                return;
+            }
             ItemKind::Ignore(it) => {
                 if matches!(self.files[file].from, From::Plugin) {
                     let message = "Only the app turns warnings off, and not a plugin";
@@ -1910,7 +1949,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Node::Source(it) => DeclKind::Source {
-                saved: it.saved,
+                saved: it.saved.then(|| self.source_place_of(id, it.place)),
                 inputs: self.inputs(&it.inputs),
                 ty: Type::Wrong,
                 fetch: Body::default(),
@@ -1919,6 +1958,39 @@ impl<'a> Checker<'a> {
             },
             _ => return None,
         })
+    }
+
+    /// Resolves where a `saved source` keeps its answers: explicit place on the source, then
+    /// innermost enclosing scope, then `app.drip` (for app files only), then `.cache`.
+    pub(super) fn source_place_of(
+        &self,
+        id: Id,
+        explicit: Option<drip_code::Place>,
+    ) -> drip_code::Place {
+        if let Some(place) = explicit {
+            return place;
+        }
+        let mut scope = self.decls[id].scope;
+        let mut steps = 0;
+        while let Some(s) = scope {
+            if steps >= self.decls.len() {
+                break;
+            }
+            steps += 1;
+            if let Some(&(place, _)) = self.scope_source_places.get(&s) {
+                return place;
+            }
+            scope = match &self.decls[s].kind {
+                DeclKind::Scope { within, .. } => *within,
+                _ => None,
+            };
+        }
+        if matches!(self.files[self.decls[id].file].from, From::App)
+            && let Some((place, ..)) = self.source_place
+        {
+            return place;
+        }
+        drip_code::Place::Cache
     }
 
     fn function(

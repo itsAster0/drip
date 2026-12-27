@@ -367,6 +367,13 @@ impl Folder {
         files.any(|file| file.windows(text.len()).any(|it| it == text.as_bytes()))
     }
 
+    pub fn files_in(&self, place: &str) -> Vec<String> {
+        std::fs::read_dir(self.0.join(place))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
     /// The phone is short of space.
     pub fn clear_cache(&self) {
         std::fs::remove_dir_all(self.0.join("cache")).unwrap();

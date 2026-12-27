@@ -495,3 +495,17 @@ fn it_offers_display_use_and_sizes() {
         assert!(sizes.iter().any(|it| it == case), "{case} in {sizes:?}");
     }
 }
+
+#[test]
+fn it_offers_saved_places() {
+    for code in [
+        "saved(in: @) source a: int = f()",
+        "saved(in: .@) source a: int = f()",
+        "saved source in @",
+        "saved source in .@",
+        "scope Account(key id: text) {\n  saved source in .@\n}",
+    ] {
+        let got = offered(code);
+        assert_eq!(got, vec![".device*", ".cache*"], "{code}");
+    }
+}

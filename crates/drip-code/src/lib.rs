@@ -598,7 +598,7 @@ pub enum Of {
     State(u32),
 }
 
-/// Where a `saved` is kept. The answer of a `saved source` is always in the cache, whatever this says.
+/// Where a `saved` is kept. For a `saved source`, `Device` keeps its answer in `noBackupFilesDir` and `Cache` (the default) keeps it in `cacheDir`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
 pub enum Place {
     /// With the app's own files. Never cleared, and in a backup.

@@ -539,11 +539,12 @@ impl<I: Interpreter> Live<I> {
             let Some(key) = store.answer(scope, source.value) else {
                 return false;
             };
-            if !store
-                .saved
-                .under(&key)
-                .any(|(k, _)| store.saved.is_cached(k))
-            {
+            if !store.saved.under(&key).any(|(k, _)| {
+                matches!(
+                    store.saved.find(k),
+                    Some((_, drip_code::Place::Cache | drip_code::Place::Device))
+                )
+            }) {
                 return false;
             }
             found = true;

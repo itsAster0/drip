@@ -90,7 +90,7 @@ pub fn add_saved(list: &mut List, app: &App, all: &[SavedType]) {
 /// The names of each `saved source`.
 pub fn all_sources(app: &App) -> impl Iterator<Item = String> {
     let all = (0..app.decls.len())
-        .filter(|&id| matches!(app.decls[id].kind, DeclKind::Source { saved: true, .. }));
+        .filter(|&id| matches!(app.decls[id].kind, DeclKind::Source { saved: Some(_), .. }));
     all.flat_map(|id| saved_names(app, id))
 }
 

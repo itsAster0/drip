@@ -232,7 +232,19 @@ impl Checker<'_> {
                 (kind, format!("{kind}{place} {}", self.typed(id?)))
             }
             ItemKind::Source(it) => {
-                let saved = if it.saved { "saved " } else { "" };
+                let id = id?;
+                let saved = match &self.decls[id].kind {
+                    DeclKind::Source {
+                        saved: Some(Place::Device),
+                        ..
+                    } => "saved(in: .device) ",
+                    DeclKind::Source {
+                        saved: Some(Place::Cache),
+                        ..
+                    } if it.place == Some(Place::Cache) => "saved(in: .cache) ",
+                    DeclKind::Source { saved: Some(_), .. } => "saved ",
+                    _ => "",
+                };
                 let inputs = match (it.inputs.first(), it.inputs.last()) {
                     (Some(first), Some(last)) => {
                         let (start, end) = (first.span.start, last.span.end);
@@ -240,7 +252,7 @@ impl Checker<'_> {
                     }
                     _ => String::new(),
                 };
-                let ty = self.type_of(id?);
+                let ty = self.type_of(id);
                 (
                     "source",
                     format!("{saved}source {}{inputs}: {ty}", it.name.text),

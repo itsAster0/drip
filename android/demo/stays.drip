@@ -1,0 +1,21 @@
+// Keeps `.device` source answers across Android "Clear cache" while `.cache` answers leave.
+use http
+needs Http("tickets.in.example")
+
+saved(in: .device) source passes: text = fetch("https://tickets.in.example/passes") fresh for 12h
+saved(in: .cache) source news: text = fetch("https://tickets.in.example/news") fresh for 12h
+
+fn fetch(url: text) -> text! {
+  let page = Http.get(url) else fail
+  if page.status != 200 { fail("offline") }
+  return page.body
+}
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text(passes.value ?? "no pass", .title)
+    text(news.value ?? "no news")
+  }
+}
+
+fn main() { open(Home()) }

@@ -43,6 +43,7 @@ impl Reader<'_> {
                     | ItemKind::Ignore(_)
                     | ItemKind::Targets(_)
                     | ItemKind::Limit(..)
+                    | ItemKind::SourcePlace(_)
                     | ItemKind::TestEnv(..)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
@@ -516,13 +517,19 @@ impl Reader<'_> {
         }))
     }
 
-    /// `state`, `saved`, `saved(in: .cache)`, `source` or `saved source`.
+    /// `state`, `saved`, `saved(in: .cache)`, `source`, `saved source`, `saved(in: .device) source`, or `saved source in .device`.
     pub(super) fn state_or_source(&mut self) -> Res<ItemKind> {
         let saved = self.is("saved");
         let source = self.is("source");
         let first = self.bump();
         if source {
-            return Ok(ItemKind::Source(self.source(false)?));
+            return Ok(ItemKind::Source(self.source(false, None)?));
+        }
+        if saved && self.kind() == Kind::In {
+            return Err(self.error(
+                "A place for all answers is written `saved source in .device`",
+                "write `saved source in .device` (only `saved source` answers use it, not plain `saved` values)",
+            ));
         }
         let start = self.at;
         let place = if saved && self.kind() == Kind::ParenOpen {
@@ -530,7 +537,7 @@ impl Reader<'_> {
         } else {
             None
         };
-        if saved && self.is("source") && self.ahead(1) == Kind::Name {
+        if saved && self.is("source") && self.ahead(1) == Kind::In {
             if place.is_some() {
                 let span = crate::error::Span {
                     start: self.words[start].start,
@@ -538,12 +545,17 @@ impl Reader<'_> {
                 };
                 self.error_at(
                     span,
-                    "A `saved source` has no place of its own",
-                    "leave this out. What was fetched is in the cache, and what the user set in it stays",
+                    "A `saved source in` line sets the place at the end",
+                    "write `saved source in .device` without `(in: ..)`",
                 );
             }
             self.bump();
-            return Ok(ItemKind::Source(self.source(true)?));
+            self.bump();
+            return Ok(ItemKind::SourcePlace(self.place_name("saved source")?));
+        }
+        if saved && self.is("source") && self.ahead(1) == Kind::Name {
+            self.bump();
+            return Ok(ItemKind::Source(self.source(true, place)?));
         }
         let saved = saved.then(|| place.unwrap_or_default());
         let name = self.lower("a state")?;
@@ -579,7 +591,7 @@ impl Reader<'_> {
         }))
     }
 
-    /// `(in: .cache)`
+    /// `(in: .cache)` or `(in: .device)`
     fn saved_in(&mut self) -> Res<SavedIn> {
         const FIX: &str = "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`";
         self.tighten();
@@ -590,6 +602,18 @@ impl Reader<'_> {
         }
         self.bump();
         self.bump();
+        let place = self.place_name("saved")?;
+        self.expect(Kind::ParenClose, "`)`")?;
+        Ok(place)
+    }
+
+    /// `.cache` or `.device`
+    fn place_name(&mut self, what: &str) -> Res<SavedIn> {
+        let fix = if what == "saved source" {
+            "write `.device` for answers that stay on this phone, or `.cache` for answers the phone may clear"
+        } else {
+            "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`"
+        };
         let place = match (self.kind(), self.text(self.at + 1)) {
             (Kind::Dot, "cache") => SavedIn::Cache,
             (Kind::Dot, "device") => SavedIn::Device,
@@ -598,13 +622,12 @@ impl Reader<'_> {
                     self.bump();
                 }
                 let found = self.found();
-                return Err(self.error(format!("{found} is no place for a `saved`"), FIX));
+                return Err(self.error(format!("{found} is no place for a `{what}`"), fix));
             }
         };
         self.bump();
         self.tighten();
         self.bump();
-        self.expect(Kind::ParenClose, "`)`")?;
         Ok(place)
     }
 
@@ -616,7 +639,7 @@ impl Reader<'_> {
         self.ty().map(Some)
     }
 
-    fn source(&mut self, saved: bool) -> Res<Source> {
+    fn source(&mut self, saved: bool, place: Option<SavedIn>) -> Res<Source> {
         let start = self.at;
         let name = self.lower("a source")?;
         let inputs = if self.kind() == Kind::ParenOpen {
@@ -645,6 +668,7 @@ impl Reader<'_> {
         self.part(PartKind::Dots, start, points);
         Ok(Source {
             saved,
+            place,
             name,
             inputs,
             ty,
@@ -769,20 +793,31 @@ impl Reader<'_> {
     fn scope(&mut self) -> Res<ItemKind> {
         let start = self.bump();
         let head = self.attempt(|r| {
-            Ok((r.capital("a scope")?, r.inputs(true)?, r.within()?, {
-                let (was, points) = r.was(true)?;
-                if !points.is_empty() {
-                    r.part(PartKind::Dots, start, points);
-                }
-                was
-            }))
+            let name = r.capital("a scope")?;
+            let inputs = r.inputs(true)?;
+            let within = r.within()?;
+            let (was, points) = r.was(true)?;
+            if !points.is_empty() {
+                r.part(PartKind::Dots, start, points);
+            }
+            if r.is("saved") {
+                return Err(r.error(
+                    "Write `saved source in .device` inside the scope, not on its header",
+                    "put `saved source in .device` inside `{ .. }` so it applies only to `saved source` answers, not plain `saved` values",
+                ));
+            }
+            Ok((name, inputs, within, was))
         })?;
         let items = self.braces(|r| {
             let at = r.at;
             let item = r.item()?;
             let span = r.word_span(at);
             match item.kind {
-                ItemKind::State(_) | ItemKind::Source(_) | ItemKind::On(_) | ItemKind::Word(_) => {}
+                ItemKind::State(_)
+                | ItemKind::Source(_)
+                | ItemKind::SourcePlace(_)
+                | ItemKind::On(_)
+                | ItemKind::Word(_) => {}
                 ItemKind::Fn(_) | ItemKind::Screen(_) | ItemKind::View(_) => {
                     let fix = "put it after the scope and write `in` and the scope's name before its `{`";
                     r.error_at(span, "Functions, screens and views aren't written inside a scope", fix);

@@ -595,10 +595,7 @@ impl<'t> Lower<'t> {
         let mut saved = None;
         let (mut after, mut source) = (None, None);
         if let Hidden::Source(id, own) = state {
-            saved = self
-                .source_state(*id, *own)
-                .3
-                .then(drip_code::Place::default);
+            saved = self.source_state(*id, *own).3;
             after = self.age_start(*id, *own);
             source = Some(self.source(*id));
         }

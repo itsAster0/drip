@@ -346,10 +346,11 @@ button("Dark") { dark = !dark }          // nothing else to do
 - **A value with something `private` in it is sealed** by the phone's secure store before it goes into the file, all of it. Nothing
   else is different. On another phone it can't be opened, and then it's as if it was never saved. A scope with a private `key` can't
   have a `saved`, because the file finds a value by its key.
-- The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
-  again. It never clears a plain `saved`, and no answer in which the user set something.
+- By default the phone may clear the answer of a `saved source` when it's short of space, because it can be fetched again. Use
+  `saved(in: .device) source`, `saved source in .device` inside a `scope`, or `saved source in .device` in `app.drip` (nearest wins) for
+  answers that must stay when the cache is cleared. Plain `saved` values and answers in which the user set something are never cleared.
 - `saved(in: .cache)` may be cleared by the phone too, and then has its first value again. `saved(in: .device)` stays out of backups.
-  A later release can [change the place](saved.md#where-a-value-is-kept), and nothing is lost.
+  A later release can [change the place](saved.md#where-a-value-is-kept) for any `saved` or `saved source`, and nothing is lost.
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
   so.
 - `Account.forget("23BCE0001")` removes everything saved for that account.

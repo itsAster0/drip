@@ -27,16 +27,26 @@ type Leaves = Reverse<(i64, Vec<u8>)>;
 
 #[derive(Default)]
 pub struct Room {
-    /// What can leave, by the time when it was used, the oldest first.
+    /// What can leave from `.cache`, by the time when it was used, the oldest first.
     leaving: BinaryHeap<Leaves>,
-    /// The last key of a search that goes on.
+    /// The last key of a `.cache` search that goes on.
     search: Option<Vec<u8>>,
     /// How many bytes the cache took when the last search began. Another one would find the same.
     searched_at: Option<usize>,
+    /// What can leave from `.device` (fetched source answers only), oldest unused first.
+    device_leaving: BinaryHeap<Leaves>,
+    /// The last key of a `.device` search that goes on.
+    device_search: Option<Vec<u8>>,
+    /// How many bytes `.device` took when the last `.device` search began.
+    device_searched_at: Option<usize>,
     /// Names of `saved` values to remove, and the last key that was looked at.
     gone: Option<(BTreeSet<String>, Vec<u8>)>,
     /// The last key that was looked at for a value that is private now and isn't sealed.
     plain: Option<Vec<u8>>,
+    /// Incremental sweep moving closed-scope `saved source` answers between `.cache` and `.device`.
+    moving: Option<(Place, Vec<u8>)>,
+    /// Incremental sweep removing orphan `.device` source answers from removed sources.
+    orphans: Option<Vec<u8>>,
     /// The scope and state of each plain `saved` in the cache that a screen shows, in order.
     shown: Vec<(u64, u32)>,
 }
@@ -57,7 +67,7 @@ fn name_in(key: &[u8]) -> Option<(usize, &[u8], usize)> {
 
 pub(super) struct Parts<'a> {
     pub scopes: Vec<Scope<'a>>,
-    before: usize,
+    pub(super) before: usize,
     pub name: &'a [u8],
     end: usize,
 }
@@ -106,7 +116,7 @@ pub(super) fn scopes_in(key: &[u8]) -> Option<(Vec<Scope<'_>>, usize)> {
     Some((scopes, at))
 }
 
-fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
+pub(super) fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
     let (scopes, before) = scopes_in(key)?;
     let mut at = before.checked_add(1)?;
     let size = number(key, &mut at)?;
@@ -166,6 +176,15 @@ pub(super) fn value_of(name: &[u8]) -> &[u8] {
     name.split(|&byte| byte == b' ').next().unwrap_or(name)
 }
 
+/// Whether `name` is a source metadata state (` updated`, ` old`, ` used`, ` unsure`), not a value or ` last`.
+pub(super) fn is_source_meta(name: &[u8]) -> bool {
+    let base = value_of(name);
+    matches!(
+        &name[base.len()..],
+        b" updated" | b" old" | b" used" | b" unsure"
+    )
+}
+
 /// The end of all keys that start with this, which is that of a `saved`. Its records have four bytes more.
 fn end_of(key: &[u8]) -> Vec<u8> {
     [key, &[u8::MAX; 4]].concat()
@@ -185,7 +204,7 @@ fn all_of(answer: &[u8]) -> [Bytes; 5] {
 }
 
 /// The key of a state that belongs to an answer.
-fn state_of(answer: &[u8], state: &str) -> Bytes {
+pub(super) fn state_of(answer: &[u8], state: &str) -> Bytes {
     let (before, name, _) = name_in(answer).expect("it was made from one");
     key_of(&answer[..before], &[name, state.as_bytes()].concat()).into()
 }
@@ -213,14 +232,28 @@ impl Room {
     pub fn look_for_plain(&mut self) {
         self.plain = Some(vec![]);
     }
+
+    /// From now on `move_closed` moves closed-scope `saved source` answers between `.cache` and `.device`.
+    pub fn look_for_moves(&mut self) {
+        self.moving = Some((Place::Cache, vec![]));
+    }
+
+    /// From now on `drop_orphan_device` removes `.device` source answers whose source is gone.
+    pub fn look_for_orphans(&mut self) {
+        self.orphans = Some(vec![]);
+    }
 }
 
 impl Store {
     /// A screen shows this answer now, or did until now.
     pub fn uses(&mut self, answer: &[u8], now: i64) {
         self.room.searched_at = None;
-        if self.saved.is_cached(answer) {
-            self.used_now(answer, now);
+        self.room.device_searched_at = None;
+        if let Some((_, place)) = self.saved.find(answer)
+            && (place == Place::Cache
+                || place == Place::Device && self.is_device_answer_key(answer, None))
+        {
+            self.used_now(answer, place, now);
         }
     }
 
@@ -244,7 +277,7 @@ impl Store {
         all.filter_map(|&(scope, state)| self.answer(scope, state))
     }
 
-    pub(super) fn used_now(&mut self, answer: &[u8], now: i64) {
+    pub(super) fn used_now(&mut self, answer: &[u8], place: Place, now: i64) {
         if now.saturating_sub(used(&self.saved, answer)) >= DAY {
             let key = state_of(answer, USED);
             let bytes = now.to_le_bytes().as_slice().into();
@@ -252,11 +285,31 @@ impl Store {
                 key,
                 Some(crate::saved::Value {
                     bytes,
-                    place: Place::Cache,
+                    place,
                     private: false,
                 }),
             );
         }
+    }
+
+    pub(super) fn device_evictable_if_needed(&self, changes: &Changes) -> (usize, usize) {
+        if !self.saved.near_most(changes) {
+            return (0, 0);
+        }
+        if self.saved.device_size() == 0
+            && !changes
+                .values()
+                .any(|v| v.as_ref().is_some_and(|v| v.place == Place::Device))
+        {
+            return (0, 0);
+        }
+        self.saved
+            .device_evictable_bytes(changes, |key| self.is_device_answer_key(key, Some(changes)))
+    }
+
+    pub(super) fn over(&self, changes: &Changes) -> usize {
+        let dev = self.device_evictable_if_needed(changes);
+        self.saved.over_with(changes, dev)
     }
 
     /// From now on `drop_gone` removes the values with these names.
@@ -334,19 +387,126 @@ impl Store {
         more
     }
 
-    /// Does a bit of the work once the limit is near: looks at some answers, or removes the one that wasn't used for longest. Says whether
-    /// there may be more to do.
+    /// Moves closed-scope `saved source` answers between `.cache` and `.device` when a release changed their place.
+    /// Skipped while a new release is held. Leaves `Place::Files` (user edits) and `was` old names untouched.
+    pub fn move_closed(&mut self) -> bool {
+        if self.saved.is_held() {
+            return false;
+        }
+        let Some((place, mut after)) = self.room.moving.take() else {
+            return false;
+        };
+        let mut changes = Changes::new();
+        let mut done_place = false;
+        for _ in 0..STEP {
+            let Some(key) = self.saved.next_in(place, &after) else {
+                done_place = true;
+                break;
+            };
+            let Some(parts) = parts_of(key) else {
+                after = key.to_vec();
+                continue;
+            };
+            let start = &key[..parts.end];
+            if let Some((target, private)) = self.current_source(&parts)
+                && target != place
+            {
+                let is_value = parts.name.len() == value_of(parts.name).len();
+                self.as_it_is(start, Some(target), is_value && private, &mut changes);
+            }
+            after = end_of(start);
+        }
+        let more = if !done_place && self.saved.next_in(place, &after).is_some() {
+            self.room.moving = Some((place, after));
+            true
+        } else if place == Place::Cache && self.saved.device_size() > 0 {
+            self.room.moving = Some((Place::Device, vec![]));
+            true
+        } else {
+            false
+        };
+        self.saved.move_as_it_is(changes);
+        more
+    }
+
+    /// Removes `.device` source answers whose source was removed by an update (and not named by any `was`).
+    /// Skipped while a new release is held. Never touches plain `saved(in: .device)` values.
+    pub fn drop_orphan_device(&mut self) -> bool {
+        if self.saved.is_held() {
+            return false;
+        }
+        let Some(mut after) = self.room.orphans.take() else {
+            return false;
+        };
+        let mut changes = Changes::new();
+        let mut more = true;
+        for _ in 0..STEP {
+            let Some(key) = self.saved.next_in(Place::Device, &after) else {
+                more = false;
+                break;
+            };
+            let Some(parts) = parts_of(key) else {
+                after = key.to_vec();
+                continue;
+            };
+            let start = &key[..parts.end];
+            let base = value_of(parts.name);
+            let answer = key_of(&key[..parts.before], base);
+            if self.has_device_source_sibling(&answer, None) {
+                match self.state_kind_for(&parts) {
+                    None => {
+                        for k in all_of(&answer) {
+                            self.saved.remove_in(Place::Device, &k, &mut changes);
+                        }
+                    }
+                    Some(false) => {
+                        // Became a plain `saved(in: .device)`: drop only leftover source metadata keys.
+                        for suffix in [" updated", " old", USED] {
+                            let meta = state_of(&answer, suffix);
+                            self.saved.remove_in(Place::Device, &meta, &mut changes);
+                        }
+                    }
+                    Some(true) => {}
+                }
+            }
+            after = end_of(start);
+        }
+        if more {
+            self.room.orphans = Some(after);
+        }
+        if changes.is_empty() {
+            return more;
+        }
+        self.saved.write(changes, false).is_ok() && more
+    }
+
+    /// Does a bit of the work once the limit is near: looks at some answers, or removes the one that wasn't used for longest
+    /// (`.cache` first, then `.device` source answers). Says whether there may be more to do.
     pub fn make_room(&mut self, sources: &Sources) -> bool {
         let near = self.saved.trim_at();
         if self.saved.size() < near {
             return false;
         }
+        let shown = sources.shown(self);
         let mut changes = Changes::new();
         let mut passed = vec![];
-        let step = self.step(&mut changes, &sources.shown(self), &mut passed);
+        let step = self.step_place(Place::Cache, &mut changes, &shown, &mut passed);
         self.room.leaving.extend(passed);
         match step {
-            // It only removes, so no limit is in the way.
+            Step::Free(_, answer) => {
+                self.lose_all(&answer);
+                return self.saved.write(changes, false).is_ok();
+            }
+            Step::Looks => return true,
+            Step::Nothing => {}
+        }
+        if self.saved.device_size() == 0 {
+            return false;
+        }
+        let mut passed = vec![];
+        let step = self.step_place(Place::Device, &mut changes, &shown, &mut passed);
+        self.room.device_leaving.extend(passed);
+        match step {
             Step::Free(_, answer) => {
                 self.lose_all(&answer);
                 self.saved.write(changes, false).is_ok()
@@ -356,35 +516,53 @@ impl Store {
         }
     }
 
-    /// Adds the removal of answers to these changes, until all of it fits. When it can't, nothing leaves.
+    /// Adds the removal of answers to these changes, until all of it fits (`.cache` first, then `.device` source answers).
+    /// When it can't, nothing leaves.
     pub fn fit(&mut self, changes: &mut Changes, shown: &[Vec<u8>]) {
-        let mut over = self.saved.over(changes);
-        if over > self.saved.cache_size() {
+        let mut over = self.over(changes);
+        if over > self.saved.cache_size() + self.saved.device_size() {
             return;
         }
         let mut with = changes.clone();
-        let (mut passed, mut left) = (vec![], vec![]);
-        while over > 0 {
-            match self.step(&mut with, shown, &mut passed) {
-                Step::Free(size, answer) => {
-                    over = over.saturating_sub(size);
-                    left.push(answer);
+        let (mut passed_cache, mut passed_device) = (vec![], vec![]);
+        let mut left: Vec<(Place, Vec<u8>)> = vec![];
+        for place in [Place::Cache, Place::Device] {
+            if place == Place::Device && self.saved.device_size() == 0 {
+                break;
+            }
+            let passed = if place == Place::Cache {
+                &mut passed_cache
+            } else {
+                &mut passed_device
+            };
+            while over > 0 {
+                match self.step_place(place, &mut with, shown, passed) {
+                    Step::Free(size, answer) => {
+                        over = over.saturating_sub(size);
+                        left.push((place, answer));
+                    }
+                    Step::Looks => {}
+                    Step::Nothing => break,
                 }
-                Step::Looks => {}
-                Step::Nothing => break,
             }
         }
-        self.room.leaving.extend(passed);
+        self.room.leaving.extend(passed_cache);
+        self.room.device_leaving.extend(passed_device);
         if over == 0 {
-            for answer in left {
+            for (_, answer) in left {
                 self.lose_all(&answer);
             }
             *changes = with;
         } else {
             // They are still there, and the next event may need less.
-            let all = left.into_iter();
-            let all = all.map(|answer| Reverse((used(&self.saved, &answer), answer)));
-            self.room.leaving.extend(all);
+            for (place, answer) in left {
+                let item = Reverse((used(&self.saved, &answer), answer));
+                if place == Place::Cache {
+                    self.room.leaving.push(item);
+                } else {
+                    self.room.device_leaving.push(item);
+                }
+            }
         }
     }
 
@@ -395,20 +573,52 @@ impl Store {
         }
     }
 
-    /// Looks at some answers, or adds the removal of one. Not one that is shown or changes just now: those go to `passed`, because they
-    /// can leave later. What the user set isn't among them at all.
-    fn step(&mut self, changes: &mut Changes, shown: &[Vec<u8>], passed: &mut Vec<Leaves>) -> Step {
-        if let Some(after) = self.room.search.take() {
-            self.room.search = self.look(after);
+    /// Looks at some answers in `place`, or adds the removal of one. Not one that is shown or changes just now: those go to `passed`,
+    /// because they can leave later. What the user set (`Place::Files`) and plain `saved(in: .device)` values aren't among them at all.
+    fn step_place(
+        &mut self,
+        place: Place,
+        changes: &mut Changes,
+        shown: &[Vec<u8>],
+        passed: &mut Vec<Leaves>,
+    ) -> Step {
+        let search = if place == Place::Cache {
+            self.room.search.take()
+        } else {
+            self.room.device_search.take()
+        };
+        if let Some(after) = search {
+            let next = self.look_in(place, after);
+            if place == Place::Cache {
+                self.room.search = next;
+            } else {
+                self.room.device_search = next;
+            }
             return Step::Looks;
         }
-        while let Some(Reverse((time, answer))) = self.room.leaving.pop() {
+        loop {
+            let next = if place == Place::Cache {
+                self.room.leaving.pop()
+            } else {
+                self.room.device_leaving.pop()
+            };
+            let Some(Reverse((time, answer))) = next else {
+                break;
+            };
             let all = all_of(&answer);
             let changes_now = |key: &Bytes| super::store::under(changes, key).next().is_some();
             // It was found a while ago, and somebody used it since.
             let now = used(&self.saved, &answer);
             if now != time {
-                self.room.leaving.push(Reverse((now, answer)));
+                let item = Reverse((now, answer));
+                if place == Place::Cache {
+                    self.room.leaving.push(item);
+                } else {
+                    self.room.device_leaving.push(item);
+                }
+                continue;
+            }
+            if place == Place::Device && !self.is_device_answer_key(&answer, None) {
                 continue;
             }
             if shown.contains(&answer) || all.iter().any(changes_now) {
@@ -417,38 +627,56 @@ impl Store {
             }
             let mut free = 0;
             for key in &all {
-                free += self.saved.remove_cached(key, changes);
+                free += self.saved.remove_in(place, key, changes);
             }
             if free > 0 {
                 return Step::Free(free, answer);
             }
         }
-        let size = Some(self.saved.cache_size());
-        if self.room.searched_at == size {
+        let size = Some(if place == Place::Cache {
+            self.saved.cache_size()
+        } else {
+            self.saved.device_size()
+        });
+        let searched_at = if place == Place::Cache {
+            &mut self.room.searched_at
+        } else {
+            &mut self.room.device_searched_at
+        };
+        if *searched_at == size {
             return Step::Nothing;
         }
-        self.room.searched_at = size;
+        *searched_at = size;
         // The search finds them again.
         passed.clear();
-        self.room.search = Some(vec![]);
+        if place == Place::Cache {
+            self.room.search = Some(vec![]);
+        } else {
+            self.room.device_search = Some(vec![]);
+        }
         Step::Looks
     }
 
-    /// Finds the next answers in the files, and gives where to go on. This steps over the records in them.
-    fn look(&mut self, mut after: Vec<u8>) -> Option<Vec<u8>> {
+    /// Finds the next evictable answers in `place`, and gives where to go on. This steps over the records in them.
+    fn look_in(&mut self, place: Place, mut after: Vec<u8>) -> Option<Vec<u8>> {
         for _ in 0..STEP {
-            let key = self.saved.next_in(Place::Cache, &after)?;
+            let key = self.saved.next_in(place, &after)?;
             let Some((before, name, end)) = name_in(key) else {
                 after = key.to_vec();
                 continue;
             };
             let value = value_of(name);
             let answer = key_of(&key[..before], value);
+            let in_place = matches!(self.saved.find(&answer), Some((_, p)) if p == place);
+            let eligible = place == Place::Cache || self.is_device_answer_key(&answer, None);
             // Each answer once. Without its value the rest of it goes too.
-            if value.len() == name.len() || !self.saved.is_cached(&answer) {
-                self.room
-                    .leaving
-                    .push(Reverse((used(&self.saved, &answer), answer)));
+            if eligible && (value.len() == name.len() || !in_place) {
+                let item = Reverse((used(&self.saved, &answer), answer));
+                if place == Place::Cache {
+                    self.room.leaving.push(item);
+                } else {
+                    self.room.device_leaving.push(item);
+                }
             }
             after = end_of(&key[..end]);
         }

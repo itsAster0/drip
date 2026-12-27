@@ -189,6 +189,41 @@ pub fn choices(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> 
     let dot = before
         .last()
         .filter(|it| it.kind == Kind::Dot && it.end == start);
+    let place_before = if dot.is_some() {
+        &before[..before.len() - 1]
+    } else {
+        &before[..]
+    };
+    let asks_saved_place = match place_before {
+        [.., a, b, c, d]
+            if word(a) == "saved"
+                && b.kind == Kind::ParenOpen
+                && c.kind == Kind::In
+                && d.kind == Kind::Colon =>
+        {
+            true
+        }
+        [.., a, b, c] if word(a) == "saved" && word(b) == "source" && c.kind == Kind::In => true,
+        _ => false,
+    };
+    if asks_saved_place {
+        return vec![
+            Choice {
+                name: ".device".into(),
+                ty: String::new(),
+                kind: "place",
+                doc: Some("Stays on this phone, out of backups, never cleared by Android.".into()),
+                fits: true,
+            },
+            Choice {
+                name: ".cache".into(),
+                ty: String::new(),
+                kind: "place",
+                doc: Some("May be cleared when the phone is short of space.".into()),
+                fits: true,
+            },
+        ];
+    }
     // `stop.` and `f().`, but not the dot of `.Tue` (such as `f(.@)`).
     let owner = dot.and_then(|dot| {
         before.iter().rev().nth(1).filter(|it| {

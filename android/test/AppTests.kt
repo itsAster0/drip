@@ -346,6 +346,25 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "stays: clear cache keeps saved device sources offline" to {
+        shows("Seat 14A — Gate B3")
+        shows("Lounge open until 22:00")
+        close()
+        val deviceFiles = File(runner.targetContext.noBackupFilesDir, "saved").list().orEmpty()
+        val cacheFiles = File(runner.targetContext.cacheDir, "saved").list().orEmpty()
+        check(deviceFiles.any { it.startsWith("device-") }) { "no device file: ${deviceFiles.toList()}" }
+        check(cacheFiles.any { it.startsWith("cache-") }) { "no cache file: ${cacheFiles.toList()}" }
+        // Simulate Android "Clear cache" and going offline.
+        File(runner.targetContext.cacheDir, "saved").deleteRecursively()
+        Vtop.online = false
+        World(runner, "stays").run {
+            shows("Seat 14A — Gate B3")
+            shows("no news")
+            close()
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "signin: an answer comes to the new activity" to {
         write("23BCE0001", "Registration number")
         write("secret", "Password")

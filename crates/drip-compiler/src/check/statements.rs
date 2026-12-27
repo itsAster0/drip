@@ -705,7 +705,7 @@ impl<'a> Checker<'a> {
             self.within(id, |c| c.can_be_saved_there(id, name, &ty, span));
         }
         self.decls[id].kind = DeclKind::Source {
-            saved: it.saved,
+            saved: it.saved.then(|| self.source_place_of(id, it.place)),
             inputs,
             ty,
             fetch,

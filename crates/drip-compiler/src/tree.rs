@@ -42,6 +42,8 @@ pub enum ItemKind {
     /// `targets android-arm64, android-arm32`: what the app is built for.
     Targets(Vec<Name>),
     Limit(String, String, String),
+    /// `saved source in .device` in `app.drip` or inside a `scope`.
+    SourcePlace(Place),
     Settings(Option<Name>, Vec<Setting>),
     Env {
         binding: Let,
@@ -125,6 +127,8 @@ pub struct State {
 #[derive(Clone, Debug)]
 pub struct Source {
     pub saved: bool,
+    /// Explicit place on `saved(in: ..) source`, if written.
+    pub place: Option<Place>,
     pub name: Name,
     pub inputs: Vec<Field>,
     pub ty: Option<Ty>,

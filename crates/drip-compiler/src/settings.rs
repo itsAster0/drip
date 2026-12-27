@@ -726,4 +726,113 @@ pub effect Wire { send(tries: int = settings.tries) -> int }
             checked.errors
         );
     }
+
+    #[test]
+    fn saved_source_places_follow_nearest_wins_and_leave_plain_saved_alone() {
+        use crate::typed::DeclKind;
+        use drip_code::Place;
+        let app_text = "use main\nuse extra\nsaved source in .device\n";
+        let main_text = r#"fn load() -> int! { 1 }
+saved plain = 0
+saved source from_app: int = load()
+saved(in: .cache) source cached_here: int = load()
+saved(in: .device) source explicit_device: int = load()
+
+scope Account(key id: text) {
+  saved source in .cache
+  saved note = ""
+  saved source from_scope: int = load()
+  saved(in: .device) source override_scope: int = load()
+}
+
+scope Trip(key code: text) in Account {
+  saved source from_outer: int = load()
+}
+
+scope Offline(key code: text) in Account {
+  saved source in .device
+  saved source from_inner: int = load()
+}
+"#;
+        let plugin_text = "fn load() -> int! { 1 }\npub saved source from_plugin: int = load()\n";
+        let checked = check(&[
+            Source {
+                name: "app",
+                text: app_text,
+                plugin: false,
+            },
+            Source {
+                name: "main",
+                text: main_text,
+                plugin: false,
+            },
+            Source {
+                name: "extra",
+                text: plugin_text,
+                plugin: true,
+            },
+        ]);
+        let built = checked
+            .app
+            .unwrap_or_else(|| panic!("{:?}", checked.errors));
+        let place_of = |name: &str| {
+            built
+                .decls
+                .iter()
+                .find(|d| d.name == name)
+                .and_then(|d| match &d.kind {
+                    DeclKind::State { saved, .. } => *saved,
+                    DeclKind::Source { saved, .. } => *saved,
+                    _ => None,
+                })
+        };
+        assert_eq!(place_of("plain"), Some(Place::Files));
+        assert_eq!(place_of("note"), Some(Place::Files));
+        assert_eq!(place_of("from_app"), Some(Place::Device));
+        assert_eq!(place_of("cached_here"), Some(Place::Cache));
+        assert_eq!(place_of("explicit_device"), Some(Place::Device));
+        assert_eq!(place_of("from_scope"), Some(Place::Cache));
+        assert_eq!(place_of("override_scope"), Some(Place::Device));
+        assert_eq!(place_of("from_outer"), Some(Place::Cache));
+        assert_eq!(place_of("from_inner"), Some(Place::Device));
+        assert_eq!(place_of("from_plugin"), Some(Place::Cache));
+
+        // Formatter preserves all three forms cleanly.
+        assert_eq!(format(app_text).unwrap(), app_text);
+        let fmt_src = "saved(in: .device) source a: int = f()\nsaved(in: .cache) source b: int = f()\n\nscope S(key id: text) {\n  saved source in .device\n  saved source c: int = f()\n}\n";
+        assert_eq!(format(fmt_src).unwrap(), fmt_src);
+
+        // Wrong placements and duplicates are refused with E097.
+        let non_app = check(&[Source {
+            name: "main",
+            text: "saved source in .device\n",
+            plugin: false,
+        }]);
+        assert!(non_app.errors.iter().any(|e| e.code == "E097"));
+
+        let in_plugin = check(&[Source {
+            name: "app",
+            text: "saved source in .device\n",
+            plugin: true,
+        }]);
+        assert!(in_plugin.errors.iter().any(|e| e.code == "E097"));
+
+        let dup_app = app("saved source in .device\nsaved source in .cache\n");
+        assert!(
+            dup_app
+                .errors
+                .iter()
+                .any(|e| e.code == "E097" && e.notes.len() == 1)
+        );
+
+        let dup_scope = app(
+            "scope A(key id: text) {\n  saved source in .device\n  saved source in .cache\n}\n",
+        );
+        assert!(
+            dup_scope
+                .errors
+                .iter()
+                .any(|e| e.code == "E097" && e.notes.len() == 1)
+        );
+    }
 }

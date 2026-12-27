@@ -45,6 +45,9 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
             "https://marks.example.com/marks" -> said(MARKS, 200, "")
             // For `report.drip`.
             "https://campus.example.com/courses" -> said((1..150).joinToString("\n") { "Course $it|${it * 7 % 100}" }, 200, "")
+            // For `stays.drip`.
+            "https://tickets.in.example/passes" -> said("Seat 14A — Gate B3", 200, "")
+            "https://tickets.in.example/news" -> said("Lounge open until 22:00", 200, "")
             else -> said("a picture", 401, "")
         }
     }

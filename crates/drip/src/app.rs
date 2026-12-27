@@ -324,6 +324,7 @@ impl App {
                 matches!(
                     i.kind,
                     ItemKind::Limit(..)
+                        | ItemKind::SourcePlace(..)
                         | ItemKind::Settings(..)
                         | ItemKind::Env { .. }
                         | ItemKind::TestEnv(..)

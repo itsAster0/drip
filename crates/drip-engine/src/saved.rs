@@ -256,6 +256,11 @@ impl Saved {
         self.held.get_or_insert_default();
     }
 
+    /// Whether changes are currently held in memory pending [`Saved::let_go`].
+    pub(crate) fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
     /// The release stays, so what it changed may be written.
     pub fn let_go(&mut self) {
         if let Some(batch) = self.held.take() {
@@ -274,6 +279,7 @@ impl Saved {
             .map(|(value, place)| (&**value, place))
     }
 
+    #[cfg(test)]
     pub(crate) fn is_cached(&self, key: &[u8]) -> bool {
         self.values.side(Place::Cache).map.contains_key(key)
     }
@@ -291,10 +297,10 @@ impl Saved {
         places.filter_map(|place| self.next_in(place, after)).min()
     }
 
-    /// Adds the removal of all in the cache that starts with this, and gives how many bytes that takes now.
-    pub(crate) fn remove_cached(&self, prefix: &[u8], changes: &mut Changes) -> usize {
+    /// Adds the removal of all in `place` that starts with this, and gives how many bytes that takes now.
+    pub(crate) fn remove_in(&self, place: Place, prefix: &[u8], changes: &mut Changes) -> usize {
         let from = (Bound::Included(prefix), Bound::Unbounded);
-        let all = self.values.side(Place::Cache).map.range::<[u8], _>(from);
+        let all = self.values.side(place).map.range::<[u8], _>(from);
         let all = all.take_while(|(key, _)| key.starts_with(prefix));
         let mut size = 0;
         for (key, value) in all {
@@ -311,6 +317,49 @@ impl Saved {
 
     pub(crate) fn cache_size(&self) -> usize {
         self.values.side(Place::Cache).size
+    }
+
+    pub(crate) fn device_size(&self) -> usize {
+        self.values.side(Place::Device).size
+    }
+
+    /// Whether `self.size() + new` could exceed `self.most`, so exact accounting is needed.
+    pub(crate) fn near_most(&self, changes: &Changes) -> bool {
+        let new: usize = changes
+            .iter()
+            .filter_map(|(key, change)| Some(size_of(key, &change.as_ref()?.bytes)))
+            .sum();
+        self.size() + new > self.most
+    }
+
+    /// How many bytes in `Place::Device` belong to evictable source answers before and after `changes`.
+    pub(crate) fn device_evictable_bytes(
+        &self,
+        changes: &Changes,
+        is_answer: impl Fn(&[u8]) -> bool,
+    ) -> (usize, usize) {
+        let side = self.values.side(Place::Device);
+        let mut before = 0usize;
+        for (key, value) in &side.map {
+            if is_answer(key) {
+                before += size_of(key, value);
+            }
+        }
+        let mut after = before;
+        for (key, change) in changes {
+            if let Some(old) = side.map.get(key)
+                && is_answer(key)
+            {
+                after -= size_of(key, old);
+            }
+            if let Some(new) = change
+                && new.place == Place::Device
+                && is_answer(key)
+            {
+                after += size_of(key, &new.bytes);
+            }
+        }
+        (before, after)
     }
 
     pub fn configure(&mut self, s: drip_code::settings::Settings) {
@@ -330,25 +379,24 @@ impl Saved {
     }
 
     /// How many bytes have to go before these changes fit. What makes it smaller is always fine. For a while an eighth more than the limit
-    /// is fine too, when that much is in the cache: an event doesn't wait until it's removed. What isn't in the cache can never be removed
-    /// for others, so that alone has to be within the limit.
-    pub(crate) fn over(&self, changes: &Changes) -> usize {
-        let new = changes
-            .iter()
-            .filter_map(|(key, change)| Some((key, change.as_ref()?)));
-        let new: usize = new.map(|(key, value)| size_of(key, &value.bytes)).sum();
-        // Most of the time there is much room, and nothing has to be looked up for that.
-        if self.size() + new <= self.most {
+    /// is fine too, when that much can be trimmed (`.cache` and `.device` source answers): an event doesn't wait until it's removed. What
+    /// can never be trimmed (plain `saved`, plain `saved(in: .device)` and user-edited answers) alone has to be within the limit.
+    pub(crate) fn over_with(&self, changes: &Changes, evictable_device: (usize, usize)) -> usize {
+        if !self.near_most(changes) {
             return 0;
         }
         let sizes = self.values.size_after(changes);
         let size: usize = sizes.iter().sum();
         let over = size.saturating_sub(self.most);
-        let stays = size - sizes[Place::Cache as usize];
-        if stays > self.most && stays > self.size() - self.cache_size() {
+        let (dev_before, dev_after) = evictable_device;
+        let evictable_before = self.cache_size() + dev_before;
+        let evictable_after = sizes[Place::Cache as usize] + dev_after;
+        let stays = size.saturating_sub(evictable_after);
+        let stays_before = self.size().saturating_sub(evictable_before);
+        if stays > self.most && stays > stays_before {
             return over;
         }
-        if size <= self.size() || over <= self.cache_size().min(self.most / 8) {
+        if size <= self.size() || over <= evictable_before.min(self.most / 8) {
             return 0;
         }
         over
@@ -379,13 +427,22 @@ impl Saved {
     /// doesn't wait for the disk; what goes wrong there is in [`Saved::trouble`]. With `forget`, new files are written, so that
     /// nothing of what these changes remove stays in the old ones. It's gone from the disk after a `flush` that went well.
     pub fn write(&mut self, changes: Changes, forget: bool) -> Result<(), Error> {
+        self.write_with_evictable(changes, forget, (0, 0))
+    }
+
+    pub(crate) fn write_with_evictable(
+        &mut self,
+        changes: Changes,
+        forget: bool,
+        evictable_device: (usize, usize),
+    ) -> Result<(), Error> {
         for (key, change) in &changes {
             let size = change.as_ref().map_or(0, |v| size_of(key, &v.bytes));
             if size > self.each && !self.get(key).is_some_and(|old| size <= size_of(key, old)) {
                 return Err(Error::ValueTooLarge(size, self.each));
             }
         }
-        let over = self.over(&changes);
+        let over = self.over_with(&changes, evictable_device);
         if over > 0 {
             return Err(Error::StoreTooLarge(self.most + over, self.most));
         }

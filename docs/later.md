@@ -7,7 +7,7 @@ later breaks no code.
 | Feature | Example | Waits for |
 |---|---|---|
 | Tools: "may pause" next to each call | Shown in the editor, as a hint. [`drip lsp`](editor.md) says it for the name under the cursor | Someone who misses it |
-| Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
+| Named places and custom stores behind `saved` | `place offline { in: .device  folder: "offline"  limit: 20 MB }`, `place synced with cloud_store(..)`, `Saved.size(offline)`, `Saved.clear(offline)` | An app or plugin that needs per-place budgets or a custom store. Step 1 (`.device` / `.cache` on sources, scopes and `app.drip`) is built; see [Named places and custom stores](#named-places-and-custom-stores) |
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
 | The web, desktop | [Other screens](#other-screens) | The same |
 | Build targets | [`--target`](#targets) | See [next](#next) |
@@ -64,7 +64,7 @@ each begins with a design.
 | 13 | More for the `canvas`, together with 6 | [It's there](views.md#labels-gradients-and-dashes): `labels` following canvas size and letter scale, linear/radial/arc gradients, dashes on figures and `box` borders, tried on a line chart, gauge and timeline |
 | 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
 | 15 | One place for the plugins that come with Drip | [It's there](plugins.md): all shipped plugins live in `plugins/`, embedded in `drip`, with `drip plugin`, `add`, `status` and `sync`, `drip.plugins`, `drip new` integration and sample-parity checks |
-| 16 | More of these plugins | [Screen lock](phone.md#screen-lock), clipboard, touch feedback, opening other apps and [choosing photos and files](phone.md#choosing-files) work. For uploads, add one multipart file field to `http` that streams a private `Image` with a name, MIME type and byte limit to an allowed host. Then network and battery, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
+| 16 | More of these plugins | The clipboard, touch feedback, opening other apps, [choosing photos and files](phone.md#choosing-files), network and battery, [screen lock](phone.md#screen-lock) and [web sockets](sockets.md) work. Next are uploads: one multipart file field in `http` that streams a private `Image` with a name, MIME type and byte limit to an allowed host. Then camera and QR codes, then sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | [They're there](settings.md#environment-at-build-time) |
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
 | 19 | [Motion between screens](#motion) | Keyed `for`, `shared: key` (same-screen and between screens, with the back gesture), `on scroll.past`, [springs](views.md#springs) and [whole-screen transitions](views.md#screens-coming-and-going) are there. Left: a pager that shows its neighbours, and numbers that count. Tried on one app with the rest, with frame times |
@@ -275,15 +275,72 @@ What each has to get right:
 
 Outings, Wrapped and Community are the apps to try them on, because each uses several at once.
 
-## Another store behind `saved`
+## Named places and custom stores
 
-The owner's idea of 24 December 2026: the files of [saved.md](saved.md) as one store of several, as `Vault` is for secrets. **The engine's side is there:** [the interface,
-its promises, and one set of tests for every store](saved.md#another-store). Not there yet is `store Synced with cloud_store(..)` in `app.drip`, and the call that brings
-a plugin's store into the app on the phone. They wait for a plugin that needs them, because:
+**One idea** covers three later needs that used to sit apart: named places with their own folder and budget, setting a place for a whole scope,
+and plugging another `Store` behind `saved`.
 
-- **SQLite gains nothing here.** All values are in memory, so nobody ever asks the store a question. Tables that are too large for that are a plugin with effects.
-- **A store that syncs is more than a store.** Two phones change the same value, and someone has to decide which wins. That belongs above `saved`: `on notes.changed` sends,
-  and a `source` brings what others changed. It works today, and shows an error where there is one.
+### How it looks in `app.drip` and code
+
+A `place` declared in `app.drip` is a named storage bucket — either backed by one of the phone's built-in folders with its own subfolder and
+byte cap, or backed by a plugin's [`Store`](saved.md#another-store):
+
+```
+// In app.drip: a folder and a cap of its own
+place offline { in: .device  folder: "offline"  limit: 20 MB }
+
+// In app.drip: a store brought by a plugin (replaces separate `store Synced with ..`)
+place synced with cloud_store(..)
+```
+
+Every `saved`, `saved source`, `scope` and `app.drip` default names a place in the same way:
+
+```
+// One source or value
+saved(in: offline) source map_areas(region: text): [Area] = fetch_area(region)
+saved(in: synced) draft = ""
+
+// A whole scope (nearest wins: declaration, innermost scope, outer scope, app.drip)
+scope Account(key id: text) {
+  saved source in offline        // fetched answers in this scope
+  saved in synced                // plain `saved` values in this scope (optional step 2)
+}
+
+// Inspecting and clearing a named place from a screen (e.g. "Offline maps: 14 MB — Clear")
+let used = Saved.size(offline)
+Saved.clear(offline)
+```
+
+### Rules
+
+- **Built-ins are just predefined places:** the default (`filesDir`), `.device` (`noBackupFilesDir`), and `.cache` (`cacheDir`). A named
+  `place` adds a subfolder under its base (`in: .device` or `in: .cache`), its own byte cap (`limit`, at most `saved`), and its own eviction
+  pool (oldest unused answers first, never what is on screen or edited by the user).
+- **`Saved.size(p)` and `Saved.clear(p)`** take only a declared `place` (checked at build time). `Saved.clear(offline)` removes fetched
+  answers and plain values placed in `offline` without touching anything in `filesDir` or other places; user edits inside a source answer
+  still live in `filesDir` and survive.
+- **Plugin `Store`s** use the same `place <name> with <plugin_store>(..)` form and keep the same [promises](saved.md#another-store) checked by
+  `promises::check`. A store that syncs across phones still belongs above `saved` (`on notes.changed` + `source`), because conflict resolution
+  is app logic.
+- **Moving a value or source between any two places** (`.cache`, `.device`, `offline`, `synced`) needs no `was` and loses nothing, because the
+  place is never part of a key.
+
+### Why step 1 doesn't get in its way
+
+Step 1 (`saved(in: .device) source`, `saved source in .device` inside a `scope` and in `app.drip`) was chosen so step 2 is a pure extension:
+
+1. **Syntax:** every form already takes a place after `in:` or `in`. Step 2 only allows a declared `place` identifier wherever `.device` or
+   `.cache` stands today.
+2. **Scope clarity:** step 1 writes `saved source in .device` inside `scope { .. }` instead of overloading `scope Foo saved(in: .device)`. That
+   keeps `saved in <place>` completely free if step 2 adds a scope-wide place for plain `saved` values.
+3. **Precedence:** nearest-wins (`source` -> innermost `scope` -> outer `scope` -> `app.drip` -> `.cache`) works unchanged with named places.
+4. **Limits:** step 1 reuses the existing global `saved` / `saved warn at` limits without adding a one-off `saved device` setting that would
+   clash with per-place `limit: 20 MB`.
+5. **Module and files:** `ScopeState.place` encodes `0 = Files`, `1 = Device`, `2 = Cache`. Step 2 appends a `places` table to the module and
+   assigns indices `3..` to named places without changing keys or records.
+
+Not built yet: waits for an app that needs separate offline storage budgets or a plugin-backed store. **SQLite still gains nothing here**,
+because all `saved` values live in memory before the first screen; large queryable tables belong in a plugin such as `table`.
 
 ## One feature, many backends
 
@@ -295,7 +352,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 1 | Logs and bugs | `log` and `span` belong to the language, because the build refuses private values there. Where they go is a plugin: `answer Log with ..`, `answer Bugs with ..` | Done, see [native.md](native.md#the-log-and-bugs) |
 | 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
 | 3 | Policies for sources | **Works today**, as a function | Nothing |
-| 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |
+| 4 | A place for a whole scope | Built for `saved source` (`saved source in .device` inside a `scope`); plain `saved in <place>` waits for [named places](#named-places-and-custom-stores) | Nothing for step 1; step 2 adds `place` |
 | 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | [The engine runs a job without a screen](native.md#an-engine-without-a-screen), and in a test `Clock.move(2h)` runs what is due. [Done](phone.md#jobs-at-a-moment) |
 | 6 | Settings from a server, and trying something with a part of the users | A plugin, all in Drip: a `saved source` of a type whose fields have defaults | Nothing |
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |

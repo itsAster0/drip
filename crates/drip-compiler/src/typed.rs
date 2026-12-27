@@ -285,7 +285,8 @@ pub enum DeclKind {
         restart: Option<Body>,
     },
     Source {
-        saved: bool,
+        /// Where a `saved source` keeps its answers (`Place::Cache` or `Place::Device`), or `None` for an unsaved `source`.
+        saved: Option<drip_code::Place>,
         inputs: Rc<[Input]>,
         /// What one good answer is.
         ty: Type,

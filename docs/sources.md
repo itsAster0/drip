@@ -145,12 +145,17 @@ What there is to know:
 
 ## On the phone
 
-`value`, `updated` and `old` of a `saved source` have [shapes](saved.md#what-a-saved-looks-like) like any `saved`. After a restart the value is there before
-the first screen, isn't loading, and is as old as it is. [kept.rs](../crates/drip-compiler/tests/kept.rs) tests it.
+`value`, `updated` and `old` of a `saved source` have [shapes](saved.md#what-a-saved-looks-like) like any `saved`. Their `place` in the module
+is `.cache` by default or `.device` when set by `saved(in: .device) source`, `saved source in .device` inside a `scope`, or `saved source in
+.device` in `app.drip` (nearest wins). After a restart the value is there before the first screen, isn't loading, and is as old as it is.
+[kept.rs](../crates/drip-compiler/tests/kept.rs) and [places.rs](../crates/drip-compiler/tests/places.rs) test it.
 
+- **`.device` answers stay when Android clears the cache** (in `noBackupFilesDir`, out of backups), are sealed when `private`, and are removed
+  by `Account.forget` and `keep for` just like `.cache`. Changing a source between `.cache` and `.device` needs no new name and loses nothing.
 - **When the app ended in the middle of an event that had set something in it**, it's old at the next start: see
   [Not sure after a crash](saved.md#not-sure-after-a-crash).
-- **When the phone needs the space**, answers go, those not used for longest first, but [never what the user set](saved.md#limits).
+- **When the phone needs saved room**, `.cache` goes first and then unused `.device` answers, those not used for longest first, and
+  [never what is shown or what the user set](saved.md#limits). Unused `.device` answers from sources removed by an update are cleaned up while idle.
 - **When the type changed** so that the value doesn't fit, it counts as never fetched, whatever its time says.
 - **`drip release` compares its type and its name** with older releases only when a field in it [belongs to the
   app](#fields-that-the-answer-leaves-out), because nothing brings that back. Then the rules are those of [any
