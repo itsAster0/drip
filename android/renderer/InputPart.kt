@@ -57,8 +57,11 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
             text.subSequence(start, start + cut)
         })
         setOnEditorActionListener { _, action, event ->
-            // Android goes to the next field by itself.
-            if (action == EditorInfo.IME_ACTION_NEXT) return@setOnEditorActionListener false
+            if (action == EditorInfo.IME_ACTION_NEXT) {
+                // The form may have changed since the keyboard opened.
+                if (isFocused && nextField()?.requestFocus() != true) restart()
+                return@setOnEditorActionListener true
+            }
             val oneLine = form?.lines == 1
             // A real keyboard sends the key twice, down and up.
             if (oneLine && (event == null || event.action == KeyEvent.ACTION_DOWN)) node?.let(screen.events::submit)
@@ -126,7 +129,6 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
             form.enter == 3 -> EditorInfo.IME_ACTION_GO
             form.enter == 4 || form.kind == 6 -> EditorInfo.IME_ACTION_SEARCH
             form.enter == 5 -> EditorInfo.IME_ACTION_SEND
-            // Then Android asks whether there is a field below, and says "next" or "done".
             else -> EditorInfo.IME_ACTION_UNSPECIFIED
         } or if (form.exact) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
         val hint = HINTS[form.purpose]
@@ -178,9 +180,28 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     /** The keyboard begins anew with what the field holds now. */
     fun restart() = screen.restartInput(this)
 
+    // Use the same reading order and dialog boundary as Tab, but skip buttons and never wrap.
+    private fun nextField(): InputPart? {
+        val stops = screen.root.getFocusables(FOCUS_FORWARD)
+        val here = stops.indexOf(this)
+        if (here < 0) return null
+        for (i in here + 1 until stops.size) {
+            val field = stops[i] as? InputPart ?: continue
+            if (field.isEnabled && field.isShown) return field
+        }
+        return null
+    }
+
     override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
         composing?.letGo()
         composing = super.onCreateInputConnection(info)?.let { Composing(it, this) }
+        val action = imeOptions and EditorInfo.IME_MASK_ACTION
+        if (action == EditorInfo.IME_ACTION_UNSPECIFIED || action == EditorInfo.IME_ACTION_NEXT) {
+            val next = nextField() != null
+            val flags = info.imeOptions and (EditorInfo.IME_MASK_ACTION or EditorInfo.IME_FLAG_NAVIGATE_NEXT).inv()
+            info.imeOptions = flags or if (next) EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NAVIGATE_NEXT
+                else EditorInfo.IME_ACTION_DONE
+        }
         return composing
     }
 
