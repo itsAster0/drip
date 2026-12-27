@@ -61,7 +61,7 @@ each begins with a design.
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | [It's there](sim.md) |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
 | 12 | The memory limit as a setting in `app.drip`, and a soft one before it | [They're there](settings.md#memory-in-order). [Counts](guide/counts.md) shows warnings, stops and peak bands |
-| 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
+| 13 | More for the `canvas`, together with 6 | [It's there](views.md#labels-gradients-and-dashes): `labels` following canvas size and letter scale, linear/radial/arc gradients, dashes on figures and `box` borders, tried on a line chart, gauge and timeline |
 | 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
 | 15 | One place for the plugins that come with Drip | [It's there](plugins.md): all shipped plugins live in `plugins/`, embedded in `drip`, with `drip plugin`, `add`, `status` and `sync`, `drip.plugins`, `drip new` integration and sample-parity checks |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |

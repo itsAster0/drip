@@ -243,7 +243,7 @@ view Gauge(value: num) {
       let cy = h * 0.62
       let r = min(w / 2 - 20, h * 0.5)
       return [
-        arc(cx, cy, r, from: 150, by: 240, line: .line, stroke: 10, round: true, dash: [6, 4])
+        arc(cx, cy, r, from: 150, by: 240, line: .line, stroke: 10, dash: [6, 4])
         arc(cx, cy, r, from: 150, by: 240 * value / 100,
             line: gradient_arc(cx, cy, [.good, .accent, .bad], from: 150, by: 240),
             stroke: 10, round: true)
