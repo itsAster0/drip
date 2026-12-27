@@ -12,8 +12,7 @@
 6. **Only the file that declares a type can set its fields.** Others read them and call that file's `pub fn`.
 7. `if` needs a `bool`: write `if items.len > 0`. A value that can be missing needs `if let`.
 8. `/` always gives a `num`. Whole numbers use `div(a, b)`. `+` doesn't join text, `"{a}{b}"` does.
-9. A record is made with braces, `Item { id: 1 }`. Views and functions take round brackets.
-10. No `;`, `null`, `a ? b : c`, `++`, `class` or single quotes. Put operators at line ends, not starts.
+9. A record is made with braces, `Item { id: 1 }`. Views and functions take round brackets. There is no `;`, `null`, `a ? b : c`, `++`, `class` or single quotes. Put operators at line ends, not starts.
 
 ## A whole screen
 

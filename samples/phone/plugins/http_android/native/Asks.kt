@@ -93,6 +93,7 @@ private fun <T> fetch(
         } catch (error: SSLException) {
             throw Broken(Error.Failed("The connection to the server isn't safe"))
         } catch (error: IOException) {
+            if (!gone.get() && !reached) call.serverAnswered(false)
             // After the first server sent it on, something has happened there.
             throw Broken(if (reached) Error.Failed("The connection broke off") else Error.Offline)
         }
@@ -105,6 +106,7 @@ private fun <T> fetch(
         val (status, next) = try {
             body?.let { form -> connection.outputStream.use { it.write(form.body) } }
             val status = connection.responseCode
+            if (!gone.get() && status in 100..599) call.serverAnswered(true)
             for ((name, values) in connection.headerFields) {
                 if (name.equals("Set-Cookie", true)) values.forEach { jar.hear(at, it) }
             }
