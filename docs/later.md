@@ -63,7 +63,7 @@ each begins with a design.
 | 12 | The memory limit as a setting in `app.drip`, and a soft one before it | [They're there](settings.md#memory-in-order). [Counts](guide/counts.md) shows warnings, stops and peak bands |
 | 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
 | 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
-| 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
+| 15 | One place for the plugins that come with Drip | `drip plugin add`, `status` and `sync`: they copy a plugin with its native parts and what it needs, in the version of the project's Drip. Copies that are there already count, changes are shown first, and nothing that the app changed itself is overwritten unasked. After 28 |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | [They're there](settings.md#environment-at-build-time) |
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
@@ -73,6 +73,10 @@ each begins with a design.
 | 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
 | 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | [They're there](first-app.md). Only `drip`, nothing in the language |
 | 24 | [Files in folders](spec.md#files) | It's there. `use otp` finds `login/otp.drip` anywhere in the app |
+| 25 | Scroll to a part from a script | To the class that is on now, in a long day. Not the same as hearing that a scroll passes a place |
+| 26 | What a finger feels | A light tick for another day or a choice, and another one for an error. The phone's settings decide whether anything is felt |
+| 27 | The order of the fields for "Next" and Tab | From the name straight to the password, also when a label between them can be tapped |
+| 28 | The display size of the whole app, set in Drip | As if the phone were 412 wide, at most 15 % either way. The letter size of the user stays, tablets keep their own size, and later it can be a setting |
 
 The owner added 12 to 22 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 22, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
