@@ -481,6 +481,9 @@ pub struct Live<I> {
     pub views: Views,
     sources: Sources,
     lines: Lines,
+    /// Kind and target of the most recent view `on` block run, for slow-run warnings while developing.
+    #[cfg(feature = "slow")]
+    pub last_on: Option<(&'static str, String)>,
 }
 
 /// What happens from outside.
@@ -516,6 +519,8 @@ impl<I: Interpreter> Live<I> {
             notes: Notes::new(),
             store: saved.map(Store::new),
             sources: Sources::new(),
+            #[cfg(feature = "slow")]
+            last_on: None,
         };
         live.learn(0, &code, &keeps, shapes);
         live.sources.learn(&code);

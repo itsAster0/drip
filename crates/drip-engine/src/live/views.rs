@@ -1051,3 +1051,5 @@ fn keep_reads(read: &mut Vec<Cell>, keeps: &mut Vec<Cell>) {
 mod look;
 #[cfg(feature = "look")]
 pub use look::Laid;
+#[cfg(feature = "slow")]
+mod slow;

@@ -11,6 +11,8 @@ workspace = true
 [features]
 # What `drip look` asks. Only the command has it, never a phone.
 look = []
+# Context for slow-run warnings while developing. Never in a release for a store.
+slow = []
 
 [dependencies]
 drip-code = { path = "../drip-code" }

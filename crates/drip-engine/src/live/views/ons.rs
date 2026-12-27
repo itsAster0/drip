@@ -252,6 +252,26 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             let on = self.views.ons[at].as_ref().expect("it's ready");
             let (place, quiet) = ((on.view, on.line), on.when == When::Change);
+            #[cfg(feature = "slow")]
+            {
+                let view = self.views.view(on.view);
+                let label = match on.when {
+                    When::Sent => view.tale.text(on.line as usize, EFFECT).to_owned(),
+                    _ => {
+                        let start = self.vm.text(view.start);
+                        let name = start.strip_prefix("view ").unwrap_or(start);
+                        name.rsplit_once('.').map_or(name, |(_, s)| s).to_owned()
+                    }
+                };
+                let kind = match on.when {
+                    When::Open => "open",
+                    When::Every => "every",
+                    When::Change => "change",
+                    When::Sent => "sent",
+                    When::Drag => "drag",
+                };
+                self.last_on = Some((kind, label));
+            }
             let name = on.when.start();
             let tale = &self.views.view(on.view).tale;
             let start = without_marks(tale.text(on.line as usize, name)).to_owned();
