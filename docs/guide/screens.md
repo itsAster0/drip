@@ -45,7 +45,7 @@ screen Detail(stop: Stop) {
 ## Asking for an answer
 
 ```
-screen Sure(question: text) -> bool {
+screen Sure(question: text) -> bool over dialog {
   text(question)
   button("Yes") { back(true) }
   button("No") { back(false) }
@@ -58,6 +58,9 @@ fn clear() {
 ```
 
 `ask` opens the screen and waits. It gives `nil` when the user leaves without an answer, or when no screen is open.
+Without `over`, the screen is a whole page. With `over dialog`, `over sheet`, `over menu`, or a view of your own taking
+`(open: bool, close: () -> nil, body: view)`, it lies over the page. Use `above(close)` to build a panel of your own, and
+`look dialog.panel { }` to change how one looks.
 `back()` closes the screen that it's in, also after a pause. `toast("Saved")` shows a few words over the screen for 4 seconds.
 
 ## Views inside views
@@ -77,4 +80,4 @@ screen About() { Section("Stops") { text("{stops.len} stops") } }
 - To show: `text` `badge("New")` `icon("bell")` for the file `icons/bell.png`, `image(photo, about: "Ada")` for an `Image` from a plugin or `picture("logo.png")`, the file `pictures/logo.png`, `canvas("Chart", width: .fill, height: 160) { w, h => [line(0, h, w, h, .line)] }` with `line`, `rect`, `circle`, `arc` and `path`, `avatar(name)` `progress(0.4, "Loaded")` `skeleton()` `loading()` `top_bar(title) { }` For links in a text: `paragraph { text("I agree to the ")  link("terms") { go(Terms()) } }`. In it, `text(word, fill: .line)` has a colour behind it.
 - To set: `toggle(on, "Alarms") { new => on = new }`, also `checkbox` and `slider(n, from: 0, to: 9, about: "Volume")`. `tabs(titles, at) { new => at = new }`, also `tab_bar`.
   `select(size, sizes, name_of) { new => size = new }` for one of a list, and `choice` for a few short ones. `radio(at == 1, "Bus") { at = 1 }` `pick_date(day, from: first) { new => day = new }` and `pick_time(at) { new => at = new }` for a `date` and a `time`. What isn't chosen yet can be `nil` in these three. For a whole form there is `plugins/form.drip`: `use form.of(Outing) as outing`, `saved draft = outing.draft()`, and `outing.Form(draft, send: "Send") { new => send(new) }`. See [forms](../forms.md).
-- Above the screen: `dialog(asking, () => { asking = false }) { }`, also `sheet` and `menu`. Each stays as long as its first input is `true`. `popover(sorting, () => { sorting = false }) { }` does too, next to the part before it. `tooltip("Remove") { }` around a button with only an icon says what it is.
+- Above the screen: `dialog(asking, () => { asking = false }) { }`, also `sheet`, `menu`, and `above(close) { }` for a panel of your own. Each stays as long as its first input is `true`. `popover(sorting, () => { sorting = false }) { }` does too, next to the part before it. `tooltip("Remove") { }` around a button with only an icon says what it is.

@@ -99,7 +99,7 @@ screen Sure(question: text) -> bool over dialog {
   The compiler calls that view with `true`, a function that does `back()`, and the body of the screen. The screen keeps its inputs,
   state and answer as usual. The effect `screen.over` tells the engine to keep drawing below and goes on the list for a release.
 - For another look, write `look dialog.panel { corners: 8 }`. For another panel, write a view with
-  `(open: bool, close: () -> nil, body: view)`. Use `above(close)` for the shade and a box with `tap { }` around `body()`
+  `(open: bool, close: () -> nil, body: view)`. Use `above(close, shade: 0.4)` (with `shade` from `0` to `1`, and `fill` for another tint) for the shade and a box with `tap { }` around `body()`
   to catch taps inside. Its looks and behaviours decide where it lies and how it moves.
 - Draw down to the first page. Only the top panel takes taps or is read. A change below still shows, but only the top screen
   starts automatic fetches. Asking a question shouldn't start work on a page the user can't act on.

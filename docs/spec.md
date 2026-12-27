@@ -798,6 +798,9 @@ and no clock. What goes there and comes back is a copy, and has to be `Save`. A 
 - A screen can give an answer: `screen PickDay(from: date) -> date { }` closes with `back(day)`.
   `let day = ask(PickDay(today)) else { return }` opens it and waits. It is `nil` when the user leaves
   without an answer, or when no screen is open.
+- `screen Sure(question: text) -> bool over dialog { }` opens over the page instead of replacing it, using `dialog`, `sheet`,
+  `menu`, or any view of the app with `(open: bool, close: () -> nil, body: view)`. `above(close, shade: 0.4) { }` builds a
+  panel of one's own over the screen.
 - An app starts at its `fn main()`, which opens the first screen: `fn main() { open(Home()) }`.
 - `toast("Saved")` shows a few words over the screen for a moment.
 - A button takes no second tap while its event is still running.
@@ -829,7 +832,7 @@ over the air, and a theme can restyle or rebuild it.
 | `box` and `text` | `card` `divider` `button` `badge` `toggle` `checkbox` `radio` `slider` `choice` `progress` `skeleton` `tabs` `top_bar` `tab_bar` |
 | With `image` or `canvas` | `icon` `avatar` `loading` |
 | With `scroll` | `list` `pager` `select` `pick_date` `pick_time` |
-| Above the screen | `dialog` `menu` `popover` `sheet` `toast` `tooltip` |
+| Above the screen | `above` `dialog` `menu` `popover` `sheet` `toast` `tooltip` |
 | `phone`, from a plugin | `web` `map` `video` `camera`, and the phone's own date picker for those who want it |
 
 What a `look` can set:

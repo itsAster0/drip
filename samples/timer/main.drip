@@ -191,6 +191,62 @@ view RoundDots(total: int, current: int, done: bool) {
   }
 }
 
+value type Preset {
+  name: text
+  detail: text
+  rounds: int
+  work: int
+  rest: int
+}
+
+let all_presets = [
+  Preset { name: "Quick 10/5", detail: "3 rounds · 10s work · 5s rest", rounds: 3, work: 10, rest: 5 },
+  Preset { name: "HIIT 30/10", detail: "4 rounds · 30s work · 10s rest", rounds: 4, work: 30, rest: 10 },
+  Preset { name: "Focus 25/5", detail: "4 rounds · 25m work · 5m rest", rounds: 4, work: 1500, rest: 300 }
+]
+
+behavior PullPanel(close: () -> nil) {
+  let d = drag(.Upright, rest: [0, 240])
+  action("Close") { close() }
+  look { move_down: d.y  opacity: d.follow([0: 1, 240: 0.7]) }
+  on d.end { at => if at == 240 { close() } }
+}
+
+view TimerPanel(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, pad: .large, justify: .end, fill: .shade, shade: 0.55) {
+      column(.sheet_card) {
+        tap { }
+        PullPanel(close)
+        row(width: .fill, justify: .center) { box(.handle) { } }
+        body()
+      }
+    }
+  }
+}
+
+screen PickPreset() -> Preset over TimerPanel {
+  column(gap: .small) {
+    text("Choose a preset", .subtitle)
+    text("Load an interval into the timer.", .muted)
+    scroll {
+      column(gap: .small) {
+        for p in all_presets {
+          column(.choice) {
+            says(.Button)
+            tap { back(p) }
+            text(p.name, .label)
+            text(p.detail, .muted)
+          }
+        }
+      }
+    }
+    row(width: .fill, justify: .end) {
+      button("Close", .quiet) { back() }
+    }
+  }
+}
+
 screen Timer() {
   on open { advance_to(Clock.now()) }
 
@@ -200,7 +256,14 @@ screen Timer() {
   let clamped_ratio = if ratio < 0.0 { 0.0 } else if ratio > 1.0 { 1.0 } else { ratio }
 
   column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Round timer") { }
+    top_bar("Round timer") {
+      if phase == .Idle || phase == .Finished {
+        button("Presets", .quiet) {
+          let picked = ask(PickPreset()) else { return }
+          apply_preset(picked.rounds, picked.work, picked.rest)
+        }
+      }
+    }
     scroll {
       column(gap: .medium) {
         card {
@@ -233,15 +296,6 @@ screen Timer() {
 
         if phase == .Idle || phase == .Finished {
           card {
-            text("Presets", .label)
-            scroll(across: true) {
-              row(gap: .small) {
-                button("Quick 10/5", .quiet) { apply_preset(3, 10, 5) }
-                button("HIIT 30/10", .quiet) { apply_preset(4, 30, 10) }
-                button("Focus 25/5", .quiet) { apply_preset(4, 1500, 300) }
-              }
-            }
-            divider()
             row(justify: .between, align: .center) {
               text("Rounds: {total_rounds}", .body)
               row(gap: .small) {
@@ -274,10 +328,12 @@ theme Base {
   colors {
     page: #F5F6F8  card: #FFFFFF  ink: #16181D  muted: #5F6673
     accent: #EA580C  on_accent: #FFFFFF  good: #16A34A  track: #DCE1EB  quiet_bg: #E9ECF2
+    shade: #181410  line: #DCE1EB
   }
   dark {
     page: #0F1115  card: #1A1D24  ink: #F2F3F5  muted: #9AA0AE
     accent: #FB923C  on_accent: #1C0D02  track: #2D3340  quiet_bg: #242A36
+    shade: #080A0F  line: #2E3442
   }
   space { small: 8  medium: 12  large: 16 }
   corners { card: 14 }
@@ -288,6 +344,19 @@ theme Base {
 }
 
 look card { fill: .card  corners: .card  pad: .large  gap: .small }
+look TimerPanel.sheet_card {
+  width: .fill
+  fill: .card
+  corners: 22
+  border: 1
+  pad: .large
+  gap: .medium
+  shadow: 16
+  enter: .Slide
+  exit: .Slide
+}
+look TimerPanel.handle { width: 40  height: 4  corners: 2  fill: .track }
+look column.choice { width: .fill  fill: .quiet_bg  corners: 12  pad: .medium  gap: 2 }
 look text.clock { font: .clock  ink: .ink }
 look text.subtitle { font: .subtitle  ink: .ink }
 look text.label { font: .label  ink: .ink }
@@ -375,4 +444,16 @@ test "presets, skip, reset, and duration limits stay within bounds" {
   reset_timer()
   check(phase == Phase.Idle)
   check(current_round == 1)
+}
+
+test "presets open in a custom panel over the live timer" {
+  open(Timer())
+  check(shows("00:30"))
+  press("Presets")
+  check(shows("Choose a preset"))
+  check(shows("00:30"))
+  press("Quick 10/5")
+  check(!shows("Choose a preset"))
+  check(shows("00:10"))
+  check(shows("Round 1 of 3"))
 }

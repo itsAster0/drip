@@ -247,11 +247,11 @@ view ExpenseRow(item: Expense) {
   }
 }
 
-screen ConfirmDelete(title: text) -> bool {
-  column(pad: .large, gap: .medium, fill: .page, height: .fill) {
+screen ConfirmDelete(title: text) -> bool over dialog {
+  column(gap: .medium) {
     text("Delete expense?", .title)
     text("Remove \"{title}\" from this month?")
-    row(gap: .small) {
+    row(gap: .small, justify: .end) {
       button("Cancel", .quiet) { back(false) }
       button("Delete", .danger) { back(true) }
     }
@@ -390,7 +390,7 @@ theme Base {
   }
   dark {
     page: #0F1115  card: #1A1D24  ink: #F2F3F5  muted: #9AA0AE
-    accent: #60A5FA  on_accent: #0B1220  track: #2A303D  quiet_bg: #232834
+    accent: #60A5FA  on_accent: #0B1220  track: #2A303D  bad: #F87171  quiet_bg: #232834
   }
   space { small: 8  medium: 12  large: 16 }
   corners { card: 12 }
@@ -485,6 +485,25 @@ test "adding, stepping months, filtering by full category name, and deleting" {
   check(shows("Groceries"))
   answer(ConfirmDelete, true)
   press("Groceries")
+  press("Delete")
+  check(!shows("Groceries"))
+}
+
+test "confirm delete opens as a dialog over expenses" {
+  earlier {
+    let day = "1970-01-01".date() else { return }
+    add_expense("Groceries", "42.50", .Food, day, "") else { return }
+  }
+  open(Expenses())
+  press("Groceries")
+  press("Delete")
+  check(shows("Delete expense?"))
+  check(shows("Groceries"))
+  press("Cancel")
+  check(!shows("Delete expense?"))
+  check(shows("Groceries"))
+  press("Delete")
+  check(shows("Delete expense?"))
   press("Delete")
   check(!shows("Groceries"))
 }
