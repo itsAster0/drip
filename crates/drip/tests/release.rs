@@ -1706,6 +1706,114 @@ fn the_finished_app_can_do_what_its_list_says() {
 }
 
 #[test]
+fn inside_puts_newest_release_into_app_for_same_build() {
+    let project = Project::new("inside");
+    let inside = || List::decode(&project.read("release/app/release.list")).unwrap();
+    let built = || {
+        let args = ["built", "app.drip", "AndroidManifest.xml"];
+        project.drip(&[&args[..], &FINISHED[..]].concat())
+    };
+    project.release();
+    puts_together(&project);
+    assert_eq!(
+        built(),
+        (
+            true,
+            "Build 1 can do what its list says: 4 native files, 1 permissions and release 1\n"
+                .into()
+        )
+    );
+
+    // An over-the-air release leaves `release/app` on release 1.
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/two\""));
+    project.release();
+    assert_eq!(inside().number, 1);
+
+    // `--inside --try` previews without writing.
+    let (ok, preview) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--inside",
+        "--try",
+    ]);
+    assert!(
+        ok && preview.contains("would get release 2 (Drip build 1, version 1.1)"),
+        "{preview}"
+    );
+    assert_eq!(inside().number, 1);
+
+    // `--inside` works even without the private key when nothing new is signed.
+    let pem = project.read(".keys/release.pem");
+    std::fs::remove_file(project.0.join(".keys/release.pem")).unwrap();
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--inside"]);
+    assert!(
+        ok && out.contains("now has release 2 (Drip build 1, version 1.1)"),
+        "{out}"
+    );
+    assert_eq!(inside().number, 2);
+    assert_eq!(project.build(1).number, 1);
+    assert!(!project.0.join("release/builds/2.list").exists());
+    assert_eq!(
+        String::from_utf8(project.read("release/app/version")).unwrap(),
+        "1.1"
+    );
+    assert_eq!(
+        built(),
+        (
+            true,
+            "Build 1 can do what its list says: 4 native files, 1 permissions and release 2\n"
+                .into()
+        )
+    );
+
+    // Running `--inside` again says nothing changed.
+    let (ok, again) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--inside"]);
+    assert!(
+        ok && again.contains("already has release 2 (Drip build 1, version 1.1)"),
+        "{again}"
+    );
+
+    // Restoring the key: another script edit with `--inside` makes release 3 and puts it in `release/app`.
+    std::fs::write(project.0.join(".keys/release.pem"), pem).unwrap();
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/three\""));
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--inside"]);
+    assert!(
+        ok && out.contains("now has release 3 (Drip build 1, version 1.2)"),
+        "{out}"
+    );
+    assert_eq!(inside().number, 3);
+    assert_eq!(project.build(1).number, 1);
+    assert!(!project.0.join("release/builds/2.list").exists());
+    assert_eq!(
+        built(),
+        (
+            true,
+            "Build 1 can do what its list says: 4 native files, 1 permissions and release 3\n"
+                .into()
+        )
+    );
+
+    // A later native change still compares against build 1 and creates build 2 (release 4).
+    project.write(
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // v2",
+    );
+    puts_together(&project);
+    project.release();
+    assert_eq!(inside().number, 4);
+    assert_eq!(project.build(2).number, 4);
+    assert_eq!(
+        built(),
+        (
+            true,
+            "Build 2 can do what its list says: 4 native files, 1 permissions and release 4\n"
+                .into()
+        )
+    );
+}
+
+#[test]
 fn saved_in_generic_view_is_checked_by_release() {
     let project = Project::new("generic-view-saved");
     let v1 = r#"

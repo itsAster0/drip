@@ -106,14 +106,21 @@ all releases, run this in `samples/weather`. It says why the store is needed and
 drip release main.drip AndroidManifest.xml
 ```
 
+If only scripts changed since the last APK and you want a fresh APK whose first start already has the newest release (without making a new build
+for the store), put that release into `release/app` first:
+
+```sh
+drip release main.drip AndroidManifest.xml --inside
+```
+
 Send the sources and the folder `release` to the builder, but no `.keys`. It has to have the same version of Drip. There, from the repository root:
 
 ```sh
 samples/weather/build --release samples/weather/release
 ```
 
-Bring back `out/weather/unsigned.apk` and sign it with **the same Android key** as before. Then `drip release main.drip AndroidManifest.xml --send`
-tells the server. Phones with the old APK stay on what fits them.
+Bring back `out/weather/unsigned.apk` and sign it with **the same Android key** as before. For a new store build, `drip release main.drip AndroidManifest.xml --send`
+then tells the server. Phones with the old APK stay on what fits them.
 
 ## Send an edit
 

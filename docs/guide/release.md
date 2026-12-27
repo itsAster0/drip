@@ -42,7 +42,7 @@ test "people keep what they chose" {
 - for how long a `was`, or an old line that another value starts with, has to stay: as long as people may have the release that still used the old name,
 - which phones get the release over the air, and which need a new app from the store.
 
-Without `--try` it signs the release with the key that `drip keys app.drip` makes once.
+Without `--try` it signs the release with the key that `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`, so a fresh APK starts on it without a new store build.
 
 When a release was a mistake, `drip rollback app.drip AndroidManifest.xml` sends the code of the one before it again. It first says what that does to saved values.
 

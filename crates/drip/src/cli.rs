@@ -647,6 +647,9 @@ pub struct Release {
     pub second: Option<PathBuf>,
     #[command(flatten)]
     pub doing: Doing,
+    /// Put the newest release for the current native build into `release/app`
+    #[arg(long)]
+    pub inside: bool,
     #[command(flatten)]
     pub rollout: Rollout,
     #[command(flatten)]

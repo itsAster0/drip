@@ -280,12 +280,12 @@ fn next(
 }
 
 /// `42.3`, for a release without a new app build.
-fn version(newest: &Build, number: u64) -> String {
+pub fn version(newest: &Build, number: u64) -> String {
     format!("{}.{}", newest.number, number - newest.app.list.number)
 }
 
 /// What a build runs now, if it's up to date.
-fn runs<'a>(build: &'a Build, past: &'a [List]) -> &'a List {
+pub fn runs<'a>(build: &'a Build, past: &'a [List]) -> &'a List {
     let inside = &build.app.list;
     let short_name = inside.short_name();
     let sent = past.iter().filter(|past| past.made_for == short_name);

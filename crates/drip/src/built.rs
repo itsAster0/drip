@@ -1,10 +1,10 @@
 //! `drip built`: whether the finished app is the one that its list promises. A phone believes that list, so a wrong one would let a release
 //! through that asks for something nobody there can do.
 
-use crate::release::{Kept, Result, at, folder_of, one, read, say};
+use crate::release::{Kept, Result, at, folder_of, list_inside, one, read, say};
 use crate::targets;
 use drip_engine::release::{List, file_path, sha256};
-use drip_release::{Manifest, Plugin, mark};
+use drip_release::{Manifest, Plugin, mark, runs};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -26,7 +26,8 @@ fn compare(project: &Path, manifest_path: &Path, files: &[String]) -> Result<Str
     let list_path = app.join("release.list");
     let wrong = |path: &Path, why: &str| one(format!("{}: {why}", path.display()));
     let list = List::decode(&read(&list_path)?).map_err(|why| wrong(&list_path, why))?;
-    if list != build.app.list {
+    let latest = list_inside(&build.app.list, runs(build, &kept.sent));
+    if list != build.app.list && list != latest {
         let why = format!(
             "this isn't the list of build {}, the newest one",
             build.number

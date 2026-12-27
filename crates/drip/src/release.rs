@@ -27,7 +27,7 @@ use drip_engine::release::{
 };
 use drip_release::{
     About, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, covers, gone,
-    line_for, lost, plan, stays, swapped,
+    line_for, lost, plan, runs, stays, swapped, version,
 };
 use std::cell::RefCell;
 use std::collections::btree_map::Entry;
@@ -56,6 +56,8 @@ pub struct Asked {
     pub yes: bool,
     /// Promote `W09` (missing optional environment name) to an error.
     pub deny_missing: bool,
+    /// Put the newest release for the current native build into `release/app` without a new build for the store.
+    pub inside: bool,
     /// Only for `drip release --send`, instead of what the channel usually does.
     pub rollout: Rollout,
 }
@@ -81,6 +83,7 @@ impl Asked {
             send: doing.send,
             yes: doing.yes,
             deny_missing: false,
+            inside: false,
             rollout,
         })
     }
@@ -91,6 +94,7 @@ pub fn command(it: cli::Release) -> bool {
     let made = Asked::new(&it.doing, it.about, it.rollout).and_then(|asked| {
         let asked = Asked {
             deny_missing: it.strict.on(),
+            inside: it.inside,
             ..asked
         };
         let second = it.second.as_deref();
@@ -204,6 +208,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         && let Some(public) = keys.build_public().map_err(one)?
     {
         Key { turn: 0, public }
+    } else if asked.inside && !has_key && second.is_none() && kept.last_key().is_some() {
+        // Refreshing `release/app` from an already-signed release needs no private key.
+        kept.key_for(&keys, file, false, true)?
     } else {
         kept.key_for(&keys, file, second.is_some(), tries)?
     };
@@ -293,15 +300,35 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         )?;
     }
     if tries {
+        if asked.inside
+            && plan.store.is_none()
+            && let Some(newest) = kept.builds.iter().max_by_key(|build| build.number)
+        {
+            let target = air_for(newest, &air).map(|it| &it.list);
+            let latest = target.unwrap_or_else(|| runs(newest, &kept.sent));
+            let ver = version(newest, latest.number);
+            said += &format!(
+                "{} would get release {} (Drip build {}, version {ver})\n",
+                kept.folder.join("app").display(),
+                latest.number,
+                newest.number
+            );
+        }
         said += "This was only a try: nothing is signed or written\n";
-        if !has_key {
+        if !has_key && !(asked.inside && !is_new) {
             said += &no_key;
         }
         return Ok(said);
     }
+    if is_new && !has_key && !(plan.store.is_some() && air.is_empty() && !asked.send) {
+        return Err(one(no_key));
+    }
     let mut to = kept.folder.clone();
     if let Some(online) = send {
         if !is_new && !online.has_unsent() {
+            if asked.inside {
+                said += &refresh_inside(&kept, &to, None, &keys)?;
+            }
             return Ok(said);
         }
         paint::out(said.trim_end());
@@ -316,6 +343,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         paint::out(said.trim_end());
         said.clear();
         ask("Continue with missing optional environment names?")?;
+    }
+    if !is_new && asked.inside && send.is_none() {
+        said += &refresh_inside(&kept, &to, None, &keys)?;
+        return Ok(said);
     }
     let signed = match second {
         Some(second) => plan.sign_new_key(&keys, second, &kept.builds),
@@ -356,6 +387,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             store.build,
             plan.version
         );
+    } else if asked.inside {
+        let newest = kept.builds.iter().max_by_key(|build| build.number);
+        let fresh = newest.and_then(|build| air_for(build, &air));
+        said += &refresh_inside(&kept, &to, fresh, &keys)?;
     }
     let inside = plan.store.iter().map(|store| &store.inside);
     let releases: Vec<&Release> = air.into_iter().chain(inside).collect();
@@ -393,12 +428,86 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
 }
 
 /// The list that an app build carries: all that it can do, and the release inside it.
-fn list_inside(can: &List, release: &List) -> List {
+pub fn list_inside(can: &List, release: &List) -> List {
     let mut list = release.clone();
     list.features.clone_from(&can.features);
     list.permissions.clone_from(&can.permissions);
     list.types.extend(can.types.clone());
     list
+}
+
+fn air_for<'a>(build: &Build, air: &[&'a Release]) -> Option<&'a Release> {
+    let short = build.app.list.short_name();
+    air.iter().copied().find(|it| it.list.made_for == short)
+}
+
+/// Puts the newest release for the newest native build into `release/app` without making a new build for the store.
+fn refresh_inside(kept: &Kept, to: &Path, fresh: Option<&Release>, keys: &Keys) -> Result<String> {
+    let Some(build) = kept.builds.iter().max_by_key(|build| build.number) else {
+        return Err(one(format!(
+            "There is no app for the store in {} yet. `drip release` makes it",
+            kept.folder.display()
+        )));
+    };
+    let latest = fresh
+        .map(|it| &it.list)
+        .unwrap_or_else(|| runs(build, &kept.sent));
+    let inside_list = list_inside(&build.app.list, latest);
+    let inside_bytes = bytes_of(&inside_list)?;
+    let ver = version(build, latest.number);
+    let current = kept.folder.join("app");
+    if to == kept.folder && current.join("release.list").exists() {
+        let same_list =
+            fs::read(current.join("release.list")).ok().as_deref() == Some(&inside_bytes);
+        let same_files = latest.files.iter().all(|file| {
+            fs::read(current.join(file_path(file.name)))
+                .ok()
+                .is_some_and(|bytes| sha256(&bytes) == file.name)
+        });
+        let same_ver = fs::read(current.join("version")).ok().as_deref() == Some(ver.as_bytes());
+        if same_list && same_files && same_ver {
+            return Ok(format!(
+                "{} already has release {} (Drip build {}, version {ver})\n",
+                current.display(),
+                latest.number,
+                build.number
+            ));
+        }
+    }
+    let second = if current.join("second.der").exists() {
+        read(&current.join("second.der"))?
+    } else {
+        keys.second_public().map_err(one)?
+    };
+    let target = if to == kept.folder {
+        kept.folder.join("waiting-app")
+    } else {
+        to.join("app")
+    };
+    if target.exists() {
+        fs::remove_dir_all(&target).map_err(|error| at(&target, error))?;
+    }
+    if let Some(fresh) = fresh {
+        write_modules(&target, fresh)?;
+    } else {
+        for file in &latest.files {
+            let bytes = kept.module(file.name).filter(|it| sha256(it) == file.name);
+            let bytes = bytes.ok_or_else(|| one(format!("The module {} isn't here", file.name)))?;
+            write(&target.join(file_path(file.name)), &bytes)?;
+        }
+    }
+    write(&target.join("release.list"), &inside_bytes)?;
+    write(&target.join("second.der"), &second)?;
+    write(&target.join("version"), ver.as_bytes())?;
+    if to == kept.folder {
+        kept.replace_app(&target)?;
+    }
+    Ok(format!(
+        "{} now has release {} (Drip build {}, version {ver}) for the same native code\n",
+        current.display(),
+        latest.number,
+        build.number
+    ))
 }
 
 /// The app with what its plugins need.
