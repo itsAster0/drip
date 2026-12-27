@@ -1,0 +1,15 @@
+/// Ask the phone for touch feedback. The user's settings decide.
+pub effect Feel {
+  /// A new choice or day.
+  select()
+  /// An action succeeded.
+  confirm()
+  /// An action failed.
+  reject()
+}
+
+test answer Feel {
+  select() { }
+  confirm() { }
+  reject() { }
+}
