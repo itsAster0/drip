@@ -1,86 +1,105 @@
 # Sound (proposal)
 
-Package `sounds` and `audio` separately, only where used. A quiz, checkout and puzzle game need a quick cue.
-A language course, museum guide and podcast player all need file and web playback,
-transport controls and progress. Leave scoring, checkout rules and episode queues to apps.
-Recording needs a microphone grant and its own lifetime. Give it a later plugin.
+Package `sounds` and `audio` independently, only where used. A quiz, checkout
+and puzzle game need instant cues. A language course, museum guide and podcast
+player need files, web audio, controls, titles and progress. Courses, recorded
+talks and audiobooks need speed and continuous play. Apps choose scores, chapters
+and order. Recording needs its own microphone grant and lifetime in a later plugin.
 
-## First release
+## Short cues
 
-A single player would delay taps. A scoped player like [sockets](sockets.md) would
-stop a lesson on leaving its page. Use a pool for cues and one app player for media.
+`use sounds` gives `Sounds.play("tick")`, a tell like Feel.select(). Test with
+`check(calls(Sounds.play) == 1)` and an empty test answer. Use device volume.
+Leave out per-cue volume until several kinds of apps need separate mixes.
+A single media player would delay taps. Preload with SoundPool, four voices,
+AudioAttributes.USAGE_ASSISTANCE_SONIFICATION. Drop cold or excess cues.
+Require window focus. Skip silent, vibrate, disabled sound effects and call
+modes. Take no audio focus. Stop voices on hiding or headphone removal.
 
+Add public plugin asset declarations. Like pictures and icons, check literal names
+at build time and include each in the [release list and has](release.md). Reject
+unknown names. Store uncompressed in the APK for AssetManager.openFd. Accept
+whatever SoundPool decodes including Ogg, MP3 and WAV. At most 12 clips, 3 s
+and 512 KiB per file, 3 MiB total. Check decoded PCM too (under SoundPool's
+1 MB per sample to avoid truncation, 4 MiB total). No downloads for cues.
+
+## One player
 ```
-use sounds
-Sounds.play("tick")                    // play(name: text), like Feel.select()
-check(calls(Sounds.play) == 1)         // test answer Sounds does nothing
-
 use audio
 needs AudioWeb("talk.example")
-Audio.file(chosen.image)              // file(source: private Image) -> nil!
-AudioWeb.play("/intro.mp3")           // play(url: text) -> nil!
+Audio.file(chosen.image, title: "Arrival")
+AudioWeb.play("/one.ogg", title: "One", by: "Lee")
+AudioWeb.append("/two.ogg")
+Audio.append(chosen.image)
 Audio.pause()
-Audio.seek(30s)                        // seek(at: duration)
+Audio.seek(30s)
+Audio.speed(1.5)
 Audio.resume()
-Audio.stop()                          // all four return nil!
-let current = Audio.now()             // -> Position
+Audio.stop()
+let current = Audio.now()
 on Audio.changed { p => elapsed = p.at }
 ```
 
-`audio.Position { at: duration, length: duration?, state: State }` has states
-`.Idle`, `.Playing`, `.Paused`, `.Ended` and `.Failed`. Send each transition and
-the newest position once a second while playing and watched. Read now on return.
-Tests use a fake player and Clock, or `answer(Audio.file, fail(.Denied))`
-and `happen(Audio.changed, audio.Position { at: 3s, length: 1m, state: .Paused })`.
+Like Http(host: text) and Sockets(wss: text), AudioWeb(host: text) requires
+url: text first on every ordinary call, so file and controls need a second effect.
+File inputs take private Image from Pick.file. Starts and appends take optional
+title and by (text, empty by default, 128 characters each). Commands return nil!
+and now returns `Position { at: duration, length: duration?, speed: num, index: int, state: State }`.
+Send .Idle, .Loading, .Playing, .Paused, .Ended or .Failed on change and one
+position per second while playing and watched. Test answers use a fake clock
+and queue. Try `answer(Audio.file, fail(.Denied))` or
+`happen(Audio.changed, audio.Position { at: 3s, length: nil, speed: 1.5, index: 0, state: .Paused })`.
+
+Leaving can end Engine without a job (AppEngine.leave). Playback cannot rely on a script to handle .Ended.
+Keep one ordered list in the service. Append up to 100 successors individually so each URL passes needs. Reject overflow
+with .Full. Advance natively and emit .Ended only at the end. Start always
+replaces playback and clears the list after validation, even when full. Ignore
+old callbacks. Stop clears all. Page exit, screen off and script updates leave
+playback alone. Cancel pending preparation if the initiating call is cancelled.
+ Detach old listeners and read now on return. Never replay a start.
 
 ## Android 8–16
-
-- Preload up to 12 named PCM WAVs (≤250 ms each, mono 44.1 kHz, 16 bits)
-  with SoundPool and AudioAttributes.USAGE_ASSISTANCE_SONIFICATION. Four voices.
-  Drop cold, unknown or excess cues. Never queue one or take audio focus.
-  Like [feel](guide/extend.md), require a focused window. Skip silent, vibrate,
-  disabled sound effects and call modes. Stop voices on hiding or route loss.
-- Media follows media volume even in silent mode. Use MediaPlayer.prepareAsync
-  and USAGE_MEDIA. Use setWakeMode with WAKE_LOCK while playing. Request AudioFocusRequest gain before play, pause even for
-  ducking, on a call interrupting focus or ACTION_AUDIO_BECOMING_NOISY.
-  Abandon focus on pause or stop. Require explicit resume. No phone permission.
-  Android 12+ can also fade or mute playback [on interruptions](https://developer.android.com/media/optimize/audio-focus).
-- Start a non-exported Service from a visible user action. Call startForeground
-  within five seconds with a NotificationChannel, Notification.MediaStyle and
-  MediaSession token. Show the app name only. Publish PlaybackState with position, speed and actions.
-  Notification and lock screen use the same callbacks as Drip. On 13+ the
-  [system picks buttons from state](https://developer.android.com/media/implement/surfaces/mobile). Media session notifications are exempt from POST_NOTIFICATIONS.
+- Start a non-exported Service from visible UI. Within five seconds call
+  startForeground with NotificationChannel, Notification.MediaStyle and MediaSession.
+  Publish title and by or the app name via MediaMetadata on notification and lock
+  screen. Artwork later. Share callbacks with Drip. Publish PlaybackState with
+  position and actual rate (zero paused). On 13+ [state drives buttons](https://developer.android.com/media/implement/surfaces/mobile).
+  Media session notifications are exempt from POST_NOTIFICATIONS.
 - Declare FOREGROUND_SERVICE from 9, mediaPlayback type from 10 and
   [FOREGROUND_SERVICE_MEDIA_PLAYBACK](https://developer.android.com/develop/background-work/services/fgs/service-types) from 14. Respect 12+ background start limits.
   On 15–16 focus needs the top app or foreground service. Never start at boot.
-- The service owns playback across page exit, screen off and script updates.
-  Detach old events, reattach via now, never replay a start. Cancel pending
-  preparation on call cancellation. Serialize commands, reject a second start
-  with `.Full` until stop. Release on stop, end, failure or five minutes paused.
-  Keep final status in memory. No process restart or history.
+- Use MediaPlayer.prepareAsync, PlaybackParams (0.5–2×, defer while paused)
+  and setWakeMode with WAKE_LOCK during play. USAGE_MEDIA follows media volume
+  even in silent mode. Request AudioFocusRequest gain before playing. Pause on
+  [focus loss](https://developer.android.com/media/optimize/audio-focus), even ducking or calls, and ACTION_AUDIO_BECOMING_NOISY.
+  Abandon focus on pause or stop. Explicit resume only. Release on stop, end,
+  failure or five minutes paused. No automatic restart, saved history or logs.
+- Give the decoder a picked file descriptor or MediaDataSource. Allow [platform formats](https://developer.android.com/media/platform/supported-formats)
+  including MP3, AAC, Ogg Vorbis/Opus, FLAC and PCM WAV across 8–16. xHE-AAC
+  starts at 9. Other codecs and seek accuracy vary. Defer adaptive HLS/DASH
+  (Media3 might add 300–800 kB compressed). No new library.
 
-## Inputs and cost
+## Web input
 
-[Native](native.md) already has tells, Tries, events, manifests and Pick.file's
-private Image. Add plugin asset declarations for everyone, checked by the build
-and [release list](release.md). Store WAVs uncompressed for AssetManager.openFd.
-Use a read-only descriptor for picked files (256 MB max). Accept standalone MP3
-only. `AudioWeb(host: text)` alone needs INTERNET. Check HTTPS against call.hosts
-again, reject redirects, credentials and playlists. Fetch via HttpsURLConnection
-without cookies or cache into bounded RAM (16 MB or remaining budget, whichever
-is less, 60 s deadline). Feed MediaDataSource, never a URL, to the decoder.
-No uploads, logs or saved copies. Full download delays start but saves radio
-wakeups during play. Defer adaptive HLS/DASH and retries (Media3 might add
-300–800 kB compressed). No new library. Report focus or host refusal as `.Denied`,
-preflight offline as `.Offline`, deadline as `.TimedOut`, bad input or playback
-start as `.Failed(message)`. A later decoder fault sends the failed state.
+Only AudioWeb needs INTERNET. Recheck HTTPS with call.hosts. No redirects,
+credentials, cookies, uploads, cache or playlists. Keep only the checked URL
+in memory (4 KiB max). Never hand it to MediaPlayer. Block readAt off the UI
+thread using HttpsURLConnection with identity encoding and 128 KiB byte ranges.
+Verify 206 Content-Range, length and any strong ETag (If-Range). Reuse connections.
+Fail on changed content or a 200 after a 206. Start decoding with the first block.
+Keep four blocks including up to three ahead. Seek cancels stale reads. On initial 200
+stream sequentially through the same window, report unknown size if needed,
+reject seeks outside it and fail if the decoder requires random access.
+No total size limit. Disconnect on cancellation or 30 s idle. Denial gives
+.Denied, offline before sending .Offline, timeout .TimedOut, bad input .Failed(message).
+Later faults stop the list and publish .Failed. [Native](native.md) already has
+Tries, events, services and files. Use [listener counts](sensors.md) for progress.
 
-## Commits in order
-
-1. Asset declarations and cues. Test missing assets, silent mode and call counts.
-2. File player and service. Test seek, focus loss, lock controls and script swap.
-3. Web input. Test redirects, huge and stalled replies with fakes and cancellation.
-4. Compare release APKs with each plugin absent and present. Expect zero absent,
-   3–6 kB for cues plus WAVs and 18–35 kB for audio against [camera's 64 KiB](camera.md).
-   Emulate lifecycle and failed decodes. Only phones settle latency, route changes,
-   call behaviour and screen-off battery drain from sustained decoding.
+## Commits and checks
+1. Assets and cues. Test missing names, release checks, limits and silent mode.
+2. [Sensors and listener counts](sensors.md). Test shared listeners and cleanup.
+3. File playback. Emulate focus, speed, seek, replacement, lock controls, queue advance and script swap.
+4. Web playback. Fake ranges, no ranges, redirects, stalls and cancellation.
+5. Renderer tilt last. Compare release APKs at each step. Expect zero absent,
+   3–6 kB plus clips and 18–35 kB for audio against [camera's 64 KiB](camera.md).
+   Only phones settle latency, calls, routing and radio and decoder drain.
