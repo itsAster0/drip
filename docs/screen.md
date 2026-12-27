@@ -39,7 +39,7 @@ the end, each a `u8` and its values:
 | 8 | `canvas` | node, shapes | What a `canvas` draws |
 | 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool`, purpose `u8`, bits `u8`, most `u16`, enter `u8` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
-| 11 | `scroll_to` | node, x, y `i32`, smooth `bool` | Goes to this place, and ends a drag or fling |
+| 11 | `scroll_to` | node, x, y `i32`, way `u8` | `0` jumps at once and ends a drag or fling. `1` moves smoothly (or jumps with "Remove animations") and yields to an active finger drag. `2` refines a running smooth scroll as unknown `list` heights become known, and is ignored once a user touch, wheel or screen reader action intervenes |
 | 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 32 a drag that only gets what a scroll inside doesn't need, only for a `box`. 16 scrolling, only for a `scroll` |
 | 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |

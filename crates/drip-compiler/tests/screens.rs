@@ -6039,3 +6039,230 @@ fn shared_back_gesture_cancels_restarts_and_hands_over_live_pairs() {
     phone.back();
     assert!(phone.window.screen.shared.is_empty());
 }
+
+#[test]
+fn scroll_show_list_unbuilt_varying_heights_and_first_draw() {
+    let mut phone = Phone::new(
+        r#"
+        type Class { key id: text, title: text, tall: int }
+        fn classes() -> [Class] {
+          var out: [Class] = []
+          for i in 0..80 {
+            let tall = if i % 3 == 0 { 140 } else if i % 3 == 1 { 50 } else { 90 }
+            out.push(Class { id: "c{i}", title: "Class {i}", tall })
+          }
+          return out
+        }
+        state day = classes()
+        screen Timetable() {
+          let where = scrolled()
+          on open { where.show("c50", at: .Center) }
+          column(width: .fill, height: .fill) {
+            row {
+              button("Top") { where.show("c0", at: .Start) }
+              button("Now") { where.show("c50", at: .Center) }
+              button("Last") { where.show("c79", at: .End) }
+              button("Missing") { where.show("nope") }
+            }
+            list(day, width: .fill, height: .fill, scroll: where) { c =>
+              box(width: .fill, height: c.tall) { text(c.title) }
+            }
+          }
+        }
+        fn main() { open(Timetable()) }
+        "#,
+    );
+    phone.live.views.warn_scroll = true;
+    // First draw opened directly at c50 without moving (c50 is visible, c0 is not).
+    assert!(
+        phone.window.shows("Class 50"),
+        "c50 should be visible on first draw"
+    );
+    assert!(
+        !phone.window.shows("Class 0"),
+        "c0 should not be visible on first draw"
+    );
+    let scroll_node = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find(|(_, n)| n.scroll.is_some())
+        .map(|(&id, _)| id)
+        .unwrap();
+    let y_open = phone.window.screen.nodes[&scroll_node].scrolled[1];
+    assert!(
+        y_open > 2000,
+        "should have scrolled far down to c50, got {y_open}"
+    );
+
+    // Jump to c0 at Start -> offset 0, c0 visible.
+    phone.press("Top", "");
+    assert_eq!(phone.window.screen.nodes[&scroll_node].scrolled[1], 0);
+    assert!(phone.window.shows("Class 0"));
+    assert!(!phone.window.shows("Class 50"));
+
+    // Jump to c79 at End -> c79 visible at the bottom.
+    phone.press("Last", "");
+    assert!(phone.window.shows("Class 79"));
+    assert!(!phone.window.shows("Class 0"));
+
+    // Jump back to c50 at Center -> c50 visible near the middle of the scroll viewport.
+    phone.press("Now", "");
+    assert!(phone.window.shows("Class 50"));
+    let parts = phone.window.parts();
+    let sc = parts.iter().find(|p| p.node == scroll_node).unwrap();
+    let c50 = parts
+        .iter()
+        .find(|p| p.text.as_ref().is_some_and(|t| t.1 == "Class 50"))
+        .unwrap();
+    let sc_mid = sc.place[1] + sc.place[3] / 2;
+    let c50_mid = c50.place[1] + c50.place[3] / 2;
+    assert!(
+        (c50_mid - sc_mid).abs() <= 60,
+        "c50 should be centered: sc={:?} c50={:?}",
+        sc.place,
+        c50.place
+    );
+
+    // Missing key does nothing and logs once in dev mode.
+    let before_y = phone.window.screen.nodes[&scroll_node].scrolled[1];
+    phone.press("Missing", "");
+    phone.press("Missing", "");
+    assert_eq!(
+        phone.window.screen.nodes[&scroll_node].scrolled[1],
+        before_y
+    );
+    let warns = phone
+        .said
+        .0
+        .iter()
+        .filter(|out| matches!(out, Out::Log { text } if text.contains("no part with mark")))
+        .count();
+    assert_eq!(warns, 1, "missing key should warn once in dev mode");
+}
+
+#[test]
+fn scroll_show_nested_sideways_rtl_keyboard_and_undo() {
+    let mut phone = Phone::new(
+        r#"
+        fn fail_after(where: Scrolled) -> nil! {
+          where.show(40)
+          fail("boom")
+        }
+        screen Nest() {
+          let outer = scrolled()
+          let inner = scrolled()
+          column(width: .fill, height: .fill) {
+            row {
+              button("Outer") { outer.show("item-15", at: .Center) }
+              button("Side") { inner.show("chip-12", at: .Start) }
+              button("Deep") { outer.show("chip-12", at: .Center) }
+              button("Undo") { fail_after(outer) else undo }
+            }
+            scroll(width: .fill, height: .fill, scroll: outer) {
+              column(width: .fill) {
+                for i in 0..20 {
+                  box(width: .fill, height: 100, mark: "item-{i}") { text("Item {i}") }
+                }
+                scroll(across: true, width: .fill, height: 80, scroll: inner) {
+                  row {
+                    for c in 0..20 {
+                      box(width: 90, height: 60, mark: "chip-{c}") { text("Chip {c}") }
+                    }
+                  }
+                }
+                for i in 20..45 {
+                  box(width: .fill, height: 100, mark: i) { text("Row {i}") }
+                }
+              }
+            }
+          }
+        }
+        fn main() { open(Nest()) }
+        "#,
+    );
+    // `visible` respects scroll clipping on plain `scroll`.
+    assert!(phone.window.visible("Item 0"));
+    assert!(!phone.window.visible("Item 15"));
+    assert!(!phone.window.visible("Chip 12"));
+
+    // Undo cancels `scroll.show`.
+    phone.press("Undo", "");
+    assert!(phone.window.visible("Item 0"));
+    assert!(!phone.window.visible("Row 40"));
+
+    // Outer scroll to marked item.
+    phone.press("Outer", "");
+    assert!(phone.window.visible("Item 15"));
+    assert!(!phone.window.visible("Item 0"));
+
+    // Outer scroll to a mark inside an inner sideways scroll aligns BOTH scrolls!
+    phone.press("Deep", "");
+    assert!(phone.window.visible("Chip 12"));
+
+    // Sideways scroll directly in RTL aligns from reading start.
+    let mut rtl = Window::event(false, false);
+    *rtl.last_mut().unwrap() = 1; // right_to_left = true
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    phone.press("Side", "");
+    assert!(phone.window.visible("Chip 12"));
+
+    // Keyboard open shrinks usable viewport; `.End` keeps target above keyboard.
+    let mut kbd = Window::event(false, false);
+    // keyboard height = 350 (bytes 33..37 of window event).
+    kbd[33..37].copy_from_slice(&350i32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &kbd).unwrap();
+    phone.draw();
+    phone.press("Outer", "");
+    assert!(phone.window.visible("Item 15"));
+}
+
+#[test]
+fn scroll_show_private_key_and_type_checks() {
+    // Bad `mark:` and `show` types are refused at compile time.
+    let bad_mark = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "view V() { box(mark: true) { text(\"x\") } }\n",
+        plugin: false,
+    }]);
+    assert!(!bad_mark.errors.is_empty());
+    let bad_show = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen S() { let w = scrolled()\n  button(\"Go\") { w.show(true) } }\n",
+        plugin: false,
+    }]);
+    assert!(!bad_show.errors.is_empty());
+    let bad_in_draw = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen S() { let w = scrolled()\n  w.show(\"a\")\n  text(\"hi\") }\n",
+        plugin: false,
+    }]);
+    assert!(!bad_in_draw.errors.is_empty());
+    // `new` types of `text` and `int` work for both `mark:` and `show`.
+    let good_new = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "type SlotId = new text\ntype RowNum = new int\nscreen S(id: SlotId, n: RowNum) {\n  let w = scrolled()\n  on open { w.show(id, at: .Center) }\n  button(\"N\") { w.show(n, at: .End) }\n  scroll(scroll: w) { column { text(\"a\", mark: id)  box(mark: n) { text(\"b\") } } }\n}\nfn main() { open(S(SlotId(\"s1\"), RowNum(2))) }\n",
+        plugin: false,
+    }]);
+    assert!(good_new.errors.is_empty(), "{:?}", good_new.errors);
+
+    // A missing private key warns without leaking its value.
+    let mut phone = Phone::new(
+        r#"
+        state secret: private text = "top-secret-42"
+        screen S() {
+          let w = scrolled()
+          column {
+            button("Go") { w.show(secret) }
+            scroll(scroll: w) { box(mark: "other") { text("Other") } }
+          }
+        }
+        fn main() { open(S()) }
+        "#,
+    );
+    phone.live.views.warn_scroll = true;
+    phone.press("Go", "");
+    assert!(phone.said.0.iter().any(|out| matches!(out, Out::Log { text } if text.contains("private key") && !text.contains("top-secret-42"))));
+}

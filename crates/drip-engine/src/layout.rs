@@ -389,6 +389,17 @@ pub enum CrossShare {
     },
 }
 
+/// How `scroll_to` moves a scroll on the renderer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScrollWay {
+    /// Jump at once and end a drag or fling (first drawing, recreate).
+    Jump = 0,
+    /// Move smoothly (or jump with "Remove animations") and yield to an active finger drag.
+    Smooth = 1,
+    /// Refine a running smooth `scroll.show` as unknown `list` heights become known; ignored once a user touch intervenes.
+    Refine = 2,
+}
+
 pub struct Tree {
     nodes: Vec<Node>,
     paint: Vec<Paint>,
@@ -417,7 +428,7 @@ pub struct Tree {
     now: i64,
     /// What the renderer keeps until its way out has ended, and when that is.
     leaving: Vec<(Id, i64)>,
-    scroll_to: Vec<(Id, [i32; 2], bool)>,
+    scroll_to: Vec<(Id, [i32; 2], ScrollWay)>,
     /// Those with `moves`.
     movers: Vec<Id>,
     /// Nodes carrying a `shared` key (or that did before leaving).
@@ -778,7 +789,7 @@ impl Tree {
                 } else {
                     x
                 };
-                places.push((node.id, [from_start, y], false));
+                places.push((node.id, [from_start, y], ScrollWay::Jump));
             }
             paint.fresh = node.id == WINDOW;
             paint.comes = false;
@@ -1387,11 +1398,118 @@ impl Tree {
 
     /// Pixels from the start and the top of what is inside a scroll.
     pub fn scroll_to(&mut self, id: Id, to: [i32; 2], smooth: bool) -> Result<(), Refused> {
+        let way = if smooth {
+            ScrollWay::Smooth
+        } else {
+            ScrollWay::Jump
+        };
+        self.scroll_to_way(id, to, way)
+    }
+
+    /// Pixels from the start and the top of what is inside a scroll, with an explicit [`ScrollWay`].
+    pub fn scroll_to_way(&mut self, id: Id, to: [i32; 2], way: ScrollWay) -> Result<(), Refused> {
         let n = self.known_scroll(id)?;
         // The place counts with all that has moved so far. Only what moves from here on comes on top of it.
         self.paint[n].shift = [0; 2];
-        self.scroll_to.push((id, to, smooth));
+        self.scroll_to.push((id, to, way));
         Ok(())
+    }
+
+    /// Which axis a scroll moves along (`Some(0)` across, `Some(1)` down).
+    pub fn scroll_axis(&self, id: Id) -> Option<usize> {
+        let n = self.known(id).ok()?;
+        match self.nodes[n].kind {
+            Some(Kind::Scroll { across: true }) => Some(X),
+            Some(Kind::Scroll { across: false }) => Some(Y),
+            _ => None,
+        }
+    }
+
+    /// Content size inside a scroll, after `layout`.
+    pub fn scroll_inside(&self, id: Id) -> Option<[i32; 2]> {
+        let n = self.known(id).ok()?;
+        matches!(self.nodes[n].kind, Some(Kind::Scroll { .. })).then_some(self.nodes[n].inside)
+    }
+
+    /// Converts logical reading-start scroll coordinates to physical `[x, y]` for the renderer.
+    pub fn physical_scroll(&self, id: Id, logical: [i32; 2]) -> [i32; 2] {
+        let Ok(n) = self.known(id) else {
+            return logical;
+        };
+        let x = if self.right_to_left {
+            let furthest = (self.nodes[n].inside[X] - self.nodes[n].size[X]).max(0);
+            furthest.saturating_sub(logical[X])
+        } else {
+            logical[X]
+        };
+        [x, logical[Y]]
+    }
+
+    /// Physical `[x, y]` and `[width, height]` of `id` relative to ancestor `scroll`'s content origin, after `layout`.
+    /// Intermediate scrolls use `overrides` if present, otherwise their last known physical scroll offset.
+    pub fn in_scroll(
+        &self,
+        id: Id,
+        scroll: Id,
+        overrides: &[(Id, [i32; 2])],
+    ) -> Option<([i32; 2], [i32; 2])> {
+        let size = self.size(id)?;
+        let mut place = self.at(id)?;
+        let mut up = self.parent(id)?;
+        while up != scroll {
+            let n = self.known(up).ok()?;
+            let at = self.nodes[n].at;
+            let mut moved = [0; 2];
+            if matches!(self.nodes[n].kind, Some(Kind::Scroll { .. })) {
+                if let Some(&(_, over)) = overrides.iter().find(|it| it.0 == up) {
+                    moved = over;
+                } else {
+                    let begins = if self.right_to_left {
+                        (self.nodes[n].inside[X] - self.nodes[n].size[X]).max(0)
+                    } else {
+                        0
+                    };
+                    moved = self.paint[n].scrolled.unwrap_or([begins, 0]);
+                }
+            }
+            for axis in [X, Y] {
+                place[axis] = place[axis]
+                    .saturating_add(at[axis])
+                    .saturating_sub(moved[axis]);
+            }
+            up = self.parent(up)?;
+        }
+        Some((place, size))
+    }
+
+    /// Computes the logical scroll offset along `scroll`'s axis to align `[start .. start + len]` at `at` (`0` Start, `1` Center, `2` End).
+    /// Accounts for `scroll`'s padding (including bars and keyboard when `clear`), `sticky` header height, and clamping to `[0, max_scroll]`.
+    pub fn scroll_target(
+        &self,
+        scroll: Id,
+        start: i64,
+        len: i64,
+        at: u8,
+        sticky: i64,
+    ) -> Option<i64> {
+        let n = self.known(scroll).ok()?;
+        let axis = match self.nodes[n].kind {
+            Some(Kind::Scroll { across: true }) => X,
+            Some(Kind::Scroll { across: false }) => Y,
+            _ => return None,
+        };
+        let view = i64::from(self.nodes[n].size[axis]).max(0);
+        let inside = i64::from(self.nodes[n].inside[axis]).max(0);
+        let max_scroll = (inside - view).max(0);
+        let pads = self.pads(n, axis);
+        let vis_start = pads[0] as i64 + sticky;
+        let vis_end = (view - pads[1] as i64).max(vis_start);
+        let goal = match at {
+            1 => start + len / 2 - (vis_start + (vis_end - vis_start) / 2),
+            2 => start + len - vis_end,
+            _ => start - vis_start,
+        };
+        Some(goal.clamp(0, max_scroll))
     }
 
     fn known_scroll(&self, id: Id) -> Result<usize, Refused> {

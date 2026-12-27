@@ -168,6 +168,7 @@ impl Outside for Said {
 /// What a test asked of its screen.
 enum Asked {
     Shows(String),
+    Visible(String),
     Found(bool),
     Drawn,
 }
@@ -875,6 +876,11 @@ fn run_with_probe(
                             sim.asked.insert(call, Asked::Shows(what.clone()));
                             sim.timers.quiet(call, sim.now);
                         }
+                        ("screen.visible", [Value::Text(what)]) => {
+                            draw(&mut sim.live, &mut sim.said, &mut sim.window);
+                            sim.asked.insert(call, Asked::Visible(what.clone()));
+                            sim.timers.quiet(call, sim.now);
+                        }
                         (
                             does @ ("screen.press" | "screen.write"),
                             [Value::Text(what), Value::Text(by)],
@@ -1395,6 +1401,7 @@ fn run_with_probe(
             let results = match (sim.events.remove(&call), sim.asked.remove(&call)) {
                 (Some((_, done)), _) => vec![Value::Bool(done)],
                 (_, Some(Asked::Shows(what))) => vec![Value::Bool(sim.window.shows(&what))],
+                (_, Some(Asked::Visible(what))) => vec![Value::Bool(sim.window.visible(&what))],
                 (_, Some(Asked::Found(good))) => vec![Value::Bool(good)],
                 _ => vec![],
             };
@@ -2329,6 +2336,11 @@ fn run_clean_prefix(
                         asked.insert(call, Asked::Shows(what.clone()));
                         timers.quiet(call, *now);
                     }
+                    ("screen.visible", [Value::Text(what)]) => {
+                        draw(&mut live, &mut said, &mut window);
+                        asked.insert(call, Asked::Visible(what.clone()));
+                        timers.quiet(call, *now);
+                    }
                     (
                         does @ ("screen.press" | "screen.write"),
                         [Value::Text(what), Value::Text(by)],
@@ -2374,6 +2386,7 @@ fn run_clean_prefix(
                 match (events.remove(&call), asked.remove(&call)) {
                     (Some((_, done)), _) => vec![Value::Bool(done)],
                     (_, Some(Asked::Shows(w))) => vec![Value::Bool(window.shows(&w))],
+                    (_, Some(Asked::Visible(w))) => vec![Value::Bool(window.visible(&w))],
                     (_, Some(Asked::Found(g))) => vec![Value::Bool(g)],
                     _ => vec![],
                 }
@@ -2705,6 +2718,11 @@ fn check_invariants(
                     } => match (sim.live.vm.text(effect), &*inputs) {
                         ("screen.shows", [Value::Text(what)]) => {
                             let found = sim.window.shows(what);
+                            sim.live
+                                .answer(&mut inv_said, call, vec![Value::Bool(found)]);
+                        }
+                        ("screen.visible", [Value::Text(what)]) => {
+                            let found = sim.window.visible(what);
                             sim.live
                                 .answer(&mut inv_said, call, vec![Value::Bool(found)]);
                         }

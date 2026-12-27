@@ -34,6 +34,8 @@ pub struct List {
     pub(super) at: i64,
     /// How much `at` changed without the user.
     shift: i64,
+    /// The shift sent to `tree.shift` in the last `update`, so active seeks stay in sync with `carried`.
+    last_shift: i64,
     /// How far the events since the last `update` moved it. Forward is more than 0. An engine that is behind takes several at once, and then
     /// the page goes on just as far until the next rows are shown.
     pub(super) speed: i64,
@@ -71,6 +73,7 @@ impl List {
             view: 0,
             at: 0,
             shift: 0,
+            last_shift: 0,
             speed: 0,
             used: false,
             stays: Vec::new(),
@@ -260,12 +263,11 @@ impl List {
         }
         take_out(tree, self.lifted.drain(..).map(|it| Some(it.1)));
         self.set_rest(tree);
+        self.last_shift = 0;
         if self.shift != 0 {
-            tree.shift(
-                self.scroll,
-                self.axis,
-                std::mem::take(&mut self.shift).clamp(-1 << 30, 1 << 30) as i32,
-            );
+            let sent = std::mem::take(&mut self.shift).clamp(-1 << 30, 1 << 30);
+            self.last_shift = sent;
+            tree.shift(self.scroll, self.axis, sent as i32);
         }
         if std::mem::take(&mut self.begins) {
             let mut to = [0; 2];
@@ -427,6 +429,103 @@ impl List {
     /// The first row that can be seen, and where it starts.
     fn visible(&self, tree: &Tree) -> (usize, i64) {
         self.row_at(self.at - self.pad(tree), tree.gap(slot(self.scroll)) as i64)
+    }
+
+    /// The shift sent to `tree.shift` during the last `update`.
+    pub fn last_shift(&self) -> i64 {
+        self.last_shift
+    }
+
+    pub fn at(&self) -> i64 {
+        self.at
+    }
+
+    pub fn speed(&self) -> i64 {
+        self.speed
+    }
+
+    pub fn axis(&self) -> usize {
+        self.axis
+    }
+
+    /// Jumps `list.at` directly before a synchronous `update` (for `scroll.show` on first draw or with "Remove animations").
+    pub fn jump_to(&mut self, goal: i64) {
+        self.at = goal.max(0);
+        self.speed = 0;
+        self.shift = 0;
+    }
+
+    /// Logical scroll coordinates `[x, y]` for `goal` along this list's axis.
+    pub fn offset_to_xy(&self, goal: i64) -> [i32; 2] {
+        let mut to = [0; 2];
+        to[self.axis] = goal.clamp(0, i64::from(super::FAR)) as i32;
+        to
+    }
+
+    /// Finds which built row in this list contains `node`.
+    pub fn row_of_node(&self, tree: &Tree, mut node: Id) -> Option<usize> {
+        loop {
+            let parent = tree.parent(node)?;
+            if parent == self.scroll {
+                if let Some((row, id)) = self.pinned
+                    && id == node
+                {
+                    return Some(row);
+                }
+                let at = self.rows.iter().position(|it| *it == Some(node))?;
+                return Some(self.first + at);
+            }
+            node = parent;
+        }
+    }
+
+    /// Target logical scroll offset to place `row` (or `sub = Some((rel_start, rel_len))` within `row`) at `at` (`0` Start, `1` Center, `2` End).
+    pub fn target_for(
+        &self,
+        tree: &Tree,
+        row: usize,
+        at: u8,
+        sub: Option<(i64, i64)>,
+    ) -> Option<i64> {
+        let count = self.lengths.len();
+        if row >= count {
+            return None;
+        }
+        let n = slot(self.scroll);
+        let pads = tree.pads(n, self.axis);
+        let gap = tree.gap(n) as i64;
+        let view = if self.view > 0 {
+            self.view
+        } else {
+            i64::from(tree.nodes[n].size[self.axis]).max(0)
+        };
+        let all = self.total + gap * (count as i64 - 1) + (pads[0] + pads[1]) as i64;
+        let max_scroll = (all - view).max(0);
+        let mut start = pads[0] as i64 + self.start_of(row) + gap * row as i64;
+        let mut len = i64::from(self.lengths[row]);
+        if let Some((rel_start, rel_len)) = sub {
+            start += rel_start;
+            len = rel_len;
+        }
+        let sticky = if self.axis == Y
+            && !self.stays.is_empty()
+            && self.stays.binary_search(&row).is_err()
+        {
+            let before = self.stays.partition_point(|&s| s < row);
+            self.stays[..before]
+                .last()
+                .map_or(0, |&s| i64::from(self.lengths[s]))
+        } else {
+            0
+        };
+        let vis_start = pads[0] as i64 + sticky;
+        let vis_end = (view - pads[1] as i64).max(vis_start);
+        let goal = match at {
+            1 => start + len / 2 - (vis_start + (vis_end - vis_start) / 2),
+            2 => start + len - vis_end,
+            _ => start - vis_start,
+        };
+        Some(goal.clamp(0, max_scroll))
     }
 
     /// The first row that can be seen, and how much of it is scrolled away, in thousandths. A length in pixels would be another one with

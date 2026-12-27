@@ -2651,6 +2651,7 @@ impl<'a> Checker<'a> {
             looks: vec![],
             look: None,
             shared: None,
+            mark: None,
             does: Does::default(),
         };
         expr(ExprKind::Call(call), result, span)

@@ -1019,7 +1019,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the list") { list()!!.scrollY > 300 }
         drag(x, y, x, y + 200)
         shows("0 pulls")
-        main { list()!!.goTo(0, 0, false) }
+        main { list()!!.goTo(0, 0, 0) }
         settle()
         drag(x, y, x, y + 400)
         pulled("1")
@@ -1045,7 +1045,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Taken out under a finger and the keyboard, and put back.
         press("Ada L")
         until("the field") { field()!!.isFocused }
-        val then = main { list()!!.goTo(0, 700, false); list()!! }
+        val then = main { list()!!.goTo(0, 700, 0); list()!! }
         settle()
         val low = main { IntArray(2).also(then::getLocationInWindow)[1] + 60 }
         down(x, low)
@@ -1509,6 +1509,99 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("folded")
         settle()
         shows("crossed 9")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "scroll_to: opens at target, glides to unbuilt rows, finger wins, nested, sideways and keyboard" to {
+        fun scrollers() = renderer.view.parts().filterIsInstance<ScrollPart>()
+        fun visible(text: String): Boolean {
+            val view = showing(text) ?: return false
+            val rect = Rect()
+            return view.isShown && view.getGlobalVisibleRect(rect) && rect.height() > 0 && rect.width() > 0
+        }
+        // First drawing opens straight at Class 45 without animation.
+        shows("Class 45")
+        val list = main { scrollers().single() }
+        val atOpen = main { list.scrollY }
+        check(atOpen > 2000) { "opened at $atOpen, expected far down at Class 45" }
+
+        // Tap Top -> glides to Class 0.
+        press("Top")
+        until("reached Class 0") { list.scrollY == 0 && visible("Class 0") }
+
+        // Tap Last -> glides smoothly across unbuilt varying-height rows and lands on Class 79.
+        press("Last")
+        until("reached Class 79") { visible("Class 79") }
+        Thread.sleep(350)
+        settle()
+        shows("Class 79")
+
+        // Tap Top, then immediately grab with finger mid-glide -> finger wins and stays where finger leaves it.
+        press("Top")
+        Thread.sleep(40)
+        val (cx, cy) = main {
+            val loc = IntArray(2).also(list::getLocationOnScreen)
+            loc[0] + list.width / 2 to loc[1] + list.height / 2
+        }
+        down(cx, cy)
+        Thread.sleep(100)
+        val held = main { list.scrollY }
+        check(held > 500) { "finger should have stopped glide before top, got $held" }
+        up(cx, cy)
+        Thread.sleep(400)
+        settle()
+        val after = main { list.scrollY }
+        check(abs(after - held) < 200) { "finger won: stayed near $held, got $after" }
+
+        // Tap Now -> centers Class 45 in the list viewport.
+        press("Now")
+        until("Class 45 centered") {
+            val part = showing("Class 45") ?: return@until false
+            val loc = IntArray(2).also(part::getLocationOnScreen)
+            val sLoc = IntArray(2).also(list::getLocationOnScreen)
+            val mid = loc[1] + part.height / 2
+            val sMid = sLoc[1] + list.height / 2
+            abs(mid - sMid) < (80 * unit()).roundToInt()
+        }
+
+        // Switch to nested + sideways + keyboard view.
+        press("Nested")
+        shows("Row 0")
+        press("Chip14")
+        until("nested chip-14 scrolled both scrolls") {
+            val all = scrollers()
+            all.size == 2 && all[0].scrollY > 500 && all[1].scrollX > 300
+        }
+        shows("Chip 14")
+
+        // Open keyboard on Note input, then jump to End35: Row 35 must be visible above the keyboard.
+        press("Note")
+        until("keyboard open") { keyboardOpen() }
+        press("End35")
+        until("Row 35 visible above keyboard") { visible("Row 35") }
+        check(spoken().any { it.isVisibleToUser && it.text?.toString() == "Row 35" }) {
+            "screen reader must see Row 35 after scroll"
+        }
+
+        // With "Remove animations", scrolling jumps immediately.
+        fun scale(value: String) = runner.uiAutomation.executeShellCommand("settings put global animator_duration_scale $value").close()
+        val oldScale = runner.uiAutomation.executeShellCommand("settings get global animator_duration_scale").let { fd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().readText().trim().takeIf { it.isNotEmpty() && it != "null" } ?: "1"
+        }
+        scale("0")
+        try {
+            until("animators disabled") { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            press("Nested")
+            shows("Class 0")
+            val list2 = main { scrollers().single() }
+            press("Last")
+            until("jumped to last without animation") { visible("Class 79") && list2.scrollY > 3000 }
+            press("Top")
+            until("jumped to top without animation") { list2.scrollY == 0 && visible("Class 0") }
+        } finally {
+            scale(oldScale)
+            until("animators restored") { oldScale == "0" || android.animation.ValueAnimator.areAnimatorsEnabled() }
+        }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )

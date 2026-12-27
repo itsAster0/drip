@@ -123,13 +123,23 @@ fn event(live: &mut Live<Vm>, said: &mut Said, scope: u64, start: u32) -> Option
 
 /// What a phone does before each frame. The renderer for tests refuses what the one on the phone refuses.
 fn draw(live: &mut Live<Vm>, said: &mut Said, window: &mut Window, meter: &mut Meter) {
-    let (began, script) = (Instant::now(), profile::total().time);
-    let drawn = live.present(said, &mut Letters);
-    let good = drawn.and_then(|bytes| window.apply(&bytes));
-    good.expect("the engine and the renderer know the same bytes");
-    meter.layout += began
-        .elapsed()
-        .saturating_sub(profile::total().time - script);
+    for _ in 0..4 {
+        let (began, script) = (Instant::now(), profile::total().time);
+        let drawn = live.present(said, &mut Letters);
+        let good = drawn.and_then(|bytes| window.apply(&bytes));
+        good.expect("the engine and the renderer know the same bytes");
+        meter.layout += began
+            .elapsed()
+            .saturating_sub(profile::total().time - script);
+        let passed = window.settle_marks();
+        if passed.is_empty() {
+            break;
+        }
+        for ev in passed {
+            live.deliver(said, &ev)
+                .expect("a scroll mark belongs to a scroll");
+        }
+    }
 }
 
 /// A step of a test that isn't over yet.
@@ -359,6 +369,7 @@ const MAIN: u64 = u64::MAX;
 /// What a test asked of its screen, which gets its answer when nothing else is due now.
 enum Asked {
     Shows(String),
+    Visible(String),
     /// Whether there was something to press or to write into.
     Found(bool),
     Drawn,
@@ -809,6 +820,7 @@ fn once(
     let mut live = Live::new(Vm::empty(limits), module, kept.saved, &mut said);
     live.views.warn_canvas = true;
     live.views.warn_shared = true;
+    live.views.warn_scroll = true;
     let start = live.vm.name(start);
     let mut meter = Meter {
         on: seen.costs.is_some(),
@@ -1079,6 +1091,11 @@ fn once(
                         asked.insert(call, Asked::Shows(what.clone()));
                         timers.quiet(call, *now);
                     }
+                    ("screen.visible", [Value::Text(what)]) => {
+                        draw(&mut live, &mut said, &mut window, &mut meter);
+                        asked.insert(call, Asked::Visible(what.clone()));
+                        timers.quiet(call, *now);
+                    }
                     (
                         does @ ("screen.press" | "screen.write"),
                         [Value::Text(what), Value::Text(by)],
@@ -1249,6 +1266,7 @@ fn once(
         let results = match (events.remove(&call), asked.remove(&call)) {
             (Some((_, done)), _) => vec![Value::Bool(done)],
             (_, Some(Asked::Shows(what))) => vec![Value::Bool(window.shows(&what))],
+            (_, Some(Asked::Visible(what))) => vec![Value::Bool(window.visible(&what))],
             (_, Some(Asked::Found(good))) => vec![Value::Bool(good)],
             (_, Some(Asked::Started(results))) => {
                 meter.end(&live, MAIN, seen);

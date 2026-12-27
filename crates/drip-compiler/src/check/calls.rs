@@ -1,6 +1,8 @@
 //! Calls: which declaration is meant, and which value goes to which input.
 
-use super::marks::{ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, Means, OPEN, SHARED};
+use super::marks::{
+    ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, MARK, Means, OPEN, SHARED,
+};
 use super::names::Found;
 use super::values::{Head, Role, a, capital, expr, wrong};
 use super::{Checker, Node, all_of, closest, count};
@@ -44,6 +46,7 @@ struct Given {
     looks: Vec<(usize, Expr)>,
     look: Option<Box<Expr>>,
     shared: Option<Box<Expr>>,
+    mark: Option<Box<Expr>>,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +66,7 @@ fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr 
         looks: given.looks,
         look: given.look,
         shared: given.shared,
+        mark: given.mark,
         does: Does {
             fails,
             ..Does::default()
@@ -80,6 +84,7 @@ fn simple(result: Type, inputs: Vec<Option<Expr>>) -> Given {
         looks: vec![],
         look: None,
         shared: None,
+        mark: None,
     }
 }
 
@@ -1431,7 +1436,7 @@ impl<'a> Checker<'a> {
             let role = Role::Input("", shown);
             given[0] = Some(self.fit(me, &types[0], role));
         }
-        let (mut looks, mut look, mut shared) = (vec![], None, None);
+        let (mut looks, mut look, mut shared, mut mark) = (vec![], None, None, None);
         // Only a `phone` can also do without its block.
         let of_phone = sig.owner == Some(self.known.phone);
         let content = types.iter().position(|ty| of_phone && *ty == Type::View);
@@ -1481,6 +1486,15 @@ impl<'a> Checker<'a> {
                             shared = self
                                 .shared_input(view, shown, name, &arg.value)
                                 .map(Box::new);
+                        }
+                    }
+                    None if sig.view.is_some() && name.text == "mark" => {
+                        self.mark(name.span, || Means::Word(MARK));
+                        if mark.is_some() {
+                            good = false;
+                            self.given_twice(name);
+                        } else if let Some(view) = sig.view {
+                            mark = self.mark_arg(view, shown, name, &arg.value).map(Box::new);
                         }
                     }
                     None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
@@ -1647,6 +1661,20 @@ impl<'a> Checker<'a> {
         if good && before == self.errors.len() {
             self.swapped_neighbours(sig, skip, args);
         }
+        if good
+            && let Of::Decl(id) = sig.of
+            && self.decls[id].file == self.language
+            && self.decls[id].name == "show"
+            && let Some(Some(self_arg)) = given.first()
+            && matches!(
+                self.known(&self_arg.ty).open().0,
+                Type::Named(s, _)
+                    if self.decls[*s].file == self.language && self.decls[*s].name == "Scrolled"
+            )
+            && let Some(Some(key_arg)) = given.get(1)
+        {
+            self.check_key_expr("show", key_arg);
+        }
         let (names, more): (Vec<_>, Vec<_>) = more.into_iter().unzip();
         given.extend(more.into_iter().map(Some));
         Given {
@@ -1657,7 +1685,49 @@ impl<'a> Checker<'a> {
             looks,
             look,
             shared,
+            mark,
         }
+    }
+
+    /// Whether this view draws a part that can take `mark: key` for `scroll.show`.
+    fn can_mark(&self, id: Id) -> bool {
+        let decl = &self.decls[id];
+        if decl.file != self.language {
+            return true;
+        }
+        let DeclKind::View(function) = &decl.kind else {
+            return false;
+        };
+        if function.body.is_some() {
+            return !matches!(
+                decl.name.as_str(),
+                "above" | "dialog" | "sheet" | "menu" | "popover" | "tooltip"
+            );
+        }
+        matches!(
+            decl.name.as_str(),
+            "box"
+                | "card"
+                | "column"
+                | "row"
+                | "stack"
+                | "grid"
+                | "scroll"
+                | "list"
+                | "pages"
+                | "button"
+                | "text"
+                | "paragraph"
+                | "link"
+                | "input"
+                | "icon"
+                | "image"
+                | "canvas"
+                | "phone"
+                | "space"
+                | "arranged"
+                | "zooms"
+        )
     }
 
     /// Whether this view draws a box that can take `shared: key`.
@@ -1707,6 +1777,13 @@ impl<'a> Checker<'a> {
                     kind: "value",
                 });
             }
+            if c.can_mark(view) && !fits.iter().any(|it| it.name == "mark") {
+                fits.push(crate::at::Fit {
+                    name: "mark".into(),
+                    ty: "text or int".into(),
+                    kind: "value",
+                });
+            }
             for field in c.fields(c.known.look).iter() {
                 if !fits.iter().any(|it| it.name == field.name) {
                     fits.push(crate::at::Fit {
@@ -1718,6 +1795,54 @@ impl<'a> Checker<'a> {
             }
             fits
         });
+    }
+
+    fn mark_arg(
+        &mut self,
+        view: Id,
+        shown: &str,
+        name: &tree::Name,
+        value: &'a tree::Expr,
+    ) -> Option<Expr> {
+        let expr = self.infer(value, None);
+        if !self.can_mark(view) {
+            self.error(
+                "E020",
+                name.span,
+                format!("`mark` works on a part or view, not on `{shown}`"),
+                "put `box(mark: ..) { .. }` around it",
+            );
+            return None;
+        }
+        if !self.check_key_expr("mark", &expr) {
+            return None;
+        }
+        Some(expr)
+    }
+
+    fn check_key_expr(&mut self, what: &str, expr: &Expr) -> bool {
+        let ty = self.known(&expr.ty);
+        let (inner, _) = ty.open();
+        if inner.is_wrong() {
+            return true;
+        }
+        let key_ty = match inner {
+            Type::Named(id, _) if matches!(self.nodes[*id], Node::New(_)) => {
+                self.inside.get(id).map(|it| it.open().0).unwrap_or(inner)
+            }
+            other => other,
+        };
+        if !matches!(key_ty, Type::Text | Type::Int) {
+            let got = self.show(&ty);
+            self.error(
+                "E010",
+                expr.span,
+                format!("`{what}` needs a `text` or an `int`, not {}", a(&got)),
+                "pass a text or whole-number key, such as the item's `id`",
+            );
+            return false;
+        }
+        true
     }
 
     fn shared_input(

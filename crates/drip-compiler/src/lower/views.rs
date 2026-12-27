@@ -6,8 +6,9 @@ use crate::check::walk::{Part, each_expr};
 use crate::native::{content, named_inputs};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
-/// Sentinel field index in look-value pairs for `shared: key`, so it never collides with `LOOK` fields.
+/// Sentinel field indices in look-value pairs for `shared: key` and `mark: key`, so they never collide with `LOOK` fields.
 const SHARED_FIELD: i64 = -1;
+const MARK_FIELD: i64 = -2;
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
 const PARTS: [&str; 29] = [
@@ -457,10 +458,11 @@ impl<'t> Lower<'t> {
             return self.own_part(id, function, call, span);
         }
         let site = self.site(span);
-        // Only a view that has a look or `shared` key gets a box for it.
+        // Only a view that has a look, `shared` or `mark` key gets a box for it.
         let dressed = !call.looks.is_empty()
             || call.look.is_some()
             || call.shared.is_some()
+            || call.mark.is_some()
             || self.has_look(id);
         if dressed {
             let look = match &call.look {
@@ -474,6 +476,9 @@ impl<'t> Lower<'t> {
             }
             if let Some(shared) = &call.shared {
                 from.extend(self.shared_value(shared));
+            }
+            if let Some(mark) = &call.mark {
+                from.extend(self.mark_value(mark));
             }
             self.tell("draw.dressed", from, vec![]);
         }
@@ -636,6 +641,8 @@ impl<'t> Lower<'t> {
                 }
                 _ => vec![self.text_of("")],
             });
+            let key_slot = self.list_key_slot(&of[0]);
+            from.push(self.int(key_slot));
         }
         if name == "input" {
             // The engine can't see that `nothing` does nothing.
@@ -650,6 +657,9 @@ impl<'t> Lower<'t> {
         }
         if let Some(shared) = &call.shared {
             from.extend(self.shared_value(shared));
+        }
+        if let Some(mark) = &call.mark {
+            from.extend(self.mark_value(mark));
         }
         let holds = name == "phone" && content(call).is_some();
         let name = if holds { "holder" } else { name };
@@ -811,6 +821,41 @@ impl<'t> Lower<'t> {
         let mut slots = vec![self.int(SHARED_FIELD)];
         slots.extend(self.expr_as(value, &ty));
         slots
+    }
+
+    /// The sentinel field and value slot for `mark: key`.
+    fn mark_value(&mut self, value: &'t Expr) -> Vec<Slot> {
+        let ty = self.types.stored(&value.ty);
+        let mut slots = vec![self.int(MARK_FIELD)];
+        slots.extend(self.expr_as(value, &ty));
+        slots
+    }
+
+    /// Which slot of a `list` item holds its key for `scroll.show`: `-1` for the item itself, `>= 0` for a record's `key` slot, `-2` for none.
+    fn list_key_slot(&mut self, item_ty: &Type) -> i64 {
+        match self.types.stored(item_ty) {
+            Type::Int | Type::Text => -1,
+            Type::Named(id, of) => {
+                let DeclKind::Record {
+                    fields,
+                    key: Some(key_at),
+                    ..
+                } = &self.app.decls[id].kind
+                else {
+                    return -2;
+                };
+                let field_ty = self.types.stored(&fields[*key_at].ty.fill(id, &of));
+                if !matches!(field_ty, Type::Int | Type::Text) {
+                    return -2;
+                }
+                let row = self.types.row(id, &of);
+                match row.fields[*key_at].1.as_slice() {
+                    [slot] => i64::from(*slot),
+                    _ => -2,
+                }
+            }
+            _ => -2,
+        }
     }
 
     /// Which field of a look this is, and its value as the engine wants it.
@@ -1043,13 +1088,45 @@ impl<'t> Lower<'t> {
     /// What `go`, `open` and the like do. Nothing for any other function.
     pub(super) fn screen_effect(&mut self, id: Id, call: &'t Call) -> Option<(Vec<Slot>, Type)> {
         let name = [
-            "go", "open", "ask", "toast", "press", "write", "shows", "use", "resize",
+            "go", "open", "ask", "toast", "press", "write", "shows", "visible", "use", "resize",
+            "show",
         ]
         .into_iter()
         .find(|name| self.is_language(id, name))?;
+        if name == "show" {
+            let DeclKind::Fn(function) = &self.app.decls[id].kind else {
+                return None;
+            };
+            let is_scrolled = function.inputs.first().is_some_and(
+                |it| matches!(it.ty, Type::Named(s, _) if self.is_language(s, "Scrolled")),
+            );
+            if !is_scrolled {
+                return None;
+            }
+        }
         let input = |at: usize| call.inputs.get(at)?.as_ref();
         let screen = Type::Fn([].into(), Type::Nil.into());
         match name {
+            "show" => {
+                let scroll_arg = input(0)?;
+                let key_arg = input(1)?;
+                let scroll_ty = Type::maybe(self.ty(&scroll_arg.ty));
+                let scroll_slots = self.expr_as(scroll_arg, &scroll_ty);
+                let mut from = self.call_language("scroll_number", &[], scroll_slots, &Type::Int);
+                let key_ty = self.types.stored(&key_arg.ty);
+                from.extend(self.expr_as(key_arg, &key_ty));
+                let at_slots = match input(2) {
+                    Some(at) => {
+                        let at_ty = self.types.stored(&at.ty);
+                        self.expr_as(at, &at_ty)
+                    }
+                    None => vec![self.int(0)],
+                };
+                from.extend(at_slots);
+                from.push(self.bool(is_private(self.app, self.f.code.file, key_arg)));
+                self.tell("scroll.show", from, vec![]);
+                Some((vec![], Type::Nil))
+            }
             "go" | "open" => {
                 self.dress();
                 let screen_at = self.expr_as(input(0)?, &screen);
@@ -1112,6 +1189,13 @@ impl<'t> Lower<'t> {
                 });
                 self.begin(yes);
                 Some((vec![], Type::Nil))
+            }
+            "visible" => {
+                let what = self.expr_as(input(0)?, &Type::Text);
+                Some((
+                    self.ask("screen.visible".into(), what, &Type::Bool),
+                    Type::Bool,
+                ))
             }
             _ => {
                 let what = self.expr_as(input(0)?, &Type::Text);

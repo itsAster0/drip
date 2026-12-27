@@ -92,6 +92,9 @@ macro_rules! walk {
                     if let Some(shared) = &$($m)? call.shared {
                         f($part::Expr(shared));
                     }
+                    if let Some(mark) = &$($m)? call.mark {
+                        f($part::Expr(mark));
+                    }
                 }
                 ExprKind::Record { from, fields, .. } => {
                     if let Some(from) = from {

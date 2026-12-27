@@ -323,6 +323,7 @@ impl App {
         #[cfg(any(test, feature = "edits"))]
         {
             live.views.warn_shared = true;
+            live.views.warn_scroll = true;
         }
         live.tick(&mut said, now.clock);
         let hears = hears.numbers(&mut live.vm);

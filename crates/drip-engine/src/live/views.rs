@@ -184,6 +184,8 @@ enum Means {
     Close,
     /// The block of an `exclusive` is over.
     Unlock,
+    /// Scrolls a `scroll` or `list` to a marked part or row.
+    ScrollShow,
     Nothing,
 }
 
@@ -209,7 +211,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 61] = {
+const MEANS: [(&str, Means); 62] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -273,6 +275,7 @@ const MEANS: [(&str, Means); 61] = {
         ("screen.over", Means::Over),
         ("close", Means::Close),
         ("lock.give", Means::Unlock),
+        ("scroll.show", Means::ScrollShow),
     ]
 };
 
@@ -453,6 +456,16 @@ pub struct Watch {
     pub canvas_shapes: std::time::Duration,
 }
 
+/// One pending `where.show(key, at:)` request from an event.
+pub(super) struct ScrollShow {
+    pub view: u32,
+    pub screen: u64,
+    pub scroll: u32,
+    pub key: String,
+    pub at: u8,
+    pub is_private: bool,
+}
+
 /// All that the engine keeps for screens.
 pub struct Views {
     /// Nothing on a phone.
@@ -461,8 +474,16 @@ pub struct Views {
     pub warn_canvas: bool,
     /// Log once per key when two parts on the same screen use the same `shared` key. Off in release on a phone.
     pub warn_shared: bool,
+    /// Log once per missing key when `scroll.show` finds no matching part or scroll. Off in release on a phone.
+    pub warn_scroll: bool,
     /// Keys that already logged a duplicate-shared warning on their screen.
     warned_shared: std::collections::HashSet<(u64, String)>,
+    /// Missing-key messages already logged by `scroll.show`.
+    warned_scroll: std::collections::HashSet<String>,
+    /// Explicit `mark: key` attached to layout nodes.
+    part_marks: std::collections::HashMap<Id, String>,
+    /// Pending `scroll.show` requests from events, resolved on the next `draw`.
+    scroll_shows: Vec<ScrollShow>,
     /// What tasks changed, for a recording of what a user did. Nothing when nobody writes that down.
     pub set: Option<Vec<Cell>>,
     /// Nobody calls `present`.
@@ -590,7 +611,11 @@ impl Views {
             watch: None,
             warn_canvas: false,
             warn_shared: false,
+            warn_scroll: false,
             warned_shared: std::collections::HashSet::new(),
+            warned_scroll: std::collections::HashSet::new(),
+            part_marks: std::collections::HashMap::new(),
+            scroll_shows: Vec::new(),
             set: None,
             all: Vec::new(),
             free: Vec::new(),

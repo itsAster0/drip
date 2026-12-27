@@ -194,7 +194,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val across = bool()
                 changes += Change(kind, node, a = pixels(0), b = pixels(0), flag = across)
             }
-            SCROLL_TO -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels(), flag = bool())
+            SCROLL_TO -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels(), c = u8(2, "a scroll way"))
             HEARS -> {
                 val node = node()
                 val bits = u8(63, "what a node hears")

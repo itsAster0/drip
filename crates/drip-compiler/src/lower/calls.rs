@@ -689,11 +689,18 @@ impl<'t> Lower<'t> {
                 to: Target::Decl(id),
                 inputs,
                 ..
-            }) if self.is_language(*id, "shows") && matches!(inputs[..], [Some(_)]) => {
+            }) if (self.is_language(*id, "shows") || self.is_language(*id, "visible"))
+                && matches!(inputs[..], [Some(_)]) =>
+            {
                 let what = inputs[0].as_ref().expect("it was just there");
                 let what = self.expr_as(what, &Type::Text);
                 shown.extend(&what);
-                let test = self.ask("screen.shows".into(), what, &Type::Bool)[0];
+                let effect = if self.is_language(*id, "visible") {
+                    "screen.visible"
+                } else {
+                    "screen.shows"
+                };
+                let test = self.ask(effect.into(), what, &Type::Bool)[0];
                 self.end(End::If {
                     test,
                     yes: good,

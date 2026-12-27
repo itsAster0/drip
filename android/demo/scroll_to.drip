@@ -1,0 +1,63 @@
+// Scrolling to a part on a phone: first draw at target, varying-height unbuilt list rows, smooth glide, finger wins, sideways, nested, keyboard and accessibility.
+
+type Class { key id: text, title: text, tall: int }
+
+fn classes() -> [Class] {
+  var out: [Class] = []
+  for i in 0..80 {
+    let tall = if i % 3 == 0 { 150 } else if i % 3 == 1 { 56 } else { 96 }
+    out.push(Class { id: "c{i}", title: "Class {i}", tall })
+  }
+  return out
+}
+
+state day = classes()
+state mode = "list"
+state note = ""
+
+screen Main() {
+  let list_scroll = scrolled()
+  let outer = scrolled()
+  let inner = scrolled()
+  on open { list_scroll.show("c45", at: .Center) }
+
+  column(width: .fill, height: .fill, pad: .small, gap: .small) {
+    row(gap: .small) {
+      button("Top") { list_scroll.show("c0", at: .Start) }
+      button("Now") { list_scroll.show("c45", at: .Center) }
+      button("Last") { list_scroll.show("c79", at: .End) }
+      button("Nested") { mode = if mode == "list" { "nested" } else { "list" } }
+    }
+    if mode == "list" {
+      list(day, width: .fill, height: .fill, scroll: list_scroll) { c =>
+        box(width: .fill, height: c.tall, pad: .small) { text(c.title) }
+      }
+    } else {
+      row(gap: .small) {
+        button("Chip14") { outer.show("chip-14", at: .Center) }
+        button("Side14") { inner.show("chip-14", at: .Start) }
+        button("End35") { outer.show("row-35", at: .End) }
+      }
+      input(value: note, hint: "Note") { v => note = v }
+      scroll(width: .fill, height: .fill, scroll: outer) {
+        column(width: .fill, gap: .small) {
+          for i in 0..18 {
+            box(width: .fill, height: 90, mark: "row-{i}") { text("Row {i}") }
+          }
+          scroll(across: true, width: .fill, height: 80, scroll: inner) {
+            row(gap: .small) {
+              for c in 0..20 {
+                box(width: 110, height: 64, mark: "chip-{c}") { text("Chip {c}") }
+              }
+            }
+          }
+          for i in 18..40 {
+            box(width: .fill, height: 90, mark: "row-{i}") { text("Row {i}") }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn main() { open(Main()) }

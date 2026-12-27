@@ -1522,6 +1522,8 @@ on Updates.changed { next => updates_state = next }
 
 pub fn check(good: bool) { touched += 1 }
 pub fn shows(what: text) -> bool { }
+/// Whether a text is currently in view (not scrolled out of sight).
+pub fn visible(what: text) -> bool { }
 /// Taps what shows this text, or the closest one to where `by` is shown.
 pub fn press(what: text, by: text = "") { touched += 1 }
 /// Writes this into the first field, or into the one that shows `by`, such as its hint, or that is closest to that text.
@@ -2443,3 +2445,7 @@ fn scroll_number(of: Scrolled?) -> int {
 pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(scroll_number(self), 0, false, points, 1) }
 /// Fires once each time the scroll crosses `at` units: `true` past it, `false` back before it.
 pub fn past(self: Scrolled, at: num) -> Event<bool> { }
+/// Where in a `scroll` or `list` to put a part when scrolling to it.
+pub enum ScrollAt { Start, Center, End }
+/// Scrolls the `scroll` or `list` with this handle to the part with `mark: key` (or the `list` row with this key).
+pub fn show<K>(self: Scrolled, key: K, at: ScrollAt = .Start) { touched += 1 }

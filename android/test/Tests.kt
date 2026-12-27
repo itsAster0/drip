@@ -1337,6 +1337,33 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         check(mistake(Writer.block().marks(1, -1 to false).take()) != null) { "negative mark accepted" }
     },
 
+    "scroll_to ways respect finger drag and refuse invalid way" to {
+        show {
+            make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 200, 1000, 800).scroll(1, false, 1000, 4000).hears(1, 16)
+            box(1, 2, 0, 0, 0, 1000, 4000, filled(BLUE))
+        }
+        // Start a finger drag; way 1 (smooth) and way 2 (refine) must yield to the finger.
+        down(200, 800)
+        move(200, 800, 200, 550)
+        settle()
+        val dragged = main { find(1)!!.scrollY }
+        check(dragged > 150) { "dragged to $dragged" }
+        show { scrollTo(1, 0, 1500, 1) }
+        settle()
+        same(dragged, main { find(1)!!.scrollY }, "smooth scroll_to yielded to active drag")
+        show { scrollTo(1, 0, 1800, 2) }
+        settle()
+        same(dragged, main { find(1)!!.scrollY }, "refine scroll_to yielded to active drag")
+        up(200, 550)
+        settle()
+        // After finger lifts, way 2 (refine) is still ignored because userTook is true until a fresh way 1.
+        show { scrollTo(1, 0, 2000, 2) }
+        settle()
+        same(dragged, main { find(1)!!.scrollY }, "refine ignored after user touch")
+        // Invalid scroll way 3 is refused.
+        check(mistake(Writer.block().scrollTo(1, 0, 100, 3).take()) != null) { "scroll_to way 3 accepted" }
+    },
+
     "back" to {
         key(KeyEvent.KEYCODE_BACK)
         heard("back")

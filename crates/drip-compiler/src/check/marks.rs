@@ -75,6 +75,7 @@ pub(crate) const HAPPEN: &str =
     "Makes the event of an effect happen in this test, as when a plugin sends it";
 pub(crate) const ON_OPEN: &str = "Happens once, when this is shown for the first time";
 pub(crate) const SHARED: &str = "Pairs this part with one of the same key that leaves in the same redraw, so it moves from there";
+pub(crate) const MARK: &str = "Names this part so `scroll.show(key)` can scroll to it";
 
 pub(crate) fn about_ability(name: &str) -> &'static str {
     match name {

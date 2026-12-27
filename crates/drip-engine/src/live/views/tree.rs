@@ -36,6 +36,8 @@ const SCROLL_NUMBER: usize = 3;
 const LIST_NUMBER: usize = 5;
 /// Which rows of a list stay at the top, as words.
 pub(super) const STAYS: usize = 6;
+/// Which slot of each list item holds its key for `scroll.show`.
+pub(super) const LIST_KEY_SLOT: usize = STAYS + 1;
 
 /// Whether something that lies over the screen stands next to the part before it, and how dark its shade is.
 const BESIDE: usize = 3;
@@ -151,7 +153,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Arranged => ARRANGES + 1,
         Means::Canvas => PAINTS + 1,
         Means::Button => 6,
-        Means::List => STAYS + 1,
+        Means::List => LIST_KEY_SLOT + 1,
         Means::Input => LEAVES + 1,
         _ => 2,
     }
@@ -409,10 +411,15 @@ impl Views {
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
         let mut own = Set::NOTHING;
-        let shared_key = looks.read(
+        let (shared_key, mark_key) = looks.read(
             &mut tale.inputs(line).skip(inputs(tale, line, part.means)),
             &mut own,
         );
+        if let Some(mark_key) = mark_key {
+            self.part_marks.insert(part.node, mark_key);
+        } else {
+            self.part_marks.remove(&part.node);
+        }
         let kind = match part.means {
             Means::Dressed => tale.int(line, 2),
             means => number_of(part_name(means)),
@@ -1064,6 +1071,7 @@ impl Views {
             let part = &mut self.view_mut(v).parts[at];
             let (node, of, means) = (part.node, part.of, part.means);
             part.node = NONE;
+            self.part_marks.remove(&node);
             let _ = tree.remove(node);
             if of == NONE {
                 continue;
@@ -1359,7 +1367,7 @@ impl Views {
         }
     }
 
-    fn scroll_in(&self, v: u32, number: u32) -> Option<Id> {
+    pub(super) fn scroll_in(&self, v: u32, number: u32) -> Option<Id> {
         let view = self.view(v);
         view.parts.iter().find_map(|part| {
             let at = match part.means {
@@ -1385,6 +1393,10 @@ impl Views {
 
     pub(super) fn less_motion(&self) -> bool {
         self.looks.now & LESS_MOTION != 0
+    }
+
+    pub(super) fn is_less_motion(&self) -> bool {
+        self.less_motion()
     }
 
     pub(super) fn usual_motion(tree: &mut Tree) -> u16 {

@@ -2235,6 +2235,7 @@ impl<'a> Checker<'a> {
             looks: vec![],
             look: None,
             shared: None,
+            mark: None,
             does: Does {
                 fails: !sure,
                 ..Does::default()

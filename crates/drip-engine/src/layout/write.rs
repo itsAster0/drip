@@ -138,7 +138,7 @@ impl Tree {
         self.room.left_over = left_over;
         self.write_moves(&mut out);
         let scroll_to = std::mem::take(&mut self.scroll_to);
-        for &(id, to, smooth) in &scroll_to {
+        for &(id, to, way) in &scroll_to {
             let n = slot(id);
             if self.paint[n].made {
                 let x = if self.right_to_left {
@@ -149,9 +149,11 @@ impl Tree {
                 let to = [x, to[Y]].map(near);
                 start(&mut out, change::SCROLL_TO, id);
                 to.put(&mut out);
-                smooth.put(&mut out);
-                // On a smooth way it says itself how far it is.
-                if !smooth {
+                (way as u8).put(&mut out);
+                // On a smooth way on a list it says itself how far it is; a plain scroll doesn't send `scrolled`.
+                if way == super::ScrollWay::Jump
+                    || self.paint[n].hears.now & super::hears::SCROLLING == 0
+                {
                     self.paint[n].scrolled = Some(to);
                 }
             }

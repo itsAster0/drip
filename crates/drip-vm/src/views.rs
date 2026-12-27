@@ -121,6 +121,41 @@ impl Draws for Vm {
         }
     }
 
+    fn find_item(&self, list: Held, key_slot: i32, key: &str) -> Option<usize> {
+        if key_slot < -1 {
+            return None;
+        }
+        let Type::List(ty) = self.heap.types[usize::from(list.ty)] else {
+            return None;
+        };
+        let want_int = key.strip_prefix("i:").and_then(|s| s.parse::<i64>().ok());
+        let want_text = key.strip_prefix("t:");
+        for (idx, &value) in self.heap.lists[place(list.value)].items.iter().enumerate() {
+            let (val, val_ty) = if key_slot == -1 {
+                (value, ty)
+            } else {
+                let Type::Record(record) = self.heap.types[usize::from(ty)] else {
+                    return None;
+                };
+                if value == 0 {
+                    continue;
+                }
+                self.heap
+                    .fields(record, place(value))
+                    .nth(key_slot as usize)?
+            };
+            let matched = match self.heap.types[usize::from(val_ty)] {
+                Type::Int => want_int == Some(val.cast_signed()),
+                Type::Text => want_text == Some(self.heap.str(val)),
+                _ => false,
+            };
+            if matched {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
     fn copied(&self, held: Held, reads: &mut dyn FnMut(Cell)) -> Option<Value> {
         let Held { ty, value } = held;
         let mut left = self.limits.copies;

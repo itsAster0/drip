@@ -1021,3 +1021,88 @@ fn main() { open(Home()) }
     assert_eq!(look.0, 0, "{}", look.1);
     assert!(!look.1.contains("Leaving"), "{}", look.1);
 }
+
+#[test]
+fn scroll_show_works_in_drip_test_and_replays_cleanly() {
+    let source = r#"
+type Class { key id: text, name: text }
+
+fn day() -> [Class] {
+  var out: [Class] = []
+  for i in 0..60 { out.push(Class { id: "c{i}", name: "Class {i}" }) }
+  return out
+}
+
+state classes = day()
+state folded = false
+state target: private text = "c40"
+
+screen Day() {
+  let where = scrolled()
+  on open { where.show(target, at: .Center) }
+  on where.past(120) { up => folded = up }
+
+  column(width: .fill, height: .fill) {
+    row {
+      button("Top") { where.show("c0", at: .Start) }
+      button("Now") { where.show(target, at: .Center) }
+      text(if folded { "folded" } else { "open" })
+    }
+    list(classes, width: .fill, height: .fill, scroll: where) { c =>
+      box(width: .fill, height: 80) { text(c.name) }
+    }
+  }
+}
+
+screen Plain() {
+  let where = scrolled()
+  column(width: .fill, height: .fill) {
+    button("Jump") { where.show("m30", at: .Center) }
+    scroll(width: .fill, height: .fill, scroll: where) {
+      column(width: .fill) {
+        for i in 0..50 {
+          box(width: .fill, height: 80, mark: "m{i}") { text("Line {i}") }
+        }
+      }
+    }
+  }
+}
+
+test "drip test sees scroll.show on list and plain scroll" {
+  open(Day())
+  check(shows("Class 40"))
+  check(!shows("Class 0"))
+  check(shows("folded"))
+  press("Top")
+  check(shows("Class 0"))
+  check(!shows("Class 40"))
+  check(shows("open"))
+  open(Plain())
+  check(visible("Line 0"))
+  check(!visible("Line 30"))
+  press("Jump")
+  check(visible("Line 30"))
+  check(!visible("Line 0"))
+}
+
+fn main() { open(Day()) }
+"#;
+    let mut runs = Runs::of("scroll_show_replay", source, CAMPUS);
+    let (code, tested) = drip(&runs.folder, &["test", "app.drip"]);
+    assert_eq!(code, 0, "{tested}");
+
+    assert!(runs.screen.window.shows("Class 40"));
+    assert!(!runs.screen.window.shows("Class 0"));
+    runs.press("Top");
+    assert!(runs.screen.window.shows("Class 0"));
+    assert!(!runs.screen.window.shows("Class 40"));
+    let text = runs.ends();
+    assert!(
+        !text.contains("c40"),
+        "private key leaked into recording:\n{text}"
+    );
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}\n{text}");
+    let screen_top = runs.replay(&["3"]);
+    assert!(screen_top.contains("Class 0"), "{screen_top}");
+}

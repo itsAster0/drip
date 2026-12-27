@@ -48,7 +48,7 @@ test "a failure keeps its kind" {
 | `open(Stops())` | Opens a screen, 400 units wide. `resize(600)` makes the window `wide` |
 | `press("Add")` | Taps what shows this exact text, also a `toggle` by its label. Of several, the first from the top. `press("Pin", by: "Harbour")` takes the closest to another exact text: the one that shares the smallest part of the screen with it, and then the nearest |
 | `write("Ada", by: "Your name")` | Types into the field that shows this exact text (such as its hint) or is closest to it, and gives it the focus. Without `by`, into the first one |
-| `shows("text")` | Whether the screen shows it, also as a part of a longer text or in a toast |
+| `shows("text")` | Whether the screen shows it, also as a part of a longer text or in a toast. `visible("text")` checks that it isn't scrolled out of sight |
 | `calls(f)` | How often `f` was called, also when an `else undo` took everything else back |
 | `earlier { add("Milk") }` | An earlier start of the app. Then it closed, and the test begins with what is saved. Comes first in a test |
 | `Clock.move(7h)` | Moves the time on, and runs all that is due until then, also an `on every` and a `job` of the app |

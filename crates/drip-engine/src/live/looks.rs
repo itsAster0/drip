@@ -470,24 +470,25 @@ impl Looks {
         Some(Got::Font(place as u32, size, bold))
     }
 
-    /// Reads fields with their values, until something doesn't fit. Gives the `shared` key when one is present.
+    /// Reads fields with their values, until something doesn't fit. Gives `(shared, mark)` keys when present.
     pub fn read<'t>(
         &mut self,
         inputs: &mut impl Iterator<Item = Told<'t>>,
         set: &mut Set,
-    ) -> Option<String> {
-        let mut shared = None;
+    ) -> (Option<String>, Option<String>) {
+        let (mut shared, mut mark) = (None, None);
         while let Some(Told::Int(field)) = inputs.next() {
-            if field == -1 {
+            if field == -1 || field == -2 {
+                let target = if field == -1 { &mut shared } else { &mut mark };
                 match inputs.next() {
                     Some(Told::Text(text)) if !text.is_empty() => {
-                        shared = Some(format!("t:{text}"));
+                        *target = Some(format!("t:{text}"));
                     }
                     Some(Told::Text(_)) => {}
                     Some(Told::Int(number)) => {
-                        shared = Some(format!("i:{number}"));
+                        *target = Some(format!("i:{number}"));
                     }
-                    _ => return shared,
+                    _ => return (shared, mark),
                 }
                 continue;
             }
@@ -495,7 +496,7 @@ impl Looks {
                 .ok()
                 .and_then(|it| LOOK.get(it).map(|name| (it, name)))
             else {
-                return shared;
+                return (shared, mark);
             };
             let got = match name {
                 "font" => self.font(inputs),
@@ -523,13 +524,13 @@ impl Looks {
             if got.is_none() {
                 set.expand_pad();
                 set.expand_corners();
-                return shared;
+                return (shared, mark);
             }
             set.0[at] = got;
         }
         set.expand_pad();
         set.expand_corners();
-        shared
+        (shared, mark)
     }
 
     /// The themes that count for this one: itself, and those that it comes from. The first one of all is that of the language, for names that

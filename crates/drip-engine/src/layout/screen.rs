@@ -264,7 +264,10 @@ impl Screen {
             change::SCROLL_TO => {
                 let node = self.node(r, &[6])?;
                 node.scrolled = far(r)?;
-                bool::get(r)?;
+                let at = r.at;
+                if u8::get(r)? > 2 {
+                    return r.wrong(at, "an unknown scroll way");
+                }
             }
             change::SCROLL_BY => {
                 let node = self.node(r, &[6])?;

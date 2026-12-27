@@ -196,6 +196,8 @@ struct Task {
     start: u32,
     /// The screen whose button or field began it, for `back`. 0 for any other.
     screen: u64,
+    /// The view whose button, field or `on` began it, for `scroll.show`. `u32::MAX` for any other.
+    view: u32,
     /// Counts its pauses.
     part: u32,
     job: Job,
@@ -1089,6 +1091,7 @@ impl<I: Interpreter> Live<I> {
             scope,
             start,
             screen: 0,
+            view: u32::MAX,
             part: 0,
             job,
             quiet: false,

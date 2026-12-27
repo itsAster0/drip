@@ -69,6 +69,10 @@ pub trait Draws {
     fn alike(&self, one: Held, other: Held) -> bool;
     /// The items of a list, each with a number that finds it again in another list.
     fn items(&self, list: Held, each: &mut dyn FnMut(Held, u64));
+    /// Finds the first index in `list` whose item (`key_slot == -1`) or record slot `key_slot` matches `key` (`"t:..."` or `"i:..."`).
+    fn find_item(&self, _list: Held, _key_slot: i32, _key: &str) -> Option<usize> {
+        None
+    }
     /// A copy of a value with all its records, for native code. `reads` hears of each cell in it, as of one that the script reads.
     /// Nothing when it's too large or leads to itself.
     fn copied(&self, held: Held, reads: &mut dyn FnMut(Cell)) -> Option<Value>;

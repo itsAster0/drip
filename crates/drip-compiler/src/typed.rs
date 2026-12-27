@@ -832,6 +832,8 @@ pub struct Call {
     pub look: Option<Box<Expr>>,
     /// `shared: key` at a view call: pairs a leaving part with an arriving one of the same key.
     pub shared: Option<Box<Expr>>,
+    /// `mark: key` at a view call: names this part so `scroll.show(key)` can scroll to it.
+    pub mark: Option<Box<Expr>>,
     pub does: Does,
 }
 

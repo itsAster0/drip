@@ -171,7 +171,7 @@ internal class Screen(
             SCROLL_TO -> {
                 // The sizes that limit it may come later in the block.
                 val part = view as ScrollPart
-                part.goTo(change.a, change.b, change.flag)
+                part.goTo(change.a, change.b, change.c)
                 unsettled += part
             }
             SCROLL_BY -> {

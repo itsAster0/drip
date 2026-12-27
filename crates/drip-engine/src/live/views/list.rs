@@ -8,6 +8,15 @@ use std::ops::Range;
 /// Pixels of a row before any was laid out.
 const GUESS: i32 = 60;
 
+/// An in-progress smooth `scroll.show` on a `list` whose target row wasn't measured yet.
+pub(super) struct Seek {
+    pub row: usize,
+    pub key: String,
+    pub at: u8,
+    pub sent_to: i64,
+    pub refines: u8,
+}
+
 pub(super) struct Rows {
     /// The view that told the list.
     pub owner: u32,
@@ -31,6 +40,10 @@ pub(super) struct Rows {
     pub came: Vec<bool>,
     /// The rows that were in the tree when the list left it, because another screen is over it.
     left: Range<usize>,
+    /// Which slot of each item holds its key for `scroll.show`: `-1` item itself, `>= 0` record slot, `-2` none.
+    pub key_slot: i32,
+    /// Active smooth `scroll.show` target while unknown heights are still being measured.
+    pub seeking: Option<Seek>,
 }
 
 /// Where the item of a row was before.
@@ -65,6 +78,8 @@ impl Rows {
             stays: Vec::new(),
             came: Vec::new(),
             left: 0..0,
+            key_slot: -2,
+            seeking: None,
         }
     }
 

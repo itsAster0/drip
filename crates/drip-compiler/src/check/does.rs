@@ -791,6 +791,9 @@ impl<'t> Scan<'_, '_, 't> {
         if let Some(shared) = &call.shared {
             self.value(shared, place);
         }
+        if let Some(mark) = &call.mark {
+            self.value(mark, place);
+        }
         // `items.push(x)` changes what is before the dot.
         if c.decls[id].file == c.language && function.result == Type::Nil && is_fn {
             let first = function.inputs.first();

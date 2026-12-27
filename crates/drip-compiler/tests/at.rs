@@ -456,3 +456,28 @@ fn it_offers_shared_at_box_calls() {
     let past_dot = offered("screen S() { let where = scrolled()\n  on where.@ { up => } }");
     assert!(past_dot.iter().any(|it| it == "past(..)*"), "{past_dot:?}");
 }
+
+#[test]
+fn it_offers_mark_and_scroll_show() {
+    let on_box = offered("view V() { box(ma@) { text(\"x\") } }");
+    assert!(on_box.iter().any(|it| it == "mark*"), "{on_box:?}");
+    let on_text = ask("view V() { text(\"x\", ma@rk: \"a\") }").unwrap();
+    assert!(
+        on_text.names.iter().any(|it| it.name == "mark"),
+        "{:?}",
+        on_text.names.iter().map(|it| &it.name).collect::<Vec<_>>()
+    );
+    let on_above = ask("view V() { above(() => {}, ma@rk: \"a\") { text(\"x\") } }").unwrap();
+    assert!(!on_above.names.iter().any(|it| it.name == "mark"));
+    let show_dot = offered("screen S() { let where = scrolled()\n  button(\"Go\") { where.@ } }");
+    assert!(show_dot.iter().any(|it| it == "show(..)*"), "{show_dot:?}");
+    let at_cases = offered(
+        "screen S() { let where = scrolled()\n  button(\"Go\") { where.show(\"a\", at: .@) } }",
+    );
+    for case in [".Start*", ".Center*", ".End*"] {
+        assert!(
+            at_cases.iter().any(|it| it == case),
+            "{case} in {at_cases:?}"
+        );
+    }
+}

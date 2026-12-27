@@ -136,15 +136,17 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     // What the engine wants waits for the end of the block, because the sizes that limit it may come later.
 
-    private class Wish(val x: Int, val y: Int, val smooth: Boolean)
+    private class Wish(val x: Int, val y: Int, val way: Int)
 
     private var wish: Wish? = null
     private var byX = 0
     private var byY = 0
+    /** True once a finger, wheel or screen reader took over after the last smooth `scroll_to`, so late height refinements yield. */
+    private var userTook = false
 
-    fun goTo(x: Int, y: Int, smooth: Boolean) {
-        wish = Wish(x, y, smooth)
-        if (!heard && !smooth) {
+    fun goTo(x: Int, y: Int, way: Int) {
+        wish = Wish(x, y, way)
+        if (!heard && way == 0) {
             // The engine knows the request. Report a clamp or a return to zero before the next tap.
             told = x.toLong() shl 32 or y.toLong()
             screen.moved.add(this)
@@ -161,7 +163,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     /** After a block: the size of this box or of what's inside may have changed. */
     fun settle() {
-        wish?.let { scroll(if (across) it.x else it.y, it.smooth) }
+        val hadWish = wish != null
+        wish?.let { scroll(if (across) it.x else it.y, it.way) }
         wish = null
         // A finger needs nothing for this: it only moves the page by what the finger moves. A fling counts from its start.
         val by = if (across) byX else byY
@@ -173,8 +176,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             if (wishes) glide(0f) else if (!snap.on) move(Math.round(places[at]))
             wishes = false
         }
-        // The keyboard takes space from the field that opened it.
-        if (length < settled) findFocus()?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
+        // The keyboard takes space from the field that opened it, unless a `scroll_to` just chose where to go.
+        if (length < settled && !hadWish) findFocus()?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
         settled = length
         checkMarks()
     }
@@ -186,15 +189,26 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         if (across) scrollTo(place, 0) else scrollTo(0, place)
     }
 
-    /** Goes to a place, and takes it from a finger or a fling. */
-    private fun scroll(place: Int, smooth: Boolean) {
+    /** Goes to a place. Way 0 jumps and ends a drag; way 1 glides (or jumps without animations) and yields to an active drag; way 2 refines a running glide and yields to any user touch. */
+    private fun scroll(place: Int, way: Int) {
+        if (way != 0 && dragging) return
+        if (way == 2 && userTook) return
         scroller.abortAnimation()
-        letGo = true
+        if (way == 0) letGo = true
+        if (way != 2) userTook = false
         val to = place.coerceIn(0, range)
-        if (!smooth || !ValueAnimator.areAnimatorsEnabled()) return move(to)
+        if (way == 0 || !ValueAnimator.areAnimatorsEnabled()) {
+            glides = false
+            return move(to)
+        }
+        if (to == offset) {
+            glides = false
+            return
+        }
         carried = 0
         glides = true
-        if (across) scroller.startScroll(offset, 0, to - offset, 0) else scroller.startScroll(0, offset, 0, to - offset)
+        val ms = if (way == 2) 180 else (abs(to - offset) / max(1f, resources.displayMetrics.density) * 0.4f).toInt().coerceIn(220, 420)
+        if (across) scroller.startScroll(offset, 0, to - offset, 0, ms) else scroller.startScroll(0, offset, 0, to - offset, ms)
         goOn()
     }
 
@@ -206,6 +220,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         checkMarks()
         for (i in followers.indices) followers[i].moved()
         if (screen.flights.isNotEmpty()) screen.root.invalidate()
+        if (screen.spoken && (x != oldX || y != oldY)) sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED)
     }
 
     private var scrolledAt = 0L
@@ -321,6 +336,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     private fun down(event: MotionEvent) {
         letGo = false
+        userTook = true
         asked = false
         finger = event.getPointerId(0)
         last = position(event)
@@ -337,6 +353,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         if (leaving) neighbour = -1
         if (dragging) snap.stop() else snap.hold()
         if (dragging) parent?.requestDisallowInterceptTouchEvent(true)
+        glides = false
         scroller.abortAnimation()
         startNestedScroll(axis)
     }
@@ -460,6 +477,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             return snap.on || rests(by.sign * (slowest + 1f)) && at != before
         }
         val was = offset
+        userTook = true
+        glides = false
         snap.stop()
         scroller.abortAnimation()
         move(was + Math.round(by * wheel))
@@ -536,6 +555,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean {
         if (axes and axis == 0) return false
+        userTook = true
+        glides = false
+        scroller.abortAnimation()
         asked = true
         return range > 0
     }
@@ -624,7 +646,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         }
         val to = (offset + way).coerceIn(0, range)
         if (to == offset) return false
-        if (immediate) move(to) else scroll(to, true)
+        if (immediate) move(to) else scroll(to, 1)
         return true
     }
 
@@ -663,10 +685,14 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             AccessibilityAction.ACTION_SCROLL_UP.id, AccessibilityAction.ACTION_SCROLL_LEFT.id -> -1
             else -> return super.performAccessibilityAction(action, arguments)
         }
-        if (places.isNotEmpty()) return rests(way * (slowest + 1f))
+        if (places.isNotEmpty()) {
+            userTook = true
+            return rests(way * (slowest + 1f))
+        }
         val to = (offset + way * length).coerceIn(0, range)
         if (to == offset) return false
-        scroll(to, true)
+        scroll(to, 1)
+        userTook = true
         return true
     }
 
@@ -683,6 +709,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         followers.clear()
         heard = false
         wish = null
+        userTook = false
+        glides = false
         byX = 0
         byY = 0
         scrollTo(0, 0)

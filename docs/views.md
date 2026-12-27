@@ -744,6 +744,38 @@ screen Feed() {
 - **Once in each direction, never per frame.** The renderer watches the mark and tells the engine only when the scroll crosses it: `true` at or past the threshold (or past 0 for `past(0)`), `false` back before it.
 - **Changing threshold, shorter content, or returning screen.** If the threshold moves across the current scroll position, if content shrinks so the scroll clamps back before the mark, or if the screen returns at a different scroll position, the renderer settles the scroll first and fires once if the side changed.
 
+### Scrolling to a part
+
+To open a long day at the current class, or jump there on a tap, give the `scroll` or `list` a `scrolled()` handle and call `where.show(key, at: .Center)` from an event. In a `scroll`, a part names itself with `mark: key` (`text`, `int`, or a `new` type of either). In a `list`, rows whose item is a keyed record, `text`, `int`, or `new` type of either match automatically even before they are built.
+
+```
+type Slot { key id: text, title: text }
+
+screen Day(slots: [Slot], now: text) {
+  let where = scrolled()
+  on open { where.show(now, at: .Center) }
+
+  column(height: .fill) {
+    button("Today") { where.show(now, at: .Center) }
+    list(slots, scroll: where) { slot => text(slot.title) }
+  }
+}
+```
+
+- **First drawing opens there at once.** Because `on open` runs before the first frame goes to the renderer, the engine builds the rows around the target, measures their real heights, and opens straight at that place without moving.
+- **Later calls move smoothly, and jump with "Remove animations".** Once a scroll is on screen, `show` glides there. In a `list` whose rows ahead aren't built or measured yet, the engine refines the glide as real row heights arrive until the target row lands in place.
+- **A finger always wins.** Touching, dragging, scrolling with a wheel, or a screen reader action stops a glide at once, and any pending height refinement or later `show` during an active drag is ignored.
+- **Missing or empty keys do nothing.** In development they log once (without printing `private` values); in a release they stay silent. After a bug or `else undo` in the same event, `show` never happened.
+- **Nested, sideways, RTL, keyboard and screen readers.** `where.show` targets the scroll carrying `where`; if the marked part sits inside an inner scroll, that inner scroll aligns first. Sideways scrolls align from reading start in both LTR and RTL. When a scroll fills the page behind the keyboard or bars, `.Center` and `.End` align within the unobstructed area above the keyboard. The renderer sends `TYPE_VIEW_SCROLLED` so a screen reader updates focus bounds without stealing focus from a button outside the scroll.
+- **Tests and recordings.** In `drip test`, `shows("..")` sees the rows built by a `list`, `visible("..")` checks whether a text is actually inside the viewport of enclosing `scroll`s and `list`s, and `on scroll.past` settles after `show`. Recordings replay `show` from the triggering event and never write private keys.
+
+| Decision | Reason |
+|---|---|
+| `mark: key` on any drawn part or view, plus automatic keys on `list` items | `list` rows ahead of the viewport aren't built yet, so their body hasn't run; matching the item's key finds unbuilt rows with zero per-draw cost |
+| `where.show(key, at: .Start \| .Center \| .End)` on `Scrolled` | Reuses `scrolled()`, matches `Align`/`Justify` naming (`Start`, `Center`, `End`), and needs no stale scroll offset from a plain `scroll` |
+| Event call (`tells`), not a view input | One-shot command: never fights a finger on later redraws, and rolls back on `else undo` or a bug |
+| Automatic jump on first draw, smooth later, `Refine` (`way = 2`) for unknown list heights | No flicker on open; smooth glides converge to exact heights without ever overriding a finger touch |
+
 ## Tests
 
 `open(Stops())` opens the screen in a window of 400 by 800 with letters of a fixed size. The engine lays it out and sends it to the renderer for

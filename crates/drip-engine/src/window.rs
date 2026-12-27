@@ -408,8 +408,67 @@ impl Window {
 
     /// Whether a text that is there has this in it.
     pub fn shows(&self, what: &str) -> bool {
-        let mut nodes = self.screen.nodes.values();
-        nodes.any(|node| text(node).is_some_and(|text| text.contains(what)))
+        self.screen
+            .nodes
+            .values()
+            .any(|node| text(node).is_some_and(|text| text.contains(what)))
+    }
+
+    /// Whether a text that is there has this in it, and isn't clipped out of sight by an enclosing scroll.
+    pub fn visible(&self, what: &str) -> bool {
+        self.screen.nodes.iter().any(|(&id, node)| {
+            text(node).is_some_and(|text| text.contains(what)) && self.visible_in_scrolls(id)
+        })
+    }
+
+    /// True unless an enclosing `scroll` clips `id` completely outside its viewport.
+    fn visible_in_scrolls(&self, id: Id) -> bool {
+        let Some(mut rect) = self.place(id) else {
+            return false;
+        };
+        if rect[2] <= 0 || rect[3] <= 0 {
+            return true;
+        }
+        let mut up = self.screen.nodes.get(&id).and_then(|n| n.parent);
+        while let Some(anc) = up {
+            let Some(node) = self.screen.nodes.get(&anc) else {
+                break;
+            };
+            if node.scroll.is_some() {
+                let Some(vp) = self.place(anc) else {
+                    return false;
+                };
+                match common(rect, vp) {
+                    Some(vis) => rect = vis,
+                    None => return false,
+                }
+            }
+            up = node.parent;
+        }
+        true
+    }
+
+    /// Checks every scroll's `marks` against its current `scrolled` offset and returns `Event::Passed` blocks for any that crossed.
+    pub fn settle_marks(&mut self) -> Vec<Vec<u8>> {
+        let mut passed = Vec::new();
+        for (&id, node) in &mut self.screen.nodes {
+            let Some((across, _)) = node.scroll else {
+                continue;
+            };
+            let pos = node.scrolled[usize::from(!across)];
+            for (which, (place, past)) in node.marks.iter_mut().enumerate() {
+                let now = if *place == 0 { pos > 0 } else { pos >= *place };
+                if now != *past {
+                    *past = now;
+                    let mut ev = vec![18];
+                    ev.extend(id.to_le_bytes());
+                    ev.extend((which as u16).to_le_bytes());
+                    ev.push(u8::from(now));
+                    passed.push(ev);
+                }
+            }
+        }
+        passed
     }
 
     /// The event of a tap on what shows this text, or says it to a screen reader, or of what is called so besides a tap. With `by`, on the one that is closest to that text: the one

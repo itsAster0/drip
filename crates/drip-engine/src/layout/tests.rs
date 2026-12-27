@@ -3629,3 +3629,32 @@ fn shared_preview_replaces_only_the_changed_partner() {
     assert!(screen.shared.contains(&(next, a, m, 0)));
     assert!(screen.shared.contains(&(other, b, m, 0)));
 }
+
+#[test]
+fn scroll_to_ways_validate() {
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let scroll = put(&mut tree, WINDOW, DOWN, sized(FILL, FILL));
+    put(
+        &mut tree,
+        scroll,
+        Kind::Box,
+        sized(FILL, Size::Fixed(1200.0)),
+    );
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    for (way, y) in [
+        (ScrollWay::Jump, 100),
+        (ScrollWay::Smooth, 250),
+        (ScrollWay::Refine, 320),
+    ] {
+        tree.scroll_to_way(scroll, [0, y], way).unwrap();
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        assert_eq!(screen.nodes[&scroll].scrolled, [0, y]);
+    }
+    let mut bad = vec![1, change::SCROLL_TO];
+    scroll.put(&mut bad);
+    [0i32, 100].put(&mut bad);
+    3u8.put(&mut bad);
+    assert!(screen.apply(&bad).is_err());
+}

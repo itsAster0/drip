@@ -1,10 +1,12 @@
 //! Runs the views that have to be drawn, and compares what they tell with what they told before.
 
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
+use super::list::Seek;
 use super::tree::{LEAVES, SUBMITS};
 use super::*;
 use crate::layout::{
-    Along, Area, Changes, Color, Content, Event, Form, Look, Measure, Mistake, Placed, Shape, Step,
+    Along, Area, Changes, Color, Content, Event, Form, Look, Measure, Mistake, Placed, ScrollWay,
+    Shape, Step,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -133,6 +135,28 @@ impl<I: Interpreter> Live<I> {
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
                 Means::Unlock => self.unlock(task.number, Some(told.text(line, 0))),
                 Means::Close => self.close_open(out, told.int(line, 0) as u64),
+                Means::ScrollShow => {
+                    let scroll = u32::try_from(told.int(line, 0)).unwrap_or(0);
+                    let key = match told.input(line, 1) {
+                        Told::Text(text) if !text.is_empty() => format!("t:{text}"),
+                        Told::Int(number) => format!("i:{number}"),
+                        _ => String::new(),
+                    };
+                    let at = told.int(line, 2).clamp(0, 2) as u8;
+                    let is_private = told.is_true(line, 3);
+                    let req = ScrollShow {
+                        view: task.view,
+                        screen: from,
+                        scroll,
+                        key,
+                        at,
+                        is_private,
+                    };
+                    self.views.scroll_shows.retain(|it| {
+                        (it.view, it.screen, it.scroll) != (req.view, req.screen, req.scroll)
+                    });
+                    self.views.scroll_shows.push(req);
+                }
                 _ => {}
             }
         }
@@ -229,7 +253,10 @@ impl<I: Interpreter> Live<I> {
         self.views.says.retain(|it| it.1 != v);
         self.views.tips.retain(|it| it.1 != v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
-        self.views.dead.extend(nodes);
+        for node in nodes {
+            self.views.part_marks.remove(&node);
+            self.views.dead.push(node);
+        }
         for part in view.parts {
             self.drop_inside(out, part);
         }
@@ -651,7 +678,7 @@ impl<I: Interpreter + Draws> Live<I> {
             return None;
         }
         let mut task = self.task(Job::Event, version, APP, start);
-        (task.screen, task.quiet) = (screen, quiet);
+        (task.screen, task.view, task.quiet) = (screen, v, quiet);
         let number = task.number;
         out.say(Out::Began {
             task: number,
@@ -882,9 +909,449 @@ impl<I: Interpreter + Draws> Live<I> {
         self.resolve_shared(out, tree);
         // What a layout read counts for the sources too, so it's asked before those are looked at.
         self.layout(out, tree, measure)?;
+        self.run_scroll_shows(out, tree, measure)?;
         self.paint_canvases(out, tree);
         self.place_beside(out, tree, measure)?;
         self.lift_toast(out, tree, measure)
+    }
+
+    /// Resolves pending `where.show(key, at:)` requests and refines in-flight smooth `list` scrolls as unknown heights become known.
+    fn run_scroll_shows(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let requests = std::mem::take(&mut self.views.scroll_shows);
+        // First refine any active smooth `list` seeks whose scroll isn't being superseded by a fresh request.
+        for list_idx in 0..self.views.lists.len() {
+            let Some(rows) = self.views.lists[list_idx].as_ref() else {
+                continue;
+            };
+            let Some(seek) = rows.seeking.as_ref() else {
+                continue;
+            };
+            if rows.node == NONE || rows.list.is_none() || tree.in_window(rows.node).is_none() {
+                if let Some(rows) = self.views.lists[list_idx].as_mut() {
+                    rows.seeking = None;
+                }
+                continue;
+            }
+            let (node, told, key_slot, key, at, sent_to, refines) = (
+                rows.node,
+                rows.told,
+                rows.key_slot,
+                seek.key.clone(),
+                seek.at,
+                seek.sent_to,
+                seek.refines,
+            );
+            let Some(row) = self.find_list_row(tree, list_idx, told, key_slot, &key) else {
+                if let Some(rows) = self.views.lists[list_idx].as_mut() {
+                    rows.seeking = None;
+                }
+                continue;
+            };
+            let sub = self.mark_sub_offset(tree, list_idx, row, &key);
+            let (made, exact, list_at, speed, to_xy) = {
+                let rows = self.views.lists[list_idx].as_ref().expect("its rows");
+                let list = rows.list.as_ref().expect("its list");
+                let Some(exact) = list.target_for(tree, row, at, sub) else {
+                    continue;
+                };
+                (
+                    list.made().contains(&row),
+                    exact,
+                    list.at(),
+                    list.speed(),
+                    list.offset_to_xy(exact),
+                )
+            };
+            let rows = self.views.lists[list_idx].as_mut().expect("its rows");
+            if made && (exact - list_at).abs() <= 1 {
+                rows.seeking = None;
+            } else if (exact - sent_to).abs() > 1 && refines < 8 {
+                if let Some(seek) = rows.seeking.as_mut() {
+                    seek.row = row;
+                    seek.sent_to = exact;
+                    seek.refines += 1;
+                }
+                let _ = tree.scroll_to_way(node, to_xy, ScrollWay::Refine);
+            } else if refines >= 8 || (speed == 0 && (list_at - sent_to).abs() <= 1) {
+                rows.seeking = None;
+            }
+        }
+        if requests.is_empty() {
+            return Ok(());
+        }
+        let mut rebuilt = false;
+        for req in requests {
+            let Some(scroll_node) =
+                self.resolve_scroll_node(tree, req.view, req.screen, req.scroll)
+            else {
+                self.warn_scroll(
+                    out,
+                    "no-scroll",
+                    "scroll.show: no scroll or list is attached to this Scrolled",
+                );
+                continue;
+            };
+            if req.key.is_empty() {
+                self.warn_missing_key(out, &req.key, req.is_private);
+                continue;
+            }
+            let was_made = tree.is_made(scroll_node);
+            let smooth = was_made && !self.views.is_less_motion();
+            if let Some(list_idx) = self
+                .views
+                .lists
+                .iter()
+                .position(|it| it.as_ref().is_some_and(|r| r.node == scroll_node))
+            {
+                let (told, key_slot) = {
+                    let rows = self.views.lists[list_idx].as_ref().expect("its rows");
+                    (rows.told, rows.key_slot)
+                };
+                let Some(row) = self.find_list_row(tree, list_idx, told, key_slot, &req.key) else {
+                    self.warn_missing_key(out, &req.key, req.is_private);
+                    continue;
+                };
+                rebuilt |= self.scroll_list_to(
+                    out, tree, measure, list_idx, row, &req.key, req.at, was_made, smooth,
+                )?;
+                continue;
+            }
+            // Plain `scroll` (vertical or sideways): search descendants for `mark: key` (or an unbuilt inner `list` row).
+            let mut inner_list_node = None;
+            let mut target = self.find_marked_in(tree, scroll_node, &req.key);
+            if target.is_none()
+                && let Some((inner_idx, row)) =
+                    self.find_inner_list_row(tree, scroll_node, &req.key)
+            {
+                let inner_node = self.views.lists[inner_idx].as_ref().expect("its rows").node;
+                let inner_made = tree.is_made(inner_node);
+                let inner_smooth = inner_made && !self.views.is_less_motion();
+                rebuilt |= self.scroll_list_to(
+                    out,
+                    tree,
+                    measure,
+                    inner_idx,
+                    row,
+                    &req.key,
+                    req.at,
+                    inner_made,
+                    inner_smooth,
+                )?;
+                inner_list_node = Some(inner_node);
+                target = self.views.lists[inner_idx]
+                    .as_ref()
+                    .and_then(|r| r.list.as_ref()?.row(row))
+                    .or(Some(inner_node));
+            }
+            let Some(target) = target else {
+                self.warn_missing_key(out, &req.key, req.is_private);
+                continue;
+            };
+            // Align any intermediate scroll ancestors between `target` and `scroll_node` first, innermost out.
+            let mut mids = Vec::new();
+            let mut up = tree.parent(target);
+            while let Some(node) = up {
+                if node == scroll_node {
+                    break;
+                }
+                if tree.scroll_axis(node).is_some() && Some(node) != inner_list_node {
+                    mids.push(node);
+                }
+                up = tree.parent(node);
+            }
+            let mut overrides: Vec<(Id, [i32; 2])> = Vec::new();
+            for mid in mids {
+                if let Some(logical) =
+                    self.scroll_node_target(tree, mid, target, req.at, &overrides)
+                {
+                    let mid_way = if tree.is_made(mid) {
+                        ScrollWay::Smooth
+                    } else {
+                        ScrollWay::Jump
+                    };
+                    let _ = tree.scroll_to_way(mid, logical, mid_way);
+                    overrides.push((mid, tree.physical_scroll(mid, logical)));
+                }
+            }
+            if let Some(logical) =
+                self.scroll_node_target(tree, scroll_node, target, req.at, &overrides)
+            {
+                let way = if was_made {
+                    ScrollWay::Smooth
+                } else {
+                    ScrollWay::Jump
+                };
+                let _ = tree.scroll_to_way(scroll_node, logical, way);
+            }
+        }
+        if rebuilt {
+            self.views.send_trails(tree);
+            self.views.send_marks(tree);
+            self.views.send_tips(tree);
+            self.layout(out, tree, measure)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scroll_list_to(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+        list_idx: usize,
+        row: usize,
+        key: &str,
+        at: u8,
+        was_made: bool,
+        smooth: bool,
+    ) -> Result<bool, Mistake> {
+        let scroll_node = self.views.lists[list_idx].as_ref().expect("its rows").node;
+        if smooth {
+            let sub = self.mark_sub_offset(tree, list_idx, row, key);
+            let (made, goal, to_xy) = {
+                let rows = self.views.lists[list_idx].as_ref().expect("its rows");
+                let Some(list) = rows.list.as_ref() else {
+                    return Ok(false);
+                };
+                let Some(goal) = list.target_for(tree, row, at, sub) else {
+                    return Ok(false);
+                };
+                (list.made().contains(&row), goal, list.offset_to_xy(goal))
+            };
+            let rows = self.views.lists[list_idx].as_mut().expect("its rows");
+            rows.seeking = (!made).then(|| Seek {
+                row,
+                key: key.to_owned(),
+                at,
+                sent_to: goal,
+                refines: 0,
+            });
+            let _ = tree.scroll_to_way(scroll_node, to_xy, ScrollWay::Smooth);
+            return Ok(false);
+        }
+        if let Some(rows) = self.views.lists[list_idx].as_mut() {
+            rows.seeking = None;
+        }
+        let mut rebuilt = false;
+        for _ in 0..4 {
+            let sub = self.mark_sub_offset(tree, list_idx, row, key);
+            let (done, goal) = {
+                let rows = self.views.lists[list_idx].as_ref().expect("its rows");
+                let Some(list) = rows.list.as_ref() else {
+                    return Ok(rebuilt);
+                };
+                let Some(goal) = list.target_for(tree, row, at, sub) else {
+                    return Ok(rebuilt);
+                };
+                (
+                    list.made().contains(&row) && (goal - list.at()).abs() <= 1,
+                    goal,
+                )
+            };
+            if done {
+                break;
+            }
+            if let Some(list) = self.views.lists[list_idx]
+                .as_mut()
+                .and_then(|r| r.list.as_mut())
+            {
+                list.jump_to(goal);
+            }
+            self.draw_list(out, tree, list_idx as u32, measure)?;
+            self.layout(out, tree, measure)?;
+            rebuilt = true;
+        }
+        let sub = self.mark_sub_offset(tree, list_idx, row, key);
+        let to_xy = {
+            let rows = self.views.lists[list_idx].as_mut().expect("its rows");
+            let Some(list) = rows.list.as_mut() else {
+                return Ok(rebuilt);
+            };
+            let Some(goal) = list.target_for(tree, row, at, sub) else {
+                return Ok(rebuilt);
+            };
+            list.jump_to(goal);
+            list.offset_to_xy(goal)
+        };
+        let way = if was_made {
+            ScrollWay::Smooth
+        } else {
+            ScrollWay::Jump
+        };
+        let _ = tree.scroll_to_way(scroll_node, to_xy, way);
+        Ok(rebuilt)
+    }
+
+    fn resolve_scroll_node(&self, tree: &Tree, view: u32, screen: u64, number: u32) -> Option<Id> {
+        let found = if view != NONE
+            && self
+                .views
+                .all
+                .get(view as usize)
+                .and_then(|it| it.as_ref())
+                .is_some()
+        {
+            self.views.scroll(view, number)
+        } else {
+            None
+        };
+        let found = found.or_else(|| {
+            let root = if screen != 0 {
+                self.views
+                    .screens
+                    .iter()
+                    .find(|it| it.number == screen && it.awake)
+                    .map(|it| it.view)
+            } else {
+                self.views
+                    .screens
+                    .iter()
+                    .rev()
+                    .find(|it| it.awake)
+                    .map(|it| it.view)
+            }?;
+            self.views.scroll_in(root, number)
+        })?;
+        tree.in_window(found).map(|_| found)
+    }
+
+    fn find_list_row(
+        &self,
+        tree: &Tree,
+        list_idx: usize,
+        told: Held,
+        key_slot: i32,
+        key: &str,
+    ) -> Option<usize> {
+        if let Some(row) = self.vm.find_item(told, key_slot, key) {
+            return Some(row);
+        }
+        let rows = self.views.lists[list_idx].as_ref()?;
+        let mark_node = self.find_marked_in(tree, rows.node, key)?;
+        rows.list.as_ref()?.row_of_node(tree, mark_node)
+    }
+
+    fn mark_sub_offset(
+        &self,
+        tree: &Tree,
+        list_idx: usize,
+        row: usize,
+        key: &str,
+    ) -> Option<(i64, i64)> {
+        let rows = self.views.lists[list_idx].as_ref()?;
+        let list = rows.list.as_ref()?;
+        let row_node = list.row(row)?;
+        let mark_node = self.find_marked_in(tree, row_node, key)?;
+        if mark_node == row_node {
+            return None;
+        }
+        let (pos, size) = tree.in_scroll(mark_node, row_node, &[])?;
+        let row_size = tree.size(row_node)?;
+        let axis = list.axis();
+        let start = if axis == 0 && tree.right_to_left() {
+            i64::from(row_size[0] - (pos[0] + size[0]))
+        } else {
+            i64::from(pos[axis])
+        };
+        Some((start, i64::from(size[axis])))
+    }
+
+    fn find_marked_in(&self, tree: &Tree, root: Id, key: &str) -> Option<Id> {
+        if self.views.part_marks.is_empty() {
+            return None;
+        }
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if node != root && self.views.part_marks.get(&node).is_some_and(|k| k == key) {
+                return Some(node);
+            }
+            for &kid in tree.kids(node).iter().rev() {
+                stack.push(kid);
+            }
+        }
+        None
+    }
+
+    fn find_inner_list_row(&self, tree: &Tree, outer: Id, key: &str) -> Option<(usize, usize)> {
+        let mut stack = vec![outer];
+        while let Some(node) = stack.pop() {
+            if node != outer
+                && let Some(idx) = self
+                    .views
+                    .lists
+                    .iter()
+                    .position(|it| it.as_ref().is_some_and(|r| r.node == node))
+            {
+                let rows = self.views.lists[idx].as_ref().expect("its rows");
+                if let Some(row) = self.vm.find_item(rows.told, rows.key_slot, key) {
+                    return Some((idx, row));
+                }
+            }
+            for &kid in tree.kids(node).iter().rev() {
+                stack.push(kid);
+            }
+        }
+        None
+    }
+
+    fn scroll_node_target(
+        &self,
+        tree: &Tree,
+        scroll: Id,
+        target: Id,
+        at: u8,
+        overrides: &[(Id, [i32; 2])],
+    ) -> Option<[i32; 2]> {
+        let axis = tree.scroll_axis(scroll)?;
+        let inside = tree.scroll_inside(scroll)?[axis];
+        let (pos, size) = tree.in_scroll(target, scroll, overrides)?;
+        let (start, len) = if axis == 0 && tree.right_to_left() {
+            (i64::from(inside - (pos[0] + size[0])), i64::from(size[0]))
+        } else {
+            (i64::from(pos[axis]), i64::from(size[axis]))
+        };
+        let goal = tree.scroll_target(scroll, start, len, at, 0)?;
+        let mut to = [0; 2];
+        to[axis] = goal.clamp(0, 1 << 29) as i32;
+        Some(to)
+    }
+
+    fn warn_missing_key(&mut self, out: &mut impl Outside, key: &str, is_private: bool) {
+        if !self.views.warn_scroll {
+            return;
+        }
+        let (dedup, text) = if is_private {
+            (
+                "missing:private".to_owned(),
+                "scroll.show: no part found for a private key".to_owned(),
+            )
+        } else if key.is_empty() {
+            (
+                "missing:empty".to_owned(),
+                "scroll.show: empty key matches no part".to_owned(),
+            )
+        } else {
+            let shown = key.get(2..).unwrap_or(key);
+            (
+                format!("missing:{key}"),
+                format!("scroll.show: no part with mark {shown:?} found"),
+            )
+        };
+        self.warn_scroll(out, &dedup, &text);
+    }
+
+    fn warn_scroll(&mut self, out: &mut impl Outside, dedup: &str, text: &str) {
+        if self.views.warn_scroll && self.views.warned_scroll.insert(dedup.to_owned()) {
+            out.say(Out::Log {
+                text: text.to_owned(),
+            });
+        }
     }
 
     /// Resolves duplicate `shared` keys per screen in drawing order (including `above` panels and `over` screens):
@@ -1484,6 +1951,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 | Means::Ask
                 | Means::Back
                 | Means::Toast
+                | Means::ScrollShow
                 | Means::Nothing => continue,
                 _ => {}
             }
@@ -1644,6 +2112,7 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             // The last one first, which is quick for thousands.
             for node in nodes.drain(..).rev() {
+                self.views.part_marks.remove(&node);
                 let _ = tree.remove(node);
             }
         }
@@ -1725,6 +2194,7 @@ impl<I: Interpreter + Draws> Live<I> {
         // They are in order, unless the module is a bad one.
         rows.stays.sort_unstable();
         rows.stays.dedup();
+        rows.key_slot = tale.tale.int(line, tree::LIST_KEY_SLOT) as i32;
         let other = !self.vm.alike(rows.function, function);
         if other {
             rows.function = function;
@@ -2117,8 +2587,12 @@ impl<I: Interpreter + Draws> Live<I> {
             live.make_row(*out, tree, at, row, node);
         };
         let good = list.update(tree, &mut make, &mut Hands { live, measure });
+        let shift = list.last_shift();
         let rows = self.views.lists[at as usize].as_mut().expect("its rows");
         rows.came.clear();
+        if let Some(seek) = rows.seeking.as_mut() {
+            seek.sent_to += shift;
+        }
         rows.list = Some(list);
         for row in 0..rows.len() {
             let rows = self.views.rows(at);
