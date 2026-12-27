@@ -41,8 +41,9 @@ so the plugin checks the count again (1–10). Give `Pick.file` 1–16 lowercase
 A dismissal is a normal choice to leave the screen alone, so it gives `nil` or an empty list.
 
 The plugin copies up to 20 MiB per selection on a worker. The name is for display only. The size counts bytes read and the MIME type
-is the provider's claim. Use `image(choice.image, about: "Preview")` for pictures. The private cache holds at most three batches.
-A new copy can evict the oldest, even if the new one fails. Android can reclaim the cache sooner. Don't save the address.
+is the provider's claim. Use `image(choice.image, about: "Preview")` for pictures. The first copy in a new process clears earlier copies.
+The private cache keeps this run's choices up to 200 MiB (at least 4 KiB per batch), then drops the oldest batches.
+Android can reclaim the cache sooner. Don't save the address.
 Rotation keeps the caller in the template activity. After process death the app starts normally, drops the old reply and bounds
 any leftover partial files with the same cache limit.
 

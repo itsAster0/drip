@@ -418,7 +418,25 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("failed 4 Too much text to paste", read())
         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip()
     },
+    "pick_android keeps current choices until the oldest no longer fits" to {
+        val cache = File(activity.cacheDir, "test-pick")
+        val shelf = plugin.pick_android.Shelf(4 * 4096L)
+        fun put() = shelf.begin(cache).also { shelf.end(it, 4096) }
+        val first = put()
+        val second = put()
+        repeat(2) { put() }
+        check(first.exists())
+        put()
+        check(!first.exists() && second.exists())
+        val next = plugin.pick_android.Shelf()
+        next.end(next.begin(cache), null)
+        check(!second.exists())
+    },
     "pick_android checks replies and keeps only whole, bounded copies" to {
+        val hindi = "हिन्दी, तस्वीर.pdf"
+        same(hindi, displayName(hindi))
+        same("a'b", displayName("a/\\'\u202eb\u0000\ud800"))
+        same("a".repeat(119), displayName("a".repeat(119) + "😃"))
         same("file", displayName("../.."))
         same("file", displayName(""))
         same(120, displayName("a".repeat(1000)).length)
@@ -473,7 +491,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                     repeat(3) {
                         check("image/png" in script.ask(many) { pick.photos(it, 2) }!!)
                     }
-                    same(3, root.listFiles()!!.size)
+                    same(4, root.listFiles()!!.size)
                     resolver.openOutputStream(uri, "wt")!!.use { out ->
                         val block = ByteArray(1024 * 1024)
                         repeat(21) { out.write(block) }

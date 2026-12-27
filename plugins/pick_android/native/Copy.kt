@@ -22,34 +22,65 @@ internal class Problem(val why: Error) : Exception()
 private const val LIMIT = 20L * 1024 * 1024
 private const val RESERVE = 2L * 1024 * 1024
 
-/** Each choice has its own folder. Reserve the whole allowance before copying, even for providers that give no size. */
-private object Shelf {
-    private val busy = HashSet<File>()
+/** Only completed batches count towards the cache. Never evict another caller's work in progress. */
+internal class Shelf(private val room: Long = 200L * 1024 * 1024) {
+    private val kept = ArrayDeque<Pair<File, Long>>()
+    private var used = 0L
+    private var copying = 0
+    private var started = false
 
     @Synchronized
     fun begin(cache: File): File {
         val root = File(cache, "picked")
-        root.mkdirs()
-        val old = root.listFiles()?.filterNot { it in busy }?.sortedBy { it.lastModified() } ?: throw Problem(Error.Full)
-        // Three batches at most, including unfinished ones from a process Android stopped.
-        for (folder in old.take((old.size + busy.size - 2).coerceAtLeast(0))) {
-            if (!folder.deleteRecursively()) throw Problem(Error.Full)
+        if (!started) {
+            if (!root.deleteRecursively()) throw Problem(Error.Full)
+            started = true
         }
-        if (busy.size >= 3 || root.usableSpace < LIMIT * (busy.size + 1) + RESERVE) throw Problem(Error.Full)
+        root.mkdirs()
+        if (copying >= 3) throw Problem(Error.Failed("Other files are still being copied"))
+        if (root.usableSpace < LIMIT * (copying + 1) + RESERVE) throw Problem(Error.Full)
         val folder = File(root, UUID.randomUUID().toString())
         if (!folder.mkdir()) throw Problem(Error.Full)
-        busy += folder
+        copying++
         return folder
     }
 
     @Synchronized
-    fun end(folder: File) {
-        busy -= folder
+    fun end(folder: File, bytes: Long?) {
+        copying--
+        try {
+            if (bytes == null) return
+            // Charge at least one disk block, even for an empty document.
+            val size = maxOf(bytes, 4096L)
+            while (used + size > room) {
+                val (old, cost) = kept.first()
+                if (!old.deleteRecursively()) throw Problem(Error.Full)
+                kept.removeFirst()
+                used -= cost
+            }
+            kept.addLast(folder to size)
+            used += size
+        } finally {
+            if (kept.lastOrNull()?.first != folder) folder.deleteRecursively()
+        }
     }
 }
 
-internal fun displayName(value: String?): String = value.orEmpty().take(120)
-    .filter { it.isLetterOrDigit() || it in " ._-()" }.replace("..", "").trim(' ', '.').ifEmpty { "file" }
+private val shelf = Shelf()
+
+internal fun displayName(value: String?): String = buildString {
+    val text = value.orEmpty()
+    var i = 0
+    while (i < text.length && length < 120) {
+        val point = text.codePointAt(i)
+        i += Character.charCount(point)
+        if (point == '/'.code || point == '\\'.code || Character.isISOControl(point) ||
+            point in 0xd800..0xdfff || point == 0x061c || point in 0x200e..0x200f ||
+            point in 0x202a..0x202e || point in 0x2066..0x2069) continue
+        if (length + Character.charCount(point) > 120) break
+        appendCodePoint(point)
+    }
+}.ifBlank { "file" }.let { if (it.all { c -> c == '.' }) "file" else it }
 
 internal class Copy(private val context: Context) {
     private val resolver = context.contentResolver
@@ -65,7 +96,7 @@ internal class Copy(private val context: Context) {
 
     fun read(items: List<Uri>, types: List<String>?): List<Chosen> {
         checkWaiting()
-        val folder = Shelf.begin(context.cacheDir)
+        val folder = shelf.begin(context.cacheDir)
         var complete = false
         try {
             val all = items.mapIndexed { index, uri -> one(uri, File(folder, index.toString()), types) }
@@ -73,8 +104,7 @@ internal class Copy(private val context: Context) {
             complete = true
             return all
         } finally {
-            if (!complete) folder.deleteRecursively()
-            Shelf.end(folder)
+            shelf.end(folder, if (complete) LIMIT - left else null)
         }
     }
 
