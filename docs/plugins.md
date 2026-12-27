@@ -1,0 +1,81 @@
+# Plugins
+
+Drip comes with a set of plugins for common needs (web requests, JSON, tables, background jobs, notifications, links, downloads, forms, editing, switches, counts, and more). They live in one place in the repository ([`plugins/`](../plugins)) and are built into the `drip` binary so `drip plugin` works completely offline and always matches this `drip`.
+
+## Commands
+
+```sh
+drip plugin                     # list what Drip ships and what this app has
+drip plugin add http            # copy http, its native parts and what it uses
+drip plugin status              # same, older, changed, both, or unknown
+drip plugin sync [name...]      # preview changes, ask, and update safely
+```
+
+- `drip plugin` lists every shipped plugin with a one-line summary and whether this app has it (and its status), followed by any plugins that belong only to this app.
+- `drip plugin add <name>... [--try]` copies each requested plugin, its native part (`*_android`), stand-ins (`table_pretend`), and transitive dependencies (`http` brings `http_android`, `lines` and `pictures`; `table` brings `table_android`, `table_pretend` and `json`; `outbox` brings `background` and `background_android`). It then prints what else the app needs: `needs` hosts, Android permissions, plugin settings, extra Android setup, and whether a new APK is needed.
+- `drip plugin status [name...]` checks every installed plugin (or the named ones) against this `drip` and reports `same`, `older`, `changed`, `both`, `unknown`, `removed`, `renamed`, or `own`.
+- `drip plugin sync [name...] [--try] [--yes]` previews every change (including whether a new APK is needed) before touching disk. `--try` prints the preview and writes nothing. `--yes` applies clean updates without prompting, but refuses to overwrite any conflict or unknown copy.
+
+## Decisions
+
+| Decision | Reason |
+|---|---|
+| One canonical directory, [`plugins/`](../plugins), embedded in `drip` at build time | Works offline, matches this `drip`, and removes duplicated sources across `samples/` |
+| Samples keep real copies in `samples/*/plugins` with a test checking byte equality | Every sample stays a self-contained app that `drip` runs directly, with no symlinks |
+| Reuse `drip.commit` instead of adding a second version file | `drip new` and `older::hint` already pin the Drip commit in `drip.commit`. If `drip.commit` differs from this `drip`, `drip plugin` warns before copying or syncing |
+| One committed file, `drip.plugins`, at the app root instead of a header line in each plugin file | See comparison below |
+| `drip new` uses the same installer for `json` and `http` | New apps start with `drip.plugins` already in place, and the binary embeds plugins once |
+| No automatic line-by-line 3-way merge | Base text isn't stored in `drip.plugins` (only SHA-256 hashes). Asking per conflicting file (`keep mine`, `take theirs`, `diff`, `skip`) is small, transparent, and never produces a broken merge |
+| Each file in `plugins/` has one owning plugin (`http_android` belongs to `http`; `lines` and `pictures` depend on `http`) | No file is claimed twice, so `status` and `sync` never double-count or clash on ownership |
+
+### `drip.plugins` vs a header line in each plugin file
+
+| Aspect | `drip.plugins` at app root | Header line inside each plugin file |
+|---|---|---|
+| Non-Drip files (`.kt`, `.xml`, assets) | One format for all file types | Different comment syntax per file type; impossible for binary files |
+| Byte equality with `plugins/` | Copies stay byte-for-byte identical | Copies differ from upstream and `drip fmt` can move comments |
+| Added or removed files in a plugin | Whole file list is recorded, so deletions and additions are exact | Cannot tell whether a missing file was deleted by the app or never existed |
+| `plugins/*` globs and `app/index.rs` | `plugins/` holds only actual plugins | Extra metadata inside `plugins/` risks breaking scripts that walk `plugins/` |
+
+`drip.plugins` is plain UTF-8 text, sorted and deterministic so git diffs stay clean:
+
+```text
+# Written by `drip plugin`. Commit this file with the app.
+version 1
+
+plugin http 4aeb90ae...
+  http.drip <sha256>
+  http_android/http_android.drip <sha256>
+  http_android/native/Asks.kt <sha256>
+```
+
+## Telling app edits from Drip updates
+
+For each file of a tracked plugin we have three hashes: `base` (in `drip.plugins`), `disk` (in `plugins/`), and `drip` (embedded in this `drip`).
+
+| Condition | State | `drip plugin sync` |
+|---|---|---|
+| `disk == drip` | `same` | Nothing to write (updates `drip.plugins` if base differed or untracked) |
+| `disk == base` and `drip != base` | `older` | Takes Drip's version (including added or removed files) |
+| `disk != base` and `drip == base` | `changed` | Leaves app's files untouched |
+| `disk != base`, `drip != base`, `disk != drip` | `both` | Never overwrites unasked; asks per file: keep mine, take theirs, diff, or skip |
+
+Choosing **keep mine** leaves the app's file on disk and records `drip` as the new base hash, so `status` shows `changed` until a future Drip changes that file again. Choosing **take theirs** replaces the file and records `drip`. In `--yes` or non-interactive mode, any conflict or `unknown` copy aborts the sync before writing so nothing is left mismatched.
+
+## Existing hand-copied plugins
+
+For a plugin in `plugins/` that isn't listed in `drip.plugins`:
+
+1. If its files match this `drip` byte-for-byte, `status` reports `same (not tracked yet)` and `sync` records it without changing any file.
+2. Otherwise, if a local Drip git checkout is present (`.drip/.git` in the app, or an enclosing Drip repository), `status` checks its history (covering both `plugins/` and historical `samples/*/plugins/` paths) by git blob hash:
+   - An exact match to an older Drip commit proves `older` (and names that commit).
+   - If the app's own git history first committed an exact older Drip version and later changed it, `status` proves `changed` or `both` against that commit.
+3. If neither matches, `status` says `unknown` honestly — naming the differing files (and noting any uncommitted edits in the app's git) — and never guesses. `sync` treats `unknown` as a conflict and never overwrites it unasked.
+
+## Native changes and safety
+
+- **New APK notice:** whenever `add` or `sync` adds, changes, or removes native files (`*_android/`, `native/`, `plugin.drip`, or native manifest entries), the preview says **Needs a new APK** before prompting, matching `drip release`. Pure Drip updates say that no new APK is needed.
+- **Name collisions:** `add` refuses if any app `.drip` file already uses a module name that the plugin (or its dependencies) would provide, or if an untracked file in `plugins/` already exists with different contents.
+- **Removed or renamed plugins:** if a plugin in `drip.plugins` was removed from Drip, `status` says `removed` and `sync` leaves its files in place so the app keeps building. If renamed in Drip's table, `status` names the replacement and `sync` does not delete user edits.
+- **Links and paths:** symlinks (for `drip.plugins`, `plugins/`, or any file or directory inside a managed plugin) and any path with `..`, an absolute prefix, or resolving outside the app folder are refused before reading or writing.
+- **Atomic writes:** all new files and the updated `drip.plugins` are written to a staging directory inside the app folder first, then swapped into place with backup and rollback on error, so an interruption or full disk never leaves half-written files.
