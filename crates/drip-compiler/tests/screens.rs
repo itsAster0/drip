@@ -4769,3 +4769,205 @@ fn for_loop_100_items_unchanged_and_front_insert_cost() {
     // Only Home + the 1 new Item(0) drawn; all 100 existing Item views kept.
     assert_eq!(phone.live.views.drawn - d1, 2);
 }
+
+#[test]
+fn for_loop_break_continue_in_handlers_and_expressions_keeps_parents() {
+    let mut phone = Phone::new(
+        r#"
+        enum Step { Stop, Go(v: int) }
+        fn step_of(n: int) -> Step {
+          if n == 2 { return .Stop }
+          return .Go(n)
+        }
+        fn maybe_text(n: int) -> text? {
+          if n == 2 { return nil }
+          return "v{n}"
+        }
+        fn checked(n: int) -> int! {
+          if n == 2 { fail("stop") }
+          return n
+        }
+        state mode = 0
+        state items = [1, 2, 3]
+        view Badge(name: text) {
+          state hits = 0
+          button("{name}:{hits}") { hits += 1 }
+        }
+        screen Home() {
+          column {
+            button("Next") { mode += 1 }
+            button("Prepend") { items = [0, 1, 2, 3] }
+            // Case 0: break in `let .. else`
+            // Case 1: continue in `let .. else`
+            // Case 2: break in assignment `= .. else`
+            // Case 3: continue in assignment `= .. else`
+            // Case 4: break in `together(..) else`
+            // Case 5: continue in `together(..) else`
+            // Case 6: break in `match` inside `let`
+            // Case 7: continue in `match` inside `let`
+            // Case 8: break in `if` inside `let`
+            // Case 9: continue in `if` inside `let`
+            // Case 10: break in `if` as call input
+            // Case 11: continue in `if` as call input
+            column {
+              text("inside_col")
+              if mode == 0 {
+                for n in items {
+                  let s = maybe_text(n) else { break }
+                  text("m0-{s}")
+                }
+              } else if mode == 1 {
+                for n in items {
+                  let s = maybe_text(n) else { continue }
+                  text("m1-{s}")
+                }
+              } else if mode == 2 {
+                for n in items {
+                  var s = ""
+                  s = maybe_text(n) else { break }
+                  text("m2-{s}")
+                }
+              } else if mode == 3 {
+                for n in items {
+                  var s = ""
+                  s = maybe_text(n) else { continue }
+                  text("m3-{s}")
+                }
+              } else if mode == 4 {
+                for n in items {
+                  let a, b = together(checked(n), checked(n)) else { break }
+                  text("m4-{a}-{b}")
+                }
+              } else if mode == 5 {
+                for n in items {
+                  let a, b = together(checked(n), checked(n)) else { continue }
+                  text("m5-{a}-{b}")
+                }
+              } else if mode == 6 {
+                for n in items {
+                  let s = match step_of(n) { .Stop => { break }, .Go(v) => "ok{v}" }
+                  text("m6-{s}")
+                }
+              } else if mode == 7 {
+                for n in items {
+                  let s = match step_of(n) { .Stop => { continue }, .Go(v) => "ok{v}" }
+                  text("m7-{s}")
+                }
+              } else if mode == 8 {
+                for n in items {
+                  let s = if n == 2 { break } else { "ok{n}" }
+                  text("m8-{s}")
+                }
+              } else if mode == 9 {
+                for n in items {
+                  let s = if n == 2 { continue } else { "ok{n}" }
+                  text("m9-{s}")
+                }
+              } else if mode == 10 {
+                for n in items {
+                  text(if n == 2 { break } else { "m10-{n}" })
+                }
+              } else {
+                for n in items {
+                  text(if n == 2 { continue } else { "m11-{n}" })
+                }
+              }
+              text("after_loop")
+            }
+            text("after_holder")
+            // A loop whose only drawn view is inside a `let .. else` handler must still be keyed.
+            for n in items {
+              let found = maybe_text(n) else {
+                Badge("fb{n}")
+                continue
+              }
+              if found == "" { continue }
+            }
+            // A loop whose only drawn view is inside a `while` must still be keyed.
+            for n in items {
+              var k = 0
+              while k < 1 {
+                if n == 2 { Badge("wh{n}") }
+                k += 1
+              }
+            }
+            // A `return` inside a button handler inside a `for` in a `column` leaves only the handler.
+            column {
+              for n in items {
+                button("ret-{n}") {
+                  if n == 2 { return }
+                }
+              }
+              text("after_ret_loop")
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let node_of = |phone: &Phone, label: &str| {
+        phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, node)| match &node.content {
+                Some(Content::Text(p)) if p.pieces.iter().any(|it| it.text == label) => Some(id),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+
+    for m in 0..=11 {
+        let inside_col = node_of(&phone, "inside_col");
+        let after_loop = node_of(&phone, "after_loop");
+        let after_holder = node_of(&phone, "after_holder");
+        let col_node = phone.live.views.parent(inside_col).unwrap();
+        let outer_node = phone.live.views.parent(col_node).unwrap();
+        assert_eq!(
+            phone.live.views.parent(after_loop),
+            Some(col_node),
+            "mode {m}: after_loop must be a direct child of the inner column, not trapped inside the last item"
+        );
+        assert_eq!(
+            phone.live.views.parent(after_holder),
+            Some(outer_node),
+            "mode {m}: after_holder must be a direct child of the outer column"
+        );
+        if m % 2 == 0 {
+            // break stops before item 3
+            assert!(!phone.has(&format!("m{m}-v3")) && !phone.has(&format!("m{m}-ok3")));
+        } else {
+            // continue skips item 2 and draws item 3
+            assert!(
+                phone.has(&format!("m{m}-v3"))
+                    || phone.has(&format!("m{m}-3-3"))
+                    || phone.has(&format!("m{m}-ok3"))
+                    || phone.has("m11-3"),
+                "mode {m} should draw item 3"
+            );
+        }
+        if m < 11 {
+            phone.press("Next", "");
+        }
+    }
+
+    // Handler-drawn Badge("fb2") and while-drawn Badge("wh2") must keep their state when item 0 is prepended.
+    phone.press("fb2:0", "");
+    phone.press("wh2:0", "");
+    assert!(phone.has("fb2:1") && phone.has("wh2:1"));
+    phone.press("Prepend", "");
+    assert!(phone.has("fb2:1") && phone.has("wh2:1"));
+
+    // `return` directly inside a `for` in a `column` is rejected at check time.
+    let bad = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen Home() { column { for x in [1, 2] { if x == 2 { return }  text(\"{x}\") } } }",
+        plugin: false,
+    }]);
+    assert!(
+        bad.errors.iter().any(|e| e.code == "E044"),
+        "{:?}",
+        bad.errors
+    );
+}

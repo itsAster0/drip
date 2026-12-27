@@ -312,8 +312,8 @@ struct Frame<'t> {
     /// Values that whoever calls it has worked out.
     given: Vec<(&'t Expr, Vec<Slot>)>,
     result: Type,
-    /// Where `continue` and `break` go.
-    loops: Vec<(BlockId, BlockId)>,
+    /// Where `continue` and `break` go, and whether anything jumped to `break`.
+    loops: Vec<(BlockId, BlockId, bool)>,
     /// The test that this is.
     test: Option<Id>,
     /// It is a `single fn` itself, so its callers get the error of an `else undo`.

@@ -1,7 +1,7 @@
 //! Statements, choices and loops, and what happens when something fails.
 
 use super::*;
-use crate::check::walk::{Part, each_expr};
+use crate::check::walk::{Part, each_expr, in_expr, in_statement};
 use crate::tree::{Binary, Unary};
 
 /// Where a choice puts its value: these slots, for a value of this type.
@@ -195,11 +195,16 @@ impl<'t> Lower<'t> {
                 None => self.give_nothing(),
             },
             StmtKind::Break | StmtKind::Continue => {
-                let Some(&(next, done)) = self.f.loops.last() else {
+                let Some(loop_at) = self.f.loops.last_mut() else {
                     return self.own_mistake(statement.span, "a `break` outside of a loop");
                 };
-                let stops = matches!(statement.kind, StmtKind::Break);
-                self.jump(if stops { done } else { next });
+                let target = if matches!(statement.kind, StmtKind::Break) {
+                    loop_at.2 = true;
+                    loop_at.1
+                } else {
+                    loop_at.0
+                };
+                self.jump(target);
             }
             StmtKind::For { names, over, body } => self.for_(names, over, body),
             StmtKind::While { condition, body } => {
@@ -503,11 +508,11 @@ impl<'t> Lower<'t> {
 
     // Loops.
 
-    /// The body of a loop. It leaves the end of it open.
-    fn looped(&mut self, body: &'t Block, next: BlockId, done: BlockId) {
-        self.f.loops.push((next, done));
+    /// The body of a loop. It leaves the end of it open, and says whether anything jumped to `done`.
+    fn looped(&mut self, body: &'t Block, next: BlockId, done: BlockId) -> bool {
+        self.f.loops.push((next, done, false));
         self.statements(body);
-        self.f.loops.pop();
+        self.f.loops.pop().is_some_and(|it| it.2)
     }
 
     fn for_(&mut self, names: &'t [Option<LocalId>], over: &'t Expr, body: &'t Block) {
@@ -593,13 +598,13 @@ impl<'t> Lower<'t> {
         };
         self.tell("draw.item", key, vec![]);
         let next_item = self.block();
-        let break_item = has_break(body).then(|| self.block());
-        self.looped(body, next_item, break_item.unwrap_or(done));
+        let break_item = self.block();
+        let broke = self.looped(body, next_item, break_item);
         self.jump(next_item);
         self.begin(next_item);
         self.tell("draw.end", vec![], vec![]);
         self.jump(next);
-        if let Some(break_item) = break_item {
+        if broke {
             self.begin(break_item);
             self.tell("draw.end", vec![], vec![]);
             self.jump(done);
@@ -1191,56 +1196,41 @@ pub(super) fn is_nil(value: &Expr) -> bool {
 
 /// Whether this block draws any screen part, view, `on`, or `look` (not counting nested closures such as `canvas` or `tap`).
 fn draws_views(block: &Block) -> bool {
-    block.statements.iter().any(stmt_draws_views)
-        || block.value.as_deref().is_some_and(expr_draws_views)
-}
-
-fn stmt_draws_views(stmt: &Stmt) -> bool {
-    match &stmt.kind {
-        StmtKind::On { .. } | StmtKind::Look(_) => true,
-        StmtKind::For { body, .. } | StmtKind::While { body, .. } => draws_views(body),
-        StmtKind::Expr { value, .. } => expr_draws_views(value),
-        _ => false,
-    }
-}
-
-fn expr_draws_views(expr: &Expr) -> bool {
-    if expr.ty == Type::View {
-        return true;
-    }
-    match &expr.kind {
-        ExprKind::If {
-            branches,
-            otherwise,
-        } => {
-            branches.iter().any(|b| draws_views(&b.body))
-                || otherwise.as_ref().is_some_and(draws_views)
+    fn walk_part(part: Part<'_>, found: &mut bool) {
+        if *found {
+            return;
         }
-        ExprKind::Match { arms, .. } => arms.iter().any(|arm| draws_views(&arm.body)),
-        _ => false,
-    }
-}
-
-/// Whether this block contains a `break` targeting the enclosing loop (not an inner loop).
-fn has_break(block: &Block) -> bool {
-    block.statements.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Break => true,
-        StmtKind::Expr { value, .. } => expr_has_break(value),
-        _ => false,
-    }) || block.value.as_deref().is_some_and(expr_has_break)
-}
-
-fn expr_has_break(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::If {
-            branches,
-            otherwise,
-        } => {
-            branches.iter().any(|b| has_break(&b.body)) || otherwise.as_ref().is_some_and(has_break)
+        match part {
+            Part::Expr(expr) => {
+                if expr.ty == Type::View {
+                    *found = true;
+                    return;
+                }
+                if matches!(expr.kind, ExprKind::Small { .. }) {
+                    return;
+                }
+                in_expr(expr, &mut |sub| walk_part(sub, found));
+            }
+            Part::Block(block) => {
+                for stmt in &block.statements {
+                    if matches!(stmt.kind, StmtKind::On { .. } | StmtKind::Look(_)) {
+                        *found = true;
+                        return;
+                    }
+                    in_statement(stmt, &mut |sub| walk_part(sub, found));
+                    if *found {
+                        return;
+                    }
+                }
+                if let Some(value) = &block.value {
+                    walk_part(Part::Expr(value), found);
+                }
+            }
         }
-        ExprKind::Match { arms, .. } => arms.iter().any(|arm| has_break(&arm.body)),
-        _ => false,
     }
+    let mut found = false;
+    walk_part(Part::Block(block), &mut found);
+    found
 }
 
 fn is_pure_setup(value: &Expr) -> bool {
