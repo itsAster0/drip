@@ -24,24 +24,30 @@ serves() {
   wrong "the server doesn't answer"
 }
 drip() { "$built/drip" "$@" > "$work/said" 2>&1 || { cat "$work/said"; wrong "drip $*"; }; }
+# An open app hears of each change at once. So it's closed for those that a timed check has to find, unless it `stays`.
+closed=
+stays=
+closes() { [ "$closed$stays" ] || { leaves; closed=yes; }; }
+opens() { starts; closed=; }
 # A release that shows this word, for wherever new ones go.
 sends() {
+  closes
   sed "s/\"Two /\"$1 /" android/demo/updates/2.drip > "$app"
   drip release "$app" "$manifest" --send --yes --note "This is $1"
   echo "  sent: $(tail -1 "$work/said")"
 }
-changes() { drip channel "$app" "$@" --yes; }
+changes() { closes; drip channel "$app" "$@" --yes; }
 # A start as an hour later, so it looks again.
 again() {
-  leaves
+  closes
   $adb shell rm -f /data/data/drip.demo/no_backup/releases.looked
   $adb logcat -c
-  starts; sees "$1 0"; hears "$2"
+  opens; sees "$1 0"; hears "$2"
 }
 newer="an update is here for the next start"
 none="there is no update"
 # The next start of the app shows it.
-shows() { leaves; starts; sees "$1 0"; }
+shows() { closes; opens; sees "$1 0"; }
 asked() { grep -c "GET /drip.demo/$1/" "$log" || true; }
 
 "$built/drip-server" new "$work/home" > /dev/null
@@ -58,7 +64,7 @@ $adb shell pm clear drip.demo > /dev/null
 $adb logcat -c
 
 echo "The server doesn't know the app"
-starts; sees "One 0"; hears "$none"
+opens; sees "One 0"; hears "$none"
 
 echo "All of main gets a release"
 sends Six; again One "$newer"; shows Six
@@ -84,6 +90,7 @@ sends Eight; changes main --share 99; changes main --stop; again Seven "$none"
 
 echo "A rule that doesn't fit, and then one that does (at 100% in .next)"
 sed "s/\"Two /\"Rule /" android/demo/updates/2.drip > "$app"
+closes
 drip release "$app" "$manifest" --send --yes --share 100 --for "android 99.." --note "Only 99+"
 again Seven "$none"
 changes main --for "android 8.., cpu x86"
@@ -98,13 +105,17 @@ for _ in $(seq 90); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$address$nex
 again Rule "$newer"; shows Nine
 
 echo "Going back goes to all at once. The two that were stopped were never good"
+closes
 drip rollback "$app" "$manifest" --send --yes --to main@-1
 echo "  sent: $(tail -1 "$work/said")"
 again Nine "$newer"; shows Rule
 
 echo "A channel that isn't there"
 changes main --new --share 100
+# It looked not long ago, so only the WebSocket makes it look now.
+opens; sees "Rule 0"; hears "$none"
 taps "Join beta"; sees "Session 0 on beta"; hears "$none"
+for _ in $(seq 40); do [ "$(asked beta)" -gt 0 ] && break; sleep 0.25; done
 [ "$(asked beta)" -gt 0 ] || wrong "nobody asked for beta"
 sends Ten; again Rule "$newer"; shows Ten
 
@@ -118,8 +129,14 @@ again Eleven "$none"
 changes main --new
 sends Twelve; again Eleven "$newer"; shows Twelve
 
+echo "The app is open and gets a release at once, long before the next timed check"
+hears "$none"
+stays=yes; sends Thirteen; stays=
+hears "$newer"; shows Thirteen
+
 echo "The server is away"
 kill $server; wait $server 2> /dev/null || true; server=
-again Twelve "no update: "
-serves; again Twelve "$none"
+closes
+again Thirteen "no update: "
+serves; again Thirteen "$none"
 echo "All of it worked"

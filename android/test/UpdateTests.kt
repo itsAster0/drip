@@ -108,6 +108,8 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val lines = one.getInputStream().bufferedReader()
         val path = lines.readLine().split(" ")[1].removePrefix("/updates/")
         val said = generateSequence { lines.readLine().takeIf(String::isNotEmpty) }.associate { it.substringBefore(": ").lowercase() to it.substringAfter(": ") }
+        // This server has no WebSocket, as a plain folder or an older one. The app goes on with its timed checks.
+        if (path.endsWith("/watch")) return one.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".toByteArray())
         heads += "$path $said"
         val from = said["range"]?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
         // `<app>/<channel>/<short name>/0.list`
