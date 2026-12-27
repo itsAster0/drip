@@ -213,7 +213,11 @@ fn older_and_both_via_record_and_sync_flags() {
 
     // `sync --try` previews pure-Drip update without writing.
     let preview = good(&dir, &["plugin", "sync", "json", "--try"]);
-    assert!(preview.contains("No new APK needed"), "{preview}");
+    assert!(
+        preview.contains("No native plugin files changed")
+            && preview.contains("drip release --try"),
+        "{preview}"
+    );
     assert!(preview.contains("This was only a try"), "{preview}");
     assert_eq!(
         fs::read_to_string(dir.join("plugins/json.drip")).unwrap(),
@@ -494,7 +498,10 @@ fn drip_new_uses_plugin_system_and_completions_and_colours_work() {
     // Help works for `plugin` and every nested subcommand.
     for sub in ["add", "status", "sync"] {
         let help = good(&app, &["plugin", sub, "--help"]);
-        assert!(help.contains(&format!("Usage: drip plugin {sub}")), "{help}");
+        assert!(
+            help.contains(&format!("Usage: drip plugin {sub}")),
+            "{help}"
+        );
         assert_eq!(good(&app, &["plugin", sub, "-h"]), help);
     }
 
@@ -544,4 +551,156 @@ fn works_on_copies_of_all_samples() {
         good(&copy, &["test", main_file]);
     }
     let _ = fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn deleted_plugin_can_be_readded_forgotten_or_restored_as_dependency() {
+    let dir = temp_dir("gone-plugin");
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&dir, &["plugin", "add", "json"]);
+
+    // User deletes all files of `json` by hand while `drip.plugins` still lists it.
+    fs::remove_file(dir.join("plugins/json.drip")).unwrap();
+    let st = good(&dir, &["plugin", "status"]);
+    assert!(st.contains("json") && st.contains("gone"), "{st}");
+
+    // `add` restores it cleanly.
+    good(&dir, &["plugin", "add", "json"]);
+    assert!(dir.join("plugins/json.drip").is_file());
+    assert!(good(&dir, &["plugin", "status", "json"]).contains("same"));
+
+    // Delete again and run `sync --yes`: nothing else depends on `json`, so `drip.plugins` drops it.
+    fs::remove_file(dir.join("plugins/json.drip")).unwrap();
+    let out = good(&dir, &["plugin", "sync", "--yes"]);
+    assert!(out.contains("Remove `json` from drip.plugins"), "{out}");
+    assert!(
+        !fs::read_to_string(dir.join("drip.plugins"))
+            .unwrap()
+            .contains("plugin json")
+    );
+
+    // Install `table` (which depends on `json`), then delete `plugins/json.drip`: `sync` restores it as a missing dependency!
+    good(&dir, &["plugin", "add", "table"]);
+    fs::remove_file(dir.join("plugins/json.drip")).unwrap();
+    let out = good(&dir, &["plugin", "sync", "--yes"]);
+    assert!(out.contains("Add missing dependency `json`"), "{out}");
+    assert!(dir.join("plugins/json.drip").is_file());
+    assert!(good(&dir, &["plugin", "status", "json"]).contains("same"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn halfway_killed_add_finishes_cleanly_and_non_app_dir_is_refused() {
+    // 1. Halfway-killed `add`: `plugins/http.drip` exists matching Drip, rest missing, no `drip.plugins`.
+    let dir = temp_dir("halfway-add");
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    fs::create_dir_all(dir.join("plugins")).unwrap();
+    fs::write(
+        dir.join("plugins/http.drip"),
+        include_str!("../../../plugins/http.drip"),
+    )
+    .unwrap();
+    let st = good(&dir, &["plugin", "status"]);
+    assert!(st.contains("incomplete copy"), "{st}");
+    good(&dir, &["plugin", "add", "http"]);
+    assert!(
+        dir.join("plugins/http_android/native/HttpAnswer.kt")
+            .is_file()
+    );
+    assert!(dir.join("plugins/lines.drip").is_file());
+    assert!(dir.join("plugins/pictures.drip").is_file());
+    assert!(good(&dir, &["plugin", "status", "http"]).contains("same"));
+    let _ = fs::remove_dir_all(&dir);
+
+    // 2. `drip plugin add` outside any app folder is refused (even if a bare `plugins/` dir exists).
+    let non_app = temp_dir("non-app");
+    let (code, _, err) = run(&non_app, &["plugin", "add", "json"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("Not inside a Drip app"), "{err}");
+    assert!(!non_app.join("plugins").exists());
+
+    fs::create_dir_all(non_app.join("plugins")).unwrap();
+    let (code, _, err) = run(&non_app, &["plugin", "add", "json"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("Not inside a Drip app"), "{err}");
+    assert!(!non_app.join("plugins/json.drip").exists());
+    let _ = fs::remove_dir_all(&non_app);
+}
+
+#[test]
+fn status_with_many_untracked_plugins_and_tab_completion_stay_fast() {
+    let dir = temp_dir("fast-untracked");
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    fs::create_dir_all(dir.join("plugins")).unwrap();
+
+    // Build a local `.drip` git repo with 15 plugins across two commits.
+    let dot_drip = dir.join(".drip");
+    fs::create_dir_all(dot_drip.join("crates/drip")).unwrap();
+    fs::create_dir_all(dot_drip.join("plugins")).unwrap();
+    fs::write(
+        dot_drip.join("crates/drip/Cargo.toml"),
+        "[package]\nname = \"drip\"\n",
+    )
+    .unwrap();
+    let names = [
+        "background",
+        "counts",
+        "design",
+        "downloads",
+        "edit",
+        "form",
+        "frames",
+        "html",
+        "http",
+        "json",
+        "lines",
+        "links",
+        "notices",
+        "outbox",
+        "place",
+    ];
+    for name in names {
+        let old = format!("// old {name}\n");
+        fs::write(dot_drip.join(format!("plugins/{name}.drip")), &old).unwrap();
+        fs::write(dir.join(format!("plugins/{name}.drip")), &old).unwrap();
+    }
+    git(&dot_drip, &["init", "--quiet"]);
+    git(&dot_drip, &["config", "user.name", "Test"]);
+    git(&dot_drip, &["config", "user.email", "test@example.com"]);
+    git(&dot_drip, &["add", "."]);
+    git(&dot_drip, &["commit", "--quiet", "-m", "v1"]);
+    let old_commit = git(&dot_drip, &["rev-parse", "HEAD"]);
+    for n in 2..=12 {
+        fs::write(
+            dot_drip.join("plugins/json.drip"),
+            format!("// json v{n}\n"),
+        )
+        .unwrap();
+        git(&dot_drip, &["add", "."]);
+        git(&dot_drip, &["commit", "--quiet", "-m", &format!("v{n}")]);
+    }
+
+    let start = std::time::Instant::now();
+    let st = good(&dir, &["plugin", "status"]);
+    let elapsed = start.elapsed();
+    for name in names {
+        assert!(st.contains(name), "{name} missing:\n{st}");
+    }
+    assert!(st.contains(&old_commit[..8]), "{st}");
+    assert!(
+        elapsed.as_secs_f64() < 1.0,
+        "15 untracked plugins took {:.2}s",
+        elapsed.as_secs_f64()
+    );
+
+    // Tab completion never invokes git: passes even with PATH empty (no `git` binary).
+    let mut cmd = drip_cmd(&dir, &["__complete", "fish", "drip plugin status j"]);
+    cmd.env("PATH", "");
+    let out = cmd.output().unwrap();
+    assert!(out.status.success());
+    let tab = String::from_utf8(out.stdout).unwrap();
+    assert!(tab.contains("json\t"), "{tab}");
+
+    let _ = fs::remove_dir_all(&dir);
 }

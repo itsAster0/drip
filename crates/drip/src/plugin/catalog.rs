@@ -425,6 +425,17 @@ fn add_permission(req: &mut Requirements, perm: &Permission, merged: &Manifest) 
     });
 }
 
+/// Whether applying a change to `rel` touches native code or changes a `.drip` effect / native view interface.
+pub fn file_changes_native(rel: &str, old_disk: Option<&[u8]>, new_bytes: Option<&[u8]>) -> bool {
+    if is_native_path(rel) {
+        return true;
+    }
+    if rel.ends_with(".drip") {
+        return drip_interface_changed(old_disk.unwrap_or(&[]), new_bytes.unwrap_or(&[]));
+    }
+    false
+}
+
 /// Checks whether a `.drip` file changed its `pub effect` or `phone(...)` interface (which affects native code).
 pub fn drip_interface_changed(old: &[u8], new: &[u8]) -> bool {
     let sig = |bytes: &[u8]| -> Vec<String> {

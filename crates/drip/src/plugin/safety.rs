@@ -1,12 +1,14 @@
-//! Path safety, symlink refusal, and atomic staging with rollback for `drip plugin`.
+//! Path safety, symlink refusal, and crash-safe staged writes with rollback for `drip plugin`.
 
 use crate::plugin::record::FILE as RECORD_FILE;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+const STAGING_PREFIX: &str = ".drip-plugin-tmp-";
 
 /// Valid plugin identifier: lowercase ASCII letters, digits, underscores, starting with a letter.
 pub fn validate_name(name: &str) -> Result<(), String> {
@@ -190,10 +192,68 @@ fn walk_dir(
     Ok(())
 }
 
-/// Stages writes and deletions under a temp folder in the app root, then swaps atomically with rollback on failure.
+/// Removes `.drip-plugin-tmp-<pid>-*` staging folders left behind by a previously killed run.
+/// Never touches symlinks, live processes, or folders that hold a kept rollback backup (`KEPT`).
+pub fn clean_dead_staging(project: &Path) {
+    let Ok(entries) = fs::read_dir(project) else {
+        return;
+    };
+    let me = std::process::id();
+    for entry in entries.flatten() {
+        let os = entry.file_name();
+        let Some(name) = os.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(STAGING_PREFIX) else {
+            continue;
+        };
+        let Some(pid_str) = rest.split('-').next() else {
+            continue;
+        };
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+        if pid == me {
+            continue;
+        }
+        let path = entry.path();
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+            && !path.join("KEPT").exists()
+            && !pid_is_alive(pid)
+        {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+fn pid_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if Path::new("/proc").is_dir() {
+        return Path::new(&format!("/proc/{pid}")).exists();
+    }
+    #[cfg(unix)]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Stages writes and deletions under a temp folder in the app root, backs up overwritten/deleted
+/// files by hard-link or copy (never removing the live file first), renames each staged file
+/// atomically over the live target, deletes removed files after writes, and writes `drip.plugins`
+/// last. If rollback itself fails, the backup folder is preserved and its path is reported.
 pub struct Transaction {
     project: PathBuf,
     staging: PathBuf,
+    keep_staging: bool,
     /// Relative paths under `plugins/` -> bytes to write.
     writes: BTreeMap<String, Vec<u8>>,
     /// Relative paths under `plugins/` to remove.
@@ -208,12 +268,14 @@ impl Transaction {
         let canon = fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
         let record_path = project.join(RECORD_FILE);
         check_not_symlink(&record_path, &canon)?;
+        clean_dead_staging(project);
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let staging = project.join(format!(".drip-plugin-tmp-{}-{seq}", std::process::id()));
+        let staging = project.join(format!("{STAGING_PREFIX}{}-{seq}", std::process::id()));
         fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
         Ok(Self {
             project: project.to_path_buf(),
             staging,
+            keep_staging: false,
             writes: BTreeMap::new(),
             deletes: Vec::new(),
             record: None,
@@ -238,10 +300,15 @@ impl Transaction {
         self.record = Some(text);
     }
 
-    /// Writes everything into staging first; if any write fails, the app folder is completely untouched.
-    /// Then swaps staged files into place with backup and rollback if any swap step fails.
-    pub fn commit(self) -> Result<(), String> {
-        // Phase 1: write all bytes into staging (catches ENOSPC / EFBIG / permission errors before touching real files).
+    /// Writes everything into staging first; if any write fails, the app folder is untouched.
+    /// Then backs up existing files without removing them, renames staged files over live paths,
+    /// deletes removed files, and renames `drip.plugins` last.
+    pub fn commit(mut self) -> Result<(), String> {
+        self.commit_inner(|_| {})
+    }
+
+    fn commit_inner(&mut self, mut after_write: impl FnMut(&str)) -> Result<(), String> {
+        // Phase 1: write all new bytes into staging (catches ENOSPC / EFBIG / permission errors before touching real files).
         let staged_plugins = self.staging.join("plugins");
         for (rel, bytes) in &self.writes {
             let dest = staged_plugins.join(rel);
@@ -256,86 +323,95 @@ impl Transaction {
                 .map_err(|e| format!("{}: {e}", staged_record.display()))?;
         }
 
-        // Phase 2: swap into place with backup for rollback.
+        // Phase 2: copy existing targets into backup so live files stay whole at all times.
         let plugins_root = self.project.join("plugins");
-        let created_plugins_root = !plugins_root.exists() && !self.writes.is_empty();
-        if created_plugins_root {
-            fs::create_dir(&plugins_root)
-                .map_err(|e| format!("{}: {e}", plugins_root.display()))?;
-        }
-
         let backup_root = self.staging.join("backup");
-        let mut backed_up: Vec<(PathBuf, PathBuf)> = Vec::new();
-        let mut placed: Vec<PathBuf> = Vec::new();
-        let mut created_dirs: Vec<PathBuf> = Vec::new();
-        if created_plugins_root {
-            created_dirs.push(plugins_root.clone());
+        let mut backed_up: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+        let mut to_backup: Vec<String> = self.deletes.clone();
+        to_backup.extend(self.writes.keys().cloned());
+        to_backup.sort();
+        to_backup.dedup();
+
+        for rel in &to_backup {
+            let live = plugins_root.join(rel);
+            if live.is_file() {
+                let bak = backup_root.join("plugins").join(rel);
+                backup_file(&live, &bak)?;
+                backed_up.insert(live, bak);
+            }
+        }
+        let live_record = self.project.join(RECORD_FILE);
+        if self.record.is_some() && live_record.is_file() {
+            let bak = backup_root.join(RECORD_FILE);
+            backup_file(&live_record, &bak)?;
+            backed_up.insert(live_record.clone(), bak);
         }
 
-        let swap_result: Result<(), String> = (|| {
-            // Back up any file that will be deleted or overwritten.
-            let mut to_backup: Vec<String> = self.deletes.clone();
-            to_backup.extend(self.writes.keys().cloned());
-            to_backup.sort();
-            to_backup.dedup();
+        // Phase 3: rename each staged file over its live target, delete removed files, then update `drip.plugins` last.
+        let mut touched_backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut created_files: Vec<PathBuf> = Vec::new();
+        let mut created_dirs: Vec<PathBuf> = Vec::new();
 
-            for rel in &to_backup {
-                let live = plugins_root.join(rel);
-                if live.exists() {
-                    let bak = backup_root.join(rel);
-                    if let Some(parent) = bak.parent() {
-                        fs::create_dir_all(parent)
-                            .map_err(|e| format!("{}: {e}", bak.display()))?;
-                    }
-                    fs::rename(&live, &bak).map_err(|e| format!("{}: {e}", live.display()))?;
-                    backed_up.push((bak, live));
-                }
+        let apply_result: Result<(), String> = (|| {
+            if !self.writes.is_empty() && !plugins_root.exists() {
+                fs::create_dir(&plugins_root)
+                    .map_err(|e| format!("{}: {e}", plugins_root.display()))?;
+                created_dirs.push(plugins_root.clone());
             }
 
-            // Move newly staged plugin files into place.
             for rel in self.writes.keys() {
                 let src = staged_plugins.join(rel);
                 let live = plugins_root.join(rel);
+                let existed = live.exists();
                 if let Some(parent) = live.parent() {
                     record_missing_dirs(parent, &plugins_root, &mut created_dirs);
                     fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
                 fs::rename(&src, &live).map_err(|e| format!("{}: {e}", live.display()))?;
-                placed.push(live);
+                if let Some(bak) = backed_up.get(&live) {
+                    touched_backups.push((bak.clone(), live));
+                } else if !existed {
+                    created_files.push(live);
+                }
+                after_write(rel);
             }
 
-            // Atomically replace `drip.plugins`.
-            if self.record.is_some() {
-                let live_record = self.project.join(RECORD_FILE);
-                if live_record.exists() {
-                    let bak = backup_root.join(RECORD_FILE);
-                    if let Some(parent) = bak.parent() {
-                        fs::create_dir_all(parent)
-                            .map_err(|e| format!("{}: {e}", bak.display()))?;
+            for rel in &self.deletes {
+                let live = plugins_root.join(rel);
+                if live.exists() {
+                    fs::remove_file(&live).map_err(|e| format!("{}: {e}", live.display()))?;
+                    if let Some(bak) = backed_up.get(&live) {
+                        touched_backups.push((bak.clone(), live));
                     }
-                    fs::rename(&live_record, &bak)
-                        .map_err(|e| format!("{}: {e}", live_record.display()))?;
-                    backed_up.push((bak, live_record.clone()));
                 }
+            }
+
+            if self.record.is_some() {
+                let existed = live_record.exists();
                 fs::rename(&staged_record, &live_record)
                     .map_err(|e| format!("{}: {e}", live_record.display()))?;
-                placed.push(live_record);
+                if let Some(bak) = backed_up.get(&live_record) {
+                    touched_backups.push((bak.clone(), live_record.clone()));
+                } else if !existed {
+                    created_files.push(live_record.clone());
+                }
             }
             Ok(())
         })();
 
-        if let Err(err) = swap_result {
-            for path in placed.into_iter().rev() {
-                let _ = fs::remove_file(&path);
+        if let Err(err) = apply_result {
+            if touched_backups.is_empty() && created_files.is_empty() && created_dirs.is_empty() {
+                return Err(err);
             }
-            for (bak, live) in backed_up.into_iter().rev() {
-                if let Some(parent) = live.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                let _ = fs::rename(&bak, &live);
-            }
-            for dir in created_dirs.into_iter().rev() {
-                let _ = fs::remove_dir(&dir);
+            let rollback_errors = restore_backup(&touched_backups, &created_files, &created_dirs);
+            if !rollback_errors.is_empty() {
+                self.keep_staging = true;
+                let _ = fs::write(self.staging.join("KEPT"), "rollback backup\n");
+                return Err(format!(
+                    "{err}\nRollback also failed ({}); backup copies were kept at {}",
+                    rollback_errors.join("; "),
+                    backup_root.display()
+                ));
             }
             return Err(err);
         }
@@ -359,8 +435,50 @@ impl Transaction {
 
 impl Drop for Transaction {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.staging);
+        if !self.keep_staging {
+            let _ = fs::remove_dir_all(&self.staging);
+        }
     }
+}
+
+fn backup_file(live: &Path, bak: &Path) -> Result<(), String> {
+    if let Some(parent) = bak.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", bak.display()))?;
+    }
+    fs::copy(live, bak).map_err(|e| format!("{}: {e}", bak.display()))?;
+    Ok(())
+}
+
+fn restore_backup(
+    backed_up: &[(PathBuf, PathBuf)],
+    created_files: &[PathBuf],
+    created_dirs: &[PathBuf],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for path in created_files.iter().rev() {
+        if path.exists()
+            && let Err(e) = fs::remove_file(path)
+        {
+            errors.push(format!("{}: {e}", path.display()));
+        }
+    }
+    for (bak, live) in backed_up.iter().rev() {
+        if let Some(parent) = live.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            errors.push(format!("{}: {e}", parent.display()));
+            continue;
+        }
+        if let Err(e) = fs::rename(bak, live)
+            && let Err(copy_err) = fs::copy(bak, live)
+        {
+            errors.push(format!("{}: {e} / {copy_err}", live.display()));
+        }
+    }
+    for dir in created_dirs.iter().rev() {
+        let _ = fs::remove_dir(dir);
+    }
+    errors
 }
 
 fn record_missing_dirs(dir: &Path, stop_at: &Path, created: &mut Vec<PathBuf>) {
@@ -377,5 +495,86 @@ fn record_missing_dirs(dir: &Path, stop_at: &Path, created: &mut Vec<PathBuf>) {
         if !created.contains(&d) {
             created.push(d);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("drip-plugin-safety-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn cleans_dead_staging_folders_but_keeps_protected_backups() {
+        let dir = temp_dir("dead-staging");
+        let dead = dir.join(format!("{STAGING_PREFIX}999999-0"));
+        fs::create_dir_all(dead.join("plugins")).unwrap();
+        fs::write(dead.join("plugins/a.drip"), "stale").unwrap();
+
+        let kept = dir.join(format!("{STAGING_PREFIX}999998-0"));
+        fs::create_dir_all(kept.join("backup")).unwrap();
+        fs::write(kept.join("KEPT"), "rollback backup\n").unwrap();
+
+        clean_dead_staging(&dir);
+        assert!(!dead.exists(), "dead staging folder should be removed");
+        assert!(kept.exists(), "kept backup folder must remain");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_failure_keeps_backup_and_names_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("rollback-keep");
+        fs::create_dir_all(dir.join("plugins")).unwrap();
+        fs::write(dir.join("plugins/a.drip"), "precious a").unwrap();
+        fs::write(dir.join("plugins/b.drip"), "old b").unwrap();
+
+        let staging;
+        let err = {
+            let mut tx = Transaction::new(&dir).unwrap();
+            staging = tx.staging.clone();
+            tx.write_file("a.drip", b"new a".to_vec()).unwrap();
+            tx.write_file("b.drip", b"new b".to_vec()).unwrap();
+            let plugins = dir.join("plugins");
+            tx.commit_inner(|rel| {
+                // Right after `a.drip` is overwritten, make `plugins/` and `a.drip` read-only
+                // so writing `b.drip` fails AND rolling back `a.drip` also fails.
+                if rel == "a.drip" {
+                    fs::set_permissions(plugins.join("a.drip"), fs::Permissions::from_mode(0o444))
+                        .unwrap();
+                    fs::set_permissions(&plugins, fs::Permissions::from_mode(0o555)).unwrap();
+                }
+            })
+            .unwrap_err()
+        };
+
+        fs::set_permissions(dir.join("plugins"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            dir.join("plugins/a.drip"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+
+        assert!(err.contains("Rollback also failed"), "{err}");
+        assert!(err.contains("backup copies were kept at"), "{err}");
+        assert!(staging.join("KEPT").is_file(), "staging must be kept");
+        assert_eq!(
+            fs::read_to_string(staging.join("backup/plugins/a.drip")).unwrap(),
+            "precious a"
+        );
+        // `b.drip` was never touched, so it still holds its old content.
+        assert_eq!(
+            fs::read_to_string(dir.join("plugins/b.drip")).unwrap(),
+            "old b"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

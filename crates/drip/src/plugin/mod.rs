@@ -10,26 +10,34 @@ use crate::app::{self, Open};
 use crate::cli::{Plugin as PluginCli, PluginAction};
 use crate::older;
 use crate::paint;
-use catalog::{Catalog, PluginInfo, is_native_path, requirements};
-use detect::{AppEdit, ConflictKind, FileChange, Inspection, Kind, PluginStatus, inspect};
+use catalog::{Catalog, PluginInfo, file_changes_native, is_native_path, requirements};
+use detect::{
+    AppEdit, ConflictKind, FileChange, Inspection, Kind, PluginStatus, inspect, record_raw_hash,
+};
 use record::{Entry, Record, current_commit, short_commit};
-use safety::{Transaction, validate_name};
+use safety::{Transaction, read_tree_checked, validate_name};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, IsTerminal, Write, stdin};
 use std::path::{Path, PathBuf};
 
 pub fn command(asked: &PluginCli) -> bool {
     let catalog = Catalog::builtin();
-    let project = find_project();
     let result = match &asked.action {
-        None => list(&project, &catalog),
-        Some(PluginAction::Add { names, tries }) => add(&project, &catalog, names, *tries),
-        Some(PluginAction::Status { names }) => status(&project, &catalog, names),
+        None => list(&find_project(), &catalog),
+        Some(PluginAction::Add { names, tries }) => match find_app_root() {
+            Some(project) => add(&project, &catalog, names, *tries),
+            None => Err(
+                "Not inside a Drip app (no `app.drip`, `main.drip`, `drip.commit` or `drip.plugins` found)\n  \
+                 Fix: run this inside an app folder, or create one with `drip new`"
+                    .into(),
+            ),
+        },
+        Some(PluginAction::Status { names }) => status(&find_project(), &catalog, names),
         Some(PluginAction::Sync { names, tries, yes }) => {
             let mut input = stdin().lock();
             let mut output = anstream::stdout().lock();
             sync(
-                &project,
+                &find_project(),
                 &catalog,
                 names,
                 *tries,
@@ -84,40 +92,79 @@ pub fn catalog_names() -> Vec<(String, String)> {
 }
 
 /// Plugin names present in the current project (for Tab completion of `status` and `sync`).
+/// Reads only `drip.plugins` and top-level directory names in `plugins/`; never hashes files or runs git.
 pub fn installed_names() -> Vec<(String, String)> {
     let catalog = Catalog::builtin();
     let project = find_project();
-    let Ok(info) = inspect(&project, &catalog) else {
-        return vec![];
-    };
-    info.plugins
-        .values()
-        .filter(|p| p.kind != Kind::Own)
-        .map(|p| {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    if let Ok(Some(rec)) = Record::read(&project) {
+        names.extend(rec.plugins.into_keys());
+    }
+    let plugins_dir = project.join("plugins");
+    if plugins_dir
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        && let Ok(entries) = std::fs::read_dir(&plugins_dir)
+    {
+        for entry in entries.flatten() {
+            let os = entry.file_name();
+            if let Some(name) = os.to_str()
+                && let Some(owner) = catalog.owner_of_entry(name)
+            {
+                names.insert(owner.to_string());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| {
             let about = catalog
-                .get(&p.name)
+                .get(&name)
                 .map(|c| c.about.clone())
-                .unwrap_or_else(|| kind_label(&p.kind).to_string());
-            (p.name.clone(), about)
+                .unwrap_or_default();
+            (name, about)
         })
         .collect()
 }
 
-/// Finds the app root by walking up from the working directory until a project marker is found.
+/// Finds an app root by walking up for real app markers (`app.drip`, `main.drip`, `drip.commit`, `drip.plugins`).
+/// A bare `plugins/` directory alone does not count.
+pub fn find_app_root() -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let home = std::env::home_dir();
+    for dir in cwd.ancestors() {
+        let has_marker = [record::FILE, older::FILE, "main.drip", "app.drip"]
+            .iter()
+            .any(|name| {
+                dir.join(name)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+            });
+        if has_marker {
+            return Some(dir.to_path_buf());
+        }
+        if Some(dir) == home.as_deref() || dir.join(".git").exists() || dir.join(".jj").exists() {
+            break;
+        }
+    }
+    None
+}
+
+/// Finds the app root for read/sync commands: prefers [`find_app_root`], then a nearby `plugins/` folder, else cwd.
 pub fn find_project() -> PathBuf {
+    if let Some(root) = find_app_root() {
+        return root;
+    }
     let Ok(cwd) = std::env::current_dir() else {
         return PathBuf::from(".");
     };
     let home = std::env::home_dir();
     for dir in cwd.ancestors() {
-        let has_marker = ["drip.plugins", older::FILE, "main.drip", "app.drip"]
-            .iter()
-            .any(|name| dir.join(name).symlink_metadata().is_ok_and(|m| m.is_file()));
-        let has_plugins = dir
+        if dir
             .join("plugins")
             .symlink_metadata()
-            .is_ok_and(|m| m.is_dir());
-        if has_marker || has_plugins {
+            .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        {
             return dir.to_path_buf();
         }
         if Some(dir) == home.as_deref() || dir.join(".git").exists() || dir.join(".jj").exists() {
@@ -188,8 +235,12 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
 
     for p in &closure {
         match info.plugins.get(&p.name) {
+            // A tracked plugin whose files were all deleted can be added back cleanly.
+            Some(st) if st.kind == Kind::Gone => to_copy.push(p),
             Some(st) if st.tracked => already.push((p, st)),
             Some(st) if st.kind == Kind::Same && !st.tracked => to_adopt.push(p),
+            // An interrupted `add` leaves some files matching Drip and the rest missing: finish it cleanly.
+            Some(st) if st.is_incomplete_add() => to_copy.push(p),
             Some(st) => {
                 let files: Vec<&str> = st
                     .files
@@ -275,8 +326,15 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
         return Ok(());
     }
 
+    let touched: Vec<&str> = to_copy
+        .iter()
+        .chain(&to_adopt)
+        .map(|p| p.name.as_str())
+        .collect();
+    verify_unchanged(project, catalog, &info, &touched)?;
+
     let commit = current_commit().to_string();
-    let mut rec = info.record.unwrap_or_default();
+    let mut rec = info.record.clone().unwrap_or_default();
     let mut tx = Transaction::new(project)?;
     for p in &to_copy {
         for (rel, bytes) in &p.files {
@@ -351,6 +409,51 @@ fn check_app_name_collisions(project: &Path, plugins: &[&PluginInfo]) -> Result<
                     p.name
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Re-checks `drip.plugins` and every file of `plugin_names` right before writing so edits made while a
+/// prompt was open are never overwritten unasked.
+fn verify_unchanged(
+    project: &Path,
+    catalog: &Catalog,
+    info: &Inspection,
+    plugin_names: &[&str],
+) -> Result<(), String> {
+    let now_record = record_raw_hash(project)?;
+    if now_record != info.record_hash {
+        return Err(format!(
+            "{} changed on disk while waiting. Nothing was written\n  Fix: run the command again",
+            record::FILE
+        ));
+    }
+    let empty = BTreeMap::new();
+    for &name in plugin_names {
+        let mut tops: BTreeSet<String> = BTreeSet::new();
+        if let Some(p) = catalog.get(name) {
+            tops.extend(p.top_entries());
+        }
+        if let Some(rec) = &info.record
+            && let Some(entry) = rec.plugins.get(name)
+        {
+            tops.extend(
+                entry
+                    .files
+                    .keys()
+                    .map(|rel| rel.split('/').next().unwrap_or(rel).to_string()),
+            );
+        }
+        let mut now_disk = BTreeMap::new();
+        for top in &tops {
+            now_disk.extend(read_tree_checked(project, top)?);
+        }
+        let before_disk = info.plugins.get(name).map_or(&empty, |st| &st.disk);
+        if &now_disk != before_disk {
+            return Err(format!(
+                "Files for plugin `{name}` changed on disk while waiting. Nothing was written\n  Fix: run the command again"
+            ));
         }
     }
     Ok(())
@@ -463,8 +566,10 @@ pub fn status(project: &Path, catalog: &Catalog, names: &[String]) -> Result<(),
             ""
         };
         anstream::println!("  {}{pad}{}{origin}{apk}", st.name, styled_kind(&st.kind));
-        if matches!(st.kind, Kind::Older | Kind::Both | Kind::Unknown)
-            || !st.tracked && st.kind == Kind::Same
+        if matches!(
+            st.kind,
+            Kind::Older | Kind::Both | Kind::Unknown | Kind::Gone
+        ) || (!st.tracked && st.kind == Kind::Same)
         {
             needs_sync = true;
         }
@@ -516,15 +621,46 @@ pub fn sync(
         return Ok(());
     }
 
-    // Check if any selected plugin that exists in the catalog needs a dependency not yet installed.
-    let mut missing_deps: Vec<&PluginInfo> = Vec::new();
-    let mut seen_deps: BTreeSet<String> = info.plugins.keys().cloned().collect();
-    for st in &selected {
+    // Determine which plugins are required by remaining (non-`Gone`) installed plugins in the app.
+    let mut required_by_others: BTreeSet<String> = BTreeSet::new();
+    for st in info.plugins.values() {
+        if st.kind == Kind::Gone || st.kind == Kind::Own {
+            continue;
+        }
         if let Some(p) = catalog.get(&st.name)
             && let Ok(closure) = catalog.resolve_closure(std::slice::from_ref(&p.name))
         {
             for dep in closure {
-                if seen_deps.insert(dep.name.clone()) {
+                if dep.name != st.name {
+                    required_by_others.insert(dep.name.clone());
+                }
+            }
+        }
+    }
+
+    // Collect missing dependencies of selected non-`Gone` plugins (including any `Gone` plugin that another needs).
+    let mut missing_deps: Vec<&PluginInfo> = Vec::new();
+    let mut seen_present: BTreeSet<String> = info
+        .plugins
+        .values()
+        .filter(|p| p.kind != Kind::Gone)
+        .map(|p| p.name.clone())
+        .collect();
+    for st in &selected {
+        if st.kind == Kind::Gone {
+            if required_by_others.contains(&st.name)
+                && let Some(p) = catalog.get(&st.name)
+                && seen_present.insert(p.name.clone())
+            {
+                missing_deps.push(p);
+            }
+            continue;
+        }
+        if let Some(p) = catalog.get(&st.name)
+            && let Ok(closure) = catalog.resolve_closure(std::slice::from_ref(&p.name))
+        {
+            for dep in closure {
+                if seen_present.insert(dep.name.clone()) {
                     missing_deps.push(dep);
                 }
             }
@@ -540,6 +676,7 @@ pub fn sync(
     let mut app_only: Vec<&PluginStatus> = Vec::new();
     let mut needing_choice: Vec<&PluginStatus> = Vec::new();
     let mut removed_or_renamed: Vec<&PluginStatus> = Vec::new();
+    let mut to_forget: Vec<&PluginStatus> = Vec::new();
 
     for st in &selected {
         match st.kind {
@@ -547,6 +684,11 @@ pub fn sync(
             Kind::Same => untracked_same.push(st),
             Kind::Older => clean_updates.push(st),
             Kind::Changed => app_only.push(st),
+            Kind::Gone => {
+                if !required_by_others.contains(&st.name) {
+                    to_forget.push(st);
+                }
+            }
             Kind::Both | Kind::Unknown => needing_choice.push(st),
             Kind::Removed | Kind::Renamed(_) => removed_or_renamed.push(st),
             Kind::Own => {}
@@ -569,6 +711,7 @@ pub fn sync(
         && untracked_same.is_empty()
         && needing_choice.is_empty()
         && missing_deps.is_empty()
+        && to_forget.is_empty()
     {
         let _ = writeln!(output, "Plugins are up to date");
         return Ok(());
@@ -591,7 +734,7 @@ pub fn sync(
         }
     }
     for dep in &missing_deps {
-        let _ = writeln!(output, "Add new dependency `{}`:", dep.name);
+        let _ = writeln!(output, "Add missing dependency `{}`:", dep.name);
         if dep.has_native() {
             any_native_change = true;
         }
@@ -599,6 +742,14 @@ pub fn sync(
         for rel in dep.files.keys() {
             let _ = writeln!(output, "  + plugins/{rel}");
         }
+    }
+    for st in &to_forget {
+        let _ = writeln!(
+            output,
+            "Remove `{}` from {} (all its files were deleted from plugins/)",
+            st.name,
+            record::FILE
+        );
     }
     for st in &untracked_same {
         let _ = writeln!(
@@ -636,7 +787,7 @@ pub fn sync(
     } else if any_drip_file_change {
         let _ = writeln!(
             output,
-            "No new APK needed (Drip code only; can go out over the air)"
+            "No native plugin files changed here (run `drip release --try` to check whether phones need a new APK)"
         );
     }
 
@@ -672,6 +823,7 @@ pub fn sync(
     if clean_updates.is_empty()
         && untracked_same.is_empty()
         && missing_deps.is_empty()
+        && to_forget.is_empty()
         && !has_resolved_writes
     {
         let _ = writeln!(output, "Nothing was changed");
@@ -690,7 +842,28 @@ pub fn sync(
         }
     }
 
-    // Build and commit one atomic transaction.
+    // Verify nothing on disk changed while waiting for answers.
+    let mut touched: Vec<&str> = Vec::new();
+    for st in &clean_updates {
+        touched.push(st.name.as_str());
+    }
+    for dep in &missing_deps {
+        touched.push(dep.name.as_str());
+    }
+    for st in &to_forget {
+        touched.push(st.name.as_str());
+    }
+    for st in &untracked_same {
+        touched.push(st.name.as_str());
+    }
+    for st in &needing_choice {
+        if !matches!(decisions.get(&st.name), Some(PluginDecision::Skip)) {
+            touched.push(st.name.as_str());
+        }
+    }
+    verify_unchanged(project, catalog, &info, &touched)?;
+
+    // Build and commit one staged transaction.
     let commit = current_commit().to_string();
     let mut rec = info.record.clone().unwrap_or_default();
     let mut tx = Transaction::new(project)?;
@@ -703,19 +876,15 @@ pub fn sync(
             match f.change {
                 FileChange::DripUpdated | FileChange::DripAdded => {
                     let bytes = p.files.get(&f.rel).expect("in catalog").clone();
-                    if f.native
-                        || f.rel.ends_with(".drip")
-                            && st
-                                .disk
-                                .get(&f.rel)
-                                .is_some_and(|old| catalog::drip_interface_changed(old, &bytes))
-                    {
+                    let old = st.disk.get(&f.rel).map(Vec::as_slice);
+                    if file_changes_native(&f.rel, old, Some(&bytes)) {
                         native_written = true;
                     }
                     tx.write_file(f.rel.clone(), bytes)?;
                 }
                 FileChange::DripRemoved => {
-                    if f.native {
+                    let old = st.disk.get(&f.rel).map(Vec::as_slice);
+                    if file_changes_native(&f.rel, old, None) {
                         native_written = true;
                     }
                     tx.delete_file(f.rel.clone())?;
@@ -750,6 +919,11 @@ pub fn sync(
         updated_names.push(dep.name.clone());
     }
 
+    for st in &to_forget {
+        rec.plugins.remove(&st.name);
+        updated_names.push(st.name.clone());
+    }
+
     for st in &untracked_same {
         let p = catalog.get(&st.name).expect("in catalog");
         rec.plugins.insert(
@@ -768,23 +942,25 @@ pub fn sync(
             continue;
         };
         for f in &st.files {
+            let old = st.disk.get(&f.rel).map(Vec::as_slice);
             match f.change {
                 FileChange::DripUpdated | FileChange::DripAdded => {
                     let bytes = p.files.get(&f.rel).expect("in catalog").clone();
-                    if f.native {
+                    if file_changes_native(&f.rel, old, Some(&bytes)) {
                         native_written = true;
                     }
                     tx.write_file(f.rel.clone(), bytes)?;
                 }
                 FileChange::DripRemoved => {
-                    if f.native {
+                    if file_changes_native(&f.rel, old, None) {
                         native_written = true;
                     }
                     tx.delete_file(f.rel.clone())?;
                 }
                 FileChange::Conflict(_) => {
                     if choices.get(&f.rel) == Some(&FileChoice::TakeTheirs) {
-                        if f.native {
+                        let new_bytes = p.files.get(&f.rel).map(Vec::as_slice);
+                        if file_changes_native(&f.rel, old, new_bytes) {
                             native_written = true;
                         }
                         if let Some(bytes) = p.files.get(&f.rel) {
@@ -868,7 +1044,9 @@ fn resolve_plugin_interactively(
 
     for f in conflicting {
         loop {
-            let native_tag = if is_native_path(&f.rel) {
+            let old = st.disk.get(&f.rel).map(Vec::as_slice);
+            let new = info.files.get(&f.rel).map(Vec::as_slice);
+            let native_tag = if is_native_path(&f.rel) || file_changes_native(&f.rel, old, new) {
                 " (native — new APK if taken)"
             } else {
                 ""
@@ -970,6 +1148,7 @@ fn kind_label(kind: &Kind) -> &str {
         Kind::Older => "older",
         Kind::Changed => "changed",
         Kind::Both => "both",
+        Kind::Gone => "gone",
         Kind::Unknown => "unknown",
         Kind::Removed => "removed",
         Kind::Renamed(_) => "renamed",
@@ -983,6 +1162,7 @@ fn styled_kind(kind: &Kind) -> String {
         Kind::Older => paint::paint(paint::WARN, "older"),
         Kind::Changed => paint::paint(paint::WARN, "changed"),
         Kind::Both => paint::paint(paint::BAD, "both"),
+        Kind::Gone => paint::paint(paint::WARN, "gone"),
         Kind::Unknown => paint::paint(paint::WARN, "unknown"),
         Kind::Removed => paint::paint(paint::WARN, "removed"),
         Kind::Renamed(to) => paint::paint(paint::WARN, format!("renamed -> {to}")),
@@ -1060,7 +1240,6 @@ fn simple_diff(rel: &str, mine: Option<&[u8]>, theirs: Option<&[u8]>) -> String 
     };
     let a_lines: Vec<&str> = a.lines().collect();
     let b_lines: Vec<&str> = b.lines().collect();
-    // Bound DP table size so huge files stay instant.
     if a_lines.len().saturating_mul(b_lines.len()) > 400_000 {
         for line in &a_lines {
             out.push_str(&format!("-{line}\n"));
@@ -1104,7 +1283,6 @@ fn simple_diff(rel: &str, mine: Option<&[u8]>, theirs: Option<&[u8]>) -> String 
         ops.push(('+', b_lines[j]));
         j += 1;
     }
-    // Print hunks with 2 lines of context.
     let changed: Vec<bool> = ops.iter().map(|(c, _)| *c != ' ').collect();
     let mut show = vec![false; ops.len()];
     for (idx, is_chg) in changed.iter().enumerate() {
@@ -1135,7 +1313,7 @@ fn simple_diff(rel: &str, mine: Option<&[u8]>, theirs: Option<&[u8]>) -> String 
 mod tests {
     use super::*;
     use std::fs;
-    use std::io::Cursor;
+    use std::io::{self, Cursor, Read};
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
@@ -1198,20 +1376,17 @@ mod tests {
 
         add(&dir, &cat1, &["http".into(), "json".into()], false).unwrap();
 
-        // App edits `json.drip`, leaves `http` untouched.
         fs::write(dir.join("plugins/json.drip"), "// json app edit\n").unwrap();
 
         let st1 = inspect(&dir, &cat1).unwrap();
         assert_eq!(st1.plugins["http"].kind, Kind::Same);
         assert_eq!(st1.plugins["json"].kind, Kind::Changed);
 
-        // Now Drip upgrades to v2: `http` is Older (needs new APK), `json` is Both.
         let st2 = inspect(&dir, &cat2).unwrap();
         assert_eq!(st2.plugins["http"].kind, Kind::Older);
         assert!(st2.plugins["http"].needs_new_apk(&cat2));
         assert_eq!(st2.plugins["json"].kind, Kind::Both);
 
-        // Non-interactive `--yes` sync across all must refuse to overwrite `json`.
         let mut out = Vec::new();
         let err = sync(
             &dir,
@@ -1231,7 +1406,6 @@ mod tests {
             "// json app edit\n"
         );
 
-        // `--yes` on just `http` updates cleanly and adds Extra.kt.
         out.clear();
         sync(
             &dir,
@@ -1253,7 +1427,6 @@ mod tests {
             Kind::Same
         );
 
-        // Interactive conflict on `json`: inspect diff, choose `keep mine`, confirm `yes`.
         let mut out = Vec::new();
         sync(
             &dir,
@@ -1272,7 +1445,6 @@ mod tests {
             said.contains("-// json app edit") && said.contains("+// json v2"),
             "{said}"
         );
-        // App edit is preserved, and status is now `Changed` (not `Both`) on v2!
         assert_eq!(
             fs::read_to_string(dir.join("plugins/json.drip")).unwrap(),
             "// json app edit\n"
@@ -1282,7 +1454,6 @@ mod tests {
             Kind::Changed
         );
 
-        // When Drip v3 arrives, `json` becomes `Both` again; choosing `take theirs` adopts v3.
         let cat3 = fake_catalog(3);
         assert_eq!(
             inspect(&dir, &cat3).unwrap().plugins["json"].kind,
@@ -1321,7 +1492,6 @@ mod tests {
 
         let mut cat2 = Catalog::default();
         cat2.renamed.insert("http".into(), "web".into());
-        // `json` is completely gone from cat2.
         let st = inspect(&dir, &cat2).unwrap();
         assert_eq!(st.plugins["http"].kind, Kind::Renamed("web".into()));
         assert_eq!(st.plugins["json"].kind, Kind::Removed);
@@ -1344,10 +1514,225 @@ mod tests {
             said.contains("renamed to `web`") && said.contains("no longer shipped"),
             "{said}"
         );
-        // Files stay untouched so the app keeps building.
         assert!(dir.join("plugins/http.drip").is_file());
         assert!(dir.join("plugins/json.drip").is_file());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Simulates a `sync` killed after replacing one file of a multi-file plugin before updating `drip.plugins`.
+    #[test]
+    fn halfway_killed_sync_is_finished_cleanly_by_next_sync() {
+        let dir = temp_dir("halfway-sync");
+        let cat1 = fake_catalog(1);
+        let cat2 = fake_catalog(2);
+        add(&dir, &cat1, &["http".into()], false).unwrap();
+
+        // Simulate kill after `http.drip` was renamed to v2, while `HttpAnswer.kt` is still v1 and `drip.plugins` is still v1.
+        fs::write(dir.join("plugins/http.drip"), "// http v2\n").unwrap();
+        assert_eq!(
+            inspect(&dir, &cat2).unwrap().plugins["http"].kind,
+            Kind::Older
+        );
+
+        let mut out = Vec::new();
+        sync(
+            &dir,
+            &cat2,
+            &["http".into()],
+            false,
+            true,
+            false,
+            false,
+            &mut Cursor::new(b""),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            inspect(&dir, &cat2).unwrap().plugins["http"].kind,
+            Kind::Same
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("plugins/http_android/native/HttpAnswer.kt")).unwrap(),
+            "// kt v2\n"
+        );
+        assert!(dir.join("plugins/http_android/native/Extra.kt").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A `BufRead` that mutates a file on disk right while an interactive prompt is waiting for user input.
+    struct MutatingInput {
+        inner: Cursor<Vec<u8>>,
+        on_read: Option<Box<dyn FnOnce()>>,
+    }
+
+    impl Read for MutatingInput {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.inner.read(buf)
+        }
+    }
+
+    impl BufRead for MutatingInput {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if let Some(f) = self.on_read.take() {
+                f();
+            }
+            self.inner.fill_buf()
+        }
+
+        fn consume(&mut self, amt: usize) {
+            self.inner.consume(amt);
+        }
+    }
+
+    #[test]
+    fn file_edited_while_prompt_is_open_stops_without_overwriting() {
+        let dir = temp_dir("toctou");
+        let cat1 = fake_catalog(1);
+        let cat2 = fake_catalog(2);
+        add(&dir, &cat1, &["http".into()], false).unwrap();
+
+        // Case 1: user edits `plugins/http.drip` while `Apply these changes?` is open.
+        let file = dir.join("plugins/http.drip");
+        let file_clone = file.clone();
+        let mut input = MutatingInput {
+            inner: Cursor::new(b"yes\n".to_vec()),
+            on_read: Some(Box::new(move || {
+                fs::write(&file_clone, "// saved in editor mid-prompt\n").unwrap();
+            })),
+        };
+        let mut out = Vec::new();
+        let err = sync(
+            &dir,
+            &cat2,
+            &["http".into()],
+            false,
+            false,
+            true,
+            false,
+            &mut input,
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err.contains("changed on disk while waiting"), "{err}");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "// saved in editor mid-prompt\n"
+        );
+        // `Extra.kt` was NOT written either.
+        assert!(!dir.join("plugins/http_android/native/Extra.kt").exists());
+
+        // Case 2: a previously missing file (`Extra.kt`) appears on disk while prompt is open.
+        fs::write(&file, "// http v1\n").unwrap();
+        let extra = dir.join("plugins/http_android/native/Extra.kt");
+        let extra_clone = extra.clone();
+        let mut input2 = MutatingInput {
+            inner: Cursor::new(b"yes\n".to_vec()),
+            on_read: Some(Box::new(move || {
+                fs::write(&extra_clone, "// created mid-prompt\n").unwrap();
+            })),
+        };
+        let err2 = sync(
+            &dir,
+            &cat2,
+            &["http".into()],
+            false,
+            false,
+            true,
+            false,
+            &mut input2,
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err2.contains("changed on disk while waiting"), "{err2}");
+        assert_eq!(
+            fs::read_to_string(&extra).unwrap(),
+            "// created mid-prompt\n"
+        );
+
+        // Case 3: `drip.plugins` itself changes while prompt is open.
+        fs::remove_file(&extra).unwrap();
+        let rec_path = dir.join(record::FILE);
+        let rec_clone = rec_path.clone();
+        let mut input3 = MutatingInput {
+            inner: Cursor::new(b"yes\n".to_vec()),
+            on_read: Some(Box::new(move || {
+                let mut s = fs::read_to_string(&rec_clone).unwrap();
+                s.push_str("# concurrent edit\n");
+                fs::write(&rec_clone, s).unwrap();
+            })),
+        };
+        let err3 = sync(
+            &dir,
+            &cat2,
+            &["http".into()],
+            false,
+            false,
+            true,
+            false,
+            &mut input3,
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err3.contains("drip.plugins changed on disk"), "{err3}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn take_theirs_on_effect_interface_change_warns_new_apk() {
+        let dir = temp_dir("effect-apk");
+        let mut cat1 = Catalog::default();
+        cat1.plugins.insert(
+            "ping".into(),
+            PluginInfo {
+                name: "ping".into(),
+                about: "Ping".into(),
+                deps: vec![],
+                notes: vec![],
+                files: BTreeMap::from([(
+                    "ping.drip".into(),
+                    b"pub effect Ping { go() -> int }\n".to_vec(),
+                )]),
+            },
+        );
+        let mut cat2 = Catalog::default();
+        cat2.plugins.insert(
+            "ping".into(),
+            PluginInfo {
+                name: "ping".into(),
+                about: "Ping".into(),
+                deps: vec![],
+                notes: vec![],
+                files: BTreeMap::from([(
+                    "ping.drip".into(),
+                    b"pub effect Ping { go(ms: int) -> int }\n".to_vec(),
+                )]),
+            },
+        );
+        add(&dir, &cat1, &["ping".into()], false).unwrap();
+        // App edits a comment so it's a `Both` conflict.
+        fs::write(
+            dir.join("plugins/ping.drip"),
+            "// mine\npub effect Ping { go() -> int }\n",
+        )
+        .unwrap();
+
+        let mut out = Vec::new();
+        sync(
+            &dir,
+            &cat2,
+            &["ping".into()],
+            false,
+            false,
+            true,
+            false,
+            &mut Cursor::new(b"t\nyes\n"),
+            &mut out,
+        )
+        .unwrap();
+        let said = String::from_utf8(out).unwrap();
+        assert!(said.contains("Reminder: native code changed"), "{said}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

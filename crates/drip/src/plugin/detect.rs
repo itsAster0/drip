@@ -1,13 +1,14 @@
-//! Inspects an app's `plugins/` folder and `drip.plugins` against a [`Catalog`], including honest offline detection of hand-copied plugins.
+//! Inspects an app's `plugins/` folder and `drip.plugins` against a [`Catalog`], including fast offline detection of hand-copied plugins.
 
 use crate::older;
-use crate::plugin::catalog::{Catalog, PluginInfo, drip_interface_changed, is_native_path};
-use crate::plugin::record::{Entry, Record, sha256_hex};
+use crate::plugin::catalog::{Catalog, PluginInfo, file_changes_native, is_native_path};
+use crate::plugin::record::{Entry, FILE as RECORD_FILE, Record, sha256_hex};
 use crate::plugin::safety::{check_plugins_dir, read_tree_checked};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileChange {
@@ -55,6 +56,8 @@ pub enum Kind {
     Older,
     Changed,
     Both,
+    /// Tracked in `drip.plugins`, but all its files were deleted from `plugins/`.
+    Gone,
     Unknown,
     Removed,
     Renamed(String),
@@ -94,33 +97,65 @@ impl PluginStatus {
             if !taking_drip {
                 continue;
             }
-            if f.native {
-                return true;
-            }
-            if f.rel.ends_with(".drip")
-                && let (Some(old), Some(new)) = (
-                    self.disk.get(&f.rel),
-                    info.and_then(|p| p.files.get(&f.rel)),
-                )
-                && drip_interface_changed(old, new)
-            {
+            let old = self.disk.get(&f.rel).map(Vec::as_slice);
+            let new = info.and_then(|p| p.files.get(&f.rel)).map(Vec::as_slice);
+            if file_changes_native(&f.rel, old, new) {
                 return true;
             }
         }
         false
+    }
+
+    /// True when an untracked copy has some files present that all match this Drip and the rest are missing
+    /// (for example after an interrupted `drip plugin add`).
+    pub fn is_incomplete_add(&self) -> bool {
+        !self.tracked
+            && self.kind == Kind::Unknown
+            && !self.disk.is_empty()
+            && self.files.iter().all(|f| {
+                matches!(
+                    f.change,
+                    FileChange::Same | FileChange::Conflict(ConflictKind::UntrackedMissing)
+                )
+            })
+            && self.files.iter().any(|f| {
+                matches!(
+                    f.change,
+                    FileChange::Conflict(ConflictKind::UntrackedMissing)
+                )
+            })
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Inspection {
     pub record: Option<Record>,
+    /// SHA-256 of raw `drip.plugins` bytes at inspect time (or `None` when absent), for TOCTOU checks.
+    pub record_hash: Option<String>,
     pub plugins: BTreeMap<String, PluginStatus>,
     pub commit_mismatch: Option<String>,
+}
+
+/// SHA-256 of raw `<project>/drip.plugins` bytes, or `None` when absent. Refuses symlinks.
+pub fn record_raw_hash(project: &Path) -> Result<Option<String>, String> {
+    let path = project.join(RECORD_FILE);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("{}: refusing to follow a symlink", path.display()));
+            }
+            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(Some(sha256_hex(&bytes)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// Inspects `project` against `catalog`. Refuses symlinks and out-of-tree paths.
 pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> {
     let plugins_dir = check_plugins_dir(project)?;
+    let record_hash = record_raw_hash(project)?;
     let record = Record::read(project)?;
     let commit_mismatch = commit_warning(project);
 
@@ -154,7 +189,7 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
     }
 
     // 2. Group remaining top-level entries in `plugins/` by catalog owner or as app's own plugins.
-    let mut untracked_catalog: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut untracked_names: BTreeSet<String> = BTreeSet::new();
     let mut own_entries: Vec<String> = Vec::new();
     for entry in &disk_entries {
         if claimed_entries.contains(entry) {
@@ -162,31 +197,98 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
         }
         if let Some(owner) = catalog.owner_of_entry(entry) {
             if !plugins.contains_key(owner) {
-                untracked_catalog
-                    .entry(owner.to_string())
-                    .or_default()
-                    .insert(entry.clone());
+                untracked_names.insert(owner.to_string());
             }
         } else {
             own_entries.push(entry.clone());
         }
     }
 
-    let drip_repo = if untracked_catalog.is_empty() {
-        None
-    } else {
-        find_drip_repo(project)
-    };
+    // Read all untracked catalog plugins from disk first; batch git provenance for any that differ.
+    let mut differing: Vec<Differing<'_>> = Vec::new();
+    for name in &untracked_names {
+        let info = catalog.get(name).expect("owner is in catalog");
+        let mut disk = BTreeMap::new();
+        for top in info.top_entries() {
+            let tree = read_tree_checked(project, &top)?;
+            disk.extend(tree);
+        }
+        let drip_hashes = info.file_hashes();
+        let disk_hashes: BTreeMap<String, String> = disk
+            .iter()
+            .map(|(rel, bytes)| (rel.clone(), sha256_hex(bytes)))
+            .collect();
+        if disk_hashes == drip_hashes {
+            let files = drip_hashes
+                .keys()
+                .map(|rel| FileStatus {
+                    rel: rel.clone(),
+                    change: FileChange::Same,
+                    native: is_native_path(rel),
+                })
+                .collect();
+            plugins.insert(
+                info.name.clone(),
+                PluginStatus {
+                    name: info.name.clone(),
+                    kind: Kind::Same,
+                    tracked: false,
+                    commit: None,
+                    proven_from_git: false,
+                    files,
+                    notes: vec!["not recorded in drip.plugins yet".into()],
+                    disk,
+                },
+            );
+        } else {
+            differing.push(Differing {
+                info,
+                disk,
+                disk_hashes,
+            });
+        }
+    }
 
-    for (name, _) in untracked_catalog {
-        let info = catalog.get(&name).expect("owner is in catalog");
-        let status = inspect_untracked(project, info, drip_repo.as_deref())?;
-        plugins.insert(name, status);
+    if !differing.is_empty() {
+        let proven = match find_drip_repo(project) {
+            Some(repo) => prove_origins_batch(project, &repo, &differing),
+            None => BTreeMap::new(),
+        };
+        let dirty_paths = uncommitted_git_paths(project);
+        for item in differing {
+            let Differing {
+                info,
+                disk,
+                disk_hashes,
+            } = item;
+            if let Some((commit, base_hashes)) = proven.get(&info.name) {
+                let (kind, files) = compare_three_way(base_hashes, &disk, info);
+                let note = format!(
+                    "not in drip.plugins; matched Drip commit {}",
+                    &commit[..commit.len().min(8)]
+                );
+                plugins.insert(
+                    info.name.clone(),
+                    PluginStatus {
+                        name: info.name.clone(),
+                        kind,
+                        tracked: false,
+                        commit: Some(commit.clone()),
+                        proven_from_git: true,
+                        files,
+                        notes: vec![note],
+                        disk,
+                    },
+                );
+            } else {
+                let status = make_unknown(info, disk, &disk_hashes, &dirty_paths);
+                plugins.insert(info.name.clone(), status);
+            }
+        }
     }
 
     for entry in own_entries {
         let stem = entry.strip_suffix(".drip").unwrap_or(&entry).to_string();
-        // Avoid overwriting a tracked entry with the same stem.
         if plugins.contains_key(&stem) {
             continue;
         }
@@ -207,6 +309,7 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
 
     Ok(Inspection {
         record,
+        record_hash,
         plugins,
         commit_mismatch,
     })
@@ -232,6 +335,20 @@ fn inspect_tracked(
         claimed_entries.insert(top.clone());
         let tree = read_tree_checked(project, top)?;
         disk.extend(tree);
+    }
+
+    // All files of a tracked plugin were deleted by hand.
+    if disk.is_empty() && !entry.files.is_empty() {
+        return Ok(PluginStatus {
+            name: name.to_string(),
+            kind: Kind::Gone,
+            tracked: true,
+            commit: Some(entry.commit.clone()),
+            proven_from_git: false,
+            files: Vec::new(),
+            notes: vec!["all files deleted from plugins/".into()],
+            disk,
+        });
     }
 
     if let Some(new_name) = catalog.renamed.get(name) {
@@ -283,67 +400,13 @@ fn inspect_tracked(
     })
 }
 
-fn inspect_untracked(
-    project: &Path,
+fn make_unknown(
     info: &PluginInfo,
-    drip_repo: Option<&Path>,
-) -> Result<PluginStatus, String> {
-    let mut disk = BTreeMap::new();
-    for top in info.top_entries() {
-        let tree = read_tree_checked(project, &top)?;
-        disk.extend(tree);
-    }
+    disk: BTreeMap<String, Vec<u8>>,
+    disk_hashes: &BTreeMap<String, String>,
+    dirty_paths: &BTreeSet<String>,
+) -> PluginStatus {
     let drip_hashes = info.file_hashes();
-    let disk_hashes: BTreeMap<String, String> = disk
-        .iter()
-        .map(|(rel, bytes)| (rel.clone(), sha256_hex(bytes)))
-        .collect();
-
-    // 1. Exact byte-for-byte match with this Drip.
-    if disk_hashes == drip_hashes {
-        let files = drip_hashes
-            .keys()
-            .map(|rel| FileStatus {
-                rel: rel.clone(),
-                change: FileChange::Same,
-                native: is_native_path(rel),
-            })
-            .collect();
-        return Ok(PluginStatus {
-            name: info.name.clone(),
-            kind: Kind::Same,
-            tracked: false,
-            commit: None,
-            proven_from_git: false,
-            files,
-            notes: vec!["not recorded in drip.plugins yet".into()],
-            disk,
-        });
-    }
-
-    // 2. Try to prove exact origin from a local Drip git repo (never guess).
-    if let Some(repo) = drip_repo
-        && let Some((commit, base_hashes)) =
-            prove_origin_from_git(project, repo, info, &disk_hashes)
-    {
-        let (kind, files) = compare_three_way(&base_hashes, &disk, info);
-        let note = format!(
-            "not in drip.plugins; matched Drip commit {}",
-            &commit[..commit.len().min(8)]
-        );
-        return Ok(PluginStatus {
-            name: info.name.clone(),
-            kind,
-            tracked: false,
-            commit: Some(commit),
-            proven_from_git: true,
-            files,
-            notes: vec![note],
-            disk,
-        });
-    }
-
-    // 3. Honest fallback: cannot tell which Drip it came from.
     let mut all_paths: BTreeSet<&str> = BTreeSet::new();
     for p in disk_hashes.keys() {
         all_paths.insert(p.as_str());
@@ -367,22 +430,35 @@ fn inspect_untracked(
         });
     }
 
-    let mut notes =
-        vec!["not in drip.plugins; differs from this Drip and origin cannot be proven".into()];
-    if has_uncommitted_git_edits(project, &info.top_entries()) {
-        notes.push("has uncommitted changes in git".into());
-    }
-
-    Ok(PluginStatus {
+    let mut status = PluginStatus {
         name: info.name.clone(),
         kind: Kind::Unknown,
         tracked: false,
         commit: None,
         proven_from_git: false,
         files,
-        notes,
+        notes: Vec::new(),
         disk,
-    })
+    };
+    if status.is_incomplete_add() {
+        status.notes.push(format!(
+            "incomplete copy (existing files match this Drip; run `drip plugin add {}` to finish)",
+            info.name
+        ));
+    } else {
+        status
+            .notes
+            .push("not in drip.plugins; differs from this Drip and origin cannot be proven".into());
+    }
+    let has_dirty = info.top_entries().iter().any(|e| {
+        dirty_paths
+            .iter()
+            .any(|p| p == e || p.starts_with(&format!("{e}/")))
+    });
+    if has_dirty {
+        status.notes.push("has uncommitted changes in git".into());
+    }
+    status
 }
 
 fn compare_three_way(
@@ -543,47 +619,51 @@ fn is_drip_repo(dir: &Path) -> bool {
     dir.join("crates/drip/Cargo.toml").is_file() && dir.join("plugins").is_dir()
 }
 
-/// Searches a local Drip git checkout for an exact historical match of `disk_hashes`, or of an earlier
-/// commit of these files in the app's own git history. Returns `(drip_commit, base_sha256_map)`.
-fn prove_origin_from_git(
-    project: &Path,
-    drip_repo: &Path,
-    info: &PluginInfo,
-    disk_hashes: &BTreeMap<String, String>,
-) -> Option<(String, BTreeMap<String, String>)> {
-    let top_entries: Vec<String> = info.top_entries().into_iter().collect();
-    let candidates = candidate_drip_commits(project, drip_repo, &top_entries);
-    if candidates.is_empty() {
-        return None;
-    }
+const DRIP_PLUGIN_PREFIXES: [&str; 3] = [
+    "plugins/",
+    "samples/phone/plugins/",
+    "samples/weather/plugins/",
+];
 
-    // First: check if the current disk files match an exact Drip commit.
-    let mut cached_trees: Vec<(String, BTreeMap<String, String>)> = Vec::new();
-    for commit in &candidates {
-        if let Some(tree) = drip_plugin_tree_at(drip_repo, commit, &top_entries) {
-            if &tree == disk_hashes {
-                return Some((commit.clone(), tree));
-            }
-            cached_trees.push((commit.clone(), tree));
-        }
-    }
-
-    // Second: if the app itself is in git, check whether an earlier commit of these plugin files in the app
-    // matched one of those historical Drip commits (proving "copied at commit C, then edited by app").
-    if app_has_git(project) {
-        for app_tree in app_plugin_history(project, &top_entries) {
-            if let Some((commit, base)) = cached_trees.iter().find(|(_, t)| t == &app_tree) {
-                return Some((commit.clone(), base.clone()));
-            }
-        }
-    }
-
-    None
+struct Differing<'a> {
+    info: &'a PluginInfo,
+    disk: BTreeMap<String, Vec<u8>>,
+    disk_hashes: BTreeMap<String, String>,
 }
 
-fn candidate_drip_commits(project: &Path, drip_repo: &Path, top_entries: &[String]) -> Vec<String> {
-    let mut commits = Vec::new();
-    // Prioritize `drip.commit` if present in the app.
+type ProvenMap = BTreeMap<String, (String, BTreeMap<String, String>)>;
+
+/// Fast batched provenance search using git blob OIDs:
+/// 1. One `git hash-object` hashes all disk files across all differing untracked plugins.
+/// 2. One `git ls-tree` checks `drip.commit` (if present), and one `git log --reverse --raw` replays
+///    Drip's plugin history in memory without reading any blob contents.
+/// 3. If the app itself has git, one `git log --reverse --raw` replays the app's `plugins/` history.
+/// 4. One `git cat-file --batch` reads blob bytes ONLY for the matched commits.
+fn prove_origins_batch(project: &Path, drip_repo: &Path, differing: &[Differing<'_>]) -> ProvenMap {
+    // 1. Compute git blob OID for every disk file in one `git hash-object` call.
+    let mut all_rels: Vec<String> = Vec::new();
+    for item in differing {
+        all_rels.extend(item.disk.keys().cloned());
+    }
+    let disk_oids = hash_objects(project, &all_rels);
+    if disk_oids.is_empty() {
+        return BTreeMap::new();
+    }
+
+    // Per-plugin target OID tree on disk.
+    let mut target_oids: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
+    for item in differing {
+        let mut oids = BTreeMap::new();
+        for rel in item.disk.keys() {
+            if let Some(oid) = disk_oids.get(rel) {
+                oids.insert(rel.clone(), oid.clone());
+            }
+        }
+        target_oids.insert(item.info.name.as_str(), oids);
+    }
+
+    // 2. Build historical OID snapshots from Drip: first `drip.commit` (if pinned), then full history in one `git log`.
+    let mut snapshots: Vec<(String, BTreeMap<String, String>)> = Vec::new();
     if let Ok(text) = fs::read_to_string(project.join(older::FILE)) {
         let pinned = text.trim();
         if pinned.len() >= 7
@@ -592,143 +672,322 @@ fn candidate_drip_commits(project: &Path, drip_repo: &Path, top_entries: &[Strin
                 drip_repo,
                 &["rev-parse", "--verify", &format!("{pinned}^{{commit}}")],
             )
+            && let Some(tree) = ls_tree_oids(
+                drip_repo,
+                &full,
+                &[
+                    "plugins",
+                    "samples/phone/plugins",
+                    "samples/weather/plugins",
+                ],
+            )
         {
-            commits.push(full);
+            snapshots.push((full, tree));
         }
     }
-    // Also inspect up to 60 commits in Drip that touched these plugin paths (root `plugins/` or historical `samples/`).
-    let mut args = vec![
-        "log".to_string(),
-        "--format=%H".to_string(),
-        "--max-count=60".to_string(),
-        "--".to_string(),
-    ];
-    for entry in top_entries {
-        args.push(format!("plugins/{entry}"));
-        args.push(format!("samples/phone/plugins/{entry}"));
-        args.push(format!("samples/weather/plugins/{entry}"));
+    snapshots.extend(replay_raw_history(
+        drip_repo,
+        &[
+            "plugins",
+            "samples/phone/plugins",
+            "samples/weather/plugins",
+        ],
+    ));
+
+    // Match helper: given a plugin's expected OID map, find the newest Drip snapshot matching it under any prefix.
+    let find_match = |info: &PluginInfo,
+                      want: &BTreeMap<String, String>|
+     -> Option<(String, BTreeMap<String, String>)> {
+        if want.is_empty() {
+            return None;
+        }
+        let tops = info.top_entries();
+        for (commit, tree) in &snapshots {
+            for prefix in DRIP_PLUGIN_PREFIXES {
+                if let Some(sub) = extract_plugin_oids(tree, prefix, &tops)
+                    && &sub == want
+                {
+                    return Some((commit.clone(), sub));
+                }
+            }
+        }
+        None
+    };
+
+    // Pass A: exact match between current disk files and a Drip commit.
+    let mut matched: ProvenMap = BTreeMap::new();
+    let mut unmatched: Vec<&PluginInfo> = Vec::new();
+    for item in differing {
+        let info = item.info;
+        let want = &target_oids[info.name.as_str()];
+        if let Some(hit) = find_match(info, want) {
+            matched.insert(info.name.clone(), hit);
+        } else {
+            unmatched.push(info);
+        }
     }
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let Some(out) = git_stdout(drip_repo, &refs) {
-        for line in out.lines() {
-            let hash = line.trim();
-            if !hash.is_empty() && !commits.iter().any(|c| c == hash) {
-                commits.push(hash.to_string());
+
+    // Pass B: for remaining plugins, replay app's own `plugins/` git history in ONE `git log` call.
+    if !unmatched.is_empty() && app_has_git(project) {
+        let app_prefix = git_stdout(project, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+        let app_snaps = replay_raw_history(project, &["plugins"]);
+        let strip_prefix = format!("{app_prefix}plugins/");
+        for info in unmatched {
+            let tops = info.top_entries();
+            for (_, app_tree) in &app_snaps {
+                if let Some(app_sub) = extract_plugin_oids(app_tree, &strip_prefix, &tops)
+                    && let Some(hit) = find_match(info, &app_sub)
+                {
+                    matched.insert(info.name.clone(), hit);
+                    break;
+                }
             }
         }
     }
-    commits
+
+    if matched.is_empty() {
+        return BTreeMap::new();
+    }
+
+    // 3. Read actual bytes (to compute SHA-256 base hashes) ONLY for the matched blob OIDs, in ONE `cat-file --batch`.
+    let needed_oids: BTreeSet<String> = matched
+        .values()
+        .flat_map(|(_, oids)| oids.values().cloned())
+        .collect();
+    let sha256_by_oid = batch_sha256_blobs(drip_repo, &needed_oids);
+
+    let mut result = BTreeMap::new();
+    for (name, (commit, oids)) in matched {
+        let mut base = BTreeMap::new();
+        let mut complete = true;
+        for (rel, oid) in oids {
+            if let Some(sha) = sha256_by_oid.get(&oid) {
+                base.insert(rel, sha.clone());
+            } else {
+                complete = false;
+                break;
+            }
+        }
+        if complete {
+            result.insert(name, (commit, base));
+        }
+    }
+    result
 }
 
-/// Reads the SHA-256 map of a plugin's files at `commit` in `drip_repo`, checking `plugins/` and historical `samples/*/plugins/`.
-fn drip_plugin_tree_at(
-    drip_repo: &Path,
-    commit: &str,
-    top_entries: &[String],
-) -> Option<BTreeMap<String, String>> {
-    for prefix in [
-        "plugins",
-        "samples/phone/plugins",
-        "samples/weather/plugins",
-    ] {
-        let mut tree = BTreeMap::new();
-        let mut found_all = true;
-        for entry in top_entries {
-            let spec = format!("{prefix}/{entry}");
-            let Some(listed) = git_stdout(drip_repo, &["ls-tree", "-r", commit, "--", &spec])
-            else {
-                found_all = false;
-                break;
-            };
-            if listed.is_empty() {
-                found_all = false;
-                break;
-            }
-            for line in listed.lines() {
-                let Some((meta, path)) = line.split_once('\t') else {
-                    continue;
-                };
-                let Some(oid) = meta.split_whitespace().nth(2) else {
-                    continue;
-                };
-                let Some(rel) = path.strip_prefix(&format!("{prefix}/")) else {
-                    continue;
-                };
-                let bytes = git_bytes(drip_repo, &["cat-file", "blob", oid])?;
-                tree.insert(rel.to_string(), sha256_hex(&bytes));
-            }
-        }
-        if found_all && !tree.is_empty() {
-            return Some(tree);
+/// Computes git blob OIDs for `rels` under `<project>/plugins/` in one `git hash-object --stdin-paths` call.
+fn hash_objects(project: &Path, rels: &[String]) -> BTreeMap<String, String> {
+    if rels.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(mut child) = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["hash-object", "--stdin-paths"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return BTreeMap::new();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        for rel in rels {
+            let _ = writeln!(stdin, "plugins/{rel}");
         }
     }
-    None
+    let Ok(out) = child.wait_with_output() else {
+        return BTreeMap::new();
+    };
+    if !out.status.success() {
+        return BTreeMap::new();
+    }
+    let Ok(text) = String::from_utf8(out.stdout) else {
+        return BTreeMap::new();
+    };
+    rels.iter()
+        .zip(text.lines())
+        .map(|(rel, oid)| (rel.clone(), oid.trim().to_string()))
+        .collect()
+}
+
+/// Reads `path -> blob_oid` at a single commit via one `git ls-tree -r`.
+fn ls_tree_oids(repo: &Path, commit: &str, paths: &[&str]) -> Option<BTreeMap<String, String>> {
+    let mut args = vec!["ls-tree", "-r", commit, "--"];
+    args.extend_from_slice(paths);
+    let out = git_stdout(repo, &args)?;
+    let mut tree = BTreeMap::new();
+    for line in out.lines() {
+        let Some((meta, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let Some(oid) = meta.split_whitespace().nth(2) else {
+            continue;
+        };
+        tree.insert(path.to_string(), oid.to_string());
+    }
+    Some(tree)
+}
+
+/// Replays commit history touching `paths` in one `git log` invocation, returning snapshots newest-first.
+fn replay_raw_history(repo: &Path, paths: &[&str]) -> Vec<(String, BTreeMap<String, String>)> {
+    let mut args = vec![
+        "log",
+        "--reverse",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "-m",
+        "--first-parent",
+        "--format=COMMIT:%H",
+        "--",
+    ];
+    args.extend_from_slice(paths);
+    let Some(out) = git_stdout(repo, &args) else {
+        return Vec::new();
+    };
+    let mut live: BTreeMap<String, String> = BTreeMap::new();
+    let mut snapshots: Vec<(String, BTreeMap<String, String>)> = Vec::new();
+    let mut cur_commit: Option<String> = None;
+
+    for line in out.lines() {
+        if let Some(hash) = line.strip_prefix("COMMIT:") {
+            if let Some(prev) = cur_commit.replace(hash.trim().to_string()) {
+                snapshots.push((prev, live.clone()));
+            }
+        } else if let Some((meta, path)) = line.strip_prefix(':').and_then(|s| s.split_once('\t')) {
+            let mut parts = meta.split_whitespace();
+            let _old_mode = parts.next();
+            let new_mode = parts.next();
+            let _old_oid = parts.next();
+            let Some(new_oid) = parts.next() else {
+                continue;
+            };
+            let Some(status) = parts.next() else {
+                continue;
+            };
+            let path = unquote_git_path(path);
+            if status.starts_with('D') || new_mode == Some("120000") {
+                live.remove(&path);
+            } else {
+                live.insert(path, new_oid.to_string());
+            }
+        }
+    }
+    if let Some(last) = cur_commit {
+        snapshots.push((last, live));
+    }
+    snapshots.reverse();
+    snapshots
+}
+
+fn unquote_git_path(path: &str) -> String {
+    if let Some(inner) = path.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        inner.replace("\\\\", "\\").replace("\\\"", "\"")
+    } else {
+        path.to_string()
+    }
+}
+
+fn extract_plugin_oids(
+    tree: &BTreeMap<String, String>,
+    prefix: &str,
+    tops: &BTreeSet<String>,
+) -> Option<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    for (path, oid) in tree.range(prefix.to_string()..) {
+        let Some(rel) = path.strip_prefix(prefix) else {
+            break;
+        };
+        let top = rel.split('/').next().unwrap_or(rel);
+        if tops.contains(top) {
+            out.insert(rel.to_string(), oid.clone());
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Reads all requested git blobs in ONE `git cat-file --batch` call and returns `oid -> sha256_hex`.
+fn batch_sha256_blobs(repo: &Path, oids: &BTreeSet<String>) -> BTreeMap<String, String> {
+    if oids.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(mut child) = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return BTreeMap::new();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        for oid in oids {
+            let _ = writeln!(stdin, "{oid}");
+        }
+    }
+    let Ok(out) = child.wait_with_output() else {
+        return BTreeMap::new();
+    };
+    if !out.status.success() {
+        return BTreeMap::new();
+    }
+    let buf = out.stdout;
+    let mut pos = 0;
+    let mut result = BTreeMap::new();
+    while pos < buf.len() {
+        let Some(nl) = buf[pos..].iter().position(|&b| b == b'\n') else {
+            break;
+        };
+        let header = std::str::from_utf8(&buf[pos..pos + nl]).unwrap_or("");
+        pos += nl + 1;
+        let parts: Vec<&str> = header.split_whitespace().collect();
+        if parts.len() == 3
+            && parts[1] == "blob"
+            && let Ok(size) = parts[2].parse::<usize>()
+        {
+            if pos + size > buf.len() {
+                break;
+            }
+            result.insert(parts[0].to_string(), sha256_hex(&buf[pos..pos + size]));
+            pos += size;
+            if pos < buf.len() && buf[pos] == b'\n' {
+                pos += 1;
+            }
+        }
+    }
+    result
 }
 
 fn app_has_git(project: &Path) -> bool {
     git_stdout(project, &["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true")
 }
 
-/// Returns historical plugin trees from the app's own git log (most recent first, capped at 20 commits).
-fn app_plugin_history(project: &Path, top_entries: &[String]) -> Vec<BTreeMap<String, String>> {
-    let mut args = vec![
-        "log".to_string(),
-        "--format=%H".to_string(),
-        "--max-count=20".to_string(),
-        "--".to_string(),
-    ];
-    for entry in top_entries {
-        args.push(format!("plugins/{entry}"));
-    }
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let Some(out) = git_stdout(project, &refs) else {
-        return vec![];
-    };
-    let mut trees = Vec::new();
-    for commit in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let mut tree = BTreeMap::new();
-        for entry in top_entries {
-            let rel_spec = format!("plugins/{entry}");
-            let Some(listed) = git_stdout(project, &["ls-tree", "-r", commit, "--", &rel_spec])
-            else {
-                continue;
-            };
-            for line in listed.lines() {
-                let Some((meta, path)) = line.split_once('\t') else {
-                    continue;
-                };
-                let Some(oid) = meta.split_whitespace().nth(2) else {
-                    continue;
-                };
-                let Some(rel) = path.strip_prefix("plugins/") else {
-                    continue;
-                };
-                if let Some(bytes) = git_bytes(project, &["cat-file", "blob", oid]) {
-                    tree.insert(rel.to_string(), sha256_hex(&bytes));
-                }
-            }
-        }
-        if !tree.is_empty() {
-            trees.push(tree);
-        }
-    }
-    trees
-}
-
-fn has_uncommitted_git_edits(project: &Path, top_entries: &BTreeSet<String>) -> bool {
+/// Returns paths relative to `plugins/` that have uncommitted git edits, in one `git status` call.
+fn uncommitted_git_paths(project: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
     if !app_has_git(project) {
-        return false;
+        return out;
     }
-    let mut args = vec![
-        "status".to_string(),
-        "--porcelain".to_string(),
-        "--".to_string(),
-    ];
-    for entry in top_entries {
-        args.push(format!("plugins/{entry}"));
+    let app_prefix = git_stdout(project, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    let strip_prefix = format!("{app_prefix}plugins/");
+    let Some(text) = git_stdout(project, &["status", "--porcelain", "--", "plugins"]) else {
+        return out;
+    };
+    for line in text.lines() {
+        if line.len() <= 3 {
+            continue;
+        }
+        let path = line[3..].trim();
+        let path = path.rsplit_once(" -> ").map_or(path, |(_, to)| to);
+        let path = unquote_git_path(path);
+        if let Some(rel) = path.strip_prefix(&strip_prefix) {
+            out.insert(rel.to_string());
+        }
     }
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    git_stdout(project, &refs).is_some_and(|out| !out.is_empty())
+    out
 }
 
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
@@ -743,14 +1002,4 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
     }
     let text = String::from_utf8(out.stdout).ok()?;
     Some(text.trim_end().to_string())
-}
-
-fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
 }
