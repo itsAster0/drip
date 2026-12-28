@@ -332,6 +332,8 @@ struct Frame<'t> {
     result: Type,
     /// Where `continue` and `break` go, and whether anything jumped to `break`.
     loops: Vec<(BlockId, BlockId, bool)>,
+    /// The block of each `always` so far, which runs before the function ends.
+    always: Vec<Vec<Slot>>,
     /// The test that this is.
     test: Option<Id>,
     /// It is a `single fn` itself, so its callers get the error of an `else undo`.
@@ -1314,6 +1316,17 @@ impl<'t> Lower<'t> {
 
     /// Ends the block. What follows is never reached until another one begins.
     fn end(&mut self, end: End) {
+        if matches!(end, End::Give(_)) && !self.f.always.is_empty() {
+            // The last one first. Each is over before it runs, so a bug in it doesn't run it again.
+            let blocks = std::mem::take(&mut self.f.always);
+            let ty = Type::Fn([].into(), Type::Nil.into());
+            for run in blocks.iter().rev() {
+                self.tell("always.ends", vec![], vec![]);
+                let at = self.types.function(&ty);
+                self.call_value_of(at, run.clone(), &Type::Nil);
+            }
+            self.f.always = blocks;
+        }
         let place = self.f.place;
         let block = &mut self.f.func.blocks[self.f.now];
         (block.end, block.place) = (end, place);
@@ -1440,6 +1453,7 @@ impl<'t> Frame<'t> {
             given: vec![],
             result: Type::Nil,
             loops: vec![],
+            always: vec![],
             test: None,
             single: false,
             sure: false,

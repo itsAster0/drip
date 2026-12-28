@@ -928,6 +928,8 @@ screen Home() {
       let res = compute(1)
       count = res
     }
+    always { count = 0 }
+    wait(until: count >= 0)
     exclusive("job") {
       Display.use(.Compact)
       scroller.show("m", at: .Start)
@@ -1065,6 +1067,8 @@ fn main() {
     actual.sort();
 
     const EXPECTED: &[(&str, &[&str])] = &[
+        ("always.begins", &["tell(fn()->())->()"]),
+        ("always.ends", &["tell()->()"]),
         ("close", &["tell(int)->()"]),
         ("display.size", &["tell(int)->()"]),
         (
@@ -1226,6 +1230,7 @@ fn main() {
         ("theme.use", &["tell(text)->()"]),
         ("theme.view", &["tell(text,text)->()"]),
         ("wait", &["ask(int)->()"]),
+        ("wait.until", &["ask(bool)->()"]),
         ("word", &["tell(text,text,text)->()"]),
         ("word.done", &["ask()->()"]),
         ("word.failed", &["ask(text)->()"]),

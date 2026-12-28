@@ -1463,7 +1463,14 @@ single fn permission_from_user(of: text, name: text) -> nil! {
 
 // Events and screens.
 
+/// Waits this long, as `wait(300ms)`, or until something is true, as `wait(until: running < 3)`.
 pub fn wait(time: duration) { Engine.wait() }
+/// `wait(until: ..)`. It looks again when something that the app holds has changed. Those that wait go on one after another, the one that
+/// waited longest first, and each sees what the one before changed.
+fn wait_until(until: bool) { Engine.wait() }
+/// Runs the block when the function around it ends, however that is: with a value, an error, a bug, `else undo`, or because it was cancelled.
+/// It counts from this line on. The block can change state and tell plugins something, but it can't wait.
+pub fn always(run: () -> nil) { touched += 1 }
 // The names of each `exclusive` that runs. Only the engine sets it, so no `else undo` takes back what another event did.
 state locked: [text] = []
 effect Lock { on held: [text] }

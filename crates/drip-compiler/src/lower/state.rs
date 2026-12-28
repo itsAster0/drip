@@ -1372,6 +1372,21 @@ impl<'t> Lower<'t> {
             let time = self.in_order(&call.inputs, &[Type::Int]).concat();
             return Some((self.ask("wait".into(), time, &Type::Nil), Type::Nil));
         }
+        if self.is_language(id, "wait_until") {
+            if let Some(Some(until)) = call.inputs.first() {
+                self.wait_until(until);
+            }
+            return Some((vec![], Type::Nil));
+        }
+        if self.is_language(id, "always") {
+            if let Some(Some(run)) = call.inputs.first() {
+                let run = self.expr(run);
+                let start = self.call_start(&Type::Fn([].into(), Type::Nil.into()));
+                self.tell("always.begins", run.clone(), vec![start]);
+                self.f.always.push(run);
+            }
+            return Some((vec![], Type::Nil));
+        }
         if self.is_language(id, "lock_take") {
             let name = self.in_order(&call.inputs, &[Type::Text]).concat();
             return Some((self.ask("lock.take".into(), name, &Type::Bool), Type::Bool));
@@ -1399,6 +1414,25 @@ impl<'t> Lower<'t> {
             return Some((self.ask(effect.into(), name, &Type::Nil), Type::Nil));
         }
         None
+    }
+
+    /// Looks at the condition, and again each time that the engine says that something changed.
+    fn wait_until(&mut self, until: &'t Expr) {
+        let bool = self.raw(Raw::Bool);
+        let first = self.slot(bool);
+        let yes = self.bool(true);
+        self.step(What::Copy, Some(first), vec![yes]);
+        let (head, sleep, done) = (self.block(), self.block(), self.block());
+        self.jump(head);
+        self.f.func.blocks[head].again = true;
+        self.begin(head);
+        self.test_of(until, done, sleep);
+        self.begin(sleep);
+        self.ask("wait.until".into(), vec![first], &Type::Nil);
+        let no = self.bool(false);
+        self.step(What::Copy, Some(first), vec![no]);
+        self.jump(head);
+        self.begin(done);
     }
 
     pub(super) fn single(

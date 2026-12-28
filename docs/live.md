@@ -70,6 +70,20 @@ starts in the scopes and the version of the one around it. That one waits until 
 **An answer in Drip to something that was told** runs like an `on` of the app: one after the other, as an event of its own. It also stops when
 the scope that told it closes, although none of its functions is inside of that one. The model doesn't have this.
 
+**`always`.** A function that comes to its end runs its own blocks, last one first, and says for each that it's over. So the engine keeps only those of functions
+that still run. A block counts from the next pause of its task on, like all else that a task tells.
+- **A bug** takes back what changed since the last pause. Then each block from before that pause runs as an event of its own, and what it changes stays. One that
+  already ran since that pause runs again, because what it did was taken back.
+- **A stop** (a closed scope, a cancelled part, `timeout`, a new version) takes nothing back, and all blocks run. They come before any other event, and before the state
+  of a closed scope goes. What the block of a part changes belongs to the task around it, as all that the part did.
+- **`else undo`** first runs the blocks of all tasks of its event, and then takes everything back, also what they changed. What they told a plugin stays.
+- **A block that has a bug** changes nothing, and the others run all the same. A block can't pause, so nothing ever waits for one.
+
+**`wait(until: ..)`** is a loop in the function: it looks, and when the condition isn't true it asks the engine to be woken. The engine counts the changes of all cells.
+- When a task comes to rest and something changed since a waiting one last looked, the one that waits longest looks again. Then the next one does, and it sees what the one before changed.
+- A look costs its event no steps. So many that wait for the same thing don't use up each other's.
+- An event or an answer that comes in between waits until all have looked.
+
 **Sources with inputs**, such as `seats(bus)`. **Each set of inputs has a small scope of its own**, inside the scope where the source is
 declared. Its key is the inputs. Its value, age, error and fetch belong to it, so the rules for scopes and answers do the rest:
 an answer for bus 5 never reaches bus 6 (`inputs_apart`). It differs from other scopes in three ways:
@@ -188,6 +202,7 @@ what is typed stay, and tasks that wait are stopped.
 - That starts with `after` come to an end. One can wait for ever, or start a `single fn` that does.
 - That `loading` always says whether a source is fetched, and that what is shown is fetched in the end. The orders below test both.
 - Answers in Drip to what was told.
+- `always` and `wait(until: ..)`. Tests of the engine and of whole apps cover the rules above.
 - First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
 - What is on a page besides its buttons and the sources of the app that it shows: toasts, fields, lists, and views inside others.
 - That a page under another one fetches nothing. The random apps test it.

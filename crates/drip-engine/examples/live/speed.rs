@@ -1,7 +1,7 @@
 //! What the bookkeeping costs by itself. Nothing is interpreted here.
 
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row, Start, Value};
-use drip_code::views::Held;
+use drip_code::views::{Draws, Held};
 use drip_code::{Checked, Module, check};
 use drip_engine::live::{Live, Out, Outside};
 use std::hint::black_box;
@@ -23,6 +23,21 @@ struct Fields {
     values: Vec<u64>,
     /// The number of each task, its function, and how often it ran
     tasks: Vec<(u64, u32, u32)>,
+}
+
+impl Draws for Fields {
+    fn begin_held(&mut self, _: u64, _: u64, _: u32, _: u64, _: &[Held], _: Vec<Value>) -> bool {
+        unreachable!()
+    }
+    fn alike(&self, _: Held, _: Held) -> bool {
+        unreachable!()
+    }
+    fn items(&self, _: Held, _: &mut dyn FnMut(Held, u64)) {
+        unreachable!()
+    }
+    fn copied(&self, _: Held, _: &mut dyn FnMut(Cell)) -> Option<Value> {
+        unreachable!()
+    }
 }
 
 impl Interpreter for Fields {

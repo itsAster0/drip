@@ -149,6 +149,13 @@ impl<'a> Checker<'a> {
                         let fix = "to take a value along to a new name, write `saved new = false was old`";
                         self.error("E081", span, message, fix);
                     }
+                    let until =
+                        |arg: &tree::Arg| arg.name.as_ref().is_some_and(|it| it.text == "until");
+                    let id = if id == self.known.wait && args.first().is_some_and(until) {
+                        self.known.wait_until
+                    } else {
+                        id
+                    };
                     self.call_decl(id, None, None, args, block, hint, span, of.span)
                 }
                 Some(Found::Local(id)) => {
@@ -228,7 +235,11 @@ impl<'a> Checker<'a> {
         span: Span,
         name: Span,
     ) -> Expr {
-        let shown = self.path_of(id);
+        let shown = if id == self.known.wait_until {
+            "wait".into()
+        } else {
+            self.path_of(id)
+        };
         match self.nodes[id] {
             Node::Fn(_) | Node::View(_) | Node::Behavior(_) | Node::Screen(_) => {
                 let (DeclKind::Fn(function)
@@ -2752,12 +2763,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `Sensors.roll.follow([-20: -12, 20: 12])`. What a plugin sends goes to the renderer, and no script runs for it.
-    fn follows_event(
-        &mut self,
-        of: &'a tree::Expr,
-        args: &'a [tree::Arg],
-        span: Span,
-    ) -> Expr {
+    fn follows_event(&mut self, of: &'a tree::Expr, args: &'a [tree::Arg], span: Span) -> Expr {
         let (event, gives) = self.event(of);
         let Event::Effect(id, at) = event else {
             self.look_at(args, None);

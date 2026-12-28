@@ -48,7 +48,7 @@ Perturbed runs start from each test's `earlier` state, `answer` handlers and rec
 | Kind | Fault | Silent about (to keep false alarms at 0) |
 |---|---|---|
 | `bug` | A VM bug (`Range`, `Overflow`, `DivZero`, `Time`, `Memory`, `Stack`, `Stop`) in app code | A test's own `press`/`write` missing target or an unanswered effect |
-| `hang` | A task waits with no open effect or timer that can ever wake it, a blank screen has nothing under way, or one event hits the pause limit (`PAUSES`) without settling | Open `connected` sources, repeating `on every` and `job` timers; `Updates.restart` is answered as `no_restart` |
+| `hang` | A task waits with no open effect or timer that can ever wake it, or the test waits in a `wait(until: ..)` that nothing can make true any more, a blank screen has nothing under way, or one event hits the pause limit (`PAUSES`) without settling | Open `connected` sources, repeating `on every` and `job` timers; `Updates.restart` is answered as `no_restart` |
 | `loop` | The same source or effect call **with the same inputs** asks >= 6 times in a row with no user action, app timer (`every`/`wait`/`job`) or language backoff retry between asks | Many rows with different inputs (`source(id)`), `every 1s`, normal `fresh for` refetches after a `clock` jump and backoff retries |
 | `saved` | After `kill`, opening `saved` fails or emits `NoFit`, `BadTurn`, `BadFirst` or `NotSaved` | `.cache` cleared between starts |
 | `stuck` | A screen goes blank (not via root `back`), or an `above` overlay stays open after really trying `back` and every tappable control on it from that state | Root screens without controls (such as a clock or board) and pushed screens (`go`), since Android system Back returns from them |

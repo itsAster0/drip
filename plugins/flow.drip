@@ -1,0 +1,75 @@
+// How calls go out: only so many at once, once more after a failure, and not to a server that is broken. `docs/flow.md` has the reasons.
+
+/// How many run now with one name.
+type Lane { running: int = 0 }
+state lanes: [text: Lane] = [:]
+
+/// Runs it when fewer than `lanes` with this name run. The others wait, and the one that waits longest goes first. With 1 it's a lock.
+/// The place is free again when the call ends, also after a `timeout` or when its page is gone. Inside of it, don't ask for the same name.
+pub fn limited<T>(name: text, lanes: int, run: () -> T!) -> T! {
+  let lane = lane_of(name)
+  wait(until: lane.running < max(lanes, 1))
+  lane.running += 1
+  always { lane.running -= 1 }
+  return run()
+}
+
+fn lane_of(name: text) -> Lane { lanes[name] ?? new_lane(name) }
+// An event of its own, so an `else undo` of one that waits doesn't take the lane from the others.
+single fn new_lane(name: text) -> Lane {
+  if let lane = lanes[name] { return lane }
+  let lane = Lane { }
+  lanes[name] = lane
+  return lane
+}
+
+/// Does it again when it fails, `times` in all, and waits twice as long each time: 1 second, 2, 4 and so on, and never more than a minute. Only
+/// for what may be done twice, such as reading. What the phone or the user refused fails at once.
+pub fn retry<T>(times: int, run: () -> T!) -> T! {
+  var pause = 1s
+  // All but the last one.
+  for i in 1..times {
+    let given = run() else err {
+      if err == .Denied || err == .Full { fail(err) }
+      wait(pause)
+      pause = if pause < 30s { pause * 2 } else { 1m }
+      continue
+    }
+    return given
+  }
+  return run()
+}
+
+/// How often something with one name failed in a row, and until when nobody asks again.
+type Trouble { failed: int = 0, until: time? = nil }
+state troubles: [text: Trouble] = [:]
+
+/// After so many failures in a row it isn't tried for a while, and fails at once with `.Offline`, because nothing was sent. Then one call goes
+/// out again, and when that works too, all do. Being offline is no failure of the server, so it doesn't count.
+pub fn pause_after<T>(name: text, failures: int, time: duration = 30s, run: () -> T!) -> T! {
+  if let trouble = troubles[name] {
+    if let until = trouble.until {
+      if Clock.now() < until { fail(.Offline) }
+      // The others wait for what this one finds out.
+      stop_for(name, time)
+    }
+  }
+  let given = run() else err {
+    if err != .Offline && err != .Denied && err != .Full { count_failure(name, failures, time) }
+    fail(err)
+  }
+  if troubles[name] != nil { works_again(name) }
+  return given
+}
+
+// Each is an event of its own, so an `else undo` after a failure doesn't take back that it was counted.
+single fn stop_for(name: text, time: duration) {
+  if let trouble = troubles[name] { trouble.until = Clock.now() + time }
+}
+single fn count_failure(name: text, failures: int, time: duration) {
+  let trouble = troubles[name] ?? Trouble { }
+  trouble.failed += 1
+  if trouble.failed >= failures { trouble.until = Clock.now() + time }
+  troubles[name] = trouble
+}
+single fn works_again(name: text) { troubles.remove(name) }

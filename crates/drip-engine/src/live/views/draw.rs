@@ -106,7 +106,7 @@ impl Engine for Drawing<'_> {
     }
 }
 
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     /// What a task told counts when it comes to rest.
     pub(in super::super) fn heard(&mut self, out: &mut impl Outside, task: &Task) {
         let (version, from) = (task.version, task.screen);
@@ -490,6 +490,10 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.tree = Some(tree);
         if bytes.is_ok() {
             self.views.shown_page = curr_page;
+        }
+        if self.views.always.has_left() {
+            // A view that went away stopped a task. Its blocks run while its state is there, and the next frame shows what they change.
+            self.settle(out);
         }
         if std::mem::take(&mut self.views.left) {
             self.tidy(out);

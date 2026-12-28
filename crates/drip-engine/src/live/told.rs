@@ -61,6 +61,13 @@ impl Tale {
         self.lines.len()
     }
 
+    /// Only the first so many lines stay.
+    pub fn cut(&mut self, len: usize) {
+        self.lines.truncate(len);
+        let values = self.lines.last().map_or(0, |it| it.first + it.count);
+        self.values.truncate(values as usize);
+    }
+
     pub fn effect(&self, line: usize) -> u32 {
         self.lines[line].effect
     }

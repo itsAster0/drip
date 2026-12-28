@@ -129,10 +129,9 @@ fn every_rule_has_a_program_that_does_not_build() {
 #[test]
 fn one_mistake_gives_one_message() {
     for rule in rules() {
-        let heads = rule
-            .says
-            .lines()
-            .filter(|line| line.contains(": E0") || line.contains(": warning W0"));
+        let heads = rule.says.lines().filter(|line| {
+            line.contains(": E0") || line.contains(": E1") || line.contains(": warning W0")
+        });
         assert_eq!(heads.count(), 1, "{}", rule.name);
     }
 }

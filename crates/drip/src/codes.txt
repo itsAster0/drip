@@ -1045,3 +1045,33 @@ fn f() -> text { API_SECRET }
 --- right
 env API_HOST: text = "in.example"
 fn f() -> text { API_HOST }
+=== E103 An `always` that isn't right in a function
+It runs when its function ends, so it belongs to that and not to an `if` or a loop inside of it. Put it before those, or give that part a function of its own.
+--- wrong
+state running = 0
+fn f(on: bool) {
+  if on {
+    running += 1
+    always { running -= 1 }
+  }
+  wait(1s)
+}
+--- right
+state running = 0
+fn f(on: bool) { if on { work() } }
+fn work() {
+  running += 1
+  always { running -= 1 }
+  wait(1s)
+}
+=== E104 A condition that can't change
+`wait(until: ..)` looks again when something that it uses has changed. What a function has in a `let` stays as it is, so this would wait for ever or not at all.
+--- wrong
+state running = 0
+fn f() {
+  let now = running
+  wait(until: now == 0)
+}
+--- right
+state running = 0
+fn f() { wait(until: running == 0) }

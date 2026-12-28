@@ -159,6 +159,19 @@ test "a like stays" {
   like(card)
   check(card.likes == 4)
 }
+=== spec.md: state sending = 0
+use http
+needs Http("a.com")
+type Card { key id: int, likes: int }
+fn like_url(card: Card) -> text { "/like/{card.id}" }
+HERE
+test "the count is right again" {
+  answer(Http.post, fail(.Offline), after: 1h)
+  event { timeout(1s) { send(Card { id: 1, likes: 3 }) } else { return } }
+  check(sending == 1)
+  Clock.move(1s)
+  check(sending == 0)
+}
 === spec.md: source courses: [Course] = fetch_courses()
 type CourseId = new text
 type Course { key id: CourseId }

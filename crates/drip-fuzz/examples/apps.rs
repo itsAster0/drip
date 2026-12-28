@@ -2,7 +2,7 @@
 //! engine to the file, so that the model can do the same calls, and prints what each of them gave. `docs/module.md` has the format.
 
 use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, More, Rest, Row, Value};
-use drip_code::views::{Hears, Held, Told};
+use drip_code::views::{Draws, Hears, Held, Told};
 use drip_code::{Bug, Checked, Ins, Op, check, encode};
 use drip_fuzz::{Simple, moved, random_tasks};
 use drip_vm::{Limits, Vm};
@@ -225,6 +225,22 @@ fn text(value: &Value) -> String {
         Value::Record(fields) => format!("({})", shown(fields)),
         Value::Scope(scope) => scope.to_string(),
         Value::Row(_) | Value::Kept(_) => unreachable!("only for saved values"),
+    }
+}
+
+impl Draws for Recorder {
+    // No app here has a screen or an `always`.
+    fn begin_held(&mut self, _: u64, _: u64, _: u32, _: u64, _: &[Held], _: Vec<Value>) -> bool {
+        unreachable!()
+    }
+    fn alike(&self, _: Held, _: Held) -> bool {
+        unreachable!()
+    }
+    fn items(&self, _: Held, _: &mut dyn FnMut(Held, u64)) {
+        unreachable!()
+    }
+    fn copied(&self, _: Held, _: &mut dyn FnMut(Cell)) -> Option<Value> {
+        unreachable!()
     }
 }
 

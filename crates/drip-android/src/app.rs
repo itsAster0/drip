@@ -2651,6 +2651,116 @@ pub mod tests {
         );
     }
 
+    /// What an `always` told, in order.
+    fn on_air(runs: &mut Runs) -> Vec<bool> {
+        let told = std::mem::take(&mut runs.phone.told).into_iter();
+        let told = told.filter(|it| it.0 == "main.Radio.on_air");
+        told.map(|it| it.1 == [Value::Bool(true)]).collect()
+    }
+
+    #[test]
+    fn an_always_runs_however_its_function_ends() {
+        let mut runs = Runs::new(
+            r#"
+            effect Radio { on_air(on: bool)  send(what: text) -> nil! }
+            state busy = 0
+            state sent = 0
+            fn work(how: text) -> int! {
+              busy += 1
+              Radio.on_air(true)
+              always { busy -= 1  Radio.on_air(false) }
+              sent += 1
+              Radio.send(how) else fail
+              sent += 1
+              if how == "bug" { return [1].slice(0, 1)[busy + 5] }
+              return 3
+            }
+            view Page() {
+              on open { work("page") else { return } }
+              text("page")
+            }
+            state shows = false
+            screen Home() {
+              text("busy {busy}, sent {sent}")
+              button("Good") { work("good") else { return } }
+              button("Undo") { work("undo") else undo }
+              button("Bug") { work("bug") else { return } }
+              button("After") {
+                work("after") else { return }
+                sent += [1][busy + 5]
+              }
+              button("Before") {
+                busy += 1
+                always { busy -= 1  Radio.on_air(false) }
+                sent += [1][busy + 5]
+              }
+              button("Bad") {
+                always { busy += [1][5] }
+                always { busy += 10 }
+                Radio.send("bad") else { return }
+                sent += [1][busy + 5]
+              }
+              button("Page") { shows = !shows }
+              if shows { Page() }
+            }
+            fn main() { open(Home()) }
+        "#,
+        );
+        let answers = |runs: &mut Runs, good: bool| {
+            let results = [Value::Bool(!good), Value::Int(0), Value::Nil, text("")];
+            runs.answers("main.Radio.send", &results)
+        };
+        runs.press("Good");
+        assert_eq!(on_air(&mut runs), [true]);
+        assert!(runs.shows("busy 1, sent 1"));
+        answers(&mut runs, true);
+        assert_eq!(on_air(&mut runs), [false]);
+        assert_eq!(runs.phone.troubles.len(), 0, "{:?}", runs.phone.troubles);
+        assert!(runs.shows("busy 0, sent 2"));
+
+        // Everything goes back but what the phone was told.
+        runs.press("Undo");
+        assert!(runs.shows("busy 1, sent 3"));
+        answers(&mut runs, false);
+        assert_eq!(on_air(&mut runs), [true, false]);
+        assert!(runs.shows("busy 0, sent 2"));
+
+        // A bug takes back what came after the pause, and the block runs after that.
+        runs.press("Bug");
+        answers(&mut runs, true);
+        assert_eq!(on_air(&mut runs), [true, false]);
+        assert!(runs.shows("busy 0, sent 3"));
+        assert_eq!(runs.phone.troubles.len(), 1);
+
+        // The block ran already, but the bug took that back.
+        runs.press("After");
+        answers(&mut runs, true);
+        assert_eq!(on_air(&mut runs), [true, false]);
+        assert!(runs.shows("busy 0, sent 4"));
+
+        // Nothing before the bug counts, so there is nothing to clean up.
+        runs.press("Before");
+        assert!(on_air(&mut runs).is_empty());
+        assert!(runs.shows("busy 0, sent 4"));
+
+        // One with a bug doesn't keep the others from running.
+        runs.phone.troubles.clear();
+        runs.press("Bad");
+        answers(&mut runs, true);
+        assert!(runs.shows("busy 10, sent 4"));
+        assert!(runs.phone.troubles.len() >= 2, "{:?}", runs.phone.troubles);
+
+        // The page is gone, and with it the event.
+        runs.press("Page");
+        assert_eq!(on_air(&mut runs), [true]);
+        assert!(runs.shows("busy 11, sent 5"));
+        runs.press("Page");
+        assert_eq!(on_air(&mut runs), [false]);
+        assert!(runs.shows("busy 10, sent 5"));
+        assert_eq!(runs.phone.cancelled.len(), 1);
+        assert_eq!(runs.app.live.notes_held(), 0);
+    }
+
     #[test]
     fn what_follows_an_event_gets_its_number_and_runs_no_script() {
         let source = r#"

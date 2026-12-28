@@ -149,10 +149,10 @@ fn show_first(stops: [Stop]) {
 - The block after `else` has to leave: `return`, `break`, `continue` or `fail`. `else fail` alone hands the error on as it is.
 - Other ways into a `T?`: `item.note ?? "None"`, `if let note = item.note { text(note) }` and `item.note?.len ?? 0`. After `?.` everything is left out when it isn't there.
 - A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`, which `fail("why")` makes. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
-- `Http.post(url) else undo` reverses this event's state changes on failure and ends it. A bug such as `xs[99]` undoes changes since the last pause; `log("text")` stays.
+- `Http.post(url) else undo` reverses this event's state changes on failure and ends it. A bug such as `xs[99]` undoes changes since the last pause; `log("text")` stays. `always { sending -= 1 }` right in a function runs when that ends, also after a bug, `else undo`, a `timeout` or a closed screen (`drip guide errors`).
 
 ## What may pause where
-A call pauses when it waits for something outside, such as `Http.get(url)`, `wait(1s)` or `ask(PickDay(today))`. The build follows this through every call.
+A call pauses when it waits for something outside, such as `Http.get(url)`, `wait(1s)` or `ask(PickDay(today))`. The build follows this through every call. `wait(until: sending < 3)` waits until a state makes it true.
 
 | Where | May pause | May change state |
 |---|---|---|

@@ -1298,9 +1298,14 @@ fn run_with_probe(
                 && sim.live.tasks().next().is_some()
                 && active_overlay(&sim.live, &sim.window).is_none()
             {
+                let why = if sim.live.untils().is_empty() {
+                    "a task stayed waiting with nothing left to wake it"
+                } else {
+                    "a `wait(until: ..)` waits for something that nothing left can bring"
+                };
                 let fault = make_fault(
                     FaultKind::Hang,
-                    "a task stayed waiting with nothing left to wake it".into(),
+                    why.into(),
                     String::new(),
                     None,
                     test,

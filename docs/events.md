@@ -56,6 +56,8 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `Account.forget(number)` | `Forget`, with the inputs of `Open` |
 | `Account.current` | `Current`: a Bool and the scope |
 | `Http.get(url) else ..` | `Ask`, with the results of a `T!`. The clock, random numbers, `wait` and `ask(OtpSheet(otp))` are effects too |
+| `always { }` | The block is a value. The effect `always.begins` tells it to the engine, and at each end of the function `always.ends` comes before the call of the block |
+| `wait(until: v)` | A loop: `v`, and when it's false the effect `wait.until`, which says whether this was the first look |
 | `single fn f() in Account` | A start with `inside`. `Single` with the account as its first input |
 | `together(f(a), g(b))` | `Together`. Something that isn't one call gets a function of its own. All inputs are worked out before it, so no part changes what a later one gets. The code after it looks at the first Bool of each part before it uses a value. When no part can pause, they are plain calls, one after the other |
 | `on App.active { }`, a tap | A start |
@@ -572,6 +574,7 @@ The compiler also has to:
 - Refuse `else undo` in a function that a `single fn` can call, and in a `single fn` that gives no `T!`. Refuse a `single fn` that can
   wait for itself.
 - Refuse `on change` that sets state other than its own hidden one.
+- Refuse an `always` that isn't right in the body of a function, or whose block can wait. Refuse a `wait(until: ..)` that changes something or reads no state.
 
 ## What the model added
 

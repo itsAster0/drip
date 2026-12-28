@@ -632,3 +632,201 @@ fn slow_no() -> int! {
   wait(1s)
   fail("no")
 }
+
+// What a function leaves behind: `always { }` and `wait(until: ..)`.
+state busy_now = 0
+state most = 0
+state line: [text] = []
+fn limited<T>(lanes: int, run: () -> T!) -> T! {
+  wait(until: busy_now < lanes)
+  busy_now += 1
+  always { busy_now -= 1 }
+  if busy_now > most { most = busy_now }
+  return run()
+}
+fn named(name: text, time: duration) -> int! {
+  line.push("{name} begins")
+  wait(time)
+  line.push("{name} ends")
+  return line.len
+}
+test "always runs after the value is worked out, the last one first" {
+  fn_with_three(0) else fail
+  check(line == ["body", "third", "second", "first"])
+  line = []
+  let given = fn_with_three(1) else err {
+    check(err.message == "early")
+    check(line == ["first"])
+    line = []
+    fn_with_three(2) else {
+      check(line == ["body", "third", "second", "first"])
+      return
+    }
+    return check(false)
+  }
+  check(false)
+}
+fn fn_with_three(how: int) -> int! {
+  always { line.push("first") }
+  if how == 1 { fail("early") }
+  always { line.push("second") }
+  always { line.push("third") }
+  line.push("body")
+  if how == 2 { fail("late") }
+  return line.len
+}
+test "a value is what it was before the always" {
+  check(taken_out() == 5)
+  check(busy_now == 0)
+}
+fn taken_out() -> int {
+  busy_now = 5
+  always { busy_now = 0 }
+  return busy_now
+}
+test "wait(until:) goes on at once when it's true" {
+  let from = Clock.now()
+  wait(until: busy_now == 0)
+  check(Clock.now() == from)
+}
+test "two at once, and the one that waited longest goes first" {
+  let from = Clock.now()
+  let a, b, c, d = together(
+    limited(2) { named("a", 3s) },
+    limited(2) { named("b", 1s) },
+    limited(2) { named("c", 1s) },
+    limited(2) { named("d", 1s) },
+  ) else fail
+  check(line == ["a begins", "b begins", "b ends", "c begins", "c ends", "d begins", "a ends", "d ends"] || line == ["a begins", "b begins", "b ends", "c begins", "c ends", "d begins", "d ends", "a ends"])
+  check(Clock.now() - from == 3s)
+  check(most == 2)
+  check(busy_now == 0)
+}
+test "a timeout gives the place back before anything goes on" {
+  let given = timeout(1s) { limited(1) { named("a", 1h) } } else err {
+    check(err == .TimedOut)
+    check(busy_now == 0)
+    let second = limited(1) { named("b", 1s) } else fail
+    check(busy_now == 0)
+    check(line == ["a begins", "b begins", "b ends"])
+    return
+  }
+  check(false)
+}
+test "one that is cancelled while it waits takes no place" {
+  event { limited(1) { named("a", 10s) } else { return } }
+  timeout(1s) { limited(1) { named("b", 1s) } } else {
+    check(busy_now == 1)
+    Clock.move(20s)
+    check(busy_now == 0)
+    check(line == ["a begins", "a ends"])
+    return
+  }
+  check(false)
+}
+test "a part that is cancelled gives its place back" {
+  let a, b = together(limited(5) { named("a", 1h) }, limited(5) { slow_no() }) else {
+    check(busy_now == 0)
+    return
+  }
+  check(false)
+}
+test "else undo takes back what the always did too" {
+  let whole = event { limited(1) { slow_no() } else undo }
+  Clock.move(1m)
+  check(!whole)
+  check(busy_now == 0)
+  check(undone == 0)
+  let inside = event {
+    limited(1) {
+      limited(2) { slow_no() } else undo
+      return 1
+    } else { return }
+  }
+  Clock.move(1m)
+  check(!inside)
+  check(busy_now == 0)
+  check(undone == 0)
+}
+test "else undo in one part runs the always of all parts once" {
+  let whole = event {
+    let a, b = together(limited(5) { named("a", 1h) }, taken_back()) else { return }
+  }
+  Clock.move(2h)
+  check(!whole)
+  check(busy_now == 0)
+  check(line == [])
+}
+fn taken_back() -> int! {
+  busy_now += 1
+  always { busy_now -= 1 }
+  slow_no() else undo
+  return 1
+}
+test "a change that an else undo of the event around takes back later" {
+  let whole = event {
+    timeout(1s) { limited(1) { named("a", 1h) } } else { return }
+    check(busy_now == 0)
+    slow_no() else undo
+  }
+  Clock.move(1m)
+  check(!whole)
+  check(busy_now == 0)
+}
+single fn alone() -> int! {
+  busy_now += 1
+  always { busy_now -= 1 }
+  slow_no() else undo
+  return 1
+}
+test "else undo in a single fn runs its always once" {
+  alone() else {
+    check(busy_now == 0)
+    check(undone == 0)
+    return
+  }
+  check(false)
+}
+scope Room(key number: int) {
+  state inside = 0
+  state log_of: [text] = []
+}
+state after_close: [int] = []
+fn stay() -> int! in Room {
+  inside += 1
+  always {
+    inside -= 1
+    after_close.push(inside)
+  }
+  wait(1h)
+  return 1
+}
+test "a scope that closes has its state until the always ran" {
+  let room = Room.open(1)
+  event { room.stay() else { return } }
+  check(room.inside == 1)
+  Room.close()
+  wait(1ms)
+  check(after_close == [0])
+}
+test "a condition that a function works out" {
+  event { wait(until: is_long(line))  after_close.push(line.len) }
+  line.push("a")
+  wait(1ms)
+  check(after_close == [])
+  line.push("b")
+  wait(1ms)
+  check(after_close == [2])
+}
+fn is_long(all: [text]) -> bool { all.len > 1 }
+test "each one that waits sees what the one before changed" {
+  busy_now = 1
+  event { wait(until: busy_now == 0)  busy_now = 7  line.push("a") }
+  event { wait(until: busy_now == 0)  line.push("b") }
+  busy_now = 0
+  wait(1ms)
+  check(line == ["a"])
+  busy_now = 0
+  wait(1ms)
+  check(line == ["a", "b"])
+}

@@ -341,6 +341,9 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
         "wait",
         "every",
         super::LOCK,
+        super::always::UNTIL,
+        super::always::BEGINS,
+        super::always::ENDS,
         "word",
         "word.field",
         "word.done",
@@ -637,6 +640,10 @@ pub struct Views {
     pub(super) told: Tale,
     /// The same for the plugins: an effect, the scope that told it, and what it gets.
     pub(super) to_plugins: Vec<(u32, u64, Vec<Value>)>,
+    /// The blocks of each `always` that has to run.
+    pub(super) always: super::always::Blocks,
+    /// How often anything changed. Whoever waits for a change compares two of these.
+    pub(super) changes: u64,
     /// What it read, while it draws.
     pub(super) reads: Reads,
     /// The answers that the view works out now.
@@ -784,6 +791,8 @@ impl Views {
             tree: Some(Tree::new()),
             told: Tale::default(),
             to_plugins: Vec::new(),
+            always: Default::default(),
+            changes: 0,
             reads: Reads::default(),
             works: Works::new(vm),
             changed: Vec::new(),
@@ -970,6 +979,7 @@ impl Views {
 
     /// Something is about to change, or a scope opens or closes.
     pub(super) fn change(&mut self, cell: Cell) {
+        self.changes += 1;
         if !self.screens.is_empty() {
             self.changed.push((cell, self.drawing));
         }
@@ -1055,6 +1065,7 @@ impl Views {
 
     pub(super) fn each_held(&self, each: &mut dyn FnMut(Held)) {
         self.told.each_held(each);
+        self.always.each_held(each);
         for view in self.all.iter().flatten() {
             view.inputs.iter().copied().for_each(&mut *each);
             view.tale.each_held(each);
@@ -1077,7 +1088,11 @@ impl Views {
     }
 
     pub(super) fn has_told(&self) -> bool {
-        self.told.len() > 0 || !self.to_plugins.is_empty()
+        self.told_so_far() > 0
+    }
+
+    pub(super) fn told_so_far(&self) -> usize {
+        self.told.len() + self.to_plugins.len()
     }
 
     /// Whether a screen that was asked for still needs this version.
@@ -1110,6 +1125,7 @@ impl Views {
     pub(super) fn forget_told(&mut self) {
         self.told.clear();
         self.to_plugins.clear();
+        self.always.forget_told();
     }
 
     fn view(&self, v: u32) -> &View {

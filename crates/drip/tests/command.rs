@@ -830,7 +830,7 @@ a.drip:7:31: There is no item at this place of a list
   in `last`
   called at a.drip:19 in `a bug`
 failed: an undo of its own
-An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap
+An `else undo` stopped it, its scope closed, or what a `wait(until: ..)` waits for never came true. Write `event { }` around the call, as for a tap
   What was asked for, by the time in the test:
     0s  send()  answered at once
 3 tests: 1 passed, 2 failed

@@ -255,7 +255,7 @@ fn wait(tries: u32) -> i64 {
 }
 
 /// What the app says about sources.
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     /// Seeds the random jitter added to source retry delays. Replays pass the same seed so timings repeat.
     pub fn set_backoff_seed(&mut self, seed: u64) {
         self.sources.jitter = seed;
@@ -411,7 +411,7 @@ impl<I: Interpreter> Live<I> {
     }
 }
 
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     /// Somebody uses what this source has now. `source` is its place in `Sources::all`.
     fn uses(&mut self, scope: u64, source: usize) {
         if let Some(store) = &mut self.store

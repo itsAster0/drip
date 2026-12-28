@@ -1,0 +1,106 @@
+use flow
+
+effect Shop {
+  load(page: int) -> text!
+}
+
+state now = 0
+state most = 0
+state done: [int] = []
+state troubles = 0
+
+fn load(page: int) -> text! { flow.limited("shop", 2) { Shop.load(page) } }
+
+fn slow(page: int) -> text! {
+  now += 1
+  if now > most { most = now }
+  wait(1s)
+  now -= 1
+  done.push(page)
+  return "page {page}"
+}
+
+screen Home() { text("{done.len} pages") }
+fn main() { open(Home()) }
+
+test "two at once, in the order in which they came" {
+  answer(Shop.load, slow)
+  let from = Clock.now()
+  for page in 1..6 { event { load(page) else { return } } }
+  Clock.move(1m)
+  check(most == 2)
+  check(done == [1, 2, 3, 4, 5])
+}
+
+test "a timeout and an else undo give the place back" {
+  answer(Shop.load, page => { wait(1h)  return "never" })
+  for page in 0..4 { event { timeout(1s) { load(page) } else { troubles += 1  return } } }
+  event {
+    troubles += 100
+    timeout(5s) { load(9) } else undo
+  }
+  Clock.move(1m)
+  check(troubles == 4)
+  answer(Shop.load, page => "page {page}")
+  let from = Clock.now()
+  let page = load(1) else fail
+  check(page == "page 1")
+  check(Clock.now() == from)
+}
+
+test "it tries again, and waits longer each time" {
+  answer(Shop.load, page => { fail(.TimedOut) }, after: 1s)
+  let from = Clock.now()
+  flow.retry(3) { Shop.load(1) } else err {
+    check(err == .TimedOut)
+    check(calls(Shop.load) == 3)
+    check(Clock.now() - from == 6s)
+    return
+  }
+  check(false)
+}
+
+test "a no is a no" {
+  answer(Shop.load, page => { fail(.Denied) })
+  flow.retry(3) { Shop.load(1) } else err {
+    check(err == .Denied)
+    check(calls(Shop.load) == 1)
+    return
+  }
+  check(false)
+}
+
+test "a try that works is the last one" {
+  answer(Shop.load, page => { if calls(Shop.load) < 3 { fail("broken") } else { return "here" } })
+  let page = flow.retry(5) { Shop.load(1) } else fail
+  check(page == "here")
+  check(calls(Shop.load) == 3)
+}
+
+fn careful() -> text! { flow.pause_after("shop", 2) { Shop.load(1) } }
+fn trouble() -> Error? {
+  careful() else err { return err }
+  return nil
+}
+
+test "a broken server is left alone for a while" {
+  answer(Shop.load, page => { fail("broken") })
+  for i in 0..5 { event { careful() else undo } }
+  Clock.move(1s)
+  check(calls(Shop.load) == 2)
+  check(trouble() == .Offline)
+  check(calls(Shop.load) == 2)
+  Clock.move(30s)
+  check(trouble() == .Failed("broken"))
+  check(calls(Shop.load) == 3)
+  check(trouble() == .Offline)
+  Clock.move(31s)
+  answer(Shop.load, page => "here")
+  for i in 0..3 { check(trouble() == nil) }
+}
+
+test "being offline isn't the fault of the server" {
+  answer(Shop.load, page => { fail(.Offline) })
+  for i in 0..5 { check(trouble() == .Offline) }
+  check(calls(Shop.load) == 5)
+}

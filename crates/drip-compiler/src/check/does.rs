@@ -62,6 +62,10 @@ enum Place {
     Default,
     Age,
     Wait,
+    /// What a `wait(until: ..)` waits for.
+    Until,
+    /// The block of an `always` in a function, which also runs when nobody waits for that any more.
+    End,
     Kept,
     Word,
     Worker,
@@ -84,6 +88,8 @@ impl Place {
             Place::Default => "in the default of an input or a field",
             Place::Age => "in `fresh for` or `keep for`",
             Place::Wait => "in what an `on` waits for",
+            Place::Until => "in what `wait(until: ..)` waits for",
+            Place::End => "in `always { }`",
             Place::Kept | Place::IfKept(..) => "in a function that is kept in a value",
             Place::OnChange => "in `on change`",
             Place::Always => "in an `always` block",
@@ -99,6 +105,8 @@ impl Place {
             // The event is on another thread, so `else undo` has nothing here that it could end. Its own records may change, and what is
             // state is also read.
             (Place::Worker, act) => act != Act::Change,
+            (Place::End, act) => matches!(act, Act::Pause | Act::Undo | Act::Scope),
+            (Place::Until, act) => act != Act::Read,
             (_, Act::Undo) => false,
             (_, Act::Scope) => false,
             (Place::OnChange, act) => act == Act::Change,
@@ -138,6 +146,10 @@ impl Place {
                 "an `always` block only checks state and the screen; it cannot pause or change state"
             }
             (Place::Wait, _) => "work it out before, and use the name of the value here",
+            (Place::Until, _) => "work it out before, or keep it in a `state` that an event sets",
+            (Place::End, _) => {
+                "do it in the function itself. This block only cleans up: it can change state and tell plugins something"
+            }
             (Place::Word, _) => "do it in the block that the word gets",
             (Place::Worker, Act::Pause) => {
                 "do what waits before or after calling the worker, and pass the value in"
@@ -299,6 +311,11 @@ struct Scan<'c, 'a, 't> {
     undone: Vec<(usize, usize, Span)>,
     /// `else undo` in a `single fn` whose error can't be handed on, and whether the function can fail at all.
     unsaid: Vec<(usize, Span, bool)>,
+    /// Each `always` that is right in the body of a function, by the address of its call, and the places of the others.
+    placed: HashSet<usize>,
+    misplaced: Vec<(usize, Span)>,
+    /// What each `wait(until: ..)` waits for: its steps, and whether it looks at something that others can change.
+    untils: Vec<(Id, std::ops::Range<usize>, Span, bool)>,
 }
 
 impl<'c, 'a> Scan<'c, 'a, 'c> {
@@ -316,6 +333,9 @@ impl<'c, 'a> Scan<'c, 'a, 'c> {
             covered: vec![],
             undone: vec![],
             unsaid: vec![],
+            placed: HashSet::new(),
+            misplaced: vec![],
+            untils: vec![],
             single: false,
             small: false,
         }
@@ -365,7 +385,19 @@ impl<'t> Scan<'_, '_, 't> {
     fn body(&mut self, body: &'t Body, place: Place) {
         self.locals = &body.locals;
         self.bound.clear();
-        self.block(&body.block, place);
+        self.function_body(&body.block, place);
+    }
+
+    /// A block that is a function, or runs like one. An `always` can stand in no other.
+    fn function_body(&mut self, block: &'t Block, place: Place) {
+        for statement in &block.statements {
+            if let StmtKind::Expr { value, .. } = &statement.kind
+                && let ExprKind::Call(call) = &value.kind
+            {
+                self.placed.insert(address(call));
+            }
+        }
+        self.block(block, place);
     }
 
     fn block(&mut self, block: &'t Block, place: Place) {
@@ -503,7 +535,7 @@ impl<'t> Scan<'_, '_, 't> {
                 place = Place::OnChange;
             }
         }
-        self.block(body, place);
+        self.function_body(body, place);
     }
 
     fn look(&mut self, entries: &'t [Entry], place: Place) {
@@ -591,7 +623,7 @@ impl<'t> Scan<'_, '_, 't> {
         match &value.kind {
             ExprKind::Small { body, .. } => {
                 let small = std::mem::replace(&mut self.small, true);
-                self.block(body, place);
+                self.function_body(body, place);
                 self.small = small;
             }
             ExprKind::Fn(Target::Decl(id)) => self.reach(*id, value.span, place),
@@ -754,6 +786,29 @@ impl<'t> Scan<'_, '_, 't> {
         else {
             return;
         };
+        if let Some(Some(input)) = call.inputs.first() {
+            if id == c.known.always {
+                if !self.placed.contains(&address(call)) {
+                    self.misplaced.push((self.unit.file, span));
+                }
+                let calls = std::mem::take(&mut self.calls);
+                self.function(input, Place::End);
+                self.calls = calls;
+                return self.step(None, Some(id), span, place);
+            }
+            if id == c.known.wait_until {
+                let first = self.unit.steps.len();
+                self.value(input, Place::Until);
+                let steps = first..self.unit.steps.len();
+                let mut moves = false;
+                each_expr(Part::Expr(input), &mut |value| {
+                    moves |=
+                        !matches!(value.kind, ExprKind::Decl(..)) && is_state(value, self.locals);
+                });
+                self.untils.push((self.id, steps, input.span, moves));
+                return self.step(None, Some(id), span, place);
+            }
+        }
         let is_fn = matches!(c.nodes[id], Node::Fn(_));
         let is_word = function.kind == FnKind::Word;
         for (at, input) in call.inputs.iter().enumerate() {
@@ -993,12 +1048,15 @@ impl Checker<'_> {
     pub(super) fn what_it_does(&mut self) {
         let mut undone = vec![];
         let mut unsaid = vec![];
+        let (mut misplaced, mut untils) = (vec![], vec![]);
         let mut units = vec![];
         for id in 0..self.decls.len() {
             let mut scan = Scan::new(self, id);
             scan.decl(&self.decls[id]);
             undone.extend(scan.undone);
             unsaid.extend(scan.unsaid);
+            misplaced.extend(scan.misplaced);
+            untils.extend(scan.untils);
             units.push(scan.unit);
         }
         self.acts = Acts {
@@ -1007,6 +1065,7 @@ impl Checker<'_> {
         };
         self.forbidden();
         self.undone_for_others(unsaid);
+        self.ends_and_waits(misplaced, untils);
         self.wait_circles();
         self.scopes_needed();
         let does = self.does_of_calls();
@@ -1464,6 +1523,39 @@ impl Checker<'_> {
                 )
             };
             self.error_in(file, "E048", span, message, fix);
+        }
+    }
+
+    /// Where an `always` can't stand, and a condition that stays as it is while somebody waits for it.
+    fn ends_and_waits(
+        &mut self,
+        misplaced: Vec<(usize, Span)>,
+        untils: Vec<(Id, std::ops::Range<usize>, Span, bool)>,
+    ) {
+        for (file, span) in misplaced {
+            self.error_in(
+                file,
+                "E103",
+                span,
+                "`always` runs when a function ends, so it stands right in the body of one",
+                "write it before the `if` or the loop, or move that part into a function of its own",
+            );
+        }
+        for (id, steps, span, moves) in untils {
+            let unit = &self.acts.units[id];
+            let reads = unit.steps[steps].iter().any(|step| {
+                step.act == Some(Act::Read) || step.to.is_some_and(|to| self.does(to, Act::Read))
+            });
+            let file = unit.file;
+            if !moves && !reads {
+                self.error_in(
+                    file,
+                    "E104",
+                    span,
+                    "This stays as it is while the function waits, because it uses no state",
+                    "wait for a `state`, such as `wait(until: running < 3)`, or for some time with `wait(300ms)`",
+                );
+            }
         }
     }
 

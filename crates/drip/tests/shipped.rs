@@ -46,6 +46,11 @@ fn a_form_does_what_a_person_expects() {
 }
 
 #[test]
+fn calls_wait_for_each_other_and_come_again() {
+    passes("flow", &["app.drip"], &["flow"], 7);
+}
+
+#[test]
 fn a_copy_is_edited_and_put_back() {
     passes("editing", &["app.drip"], &["edit"], 8);
 }

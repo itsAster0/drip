@@ -98,6 +98,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "flow",
+        about: "Limit calls, try them again, and spare a broken server",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "form",
         about: "Generated forms with validation and saved drafts",
         deps: &[],

@@ -957,7 +957,10 @@ impl<'t> Lower<'t> {
                 // Others wait for a `single fn`, so they get the error. Anything else is over with the whole event.
                 match pass {
                     Some(pass) if self.f.single => {
+                        // The engine ran each `always` when it took all back.
+                        let always = std::mem::take(&mut self.f.always);
                         self.fail_with(error, kind, *pass, None, handler.span);
+                        self.f.always = always;
                     }
                     _ => self.end(End::Quit),
                 }

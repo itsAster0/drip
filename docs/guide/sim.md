@@ -43,7 +43,7 @@ Use `test env` for build values. Simulation uses the app's limits and plugin set
 | Fault | What it means |
 |---|---|
 | `bug` | A bug in app code, such as reading past the end of a list |
-| `hang` | A task waits with nothing that can wake it, a screen stays blank, or an event hits the pause limit |
+| `hang` | A task waits with nothing that can wake it, also when the test waits in a `wait(until: sent)` that nothing makes true, a screen stays blank, or an event hits the pause limit |
 | `loop` | The same source or call with the same inputs asks 6 times in a row with no user action or timer between them |
 | `saved` | After `kill`, `saved` fails to open or can't be read |
 | `stuck` | A screen goes blank (not via root `back`) or an overlay stays open after trying Back and every control on it |

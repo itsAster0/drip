@@ -163,6 +163,9 @@ pub(crate) struct Known {
     /// The function, not the type of what `on` waits for
     pub own_event: Id,
     pub earlier: Id,
+    pub wait: Id,
+    pub wait_until: Id,
+    pub always: Id,
     pub older: Id,
     pub connected: Id,
     pub connection: Id,

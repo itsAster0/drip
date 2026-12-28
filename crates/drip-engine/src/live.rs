@@ -4,6 +4,7 @@
 //! It decides and keeps count. It never looks at a value: the [`Interpreter`] owns them all and runs the instructions, as
 //! docs/events.md says. Each call here goes on until every task waits for something.
 
+mod always;
 mod looks;
 mod notes;
 mod room;
@@ -146,6 +147,9 @@ struct Lines {
     log: u32,
     begins: u32,
     ends: u32,
+    /// `always` puts a block there, and the end of its function takes it away.
+    always_begins: u32,
+    always_ends: u32,
 }
 
 impl Lines {
@@ -154,6 +158,8 @@ impl Lines {
             log: vm.name("log"),
             begins: vm.name("span.begins"),
             ends: vm.name("span.ends"),
+            always_begins: vm.name(always::BEGINS),
+            always_ends: vm.name(always::ENDS),
         }
     }
 }
@@ -167,6 +173,8 @@ enum Job {
     Single,
     /// One of those in a `together`.
     Part,
+    /// The block of an `always` whose function didn't come to its end.
+    Always,
 }
 
 #[derive(Clone, Copy)]
@@ -193,6 +201,11 @@ enum Wait {
     },
     /// For all of its parts.
     Parts,
+    /// `wait(until: ..)`: until its condition is true. `since` says who waited first, and `seen` how much had changed when it looked last.
+    Until {
+        since: u64,
+        seen: u64,
+    },
 }
 
 struct Task {
@@ -229,6 +242,8 @@ struct Task {
     used: u64,
     /// As in [`Event`].
     set_off: bool,
+    /// It looks at the condition of its `wait(until: ..)` again: since when it waits, and the steps of its event before that.
+    looks: Option<(u64, u64)>,
 }
 
 impl Task {
@@ -360,7 +375,22 @@ struct Here<'a> {
 
 impl Hears for Here<'_> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        let Lines { log, begins, ends } = self.lines;
+        let Lines {
+            log,
+            begins,
+            ends,
+            always_begins,
+            always_ends,
+        } = self.lines;
+        if effect == always_begins {
+            if let Some(Told::Held(run)) = inputs.next() {
+                self.views.always.begins(run);
+            }
+            return;
+        }
+        if effect == always_ends {
+            return self.views.always.ends();
+        }
         if ![log, begins, ends].contains(&effect) {
             if self.views.told.len() < self.views.room {
                 self.views.told.add(effect, inputs);
@@ -496,7 +526,7 @@ pub struct Live<I> {
 }
 
 /// What happens from outside.
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
     pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
         let settings = module.settings;
@@ -727,6 +757,7 @@ impl<I: Interpreter> Live<I> {
                 return;
             }
             self.stop(out, |_, t| t.is(Job::Source, scope, source));
+            self.end_stopped(out);
         }
         let event = Event::new(scope, source, Vec::new());
         self.start(out, Job::Source, false, event);
@@ -777,6 +808,8 @@ impl<I: Interpreter + Draws> Live<I> {
         self.stop(out, |live, t| {
             !fits || full && t.version == oldest || live.is_idle(t)
         });
+        // They still need the version that they are from.
+        self.end_stopped(out);
         // They run in the new code. If the type of their input changed, they are dropped.
         let old = &self.versions[0];
         let same = |start: u32| new.start(start).is_some() && new.start(start) == old.start(start);
@@ -817,7 +850,7 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 }
 
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     /// Tells an app that asks for `App.wide`.
     fn tell_wide(&mut self, out: &mut impl Outside) {
         let start = self.vm.name("Window.wide");
@@ -1022,7 +1055,7 @@ fn here<'a>(
 }
 
 /// What is there.
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     /// Newest first.
     pub fn versions(&self) -> impl Iterator<Item = u64> {
         self.versions.iter().map(|v| v.number)
@@ -1085,7 +1118,7 @@ impl<I: Interpreter> Live<I> {
 }
 
 /// Tasks.
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     fn number(&mut self) -> u64 {
         self.next += 1;
         self.next - 1
@@ -1140,6 +1173,7 @@ impl<I: Interpreter> Live<I> {
             done: Vec::new(),
             used: 0,
             set_off: false,
+            looks: None,
         }
     }
 
@@ -1147,22 +1181,18 @@ impl<I: Interpreter> Live<I> {
     fn go(&mut self, out: &mut impl Outside, mut task: Task) {
         let quiet = task.quiet;
         let (mut rest, undone) = self.run(out, &mut task);
+        let seen = self.views.changes;
         // Before anything counts that it told.
         if let Rest::Single { start, scope } = rest
             && self.cannot_run(&task, scope, start)
         {
             rest = Rest::Bug;
         }
-        if self.views.has_told() {
-            // After a bug or an `Undo` it never happened.
-            if rest == Rest::Bug || undone {
-                self.views.forget_told();
-            }
-            for (effect, scope, inputs) in std::mem::take(&mut self.views.to_plugins) {
-                self.tell_plugin(out, effect, scope, inputs);
-            }
-            self.heard(out, &task);
+        // After a bug it never happened. After an `Undo` only what each `always` told is there.
+        if rest == Rest::Bug {
+            self.views.forget_told();
         }
+        self.pass_on(out, &task);
         // A bug takes back what this run changed.
         if rest != Rest::Bug && self.notes.has(task.notes, task.part) {
             self.changed = true;
@@ -1175,6 +1205,8 @@ impl<I: Interpreter> Live<I> {
                     self.wait_for_screen(screen, call);
                 } else if self.vm.text(effect) == LOCK {
                     self.lock(out, task);
+                } else if self.vm.text(effect) == always::UNTIL {
+                    self.wait_until(out, task, seen);
                 } else if self.pause(out, task, Wait::Call(call)) {
                     if self.vm.text(effect).starts_with(WORKER) {
                         let limit = self.settings.pool as usize;
@@ -1213,6 +1245,17 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
+    /// What the running task told goes on its way.
+    fn pass_on(&mut self, out: &mut impl Outside, task: &Task) {
+        self.views.always.counts(task.number);
+        if self.views.has_told() {
+            for (effect, scope, inputs) in std::mem::take(&mut self.views.to_plugins) {
+                self.tell_plugin(out, effect, scope, inputs);
+            }
+            self.heard(out, task);
+        }
+    }
+
     /// An answer in Drip gets one after the other, as an `on` does. It ends with the `scope` that told it. A screen, or the place of a
     /// source, isn't one: a tap goes on when its screen closes, and so does what it told.
     fn tell_plugin(&mut self, out: &mut impl Outside, effect: u32, scope: u64, inputs: Vec<Value>) {
@@ -1238,14 +1281,9 @@ impl<I: Interpreter> Live<I> {
     fn run(&mut self, out: &mut impl Outside, task: &mut Task) -> (Rest, bool) {
         let number = task.number;
         let mut undo = false;
+        let mut told = 0;
         loop {
-            // For a part, the first task of its event is another one, which waits. Closing a scope can stop that.
-            let first = self.tasks.iter().position(|t| t.number == task.event());
-            let mut used = match first {
-                _ if task.set_off => self.set_off,
-                Some(at) => self.tasks[at].used,
-                None => task.used,
-            };
+            let mut used = *self.used(task);
             used = used.saturating_add(self.tasks.len() as u64 * WAITING);
             let mut here = Here {
                 scopes: &self.scopes,
@@ -1258,13 +1296,9 @@ impl<I: Interpreter> Live<I> {
                 out: Some(out),
             };
             let rest = self.vm.run(number, &mut used, &mut here);
-            *match first {
-                _ if task.set_off => &mut self.set_off,
-                Some(at) => &mut self.tasks[at].used,
-                None => &mut task.used,
-            } = used;
+            *self.used(task) = used;
             // What it changed or told after its `Undo` counts.
-            let nothing = task.notes.is_none() && !self.views.has_told();
+            let nothing = task.notes.is_none() && self.views.told_so_far() == told;
             let undone = undo && rest == Rest::Stopped && nothing;
             undo = rest == Rest::Undo;
             match rest {
@@ -1282,10 +1316,26 @@ impl<I: Interpreter> Live<I> {
                 }
                 Rest::Undo => {
                     self.views.forget_told();
+                    self.end_undone(out, task);
+                    told = self.views.told_so_far();
                     self.undo(task);
                 }
                 rest => return (rest, undone),
             }
+        }
+    }
+
+    /// The steps that count for this running task. For a part, the first task of its event is another one, which waits. Closing a scope can
+    /// stop that.
+    fn used<'a>(&'a mut self, task: &'a mut Task) -> &'a mut u64 {
+        if task.set_off {
+            return &mut self.set_off;
+        }
+        let event = task.event();
+        match self.tasks.iter_mut().find(|t| t.number == event) {
+            // The event may have used up all of its own.
+            Some(first) if task.job != Job::Always => &mut first.used,
+            _ => &mut task.used,
         }
     }
 
@@ -1358,6 +1408,8 @@ impl<I: Interpreter> Live<I> {
     /// All tasks that can go on do, the one that waits longest first. Then come events that waited for an `on`.
     fn settle(&mut self, out: &mut impl Outside) {
         loop {
+            // Before anything else sees what their functions left behind, and while a scope that closed still has its state.
+            self.end_stopped(out);
             self.tidy(out);
             if std::mem::take(&mut self.changed) {
                 self.plan_after();
@@ -1382,6 +1434,8 @@ impl<I: Interpreter> Live<I> {
                     Wait::Undone => self.end(out, task, End::Undone),
                     _ => self.end(out, task, End::Bug),
                 }
+            } else if let Some(at) = self.next_until() {
+                self.look_again(out, at);
             } else if let Some(at) = self.queue.iter().position(|e| !busy(e.scope, e.start)) {
                 let event = self.queue.remove(at);
                 self.start(out, Job::On, false, event);
@@ -1501,6 +1555,7 @@ impl<I: Interpreter> Live<I> {
 
     /// The task is in no list any more.
     fn end(&mut self, out: &mut impl Outside, mut task: Task, end: End) {
+        self.keep_always(&task, end);
         // The last one was opened inside of the others.
         while let Some(at) = self.open.iter().rposition(|it| it.task == task.number) {
             let Open { call, there, .. } = self.open.remove(at);
@@ -1702,7 +1757,7 @@ impl<I: Interpreter> Live<I> {
 const WAITING: u64 = 100;
 
 /// Scopes and versions.
-impl<I: Interpreter> Live<I> {
+impl<I: Interpreter + Draws> Live<I> {
     /// Gives all states of a new scope their first values.
     fn open_states(
         &mut self,

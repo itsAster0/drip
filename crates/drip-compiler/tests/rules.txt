@@ -5274,3 +5274,60 @@ app:4:13: E075: `Pulse.lean` gives no number, so nothing can follow it
   4 |   box(move: Pulse.lean.follow([0: 0, 9: 1])) { text("Card") }
     |             ^^^^^^^^^^
   Fix: do something with it in a block: `on Pulse.lean { }`
+=== Events: an `always` stands right in a function
+--- good
+state running = 0
+fn work() {
+  running += 1
+  always { running -= 1 }
+  wait(1s)
+}
+--- bad
+state running = 0
+fn work(on: bool) {
+  if on {
+    running += 1
+    always { running -= 1 }
+  }
+  wait(1s)
+}
+--- says
+app:5:5: E103: `always` runs when a function ends, so it stands right in the body of one
+  5 |     always { running -= 1 }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write it before the `if` or the loop, or move that part into a function of its own
+=== Events: an `always` doesn't wait
+--- good
+state running = 0
+fn work() {
+  running += 1
+  always { running -= 1 }
+  wait(1s)
+}
+--- bad
+state running = 0
+fn work() {
+  running += 1
+  always { wait(1s)  running -= 1 }
+  wait(1s)
+}
+--- says
+app:4:12: E051: `wait` may pause, so it can't be used in `always { }`
+  4 |   always { wait(1s)  running -= 1 }
+    |            ^^^^^^^^
+  Fix: do it in the function itself. This block only cleans up: it can change state and tell plugins something
+=== Events: what `wait(until:)` waits for can change
+--- good
+state running = 0
+fn work() { wait(until: running == 0) }
+--- bad
+state running = 0
+fn work() {
+  let now = running
+  wait(until: now == 0)
+}
+--- says
+app:4:15: E104: This stays as it is while the function waits, because it uses no state
+  4 |   wait(until: now == 0)
+    |               ^^^^^^^^
+  Fix: wait for a `state`, such as `wait(until: running < 3)`, or for some time with `wait(300ms)`

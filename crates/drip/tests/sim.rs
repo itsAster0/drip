@@ -123,6 +123,47 @@ test "happy path works" {
 }
 
 #[test]
+fn finds_a_place_that_is_never_given_back() {
+    // Without the `always`, a call that fails or takes too long leaves `busy` at 1, and the next one waits for ever.
+    let code = |before: &str, after: &str| {
+        format!(
+            r#"
+effect Net {{ fetch() -> text! }}
+state busy = 0
+
+fn load() -> text! {{
+  wait(until: busy == 0)
+  busy += 1
+  {before}
+  let got = Net.fetch() else fail
+  {after}
+  return got
+}}
+
+fn try_it() {{ load() else {{ return }} }}
+
+test "two after each other" {{
+  answer(Net.fetch, "ready")
+  try_it()
+  try_it()
+}}
+screen Home() {{ text("busy {{busy}}") }}
+fn main() {{ open(Home()) }}
+"#
+        )
+    };
+    let path = temp_app("never_given_back", &code("", "busy -= 1"));
+    let out = run_sim(&path, &["--seed", "1", "--runs", "40"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("fault hang: a `wait(until: ..)`"), "{out:?}");
+
+    let path = temp_app("given_back", &code("always { busy -= 1 }", ""));
+    let out = run_sim(&path, &["--seed", "1", "--runs", "40"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("no faults"), "{out:?}");
+}
+
+#[test]
 fn finds_fetch_loop_without_false_alarm_on_distinct_inputs() {
     let looping = temp_app(
         "loop_bug",

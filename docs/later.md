@@ -70,7 +70,7 @@ each begins with a design.
 | 19 | [Motion between screens](#motion) | Keyed `for`, `shared: key` (same-screen and between screens, with the back gesture), `on scroll.past`, [springs](views.md#springs), [whole-screen transitions](views.md#screens-coming-and-going), [numbers that count](views.md#numbers-that-count) and a pager that shows its neighbours (`peek`) are there. Tried on one app with the rest, with frame times |
 | 20 | [A warning when a script holds up the screen](slow.md), while developing | [It's there](slow.md): thread CPU timing excluding GC, cheap sampling, phone log, `tools/android-edit`, `drip profile` and [the guide](guide/slow.md). Nothing in a release |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | [It's there](#cheaper-copies-for-workers): column and text blocks instead of a `Value` tree, with no `unsafe` and nothing changed in the language. Step 3 wasn't needed |
-| 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
+| 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. **Built** |
 | 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | [They're there](first-app.md). Only `drip`, nothing in the language |
 | 24 | [Files in folders](spec.md#files) | It's there. `use otp` finds `login/otp.drip` anywhere in the app |
 | 25 | [Scroll to a part from a script](views.md#scrolling-to-a-part) | It's there: `mark: key` and `where.show(key, at: .Center)` work on `list` (including unbuilt rows with unknown heights) and `scroll`, sideways and nested |
@@ -495,49 +495,11 @@ the next step if a real app misses frames on a phone.
 
 ## Always and flow
 
-**The gap:** a function that gets another one can already limit it or try it again, in plain Drip. But when a call is cancelled in the middle, nothing after it runs. A trial
-counted runs with `running += 1` before and `running -= 1` after, and after a `timeout` the count stayed at 1 for ever. Any "busy" flag that a script keeps has the same hole.
+**Built** on 28 December 2026. [`always`](spec.md#always) and [`wait(until:)`](spec.md#waiting-for-something) are in the language, because only the engine can do
+them. [`flow`](flow.md) is a plugin with limits, retries and a pause for a broken server. [The rules](live.md#rules) say what happens after a bug or `else undo`.
 
-```
-// In the plugin `flow`
-pub fn limited<T>(name: text, lanes: int, run: () -> T!) -> T! {
-  wait(until: (running[name] ?? 0) < lanes)
-  running[name] = (running[name] ?? 0) + 1
-  always { running[name] = (running[name] ?? 0) - 1 }
-  return run()
-}
-
-// In an app
-fn load(path: text) -> Page! { flow.limited("vtop", 3) { Http.get(path, cookies: cookies()) } }
-```
-
-**In the language**, because only the engine can do it:
-
-- **`always { }` runs once when its function ends, however that happens:** a `return`, a failure, a bug, `else undo`, a cancel or a closed scope. It counts from the line where
-  it stands. It can change state and can't pause or fail.
-- **`wait(until: ..)`** goes on when the condition is true. It looks again only when something that the condition reads has changed. Those that wait for the same thing go on one
-  after another, the one that waited longest first, and each sees what the one before changed.
-
-**In the plugin `flow`**, in Drip, so it can change over the air. An app has only the functions that it calls:
-
-| | What it does |
-|---|---|
-| `limited(name, lanes)` | At most so many at once with this name. With 1 it's a lock |
-| `retry(times)` | Tries again, and waits longer each time |
-| `pause_after(failures)` | Doesn't ask a broken server for a while |
-
-**To design first:** what `always` changes after a bug or `else undo`, which take back what the event did before, and in which order several of them run. What it does when its state is
-gone with the scope. How a condition that never comes true is found by `drip sim`. The rules go into [the model](../model/README.md).
-
-**One login for all pages needs none of it.** A `single fn` that signs in is shared by everyone who asks, and a page calls it when there is no session. A trial with three pages
-at once gave one login, also when an old session ended in the middle. Limit the request and not the page, so that a page that waits for the login holds no place.
-
-| Question | Decision | Why |
-|---|---|---|
-| A `queue` in the language, `at most 3` on a function, or a setting of `http`? | None of them | Each does one thing. With `always`, a few lines of Drip do it, and the next idea needs no new language |
-| Does `single fn` let calls with other inputs run at the same time? | No, it stays [as it is](spec.md#one-run-at-a-time) | "Never twice at once" is a promise that sign-in and sending rely on. One run for each input, joined by all who ask, is a `source` with inputs: `marks(term).get()` |
-| Does what the user waits for go first? | Not in the first version | A function doesn't know who waits. Taken up when a real app shows that it's needed |
-| One plugin, or one for each? | One, `flow` | They are used together, and what isn't called isn't in the app. Not `utils`: that name fits everything, so everything would end up there |
+**The gap was:** when a call is cancelled in the middle, nothing after it runs. A trial counted runs with `running += 1` before and `running -= 1` after, and after a
+`timeout` the count stayed at 1 for ever.
 
 ## Drip new and a nicer command line
 

@@ -544,6 +544,31 @@ ends the event. It only works where an effect can fail.
   `T!`, and a function that a `single fn` calls can't use `else undo`.
 - It can't take back what was sent to the phone or the network.
 
+### `always`
+
+```
+state sending = 0
+
+fn send(card: Card) -> nil! {
+  sending += 1
+  always { sending -= 1 }
+  Http.post(like_url(card)) else fail
+}
+```
+
+**The block runs once when the function around it ends, however that is:** with a value, a failure or a bug, by `else undo`, or because a `timeout` or a
+closed screen or scope stopped it. It counts from the line where it stands, and several run last one first.
+
+- It stands right in the body of a function, an `on` or another block that is a function, and not in an `if` or a loop.
+- It can change state and tell plugins something. It can't wait, use `else undo`, open or close a scope, or go to a screen or back.
+- The result is worked out before it, so `return sending` still counts this one.
+- **After a bug**, what changed since the last pause goes back first, and then the block runs. What it changes stays. One that began since that
+  pause doesn't run, because what stands before it never happened either.
+- **With `else undo`** it runs before all is taken back, and what it changed goes back too. So a count that went up and down is right in the end.
+- **Count with `+=` and `-=`**, on a state or on a field of a record. `busy = false` and `count[name] = ..` say what it is now, also for what others did
+  meanwhile.
+- It doesn't run when the phone ends the app. So don't keep such a count in a `saved`.
+
 ## Sources
 
 A `source` is state that is fetched, kept and fetched again when it gets old. It's how anything is cached.
@@ -572,7 +597,7 @@ saved source profile: Profile = fetch_profile() fresh for 6h
 - **With a `key`, a new answer is merged.** A record with the same key keeps its place in memory and gets
   the new fields, so views keep their state and only changed rows are drawn. Records that are gone leave
   the list. The same key twice in one answer is an error.
-- Fetches run at the same time, as many as are needed. A way to limit them is [planned](later.md#always-and-flow).
+- Fetches run at the same time, as many as are needed. `flow.limited` [limits them](flow.md).
 - `on courses.changed { changes => }` runs after a new answer differs from the last. Each change is
   `.Added(new)`, `.Removed(old)` or `.Changed(old, new)`, matched by `key`. The first answer isn't a change.
 - A field that the answer leaves out keeps its value. That is how `pinned` can belong to the app alone.
@@ -671,6 +696,7 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 - `on open` runs once, when the screen or view first shows.
 - `wait` counts from the moment that `Clock.now()` gives, and that stays the same until the script waits. So after work that took 30 ms,
   `wait(50ms)` needs only 20 more.
+- `wait(until: ..)` waits [for something that is true](#waiting-for-something).
 - **`on change` can't change state.** It only brings something outside in step, such as a notification or
   the calendar. So one change never sets off a row of others. It runs once after the event, not while
   drawing.
@@ -682,6 +708,16 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
   [effects that are only told](open.md#work-that-nobody-waits-for).
 - A plugin says what it sends: `effect Push { on opened: Note }`.
 - Work without a screen is a `job`, from a plugin. See [Words that make a name](#words-that-make-a-name).
+
+### Waiting for something
+
+`wait(until: sending < 3)` goes on when this is true, and at once when it is already.
+
+- It looks again when something that the app holds has changed, never by the clock. So `Clock.now()` in it doesn't build.
+- Those that wait go on one after another. The one that waited longest looks first, and each sees what the one before changed.
+- The condition only reads, and it has to use a state. A `let` of the function stays as it is, so it would wait for ever.
+- It has no limit of its own: `timeout(10s) { .. }` around it gives one.
+- `drip sim` says `hang` when a test waits for one and nothing is left that could make it true. On a page it says nothing, because a tap could still do it.
 
 ## Several things at once
 
@@ -1407,7 +1443,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
 which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
-`together` `ask` `page` `check` `log` `span` `exclusive` `busy`.
+`together` `ask` `page` `check` `log` `span` `exclusive` `busy` `always`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.

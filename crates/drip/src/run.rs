@@ -139,7 +139,7 @@ fn why_not(outcome: &Outcome) -> String {
             duration(*by)
         ),
         Outcome::TooLong(None) => format!("It waited {PAUSES} times and still didn't end"),
-        _ => "An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap"
+        _ => "An `else undo` stopped it, its scope closed, or what a `wait(until: ..)` waits for never came true. Write `event { }` around the call, as for a tap"
             .into(),
     }
 }
