@@ -22,7 +22,21 @@ import java.io.FileInputStream
 
 /** What the decoder reads. The [Player] closes it when it's over, also when it never got its turn. */
 internal interface Source : Closeable {
+    /** Whether it can go to another place. */
+    val jumps get() = true
+
+    /** Tells [heard] when a decoder can [attach]. */
+    fun open(heard: Heard) = heard.ready()
     fun attach(player: MediaPlayer)
+}
+
+/** Any thread may tell it. */
+internal interface Heard {
+    fun ready()
+
+    /** The decoder needs what doesn't come, now or ever. */
+    fun waits(yes: Boolean)
+    fun broken(why: Error)
 }
 
 /** Open from the start, so that it's still there at its turn when somebody makes room in the cache. */
@@ -69,6 +83,9 @@ internal object Player {
     var wanted = false
         private set
     private var ready = false
+
+    /** The decoder waits for the server. */
+    private var starved = false
     private var length: Long? = null
 
     /** Where it goes, until it's there. */
@@ -135,7 +152,8 @@ internal object Player {
     }
 
     fun seek(to: Long): Error? {
-        if (item == null) return nothing
+        val source = item?.source ?: return nothing
+        if (!source.jumps) return Error.Failed("This server only sends sound from its start")
         val place = to.coerceIn(0, length ?: Long.MAX_VALUE)
         target = place
         if (ready) media!!.seekTo(place, MediaPlayer.SEEK_CLOSEST)
@@ -149,7 +167,7 @@ internal object Player {
         val before = speed
         speed = rate
         // Android starts a paused player when it gets a speed.
-        if (state == State.Playing && !hurry()) {
+        if (ready && wanted && !hurry()) {
             speed = before
             return Error.Failed("This phone can't play it at this speed")
         }
@@ -169,6 +187,27 @@ internal object Player {
         ready = false
         length = null
         target = null
+        next.source.open(object : Heard {
+            private fun main(run: () -> Unit) {
+                handler.post { if (item === next) run() }
+            }
+            override fun ready() = main { attach(next.source) }
+            override fun waits(yes: Boolean) = main {
+                starved = yes
+                still = -1
+                handler.removeCallbacks(silence)
+                if (yes) handler.post(silence)
+                if (!yes && ready && wanted && state == State.Loading) {
+                    state = State.Playing
+                    changed()
+                }
+            }
+            override fun broken(why: Error) = main { this@Player.broken(why) }
+        })
+        changed()
+    }
+
+    private fun attach(source: Source) {
         val player = MediaPlayer()
         media = player
         // What an older one still says is about something that is gone.
@@ -186,18 +225,39 @@ internal object Player {
         }
         player.setAudioAttributes(sound)
         try {
-            next.source.attach(player)
+            source.attach(player)
             player.prepareAsync()
         } catch (_: Exception) {
-            return broken(Error.Failed("This can't be played"))
+            broken(Error.Failed("This can't be played"))
         }
-        changed()
+    }
+
+    /** Where it was at the last look. */
+    private var still = -1L
+
+    /** A decoder waits long before the user hears it, because it has some seconds of its own. So this looks whether it still moves. */
+    private val silence = object : Runnable {
+        override fun run() {
+            if (!starved) return
+            if (state == State.Playing) {
+                val at = at()
+                if (at == still) {
+                    state = State.Loading
+                    changed()
+                }
+                still = at
+            }
+            handler.postDelayed(this, 500)
+        }
     }
 
     private fun prepared() {
         ready = true
         length = media!!.duration.toLong().takeIf { it > 0 }
-        target?.let { seek(it) }
+        target?.let {
+            target = null
+            seek(it)
+        }
         if (!wanted) {
             state = State.Paused
         } else if (!play()) {
@@ -280,6 +340,8 @@ internal object Player {
         media?.release()
         media = null
         ready = false
+        starved = false
+        handler.removeCallbacks(silence)
         target = null
     }
 

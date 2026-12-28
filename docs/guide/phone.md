@@ -76,6 +76,9 @@ screen Lesson() {
 }
 ```
 
+With `needs AudioWeb("talk.example")`, `AudioWeb.play("/one.ogg", title: "One")` and `AudioWeb.append("/two.ogg")` do the same for the web. It loads
+while it plays, and waits up to half a minute for a network that went away.
+
 It goes on when the user leaves the app, with buttons in a notification and on the lock screen. `Audio.append` adds what comes next.
 Also `resume`, `seek(30s)`, `speed(1.5)`, `stop` and `Audio.now()`, which says where it is after coming back. Another app's sound, a call or
 headphones that come out pause it. In a test, `audio.lasts(1m)` and `Clock.move(1m)` go to the next one. See [sound.md](../sound.md#one-player).

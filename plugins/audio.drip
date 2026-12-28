@@ -36,6 +36,13 @@ pub effect Audio {
   on changed: Position
 }
 
+/// The same player with sound of the web, over `https`. It loads while it plays, and keeps nothing. When the network goes away it waits half a
+/// minute for it.
+pub effect AudioWeb(host: text) {
+  play(url: text, title: text = "", by: text = "") -> nil!
+  append(url: text, title: text = "", by: text = "") -> nil!
+}
+
 // Stand-in for `drip test` and `drip sim`: it moves with the clock of the test, and goes from one to the next.
 state fake: State = .Idle
 state fake_at = 0s
@@ -124,4 +131,9 @@ test answer Audio {
     fake_waiting = 0
   }
   now() -> Position { fake_now() }
+}
+
+test answer AudioWeb {
+  play(url: text, title: text, by: text) -> nil! { fake_start(title, by) else fail }
+  append(url: text, title: text, by: text) -> nil! { fake_append(title, by) else fail }
 }

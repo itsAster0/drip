@@ -1017,6 +1017,32 @@ test "the phone says no, and tells how far it is" {
     assert!(!manifest.contains("POST_NOTIFICATIONS") && !manifest.contains("INTERNET"));
     good(&dir, &["test", "main.drip"]);
     good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+    // The web is in the same list, and alone needs the right for it.
+    let web = r#"use audio
+needs AudioWeb("talk.example")
+screen Home() {
+  button("Listen") {
+    AudioWeb.play("/one.ogg", title: "One", by: "Lee") else { return }
+    AudioWeb.append("https://talk.example/two.ogg") else { return }
+  }
+}
+fn main() { open(Home()) }
+test "two talks" {
+  audio.lasts(10m)
+  open(Home())
+  press("Listen")
+  Clock.move(11m)
+  check(Audio.now().index == 1 && Audio.now().at == 1m)
+}"#;
+    native(web);
+    good(&dir, &["test", "main.drip"]);
+    let (code, out, err) = run(
+        &dir,
+        &["release", "main.drip", "out/AndroidManifest.xml", "--try"],
+    );
+    let said = format!("{out}{err}");
+    assert!(code != 0 && said.contains("INTERNET"), "{said}");
+    native(app);
     // An app that lost the service from its manifest would never play anything.
     let (code, out, err) = run(
         &dir,

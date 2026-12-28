@@ -29,11 +29,12 @@ sample to avoid truncation, up to 4 MiB total).
 
 ## One player
 
-Files work. The web is next.
-
 ```
 use audio
+needs AudioWeb("talk.example")
 Audio.file(chosen.image, title: "Arrival")
+AudioWeb.play("/one.ogg", title: "One", by: "Lee")
+AudioWeb.append("/two.ogg")
 Audio.append(chosen.image)
 Audio.pause()
 Audio.seek(30s)
@@ -46,13 +47,17 @@ on Audio.changed { p => elapsed = p.at }
 
 What a script can count on:
 
-- `Audio.file` ends when the first sound plays. A phone call or an app that isn't open gives `.Denied`.
+- `Audio.file` and `AudioWeb.play` end when the first sound plays. A phone call or an app that isn't open gives `.Denied`.
 - A new start begins with speed 1. The speed stays for all that were appended.
 - Commands fail with a text when nothing plays. `stop` never does.
-- `seek` stays between 0 and the end.
+- `seek` stays between 0 and the end. A web server without ranges refuses it.
 - After five minutes paused the player lets go of everything and is `.Idle`. The phone counts them while it's awake.
 - A file is opened when it's given, so it plays at its turn also when the cache has lost it since.
 - A swipe that takes the app away ends what is paused. What plays goes on.
+- **When the network goes away**, what is loaded plays on: up to three blocks, or 24 seconds of 128 kbit/s. Then it's `.Loading`. When the
+  network is back within half a minute, it goes on at the same place by itself. After that it's `.Failed`, with the place in `at`, and the list is
+  gone. So a script can start again and `seek` there. While it's paused, the half minute doesn't run.
+- One appended from the web is asked for at its turn, so a wrong address shows only then, as `.Failed`.
 - In a test, `audio.lasts(1m)` says how long each one is, and `Clock.move` goes on to the next.
 
 Like Http(host: text) and Sockets(wss: text), AudioWeb(host: text) requires
@@ -103,11 +108,12 @@ thread using HttpsURLConnection with identity encoding and 128 KiB byte ranges.
 Verify 206 Content-Range, length and any strong ETag (If-Range). Reuse connections.
 Fail on changed content or a 200 after a 206. Start decoding with the first block.
 Keep four blocks including up to three ahead. Seek cancels stale reads. On initial 200
-stream sequentially through the same window, report unknown size if needed,
-reject seeks outside it and fail if the decoder requires random access.
-No total size limit. Disconnect on cancellation or 30 s idle. Denial gives
+stream sequentially through about four blocks, one of them behind, report unknown size,
+reject seeks and fail if the decoder requires random access.
+No total size limit. Disconnect on cancellation. A stream without ranges stays connected while paused, because
+it can't be asked for again, and ends with the five minutes. At 32 kbit/s a block lasts 32 s, so 30 s idle would cut it off. Denial gives
 .Denied, offline before sending .Offline, timeout .TimedOut, bad input .Failed(message).
-Later faults stop the list and publish .Failed. [Native](native.md) already has
+Later faults stop the list and publish .Failed. No answer, a broken connection, 408, 429 and 5xx are tried again until the decoder has waited 30 s. [Native](native.md) already has
 Tries, events, services and files. Use [listener counts](sensors.md) for progress.
 
 ## Commits and checks

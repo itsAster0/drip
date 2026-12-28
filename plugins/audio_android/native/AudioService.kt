@@ -22,6 +22,12 @@ import plugin.audio.State
 /** Keeps the app alive while something plays, and shows the user what that is. What it does is up to the [Player]. */
 internal class AudioService : Service() {
     private lateinit var session: MediaSession
+
+    /**
+     * Another for each service. When a notification goes, Android's own app for them may press `stop` for whatever has its number by then, and that
+     * would end the next start.
+     */
+    private val id = FIRST + starts++
     private val news by lazy { getSystemService(NotificationManager::class.java) }
 
     /** Whether Android has the notification. The first one goes with `startForeground`. */
@@ -40,7 +46,7 @@ internal class AudioService : Service() {
                 override fun onStop() = press(STOP)
                 override fun onCustomAction(action: String, extras: Bundle?) = press(action)
                 override fun onSeekTo(pos: Long) {
-                    Player.seek(pos)
+                    if (one === this@AudioService) Player.seek(pos)
                 }
             })
             setSessionActivity(opens())
@@ -49,6 +55,8 @@ internal class AudioService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Android still brings the starts that it had for one that has ended itself. They count for the next.
+        if (one !== this) return START_NOT_STICKY
         intent?.action?.let { press(it) }
         // Stopped before it began, or a button of a notification that is older than this process.
         if (Player.item == null) end() else if (!shown) show()
@@ -56,6 +64,8 @@ internal class AudioService : Service() {
     }
 
     private fun press(what: String, play: Boolean = !Player.wanted) {
+        // What was meant for a sound that is over by now.
+        if (one !== this) return
         if (what == STOP) Player.stop() else if (what == TOGGLE) if (play) Player.resume() else Player.pause()
     }
 
@@ -87,10 +97,10 @@ internal class AudioService : Service() {
             // Without a length the phone shows no bar.
             .putLong(MediaMetadata.METADATA_KEY_DURATION, now.length ?: -1).build())
         val notification = notification(item)
-        if (shown) return news.notify(ID, notification)
+        if (shown) return news.notify(id, notification)
         try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            else startForeground(ID, notification)
+            if (Build.VERSION.SDK_INT >= 29) startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            else startForeground(id, notification)
             shown = true
         } catch (_: IllegalStateException) {
             // Since Android 12: the user left the app in this very moment.
@@ -147,7 +157,8 @@ internal class AudioService : Service() {
     }
 
     companion object {
-        private const val ID = 0x44726961
+        private const val FIRST = 0x44726961
+        private var starts = 0
         private const val CHANNEL = "drip.audio"
         private const val TOGGLE = "toggle"
         private const val STOP = "stop"

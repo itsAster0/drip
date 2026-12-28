@@ -2,6 +2,7 @@
 use audio
 use pictures
 needs Pictures("a.example.com")
+needs AudioWeb("a.example.com")
 
 state now = "nothing"
 state problem = "none"
@@ -23,6 +24,12 @@ screen Home() {
       return
     }
     Audio.file(file, title: "Arrival", by: "Lee") else err {
+      problem = err.message
+      return
+    }
+  }
+  button("Web") {
+    AudioWeb.play("/long", title: "Arrival") else err {
       problem = err.message
       return
     }

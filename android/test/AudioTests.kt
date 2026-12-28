@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import drip.plugin.App
+import drip.plugin.Error
 import drip.plugin.Image
 import drip.plugin.Kinds
 import drip.plugin.Outlet
@@ -22,31 +23,37 @@ import drip.plugin.Tries
 import plugin.audio.Position
 import plugin.audio.State
 import plugin.audio_android.AudioAnswer
+import plugin.audio_android.AudioWebAnswer
+import plugin.audio_android.Heard
 import plugin.audio_android.Player
+import plugin.audio_android.WebSource
 import java.io.File
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** A quiet tone as a WAV file, 16000 bytes for each second. */
-internal fun tone(seconds: Double): ByteArray {
-    val count = (seconds * 8000).toInt()
+/** A quiet tone as a WAV file, with two bytes for each of the [rate] steps in a second. */
+internal fun tone(seconds: Double, rate: Int = 8000): ByteArray {
+    val count = (seconds * rate).toInt()
     val out = ByteBuffer.allocate(44 + count * 2).order(ByteOrder.LITTLE_ENDIAN)
     out.put("RIFF".toByteArray()).putInt(36 + count * 2).put("WAVEfmt ".toByteArray()).putInt(16)
-    out.putShort(1).putShort(1).putInt(8000).putInt(16000).putShort(2).putShort(16)
+    out.putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
     out.put("data".toByteArray()).putInt(count * 2)
-    for (i in 0 until count) out.putShort((sin(i * 2 * PI * 440 / 8000) * 2000).toInt().toShort())
+    for (i in 0 until count) out.putShort((sin(i * 2 * PI * 440 / rate) * 2000).toInt().toShort())
     return out.array()
 }
 
 /** Asks the plugin without a script, in an app that is open. */
-internal class Listening(val world: World, hosts: String = "") : Outlet {
+internal class Listening(val world: World, hosts: String = "a.example.com") : Outlet {
     val app = App(world.activity.applicationContext).also { it.outlet = this }
     val audio = AudioAnswer(app)
+    val audioWeb = AudioWebAnswer(app)
     private val answers = LinkedBlockingQueue<String>()
     val events = CopyOnWriteArrayList<Record>()
     private val effect = "test $hosts".trim()
@@ -282,6 +289,224 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the place") { renderer.view.words().any { Regex("now playing 0 after ([4-9]|1\\d) s") in it } }
         player()!!.actions[0].actionIntent.send()
         shows("now paused")
+        same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "troubles")
+    },
+)
+
+private const val BLOCK = 128 * 1024
+
+/** As a server with parts does it. [asked] hears which one was wanted. */
+private fun parts(sound: ByteArray, tag: String = "\"one\"", asked: (String) -> Unit = {}): (Asked) -> Reply = { it ->
+    val range = it.headers["range"]!!
+    asked(range)
+    val (from, to) = range.removePrefix("bytes=").split('-').map(String::toInt)
+    val last = minOf(to, sound.size - 1)
+    Reply(206, sound.copyOfRange(from, last + 1), listOf("ETag: $tag", "Content-Range: bytes $from-$last/${sound.size}"))
+}
+
+private const val SECOND = 192_000
+
+/** With so many bytes for each second, what the phone has at once is over after some seconds: four blocks, and up to 4 MB of a WAV file in Android's decoder. */
+private fun loud(seconds: Double) = tone(seconds, SECOND / 2)
+
+private fun Listening.web(path: String, title: String = "") = ask { audioWeb.play(it, "https://a.example.com$path", title, "") }
+private fun Listening.webAdds(path: String) = ask { audioWeb.append(it, "https://a.example.com$path", "", "") }
+
+val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "audio from the web asks for a part at a time, and for the one that is needed" to {
+        Listening(this).run {
+            val sound = loud(40.0)
+            val ranges = CopyOnWriteArrayList<String>()
+            val heads = CopyOnWriteArrayList<Map<String, String>>()
+            val serve = parts(sound) { ranges += it }
+            Web.answer = { heads += it.headers; serve(it) }
+            same("ok", web("/one", "Arrival"))
+            same(40_000L, now().length)
+            same("ok", pause())
+            // What nobody hears yet costs nothing.
+            val rests = (1..10).any {
+                val before = ranges.size
+                SystemClock.sleep(1500)
+                before == ranges.size
+            }
+            check(rests && ranges.size in 4..48) { "it asks on while it's paused: ${ranges.size} of ${sound.size / BLOCK + 1} parts" }
+            same("bytes=0-${BLOCK - 1}", ranges[0])
+            same("identity", heads[0]["accept-encoding"])
+            same(null, heads[0]["if-range"])
+            same("\"one\"", heads[1]["if-range"])
+            check(heads.all { "cookie" !in it && "authorization" !in it }) { "it says who asks" }
+            ranges.clear()
+            same("ok", ask { audio.seek(it, 37_000) })
+            until("the part there") { ranges.any { it.startsWith("bytes=${37 * SECOND / BLOCK * BLOCK}-") } }
+            same("ok", webAdds("/two"))
+            same("ok", resume())
+            until(State.Playing, index = 1)
+            check(now().at < 2000) { "the next one begins at ${now().at}" }
+        }
+    },
+    "audio from the web waits for a network that comes back, and gives up on one that doesn't" to {
+        Listening(this).run {
+            val before = WebSource.patience
+            try {
+                Web.answer = parts(loud(25.0))
+                audio.listening("Audio.changed", true)
+                same("ok", web("/one"))
+                same("ok", ask { audio.speed(it, 2.0) })
+                Web.online = false
+                until("some sound") { now().at > 1000 }
+                until(State.Loading)
+                val at = now().at
+                check(at in 1000..20_000) { "it had something to play until $at" }
+                SystemClock.sleep(1500)
+                same(State.Loading, now().state)
+                Web.online = true
+                until(State.Playing)
+                check(now().at in at - 200..at + 1500) { "it went on at ${now().at} after $at" }
+                until(State.Ended)
+                same(25_000L, now().at)
+
+                WebSource.patience = 1500
+                same("ok", web("/one"))
+                same("ok", webAdds("/two"))
+                Web.online = false
+                until(State.Failed)
+                check(now().at in 500..20_000) { "the place is lost: ${now()}" }
+                same("failed 4 Nothing is playing", webAdds("/three"))
+                until("the end of the service") { player() == null && service() == null }
+                same("failed 0", web("/one"), "offline")
+            } finally {
+                Web.online = true
+                WebSource.patience = before
+                audio.listening("Audio.changed", false)
+            }
+        }
+    },
+    "audio from the web refuses what isn't what it asked for" to {
+        Listening(this).run {
+            val sound = loud(12.0)
+            val good = parts(sound)
+            same("failed 2", ask { audioWeb.play(it, "https://b.example.com/one", "", "") }, "a server that isn't in needs")
+            same("failed 2", ask { audioWeb.append(it, "http://a.example.com/one", "", "") }, "without a safe connection")
+            same("failed 4 This address can't be used", ask { audioWeb.play(it, "https://me:secret@a.example.com/one", "", "") })
+            same("failed 4 This address can't be used", web("/" + "a".repeat(4096)))
+            Web.answer = { Reply(404) }
+            same("failed 4 The server has no sound here (404)", web("/one"))
+            Web.asked.clear()
+            Web.answer = { Reply(302, headers = listOf("Location: https://a.example.com/two")) }
+            same("failed 4 The server has no sound here (302)", web("/one"))
+            same(1, Web.asked.size, "it followed: ${Web.asked}")
+            for (range in listOf("bytes 1-${BLOCK}/${sound.size}", "bytes 0-9/${sound.size}", "bytes 0-${BLOCK - 1}/*", "", "bytes 0-${BLOCK - 1}/99999999999999999999")) {
+                Web.answer = { Reply(206, sound.copyOf(BLOCK), listOf("Content-Range: $range")) }
+                same("failed 4 The server sends another part than was asked for", web("/one"), range)
+            }
+            Web.answer = { good(it).let { all -> Reply(206, all.body, all.headers, cut = true) } }
+            same("failed 4 The connection broke off", web("/one"))
+            Web.answer = parts("this is no sound".toByteArray())
+            same("failed 4 This can't be played", web("/one"))
+            same("failed 4 The connection to the server isn't safe", Listening(world, "wrong.example.com").run { ask { audioWeb.play(it, "https://wrong.example.com/one", "", "") } })
+            // Another file under the same address, in the middle.
+            for (other in listOf<(Asked) -> Reply>(parts(sound, "\"two\""), parts(sound + sound), { Reply(200, sound) })) {
+                Web.answer = { (if (it.headers["range"]!!.startsWith("bytes=0-")) good else other)(it) }
+                // The decoder may get there before the first sound, and then the start hears of it.
+                val said = web("/one")
+                check(said == "ok" || said == "failed 4 The sound on the server has changed") { "$said" }
+                until(State.Failed)
+            }
+        }
+    },
+    "audio from a web server without parts plays from its start" to {
+        Listening(this).run {
+            Web.answer = { Reply(200, loud(9.0)) }
+            same("ok", web("/one"))
+            same("failed 4 This server only sends sound from its start", ask { audio.seek(it, 1000) })
+            same("ok", ask { audio.speed(it, 2.0) })
+            until("some sound") { now().at > 3000 }
+            same("ok", pause())
+            SystemClock.sleep(500)
+            same("ok", resume())
+            until(State.Ended)
+            // It breaks off, and can't be asked for the rest.
+            Web.answer = { Reply(200, loud(9.0), cut = true) }
+            same("ok", web("/one"))
+            until(State.Failed)
+        }
+    },
+    "audio from a web server without parts keeps what comes while the decoder looks back" to {
+        val sound = ByteArray(6 * BLOCK) { (it / BLOCK).toByte() }
+        val back = CountDownLatch(1)
+        Web.raw = { _, _, _, _, out, _ ->
+            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${sound.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            // The fourth block is on its way when the decoder goes back to the first.
+            out.write(sound, 0, 3 * BLOCK + 9)
+            out.flush()
+            back.await(10, TimeUnit.SECONDS)
+            out.write(sound, 3 * BLOCK + 9, sound.size - 3 * BLOCK - 9)
+            true
+        }
+        val source = WebSource(URL("https://a.example.com/one")) {}
+        try {
+            val ready = CountDownLatch(1)
+            var broken: Any? = null
+            source.open(object : Heard {
+                override fun ready() = ready.countDown()
+                override fun waits(yes: Boolean) = Unit
+                override fun broken(why: Error) {
+                    broken = why
+                }
+            })
+            check(ready.await(10, TimeUnit.SECONDS)) { "no first block" }
+            val byte = ByteArray(1)
+            fun at(block: Int): Int = source.readAt(block.toLong() * BLOCK, byte, 0, 1).also { same(block, byte[0].toInt()) }
+            at(1)
+            SystemClock.sleep(500)
+            at(0)
+            back.countDown()
+            SystemClock.sleep(500)
+            for (block in 1..5) at(block)
+            same(null, broken)
+        } finally {
+            back.countDown()
+            Web.raw = null
+            source.close()
+        }
+    },
+    "audio from the web stops asking when nobody waits for it" to {
+        Listening(this).run {
+            Web.left.clear()
+            val hangs = CountDownLatch(1)
+            Web.raw = { _, path, _, body, _, _ ->
+                hangs.countDown()
+                // Ends when the phone hangs up.
+                runCatching { body.read() }
+                Web.left += path
+                true
+            }
+            val call = begin { audioWeb.play(it, "https://a.example.com/one", "", "") }
+            check(hangs.await(10, TimeUnit.SECONDS)) { "nobody asked" }
+            same(State.Loading, now().state)
+            onEngine { app.cancelled(call) }
+            until(State.Idle)
+            until("the phone to hang up") { "/one" in Web.left }
+            // Another start does the same to the first, and tells it.
+            begin { audioWeb.play(it, "https://a.example.com/two", "", "") }
+            until("the question") { now().state == State.Loading }
+            val file = file("one", 5.0)
+            begin { audio.file(it, Image(file), "", "") }
+            same(listOf("failed 4 It was stopped", "ok"), listOf(next(), next()))
+            same(State.Playing, now().state)
+            Web.raw = null
+        }
+    },
+    "audio_app: web sound goes on without the app" to {
+        Web.answer = parts(loud(60.0))
+        press("Web")
+        shows("now playing 0 after 1 s")
+        restart {
+            // Longer than what was there when the app ended.
+            SystemClock.sleep(7000)
+            check(Player.now().let { it.state == State.Playing && it.at > 7000 }) { "it ended with the app: ${Player.now()}" }
+        }
+        until("the place") { renderer.view.words().any { Regex("now playing 0 after ([89]|1\\d) s") in it } }
         same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "troubles")
     },
 )
