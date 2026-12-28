@@ -1067,6 +1067,19 @@ fn rules_moments_hours_cancel_and_remind_in_dashboard() {
     assert_eq!(real.state().remind, None);
     owner.page().has("Phones outside a rule warn never");
 
+    owner.does(
+        &[
+            ("what", "guard"),
+            ("channel", "beta"),
+            ("guard", "5% 3x from 1000"),
+        ],
+        &[
+            "Now no release of <code>beta</code> stops by itself",
+            "a release of <code>beta</code> stops by itself when 5 of 100 starts are bad, and 3 times as many as with the release before, from 1000 starts on",
+        ],
+    );
+    owner.page().has("value=\"5% 3x from 1000\"");
+
     // Validation & XSS escaping: invalid rule, `<script>` in rule, bad steps/at/remind -> 422, no unescaped `<script>`.
     let (page, before) = (owner.page(), real.book().count());
     let past_at = when(now_secs - 3600);
@@ -1104,6 +1117,10 @@ fn rules_moments_hours_cancel_and_remind_in_dashboard() {
         (
             &[("what", "remind"), ("remind", "5m")],
             "<code>1d</code> to <code>365d</code>",
+        ),
+        (
+            &[("what", "guard"), ("channel", "main"), ("guard", "2%")],
+            "<code>2% 2x from 200</code>",
         ),
         (&[("what", "cancel"), ("channel", "main")], "no waiting"),
     ] {

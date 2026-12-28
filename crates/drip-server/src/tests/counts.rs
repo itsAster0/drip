@@ -83,3 +83,96 @@ fn measure_counts_http() {
     let store = Folder::new(&r._temp.0.join("home/store")).unwrap();
     assert_eq!(store.list_deep("counts", 2).unwrap().len(), 1);
 }
+
+/// Phones `from..to` say how often they started this release today, and how often that went wrong.
+fn told(
+    keeper: &Keeper,
+    counts: &crate::counts::Counts,
+    release: u64,
+    phones: std::ops::Range<u64>,
+    starts: u64,
+    bad: u64,
+) {
+    let day = &when((keeper.now)())[..10];
+    for id in phones {
+        let msg = release << 32 | id;
+        let body = format!(
+            "drip counts 1\nmsg {msg:016x}\napp {APP}\nrelease {release}\nday {day}\nid {id:032x}\nid_source random\nstarts {starts}\nbad {bad}\nbug_starts {bad}\ncrashes 0\n"
+        );
+        counts.take(keeper, APP, body.as_bytes()).unwrap();
+    }
+}
+
+#[test]
+fn a_bad_release_stops_by_itself_until_somebody_gives_it_again() {
+    let temp = Temp::new("guard");
+    let mut k = with_releases(&temp.0, 2);
+    let counts = crate::counts::Counts::default();
+    let oldest = NOW / 86_400 - 30;
+    let look = |k: &Keeper| counts.stop_bad(k, APP, oldest).unwrap();
+    ask(&k, "new main 10, 100 after 2d").unwrap();
+    ask(&k, "guard main 2% 2x from 200").unwrap();
+    let dev = quick_dev("Ann");
+    dev.send(&k, &dev.release(&state(&k), 3, 3)).unwrap();
+    assert_eq!(shown(&k, "main", "next"), Some((3, Some(10))));
+
+    // 1 of 100 is bad with the one before, and at first with this one too.
+    told(&k, &counts, 2, 0..99, 10, 0);
+    told(&k, &counts, 2, 99..100, 10, 10);
+    told(&k, &counts, 3, 0..99, 4, 0);
+    told(&k, &counts, 3, 99..100, 4, 4);
+    k.now = Box::new(|| NOW + 86_400);
+    let before = k.book(APP).unwrap().count();
+    look(&k);
+    assert_eq!(k.book(APP).unwrap().count(), before);
+
+    // Then four more phones have trouble. It's the same whether the counts are still in memory or in files.
+    told(&k, &counts, 3, 100..104, 4, 3);
+    counts.flush(&k).unwrap();
+    look(&k);
+    assert_eq!(shown(&k, "main", "next"), None);
+    assert_eq!(main_has(&k), Some(2));
+    let book = k.book(APP).unwrap();
+    assert_eq!(book.count(), before + 1);
+    let last = crate::words::told(&book).pop().unwrap();
+    assert_eq!(last.by, crate::COUNTS);
+    assert_eq!(
+        last.what,
+        "stopped release 3, version 1.2 in `main`: 16 of 416 starts were bad, and 10 of 1000 with the one before"
+    );
+
+    // Whoever gives it again has decided.
+    ask(&k, "give main 3 50").unwrap();
+    look(&k);
+    assert_eq!(shown(&k, "main", "next"), Some((3, Some(50))));
+
+    // Nobody can say it from outside, and it's off when somebody says so.
+    assert!(ask(&k, "bad main 3 200 200 0 0").is_err());
+    dev.send(&k, &dev.release(&state(&k), 4, 4)).unwrap();
+    told(&k, &counts, 4, 0..60, 4, 4);
+    ask(&k, "guard main off").unwrap();
+    look(&k);
+    assert_eq!(shown(&k, "main", "next"), Some((4, Some(10))));
+    ask(&k, "guard main 2% 2x from 200").unwrap();
+    // One for all phones only a person takes back.
+    ask(&k, "share main 100").unwrap();
+    look(&k);
+    assert_eq!(main_has(&k), Some(4));
+}
+
+#[test]
+fn a_guard_holds_while_a_plan_goes_on() {
+    let temp = Temp::new("guard-plan");
+    let mut k = with_releases(&temp.0, 2);
+    let counts = crate::counts::Counts::default();
+    ask(&k, "new main 10, 100 after 1d").unwrap();
+    ask(&k, "guard main 2% 2x from 200").unwrap();
+    let dev = quick_dev("Ann");
+    dev.send(&k, &dev.release(&state(&k), 3, 3)).unwrap();
+    told(&k, &counts, 3, 0..50, 4, 4);
+    k.now = Box::new(|| NOW + 3_600);
+    counts.stop_bad(&k, APP, NOW / 86_400 - 30).unwrap();
+    k.now = Box::new(|| NOW + 2 * 86_400);
+    k.tick().unwrap();
+    assert_eq!((main_has(&k), shown(&k, "main", "next")), (Some(2), None));
+}

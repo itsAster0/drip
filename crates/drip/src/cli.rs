@@ -381,6 +381,8 @@ pub enum Command {
   drip channel main.drip main --share \"10, 50 after 6h\" --steps \"mon-fri 9-17\"
   drip channel main.drip main 42.7 --at \"2026-12-28 09:00\"
   drip channel main.drip main --stop
+  drip channel main.drip main --stop-bad on
+  drip channel main.drip main --stop-bad \"5% 3x from 1000\"
   drip channel main.drip --remind 30d")]
     Channel(Channel),
 
@@ -741,6 +743,9 @@ pub struct Channel {
     /// Stop the release that is on its way
     #[arg(long, group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
     pub stop: bool,
+    /// Stop a release on its way by itself when too many starts are bad: `on`, `off`, or such as `2% 2x from 200`. It needs `use counts`
+    #[arg(long, value_name = "when", group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
+    pub stop_bad: Option<String>,
     /// Take back what waits for its time
     #[arg(long, group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
     pub cancel: bool,

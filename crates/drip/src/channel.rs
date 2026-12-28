@@ -8,9 +8,10 @@ use crate::rollback::ask;
 use crate::server::Server;
 use drip_engine::release::Rule;
 use drip_release::{History, when};
-use drip_server::words::{behind_warning, has_in, new_ones, room, stopped, told, will_in};
+use drip_server::words::{behind_warning, guarded, has_in, new_ones, room, stopped, told, will_in};
 use drip_server::{
-    Book, Change, Hours, LocalZone, Shares, State, parse_moment, read_remind, shown_span,
+    Book, Change, Hours, LocalZone, Shares, State, parse_moment, read_guard, read_remind,
+    shown_span,
 };
 use std::path::Path;
 
@@ -91,6 +92,8 @@ fn channel(asked: &cli::Channel) -> Result<String> {
         Change::Channel(name.clone())
     } else if asked.stop {
         Change::Stop(name.clone())
+    } else if let Some(when) = &asked.stop_bad {
+        Change::Guard(name.clone(), read_guard(when).map_err(one)?)
     } else if asked.cancel {
         Change::Cancel(name.clone())
     } else if asked.new {
@@ -153,6 +156,7 @@ fn channel(asked: &cli::Channel) -> Result<String> {
     } else {
         let channel = state.see(name).map_err(one)?;
         let mut out = format!("`{name}` {}\n", has_in(state, channel, Some(&zone)));
+        out += &format!("  {}\n", guarded(name, channel));
         if let Some(warn) = behind_warning(state, name, channel, now_s) {
             out += &format!("  {warn}\n");
         }
@@ -225,6 +229,9 @@ fn shown(book: &Book, at: u64, zone: &LocalZone) -> String {
         out += &format!("{name} {}\n", has_in(state, channel, Some(zone)));
         if let Some(warn) = behind_warning(state, name, channel, at) {
             out += &format!("    {warn}\n");
+        }
+        if channel.guard.is_some() {
+            out += &format!("    {}\n", guarded(name, channel));
         }
         let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
         if !stopped.is_empty() {

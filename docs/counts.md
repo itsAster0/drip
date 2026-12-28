@@ -1,6 +1,6 @@
 # Counting starts, bugs and phones
 
-The plugin `counts` counts phones, starts, starts that end with a bug or a crash, which bugs hit them, and undone releases. **An app without `use counts` sends nothing and has no byte, class or permission of it.** The phone and server work together. Automatic stops are a proposal.
+The plugin `counts` counts phones, starts, starts that end with a bug or a crash, which bugs hit them, and undone releases. **An app without `use counts` sends nothing and has no byte, class or permission of it.** The phone and server work together, and the server can [stop a bad release by itself](#stopping-by-itself-part-c).
 
 ## On the phone (Part A)
 
@@ -100,7 +100,7 @@ An undo counts against the release that failed. It keeps up to 64 bug places per
 least frequent into a separate total. A place dropped and seen again can be undercounted.
 `cut` never counts as a crash. A hard memory failure stops an event. The app can carry on.
 
-For each day and release, up to 256 different 64-bit hashes of ids stay in sorted order.
+For each day and release, up to 256 different 64-bit hashes of ids stay in sorted order, and the same again for phones that had a bad start.
 Someone with a phone id and the files can check membership in a small set. Larger sets use
 HyperLogLog with 4,096 one-byte registers (typical error 1.6%). The server joins sets across
 releases and days to count each id once per day and calendar month. Partial months cover only retained days.
@@ -124,14 +124,10 @@ affected starts now. A rise above three pooled standard errors in the rate of me
 failures, bad starts or crashes gets a warning. This filters small samples. It cannot establish cause,
 and a warning changes no release.
 
-## Stopping by itself (Part C, design only)
+## Stopping by itself (Part C)
 
-- **Off by default.** Set per channel: `drip channel app.drip main --stop-at "2% twice from 200"` (or `3x`, `off`). Memory warnings never stop a
-  release unless explicitly configured.
-- **Rule:** stops only a release in `.next` (whether share < 100, a running plan, or a `--for` rule at 100%), never one in `.list` (all phones),
-  and **never rolls back** (that needs a signing key). Fires when `starts >= from`, `bad / starts >= rate`, `bad / starts >= prev_rate * mult`,
-  and >= `max(20, from / 10)` distinct bad ids reported (when ids exist). Writes `"stopped by itself: 31 of 412 starts, before 3 of 5,000"` to the
-  app log; a person can resume with one click. Plan steps may also wait for starts (`--share "10, 100 after 6h and 200 starts"`).
+The server can stop a release on its way when too many of its starts are bad. [The release server](server.md#stopping-a-bad-release-by-itself) has the
+rule and how to turn it on. It's off at first. It counts `bad` starts and undone releases, never `cut` or memory.
 
 ## False messages
 
@@ -140,13 +136,13 @@ An app holds no secret, so any stranger can send forged `POST /<app>/counts` mes
 | A stranger can | A stranger cannot | Mitigations |
 |---|---|---|
 | Inflate starts, users, bugs or crashes on the charts | Ship, alter or roll back code (releases are signed) | Known apps/releases only; 4 KB cap; bounded per-id table (last 100,000 app, day and id combinations, 50 starts and 16 bugs each) |
-| If enabled in future, trigger auto-stop on a `.next` rollout by forging >= 20 ids | Stop a `.list` release, or hide the stop from a human | Require >= `max(20, from / 10)` distinct bad ids; human sees log and resumes in one click |
+| Stop a release on its way with forged ids, where somebody turned that on | Stop a release that all phones get, or hide the stop | Whoever sees it in the log lets the release go on, and then it isn't stopped again |
 | Fill the 64-bug list if sent before real bugs | Exhaust disk/memory, inject HTML/shell, or read data | Fixed 4 KB HLL, retention limit, strict bug regex, top-64 eviction, login required to read |
 
 There is room for 1,024 active groups per server, 256 groups and 256 undone releases per app
 and day, and 8,192 folded parts per snapshot. When the live table fills, new groups get HTTP 429.
 If servers together go over the daily cap, only the first groups merged fit. A flood can crowd out real reports.
-Cycling ids can evict old limits. With `phones: .Off`, a stranger needs no distinct ids to spoof bad starts, so auto-stop is weaker and easier to trip.
+Cycling ids can evict old limits. With `phones: .Off` nobody knows how many phones had trouble, so a single one that starts the app again and again can stop a release.
 
 ## Decisions
 
@@ -159,7 +155,8 @@ Cycling ids can evict old limits. With `phones: .Off`, a stranger needs no disti
 | Ride in `onSync`; also send on `onFailed` when nothing to go back to | Reuses update wake/TLS, zero startup cost, and still reports broken releases with no screen |
 | Keystore HMAC-SHA256 + device-bound salt, monthly default | Non-exportable, no hardware/ad ids, deleted on opt-out, accurate DAU/MAU without long-term tracking |
 | Immutable `snap-<k>` compaction via `create_new` | Lock-free on S3 and multi-server with zero double-counting or reader races |
-| Auto-stop only pauses `.next` and never rolls back | Limits forged-message damage to a visible pause that a human clears in one click |
+| Stopping by itself only ends what is on its way, and never goes back | Forged messages cost no more than a pause that a person sees and ends |
+| The ids of phones with a bad start are kept as those of all phones are | One phone that can't start the app says so again and again, and must not stop a release |
 
 ## Measurements
 

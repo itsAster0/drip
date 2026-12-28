@@ -260,6 +260,7 @@ A **channel** has its own newest release. Every app has `main`. An app build nam
 | `.. main beta@` | `main` gets the newest of `beta`. `beta@-1` is the good one before that, and `42.7` a version. With `--share` too |
 | `.. main --share "50, 100 after 6h"` | The release on its way goes to more phones |
 | `.. main --stop` | The one on its way stops, or else the channel has what it had before |
+| `.. main --stop-bad on` | One on its way [stops by itself](#stopping-a-bad-release-by-itself) when too many starts are bad |
 
 Each says what will happen and asks. When somebody changed something meanwhile, nothing is done, because the yes was for something else.
 
@@ -353,6 +354,22 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
 - **Wrong clock, outage, or timezone bug**: server tests drive `Keeper` with a controlled clock across `--at`, `--cancel`, `--stop` (including clearing a waiting change for the same release and preserving a different waiting release), `--steps` boundaries (weekends, after-hours recovery, multi-step waits after downtime) and the 30-day reminder.
 - **Two programs on one bucket, or two people at once**: tested with two `Keeper`s seeing the same `begin` and `step` moment simultaneously and with stops in between (each happens once, because only one creates the log file and the other sees it already applied), `seen` conflict checks (409 "Somebody was faster"), and against a bucket store.
 - **Dashboard injection or CSRF**: tested with `<script>` in rule values, missing/wrong tokens, foreign `Sec-Fetch-Site`, and every new button/form over HTTP without script.
+
+### Stopping a bad release by itself
+
+`drip channel app.drip main --stop-bad on` turns it on for a channel, and `off` turns it off again. The dashboard has it too, at each channel. The app needs [`use counts`](counts.md).
+
+- **When:** 2 of 100 starts are bad, and twice as many as with the release before, from 200 starts on. Others are set with `--stop-bad "5% 3x from 1000"`. A bad start ends
+  with a bug or a crash, or the phone went back to the release before. These numbers are a guess until there are real ones.
+- **Only what goes to a part of the phones**, because of a share or a rule. It then stops as with `--stop`, also in the middle of a plan. One for all phones stays until a person does
+  something. So it's of use only with a plan, such as `--new --share "10, 100 after 1d"`.
+- **It never goes back.** That needs the key of the app. Phones that have the release keep it until `drip rollback .. --send`.
+- **At least 5 phones have to have had trouble.** One that can't start the app any more says so again and again. When phones send no ids, 5 bad starts do.
+- **On its first day, a good start counts for more.** A phone says at once that something went wrong, and only once a day that all is well. So after 6 hours each good
+  start counts for 4. Without that, each release would look bad at first.
+- When the release before had fewer starts than that, there is nothing to compare with, and only the first number counts.
+- The server looks every five minutes, at the starts in all channels. The log says ``the counts stopped release 9, version 42.7 in `main`: 31 of 412 starts were bad, and 3 of 5000 with the one before``.
+- **A person can let it go on** with the button on the dashboard, or with `drip channel app.drip main 9 --share 10`. Then it isn't stopped by itself again.
 
 ## Counts
 
@@ -531,9 +548,6 @@ release, and `drip sync` brings those back from the computer that made it. After
 shares and switches changed since then have to be set again.
 
 ## Later
-
-**Stopping by itself** is a proposal. It would be off until somebody sets it. Then: when 2 of 100 starts of a release end with a bug, and twice as many as before it, from 200
-starts on. These numbers are a guess until there are real ones.
 
 ### Crates that would help
 

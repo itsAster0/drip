@@ -167,6 +167,22 @@ fn aggregate_codec_never_accepts_a_cut_file_or_bad_place() {
 }
 
 #[test]
+fn a_file_without_the_phones_that_had_trouble_is_still_read() {
+    let mut data = sample();
+    assert_eq!(data.bad_people[&1].count(), 1);
+    assert_eq!(data.bad_people[&2].count(), 1);
+    data.bad_people.clear();
+    let mut bytes = disk::encode(&data, &BTreeSet::new());
+    bytes.truncate(bytes.len() - 32);
+    bytes[2] = b'1';
+    // The numbers of parts, rows and phones come before the one that it doesn't have.
+    bytes.drain(9..11);
+    bytes.extend(sha256(&bytes).0);
+    let (old, _) = disk::decode(&bytes).unwrap();
+    assert_eq!((old.people[&1].count(), old.undone[&2]), (1, 1));
+}
+
+#[test]
 fn two_writers_and_a_stop_on_either_side_of_every_step() {
     use crate::store::{Folder, Store, tests::Temp};
     let temp = Temp::new("fold");

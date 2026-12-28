@@ -7,10 +7,20 @@ pub(crate) struct Report {
     pub days: BTreeMap<String, Period>,
     pub months: BTreeMap<String, Period>,
     releases: BTreeMap<u64, Totals>,
+    bad_people: BTreeMap<u64, Sketch>,
     undone: BTreeMap<u64, u64>,
     truncated: bool,
     /// Days with a file that can't be read.
     pub(super) damaged: Vec<String>,
+}
+
+/// The starts of a release in all channels, as far as phones have told.
+#[derive(Default, Debug)]
+pub(crate) struct Starts {
+    pub bad: u64,
+    pub all: u64,
+    /// How many phones had a bad one. `None` when they send no ids.
+    pub phones: Option<u64>,
 }
 
 #[derive(Default)]
@@ -83,6 +93,9 @@ impl Report {
                 .collect();
             self.releases.entry(*release).or_default().join(&row);
         }
+        for (&release, sketch) in &day.bad_people {
+            self.bad_people.entry(release).or_default().join(sketch);
+        }
         for (&release, &n) in &day.undone {
             let count = self.undone.entry(release).or_default();
             *count = count.saturating_add(n);
@@ -93,8 +106,22 @@ impl Report {
         while self.releases.len() > 1024 {
             if let Some((r, _)) = self.releases.pop_first() {
                 self.undone.remove(&r);
+                self.bad_people.remove(&r);
                 self.truncated = true;
             }
+        }
+    }
+
+    pub fn starts(&self, release: u64) -> Starts {
+        let n = self.releases.get(&release).map(|it| it.n);
+        let (all, bad, ids) = n.map_or((0, 0, 0), |n| (n[STARTS], n[BAD], n[KEYSTORE] + n[RANDOM]));
+        // Each phone that undid it had a bad start, and may have said only one of the two.
+        let bad = bad.max(self.undone.get(&release).copied().unwrap_or(0));
+        let phones = self.bad_people.get(&release).map(Sketch::count);
+        Starts {
+            bad,
+            all: all.max(bad),
+            phones: phones.or((ids > 0).then_some(0)),
         }
     }
 

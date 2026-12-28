@@ -5,6 +5,7 @@ mod bucket;
 mod counts;
 pub mod curl;
 mod dashboard;
+mod guard;
 mod http;
 mod keeper;
 mod settings;
@@ -36,6 +37,7 @@ use http::{Answer, Connection, Head};
 use keeper::Done;
 
 pub use bucket::Bucket;
+pub use guard::{COUNTS, Guard, read_guard};
 pub use keeper::{Check, Keeper, OPEN, PLAN, Part, Trouble};
 pub use settings::{Log, Logins, Settings, new, random};
 pub use state::{
@@ -181,6 +183,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
                 }
                 let maintenance = Instant::now() >= next;
                 server.keep_counts(maintenance);
+                server.stop_bad();
                 if maintenance {
                     next = Instant::now() + Duration::from_secs(3600);
                 }

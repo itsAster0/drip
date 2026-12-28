@@ -7,6 +7,7 @@ use std::fmt::{self, Write};
 use drip_engine::release::{Key, Name, Rule, list_path, sha256};
 use drip_release::{Air, Known, Sent, Slip, when};
 
+use crate::guard::{Guard, read_guard};
 use crate::time::Hours;
 
 /// The most steps of a plan.
@@ -252,6 +253,15 @@ pub enum Change {
     },
     /// The channel has what it had before its newest live release.
     Stop(String),
+    /// When a release on its way stops by itself (`None` is `off`).
+    Guard(String, Option<Guard>),
+    /// Too many starts of the release on its way were bad: so many of so many, and that was so with the one before. The program does this itself.
+    Bad {
+        channel: String,
+        release: u64,
+        now: (u64, u64),
+        before: (u64, u64),
+    },
     /// Takes back a release or plan that is waiting for `--at`, before it begins.
     Cancel(String),
     /// A waiting release or plan begins at its `--at` moment. The program does this itself.
@@ -350,6 +360,22 @@ impl Change {
                 format!("share {channel} {}\n", rollout.encode())
             }
             Change::Stop(channel) => format!("stop {channel}\n"),
+            Change::Guard(channel, guard) => {
+                let guard = guard.map_or_else(|| "off".into(), |it| it.to_string());
+                format!("guard {channel} {guard}\n")
+            }
+            Change::Bad {
+                channel,
+                release,
+                now,
+                before,
+            } => {
+                let (is, was) = (
+                    format!("{} {}", now.0, now.1),
+                    format!("{} {}", before.0, before.1),
+                );
+                format!("bad {channel} {release} {is} {was}\n")
+            }
             Change::Cancel(channel) => format!("cancel {channel}\n"),
             Change::Begin(channel) => format!("begin {channel}\n"),
             Change::Step(channel) => format!("step {channel}\n"),
@@ -461,6 +487,24 @@ impl Change {
                 }
             }
             "stop" => Change::Stop(rest.into()),
+            "guard" => {
+                let (channel, guard) = two(rest)?;
+                Change::Guard(channel, read_guard(&guard).ok()?)
+            }
+            "bad" => {
+                let (channel, numbers) = two(rest)?;
+                let numbers = numbers.split(' ').map(str::parse);
+                let numbers: Vec<u64> = numbers.collect::<Result<_, _>>().ok()?;
+                let [release, bad, all, bad_before, all_before] = numbers[..] else {
+                    return None;
+                };
+                Change::Bad {
+                    channel,
+                    release,
+                    now: (bad, all),
+                    before: (bad_before, all_before),
+                }
+            }
             "cancel" => Change::Cancel(rest.into()),
             "begin" => Change::Begin(rest.into()),
             "step" => Change::Step(rest.into()),
@@ -534,6 +578,8 @@ pub struct Channel {
     pub stopped: Vec<u64>,
     /// When a ruled release first left phones outside the rule on `had`.
     pub behind_since: Option<u64>,
+    /// When one on its way stops by itself.
+    pub guard: Option<Guard>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -816,6 +862,16 @@ impl State {
                 }
                 channel.behind_since = None;
                 channel.stopped.push(stopped);
+            }
+            Change::Guard(name, guard) => self.channel(name)?.guard = *guard,
+            Change::Bad {
+                channel, release, ..
+            } => {
+                let going = self.channel(channel)?.going.as_ref();
+                if going.is_none_or(|it| it.release != *release) {
+                    return Err(format!("Release {release} isn't on its way in `{channel}`"));
+                }
+                self.apply(&Change::Stop(channel.clone()), now)?;
             }
             Change::Cancel(name) => {
                 let channel = self.channel(name)?;

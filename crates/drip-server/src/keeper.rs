@@ -579,6 +579,7 @@ impl Keeper {
                 | Change::Release(_)
                 | Change::Step(_)
                 | Change::Begin(_)
+                | Change::Bad { .. }
                 | Change::Switch(
                     _,
                     crate::switches::Action::Begin | crate::switches::Action::Step
@@ -605,6 +606,20 @@ impl Keeper {
             }
         }
         self.tick()
+    }
+
+    /// Does what `due` says, when it still says so with what is there by now.
+    pub(crate) fn by_itself(
+        &self,
+        app: &str,
+        by: &str,
+        due: impl Fn(&Book) -> Option<Change>,
+    ) -> Result<()> {
+        let (book, did) = self.change(app, |book| Ok(due(book).map(|it| (by.into(), it))))?;
+        if did {
+            self.done(book);
+        }
+        Ok(())
     }
 
     /// Does the steps of plans that are due, one for each channel, and mends what phones ask for. An app with trouble doesn't stop the others.

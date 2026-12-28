@@ -46,7 +46,7 @@ Without `--try` it shows the plan, asks before signing and writing (`--yes` skip
 
 When a release was a mistake, `drip rollback app.drip AndroidManifest.xml` sends the code of the one before it again. It first says what that does to saved values.
 
-Both take `--send`, which brings the release to your own server. `drip sync` gets those of others, and `drip channel` says who gets what. `drip guide channels` lets people try new versions.
+Both take `--send`, which brings the release to your own server. `drip sync` gets those of others, and `drip channel` says who gets what. `drip guide channels` lets people try new versions. With `use counts` and a plan such as `--new --share "10, 100 after 1d"`, `drip channel app.drip main --stop-bad on` stops a release by itself when too many of its starts end with a bug or a crash.
 
 ## Updates in the app
 

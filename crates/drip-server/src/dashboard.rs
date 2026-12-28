@@ -9,13 +9,16 @@ use std::time::Duration;
 use drip_engine::release::{List, Name, Rule, sha256};
 use drip_release::{Slip, Went, when};
 
+use crate::guard::read_guard;
 use crate::http::{Answer, Connection, Head};
 use crate::keeper::{Part, Trouble, is_seen};
 use crate::settings::{Sessions, same};
 use crate::state::{Book, Change, Channel, MAIN, Shares, State, is_app, read_remind, shown_span};
 use crate::store::is_plain;
 use crate::time::{Hours, LocalZone, parse_moment};
-use crate::words::{ago, behind_warning, has, named, new_ones, phones, room, stopped, told, will};
+use crate::words::{
+    ago, behind_warning, guarded, has, named, new_ones, phones, room, stopped, told, will,
+};
 use crate::{Server, Stop};
 
 /// The first name in the path of each page. No app can have it, because the id of an app has a point.
@@ -676,6 +679,10 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
     let channel = field("channel")?.to_string();
     let name = channel.clone();
     let change = match what {
+        "guard" => {
+            let guard = read_guard(field("guard")?).map_err(|why| Stop(422, why))?;
+            Change::Guard(channel, guard)
+        }
         "stop" => Change::Stop(channel),
         "cancel" => Change::Cancel(channel),
         "share" => {
@@ -917,6 +924,17 @@ fn channel_card(
         });
         out.html("</details>\n");
     }
+    out.html(
+        "<details><summary>Stop a bad release by itself</summary>\n<p class=\"soft small\">Now ",
+    );
+    out.said(&guarded(name, channel));
+    out.html("</p>\n");
+    asks.form(out, "guard", |out| {
+        in_channel(out, name);
+        let guard = channel.guard.unwrap_or(crate::guard::USUAL);
+        put!(out; "<label>When, such as 2% 2x from 200, or off<input name=\"guard\" value=\"" (guard) "\" autocomplete=\"off\" spellcheck=\"false\" required></label>\n<button>Change it</button>");
+    });
+    out.html("</details>\n");
     let newer = state.slips.range(channel.at() + 1..).rev().take(MANY);
     let going = channel.going.as_ref().map(|it| it.release);
     let newer: Vec<u64> = newer

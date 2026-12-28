@@ -175,6 +175,14 @@ pub fn replaced_warning(
     ))
 }
 
+/// ``a release of `main` stops by itself when ..``
+pub fn guarded(name: &str, channel: &Channel) -> String {
+    match channel.guard {
+        Some(guard) => format!("a release of `{name}` stops by itself {}", guard.words()),
+        None => format!("no release of `{name}` stops by itself"),
+    }
+}
+
 /// The releases that were stopped in a channel, and that it could still get.
 pub fn stopped(channel: &Channel) -> Vec<u64> {
     let all = channel.stopped.iter().copied();
@@ -235,6 +243,14 @@ pub fn will_in(
                 None => "never".into(),
             };
             return format!("Now phones outside a rule warn {was}\nAfter this they warn {is}\n");
+        }
+        Change::Guard(..) => {
+            let is = &then.channels[name];
+            let was = guarded(name, &state.channels[name]);
+            return format!(
+                "Now {was}\nAfter this {}\n  It only stops what goes to a part of the phones. Whoever has the release keeps it until `drip rollback .. --send`\n",
+                guarded(name, is)
+            );
         }
         Change::Channel(_) => {
             let is = &then.channels[name];
@@ -384,7 +400,7 @@ pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> Strin
                 shares.now
             );
         }
-        Change::Remind(_) | Change::Channel(_) => {
+        Change::Remind(_) | Change::Channel(_) | Change::Guard(..) => {
             return "No phone gets anything else because of this".into();
         }
         Change::Cancel(_) => {
@@ -510,6 +526,28 @@ pub fn told(book: &Book) -> Vec<Told> {
                 let said = match change {
                     Change::Switch(name, action) => action.describe(name),
                     Change::Stop(name) => format!("stopped {} in `{name}`", before(name)),
+                    Change::Guard(name, None) => {
+                        format!("let no release stop by itself in `{name}`")
+                    }
+                    Change::Guard(name, Some(guard)) => {
+                        format!(
+                            "let a release stop by itself in `{name}`, {}",
+                            guard.words()
+                        )
+                    }
+                    Change::Bad {
+                        channel,
+                        now,
+                        before: was,
+                        ..
+                    } => format!(
+                        "stopped {} in `{channel}`: {} of {} starts were bad, and {} of {} with the one before",
+                        before(channel),
+                        now.0,
+                        now.1,
+                        was.0,
+                        was.1
+                    ),
                     Change::Cancel(name) => {
                         format!("took back {} in `{name}`", named(state, waiting_rel(name)))
                     }

@@ -128,6 +128,8 @@ type Group = (u64, String, String);
 struct Day {
     rows: BTreeMap<Group, Totals>,
     people: BTreeMap<u64, Sketch>,
+    /// Those that had a bad start, or undid the release.
+    bad_people: BTreeMap<u64, Sketch>,
     undone: BTreeMap<u64, u64>,
 }
 
@@ -314,6 +316,12 @@ impl Live {
         {
             day.people.entry(msg.group.0).or_default().insert(id)
         }
+        if let Some(id) = msg.id {
+            let bad = (msg.totals.n[BAD] != 0).then_some(msg.group.0);
+            for release in bad.into_iter().chain(msg.undone.iter().copied()) {
+                day.bad_people.entry(release).or_default().insert(id)
+            }
+        }
         day.rows.entry(msg.group).or_default().join(&msg.totals);
         for release in msg.undone {
             *day.undone.entry(release).or_default() += 1
@@ -398,9 +406,14 @@ impl Day {
                 self.rows.entry(key.clone()).or_default().join(t)
             }
         }
-        for (&r, s) in &other.people {
-            if self.people.len() < GROUPS || self.people.contains_key(&r) {
-                self.people.entry(r).or_default().join(s)
+        for (to, from) in [
+            (&mut self.people, &other.people),
+            (&mut self.bad_people, &other.bad_people),
+        ] {
+            for (&r, s) in from {
+                if to.len() < GROUPS || to.contains_key(&r) {
+                    to.entry(r).or_default().join(s)
+                }
             }
         }
         for (&r, &n) in &other.undone {
@@ -462,7 +475,7 @@ impl Counts {
 }
 
 impl crate::Server {
-    fn oldest(&self) -> u64 {
+    pub(crate) fn oldest(&self) -> u64 {
         ((self.keeper.now)() / DAY + 1).saturating_sub(self.settings.counts_days as u64)
     }
 

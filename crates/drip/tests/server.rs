@@ -728,6 +728,15 @@ fn rules_on_channel_and_release_send() {
     let (ok, text) = ann.drip(&["channel", "app.drip", "--remind", "14d", "--yes"]);
     assert!(ok, "{text}");
     assert!(ann.good("channel app.drip").contains("warn after 14d"));
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--stop-bad", "on", "--yes"]);
+    assert!(ok, "{text}");
+    let all = ann.good("channel app.drip");
+    assert!(
+        all.contains("a release of `main` stops by itself when 2 of 100 starts are bad"),
+        "{all}"
+    );
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--stop-bad", "2%", "--yes"]);
+    assert!(!ok && text.contains("doesn't say when to stop"), "{text}");
     let (ok, text) = ann.drip(&[
         "rollback",
         "app.drip",
