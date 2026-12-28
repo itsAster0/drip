@@ -1435,6 +1435,7 @@ pub mod tests {
                     Value::Int(5000),
                     Value::Int(10),
                     Value::Int(8 << 20),
+                    Value::Map(vec![]),
                     Value::Map(vec![])
                 ]
             );
@@ -1627,6 +1628,7 @@ pub mod tests {
                 Value::Int(30_000),
                 Value::Int(5),
                 Value::Int(8_388_608),
+                Value::Map(vec![]),
                 Value::Map(vec![])
             ]
         );
