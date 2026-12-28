@@ -3,6 +3,7 @@ pub type Charge { percent: int, charging: bool, saving: bool }
 pub effect Battery {
   /// A fresh reading, also in a job.
   read() -> Charge
+  /// The current reading when listening begins, then each change.
   on changed: Charge
 }
 

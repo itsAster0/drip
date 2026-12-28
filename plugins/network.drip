@@ -17,6 +17,7 @@ pub effect Network {
   check(mode: Mode = settings.mode, interval: duration = settings.interval) -> Connection
   /// Sets the mode and interval used while listening.
   setup(mode: Mode = settings.mode, interval: duration = settings.interval)
+  /// The current reading when listening begins, then each change.
   on changed: Connection
 }
 
