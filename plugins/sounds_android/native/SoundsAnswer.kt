@@ -14,6 +14,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.provider.Settings
 import drip.plugin.App
+import plugin.sounds.Sounds
 
 private const val VOICES = 4
 private data class Clip(val id: Int, val millis: Long)

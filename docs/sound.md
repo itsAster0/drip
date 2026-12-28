@@ -17,12 +17,14 @@ Require window focus. Skip silent, vibrate, disabled sound effects and call
 modes. Take no audio focus. Stop voices on hiding or headphone removal.
 
 Put files directly in `sounds/`. Use unique names without the extension in scripts.
-Like pictures and icons, check literal names
-at build time and include each in the [release list and has](release.md). Reject
-unknown names. Guard an optional cue with `if has sound "tick" { Sounds.play("tick") }`. Store uncompressed in the APK for AssetManager.openFd. Accept
-whatever SoundPool decodes including Ogg, MP3 and WAV. At most 12 clips, 3 s
-and 512 KiB per file, 3 MiB total. Android checks duration and decoded PCM before loading (under SoundPool's
-1 MB per sample to avoid truncation, 4 MiB total). No downloads for cues.
+The build checks literal names and includes them in the [release list](release.md).
+Guard an optional cue with `if has sound "tick" { Sounds.play("tick") }`.
+The APK stores cues uncompressed for AssetManager.openFd. Use formats Android
+can read and SoundPool can play, including Ogg, MP3 and WAV. No downloads.
+
+The build allows up to 12 files, 512 KiB each and 3 MiB total. Before loading,
+Android checks duration (up to 3 seconds) and decoded PCM (under 1 MB per
+sample to avoid truncation, up to 4 MiB total).
 
 ## One player
 ```
