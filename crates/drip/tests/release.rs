@@ -3311,6 +3311,9 @@ fn a_defaulted_private_query_changes_even_a_call_without_it() {
         "plugins/http.drip",
         &HTTP.replace("url: text", "url: text, query: private [text: text] = [:]"),
     );
-    let decision = project.release();
-    assert!(decision.contains("The store needs build 2"), "{decision}");
+    let refused = project.refused();
+    assert!(
+        refused.contains("`Http.get` isn't in build 1 of the app"),
+        "{refused}"
+    );
 }
