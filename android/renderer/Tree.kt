@@ -287,7 +287,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val places = IntArray(count)
                 val past = BooleanArray(count)
                 for (i in 0 until count) {
-                    places[i] = pixels(0)
+                    places[i] = pixels()
                     past[i] = bool()
                 }
                 changes += Change(kind, node, Marks(places, past))

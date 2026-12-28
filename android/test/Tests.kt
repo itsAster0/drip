@@ -1374,9 +1374,10 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         until("lowered below scroll") { passed().size == 5 && passed().last() == "passed 1 0 1" }
         show { scroll(1, false, 1000, 800) }
         until("content shrank") { passed().size == 6 && passed().last() == "passed 1 0 0" }
-        // A non-scroll node or a negative place is refused.
+        // A non-scroll node is refused, and so is a place further than there can be one. One below 0 is how far a turn has to go.
         check(mistake(Writer.block().marks(2, 100 to false).take()) != null) { "box accepted marks" }
-        check(mistake(Writer.block().marks(1, -1 to false).take()) != null) { "negative mark accepted" }
+        check(mistake(Writer.block().marks(1, -(1 shl 29) - 1 to false).take()) != null) { "a mark too far accepted" }
+        same(null, mistake(Writer.block().marks(1, -24 to false).take()), "a turn")
     },
 
     "scroll_to ways respect finger drag and refuse invalid way" to {

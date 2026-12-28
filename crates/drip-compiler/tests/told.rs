@@ -938,6 +938,7 @@ screen Home() {
   on change(count) { log("{count}") }
   on Ping.heard { text_val => msg = text_val }
   on scroller.past(50) { _ => toast("past") }
+  on scroller.turned { _ => toast("turned") }
   on back { toast("back") }
 
   themed(Alt) {
@@ -1199,6 +1200,7 @@ fn main() {
         ("on.open", &["tell(int,text,fn()->())->()"]),
         ("on.past", &["tell(int,int,num,text,fn(bool)->())->()"]),
         ("on.sent", &["tell(int,text,text,fn(text)->())->()"]),
+        ("on.turned", &["tell(int,int,text,fn(bool)->())->()"]),
         ("screen.answer", &["ask()->({bool,bool})"]),
         ("screen.ask", &["tell(fn()->())->()"]),
         ("screen.back", &["tell()->()", "tell({bool,bool})->()"]),

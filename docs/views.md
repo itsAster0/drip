@@ -993,6 +993,29 @@ screen Feed() {
 - **Once in each direction, never per frame.** The renderer watches the mark and tells the engine only when the scroll crosses it: `true` at or past the threshold (or past 0 for `past(0)`), `false` back before it.
 - **Changing threshold, shorter content, or returning screen.** If the threshold moves across the current scroll position, if content shrinks so the scroll clamps back before the mark, or if the screen returns at a different scroll position, the renderer settles the scroll first and fires once if the side changed.
 
+### Which way a scroll goes
+
+A bar that hides while someone reads on, and is back once they look for something above, needs only the way: `on where.turned { up => .. }`.
+
+```
+screen Articles() {
+  let where = scrolled()
+  state shown = true
+  on where.turned { up => shown = up }
+  column {
+    if shown { text("Search") }
+    scroll(height: .fill, scroll: where) { text("Many lines") }
+  }
+}
+```
+
+- **Once for each turn, never per frame.** The renderer watches it, as it does for `past`. A turn counts after 24 units the other way, so a
+  finger that trembles turns nothing. It begins with up, and says something only once that changes.
+- **Only what the user moves counts**: a finger, a fling, a wheel or a screen reader. `where.show`, another size, or content that gets shorter or
+  longer says nothing, because nobody looks for anything then.
+- **At the very top it's always up**, whatever brought the page there. Else a bar could stay away where no scroll can bring it back.
+- `has scroll.turned` says whether the build that a user has can do it. In the bytes it's a mark [below 0](screen.md), so it needed no event of its own.
+
 ### Scrolling to a part
 
 To open a long day at the current class, or jump there on a tap, give the `scroll` or `list` a `scrolled()` handle and call `where.show(key, at: .Center)` from an event. In a `scroll`, a part names itself with `mark: key` (`text`, `int`, or a `new` type of either). In a `list`, rows whose item is a keyed record, `text`, `int`, or `new` type of either match automatically even before they are built.

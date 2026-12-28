@@ -2641,6 +2641,8 @@ fn scroll_number(of: Scrolled?) -> int {
 pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(scroll_number(self), 0, false, points, 1) }
 /// Fires once each time the scroll crosses `at` units: `true` past it, `false` back before it.
 pub fn past(self: Scrolled, at: num) -> Event<bool> { }
+/// Fires once each time the user scrolls the other way for a little while: `true` when it goes up, `false` when it goes down. At the top it goes up.
+pub fn turned(self: Scrolled) -> Event<bool> { }
 /// Where in a `scroll` or `list` to put a part when scrolling to it.
 pub enum ScrollAt { Start, Center, End }
 /// Scrolls the `scroll` or `list` with this handle to the part with `mark: key` (or the `list` row with this key).

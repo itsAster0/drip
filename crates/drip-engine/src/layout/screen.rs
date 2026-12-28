@@ -439,7 +439,7 @@ impl Screen {
                 let count = u16::get(r)?;
                 let mut marks = Vec::with_capacity(usize::from(count).min(16));
                 for _ in 0..count {
-                    let place = i32::get_within(r, 0, FAR)?;
+                    let place = i32::get_within(r, -FAR, FAR)?;
                     let past = bool::get(r)?;
                     marks.push((place, past));
                 }

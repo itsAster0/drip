@@ -69,22 +69,46 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var markPlaces = IntArray(0)
     private var markPast = BooleanArray(0)
 
+    /** A place below 0 watches the way of the scroll. This is how far the user has gone against the way that was said last. */
+    private var markRuns = IntArray(0)
+
     fun marks(new: Marks) {
         markPlaces = new.places
         markPast = new.past.copyOf()
+        if (markRuns.size != new.places.size) markRuns = IntArray(new.places.size)
     }
 
     private fun checkMarks() {
         val pos = offset
         for (i in markPlaces.indices) {
             val place = markPlaces[i]
-            val now = if (place == 0) pos > 0 else pos >= place
-            if (now != markPast[i]) {
-                markPast[i] = now
-                node?.let { screen.events.passed(it, i, now) }
-            }
+            // At the very top the way is always up, whatever brought the page there.
+            mark(i, if (place < 0) markPast[i] && pos > 0 else if (place == 0) pos > 0 else pos >= place)
         }
     }
+
+    private fun mark(i: Int, now: Boolean) {
+        if (now == markPast[i]) return
+        markPast[i] = now
+        markRuns[i] = 0
+        node?.let { screen.events.passed(it, i, now) }
+    }
+
+    /** Moves as a finger, a fling, a wheel or a screen reader wants it, and gives by how much. What a script or the engine moves turns nothing. */
+    private fun moveForUser(to: Int): Int {
+        val was = offset
+        move(to)
+        val by = offset - was
+        for (i in markPlaces.indices) {
+            if (markPlaces[i] >= 0) continue
+            val run = max(0, markRuns[i] + if (markPast[i]) -by else by)
+            markRuns[i] = run
+            if (run >= -markPlaces[i]) mark(i, !markPast[i])
+        }
+        return by
+    }
+
+    val flies get() = !scroller.isFinished
 
     fun rest(new: Rest) {
         // Another width moves all places. The page stays, and at once.
@@ -294,7 +318,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     fun fly(): Boolean {
         if (!scroller.computeScrollOffset()) return false
         val to = carried + if (across) scroller.currX else scroller.currY
-        move(to)
+        if (glides && !userTook) move(to) else moveForUser(to)
         if (to < 0 || to > range) {
             if (range > 0) (if (to < 0) before else after).onAbsorb(scroller.currVelocity.toInt())
             scroller.abortAnimation()
@@ -483,13 +507,11 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             // One page for each turn, and none while it's on its way.
             return snap.on || rests(by.sign * (slowest + 1f)) && at != before
         }
-        val was = offset
         userTook = true
         glides = false
         snap.stop()
         scroller.abortAnimation()
-        move(was + Math.round(by * wheel))
-        return offset != was
+        return moveForUser(offset + Math.round(by * wheel)) != 0
     }
 
     private val wheel = ViewConfiguration.get(context).run { if (across) scaledHorizontalScrollFactor else scaledVerticalScrollFactor }
@@ -523,9 +545,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         taken.fill(0)
         if (across) dispatchNestedPreScroll(left, 0, taken, null) else dispatchNestedPreScroll(0, left, taken, null)
         left -= taken[if (across) 0 else 1]
-        val was = offset
-        move(was + left)
-        val used = offset - was
+        val used = moveForUser(offset + left)
         val rest = left - used
         val passed = if (across) dispatchNestedScroll(used, 0, rest, 0, null) else dispatchNestedScroll(0, used, 0, rest, null)
         if (rest == 0 || range == 0 || passed) return
@@ -581,9 +601,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     override fun onNestedScroll(target: View, usedX: Int, usedY: Int, restX: Int, restY: Int) {
         val rest = if (across) restX else restY
-        val was = offset
-        move(was + rest)
-        val used = offset - was
+        val used = moveForUser(offset + rest)
         if (across) dispatchNestedScroll(used, 0, rest - used, 0, null) else dispatchNestedScroll(0, used, 0, rest - used, null)
     }
 
@@ -713,6 +731,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         wishes = false
         markPlaces = IntArray(0)
         markPast = BooleanArray(0)
+        markRuns = IntArray(0)
         followers.clear()
         heard = false
         wish = null

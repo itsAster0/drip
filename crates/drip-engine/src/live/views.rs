@@ -244,7 +244,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 69] = {
+const MEANS: [(&str, Means); 70] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -290,6 +290,7 @@ const MEANS: [(&str, Means); 69] = {
         ("on.sent", Means::On(When::Sent)),
         ("on.drag", Means::On(When::Drag)),
         ("on.past", Means::On(When::Past)),
+        ("on.turned", Means::On(When::Turned)),
         ("on.back", Means::On(When::Back)),
         ("draw.list", Means::List),
         ("draw.loop", Means::Loop),

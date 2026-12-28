@@ -1,0 +1,28 @@
+// `on scroll.turned` on a phone: a finger, a fling, a jump by the script, shorter content and the top.
+
+state said = ""
+state short = false
+fn many(short: bool) -> [text] {
+  var all: [text] = []
+  for n in 1..(if short { 20 } else { 120 }) { all.push("Line {n}") }
+  return all
+}
+
+screen Main() {
+  let where = scrolled()
+  on where.turned { up => said = if up { "{said}u" } else { "{said}d" } }
+  column(height: .fill, width: .fill, pad: .medium, gap: .small) {
+    text("said {said}.")
+    row(gap: .small) {
+      button("Far") { where.show("Line 60") }
+      button("Near") { where.show("Line 30") }
+      button("Top") { where.show("Line 1") }
+      button("Shorter") { short = !short }
+    }
+    list(many(short), height: .fill, width: .fill, scroll: where) { line =>
+      box(pad: .medium, width: .fill) { text(line) }
+    }
+  }
+}
+
+fn main() { open(Main()) }

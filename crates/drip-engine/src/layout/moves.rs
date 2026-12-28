@@ -220,14 +220,15 @@ impl Tree {
         Ok(())
     }
 
-    /// Scroll thresholds in pixels, each with whether the engine currently considers it past.
+    /// Scroll thresholds in pixels, each with whether the engine currently considers it past. One below 0 is how far the scroll has to go
+    /// the other way, and with it whether it went down last.
     pub fn set_marks(&mut self, id: Id, mut marks: Vec<(i32, bool)>) -> Result<(), Refused> {
         let n = self.known(id)?;
         if !matches!(self.nodes[n].kind, Some(Kind::Scroll { .. })) {
             return Err(Refused::OtherPart);
         }
         for (place, _) in &mut marks {
-            *place = (*place).clamp(0, super::FAR);
+            *place = (*place).clamp(-super::FAR, super::FAR);
         }
         marks.truncate(u16::MAX as usize);
         if self.moves(n, !marks.is_empty(), |moves| moves.marks = marks) {

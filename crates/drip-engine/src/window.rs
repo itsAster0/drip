@@ -458,7 +458,12 @@ impl Window {
             };
             let pos = node.scrolled[usize::from(!across)];
             for (which, (place, past)) in node.marks.iter_mut().enumerate() {
-                let now = if *place == 0 { pos > 0 } else { pos >= *place };
+                let now = match *place {
+                    0 => pos > 0,
+                    // No finger moved it. Only the top says something then.
+                    ..0 => *past && pos > 0,
+                    _ => pos >= *place,
+                };
                 if now != *past {
                     *past = now;
                     let mut ev = vec![18];

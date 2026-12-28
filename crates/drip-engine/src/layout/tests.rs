@@ -3478,13 +3478,15 @@ fn marks_and_passed_validate_and_sync() {
     wrong_node.push(1);
     assert!(tree.deliver(&wrong_node).is_err());
 
-    // Negative mark place in `marks` wire change is refused.
-    let mut bad_mark = vec![1, change::MARKS];
-    scroll.put(&mut bad_mark);
-    1u16.put(&mut bad_mark);
-    (-1i32).put(&mut bad_mark);
-    false.put(&mut bad_mark);
-    assert!(screen.apply(&bad_mark).is_err());
+    // Below 0 is how far a turn has to go. Nothing is further than a place can be, either way.
+    for (place, good) in [(-24, true), (-FAR - 1, false), (FAR + 1, false)] {
+        let mut marks = vec![1, change::MARKS];
+        scroll.put(&mut marks);
+        1u16.put(&mut marks);
+        place.put(&mut marks);
+        false.put(&mut marks);
+        assert_eq!(screen.apply(&marks).is_ok(), good, "{place}");
+    }
 }
 
 #[test]

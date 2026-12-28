@@ -475,3 +475,62 @@ fn main() { go(Home()) }
     assert!(!phone.takes_back());
     assert!(phone.back());
 }
+
+const TURNS: &str = r#"
+state said = ""
+state big = false
+screen Home() {
+  let where = scrolled()
+  on where.turned { up => said = if up { "{said}u" } else { "{said}d" } }
+  text("said {said}")
+  button("Other") { go(Other()) }
+  button("Top") { where.show("first") }
+  scroll(height: 300, scroll: where) {
+    column {
+      box(height: 100, mark: "first") { text("First") }
+      box(height: 5000) { text("Rest") }
+    }
+  }
+}
+screen Other() { button("Close") { back() } }
+fn main() { go(Home()) }
+"#;
+
+impl Phone {
+    /// The marks of the only scroll, and its node.
+    fn marks(&self) -> (u32, Vec<(i32, bool)>) {
+        let mut nodes = self.window.screen.nodes.iter();
+        let (id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
+        (*id, node.marks.clone())
+    }
+
+    /// The renderer has seen that the finger goes the other way now.
+    fn turns(&mut self, down: bool) {
+        let (id, _) = self.marks();
+        self.window.screen.nodes.get_mut(&id).unwrap().marks[0].1 = down;
+        self.send(&[&[18][..], &id.to_le_bytes(), &[0, 0, u8::from(down)]].concat());
+    }
+}
+
+#[test]
+fn a_scroll_that_turns_says_so_once() {
+    let mut phone = Phone::new(TURNS);
+    // Below 0 it's how far a finger has to go the other way, in pixels. It begins as if it had gone up.
+    assert_eq!(phone.marks().1, [(-24, false)]);
+    phone.turns(true);
+    assert!(phone.has("said d"), "{}", phone.window.screen);
+    phone.turns(false);
+    phone.turns(true);
+    assert!(phone.has("said dud"));
+    // The renderer keeps the way through a visit to another screen, so nothing is said twice.
+    phone.press("Other");
+    phone.press("Close");
+    assert_eq!(phone.marks().1, [(-24, true)]);
+    assert!(phone.has("said dud"));
+    // At the top it's up, whatever brought it there.
+    let ups = phone.window.settle_marks();
+    assert_eq!(ups.len(), 1);
+    phone.send(&ups[0]);
+    assert!(phone.has("said dudu"));
+    assert!(phone.window.settle_marks().is_empty());
+}

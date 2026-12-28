@@ -2316,6 +2316,7 @@ impl<'a> Checker<'a> {
             ["on", "back"] => Some(Ok("on.back".into())),
             ["Display", "use"] => Some(Ok("Display.use".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),
+            ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),
             ["look", field] => {
                 if drip_code::caps::look_by_name(field).is_some_and(|def| def.slot.is_some()) {

@@ -463,6 +463,10 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
         },
         Feature {
             kind: Kind::Effect,
+            name: "on.turned".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
             name: "scroll.show".into(),
         },
     ] {
@@ -486,6 +490,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
         "on.past",
         "draw.hold",
         "on.back",
+        "on.turned",
         "scroll.show",
     ] {
         old_caps.caps.remove(cap);
@@ -494,6 +499,10 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
     let script = "\
 fn tint(u: num, v: num, base: Color) -> Color { base }
 fn pack(area: Area) -> Placed { Placed { size: area.room ?? 0.0, parts: [] } }
+
+view TurnWatcher(s: Scrolled) {
+  on s.turned { _ => toast(\"turned\") }
+}
 
 view PastWatcher(s: Scrolled) {
   on s.past(100) { _ => toast(\"past\") }
@@ -536,6 +545,11 @@ screen Home() {
       button(\"Compact\") { Display.use(.Compact) }
     } else {
       text(\"fallback display\")
+    }
+    if has scroll.turned {
+      TurnWatcher(scroller)
+    } else {
+      text(\"fallback turned\")
     }
     if has on.back {
       on back { toast(\"stays\") }
@@ -580,6 +594,7 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback show"));
     assert!(checked.texts.iter().any(|t| t == "fallback hold"));
     assert!(checked.texts.iter().any(|t| t == "fallback back"));
+    assert!(checked.texts.iter().any(|t| t == "fallback turned"));
 }
 
 /// One source for every engine capability's shape: changing a default value in `language.drip`

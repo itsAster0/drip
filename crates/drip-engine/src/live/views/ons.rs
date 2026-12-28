@@ -26,6 +26,8 @@ pub(super) enum When {
     Drag,
     /// When a scroll crosses a threshold in units.
     Past,
+    /// When a scroll goes the other way for a while.
+    Turned,
     /// When the user presses the phone's back. `backs.rs` finds the one that hears it.
     Back,
 }
@@ -39,6 +41,8 @@ const DRAG: usize = 1;
 const WHICH: usize = 2;
 const PAST_SCROLL: usize = 1;
 const PAST_AT: usize = 2;
+/// A finger that trembles turns nothing. In units.
+const TURN: f64 = 24.0;
 /// The same place in the line of the `drag` itself.
 const WAY: usize = 2;
 
@@ -58,7 +62,7 @@ impl When {
     fn start(self) -> usize {
         match self {
             When::Open | When::Back => 1,
-            When::Every | When::Sent => 2,
+            When::Every | When::Sent | When::Turned => 2,
             When::Change | When::Drag | When::Past => 3,
         }
     }
@@ -85,7 +89,7 @@ pub(super) struct On {
     due: Option<i64>,
     /// How often the value of an `on change` was another one.
     times: i64,
-    /// For `on scroll.past`: whether the scroll is currently past its threshold.
+    /// For `on scroll.past`: whether the scroll is currently past its threshold. For `on scroll.turned`: whether it goes down.
     pub past: bool,
     /// For `When::Sent`: the event name currently counted in `Views::sent_counts`.
     sent: Option<String>,
@@ -282,7 +286,7 @@ impl Views {
         }
     }
 
-    /// Gives each scroll its active `on scroll.past` marks, once every scroll is in the tree.
+    /// Gives each scroll its active `on scroll.past` and `on scroll.turned` marks, once every scroll is in the tree.
     pub(super) fn send_marks(&mut self, tree: &mut Tree) {
         struct Entry {
             id: u32,
@@ -292,7 +296,8 @@ impl Views {
         let mut grouped: Vec<(Id, Vec<Entry>)> = Vec::new();
         for at in 0..self.ons.len() {
             let Some(on) = &self.ons[at] else { continue };
-            if on.when != When::Past || self.view(on.view).stale {
+            let turns = on.when == When::Turned;
+            if on.when != When::Past && !turns || self.view(on.view).stale {
                 continue;
             }
             let (tale, line) = (&self.view(on.view).tale, on.line as usize);
@@ -304,6 +309,7 @@ impl Views {
                 continue;
             };
             let units = match tale.input(line, PAST_AT) {
+                _ if turns => TURN,
                 Told::Num(n) if n.is_finite() => n.max(0.0),
                 Told::Int(n) => (n.max(0)) as f64,
                 _ => 0.0,
@@ -313,7 +319,8 @@ impl Views {
                 .clamp(0.0, (1 << 29) as f64) as i32;
             let entry = Entry {
                 id: at as u32,
-                px,
+                // Below 0 it's how far the way has to go, and no place.
+                px: if turns { -px.max(1) } else { px },
                 past: on.past,
             };
             match grouped.iter_mut().find(|it| it.0 == node) {
@@ -376,6 +383,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     When::Sent => "sent",
                     When::Drag => "drag",
                     When::Past => "past",
+                    When::Turned => "turned",
                     When::Back => "back",
                 };
                 self.last_on = Some((kind, label));
@@ -430,7 +438,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.run_ons(out);
     }
 
-    /// A scroll crossed one of its `on scroll.past` marks.
+    /// A scroll crossed one of its `on scroll.past` marks, or goes the other way.
     pub(super) fn passed(&mut self, out: &mut impl Outside, node: Id, which: u16, past: bool) {
         let on_idx = self
             .views
@@ -442,7 +450,9 @@ impl<I: Interpreter + Draws> Live<I> {
         if let Some(on) = self.views.ons[on_idx as usize].as_mut() {
             on.past = past;
             if on.waits.len() < MOST_WAITING {
-                on.waits.push(vec![Value::Bool(past)]);
+                // `turned` says whether it goes up, and at the top it always does.
+                let gives = past != (on.when == When::Turned);
+                on.waits.push(vec![Value::Bool(gives)]);
             }
         }
         self.run_ons(out);

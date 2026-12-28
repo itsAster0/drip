@@ -805,6 +805,7 @@ impl<'a> Scripts<'a> {
                 "Display.use" => add_engine_effect(&mut one, "display.size"),
                 "on.back" => add_engine_effect(&mut one, "on.back"),
                 "scroll.past" => add_engine_effect(&mut one, "on.past"),
+                "scroll.turned" => add_engine_effect(&mut one, "on.turned"),
                 "scroll.show" => add_engine_effect(&mut one, "scroll.show"),
                 other => {
                     if let Some(field) = other.strip_prefix("look.")
@@ -970,6 +971,9 @@ impl<'a> Scripts<'a> {
                     }
                     "on.past" => {
                         "wrap it in `if has scroll.past { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "on.turned" => {
+                        "wrap it in `if has scroll.turned { .. } else { .. }` or ship a new app for the store"
                     }
                     "scroll.show" => {
                         "wrap it in `if has scroll.show { .. } else { .. }` or ship a new app for the store"

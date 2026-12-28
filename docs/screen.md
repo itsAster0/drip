@@ -54,7 +54,7 @@ the end, each a `u8` and its values:
 | 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
 | 24 | `tip` | node, text | What a `box` is, in Android's [tooltip](#a-tooltip). Empty ends it |
 | 25 | `share` | to node, from node, motion `u16`, along `u8` | Moves `to` from `from`'s live visual bounds, look and content. Emitted after `to` is placed and before `from` is dropped. `along`: 0 own motion, 1 back gesture (reserved for between-screens) |
-| 26 | `marks` | node (`scroll`), count `u16`, that many `(place i32, past bool)` | Thresholds in pixels (`0..=2²⁹`) that the renderer watches for `passed`, each with whether the engine currently considers it past. 0 clears them |
+| 26 | `marks` | node (`scroll`), count `u16`, that many `(place i32, past bool)` | Thresholds in pixels (`0..=2²⁹`) that the renderer watches for `passed`, each with whether the engine currently considers it past. One below 0 is no place, but how far the user has to scroll the other way until it counts as a turn, and `past` says that it went down last. No marks clear them |
 | 27 | `rest_tick` | Same as `rest` | Also ask for a clock tick when a finger chooses a different place |
 | 28 | `scale` | pixels for one unit `f32`, font scale `f32` | Effective display density and font scale (`0.001..=100`) chosen by the engine for the screen and native plugin views. Emitted before `make` on frame 1 and whenever display size changes |
 | 29 | `shaders` | developing `bool`, count `u16`, that many AGSL texts | The whole table of shader programs, omitted when the app uses none. Compiled once off the UI thread; refused programs fall back to each paint's `else` colour and log one line when `developing` is true |
@@ -149,7 +149,7 @@ One block for each event. It starts with a `u8`:
 | 15 | `arrives` | node. A box that a finger let go of has come all the way to its place |
 | 16 | `zoomed` | node, scale `f32`. What is in a box with `zoom` is so much larger now, and rests |
 | 17 | `called` | node, function `i64`, then [values](../android/README.md) with their count. The view of a plugin calls a function whose number was in its data |
-| 18 | `passed` | node (`scroll`), which `u16`, past `bool`. Sent once each time the scroll crosses mark `which` (`offset > 0` for place 0, `offset >= place` otherwise), never per frame |
+| 18 | `passed` | node (`scroll`), which `u16`, past `bool`. Sent once each time the scroll crosses mark `which` (`offset > 0` for place 0, `offset >= place` otherwise), or turns for a mark below 0: `past` is true when it goes down now, and false when it goes up or is at 0. Never per frame |
 
 ## Lists
 

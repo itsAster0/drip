@@ -654,6 +654,7 @@ pub const ENGINE_EFFECT_DEPS: &[(&str, &[&str])] = &[
     ("on.open", &[]),
     ("on.past", &["fn:past"]),
     ("on.sent", &[]),
+    ("on.turned", &["fn:turned"]),
     ("screen.answer", &[]),
     ("screen.ask", &[]),
     ("screen.back", &[]),

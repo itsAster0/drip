@@ -42,7 +42,7 @@ view Notice(title: text, late: bool) {
 - For whole screens, write `look screen { enter: .Slide  transition: 250ms }` at the top of a file or inside a `theme`, and `look Detail { enter: .Fade }` to override one screen. `enter` is `.None`, `.Fade`, `.Slide` (from the reading end) or `.Grow`, and `back()` plays it in reverse. `open()` switches tabs at once, and when a `shared` part flies the old page fades out over `transition`.
 - `move` `move_down` `rotate` `scale` and `opacity` also take something that moves: `box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1]))` in percent
   of the time, or `box(rotate: over(600ms, lean))` with a function that gets 0 to 1. `repeat: true` never ends, and `again: count` runs it once more.
-- For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { name => text(name) }` and `box(opacity: where.follow([0: 1, 120: 0]))`. To react once when it crosses a place: `on where.past(120) { up => folded = up }`. To scroll to a marked part or list row from an event: `where.show(key, at: .Center)`.
+- For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { name => text(name) }` and `box(opacity: where.follow([0: 1, 120: 0]))`. To react once when it crosses a place: `on where.past(120) { up => folded = up }`, and each time the user turns: `on where.turned { up => shown = up }`. To scroll to a marked part or list row from an event: `where.show(key, at: .Center)`.
 - For what follows a finger: `let drag = drag(.Upright, rest: [0, 320])` in a behaviour, then its `look` has `move_down: drag.y`, or the `opacity` is `drag.follow([0: 1, 320: 0])`. Also add `action("Refresh") { refresh() }` in the behaviour for everyone who can't swipe.
 
 | Group | What a look can set |
