@@ -7,8 +7,7 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.util.AtomicFile
-import drip.engine.Vault
-import java.nio.ByteBuffer
+import drip.plugin.Sealed
 import java.io.File
 import java.io.IOException
 import org.json.JSONObject
@@ -72,7 +71,7 @@ internal class Secrets(val headers: Map<String, String>, val cookies: String, va
 internal class Loads private constructor(private val context: Context) {
     private val home = File(context.noBackupFilesDir, "downloads").apply { mkdirs() }
     private val file = AtomicFile(File(home, "list"))
-    private val vault = Vault(File(home, "key"))
+    private val sealed = Sealed(File(home, "key"))
     private val jobs = context.getSystemService(JobScheduler::class.java)
     private val all = ArrayList<Load>()
 
@@ -188,9 +187,7 @@ internal class Loads private constructor(private val context: Context) {
     fun secrets(load: Load): Secrets {
         val file = secret(load.number)
         if (!file.exists()) return Secrets(emptyMap(), "", null)
-        val open = vault.open(ByteBuffer.wrap(AtomicFile(file).readFully())) ?: throw IOException()
-        check(open.get(open.limit() - 1) == 1.toByte())
-        val it = JSONObject(ByteArray(open.remaining() - 1).also { open.get(it) }.decodeToString())
+        val it = JSONObject(sealed.open(AtomicFile(file).readFully()).decodeToString())
         check(it.getInt("number") == load.number)
         return Secrets(it.getJSONObject("headers").texts(), it.getString("cookies"), it.optJSONObject("form")?.texts(), it.getJSONObject("query").texts())
     }
@@ -200,8 +197,7 @@ internal class Loads private constructor(private val context: Context) {
     private fun keep(number: Int, secrets: Secrets) {
         val it = JSONObject().put("headers", JSONObject(secrets.headers)).put("cookies", secrets.cookies)
         it.put("form", secrets.form?.let { form -> JSONObject(form) }).put("query", JSONObject(secrets.query)).put("number", number)
-        val sealed = vault.seal(ByteBuffer.wrap(it.toString().encodeToByteArray())) ?: throw IOException()
-        AtomicFile(secret(number)).put(ByteArray(sealed.remaining()).also { sealed.get(it) })
+        AtomicFile(secret(number)).put(sealed.seal(it.toString().encodeToByteArray()))
     }
 
     /** Gives each that waits a job, also when Android has thrown it away, as it does when the user ends the app in the settings. */

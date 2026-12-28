@@ -168,6 +168,12 @@ pub effect Lines(host: text) {
 `http_android` does this with server-sent events, which every web server can send and Android can read. It holds 1 MB, in which an empty message counts too, and a server that has said nothing for a minute is gone
 for it. So the server sends a line with `:` more often than that. The kind of an event and its number aren't given to the script. For bidirectional text over `wss://`, [`sockets`](sockets.md) implements RFC 6455 on Android's own TLS sockets without a library.
 
+## Keeping something private
+
+A plugin that has to keep a token or a cookie in a file seals it with `Sealed(File(noBackupFilesDir, "mine/key"))`: `seal(bytes)` and `open(bytes)`.
+Only this phone can open it. [`downloads_android`](../plugins/downloads_android) keeps what signs in there while a file still loads, and
+deletes it afterwards. What a script keeps in `saved x: private` is sealed already.
+
 ## Pictures
 
 - **An `Image` is the path of a file, and the plugin keeps the file.** So the engine holds nothing for it, and nobody has to close it. The renderer

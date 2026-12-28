@@ -994,6 +994,24 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("[[Record(fields=[3, 0, 0.0, 199, []])]]", script.ask(Kinds.list(Kinds.list(CellKind))) { table.read(it, plan, all.copy(columns = listOf("name"))) })
     },
 
+    "a plugin seals what it keeps, and nobody else can open it" to {
+        val home = java.io.File(activity.noBackupFilesDir, "sealed-test").apply { deleteRecursively(); mkdirs() }
+        val secret = "sealMarker77".toByteArray()
+        val sealed = drip.plugin.Sealed(java.io.File(home, "key"))
+        val closed = sealed.seal(secret)
+        check("sealMarker77" !in String(closed, Charsets.ISO_8859_1)) { "it can be read" }
+        check(!closed.contentEquals(sealed.seal(secret))) { "the same twice" }
+        // After a restart, with the key from the file.
+        check(drip.plugin.Sealed(java.io.File(home, "key")).open(closed).contentEquals(secret))
+        check(sealed.open(sealed.seal(ByteArray(0))).isEmpty())
+        val broken = closed.clone().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+        for (wrong in listOf(broken, ByteArray(0), secret)) {
+            check(runCatching { sealed.open(wrong) }.exceptionOrNull() is IllegalStateException) { "opened ${wrong.size} bytes" }
+        }
+        check(runCatching { drip.plugin.Sealed(java.io.File(home, "other")).open(closed) }.exceptionOrNull() is IllegalStateException)
+        home.deleteRecursively()
+    },
+
     "http_android private query stays on the first request" to {
         val script = Script(this)
         val http = HttpAnswer(script.app)
