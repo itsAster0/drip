@@ -183,6 +183,7 @@ pub(crate) struct Known {
     pub use_warning: Id,
     pub sim: Id,
     pub fill_language: Id,
+    pub still: Id,
 }
 
 /// What is known inside the body that is being checked.
@@ -300,6 +301,7 @@ pub(crate) struct Checker<'a> {
     pub words_key: HashMap<(String, String), usize>,
     pub picks: Vec<(usize, Span, String)>,
     pub fills: bool,
+    pub stills: bool,
     /// See [`App::plain`].
     pub plain: HashSet<(usize, Span)>,
     pub acts: does::Acts,
@@ -675,6 +677,7 @@ impl<'a> Checker<'a> {
             checked_by: HashMap::new(),
             plain: HashSet::new(),
             fills: false,
+            stills: false,
             acts: does::Acts::default(),
             shader_uses: vec![],
             shaders: HashMap::new(),
@@ -768,6 +771,7 @@ impl<'a> Checker<'a> {
             picks: self.picks,
             checked_by: self.checked_by,
             fills: self.fills,
+            stills: self.stills,
             plain: self.plain,
             asks_user: Default::default(),
             looked_into: false,

@@ -129,6 +129,9 @@ impl Usage {
     }
 }
 
+/// How many pictures of a `still` are drawn before the next look at the queue.
+const MOST_STILLS: usize = 4;
+
 pub struct App {
     lowered: bool,
     hard: Option<drip_vm::Place>,
@@ -529,6 +532,9 @@ impl App {
 
     /// How long nothing is due by itself. `None` is for ever.
     pub fn rests(&self, now: Now) -> Option<Duration> {
+        if self.live.views.has_stills() {
+            return Some(Duration::ZERO);
+        }
         let tick = self.live.next_tick().map(|at| {
             let left = at.saturating_sub(now.clock).max(0);
             Duration::from_millis(left as u64)
@@ -536,6 +542,17 @@ impl App {
         let timer = self.timers.next().map(|at| at.saturating_sub(now.run));
         let job = self.jobs.ends().map(|at| at.saturating_sub(now.run));
         tick.into_iter().chain(timer).chain(job).min()
+    }
+
+    /// Draws the pictures that scripts asked for with `still`, with a screen or without. Not too many at once, so that the screen doesn't wait long.
+    pub fn draw_stills(&mut self, phone: &mut dyn Phone) {
+        for _ in 0..MOST_STILLS {
+            if !self.live.draw_still(&mut self.said, phone.paper()) {
+                break;
+            }
+            self.untidy = true;
+            self.settle(phone);
+        }
     }
 
     /// An event from the renderer.
@@ -1191,6 +1208,7 @@ pub mod tests {
     use drip_compiler::typed::DeclKind;
     use drip_compiler::{Source, build_for, check};
     use drip_engine::layout::Measure;
+    use drip_engine::live::Paper;
     use drip_engine::window::{Letters, Window};
     use drip_vm::workers::Config;
     use std::sync::mpsc::{Receiver, channel};
@@ -1283,6 +1301,8 @@ pub mod tests {
         pub words: Vec<Vec<String>>,
         /// Each `Say::Listening` sent to Kotlin.
         pub listening: Vec<(String, bool)>,
+        /// What it can draw pictures with.
+        pub paper: Option<Letters>,
     }
 
     impl Measure for Test {
@@ -1301,6 +1321,10 @@ pub mod tests {
             self.window
                 .apply(block)
                 .map_err(|wrong| format!("{wrong:?}"))
+        }
+
+        fn paper(&mut self) -> Option<&mut dyn Paper> {
+            self.paper.as_mut().map(|it| it as &mut dyn Paper)
         }
 
         fn say(&mut self, say: &Say) {
@@ -2656,6 +2680,53 @@ pub mod tests {
         let told = std::mem::take(&mut runs.phone.told).into_iter();
         let told = told.filter(|it| it.0 == "main.Radio.on_air");
         told.map(|it| it.1 == [Value::Bool(true)]).collect()
+    }
+
+    #[test]
+    fn a_picture_of_a_view_changes_nothing_on_the_screen() {
+        let mut runs = Runs::new(
+            r#"
+            state said = ""
+            state at = 1
+            view Card(of: [int]) { text("card {of[at]}") }
+            screen Home() {
+              text("said {said}")
+              button("Draw") {
+                let it = still(Card([7, 8]), width: 100, height: 50) else why {
+                  said = why.message
+                  return
+                }
+                said = it.words
+              }
+              button("Break") { at = 5 }
+              button("Repair") { at = 0 }
+            }
+            fn main() { open(Home()) }
+        "#,
+        );
+        let draws = |runs: &mut Runs| {
+            runs.press("Draw");
+            assert_eq!(runs.rests(), Some(Duration::ZERO));
+            runs.app.draw_stills(&mut runs.phone);
+            runs.app.present(&mut runs.phone).unwrap();
+            assert_ne!(runs.rests(), Some(Duration::ZERO));
+        };
+        draws(&mut runs);
+        assert!(runs.shows("said nothing here draws a picture"));
+        runs.phone.paper = Some(Letters);
+        draws(&mut runs);
+        assert!(runs.shows("said card 8"));
+        assert!(!runs.shows("card 7") && runs.phone.troubles.is_empty());
+
+        // One with a bug is told, and the screen goes on.
+        runs.press("Break");
+        draws(&mut runs);
+        assert!(runs.shows("said the view has a bug, or nothing is in it"));
+        assert_eq!(runs.phone.troubles.len(), 1, "{:?}", runs.phone.troubles);
+        runs.press("Repair");
+        draws(&mut runs);
+        assert!(runs.shows("said card 7"));
+        assert_eq!(runs.app.live.notes_held(), 0);
     }
 
     #[test]

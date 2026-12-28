@@ -6,6 +6,7 @@
 use crate::engine::Phone;
 use crate::values::{self, Say, Wants};
 use drip_engine::layout::Measure;
+use drip_engine::live::{Paper, Scale};
 use drip_engine::release::Verify;
 use drip_engine::saved::{Opened, Vault};
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -220,7 +221,7 @@ impl Env {
         }
     }
 
-    /// Gives an object with the methods `present`, `measure` and `said` of `Engine.kt`.
+    /// Gives an object with the methods `present`, `measure`, `said` and `still` of `Engine.kt`.
     pub fn phone(self, engine: Object, cap: u32, observes: bool) -> Result<Java, String> {
         Ok(Java {
             observes,
@@ -230,6 +231,11 @@ impl Env {
             present: self.method(engine, c"present", TAKES)?,
             measure: self.method(engine, c"measure", CHANGES)?,
             said: self.method(engine, c"said", TAKES)?,
+            paper: JavaPaper {
+                env: self,
+                engine,
+                still: self.method(engine, c"still", CHANGES)?,
+            },
         })
     }
 
@@ -357,6 +363,7 @@ pub struct Java {
     present: Method,
     measure: Method,
     said: Method,
+    paper: JavaPaper,
 }
 
 impl Java {
@@ -383,6 +390,10 @@ impl Phone for Java {
         let _ = self.give(self.said, &values::write(say));
     }
 
+    fn paper(&mut self) -> Option<&mut dyn Paper> {
+        Some(&mut self.paper)
+    }
+
     fn is_well(&mut self) -> Result<(), String> {
         if self.env.thrown() {
             return Err(THROWN.into());
@@ -407,6 +418,63 @@ impl Measure for Java {
             self.env.read(answers, bytes)
         });
         answers.unwrap_or_default()
+    }
+}
+
+/// What `still` draws on. `Stills` in Kotlin has its own letters, because there may be no screen.
+struct JavaPaper {
+    env: Env,
+    engine: Object,
+    still: Method,
+}
+
+impl JavaPaper {
+    /// The first byte says what is asked, as in `Stills.answer`.
+    fn ask(&self, what: u8, bytes: &[&[u8]]) -> Result<Vec<u8>, String> {
+        let mut all = vec![what];
+        bytes.iter().for_each(|it| all.extend_from_slice(it));
+        self.env.change(self.engine, self.still, &all)
+    }
+}
+
+impl Measure for JavaPaper {
+    fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+        self.ask(1, &[questions]).unwrap_or_default()
+    }
+}
+
+impl Paper for JavaPaper {
+    fn scale(&mut self) -> Scale {
+        let answer = self.ask(0, &[]).unwrap_or_default();
+        let number = |at: usize| {
+            answer
+                .get(at..at + 4)?
+                .try_into()
+                .ok()
+                .map(u32::from_le_bytes)
+        };
+        let unit = number(0).map_or(0.0, f32::from_bits);
+        Scale {
+            unit: if unit > 0.0 { unit } else { 1.0 },
+            font_scale: number(4).map_or(1.0, f32::from_bits),
+            short_side: number(8).map_or(0, u32::cast_signed),
+            right_to_left: answer.get(12) == Some(&1),
+        }
+    }
+
+    fn image(&mut self, source: &str) -> Option<[i32; 2]> {
+        let answer = self.ask(2, &[source.as_bytes()]).ok()?;
+        let (width, height) = answer.split_at_checked(4)?;
+        let number = |bytes: &[u8]| bytes.try_into().ok().map(i32::from_le_bytes);
+        Some([number(width)?, number(height)?])
+    }
+
+    fn paint(&mut self, size: [i32; 2], block: &[u8]) -> Result<String, String> {
+        let [width, height] = size.map(i32::to_le_bytes);
+        let answer = self.ask(3, &[&width, &height, block])?;
+        let (good, text) = answer.split_first().ok_or("no picture came")?;
+        let text = String::from_utf8_lossy(text).into_owned();
+        if *good == 1 { Ok(text) } else { Err(text) }
     }
 }
 
@@ -562,5 +630,21 @@ mod tests {
         assert_eq!(max.is_none(), size_of::<usize>() == 4);
         let big = measure_bytes(&(0x2000_0000u32).to_le_bytes());
         assert_eq!(big.is_none(), size_of::<usize>() == 4);
+    }
+
+    #[test]
+    fn a_build_for_the_store_keeps_all_that_is_called_from_here() {
+        let keeps = include_str!("../../../android/keep.pro");
+        let own = include_str!("jni.rs").split("#[cfg(test)]").next().unwrap();
+        let calls = own.split("self.method(").skip(1);
+        let names = calls.filter_map(|it| it.split_once("c\"")?.1.split('"').next());
+        let names: Vec<&str> = names.collect();
+        assert!(names.len() >= 8, "{names:?}");
+        for name in names {
+            assert!(
+                keeps.contains(&format!(" {name}(")),
+                "android/keep.pro lacks `{name}`"
+            );
+        }
     }
 }

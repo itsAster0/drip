@@ -85,6 +85,8 @@ pub struct App {
     pub(crate) picks: Vec<(usize, Span, String)>,
     /// Whether a file uses `Language.fill`. Without it, a `tr` knows only what the build gave it.
     pub(crate) fills: bool,
+    /// Whether something draws a `still`. Then each part says when it shows something private.
+    pub(crate) stills: bool,
     /// Values that aren't private, where one that is would do as well. Their type says private.
     pub(crate) plain: HashSet<(usize, Span)>,
     /// The functions of effects that need the user's yes, with what the phone calls that. The build fills it in.

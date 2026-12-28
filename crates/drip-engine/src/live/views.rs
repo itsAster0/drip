@@ -6,6 +6,7 @@ mod kept;
 mod list;
 mod ons;
 mod reads;
+mod still;
 mod tree;
 
 use super::looks::{Kind as LookKind, Looks, Trail};
@@ -20,6 +21,7 @@ use list::Rows;
 use ons::{On, When};
 use reads::Reads;
 use std::rc::Rc;
+pub use still::{Paper, Scale};
 
 /// The start that calls a function which takes nothing, as buttons and screens have.
 const CALL: &str = "call () -> nil";
@@ -211,6 +213,8 @@ enum Means {
     Ask,
     Back,
     Toast,
+    /// A picture of a view that is on no screen.
+    Still,
     /// Keeps the page below drawn when this screen opens.
     Over,
     /// The block of something open is over.
@@ -249,7 +253,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 72] = {
+const MEANS: [(&str, Means); 73] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -317,6 +321,7 @@ const MEANS: [(&str, Means); 72] = {
         ("screen.ask", Means::Ask),
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
+        ("screen.still", Means::Still),
         ("screen.over", Means::Over),
         ("close", Means::Close),
         ("lock.give", Means::Unlock),
@@ -350,6 +355,8 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
         "word.failed",
         "worker",
         "screen.answer",
+        "screen.drawn_still",
+        "draw.private",
         "log",
         "span.begins",
         "span.ends",
@@ -634,6 +641,9 @@ pub struct Views {
     pub(super) asked: Option<u64>,
     /// What lies over the screen for a moment, and when it goes.
     toast: Option<(Screen, i64)>,
+    /// The pictures that tasks asked for, and what only the views of one have.
+    stills: Vec<still::Asked>,
+    still: Option<still::Still>,
     /// Without one, everything has to be drawn for the first time.
     tree: Option<Tree>,
     /// What the run told so far.
@@ -788,6 +798,8 @@ impl Views {
             last: 0,
             asked: None,
             toast: None,
+            stills: Vec::new(),
+            still: None,
             tree: Some(Tree::new()),
             told: Tale::default(),
             to_plugins: Vec::new(),
@@ -983,6 +995,9 @@ impl Views {
         if !self.screens.is_empty() {
             self.changed.push((cell, self.drawing));
         }
+        if let Some(behind) = self.behind_mut() {
+            behind.change(cell);
+        }
     }
 
     /// Takes the nodes of views that are gone out of the tree. Between frames.
@@ -1085,6 +1100,10 @@ impl Views {
         for labels in self.labels.iter().flatten() {
             each(labels.function);
         }
+        self.stills_held(each);
+        if let Some(behind) = self.behind() {
+            behind.each_held(each);
+        }
     }
 
     pub(super) fn has_told(&self) -> bool {
@@ -1100,11 +1119,14 @@ impl Views {
         let toast = self.toast.iter().map(|it| &it.0);
         let mut all = self.screens.iter().chain(toast);
         all.any(|it| it.is == Is::Asked(version))
+            || self.stills_need(version)
+            || self.behind().is_some_and(|it| it.waits_for(version))
     }
 
     /// Whether a screen gives the answer to this call.
     pub(super) fn answers(&self, call: u64) -> bool {
         self.screens.iter().any(|it| it.call == Some(call))
+            || self.behind().is_some_and(|it| it.answers(call))
     }
 
     pub(super) fn toast_ends(&self) -> Option<i64> {

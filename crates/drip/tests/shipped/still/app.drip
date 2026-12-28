@@ -1,0 +1,80 @@
+type Ticket { key id: int, seat: text, code: private text }
+
+state seat = "12A"
+state asked = 0
+
+view Card(it: Ticket) {
+  column(mark: "card", width: 200, height: 80) {
+    text(it.seat)
+    row(mark: "open", gap: 8) {
+      text("Open")
+      text("the ticket")
+    }
+    says(.Button, "Ticket {it.seat}")
+  }
+}
+view Counts() {
+  state taps = 3
+  column {
+    text("{taps} taps in {seat}")
+  }
+  on open { asked += 1 }
+}
+view Secret(it: Ticket) { text(it.code) }
+view Themed() {
+  column {
+    text("Hello")
+    text("hidden", mark: 7)
+  }
+}
+
+fn ticket() -> Ticket { Ticket { id: 1, seat, code: "4711" } }
+
+screen Home() {
+  text("Seat {seat}")
+  button("Change") { seat = "14C" }
+}
+fn main() { open(Home()) }
+
+test "it says what is on the picture and where its marks are" {
+  let it = still(Card(ticket()), width: 200, height: 80) else { return check(false) }
+  check(it.words == "Ticket 12A")
+  check(it.spots.map(spot => spot.mark) == ["card", "open"])
+  let open = it.spots[1]
+  check(open.words == "Open, the ticket")
+  check(open.at.x == 0.0 && open.at.y > 0.0 && open.at.width > 0.0)
+}
+
+test "the screen stays as it is, and nothing in a picture runs" {
+  open(Home())
+  let it = still(Counts(), width: 100, height: 100, dark: true) else { return check(false) }
+  check(it.words == "3 taps in 12A")
+  check(asked == 0)
+  check(shows("Seat 12A"))
+  press("Change")
+  check(shows("Seat 14C"))
+  let next = still(Counts(), width: 100, height: 100) else { return check(false) }
+  check(next.words == "3 taps in 14C")
+}
+
+test "several at once come each to who asked" {
+  let first, second = together(
+    still(Themed(), width: 100, height: 100),
+    still(Card(ticket()), width: 200, height: 80)
+  ) else { return check(false) }
+  check(first.words == "Hello, hidden")
+  check(first.spots[0].mark == "7")
+  check(second.words == "Ticket 12A")
+}
+
+test "what is private is on no picture" {
+  still(Secret(ticket()), width: 100, height: 100) else why {
+    return check(why.message == "the view shows something that is private")
+  }
+  check(false)
+}
+
+test "a page without a size is none" {
+  still(Themed(), width: 0, height: 100) else { return }
+  check(false)
+}

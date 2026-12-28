@@ -868,6 +868,7 @@ fn once(
     live.deliver(&mut said, &phone)
         .expect("a window has a size");
     loop {
+        while live.draw_still(&mut said, Some(&mut Letters)) {}
         settle_pressure(&mut pressure, &mut live, &mut said, &hears, |why| {
             eprintln!("{why}")
         });

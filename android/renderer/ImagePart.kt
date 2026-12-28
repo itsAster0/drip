@@ -1,5 +1,6 @@
 package drip.renderer
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -15,7 +16,6 @@ import android.graphics.Shader
 import android.os.Build
 import android.util.LruCache
 import java.io.File
-import java.io.InputStream
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -178,18 +178,12 @@ internal class Pictures(private val screen: Screen) {
     /** Calls [done] on the main thread, with null when there is no such picture, and not at all after [close]. */
     fun get(source: String, size: Int, done: (Decoded?) -> Unit) {
         if (closed) return
+        given[source]?.let { return done(it) }
         kept.get(source)?.let {
             if (it.bitmap.width == it.width || max(it.bitmap.width, it.bitmap.height) >= size) return done(it)
         }
         worker.execute {
-            val found = try {
-                open(source)?.use { decode(it.readBytes(), min(size, 2 * largest)) }
-            } catch (_: Exception) {
-                // A file that is missing or damaged. The engine hears of it as a size of 0.
-                null
-            } catch (_: OutOfMemoryError) {
-                null
-            }
+            val found = load(screen.context, source, min(size, 2 * largest))
             screen.main.post {
                 if (closed) return@post
                 if (found != null) kept.put(source, found)
@@ -198,25 +192,44 @@ internal class Pictures(private val screen: Screen) {
         }
     }
 
-    private fun open(source: String): InputStream? =
-        if (source.startsWith("/")) File(source).inputStream() else screen.context.assets.open(source)
+    private val given = HashMap<String, Decoded>(0)
 
-    private fun decode(data: ByteArray, size: Int): Decoded? {
-        if (Build.VERSION.SDK_INT >= 28) return From28.decode(data) { width, height -> sample(width, height, size) }
-        val options = BitmapFactory.Options()
-        options.inJustDecodeBounds = true
-        BitmapFactory.decodeByteArray(data, 0, data.size, options)
-        val width = options.outWidth
-        val height = options.outHeight
-        options.inJustDecodeBounds = false
-        options.inSampleSize = sample(width, height, size)
-        return BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { Decoded(it, width, height) }
+    /** One that is loaded already, for [Stills], where nobody waits for another. */
+    fun keep(source: String, found: Decoded) {
+        given[source] = found
     }
 
-    /** The largest half, quarter and so on that still has [size] pixels on its short side. */
-    private fun sample(width: Int, height: Int, size: Int): Int {
-        var sample = 1
-        while (min(width, height) / (sample * 2) >= size) sample *= 2
-        return sample
+    companion object {
+        /**
+         * Null for a file that is missing or damaged. The engine hears of it as a size of 0. With [soft], a canvas in memory can draw it, and not
+         * only the graphics chip.
+         */
+        fun load(context: Context, source: String, size: Int, soft: Boolean = false): Decoded? = try {
+            val file = if (source.startsWith("/")) File(source).inputStream() else context.assets.open(source)
+            file.use { decode(it.readBytes(), size, soft) }
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+
+        private fun decode(data: ByteArray, size: Int, soft: Boolean): Decoded? {
+            if (Build.VERSION.SDK_INT >= 28) return From28.decode(data, soft) { width, height -> sample(width, height, size) }
+            val options = BitmapFactory.Options()
+            options.inJustDecodeBounds = true
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            val width = options.outWidth
+            val height = options.outHeight
+            options.inJustDecodeBounds = false
+            options.inSampleSize = sample(width, height, size)
+            return BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { Decoded(it, width, height) }
+        }
+
+        /** The largest half, quarter and so on that still has [size] pixels on its short side. */
+        private fun sample(width: Int, height: Int, size: Int): Int {
+            var sample = 1
+            while (min(width, height) / (sample * 2) >= size) sample *= 2
+            return sample
+        }
     }
 }

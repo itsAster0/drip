@@ -35,7 +35,7 @@ use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
 use store::{AllKeeps, By, Keeps, Store};
-pub use views::{Fetched, Views, Watch, Why, WhyFetched, own_effects};
+pub use views::{Fetched, Paper, Scale, Views, Watch, Why, WhyFetched, own_effects};
 pub use way::{Step, Way};
 pub use words::Word;
 
@@ -150,6 +150,8 @@ struct Lines {
     /// `always` puts a block there, and the end of its function takes it away.
     always_begins: u32,
     always_ends: u32,
+    /// Before a part that shows something private, in an app with a `still`.
+    private: u32,
 }
 
 impl Lines {
@@ -160,6 +162,7 @@ impl Lines {
             ends: vm.name("span.ends"),
             always_begins: vm.name(always::BEGINS),
             always_ends: vm.name(always::ENDS),
+            private: vm.name("draw.private"),
         }
     }
 }
@@ -381,6 +384,7 @@ impl Hears for Here<'_> {
             ends,
             always_begins,
             always_ends,
+            private,
         } = self.lines;
         if effect == always_begins {
             if let Some(Told::Held(run)) = inputs.next() {
@@ -390,6 +394,9 @@ impl Hears for Here<'_> {
         }
         if effect == always_ends {
             return self.views.always.ends();
+        }
+        if effect == private {
+            return self.views.shows_private();
         }
         if ![log, begins, ends].contains(&effect) {
             if self.views.told.len() < self.views.room {
@@ -1203,6 +1210,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 if let Some(screen) = self.views.asked.take() {
                     self.pause(out, task, Wait::Call(call));
                     self.wait_for_screen(screen, call);
+                } else if self.views.has_new_still() {
+                    let waits = self.pause(out, task, Wait::Call(call));
+                    self.views.still_waits(waits.then_some(call));
                 } else if self.vm.text(effect) == LOCK {
                     self.lock(out, task);
                 } else if self.vm.text(effect) == always::UNTIL {

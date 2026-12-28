@@ -1530,6 +1530,25 @@ pub fn ask<T>(screen: Screen<T>) -> T? {
 }
 /// Shows a few words above the screen for 4 seconds. The next one takes the place of the last.
 pub fn toast(message: text) { touched += 1 }
+/// What `still` drew. A part with a `mark` is in `spots`, from the outside in, so whoever shows the picture can let the user tap there.
+pub type Still { image: Image, words: text, spots: [StillSpot] }
+/// `words` is what a screen reader would say about the part.
+pub type StillSpot { mark: text, words: text, at: Spot }
+/// Draws a view off the screen, on a page of this size in units, and gives the picture: `still(Ticket(it), width: 320, height: 200)`. It works
+/// without a screen too, as in a job. Nothing is behind the view, and it's drawn as it is in the end, without motion. What it reads isn't
+/// fetched, so ask for that before. It fails when the view has a bug, shows something `private`, or has a native view of a plugin in it.
+/// The file stays for a day, so whoever needs it longer makes a copy.
+pub fn still(show: view, width: num, height: num, dark: bool = false) -> Still! {
+  let drawn = still_drawn(show, width, height, dark)
+  if drawn.wrong != "" { fail(drawn.wrong) }
+  return Still { image: drawn.image, words: drawn.words, spots: drawn.spots }
+}
+type StillDrawn { wrong: text, image: Image, words: text, spots: [StillSpot] }
+// The engine draws it when the event waits.
+fn still_drawn(show: view, width: num, height: num, dark: bool) -> StillDrawn {
+  Engine.wait()
+  return StillDrawn { wrong: "", image: picture(""), words: "", spots: [] }
+}
 /// Says something to whoever builds the app. It works everywhere, also while drawing, and stays when the event ends with a bug.
 pub fn log(message: text) { }
 /// Gives the work inside a name, and says how long it took.
@@ -2601,6 +2620,8 @@ behavior Pull(works: bool, run: () -> nil) {
   on drag.end { place => if place > 0 { run() } }
 }
 
+// What `still` draws, because a screen tells one view.
+view still_page(show: view) { show() }
 // What `toast` opens. A theme can build a view anew but no screen, so this one only holds the view.
 view toast_opened(message: text) { toast_shown(message) }
 /// What `toast` shows. A theme can bring its own.

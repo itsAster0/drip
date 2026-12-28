@@ -36,13 +36,14 @@ internal object From28 {
     fun tallFonts(builder: StaticLayout.Builder) = builder.setUseLineSpacingFromFallbacks(true)
     fun face(family: Typeface, weight: Int, slanted: Boolean): Typeface = Typeface.create(family, weight, slanted)
 
-    fun decode(data: ByteArray, sample: (width: Int, height: Int) -> Int): Decoded {
+    fun decode(data: ByteArray, soft: Boolean, sample: (width: Int, height: Int) -> Int): Decoded {
         var width = 0
         var height = 0
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
             width = info.size.width
             height = info.size.height
             decoder.setTargetSampleSize(sample(width, height))
+            if (soft) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         return Decoded(bitmap, width, height)
     }

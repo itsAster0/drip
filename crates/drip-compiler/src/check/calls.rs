@@ -292,6 +292,7 @@ impl<'a> Checker<'a> {
                     self.check_spring(&given.inputs);
                 }
                 self.fills |= id == self.known.fill_language;
+                self.stills |= id == self.known.still;
                 if [self.known.use_language, self.known.fill_language].contains(&id)
                     && let Some(Some(to)) = given.inputs.first()
                     && let Some(name) = written(to)

@@ -865,6 +865,7 @@ job BackgroundWork() {
 view CustomBadge(label: text) {
   text(label)
 }
+view Secret(it: private text) { text(it) }
 
 theme Alt {
   colors { accent: #2563EB }
@@ -929,6 +930,8 @@ screen Home() {
       count = res
     }
     always { count = 0 }
+    let drawn = still(Secret("1234"), width: 40, height: 20) else { return }
+    log(drawn.words)
     wait(until: count >= 0)
     exclusive("job") {
       Display.use(.Compact)
@@ -1145,6 +1148,7 @@ fn main() {
         ("draw.paragraph", &["tell(int,int)->()"]),
         ("draw.phone", &["tell(int,int,text,text,text)->()"]),
         ("draw.placed", &["tell(Placed{[Place{num,num}],num})->()"]),
+        ("draw.private", &["tell()->()"]),
         ("draw.row", &["tell(int,int)->()"]),
         (
             "draw.says",
@@ -1213,9 +1217,14 @@ fn main() {
         ("screen.answer", &["ask()->({bool,bool})"]),
         ("screen.ask", &["tell(fn()->())->()"]),
         ("screen.back", &["tell()->()", "tell({bool,bool})->()"]),
+        (
+            "screen.drawn_still",
+            &["ask()->(StillDrawn{text,text,text,[StillSpot{text,text,Spot{num,num,num,num}}]})"],
+        ),
         ("screen.go", &["tell(fn()->())->()"]),
         ("screen.open", &["tell(fn()->())->()"]),
         ("screen.over", &["tell()->()"]),
+        ("screen.still", &["tell(fn()->(),num,num,bool)->()"]),
         ("screen.toast", &["tell(fn()->())->()"]),
         ("scroll.show", &["tell(int,text,int,bool)->()"]),
         ("slip.show", &["tell(int)->()"]),

@@ -115,3 +115,8 @@ fn a_table_says_why_a_type_does_not_fit() {
         );
     }
 }
+
+#[test]
+fn a_view_is_drawn_off_the_screen() {
+    passes("still", &["app.drip"], &[], 5);
+}

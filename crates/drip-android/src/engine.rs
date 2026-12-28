@@ -5,6 +5,7 @@ use crate::replay::{Files, Recorder, Replays};
 use crate::updates::{Inside, Running};
 use crate::values::{News, Say, read};
 use drip_engine::layout::Measure;
+use drip_engine::live::Paper;
 use drip_engine::release::sha256;
 use drip_engine::saved::{Folders, Saved, Vault};
 use drip_plugin::{Plugins, Told};
@@ -112,6 +113,10 @@ pub trait Phone: Measure {
     fn present(&mut self, block: &[u8]) -> Result<(), String>;
     /// An exception in it comes out at the next `present` or `is_well`.
     fn say(&mut self, say: &Say);
+    /// What a picture off the screen is drawn on. Nothing where nobody can draw.
+    fn paper(&mut self) -> Option<&mut dyn Paper> {
+        None
+    }
     /// For an engine that shows nothing.
     fn is_well(&mut self) -> Result<(), String> {
         Ok(())
@@ -328,6 +333,7 @@ pub fn run<P: Plugins + 'static>(
                 }
             }
             app.work(phone);
+            app.draw_stills(phone);
             if std::mem::take(&mut app.done) && screen {
                 (screen, left) = (false, true);
                 app.leaves(phone);

@@ -499,6 +499,11 @@ impl Looks {
         self.choose();
     }
 
+    /// What the app asked for last.
+    pub fn asked(&self) -> &str {
+        &self.asked
+    }
+
     /// The theme of the app, after those of a version were learnt or it asked for one.
     pub fn choose(&mut self) {
         let asked = std::mem::take(&mut self.asked);

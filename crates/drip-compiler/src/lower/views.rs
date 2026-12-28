@@ -611,6 +611,9 @@ impl<'t> Lower<'t> {
             values.push(match call.inputs.get(at) {
                 Some(Some(value)) => {
                     let slots = self.expr_as(value, ty);
+                    if self.app.stills && is_private(self.app, self.f.code.file, value) {
+                        self.tell("draw.private", vec![], vec![]);
+                    }
                     // A mark is for a text, and here `counting_words` gives it.
                     if name == "counting" {
                         slots
@@ -1359,6 +1362,7 @@ impl<'t> Lower<'t> {
             "open",
             "ask",
             "toast",
+            "still_drawn",
             "press",
             "press_long",
             "press_back",
@@ -1450,6 +1454,20 @@ impl<'t> Lower<'t> {
                 let start = self.call_start(&screen);
                 self.tell("screen.toast", vec![shown], vec![start]);
                 Some((vec![], Type::Nil))
+            }
+            "still_drawn" => {
+                self.dress();
+                let body = self.names["still_page"][0];
+                let show = self.expr_as(input(0)?, &screen);
+                let shown = self.screen_of(body, &[].into(), show);
+                let start = self.call_start(&screen);
+                let mut from = vec![shown];
+                from.extend(self.expr_as(input(1)?, &Type::Num));
+                from.extend(self.expr_as(input(2)?, &Type::Num));
+                from.extend(self.expr_as(input(3)?, &Type::Bool));
+                self.tell("screen.still", from, vec![start]);
+                let drawn = Type::Named(self.names["StillDrawn"][0], [].into());
+                Some((self.ask("screen.drawn_still".into(), vec![], &drawn), drawn))
             }
             "use" => {
                 let theme = self.expr(input(0)?);

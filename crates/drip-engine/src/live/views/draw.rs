@@ -139,6 +139,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     let new = self.new_screen(told.held(line, 0), version);
                     self.views.toast = new.map(|new| (new, self.sources.now + TOAST));
                 }
+                Means::Still => self.views.asks_still(&told, line, version),
                 Means::Theme => {
                     self.views.looks.ask(told.text(line, 0));
                     self.views.dress = true;
@@ -195,7 +196,7 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Computes effective display `(unit, font_scale)` from `raw_window` and `display width` / `Display.use`,
     /// preserving physical letter size and leaving tablets (>= 600 units) untouched. Says whether the window is now wide and wasn't, or
     /// the other way round.
-    fn apply_display_window(&mut self) -> bool {
+    pub(super) fn apply_display_window(&mut self) -> bool {
         let Some(window) = self.views.raw_window.clone() else {
             return false;
         };
@@ -229,7 +230,7 @@ impl<I: Interpreter + Draws> Live<I> {
         wide != was
     }
 
-    fn new_screen(&mut self, shows: Option<Held>, version: u64) -> Option<Screen> {
+    pub(super) fn new_screen(&mut self, shows: Option<Held>, version: u64) -> Option<Screen> {
         let start = self.vm.name(CALL);
         let view = self
             .views
@@ -305,7 +306,7 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     /// A view is gone, with those inside it. Whoever calls it lets go of the nodes too, before there are new ones.
-    fn drop_view(&mut self, out: &mut impl Outside, v: u32) {
+    pub(super) fn drop_view(&mut self, out: &mut impl Outside, v: u32) {
         let view = self.views.all[v as usize].take();
         let view = view.expect("a view goes once");
         self.views.free.push(v);
@@ -394,7 +395,10 @@ impl<I: Interpreter + Draws> Live<I> {
             good = self.draw(out, &mut tree, measure);
             self.views.tree = Some(tree);
             // What an `on` does and a fetch that begins now are on the screen in the same frame.
-            if good.is_err() || !(self.run_ons(out) | self.show_sources(out)) {
+            if good.is_err()
+                || self.views.is_still()
+                || !(self.run_ons(out) | self.show_sources(out))
+            {
                 break;
             }
         }
@@ -1583,7 +1587,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 None => self.end_toast(out),
             }
         }
-        if had > 0 && self.views.screens.is_empty() {
+        if had > 0 && self.views.screens.is_empty() && !self.views.is_still() {
             out.say(Out::Leave);
         }
         answered
@@ -1787,6 +1791,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.told.clear();
         // Nobody can wait for a view, so it doesn't build when it pauses.
         let bug = rest == Left::Bug;
+        self.views.still_failed();
         self.end(out, task, if bug { End::Bug } else { End::Stopped });
         false
     }
@@ -2149,6 +2154,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.keep_answers(v);
         } else {
             self.views.told.clear();
+            self.views.still_failed();
         }
         let mut reads = std::mem::take(&mut self.views.view_mut(v).reads);
         self.views.reads.end(&mut reads);

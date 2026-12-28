@@ -749,7 +749,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val old = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             same(48 to 24, old.width to old.height)
             if (Build.VERSION.SDK_INT >= 28) {
-                val preview = drip.renderer.From28.decode(bytes) { _, _ -> 1 }.bitmap
+                val preview = drip.renderer.From28.decode(bytes, false) { _, _ -> 1 }.bitmap
                 same(24 to 48, preview.width to preview.height)
             }
         } finally {

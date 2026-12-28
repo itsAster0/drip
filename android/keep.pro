@@ -9,6 +9,7 @@
   private void said(java.nio.ByteBuffer);
   private java.nio.ByteBuffer seal(java.nio.ByteBuffer);
   private java.nio.ByteBuffer unseal(java.nio.ByteBuffer);
+  private java.nio.ByteBuffer still(java.nio.ByteBuffer);
 }
 -keep class drip.engine.Updates {
   native <methods>;

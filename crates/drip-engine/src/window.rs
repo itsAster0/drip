@@ -5,6 +5,7 @@ use crate::layout::{
     read_questions, write_answers,
 };
 
+use crate::live::{Paper, Scale};
 use drip_code::border::Value;
 use std::time::Duration;
 
@@ -211,6 +212,26 @@ impl Measure for Letters {
             [wide, tall, letter_of(paragraph).1 * 3 / 4]
         };
         write_answers(&questions.iter().map(size).collect::<Vec<_>>())
+    }
+}
+
+/// A test has no pictures, so nothing is drawn. Every image that it shows is a square of 100.
+impl Paper for Letters {
+    fn scale(&mut self) -> Scale {
+        Scale {
+            unit: 1.0,
+            font_scale: 1.0,
+            short_side: WIDTH,
+            right_to_left: false,
+        }
+    }
+
+    fn image(&mut self, _source: &str) -> Option<[i32; 2]> {
+        Some([100, 100])
+    }
+
+    fn paint(&mut self, _size: [i32; 2], _block: &[u8]) -> Result<String, String> {
+        Ok("still.png".into())
     }
 }
 

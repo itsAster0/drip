@@ -448,10 +448,11 @@ impl Views {
             size: [Size::Fill(1.0); 2],
             ..Values::default()
         };
-        let look = Look {
-            fill: self.looks.color_of(0, named("page")),
-            ..Look::default()
-        };
+        let mut look = Look::default();
+        // Nothing is behind a picture, so whoever shows it decides that.
+        if !self.is_still() {
+            look.fill = self.looks.color_of(0, named("page"));
+        }
         tree.set_values(node, values).expect("it was just made");
         tree.set_look(node, Some(look)).expect("it holds others");
         tree.insert(WINDOW, usize::MAX, node)

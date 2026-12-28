@@ -1060,6 +1060,7 @@ impl<'a> Checker<'a> {
                     self.learn(&ty, hint);
                 }
                 self.fills |= id == self.known.fill_language;
+                self.stills |= id == self.known.still;
                 expr(ExprKind::Fn(Target::Decl(id)), ty, span)
             }
             Node::Screen(_) | Node::Behavior(_) => {

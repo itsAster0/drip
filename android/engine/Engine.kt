@@ -15,6 +15,7 @@ import drip.plugin.Record
 import drip.plugin.Slots
 import drip.plugin.Wakes
 import drip.plugin.Word
+import drip.renderer.Stills
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -392,6 +393,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     @Suppress("unused")
     private fun measure(questions: ByteBuffer): ByteBuffer = phone.measure(questions.asReadOnlyBuffer())
+
+    private val stills by lazy { plugins?.app?.context?.let(::Stills) }
+
+    /** What a `still` in a script needs. An answer without bytes says that nobody can draw. */
+    @Suppress("unused")
+    private fun still(question: ByteBuffer): ByteBuffer =
+        stills?.answer(question.asReadOnlyBuffer(), languages?.mirrored) ?: ByteBuffer.allocateDirect(0)
 
     @Suppress("unused")
     private fun said(block: ByteBuffer) {

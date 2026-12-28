@@ -582,6 +582,7 @@ fn run_with_probe(
     let mut after_kill = false;
 
     loop {
+        while sim.live.draw_still(&mut sim.said, Some(&mut Letters)) {}
         settle_pressure(
             &mut sim.pressure,
             &mut sim.live,

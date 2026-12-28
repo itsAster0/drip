@@ -852,6 +852,7 @@ impl<'a> Checker<'a> {
             use_warning: id("UseWarning"),
             sim: id("Sim"),
             fill_language: id("language_fill"),
+            still: id("still"),
         }
     }
 
