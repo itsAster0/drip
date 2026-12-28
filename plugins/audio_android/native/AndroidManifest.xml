@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Since Android 9 for any service that goes on without the app, and since 14 also for its kind. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <application>
+    <service android:name="plugin.audio_android.AudioService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+  </application>
+</manifest>

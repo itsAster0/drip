@@ -28,6 +28,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "audio",
+        about: "One player for longer sound that goes on when the app is left",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "background",
         about: "Scheduled and timed jobs that run while the app is closed",
         deps: &[],

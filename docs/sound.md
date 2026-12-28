@@ -1,4 +1,4 @@
-# Sound (proposal)
+# Sound
 
 Package `sounds` and `audio` independently, only where used. A quiz, checkout
 and puzzle game need instant cues. A language course, museum guide and podcast
@@ -28,12 +28,12 @@ Android checks duration (up to 3 seconds) and decoded PCM (under 1 MB per
 sample to avoid truncation, up to 4 MiB total).
 
 ## One player
+
+Files work. The web is next.
+
 ```
 use audio
-needs AudioWeb("talk.example")
 Audio.file(chosen.image, title: "Arrival")
-AudioWeb.play("/one.ogg", title: "One", by: "Lee")
-AudioWeb.append("/two.ogg")
 Audio.append(chosen.image)
 Audio.pause()
 Audio.seek(30s)
@@ -43,6 +43,17 @@ Audio.stop()
 let current = Audio.now()
 on Audio.changed { p => elapsed = p.at }
 ```
+
+What a script can count on:
+
+- `Audio.file` ends when the first sound plays. A phone call or an app that isn't open gives `.Denied`.
+- A new start begins with speed 1. The speed stays for all that were appended.
+- Commands fail with a text when nothing plays. `stop` never does.
+- `seek` stays between 0 and the end.
+- After five minutes paused the player lets go of everything and is `.Idle`. The phone counts them while it's awake.
+- A file is opened when it's given, so it plays at its turn also when the cache has lost it since.
+- A swipe that takes the app away ends what is paused. What plays goes on.
+- In a test, `audio.lasts(1m)` says how long each one is, and `Clock.move` goes on to the next.
 
 Like Http(host: text) and Sockets(wss: text), AudioWeb(host: text) requires
 url: text first on every ordinary call, so file and controls need a second effect.
@@ -73,7 +84,7 @@ playback alone. Cancel pending preparation if the initiating call is cancelled.
   [FOREGROUND_SERVICE_MEDIA_PLAYBACK](https://developer.android.com/develop/background-work/services/fgs/service-types) from 14. Respect 12+ background start limits.
   On 15–16 focus needs the top app or foreground service. Never start at boot.
 - Use MediaPlayer.prepareAsync, PlaybackParams (0.5–2×, defer while paused)
-  and setWakeMode with WAKE_LOCK during play. USAGE_MEDIA follows media volume
+  and one wake lock while it plays or loads, because setWakeMode lets go between two files. USAGE_MEDIA follows media volume
   even in silent mode. Request AudioFocusRequest gain before playing. Pause on
   [focus loss](https://developer.android.com/media/optimize/audio-focus), even ducking or calls, and ACTION_AUDIO_BECOMING_NOISY.
   Abandon focus on pause or stop. Explicit resume only. Release on stop, end,

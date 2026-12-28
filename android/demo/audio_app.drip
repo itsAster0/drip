@@ -1,0 +1,32 @@
+// A player, for the tests in android/test/AudioTests.kt. What it plays comes from the server of the tests.
+use audio
+use pictures
+needs Pictures("a.example.com")
+
+state now = "nothing"
+state problem = "none"
+
+fn tell(it: audio.Position) {
+  let how = if it.state == .Playing { "playing" } else if it.state == .Paused { "paused" } else if it.state == .Idle { "idle" } else { "other" }
+  now = "{how} {it.index} after {floor(it.at / 1s)} s"
+}
+
+on Audio.changed { it => tell(it) }
+on App.active { tell(Audio.now()) }
+
+screen Home() {
+  text("now {now}")
+  text("problem {problem}")
+  button("Play") {
+    let file = Pictures.load("https://a.example.com/long") else err {
+      problem = err.message
+      return
+    }
+    Audio.file(file, title: "Arrival", by: "Lee") else err {
+      problem = err.message
+      return
+    }
+  }
+}
+
+fn main() { open(Home()) }

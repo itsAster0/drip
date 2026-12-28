@@ -1,0 +1,127 @@
+// One player for longer sound. It goes on when the user leaves the app. `audio_android` does the work on Android.
+
+pub enum State {
+  /// Nothing was started, or it was stopped.
+  Idle
+  /// It gets ready, or waits for the server.
+  Loading
+  Playing
+  Paused
+  /// The last one is over.
+  Ended
+  /// This one can't be played, and those after it are gone too.
+  Failed
+}
+
+/// `index` counts from 0 since the last start. `length` is `nil` when nobody knows it.
+pub type Position { at: duration, length: duration?, speed: num, index: int, state: State }
+
+/// Plays files of this phone, and steers whatever plays. The user has the same buttons in a notification and on the lock screen.
+pub effect Audio {
+  /// Plays this in place of all that was there, once it's ready. It needs the open app, or fails with `.Denied`. So does a phone call.
+  /// `title` and `by` stand in the notification, up to 128 characters each.
+  file(file: private Image, title: text = "", by: text = "") -> nil!
+  /// Plays this after all others, also when the app is closed by then. Fails with `.Full` when 100 wait.
+  append(file: private Image, title: text = "", by: text = "") -> nil!
+  pause() -> nil!
+  resume() -> nil!
+  /// Goes to this time of the one that plays.
+  seek(to: duration) -> nil!
+  /// From 0.5 to 2, for this one and those after it. A new start begins with 1.
+  speed(rate: num) -> nil!
+  /// Ends it and forgets the others.
+  stop() -> nil!
+  now() -> Position
+  /// Each change, and once a second while it plays. Ask `now` after coming back to the app.
+  on changed: Position
+}
+
+// Stand-in for `drip test` and `drip sim`: it moves with the clock of the test, and goes from one to the next.
+state fake: State = .Idle
+state fake_at = 0s
+state fake_since: time? = nil
+state fake_speed = 1.0
+state fake_index = 0
+state fake_waiting = 0
+state fake_length: duration? = nil
+
+/// Only for tests: how long each one is. Without it they never end.
+pub fn lasts(length: duration) {
+  if length > 0s { fake_length = length }
+}
+
+fn fake_now() -> Position {
+  let now = Clock.now()
+  if fake == .Playing { fake_at += (now - (fake_since ?? now)) * fake_speed }
+  fake_since = now
+  if let length = fake_length {
+    while fake == .Playing && fake_at >= length {
+      if fake_waiting > 0 {
+        fake_waiting -= 1
+        fake_index += 1
+        fake_at -= length
+      } else {
+        fake = .Ended
+        fake_at = length
+      }
+    }
+  }
+  return Position { at: fake_at, length: fake_length, speed: fake_speed, index: fake_index, state: fake }
+}
+
+fn fake_start(title: text, by: text) -> nil! {
+  fits(title, by) else fail
+  fake = .Playing
+  fake_at = 0s
+  fake_since = Clock.now()
+  fake_speed = 1.0
+  fake_index = 0
+  fake_waiting = 0
+}
+
+fn fake_append(title: text, by: text) -> nil! {
+  fits(title, by) else fail
+  there() else fail
+  if fake_waiting >= 100 { fail(.Full) }
+  fake_waiting += 1
+}
+
+fn fits(title: text, by: text) -> nil! {
+  if title.len > 128 || by.len > 128 { fail("A title has at most 128 characters") }
+}
+
+fn there() -> nil! {
+  let state = fake_now().state
+  if state != .Playing && state != .Paused { fail("Nothing is playing") }
+}
+
+test answer Audio {
+  file(file: private Image, title: text, by: text) -> nil! { fake_start(title, by) else fail }
+  append(file: private Image, title: text, by: text) -> nil! { fake_append(title, by) else fail }
+  pause() -> nil! {
+    there() else fail
+    fake = .Paused
+  }
+  resume() -> nil! {
+    there() else fail
+    fake = .Playing
+  }
+  seek(to: duration) -> nil! {
+    there() else fail
+    fake_at = max(0s, to)
+    if let length = fake_length { fake_at = min(length, fake_at) }
+  }
+  speed(rate: num) -> nil! {
+    if !(rate >= 0.5 && rate <= 2) { fail("The speed is from 0.5 to 2") }
+    there() else fail
+    fake_speed = rate
+  }
+  stop() -> nil! {
+    fake = .Idle
+    fake_at = 0s
+    fake_speed = 1.0
+    fake_index = 0
+    fake_waiting = 0
+  }
+  now() -> Position { fake_now() }
+}

@@ -75,4 +75,4 @@ fn below(area: Area) -> Placed {
 
 With `use feel`, call `Feel.select()` for a new choice, `Feel.confirm()` for success or `Feel.reject()` for an error. Android respects the user's settings. Test a request with `check(calls(Feel.reject) == 1)`.
 
-With `use sounds`, put `tick.wav` in `sounds/` and call `Sounds.play("tick")` for a quiz answer or a scanned item. Test with `check(calls(Sounds.play) == 1)`. See [short cues](../sound.md#short-cues-built) for limits.
+With `use sounds`, put `tick.wav` in `sounds/` and call `Sounds.play("tick")` for a quiz answer or a scanned item. Test with `check(calls(Sounds.play) == 1)`. See [short cues](../sound.md#short-cues-built) for limits. For longer sound see `drip guide phone`.

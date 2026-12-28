@@ -1,0 +1,353 @@
+package plugin.audio_android
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import drip.plugin.App
+import drip.plugin.Error
+import drip.plugin.Tries
+import plugin.audio.Position
+import plugin.audio.State
+import java.io.Closeable
+import java.io.FileInputStream
+
+/** What the decoder reads. The [Player] closes it when it's over, also when it never got its turn. */
+internal interface Source : Closeable {
+    fun attach(player: MediaPlayer)
+}
+
+/** Open from the start, so that it's still there at its turn when somebody makes room in the cache. */
+internal class FileSource(path: String) : Source {
+    private val file = FileInputStream(path)
+
+    override fun attach(player: MediaPlayer) = player.setDataSource(file.fd)
+    override fun close() = file.close()
+}
+
+internal class Item(val source: Source, val title: String, val by: String)
+
+/**
+ * The one player of the process, with the list of what comes next. An engine ends when the user leaves the app, so nothing here belongs to one.
+ * All of it is on the main thread. Commands give null, or why they can't be done.
+ */
+internal object Player {
+    private const val WAITING = 100
+    private val nothing = Error.Failed("Nothing is playing")
+    private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** How long it stays paused before it lets go of everything, in milliseconds while the phone is awake. */
+    var patience = 5 * 60_000L
+
+    private lateinit var context: Context
+    private val audio by lazy { context.getSystemService(AudioManager::class.java) }
+
+    /** The processor would sleep with the screen off, also between two of them, where a `MediaPlayer` holds nothing. */
+    private val awake by lazy {
+        context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "drip:audio").apply { setReferenceCounted(false) }
+    }
+
+    /** What plays now, or null when all is over. */
+    var item: Item? = null
+        private set
+    private val waiting = ArrayDeque<Item>()
+    private var media: MediaPlayer? = null
+    private var state: State = State.Idle
+    private var index = 0L
+    private var speed = 1.0
+
+    /** What the user wants, also while it still loads. */
+    var wanted = false
+        private set
+    private var ready = false
+    private var length: Long? = null
+
+    /** Where it goes, until it's there. */
+    private var target: Long? = null
+
+    /** The script that waits for the first sound. */
+    private var starting: Tries<Unit>? = null
+
+    /** What stays to be seen when there is no player any more. */
+    private var last = Position(0, null, 1.0, 0, State.Idle)
+
+    private val watchers = LinkedHashSet<(Position) -> Unit>()
+
+    fun now() = if (item == null) last else Position(at(), length, speed, index, state)
+
+    private fun at() = target ?: if (ready) media!!.currentPosition.toLong() else 0
+
+    // What scripts and the user's buttons do.
+
+    fun start(app: App, first: Item, call: Tries<Unit>) {
+        if (!AudioService.begin(app)) {
+            first.source.close()
+            return call.fail(Error.Denied)
+        }
+        context = app.context.applicationContext
+        clear()
+        starting = call
+        call.onCancel { app.main { if (starting === call) stop() } }
+        index = 0
+        speed = 1.0
+        wanted = true
+        prepare(first)
+    }
+
+    fun append(next: Item): Error? {
+        val why = if (item == null) nothing else if (waiting.size >= WAITING) Error.Full else null
+        if (why == null) waiting += next else next.source.close()
+        return why
+    }
+
+    fun pause(): Error? {
+        if (item == null) return nothing
+        wanted = false
+        if (ready) {
+            if (state != State.Paused) media!!.pause()
+            state = State.Paused
+        }
+        quiet()
+        handler.removeCallbacks(tired)
+        handler.postDelayed(tired, patience)
+        changed()
+        return null
+    }
+
+    fun resume(): Error? {
+        if (item == null) return nothing
+        if (wanted) return null
+        // One that still loads asks for the sound when it's ready.
+        if (ready && !play()) return Error.Denied
+        wanted = true
+        handler.removeCallbacks(tired)
+        changed()
+        return null
+    }
+
+    fun seek(to: Long): Error? {
+        if (item == null) return nothing
+        val place = to.coerceIn(0, length ?: Long.MAX_VALUE)
+        target = place
+        if (ready) media!!.seekTo(place, MediaPlayer.SEEK_CLOSEST)
+        changed()
+        return null
+    }
+
+    fun speed(rate: Double): Error? {
+        if (rate !in 0.5..2.0) return Error.Failed("The speed is from 0.5 to 2")
+        if (item == null) return nothing
+        val before = speed
+        speed = rate
+        // Android starts a paused player when it gets a speed.
+        if (state == State.Playing && !hurry()) {
+            speed = before
+            return Error.Failed("This phone can't play it at this speed")
+        }
+        changed()
+        return null
+    }
+
+    fun stop() {
+        if (item != null) end(State.Idle) else if (state != State.Idle) rest(State.Idle, 0)
+    }
+
+    // One after the other.
+
+    private fun prepare(next: Item) {
+        item = next
+        state = State.Loading
+        ready = false
+        length = null
+        target = null
+        val player = MediaPlayer()
+        media = player
+        // What an older one still says is about something that is gone.
+        player.setOnPreparedListener { if (it === media) prepared() }
+        player.setOnCompletionListener { if (it === media) completed() }
+        player.setOnSeekCompleteListener {
+            if (it === media) {
+                target = null
+                changed()
+            }
+        }
+        player.setOnErrorListener { it, _, _ ->
+            if (it === media) broken(Error.Failed("This can't be played"))
+            true
+        }
+        player.setAudioAttributes(sound)
+        try {
+            next.source.attach(player)
+            player.prepareAsync()
+        } catch (_: Exception) {
+            return broken(Error.Failed("This can't be played"))
+        }
+        changed()
+    }
+
+    private fun prepared() {
+        ready = true
+        length = media!!.duration.toLong().takeIf { it > 0 }
+        target?.let { seek(it) }
+        if (!wanted) {
+            state = State.Paused
+        } else if (!play()) {
+            // A phone call. The user can go on with one of a list after it.
+            starting?.let {
+                starting = null
+                it.fail(Error.Denied)
+                return stop()
+            }
+            pause()
+        }
+        starting?.done(Unit)
+        starting = null
+        changed()
+    }
+
+    private fun completed() {
+        val next = waiting.removeFirstOrNull() ?: return end(State.Ended)
+        release()
+        index++
+        prepare(next)
+    }
+
+    private fun broken(why: Error) {
+        val call = starting
+        starting = null
+        end(State.Failed)
+        call?.fail(why)
+    }
+
+    /** Whether Android lets it be heard. */
+    private fun play(): Boolean {
+        if (!loud()) return false
+        media!!.start()
+        state = State.Playing
+        hurry()
+        return true
+    }
+
+    /** What the player has from Android on its own is 1. */
+    private fun hurry() = try {
+        val player = media!!
+        if (speed != 1.0 || player.playbackParams.speed != 1f) player.playbackParams = PlaybackParams().setSpeed(speed.toFloat()).setPitch(1f)
+        true
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun end(how: State) {
+        val at = if (how == State.Ended) length ?: at() else if (how == State.Failed) at() else 0
+        clear()
+        rest(how, at)
+        AudioService.end()
+    }
+
+    private fun rest(how: State, at: Long) {
+        last = if (how == State.Idle) Position(0, null, 1.0, 0, how) else Position(at, length, speed, index, how)
+        state = how
+        changed()
+    }
+
+    /** Lets go of all that it holds. */
+    private fun clear() {
+        starting?.let {
+            starting = null
+            it.fail(Error.Failed("It was stopped"))
+        }
+        handler.removeCallbacks(tired)
+        if (item != null) quiet()
+        release()
+        for (one in waiting) one.source.close()
+        waiting.clear()
+        wanted = false
+    }
+
+    private fun release() {
+        // First what it reads, because it may wait for that.
+        item?.source?.close()
+        item = null
+        media?.release()
+        media = null
+        ready = false
+        target = null
+    }
+
+    private val tired = Runnable { stop() }
+
+    // Other sound on the phone.
+
+    private var listens = false
+    private val focus by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(sound)
+            // Words can't be understood below another sound, so it pauses where Android would only make it quieter.
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener({ if (it < 0 && listens) pause() }, handler).build()
+    }
+    internal val unplugged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (listens) pause()
+        }
+    }
+
+    private fun loud(): Boolean {
+        if (listens) return true
+        if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        listens = true
+        return true
+    }
+
+    private fun quiet() {
+        if (!listens) return
+        listens = false
+        audio.abandonAudioFocusRequest(focus)
+        context.unregisterReceiver(unplugged)
+    }
+
+    // Who hears of it.
+
+    fun watch(watcher: (Position) -> Unit) {
+        watchers += watcher
+        ticks()
+    }
+
+    fun unwatch(watcher: (Position) -> Unit) {
+        watchers -= watcher
+        ticks()
+    }
+
+    private fun changed() {
+        if (item != null && wanted) awake.acquire() else if (::context.isInitialized && awake.isHeld) awake.release()
+        if (item != null) AudioService.show()
+        tell()
+        ticks()
+    }
+
+    private fun tell() {
+        val position = now()
+        for (watcher in watchers.toList()) watcher(position)
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            tell()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun ticks() {
+        handler.removeCallbacks(tick)
+        if (state == State.Playing && watchers.isNotEmpty()) handler.postDelayed(tick, 1000)
+    }
+}

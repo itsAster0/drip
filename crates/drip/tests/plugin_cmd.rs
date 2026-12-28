@@ -903,6 +903,130 @@ test "sensors stand-in and events" {
 }
 
 #[test]
+fn audio_has_a_player_for_tests_and_ships_only_when_used() {
+    let dir = temp_dir("audio");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    fs::write(dir.join("main.drip"), home).unwrap();
+    good(&dir, &["plugin", "add", "audio"]);
+    good(&dir, &["plugin", "add", "pick"]);
+    let manifest = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"in.example.audio\">\n  <application />\n</manifest>\n";
+    fs::write(dir.join("AndroidManifest.xml"), manifest).unwrap();
+    let native = |source: &str| {
+        fs::write(dir.join("main.drip"), source).unwrap();
+        good(&dir, &["native", "main.drip", "out", "AndroidManifest.xml"]);
+        (
+            fs::read_to_string(dir.join("out/kotlin/files")).unwrap(),
+            fs::read_to_string(dir.join("out/AndroidManifest.xml")).unwrap(),
+        )
+    };
+    let (files, manifest) = native(home);
+    assert!(!files.contains("audio_android"), "{files}");
+    assert!(
+        !manifest.contains("AudioService") && !manifest.contains("uses-permission"),
+        "{manifest}"
+    );
+
+    let app = r#"use audio
+use pick
+state elapsed = 0s
+state problem = ""
+on Audio.changed { p => elapsed = p.at }
+screen Home() {
+  text("At {elapsed / 1s} {problem}")
+  button("Choose") {
+    let chosen = Pick.file(["audio/*"]) else { return }
+    if let it = chosen {
+      Audio.file(it.image, title: "Arrival", by: "Lee") else err {
+        problem = if err == .Denied { "denied" } else { "broken" }
+        return
+      }
+      Audio.append(it.image, title: "Next") else { return }
+    }
+  }
+  button("Pause") { Audio.pause() else { return } }
+  button("Go on") { Audio.resume() else { return } }
+  button("Faster") { Audio.speed(1.5) else { return } }
+  button("Forward") { Audio.seek(Audio.now().at + 30s) else { return } }
+  button("End") { Audio.stop() else { return } }
+}
+fn main() { open(Home()) }
+fn one() -> pick.Chosen { pick.Chosen { name: "a", mime: "audio/wav", size: 1, image: picture("a.png") } }
+test "one after the other, with the clock of the test" {
+  audio.lasts(1m)
+  answer(Pick.file, one())
+  open(Home())
+  press("Choose")
+  Clock.move(10s)
+  let one = Audio.now()
+  check(one.state == .Playing && one.at == 10s && one.length == 1m && one.index == 0)
+  press("Pause")
+  Clock.move(1h)
+  check(Audio.now().state == .Paused && Audio.now().at == 10s)
+  press("Go on")
+  press("Faster")
+  Clock.move(10s)
+  check(Audio.now().at == 25s && Audio.now().speed == 1.5)
+  press("Forward")
+  Clock.move(10s)
+  check(Audio.now().index == 1 && Audio.now().at == 10s)
+  Clock.move(1m)
+  check(Audio.now().state == .Ended && Audio.now().at == 1m)
+}
+test "nothing plays after the end" {
+  answer(Pick.file, one())
+  open(Home())
+  press("Choose")
+  Clock.move(1h)
+  check(Audio.now().at == 1h && Audio.now().length == nil)
+  press("End")
+  check(Audio.now().state == .Idle && Audio.now().at == 0s)
+  check(!event { Audio.resume() else undo })
+}
+test "at most 100 wait" {
+  answer(Pick.file, one())
+  open(Home())
+  press("Choose")
+  let more = event {
+    for i in 0..99 { Audio.append(picture("a.png")) else undo }
+  }
+  check(more)
+  check(!event { Audio.append(picture("a.png")) else undo })
+}
+test "the phone says no, and tells how far it is" {
+  answer(Audio.file, fail(.Denied))
+  answer(Pick.file, one())
+  open(Home())
+  press("Choose")
+  check(shows("denied"))
+  happen(Audio.changed, audio.Position { at: 3s, length: nil, speed: 1.5, index: 0, state: .Paused })
+  check(elapsed == 3s)
+}"#;
+    fs::create_dir_all(dir.join("pictures")).unwrap();
+    fs::write(dir.join("pictures/a.png"), "x").unwrap();
+    let (files, manifest) = native(app);
+    assert!(files.contains("AudioAnswer.kt") && files.contains("AudioService.kt"));
+    for what in [
+        "plugin.audio_android.AudioService",
+        "android:foregroundServiceType=\"mediaPlayback\"",
+        "android.permission.FOREGROUND_SERVICE\"",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.WAKE_LOCK",
+    ] {
+        assert!(manifest.contains(what), "no {what}:\n{manifest}");
+    }
+    assert!(!manifest.contains("POST_NOTIFICATIONS") && !manifest.contains("INTERNET"));
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+    // An app that lost the service from its manifest would never play anything.
+    let (code, out, err) = run(
+        &dir,
+        &["release", "main.drip", "AndroidManifest.xml", "--try"],
+    );
+    let said = format!("{out}{err}");
+    assert!(code != 0 && said.contains("AudioService"), "{said}");
+}
+
+#[test]
 fn network_and_battery_change_in_views_and_answer_jobs() {
     let dir = temp_dir("power");
     let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
