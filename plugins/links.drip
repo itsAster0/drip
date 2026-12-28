@@ -26,11 +26,17 @@ pub fn to(shape: Shape) -> text! {
     let has_account = scope != nil
     var made = [write(shape, inputs, has_account), read(shape, inputs, answer, has_account)]
     for input, at in inputs {
-      if has_account && input.name == "account" { fail("the link has an `account` already, so no input can have that name") }
+      if has_account && input.name == "account" {
+        fail("the link has an `account` already, so no input can have that name")
+      }
       let of = without_maybe(shape, input.type)
-      if of != input.type && (input.default ?? "nil") != "nil" { fail("a link leaves out what is `nil`, so the default of `{input.name}` has to be that") }
+      if of != input.type && (input.default ?? "nil") != "nil" {
+        fail("a link leaves out what is `nil`, so the default of `{input.name}` has to be that")
+      }
       let reads = reader(shape, of) else { fail("a link can't hold `{input.name}`, which is `{input.type}`") }
-      made.push("fn read_{at}(it: text) -> {of}! \{\n{reads}\n}\nfn write_{at}(it: {of}) -> text \{ {writer(shape, of)} }\n")
+      made.push(
+        "fn read_{at}(it: text) -> {of}! \{\n{reads}\n}\nfn write_{at}(it: {of}) -> text \{ {writer(shape, of)} }\n"
+      )
     }
     return made.join("\n")
   }
@@ -58,7 +64,9 @@ fn part(shape: Shape, input: ShapeField, at: int) -> text {
 }
 
 fn read(shape: Shape, inputs: [ShapeField], answer: text, has_account: bool) -> text {
-  var lines = ["pub fn read(link: text{if has_account { ", account: text" } else { "" }}) -> Screen<{answer}>! \{"]
+  var lines = [
+    "pub fn read(link: text{if has_account { ", account: text" } else { "" }}) -> Screen<{answer}>! \{"
+  ]
   lines.push("  let given = parts_in(link, \"{shape.name}\") else fail")
   if has_account { lines.push("  if given[\"_\"] != Links.mark(account) \{ fail(.Denied) }") }
   for input, at in inputs {
@@ -175,7 +183,9 @@ fn safe(value: text) -> text {
     if is_safe(code) {
       out.push(character(code))
     } else {
-      for byte in bytes_of(code) { out.push("%{digits.slice(div(byte, 16), div(byte, 16) + 1)}{digits.slice(byte % 16, byte % 16 + 1)}") }
+      for byte in bytes_of(code) {
+        out.push("%{digits.slice(div(byte, 16), div(byte, 16) + 1)}{digits.slice(byte % 16, byte % 16 + 1)}")
+      }
     }
   }
   return out.join("")
@@ -248,7 +258,21 @@ test "any text comes back out of a link" {
 }
 
 test "damage is an error and no bug" {
-  for bad in ["%", "%4", "%zz", "%C3", "%C3%", "%C3a", "%80", "%C0%80", "%E0%80%80", "%ED%A0%80", "%F5%80%80%80", "%F4%90%80%80", "%FF"] {
+  for bad in [
+    "%",
+    "%4",
+    "%zz",
+    "%C3",
+    "%C3%",
+    "%C3a",
+    "%80",
+    "%C0%80",
+    "%E0%80%80",
+    "%ED%A0%80",
+    "%F5%80%80%80",
+    "%F4%90%80%80",
+    "%FF"
+  ] {
     let given = parts_in("x.Y?it={bad}", "x.Y") else { continue }
     check(given["it"] == "an error")
   }

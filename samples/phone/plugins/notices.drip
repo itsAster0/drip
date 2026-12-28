@@ -59,7 +59,9 @@ test answer Notices {
     on_phone.push(notice)
   }
   take(name: text) { take_away(name) }
-  there() -> [Shown] { on_phone.map(it => Shown { name: it.name, title: it.title, body: it.body, link: it.link }) }
+  there() -> [Shown] {
+    on_phone.map(it => Shown { name: it.name, title: it.title, body: it.body, link: it.link })
+  }
 }
 
 fn take_away(name: text) { on_phone = on_phone.filter(it => it.name != name) }

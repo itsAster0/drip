@@ -21,5 +21,7 @@ pub effect Frames {
 }
 
 test answer Frames {
-  last_second() -> Measured { Measured { shown: 60, most: 60, usual: 4.2, slowest: 7.9, late: 0, version: "2.0", release: 7 } }
+  last_second() -> Measured {
+    Measured { shown: 60, most: 60, usual: 4.2, slowest: 7.9, late: 0, version: "2.0", release: 7 }
+  }
 }

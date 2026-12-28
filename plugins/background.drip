@@ -36,15 +36,30 @@ fn sensible(it: Use) -> [UseWarning] {
   let at = it.inputs[2].value
   if let .Duration(time) = every {
     if time < 15m {
-      return [UseWarning { code: 1, input: "every", message: "Android wakes no app more often than every 15 minutes", write: "15m" }]
+      return [UseWarning {
+        code: 1,
+        input: "every",
+        message: "Android wakes no app more often than every 15 minutes",
+        write: "15m"
+      }]
     }
     if at != .LeftOut {
-      return [UseWarning { code: 2, input: "every", message: "A job with `at` runs once a day, so `every` does nothing", fix: "leave out one of the two" }]
+      return [UseWarning {
+        code: 2,
+        input: "every",
+        message: "A job with `at` runs once a day, so `every` does nothing",
+        fix: "leave out one of the two"
+      }]
     }
   }
   if let .Duration(time) = at {
     if time < 0h || time >= 24h {
-      return [UseWarning { code: 3, input: "at", message: "This is no time of a day", fix: "write how long after midnight, such as `8h` or `17h + 30m`" }]
+      return [UseWarning {
+        code: 3,
+        input: "at",
+        message: "This is no time of a day",
+        fix: "write how long after midnight, such as `8h` or `17h + 30m`"
+      }]
     }
   }
   return []

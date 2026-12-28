@@ -185,6 +185,38 @@ fn list_add_dependencies_requirements_and_status() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Whoever copies one into an app has a check of the format there. `plugin.drip` is no script.
+#[test]
+fn every_plugin_is_formatted() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let mut files = vec![];
+    let mut folders = vec![root];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|it| it == "drip")
+                && path.file_name().is_some_and(|it| it != "plugin.drip")
+            {
+                files.push(path);
+            }
+        }
+    }
+    assert!(files.len() > 20, "{files:?}");
+    let done = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .args(["fmt", "--check"])
+        .args(&files)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&done.stdout),
+        String::from_utf8_lossy(&done.stderr)
+    );
+}
+
 #[test]
 fn older_and_both_via_record_and_sync_flags() {
     let dir = temp_dir("older-both");

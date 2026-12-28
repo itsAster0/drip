@@ -44,7 +44,9 @@ fn make(shape: Shape, from: text) -> text! {
       if field.key || field.outside != name { fail("switch {name} can't be a key or have another name") }
       let read = getter(shape.types[field.type] ?? .Other, field) else fail
       lines.push("pub let release_{name}: {field.type} = {own}")
-      lines.push("pub fn {name}() -> {field.type} \{\nlet item = {from}[\"{name}\"] else \{ return release_{name} }\n{read}\nreturn release_{name}\n}")
+      lines.push(
+        "pub fn {name}() -> {field.type} \{\nlet item = {from}[\"{name}\"] else \{ return release_{name} }\n{read}\nreturn release_{name}\n}"
+      )
     }
     return lines.join("\n")
   }

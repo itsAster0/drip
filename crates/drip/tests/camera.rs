@@ -263,12 +263,6 @@ screen Home() {
     );
 }
 
-#[test]
-fn camera_drip_is_formatted() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    good(&root, &["fmt", "plugins/camera/camera.drip", "--check"]);
-}
-
 /// Cross-checks that `qrcode` crate encodes all versions 1..=40, all 4 EC levels,
 /// and all 4 modes cleanly, and validates every `QrTables.kt` EC block entry against ISO/IEC 18004.
 #[test]
