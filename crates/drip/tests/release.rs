@@ -3223,3 +3223,28 @@ fn main() { open(Home()) }
         bad.1
     );
 }
+
+#[test]
+fn short_sound_files_have_a_shared_budget_and_unique_names() {
+    let app = Project::new("sound-limits");
+    app.write("app.drip", "fn main() {}\n");
+    let refuses = |why: &str| {
+        let (ok, text) = app.drip(&["build", "app.drip", "module"]);
+        assert!(!ok && text.contains(why), "{text}");
+    };
+    app.write("sounds/tick.wav", "x");
+    app.write("sounds/tick.ogg", "x");
+    refuses("two sound files");
+    std::fs::remove_file(app.0.join("sounds/tick.ogg")).unwrap();
+    app.write("sounds/tick.wav", &"x".repeat(512 * 1024 + 1));
+    refuses("512 KiB");
+    for i in 0..6 {
+        app.write(&format!("sounds/{i}.mp3"), &"x".repeat(512 * 1024));
+    }
+    app.write("sounds/tick.wav", "x");
+    refuses("3 MiB");
+    for i in 0..12 {
+        app.write(&format!("sounds/{i}.mp3"), "x");
+    }
+    refuses("12 files");
+}

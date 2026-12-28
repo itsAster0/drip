@@ -47,6 +47,11 @@ cp -R .drip/out/lib "$out/lib"
 
 "$tools/aapt2" link -o "$out/base.apk" --manifest "$out/native/AndroidManifest.xml" -I "$android" --min-sdk-version $min \
   --target-sdk-version 36 -A "$out/assets"
+# SoundPool opens a file descriptor, so store every encoding without compression.
+if [ -d sounds ]; then
+  cp -R sounds "$out/assets/"
+  (cd "$out" && zip -q -X -0 -r base.apk assets/sounds -x '*/.*')
+fi
 (cd "$out/dex" && zip -q -X ../base.apk classes*.dex)
 (cd "$out" && zip -q -X -0 -r base.apk lib)
 "$tools/zipalign" -f -P 16 4 "$out/base.apk" "$out/aligned"

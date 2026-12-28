@@ -19,6 +19,9 @@ pub fn in_folder(root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
             collect(&dir, folder, ext, &mut out)?;
         }
     }
+    for (name, path) in sounds(root)? {
+        out.insert(name, read(&path)?);
+    }
     Ok(out)
 }
 
@@ -87,7 +90,7 @@ fn is_asset_path(rel: &str) -> bool {
     if let Some(rest) = rel.strip_prefix("icons/") {
         return rest.ends_with(".png") && rest.len() > 4;
     }
-    rel.starts_with("pictures/") && rel.len() > "pictures/".len()
+    rel.starts_with("pictures/") || rel.starts_with("sounds/")
 }
 
 /// Lists every bundled font, picture and icon inside a finished `.apk` (ZIP central directory).
@@ -139,9 +142,78 @@ pub fn in_apk(path: &Path) -> Result<BTreeSet<String>> {
             && let Some(rel) = name.strip_prefix("assets/")
             && is_asset_path(rel)
         {
-            out.insert(rel.to_string());
+            if rel.starts_with("sounds/") {
+                if bytes[at + 10..at + 12] != [0, 0] {
+                    return Err(one(format!("{rel} must be uncompressed")));
+                }
+                out.insert(sound_key(rel));
+            } else {
+                out.insert(rel.to_string());
+            }
         }
         at = next;
     }
     Ok(out)
+}
+
+// A script names the cue, so changing the encoding keeps the same capability.
+fn sound_key(path: &str) -> String {
+    Path::new(path)
+        .with_extension("")
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub fn sounds(root: &Path) -> Result<BTreeMap<String, std::path::PathBuf>> {
+    let dir = root.join("sounds");
+    let mut files = BTreeMap::new();
+    if !dir.is_dir() {
+        return Ok(files);
+    }
+    let mut total = 0;
+    for entry in fs::read_dir(&dir).map_err(|error| at(&dir, error))? {
+        let path = entry.map_err(|error| at(&dir, error))?.path();
+        let file = path.file_name().unwrap().to_string_lossy();
+        if file.starts_with('.') {
+            continue;
+        }
+        if !path.is_file() || !is_valid_name(&file) {
+            return Err(one(format!(
+                "put sound files directly in {}",
+                dir.display()
+            )));
+        }
+        let size = path.metadata().map_err(|error| at(&path, error))?.len();
+        if size > 512 * 1024 {
+            return Err(one(format!("{} exceeds 512 KiB", path.display())));
+        }
+        total += size;
+        if total > 3 * 1024 * 1024 || files.len() == 12 {
+            return Err(one("sounds allows at most 12 files and 3 MiB total".into()));
+        }
+        let key = sound_key(&format!("sounds/{file}"));
+        if files.insert(key.clone(), path).is_some() {
+            return Err(one(format!("two sound files have the name {key}")));
+        }
+    }
+    Ok(files)
+}
+
+pub fn has(root: &Path, path: &str) -> bool {
+    if path.starts_with("sounds/") {
+        sounds(root).is_ok_and(|files| files.contains_key(path))
+    } else {
+        is_valid_name(path) && root.join(path).is_file()
+    }
+}
+
+pub fn fix(root: &Path, path: &str) -> String {
+    if let Some(name) = path.strip_prefix("sounds/")
+        && let Ok(files) = sounds(root)
+        && let Some(near) =
+            drip_compiler::closest(name, files.keys().filter_map(|k| k.strip_prefix("sounds/")))
+    {
+        return format!("did you mean `{near}`?");
+    }
+    format!("add the file `{path}` to the app's folder")
 }

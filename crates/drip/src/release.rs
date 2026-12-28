@@ -986,6 +986,7 @@ impl<'a> Scripts<'a> {
                     let example = match used.kind {
                         AssetKind::Font => "font(\"Inter\", 16)",
                         AssetKind::Picture => "picture(\"logo.png\")",
+                        AssetKind::Sound => "Sounds.play(\"tick\")",
                         AssetKind::Icon => "icon(\"bell\")",
                     };
                     let why = format!(
@@ -1066,7 +1067,7 @@ impl<'a> Scripts<'a> {
             if !present {
                 missing.entry(format!("asset:{path}")).or_insert_with(|| {
                     let why = format!("`{path}` isn't in the app's folder");
-                    let fix = format!("add the file `{path}` to the app's folder");
+                    let fix = assets::fix(&self.app.folder, &path);
                     self.with_fix(place, &why, &fix)
                 });
             }

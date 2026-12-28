@@ -16,7 +16,7 @@ use drip_code::Bug;
 use drip_compiler::environment::Mode;
 use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{
-    Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, duration, show_place,
+    Built, Error, Lines, Looked, Spot, Why, build_for_assets, build_to_run, duration, show_place,
 };
 use drip_engine::window::{Seen, Want};
 use drip_vm::{Failure, Limits};
@@ -195,8 +195,9 @@ pub fn built_for_phone<'t>(
     typed: &'t typed::App,
     main: Id,
     has: &'t dyn Fn(Id, usize) -> bool,
+    has_asset: &'t dyn Fn(&str) -> bool,
 ) -> Option<Built<'t>> {
-    let built = match build_for(typed, &[main], has) {
+    let built = match build_for_assets(typed, &[main], has, has_asset) {
         Ok(built) => built,
         Err(errors) => {
             show_errors(app, &errors);

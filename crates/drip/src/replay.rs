@@ -59,7 +59,8 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
         return false;
     };
     let has = |of, part| can(&typed, of, part);
-    let Some(mut built) = built_for_phone(files, &typed, main, &has) else {
+    let has_asset = |path: &str| crate::assets::has(&files.folder, path);
+    let Some(mut built) = built_for_phone(files, &typed, main, &has, &has_asset) else {
         return false;
     };
     let mut run = match Run::new(files, &built, &recording) {
@@ -143,14 +144,16 @@ pub fn look(file: &str, app: &Files, until: Option<usize>, shows: Shows) -> bool
     // The same module as on the phone says whether it is that one.
     let sha = {
         let has = |of, part| can(&typed, of, part);
-        let Some(built) = built_for_phone(app, &typed, main, &has) else {
+        let has_asset = |path: &str| crate::assets::has(&app.folder, path);
+        let Some(built) = built_for_phone(app, &typed, main, &has, &has_asset) else {
             return false;
         };
         sha256(&drip_code::encode(&built.module)).to_string()
     };
     typed.looked_into = true;
     let has = |of, part| can(&typed, of, part);
-    let Some(mut built) = built_for_phone(app, &typed, main, &has) else {
+    let has_asset = |path: &str| crate::assets::has(&app.folder, path);
+    let Some(mut built) = built_for_phone(app, &typed, main, &has, &has_asset) else {
         return false;
     };
     let mut run = match Run::new(app, &built, &recording) {

@@ -581,6 +581,7 @@ pub enum ExprKind {
 pub enum AssetKind {
     Font,
     Picture,
+    Sound,
     Icon,
 }
 
@@ -590,6 +591,7 @@ impl AssetKind {
         match self {
             AssetKind::Font => format!("fonts/{name}.ttf"),
             AssetKind::Picture => format!("pictures/{name}"),
+            AssetKind::Sound => format!("sounds/{name}"),
             AssetKind::Icon => format!("icons/{name}.png"),
         }
     }
@@ -598,6 +600,7 @@ impl AssetKind {
         match self {
             AssetKind::Font => "font",
             AssetKind::Picture => "picture",
+            AssetKind::Sound => "sound",
             AssetKind::Icon => "icon",
         }
     }

@@ -249,14 +249,15 @@ impl App {
         for used in drip_compiler::named_assets(app) {
             let Some(raw) = used.name else { continue };
             let rel = used.kind.path(&raw);
-            let exists = crate::assets::is_valid_name(&raw) && self.folder.join(&rel).is_file();
+            let exists =
+                crate::assets::is_valid_name(&raw) && crate::assets::has(&self.folder, &rel);
             if !exists {
                 out.push(Error {
                     code: "E002".into(),
                     file: used.place.file,
                     span: used.place.span,
                     message: format!("There is no `{rel}` in the app's folder"),
-                    fix: Some(format!("add the file `{rel}`")),
+                    fix: Some(crate::assets::fix(&self.folder, &rel)),
                     ..Error::default()
                 });
             }

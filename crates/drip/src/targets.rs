@@ -148,7 +148,27 @@ fn build_one(
             || typed.doer(of).is_some_and(|doer| runs(doer.file))
             || native::never_comes(typed, of, part)
     };
-    let built = built_for_phone(app, typed, main, &has).ok_or(vec![])?;
+    let sounds = crate::assets::sounds(&app.folder)?;
+    let has_asset = |path: &str| {
+        if path.starts_with("sounds/") {
+            sounds.contains_key(path)
+        } else {
+            app.folder.join(path).is_file()
+        }
+    };
+    let built = built_for_phone(app, typed, main, &has, &has_asset).ok_or(vec![])?;
+    for used in built.assets() {
+        if used.kind == drip_compiler::AssetKind::Sound
+            && let Some(name) = used.name
+            && !sounds.contains_key(&used.kind.path(&name))
+        {
+            let path = used.kind.path(&name);
+            return Err(vec![format!(
+                "There is no `{path}`. Fix: {}",
+                crate::assets::fix(&app.folder, &path)
+            )]);
+        }
+    }
     let shown = app.shown();
     let report = |what: &str, name: &str, place: Spot| {
         let why = format!("{what} isn't there on `{target}`");

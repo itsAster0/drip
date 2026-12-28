@@ -1145,6 +1145,13 @@ impl<'t> Lower<'t> {
         span: Span,
     ) -> (Vec<Slot>, Type) {
         let (inputs, result) = self.effect_parts(id, at);
+        if self.effect_name(id, at) == "sounds.Sounds.play" {
+            self.note_asset(
+                AssetKind::Sound,
+                call.inputs.first().and_then(Option::as_ref),
+                span,
+            );
+        }
         if opens(inputs) {
             return self.open_call(id, at, call, span);
         }

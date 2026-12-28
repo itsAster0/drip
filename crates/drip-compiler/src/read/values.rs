@@ -1330,24 +1330,33 @@ impl Reader<'_> {
             }
             Kind::Name if text == "has" && self.ahead(1) == Kind::Name => {
                 self.bump();
-                if matches!(self.text(self.at), "font" | "picture" | "icon")
-                    && self.ahead(1) == Kind::ParenOpen
+                let bare = self.text(self.at) == "sound" && self.ahead(1) == Kind::Quote;
+                if bare
+                    || matches!(self.text(self.at), "font" | "picture" | "icon" | "sound")
+                        && self.ahead(1) == Kind::ParenOpen
                 {
                     let kind = match self.text(self.at) {
                         "font" => AssetKind::Font,
                         "picture" => AssetKind::Picture,
+                        "sound" => AssetKind::Sound,
                         _ => AssetKind::Icon,
                     };
                     let what = kind.label();
                     let example = match kind {
                         AssetKind::Font => "has font(\"Inter\")",
                         AssetKind::Picture => "has picture(\"logo.png\")",
+                        AssetKind::Sound => "has sound \"tick\"",
                         AssetKind::Icon => "has icon(\"bell\")",
                     };
                     self.bump();
                     self.tighten();
                     let (open, errors) = (self.at, self.errors.len());
-                    let mut values = self.list(Kind::ParenClose, Self::value).into_iter();
+                    let mut values = if bare {
+                        vec![self.text_value()?]
+                    } else {
+                        self.list(Kind::ParenClose, Self::value)
+                    }
+                    .into_iter();
                     let (Some(arg), None) = (values.next(), values.next()) else {
                         if self.errors.len() > errors {
                             return Err(Stop);

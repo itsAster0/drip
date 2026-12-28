@@ -110,12 +110,15 @@ pub fn named_assets(app: &App) -> Vec<AssetUse> {
         };
         match &expr.kind {
             ExprKind::Call(call) => {
-                let Target::Decl(id) = call.to else {
-                    return;
-                };
                 let Some(Some(first)) = call.inputs.first() else {
                     return;
                 };
+                if let Target::Effect(id, at) = call.to
+                    && app.effect_name(id, at) == "sounds.Sounds.play"
+                {
+                    record(AssetKind::Sound, first);
+                }
+                let Target::Decl(id) = call.to else { return };
                 if Some(id) == font_fn {
                     record(AssetKind::Font, first);
                 } else if Some(id) == picture_fn {
