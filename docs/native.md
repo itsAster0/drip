@@ -333,8 +333,8 @@ Android starts a service or a receiver by its name in the manifest, also when th
 - `drip release` stops when the finished manifest lacks something of a plugin that the app uses, and names it.
 - It counts as native code, so a change of it needs the store.
 - **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
-  Android also restores the fragment for `call.launch` by name after an update. Include `-keep class drip.plugin.ActivityReply { public <init>(); }`
-  from `android/demo/keep.pro` when shrinking a new app. Its trial build uses D8 and keeps names already.
+  What Drip itself needs is in [android/keep.pro](../android/keep.pro): what Rust calls, and the fragment for `call.launch`, which Android restores by
+  its name after an update. Give R8 that file too. The `android/build` of an app from `drip new` does all of this, and `android/keep.pro` in the app is for its own rules.
 
 ### What a phone compiles at the install
 

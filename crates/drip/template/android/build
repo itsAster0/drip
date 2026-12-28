@@ -42,11 +42,12 @@ cp -R .drip/out/lib "$out/lib"
 "$kotlin" -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
   .drip/android/renderer/*.kt .drip/android/plugin/*.kt .drip/android/engine/*.kt android/*.kt \
   "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
-# It knows Kotlin up to 2.4 and says so about many classes. The app doesn't need what it leaves out.
-"$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib" > "$out/d8.txt" 2>&1 || { cat "$out/d8.txt"; exit 1; }
-
 "$tools/aapt2" link -o "$out/base.apk" --manifest "$out/native/AndroidManifest.xml" -I "$android" --min-sdk-version $min \
-  --target-sdk-version 36 -A "$out/assets"
+  --target-sdk-version 36 -A "$out/assets" --proguard "$out/manifest.pro"
+# R8 leaves out what the app never uses. It knows Kotlin up to 2.4 and says so about many classes, which does no harm.
+java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android" --pg-conf .drip/android/keep.pro \
+  --pg-conf android/keep.pro --pg-conf "$out/manifest.pro" --output "$out/dex" "$out/app.jar" "$stdlib" > "$out/r8.txt" 2>&1 ||
+  { cat "$out/r8.txt"; exit 1; }
 # SoundPool opens a file descriptor, so store every encoding without compression.
 if [ -d sounds ]; then
   cp -R sounds "$out/assets/"

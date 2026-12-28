@@ -158,7 +158,7 @@ if [ "$kind" = release ]; then
   profgen="$sdk/cmdline-tools/latest/bin/profgen"
   "$profgen" expandWildcards --profile out/native/baseline-prof.txt --output out/ahead.txt out/demo.jar
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \
-    --pg-conf android/demo/keep.pro --art-profile out/ahead.txt out/ahead-small.txt --output out/release-dex out/demo.jar "$stdlib"
+    --pg-conf android/keep.pro --pg-conf android/demo/keep.pro --art-profile out/ahead.txt out/ahead-small.txt --output out/release-dex out/demo.jar "$stdlib"
   rm -f out/ahead.zip && (cd out/release-dex && zip -q ../ahead.zip classes*.dex)
   mkdir -p out/release-assets/dexopt
   "$profgen" bin out/ahead-small.txt --apk out/ahead.zip --output out/release-assets/dexopt/baseline.prof \
