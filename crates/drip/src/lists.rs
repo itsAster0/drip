@@ -16,6 +16,10 @@ fn cap_digest(key: &str) -> u64 {
 
 /// Adds a part of an effect with what it looks like.
 pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
+    add_prefix(list, app, effect, part, usize::MAX);
+}
+
+pub fn add_prefix(list: &mut List, app: &App, effect: Id, part: usize, count: usize) {
     let DeclKind::Effect { calls, .. } = &app.decls[effect].kind else {
         return;
     };
@@ -52,7 +56,7 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
                 }
                 _ => (&**inputs, result.clone()),
             };
-            let inputs = inputs.iter();
+            let inputs = inputs.iter().take(count);
             let inputs = inputs.map(|it| (it.name.clone(), ty(list, app, &it.ty)));
             let inputs = inputs.collect();
             let result = ty(list, app, &result);
@@ -292,4 +296,45 @@ fn named(list: &mut List, app: &App, id: Id, of: &[typed::Type]) -> String {
     };
     list.types.insert(name.clone(), shape);
     name
+}
+
+/// Settings already have their literal values here. Never drop a computation.
+pub fn at_default(input: &Input, given: Option<&typed::Expr>) -> bool {
+    let Some(body) = input.default.get() else {
+        return false;
+    };
+    let Some(value) = body.block.value.as_deref() else {
+        return false;
+    };
+    if !body.block.statements.is_empty() {
+        return false;
+    }
+    same_plain(value, given.unwrap_or(value))
+}
+
+fn same_plain(value: &typed::Expr, other: &typed::Expr) -> bool {
+    use typed::{
+        ExprKind::{Bool, Case, Color, Duration, Int, List, Map, Nil, Num, Text},
+        Piece,
+    };
+    match (&value.kind, &other.kind) {
+        (typed::ExprKind::Some(a), typed::ExprKind::Some(b)) => same_plain(a, b),
+        (Nil, Nil) => true,
+        (Bool(a), Bool(b)) => a == b,
+        (Int(a), Int(b)) | (Duration(a), Duration(b)) => a == b,
+        (Num(a), Num(b)) => a.to_bits() == b.to_bits(),
+        (Color(a), Color(b)) => a == b,
+        (List(a), List(b)) => a.is_empty() && b.is_empty(),
+        (Map(a), Map(b)) => a.is_empty() && b.is_empty(),
+        (Text(a), Text(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|pair| matches!(pair, (Piece::Text(x), Piece::Text(y)) if x == y))
+        }
+        (Case { case: a, values: x }, Case { case: b, values: y }) => {
+            a == b && x.is_empty() && y.is_empty()
+        }
+        _ => false,
+    }
 }

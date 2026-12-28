@@ -1151,3 +1151,21 @@ test "ask" {
         }
     }
 }
+
+#[test]
+fn plugin_prefix_recording_replays_with_a_new_optional_input() {
+    let mut runs = a_bug("prefix");
+    runs.ends();
+    fs::write(
+        runs.folder.join("plugins/campus.drip"),
+        CAMPUS.replace(
+            "pin: private text",
+            "pin: private text, query: private [text: text] = [:]",
+        ),
+    )
+    .unwrap();
+    let said = runs.replay(&[]);
+    assert!(said.contains("Campus.courses answers"), "{said}");
+    assert!(said.contains("The bug at step 15:"), "{said}");
+    assert!(!said.contains("isn't the same as on the phone"), "{said}");
+}

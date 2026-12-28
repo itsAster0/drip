@@ -65,6 +65,8 @@ pub struct Build {
 /// What the compiler makes for one kind of build.
 #[derive(Clone, Debug, Default)]
 pub struct Made {
+    /// Calls compatible with a shorter native signature, and the plugin providing each.
+    pub extensions: BTreeMap<Feature, String>,
     /// Only what the scripts use. Everything about the release itself is filled in here.
     pub list: List,
     pub modules: Vec<Vec<u8>>,
@@ -145,6 +147,7 @@ pub fn plan(
     let number = next.number;
     let mut finish = |can: &List, who: &str| {
         let mut made = make(can, who).map_err(|why| vec![why])?;
+        let extensions = std::mem::take(&mut made.extensions);
         let lack_notes = std::mem::take(&mut made.lack_notes);
         let list = List {
             made_for: can.short_name(),
@@ -159,7 +162,7 @@ pub fn plan(
             }
         }
         if changes.is_empty() {
-            return Ok((release, lack_notes));
+            return Ok((release, lack_notes, extensions));
         }
         let changes = changes.into_iter();
         Err(changes
@@ -178,6 +181,8 @@ pub fn plan(
     let mut groups = Vec::new();
     let mut new_hosts = BTreeSet::new();
     let now_code = code_of(&now.list);
+    let newest = builds.iter().max_by_key(|build| build.number);
+    let mut prefixes = BTreeMap::new();
     for (short_name, same) in alike(builds) {
         if now_code.is_some() && code_of(&same[0].app.list) != now_code {
             groups.push(Group {
@@ -189,7 +194,10 @@ pub fn plan(
         }
         let numbers = same.iter().map(|build| build.number);
         let release = finish(&same[0].app.list, &message::builds(numbers))?;
-        let (release, lack_notes) = release;
+        let (release, lack_notes, extensions) = release;
+        if newest.is_some_and(|last| same.iter().any(|b| b.number == last.number)) {
+            prefixes = extensions;
+        }
         let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
         let lacks = lacks(&same[0].app.list, &release.list);
         let way = if !lacks.is_empty() {
@@ -225,7 +233,6 @@ pub fn plan(
     }
     groups.sort_by(|a, b| a.builds.cmp(&b.builds));
 
-    let newest = builds.iter().max_by_key(|build| build.number);
     let highest = newest
         .map_or(0, |build| build.number)
         .max(history.highest_build());
@@ -237,7 +244,7 @@ pub fn plan(
                 "no app build is left in release/builds".to_string()
             }]
         },
-        |newest| differences(&newest.app, now),
+        |newest| differences(&newest.app, now, &prefixes),
     );
     if why.is_empty()
         && let Some(newest) = newest
@@ -251,13 +258,13 @@ pub fn plan(
                     Lack::Missing(f) | Lack::Changed(f) => is_engine_feature(f),
                     Lack::Permission(_) => false,
                 });
-        if has_engine_upgrade {
+        if has_engine_upgrade || !prefixes.is_empty() {
             why = reasons.clone();
         }
     }
     let mut store = None;
     if !why.is_empty() {
-        let (inside, _) = finish(&now.list, "the new build")?;
+        let (inside, _, _) = finish(&now.list, "the new build")?;
         let lacks = lacks(&now.list, &inside.list);
         if !lacks.is_empty() {
             return Err(lacks
@@ -578,7 +585,7 @@ fn is_engine_feature(feature: &Feature) -> bool {
 
 /// Why `new` has to go to the store when `old` is there. Engine-only changes do not force a store
 /// build unless the release itself uses a capability that `old` lacks.
-fn differences(old: &App, new: &App) -> Vec<String> {
+fn differences(old: &App, new: &App, prefixes: &BTreeMap<Feature, String>) -> Vec<String> {
     let half = |name: &str| match name {
         "engine" => "the engine".to_string(),
         name => format!("the native half of {name}"),
@@ -609,7 +616,9 @@ fn differences(old: &App, new: &App) -> Vec<String> {
         }
         match old.native.get(name) {
             None => out.push(format!("{} is new", half(name))),
-            Some(before) if before != contents => out.push(format!("{} changed", half(name))),
+            Some(before) if before != contents && !prefixes.values().any(|p| p == name) => {
+                out.push(format!("{} changed", half(name)))
+            }
             Some(_) => {}
         }
     }
@@ -626,7 +635,11 @@ fn differences(old: &App, new: &App) -> Vec<String> {
             .iter()
             .filter_map(|lack| match lack {
                 Lack::Missing(feature) if is_engine_feature(feature) => None,
-                Lack::Changed(feature) if is_engine_feature(feature) => None,
+                Lack::Changed(feature)
+                    if is_engine_feature(feature) || prefixes.contains_key(feature) =>
+                {
+                    None
+                }
                 Lack::Missing(feature) => Some(format!("{feature} is new")),
                 Lack::Changed(feature) => Some(format!("{feature} looks different")),
                 Lack::Permission(name) => Some(format!("the permission {name} is new")),

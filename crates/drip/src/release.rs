@@ -5,8 +5,8 @@ use crate::app;
 use crate::assets;
 use crate::cli::{self, Rollout};
 use crate::lists::{
-    add_engine_effect, add_look_def, add_op, add_own, add_part, add_phone, add_saved,
-    add_setting_def, add_when_def, all_names, all_sources, phone_name, saved_names,
+    add_engine_effect, add_look_def, add_op, add_own, add_part, add_phone, add_prefix, add_saved,
+    add_setting_def, add_when_def, all_names, all_sources, at_default, phone_name, saved_names,
 };
 use crate::load;
 use crate::native;
@@ -21,8 +21,8 @@ use crate::targets;
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
 use drip_compiler::native::phones;
-use drip_compiler::typed::{App, From, Id};
-use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_caps, place, saved, show_place};
+use drip_compiler::typed::{App, Call, DeclKind, EffectKind, From, Id, opens};
+use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{
     Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
@@ -697,17 +697,83 @@ impl<'a> Scripts<'a> {
 
     /// Makes the module for builds that can do what is in the list.
     fn compile(&self, can: &List, who: &str) -> Result<Compiled, String> {
+        let mut prefixes = BTreeMap::new();
+        let mut extensions = BTreeMap::new();
+        for (&id, &file) in &self.doers {
+            let decl = &self.typed.decls[id];
+            let DeclKind::Effect { calls, .. } = &decl.kind else {
+                continue;
+            };
+            if self.typed.files[decl.file].from != From::Plugin {
+                continue;
+            }
+            for (at, call) in calls.iter().enumerate() {
+                let EffectKind::Call { inputs, told, .. } = &call.kind else {
+                    continue;
+                };
+                let feature = Feature {
+                    kind: if *told { Kind::Tell } else { Kind::Effect },
+                    name: self.typed.effect_name(id, at),
+                };
+                let Some(old) = can.features.get(&feature) else {
+                    continue;
+                };
+                let n = old.inputs.len();
+                if n >= inputs.len() || opens(inputs) || self.typed.answer_of(id, at).is_some() {
+                    continue;
+                }
+                let mut one = List::default();
+                add_prefix(&mut one, self.typed, id, at, n);
+                if lacks(can, &one).is_empty()
+                    && inputs[n..]
+                        .iter()
+                        .all(|i| i.has_default && at_default(i, None))
+                {
+                    extensions.insert(feature.clone(), self.app.files[file].name.clone());
+                    prefixes.insert((id, at), (n, inputs, feature));
+                }
+            }
+        }
+        let guarded = RefCell::new(BTreeSet::new());
+        let blocked = RefCell::new(BTreeMap::new());
+        let failed = RefCell::new(BTreeMap::new());
+        let prefix = |id, at, call: &Call, place: Spot| {
+            let key = (id, at);
+            let Some(&(n, inputs, _)) = prefixes.get(&key) else {
+                return usize::MAX;
+            };
+            if blocked.borrow().contains_key(&key) {
+                return usize::MAX;
+            }
+            for (i, input) in inputs.iter().enumerate().skip(n) {
+                if !at_default(input, call.inputs.get(i).and_then(Option::as_ref)) {
+                    failed
+                        .borrow_mut()
+                        .entry(key)
+                        .or_insert((input.name.clone(), place));
+                    break;
+                }
+            }
+            n
+        };
+        let count = |id, at| {
+            prefixes
+                .get(&(id, at))
+                .filter(|_| !blocked.borrow().contains_key(&(id, at)))
+                .map_or(usize::MAX, |p| p.0)
+        };
         let phones = phones(self.typed).0;
-        let has = |of: Id, part: usize| {
+        let available = |of: Id, part: usize| {
             let mut one = List::default();
             for phone in phones.iter().filter(|it| it.decl == of) {
                 add_phone(&mut one, self.typed, phone);
             }
-            add_part(&mut one, self.typed, of, part);
+            add_prefix(&mut one, self.typed, of, part, count(of, part));
             self.typed.answer_of(of, part).is_some()
                 || lacks(can, &one).is_empty()
                 || native::never_comes(self.typed, of, part)
         };
+        let has = |id, at| !guarded.borrow().contains(&(id, at)) && available(id, at);
         let has_asset = |path: &str| {
             can.features.contains_key(&Feature {
                 kind: Kind::Asset,
@@ -755,8 +821,27 @@ impl<'a> Scripts<'a> {
             let all = errors.iter().map(|error| error.show_in(&shown));
             all.collect::<Vec<_>>().join("\n")
         };
-        let built = build_for_caps(self.typed, &[self.main], &has, &has_asset, &has_cap)
-            .map_err(|all| errors(&all))?;
+        let built = loop {
+            let built = build_for_prefixes(
+                self.typed,
+                &[self.main],
+                &has,
+                &has_asset,
+                &has_cap,
+                &prefix,
+            );
+            // First take the fallback of has. A call left there can still use the short form.
+            // Each retry disables a guard or commits a whole part to its full signature.
+            if !failed.borrow().is_empty() {
+                for (part, reason) in std::mem::take(&mut *failed.borrow_mut()) {
+                    if !guarded.borrow_mut().insert(part) {
+                        blocked.borrow_mut().insert(part, reason);
+                    }
+                }
+                continue;
+            }
+            break built.map_err(|all| errors(&all))?;
+        };
         for run in &built.runs {
             run.func.as_ref().map_err(|all| errors(all))?;
         }
@@ -897,7 +982,13 @@ impl<'a> Scripts<'a> {
                     });
                 continue;
             };
-            if !has(part.0, part.1) {
+            if let Some((input, place)) = blocked.borrow().get(&part) {
+                let name = native::shown_part(self.typed, part.0, part.1);
+                lack_notes.insert(
+                    prefixes[&part].2.clone(),
+                    format!("`{input}` of `{name}` needs a new app{}", spot_at(*place)),
+                );
+            } else if !available(part.0, part.1) {
                 lost.push(self.lacks(part, ask.place, who));
                 continue;
             }
@@ -905,7 +996,7 @@ impl<'a> Scripts<'a> {
             uses.push((part, ask.place));
         }
         for (part, place) in built.screen_needs() {
-            if !has(part.0, part.1) {
+            if !available(part.0, part.1) && !blocked.borrow().contains_key(&part) {
                 lost.push(self.lacks(part, place, who));
                 continue;
             }
@@ -938,7 +1029,7 @@ impl<'a> Scripts<'a> {
         }
         uses.extend(built.events());
         for ((effect, part), place) in uses {
-            add_part(&mut list, self.typed, effect, part);
+            add_prefix(&mut list, self.typed, effect, part, count(effect, part));
             all.push((
                 Needs::Part(effect, part),
                 native::shown_part(self.typed, effect, part),
@@ -1012,6 +1103,7 @@ impl<'a> Scripts<'a> {
         let modules = vec![module];
         Ok(Compiled {
             made: Made {
+                extensions,
                 list,
                 modules,
                 lack_notes,

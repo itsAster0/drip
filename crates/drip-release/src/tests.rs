@@ -301,7 +301,7 @@ fn the_store_is_only_for_what_needs_it() {
         .features
         .insert(effect("Http.get"), gives(Type::Int));
     changed.list.permissions.clear();
-    let why = differences(&http(0), &changed);
+    let why = differences(&http(0), &changed, &BTreeMap::new());
     let gone = "the permission INTERNET is gone";
     assert_eq!(why, ["the effect Http.get looks different", gone]);
     // The first build of all.

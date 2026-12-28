@@ -3304,16 +3304,194 @@ fn main() { if has sound "tick" { Sounds.play("tick") } }
 }
 
 #[test]
-fn a_defaulted_private_query_changes_even_a_call_without_it() {
+fn plugin_prefix_with_no_script_change_needs_no_release() {
     let project = Project::new("default-query");
     project.release();
     project.write(
         "plugins/http.drip",
         &HTTP.replace("url: text", "url: text, query: private [text: text] = [:]"),
     );
-    let refused = project.refused();
-    assert!(
-        refused.contains("`Http.get` isn't in build 1 of the app"),
-        "{refused}"
+    assert_eq!(
+        project.release(),
+        "Nothing has changed since the last release\n"
     );
+}
+
+#[test]
+fn plugin_prefix_requires_the_same_known_inputs_and_result() {
+    let p = Project::new("prefix-strict");
+    let old = "url: text, count: int = 1";
+    p.write("plugins/http.drip", &HTTP.replace("url: text", old));
+    p.release();
+    for inputs in [
+        "url: text, query: [text: text] = [:], count: int = 1",
+        "url: text, count: private int = 1, query: [text: text] = [:]",
+        "url: text, count: num = 1.0, query: [text: text] = [:]",
+        "url: text, limit: int = 1, query: [text: text] = [:]",
+        "url: text, count: int = 1, limit: int = 1 + 1",
+    ] {
+        p.write("plugins/http.drip", &HTTP.replace("url: text", inputs));
+        let refused = p.refused();
+        assert!(
+            refused.contains("`Http.get` isn't in build 1 of the app"),
+            "{inputs}: {refused}"
+        );
+    }
+    p.write(
+        "plugins/http.drip",
+        &HTTP.replace("url: text", "url: text, count: int = 1, extra: int"),
+    );
+    p.write(
+        "app.drip",
+        &SCRIPT.replace("get(\"/\")", "get(\"/\", extra: 1)"),
+    );
+    assert!(p.refused().contains("`Http.get` isn't in build 1"));
+    p.write(
+        "plugins/http.drip",
+        &HTTP
+            .replace("url: text", "url: text, count: int = 1, extra: int = 0")
+            .replace("-> text!", "-> int!"),
+    );
+    p.write(
+        "app.drip",
+        &SCRIPT.replace("found = Http.get", "let n = Http.get"),
+    );
+    assert!(p.refused().contains("`Http.get` isn't in build 1"));
+}
+
+#[test]
+fn plugin_prefix_plain_defaults_and_settings() {
+    let p = Project::new("prefix-plain");
+    p.release();
+    p.write("plugins/http.drip", r#"pub settings {
+  /// How often to try.
+  tries: int = 2 from 1 to 5
+}
+pub enum Mode { Plain, Rich }
+pub effect Http(host: text) {
+  get(url: text, tries: int = settings.tries, mode: Mode = .Plain, flags: [int] = [], key: text? = nil, label: text = "a", enabled: bool = false) -> text!
+}
+"#);
+    p.write("app.drip", &SCRIPT.replace("get(\"/\")", "get(\"/plain\", tries: 2, mode: .Plain, flags: [], key: nil, label: \"a\", enabled: false)"));
+    let said = p.release();
+    assert!(
+        said.contains("Over the air to build 1") && !said.contains("store needs"),
+        "{said}"
+    );
+}
+
+#[test]
+fn plugin_prefix_keeps_a_short_answer_in_drip() {
+    let p = Project::new("prefix-answer");
+    p.release();
+    p.write(
+        "plugins/track.drip",
+        r#"pub effect Track { event(name: text, tags: [text] = []) }
+answer Track { event(name: text) { log(name) } }
+"#,
+    );
+    p.write(
+        "app.drip",
+        &format!(
+            "use track\n{}",
+            SCRIPT.replace(
+                "fn main() {",
+                "fn main() { Track.event(\"shown\", tags: [\"a\"]) "
+            )
+        ),
+    );
+    let said = p.release();
+    assert!(said.contains("Over the air to build 1"), "{said}");
+}
+
+#[test]
+fn plugin_prefix_is_one_call_per_build() {
+    let p = Project::new("prefix");
+    p.release();
+    let plugin = HTTP.replace("url: text", "url: text, query: private [text: text] = [:]");
+    p.write("plugins/http.drip", &plugin);
+    p.write(
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // takes query",
+    );
+    let script = SCRIPT.replace("found = Http.get(\"/\") else { return }",
+        "if has Http.get { found = Http.get(\"/one\") else { return } }\n  found = Http.get(\"/two\", query: [:]) else { return }");
+    p.write("app.drip", &script);
+    let said = p.release();
+    assert!(
+        said.contains("Over the air to build 1") && !said.contains("store needs"),
+        "{said}"
+    );
+    let (mut phone, _) = p.phone("prefix", 1);
+    assert_eq!(p.look(&mut phone), Ok(Next::Ready));
+    drop(phone);
+    let list = p.phone("prefix", 1).1.unwrap();
+    assert_eq!(p.asks(&list), ["http.Http.get a.com"]);
+    let bytes = p.read(&format!("release/server/files/{}", list.files[0].name));
+    let module = drip_code::decode(&bytes).unwrap();
+    assert_eq!(
+        module
+            .funcs
+            .iter()
+            .flat_map(|f| &f.code)
+            .filter(|i| i.op == drip_code::Op::Ask)
+            .count(),
+        2
+    );
+    assert_eq!(module.effects.len(), 1);
+    assert_eq!(module.effects[0].inputs.len(), 1);
+    assert_eq!(
+        list.features
+            .values()
+            .find(|l| !l.inputs.is_empty())
+            .unwrap()
+            .inputs
+            .len(),
+        1
+    );
+
+    for query in ["[\"a\": \"b\"]", "values"] {
+        let used = script.replace("query: [:]", &format!("query: {query}"));
+        let used = used.replace("fn main()", "state values: [text: text] = [:]\nfn main()");
+        p.write("app.drip", &used);
+        let (_, said) = p.tried();
+        assert!(
+            said.contains("`query` of `Http.get` needs a new app"),
+            "{said}"
+        );
+        assert!(said.contains("store needs build 2"), "{said}");
+    }
+}
+
+#[test]
+fn plugin_prefix_has_falls_back_to_a_short_call() {
+    let p = Project::new("prefix-has");
+    p.release();
+    p.write(
+        "plugins/http.drip",
+        &HTTP.replace("url: text", "url: text, query: private [text: text] = [:]"),
+    );
+    let guarded = SCRIPT.replace(
+        "found = Http.get(\"/\") else { return }",
+        r#"
+  if has Http.get {
+    found = Http.get("/new", query: ["key": "a"]) else { return }
+  } else {
+    found = Http.get("/old") else { return }
+  }
+"#,
+    );
+    p.write("app.drip", &guarded);
+    let said = p.release();
+    assert!(
+        said.contains("Over the air to build 1") && !said.contains("store needs"),
+        "{said}"
+    );
+    let (mut phone, _) = p.phone("prefix-has", 1);
+    assert_eq!(p.look(&mut phone), Ok(Next::Ready));
+    drop(phone);
+    let list = p.phone("prefix-has", 1).1.unwrap();
+    let module = p.read(&format!("release/server/files/{}", list.files[0].name));
+    assert!(module.windows(4).any(|w| w == b"/old"));
+    assert!(!module.windows(4).any(|w| w == b"/new"));
 }
