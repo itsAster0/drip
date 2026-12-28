@@ -334,7 +334,7 @@ Android starts a service or a receiver by its name in the manifest, also when th
 - It counts as native code, so a change of it needs the store.
 - **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
   Android also restores the fragment for `call.launch` by name after an update. Include `-keep class drip.plugin.ActivityReply { public <init>(); }`
-  from `android/keep.pro` when shrinking a new app. Its trial build uses D8 and keeps names already.
+  from `android/demo/keep.pro` when shrinking a new app. Its trial build uses D8 and keeps names already.
 
 ### What a phone compiles at the install
 
