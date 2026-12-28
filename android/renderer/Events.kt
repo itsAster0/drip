@@ -57,6 +57,9 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
 
     fun rests(node: Node, place: Int) = start(11).putInt(node.id).putShort(place.toShort()).send()
 
+    /** The pager has come all the way to this page. */
+    fun stands(node: Node, place: Int) = start(20).putInt(node.id).putShort(place.toShort()).send()
+
     fun link(node: Node, link: Int) = start(12).putInt(node.id).putShort(link.toShort()).send()
     fun zoomed(node: Node, scale: Float) = start(16).putInt(node.id).putFloat(scale).send()
     fun backs(on: Boolean, fromRight: Boolean) = start(14).bool(on).bool(fromRight).send()

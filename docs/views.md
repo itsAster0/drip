@@ -882,8 +882,15 @@ pub behavior Sheet(closed: () -> nil) {
 - **Only a box has these**, as with `enter: .fade`. A `text` goes into a `box`.
 - **`scrolled()` is a number that the compiler gives to this call**, and no state. What follows it takes the closest list with that number: in its own view,
   or else in one around it. So the header and the list can be in two views, and a screen that is there twice has no mix-up.
-- **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. It draws all its pages, so it
-  is for a few and not for a thousand. While it settles, a tap goes to what was under the finger on the arriving page, never the one leaving.
+- **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. While it settles, a
+  tap goes to what was under the finger on the arriving page, never the one leaving.
+- **Give a pager with many pages a `height`**, such as `height: .fill`. Then only the page that is seen and its neighbours are made, and those that a jump glides
+  past, until it stands still. A year of days costs as little as three. Without a height, all its pages are made, because the tallest says how tall it is.
+  - **A page that is let go of keeps its state and the places of its scrolls**, as a row of a `list` does. What only it shows isn't fetched meanwhile, and its
+    `on open` runs when it's first made.
+  - The pager fills that height. A shorter page stands in the middle of it, as it does beside a taller one, so give the page `height: .fill` to begin at the top.
+  - A jump over more than 7 pages begins 7 pages before its goal, so it never makes a hundred on the way.
+  - The rule is about views: the block of the pager still runs for each item, so let it call a view (`day => Day(day)`) and work things out in there.
 - `peek` shows that much of each neighbour beyond the `gap` between pages. Both default to zero. Centre even the first and last
   so the card stays the same size and in the same place. A lone page gets the whole width. Tap a visible edge to turn
   the page safely, without pressing anything on it. A screen reader visits one page at a time.

@@ -881,7 +881,7 @@ impl<'a> Run<'a> {
             },
             // What a finger does has steps in between.
             "drag" if !rest.starts_with('0') => (What::Quiet, says),
-            "focus" | "pictured" | "arrives" => (What::Quiet, says),
+            "focus" | "pictured" | "arrives" | "stands" => (What::Quiet, says),
             _ => (What::Other, says),
         };
         self.sends(&bytes, what, says, None)
@@ -1031,6 +1031,7 @@ fn said(name: &str) -> &str {
         "offer" => "another action of",
         "passed" => "scrolls past",
         "slipped" => "a bar goes away or comes back in",
+        "stands" => "has turned to its page:",
         name => name,
     }
 }

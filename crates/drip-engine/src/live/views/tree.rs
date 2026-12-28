@@ -462,6 +462,7 @@ impl Views {
         let more = self.worn_by(v, at);
         let part = self.view(v).parts[at];
         let line = part.line as usize;
+        let tall = part.means == Means::Pages && self.has_height(tree, v, at);
         let looks = &mut self.looks;
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
@@ -565,6 +566,7 @@ impl Views {
             }
             // The engine can't measure it.
             Means::Phone | Means::Canvas | Means::Labels => Size::Fill(1.0),
+            Means::Pages if tall => Size::Fill(1.0),
             _ => Size::Fit,
         };
         let mut values = Values {
@@ -1126,6 +1128,26 @@ impl Views {
         }
     }
 
+    /// Whether whoever calls the view that this part is all of gave it a height. That is on a box of its own around the view.
+    pub(super) fn has_height(&self, tree: &Tree, mut v: u32, mut at: usize) -> bool {
+        loop {
+            let view = self.view(v);
+            if let Some(holder) = around(&view.parts, at) {
+                let holder = view.parts[holder];
+                return holder.means == Means::Dressed
+                    && tree
+                        .values(holder.node)
+                        .is_some_and(|it| it.size[1] != Size::Fit);
+            }
+            if view.root != NONE || view.parent == NONE {
+                return false;
+            }
+            let mut parts = self.view(view.parent).parts.iter();
+            let own = parts.position(|it| it.means == Means::View && it.of == v);
+            (v, at) = (view.parent, own.expect("its parent told it"));
+        }
+    }
+
     /// What a `says` of this view tells a screen reader.
     pub(super) fn said(&self, v: u32, line: u32) -> Saying<'_> {
         let (tale, line) = (&self.view(v).tale, line as usize);
@@ -1189,6 +1211,40 @@ impl Views {
     pub(super) fn tapped(&self, v: u32, at: usize) -> Id {
         let parts = &self.view(v).parts;
         around(parts, at).map_or_else(|| self.holder(v).0, |it| parts[it].node)
+    }
+
+    /// The first and the last page of a pager that have to be there: those that can be seen until it stands still, and on both sides
+    /// as many as a finger can bring into sight before the engine hears of it.
+    pub(super) fn pages_near(&mut self, tree: &Tree, node: Id, count: usize) -> (usize, usize) {
+        let Some(values) = tree.values(node) else {
+            return (0, count);
+        };
+        // The tallest page says how tall it is, so all of them have to be there.
+        if values.size[1] == Size::Fit {
+            return (0, count);
+        }
+        let at = tree.rest(node).map_or(0, |it| it.at);
+        let at = at.min(count.saturating_sub(1));
+        let found = self.turns.iter().position(|it| it.node == node);
+        let turn = found.unwrap_or_else(|| {
+            let (from, to) = (at, at);
+            self.turns.push(Turn { node, at, from, to });
+            self.turns.len() - 1
+        });
+        let turn = &mut self.turns[turn];
+        turn.goes_to(at);
+        let page = tree.kids(node).first().and_then(|it| tree.size(*it));
+        let page = page.map_or(0.0, |it| f64::from(it[0]));
+        let beside = if page > 0.0 {
+            // A finger moves it by its own width at most, and then so much can be seen. A pixel that is missing isn't another page.
+            let shows = tree.size(node).map_or(0.0, |it| f64::from(it[0])) / page;
+            ((shows * 2.0 - 0.02).ceil() - 1.0).clamp(1.0, 9.0) as usize
+        } else if values.pad[0] == [0.0; 2] {
+            1
+        } else {
+            2
+        };
+        (turn.from.saturating_sub(beside), turn.to + beside)
     }
 
     // Removing the root also removes all its descendants. Read their places first.
@@ -1575,6 +1631,7 @@ impl Views {
         });
         self.trails = trails;
         self.paged.retain(|it| tree.parent(it.0).is_some());
+        self.turns.retain(|it| tree.parent(it.node).is_some());
         self.looks.forget_tracks();
     }
 

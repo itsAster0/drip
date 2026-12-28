@@ -152,6 +152,7 @@ One block for each event. It starts with a `u8`:
 | 17 | `called` | node, function `i64`, then [values](../android/README.md) with their count. The view of a plugin calls a function whose number was in its data |
 | 18 | `passed` | node (`scroll`), which `u16`, past `bool`. Sent once each time the scroll crosses mark `which` (`offset > 0` for place 0, `offset >= place` otherwise), or turns for a mark below 0: `past` is true when it goes down now, and false when it goes up or is at 0. Never per frame |
 | 19 | `slipped` | node, away `bool`. The bar of a `slip` goes to its other end now. Never sent while it's on the way |
+| 20 | `stands` | node (`scroll` with `rest`), place `u16`. It has come all the way to this place, after `rests` or another place from the engine. Until then the engine keeps every page that can be seen on the way |
 
 ## Lists
 
@@ -203,6 +204,7 @@ or the one that is here now, is at its top, and also when there is none. `slippe
 finger can't pull it past the first or the last one.
 
 - A new `place` in `rest` goes there by the same motion. New places, as in a wider window, count at once.
+- When another place is more than 7 places away, the renderer first jumps to 7 before it. The engine makes the pages of a pager by the same number.
 - `place` is the one that the engine knew last. It takes over what `rests` says, so nothing is sent back.
 - **With 32 in `hears`** a list in a sheet goes first: pulled down, it scrolls to its start, and what is left moves the sheet. Pulled up, a sheet that
   isn't all the way open goes there first.

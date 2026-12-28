@@ -20,6 +20,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sign
 
+/** A jump glides past so many pages at most. The engine makes as many, by the same number. */
+private const val MOST_PASSED = 7
+
 /**
  * Scrolls one way, with the physics and the edges of Android's own `ScrollView`. Scroll boxes inside each other, and views
  * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use.
@@ -63,7 +66,10 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var tick = false
     private var settling: Motion? = null
     private var wishes = false
-    private val snap = Spring(screen.movers, epsilon = 1.5f) { move(Math.round(it)) }
+    private val snap = Spring(screen.movers, ::stands, epsilon = 1.5f) { move(Math.round(it)) }
+
+    /** It has another page than the engine heard of last. The engine keeps those on the way until it stands still. */
+    private var turning = false
 
     // Scroll thresholds that fire `passed` once in each direction.
     private var markPlaces = IntArray(0)
@@ -134,6 +140,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         val same = places.contentEquals(new.places)
         if (same && at == new.at) return
         wishes = same && settled != 0
+        if (at != new.at) turning = true
         places = new.places
         at = new.at
         if (!dragging && !wishes) snap.stop()
@@ -149,6 +156,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private fun turnTo(page: Int, speed: Float, released: Boolean) {
         if (tick && released && page != at) selectionTick()
         at = page
+        turning = true
         node?.let { screen.events.rests(it, at) }
         glide(speed)
         slips { slip, _ -> slip.rest() }
@@ -160,6 +168,19 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             snap.stop()
             move(Math.round(to))
         }
+        if (!snap.on) stands()
+    }
+
+    private fun stands() {
+        if (!turning) return
+        turning = false
+        node?.let { screen.events.stands(it, at) }
+    }
+
+    /** A longer jump over pages begins close to its goal. The engine makes only so many of them. */
+    private fun comeCloser() {
+        val here = places.next(offset.toFloat(), 0f, 0f)
+        if (abs(at - here) > MOST_PASSED) move(Math.round(places[if (at > here) at - MOST_PASSED else at + MOST_PASSED]))
     }
 
     private val offset get() = if (across) scrollX else scrollY
@@ -222,7 +243,13 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         carried += by
         if (by != 0 || offset > range) move(offset + by)
         if (places.isNotEmpty() && !dragging) {
-            if (wishes) glide(0f) else if (!snap.on) move(Math.round(places[at]))
+            if (wishes) {
+                comeCloser()
+                glide(0f)
+            } else if (!snap.on) {
+                move(Math.round(places[at]))
+                stands()
+            }
             wishes = false
         }
         // The keyboard takes space from the field that opened it, unless a `scroll_to` just chose where to go.
@@ -752,6 +779,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         at = 0
         tick = false
         wishes = false
+        turning = false
         markPlaces = IntArray(0)
         markPast = BooleanArray(0)
         markRuns = IntArray(0)

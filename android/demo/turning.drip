@@ -1,0 +1,29 @@
+// A pager with many pages on a phone: a finger, jumps that are short and long, and pages that come back as they were.
+
+state at = 0
+state added = 0
+
+view Day(n: int) {
+  state count = 0
+  scroll(height: .fill, width: .fill) {
+    box(pad: .medium, width: .fill) { text("Day {n}") }
+    button("Add {n}") {
+      count += 1
+      added += 1
+    }
+    text("Day {n} has {count}")
+    for line in 1..30 { box(pad: .medium, width: .fill) { text("{n}: line {line}") } }
+  }
+}
+
+screen Main() {
+  column(height: .fill, width: .fill, pad: .medium, gap: .small) {
+    text("at {at}, added {added}")
+    row(gap: .small) {
+      for to in [0, 1, 6, 8, 40] { button("To {to}") { at = to } }
+    }
+    pager((0..60).map(it => it), at, new => { at = new }, height: .fill) { n => Day(n) }
+  }
+}
+
+fn main() { open(Main()) }

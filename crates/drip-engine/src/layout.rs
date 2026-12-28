@@ -1050,6 +1050,10 @@ impl Tree {
         }
     }
 
+    pub(crate) fn values(&self, id: Id) -> Option<&Values> {
+        self.known(id).ok().map(|n| &self.nodes[n].values)
+    }
+
     pub fn set_values(&mut self, id: Id, values: Values) -> Result<(), Refused> {
         let n = self.known(id)?;
         if self.nodes[n].values != values {

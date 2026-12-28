@@ -2299,13 +2299,16 @@ fn stays_words<T>(items: [T], stays: (T) -> bool) -> text {
 }
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
-/// `peek` shows that much of each neighbour beyond the `gap` between pages. Tap its edge to turn to it.
+/// `peek` shows that much of each neighbour beyond the `gap` between pages. Tap its edge to turn to it. With a `height`, only the pages
+/// near the one that is seen are made. Without one, all are, because the tallest says how tall it is.
 pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, tick: bool = false, settle: Transition? = nil, body: (T) -> view) {
   let edge = if items.len > 1 { max(peek, 0) + max(gap, 0) } else { 0 }
   pages(at, set, tick, settle, pad_x: edge, gap: max(gap, 0)) {
-    for one in items { box(width: .Part(1)) { body(one) } }
+    for one in items { box(width: .Part(1)) { one_page { body(one) } } }
   }
 }
+// A view of its own, so that the engine can leave it out while it's far away.
+view one_page(body: view) { body() }
 // Rests at each of its children.
 view pages(at: int, set: (int) -> nil, tick: bool, settle: Transition?, body: view) { }
 /// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. It takes the room that is there, so

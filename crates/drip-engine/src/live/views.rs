@@ -429,6 +429,63 @@ struct View {
     stale: bool,
     /// Told `screen.over` the last time it drew.
     over: bool,
+    /// The page of a pager, too far from the one that is seen to be in the tree.
+    away: bool,
+}
+
+/// How many pages a jump glides past at most. A longer one begins that close to its goal, which the renderer does by the same number.
+const MOST_PASSED: usize = 7;
+
+/// Which pages of a pager can be seen until it stands still.
+#[derive(Clone, Copy)]
+struct Turn {
+    node: Id,
+    at: usize,
+    from: usize,
+    to: usize,
+}
+
+impl View {
+    /// How many pages are in this pager.
+    fn pages(&self, pager: usize) -> usize {
+        let mut at = pager + 1;
+        let mut count = 0;
+        while at < self.parts[pager].end as usize {
+            let part = self.parts[at];
+            if matches!(part.means, Means::Loop | Means::Item) {
+                at += 1;
+            } else {
+                count += 1;
+                at = part.end as usize;
+            }
+        }
+        count
+    }
+}
+
+impl Turn {
+    fn goes_to(&mut self, at: usize) {
+        if self.at.abs_diff(at) > MOST_PASSED {
+            (self.from, self.to) = (at, at);
+            if self.at < at {
+                self.from = at - MOST_PASSED;
+            } else {
+                self.to = at + MOST_PASSED;
+            }
+        } else if self.at != at {
+            // A finger that turns page after page never lets it stand still.
+            self.from = self.from.min(at).max(at.saturating_sub(MOST_PASSED));
+            self.to = self.to.max(at).min(at + MOST_PASSED);
+        }
+        self.at = at;
+    }
+
+    fn stands(&mut self, at: usize) {
+        // It can be on its way to another one again.
+        if self.at == at {
+            (self.from, self.to) = (at, at);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -628,6 +685,7 @@ pub struct Views {
     scroll_marks: Vec<(Id, Vec<u32>)>,
     /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
+    turns: Vec<Turn>,
     press: backs::Press,
     /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
     peeks: Option<bool>,
@@ -750,6 +808,7 @@ impl Views {
             trails: Vec::new(),
             scroll_marks: Vec::new(),
             paged: Vec::new(),
+            turns: Vec::new(),
             peeks: None,
             peeking_back: false,
             press: backs::Press::default(),
@@ -920,7 +979,9 @@ impl Views {
         view.reads.iter().copied().for_each(&mut *each);
         for part in view.parts.iter().filter(|it| it.of != NONE) {
             if part.means == Means::View {
-                self.each_read(part.of, each);
+                if !self.view(part.of).away {
+                    self.each_read(part.of, each);
+                }
             } else if part.means == Means::List {
                 let rows = self.rows(part.of);
                 for row in (0..rows.len()).filter(|&row| rows.is_near(row)) {
@@ -1116,6 +1177,7 @@ impl Views {
             version: u64::MAX,
             stale: true,
             over: false,
+            away: false,
         };
         Some(put(&mut self.all, &mut self.free, view))
     }

@@ -1846,6 +1846,210 @@ fn a_pager_leaves_room_for_its_neighbours() {
     assert_eq!(node.place[2], 400);
 }
 
+const TURNED: &str = r#"
+state at = 0
+state said = ""
+state opened = ""
+view Day(n: int) {
+  state count = 0
+  on open { opened = "{opened} {n}" }
+  if n == 3 { on back { said = "back" } }
+  scroll(height: .fill) {
+    button("Add {n}") { count += 1 }
+    text("Day {n} has {count}")
+    box(height: 5000) { text("Below {n}") }
+  }
+}
+screen Home() {
+  row { for to in [0, 1, 5, 25] { button("To {to}") { at = to } } }
+  text("said {said}")
+  text("opened{opened}")
+  pager((0..30).map(it => it), at, new => { at = new }, height: 300) { n => Day(n) }
+}
+fn main() { open(Home()) }
+"#;
+
+impl Phone {
+    /// Which days are in the tree.
+    fn days(&self) -> Vec<usize> {
+        let there = |n: &usize| self.has(&format!("Below {n}"));
+        (0..30).filter(there).collect()
+    }
+
+    /// The pager has come to its page, or to this one.
+    fn stands(&mut self, place: Option<u16>) {
+        let mut nodes = self.window.screen.nodes.iter();
+        let (id, rest) = nodes
+            .find_map(|(id, it)| Some((*id, it.rest.clone().filter(|_| it.scroll.is_some())?)))
+            .unwrap();
+        let place = place.unwrap_or(rest.1);
+        let event = [&[20][..], &id.to_le_bytes(), &place.to_le_bytes()].concat();
+        self.live.deliver(&mut self.said, &event).unwrap();
+        self.draw();
+    }
+}
+
+#[test]
+fn a_pager_with_a_height_makes_only_the_pages_near_it() {
+    let mut phone = Phone::new(TURNED);
+    assert_eq!(phone.days(), [0, 1]);
+    rests(&mut phone, "Below 0", 1);
+    assert_eq!(phone.days(), [0, 1, 2]);
+    // What the finger left can still be seen, until it stands.
+    rests(&mut phone, "Below 1", 2);
+    assert_eq!(phone.days(), [0, 1, 2, 3]);
+    phone.stands(None);
+    assert_eq!(phone.days(), [1, 2, 3]);
+    // Each began once, when it was first there.
+    assert!(phone.has("opened 0 1 2 3"), "{}", phone.window.screen);
+    // The height can come from a view around it, and it can come and go.
+    let source = TURNED
+        .replace("  pager(", "  Days(height: if tall { .fill } else { .Content })\n}\nstate tall = true\nview Days() {\n  pager(")
+        .replace(", height: 300)", ")")
+        .replace("  text(\"said", "  button(\"Tall\") { tall = !tall }\n  text(\"said");
+    let mut phone = Phone::new(&source);
+    assert_eq!(phone.days(), [0, 1]);
+    phone.press("Tall", "");
+    assert_eq!(phone.days().len(), 30);
+    phone.press("Tall", "");
+    assert_eq!(phone.days(), [0, 1]);
+    // Without a height the tallest one counts, so all are there.
+    let phone = Phone::new(&TURNED.replace(", height: 300)", ")"));
+    assert_eq!(phone.days().len(), 30);
+}
+
+#[test]
+fn a_jump_makes_the_pages_on_its_way() {
+    let mut phone = Phone::new(TURNED);
+    phone.press("To 5", "");
+    assert_eq!(phone.days(), [0, 1, 2, 3, 4, 5, 6]);
+    // The end of a turn before that says nothing about this one.
+    phone.stands(Some(0));
+    assert_eq!(phone.days(), [0, 1, 2, 3, 4, 5, 6]);
+    phone.stands(None);
+    assert_eq!(phone.days(), [4, 5, 6]);
+    // A long one begins close to its goal, and what the others hold isn't made.
+    phone.press("To 25", "");
+    assert_eq!(phone.days(), (17..=26).collect::<Vec<_>>());
+    phone.stands(None);
+    assert_eq!(phone.days(), [24, 25, 26]);
+    phone.press("To 0", "");
+    assert_eq!(phone.days(), (0..=8).collect::<Vec<_>>());
+    // Back in the middle of it.
+    phone.press("To 5", "");
+    phone.stands(None);
+    assert_eq!(phone.days(), [4, 5, 6]);
+    // A finger that never lets it stand doesn't fill the tree.
+    for n in 6..25 {
+        rests(&mut phone, &format!("Below {}", n - 1), n);
+    }
+    assert_eq!(phone.days(), (16..=25).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_page_that_was_away_is_as_it_was() {
+    let mut phone = Phone::new(TURNED);
+    phone.press("Add 0", "");
+    let scroll = |phone: &Phone| {
+        let nodes = &phone.window.screen.nodes;
+        let mut at = node_of(phone, "Below 0");
+        while !nodes[&at].scroll.is_some_and(|it| !it.0) {
+            at = nodes[&at].parent.unwrap();
+        }
+        at
+    };
+    let id = scroll(&phone);
+    let event = [
+        &[4][..],
+        &id.to_le_bytes(),
+        &0i32.to_le_bytes(),
+        &350i32.to_le_bytes(),
+    ]
+    .concat();
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.press("To 25", "");
+    phone.stands(None);
+    assert!(!phone.has("Day 0 has 1"));
+    phone.press("To 0", "");
+    phone.stands(None);
+    assert!(phone.has("Day 0 has 1"), "{}", phone.window.screen);
+    assert_eq!(phone.window.screen.nodes[&scroll(&phone)].scrolled[1], 350);
+    // It didn't begin a second time.
+    let opened = phone.window.screen.to_string();
+    assert!(!opened.contains("opened 0 1 0") && opened.matches("opened 0 ").count() == 1);
+    // A renderer that begins again gets only what can be seen.
+    phone.press("To 5", "");
+    phone.live.begin_again();
+    phone.window = Window::default();
+    let begins = Window::begins();
+    phone.live.deliver(&mut phone.said, &begins).unwrap();
+    phone.draw();
+    assert_eq!(phone.days(), [4, 5, 6]);
+}
+
+#[test]
+fn a_page_that_is_away_hears_no_back() {
+    let mut phone = Phone::new(TURNED);
+    let back = |phone: &mut Phone| {
+        phone.live.deliver(&mut phone.said, &[8]).unwrap();
+        phone.draw();
+    };
+    // Day 3 is made on the way and then away again.
+    phone.press("To 5", "");
+    phone.press("To 25", "");
+    phone.stands(None);
+    assert!(!phone.window.screen.takes_back);
+    phone.press("To 1", "");
+    phone.press("To 5", "");
+    rests(&mut phone, "Below 5", 3);
+    assert!(phone.window.screen.takes_back);
+    back(&mut phone);
+    assert!(phone.has("said back"), "{}", phone.window.screen);
+}
+
+#[test]
+fn a_shared_part_flies_from_the_page_that_is_left() {
+    // Only the open page has keys, and what loses its key is another part.
+    let source = r#"
+        state at = 0
+        view Part(key: text) {
+          for _ in [key] { box(shared: key, transition: 300ms, width: 40, height: 40) { } }
+        }
+        view Day(n: int, open: bool) {
+          column(width: .fill, height: .fill) {
+            text("Below {n}")
+            Part(if open { "a" } else { "" })
+            Part(if open { "b" } else { "" })
+          }
+        }
+        screen Home() {
+          row { for to in [0, 1, 5, 25] { button("To {to}") { at = to } } }
+          pager((0..30).map(it => it), at, new => { at = new }, height: 300) { n => Day(n, open: n == at) }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let mut phone = Phone::new(source);
+    let moves = Window::event(false, true);
+    phone.live.deliver(&mut phone.said, &moves).unwrap();
+    phone.draw();
+    // Beside it, a few pages on, and so far away that the one that is left isn't there any more. Each page is new or was away.
+    for to in [1, 5, 25, 0, 25, 5, 0] {
+        phone.press(&format!("To {to}"), "");
+        assert_eq!(phone.window.screen.shared.len(), 2, "to {to}");
+        phone.stands(None);
+    }
+}
+
+#[test]
+fn pages_that_peek_have_one_more_beside_them() {
+    let source = TURNED.replace(", height: 300)", ", height: 300, peek: 24, gap: 12)");
+    let mut phone = Phone::new(&source);
+    assert_eq!(phone.days(), [0, 1, 2]);
+    rests(&mut phone, "Below 0", 2);
+    phone.stands(None);
+    assert_eq!(phone.days(), [0, 1, 2, 3, 4]);
+}
+
 #[test]
 fn a_pager_says_where_it_is() {
     let mut phone = Phone::new(MOVES);
@@ -6431,6 +6635,7 @@ fn scroll_show_clears_list_seek_on_begin_again_and_resize() {
     phone.window = Window {
         screen: drip_engine::layout::Screen::default(),
         height: 400,
+        ..Window::default()
     };
     phone.draw();
     assert!(
@@ -6500,6 +6705,7 @@ fn scroll_show_clears_list_seek_on_begin_again_and_resize() {
     phone.window = Window {
         screen: drip_engine::layout::Screen::default(),
         height: 500,
+        ..Window::default()
     };
     phone.draw();
     assert!(

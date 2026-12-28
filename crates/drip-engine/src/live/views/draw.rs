@@ -522,6 +522,8 @@ impl<I: Interpreter + Draws> Live<I> {
         for rows in self.views.lists.iter_mut().flatten() {
             rows.seeking = None;
         }
+        // It starts with each pager at its page.
+        self.views.turns.clear();
         self.views.peeking_back = false;
         self.views.replaced = false;
     }
@@ -582,6 +584,12 @@ impl<I: Interpreter + Draws> Live<I> {
                 node, state, by, ..
             }) => self.dragged(out, node, state, by),
             Some(Event::Rests { node, place }) => self.rested(out, node, place),
+            Some(Event::Stands { node, place }) => {
+                let turn = self.views.turns.iter_mut().find(|it| it.node == node);
+                if let Some(turn) = turn {
+                    turn.stands(usize::from(place));
+                }
+            }
             Some(Event::Link { node, link }) => {
                 let line = self.views.link(node, link);
                 self.call_only(out, node, line);
@@ -1822,12 +1830,56 @@ impl<I: Interpreter + Draws> Live<I> {
             self.run_view(out, tree, v);
             self.views.dress(tree, v);
         }
+        let mut pager: Option<Pager> = None;
         for at in 0..self.views.view(v).parts.len() {
             let part = self.views.view(v).parts[at];
+            if part.means == Means::Pages {
+                // Whoever calls it can give it a height, or take that away, without another word to the pager.
+                let tall = self.views.has_height(tree, v, at);
+                let was = tree
+                    .values(part.node)
+                    .map(|it| it.size[1] != layout::Size::Fit);
+                if was.is_some_and(|it| it != tall) {
+                    self.views.dress(tree, v);
+                }
+                let pages = self.views.view(v).pages(at);
+                pager = Some(Pager {
+                    near: self.views.pages_near(tree, part.node, pages),
+                    end: part.end as usize,
+                    page: None,
+                    next: at + 1,
+                });
+                continue;
+            }
+            pager = pager.filter(|it| at < it.end);
+            if let Some(pager) = &mut pager
+                && at >= pager.next
+                && !matches!(part.means, Means::Loop | Means::Item)
+            {
+                pager.page = Some(pager.page.map_or(0, |it| it + 1));
+                pager.next = part.end as usize;
+            }
             if part.of == NONE {
                 continue;
             }
             if part.means == Means::View {
+                if pager.is_some_and(|it| it.is_far()) {
+                    self.send_away(tree, part.of);
+                    continue;
+                }
+                // It was there all along, as a row that is scrolled into sight.
+                if std::mem::take(&mut self.views.view_mut(part.of).away) {
+                    let coming = std::mem::replace(&mut self.views.coming, false);
+                    let around = std::mem::replace(&mut self.views.in_old_row, true);
+                    let _ = self.views.built && self.begins_again(out, tree, v, at);
+                    let of = self.views.view(v).parts[at].of;
+                    if of != NONE {
+                        self.redraw(out, tree, of, stale);
+                    }
+                    self.views.in_old_row = around;
+                    self.views.coming = coming;
+                    continue;
+                }
                 let again = self.views.built && self.begins_again(out, tree, v, at);
                 let of = self.views.view(v).parts[at].of;
                 if of != NONE {
@@ -1857,6 +1909,16 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.views.dress_again.push(around);
             }
         }
+    }
+
+    /// The page of a pager is too far away to be seen. Its state stays, and so do the places of its scrolls.
+    fn send_away(&mut self, tree: &mut Tree, v: u32) {
+        if self.views.view(v).away {
+            return;
+        }
+        self.views.remember_scrolls(tree, v);
+        self.views.sleep(tree, v);
+        self.views.view_mut(v).away = true;
     }
 
     /// The behaviours that stand in parts of this view listen again, because those can be off or on now.
@@ -2941,6 +3003,24 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.dress_those_again(tree);
         self.views.in_old_row = around;
         self.views.coming = coming;
+    }
+}
+
+/// The pager whose parts are gone through.
+#[derive(Clone, Copy)]
+struct Pager {
+    /// The first and the last page that have to be there.
+    near: (usize, usize),
+    end: usize,
+    /// Which page the parts are on now, and where the next one begins.
+    page: Option<usize>,
+    next: usize,
+}
+
+impl Pager {
+    fn is_far(&self) -> bool {
+        self.page
+            .is_some_and(|page| page < self.near.0 || page > self.near.1)
     }
 }
 

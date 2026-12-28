@@ -61,6 +61,10 @@ impl Views {
         let Some(tree) = &self.tree else { return false };
         let mut inside = over.is_none();
         let mut node = self.tapped(v, at);
+        // It's on a page that isn't there now, or in a row that was scrolled away.
+        if node == NONE {
+            return false;
+        }
         while node != NONE {
             inside |= over == Some(node);
             let Some(parent) = tree.parent(node) else {

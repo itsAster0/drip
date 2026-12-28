@@ -55,7 +55,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 19] = [
+pub const EVENTS: [Shape; 20] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffff"),
@@ -77,6 +77,7 @@ pub const EVENTS: [Shape; 19] = [
     event(CALLED, "called", true, ""),
     event(18, "passed", true, "hb"),
     event(19, "slipped", true, "b"),
+    event(20, "stands", true, "h"),
 ];
 
 /// Where the app keeps what is written down.

@@ -48,7 +48,8 @@ impl Tree {
             | Event::Zoomed { node, .. }
             | Event::Called { node, .. }
             | Event::Passed { node, .. }
-            | Event::Slipped { node, .. } => node,
+            | Event::Slipped { node, .. }
+            | Event::Stands { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -69,7 +70,7 @@ impl Tree {
             _ => 0,
         };
         let fits = match event {
-            Event::Scrolled { .. } | Event::Passed { .. } => scrolls,
+            Event::Scrolled { .. } | Event::Passed { .. } | Event::Stands { .. } => scrolls,
             Event::Rests { .. } => kind.is_some(),
             // A button can have it from a keyboard, and a field in any way.
             Event::Focus { .. } if kind.is_some() => !scrolls,
@@ -107,6 +108,10 @@ impl Tree {
             }
             Event::Rests { place, .. } => match self.rests(n, *place) {
                 Some(at) => *place = at as u16,
+                None => return Ok(None),
+            },
+            Event::Stands { place, .. } => match self.places(n).get(usize::from(*place)) {
+                Some((_, at)) => *place = *at as u16,
                 None => return Ok(None),
             },
             Event::Passed { which, past, .. } => {

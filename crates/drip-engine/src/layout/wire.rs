@@ -1117,6 +1117,11 @@ pub enum Event {
         node: u32,
         away: bool,
     },
+    /// A pager has come all the way to this page, and nothing moves it.
+    Stands {
+        node: u32,
+        place: u16,
+    },
 }
 
 impl Event {
@@ -1218,6 +1223,10 @@ impl Event {
             19 => Event::Slipped {
                 node: Wire::get(r)?,
                 away: Wire::get(r)?,
+            },
+            20 => Event::Stands {
+                node: Wire::get(r)?,
+                place: Wire::get(r)?,
             },
             _ => return r.wrong(0, "an unknown event"),
         };

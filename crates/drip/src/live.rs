@@ -132,13 +132,14 @@ fn draw(live: &mut Live<Vm>, said: &mut Said, window: &mut Window, meter: &mut M
         meter.layout += began
             .elapsed()
             .saturating_sub(profile::total().time - script);
-        let passed = window.settle_marks();
+        let mut passed = window.settle_marks();
+        passed.extend(window.settle_pages());
         if passed.is_empty() {
             break;
         }
         for ev in passed {
             live.deliver(said, &ev)
-                .expect("a scroll mark belongs to a scroll");
+                .expect("marks and pages belong to a scroll");
         }
     }
 }

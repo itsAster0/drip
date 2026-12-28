@@ -18,6 +18,8 @@ pub struct Window {
     pub screen: Screen,
     /// What is below it can't be seen.
     pub height: i32,
+    /// Where each pager stood last.
+    pub stood: Vec<(Id, u16)>,
 }
 
 impl Default for Window {
@@ -25,6 +27,7 @@ impl Default for Window {
         Window {
             screen: Screen::default(),
             height: HEIGHT,
+            stood: Vec::new(),
         }
     }
 }
@@ -475,6 +478,25 @@ impl Window {
             }
         }
         passed
+    }
+
+    /// Brings each pager to its page at once, and returns `Event::Stands` blocks for those that weren't there.
+    pub fn settle_pages(&mut self) -> Vec<Vec<u8>> {
+        let mut turned = Vec::new();
+        let mut stand = Vec::new();
+        for (&id, node) in &self.screen.nodes {
+            let Some((_, place)) = node.rest.as_ref().filter(|_| node.scroll.is_some()) else {
+                continue;
+            };
+            let place = *place;
+            stand.push((id, place));
+            let before = self.stood.iter().find(|it| it.0 == id);
+            if before.is_some_and(|it| it.1 != place) {
+                turned.push([&[20][..], &id.to_le_bytes(), &place.to_le_bytes()].concat());
+            }
+        }
+        self.stood = stand;
+        turned
     }
 
     /// The event of a tap on what shows this text, or says it to a screen reader, or of what is called so besides a tap. With `by`, on the one that is closest to that text: the one
