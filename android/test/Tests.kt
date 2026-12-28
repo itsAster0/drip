@@ -1443,7 +1443,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         at(1, "no change 99") { u8(99) }
         at(2, "no node 7") { drop(7) }
-        at(6, "no part 9") { make(1, 9) }
+        at(6, "no part 99") { make(1, 99) }
         at(8, "there is no node 5") { make(2, 2).drop(5) }
         show { box(0, 1, 0, 0, 400, 100, 100); box(1, 3, 0, 0, 0, 10, 10) }
         at(6, "into itself") { put(3, 1, 0) }
