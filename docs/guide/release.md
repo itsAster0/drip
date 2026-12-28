@@ -40,9 +40,7 @@ test "people keep what they chose" {
 
 - which saved names are gone, and what people would lose,
 - how long a `was` has to stay: as long as phones may still run a release that used the old name,
-- which phones get the release over the air, and which need a new app from the store. Engine-only updates go over the air unless the app uses a new engine feature; guard optional ones with `if has canvas { chart() } else { summary() }`.
-
-A plugin call can still go over the air when every use leaves new trailing inputs at their defaults. A literal, `nil`, an empty list or map, a case without values or a setting resolved to one of these counts. A value worked out at run time needs the new app. Use `if has Http.get` to give those phones a fallback.
+- which phones get the release over the air, and which need a new app from the store. Engine-only updates go over the air unless the app uses a new engine feature; guard optional ones with `if has canvas { chart() } else { summary() }`. A plugin call still fits if all new trailing inputs keep their plain defaults. Use `if has Http.get` for a fallback when sending a query.
 
 Without `--try` it shows the plan, asks before signing and writing (`--yes` skips the question), and signs the release with the key that `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`, so a fresh APK starts on it without a new store build.
 
