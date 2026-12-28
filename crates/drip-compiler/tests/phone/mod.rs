@@ -166,8 +166,9 @@ impl App {
                             Value::Map(_),
                             // Sent as most forms are.
                             Value::Int(0),
+                            Value::Map(query),
                         ],
-                    ) if name.starts_with("http.Http.post") => {
+                    ) if name.starts_with("http.Http.post") && query.is_empty() => {
                         let named = |name: &str| {
                             let name = Value::Text(name.into());
                             match form.iter().find(|it| it.0 == name) {

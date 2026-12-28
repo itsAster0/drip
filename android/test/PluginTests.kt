@@ -58,6 +58,7 @@ import plugin.downloads.Why
 import plugin.downloads_android.DownloadsAnswer
 import plugin.downloads_android.Load
 import plugin.downloads_android.Loads
+import plugin.downloads_android.News
 import plugin.downloads_android.Secrets
 import plugin.downloads_android.fileName
 import plugin.pick.ChosenKind
@@ -2299,7 +2300,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(listOf("GET /go?ticket=$token", "GET /end"), files.asked.toList())
         check(token !in files.loads.all().toString()) { "query in Files.all" }
         val load = files.loads.find("/go")!!
-        val extras = plugin.downloads_android.News(files.context, load).loading().extras
+        val extras = News(files.context, load).loading().extras
         check(token !in extras.getString(TITLE).orEmpty() && token !in extras.getString(TEXT).orEmpty()) { "query in notification" }
         files.context.contentResolver.query(files.loads.places.address(load), null, null, null, null)!!.use { row ->
             check(row.moveToFirst())
