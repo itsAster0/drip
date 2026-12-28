@@ -91,5 +91,15 @@ private fun typeOf(end: String) = if (end == "") null else MimeTypeMap.getSingle
 /** What another app takes the file for. The name counts first, because the user sees it. */
 internal fun typeOf(name: String, said: String?) = typeOf(name.substringAfterLast('.', "")) ?: said ?: "application/octet-stream"
 
+private val PROPOSED = Regex("""filename\*?\s*=\s*(?:"([^"]*)"|([^;]*))""", RegexOption.IGNORE_CASE)
+
+/** What the server says it is. Many say `application/octet-stream` for everything, and then the end of the name that they propose tells more. */
+internal fun URLConnection.fileType(): String? {
+    val said = plainType()
+    if (said != null && said != "application/octet-stream") return said
+    val names = PROPOSED.findAll(getHeaderField("Content-Disposition") ?: return said)
+    return names.firstNotNullOfOrNull { typeOf((it.groupValues[1] + it.groupValues[2]).trim().substringAfterLast('.', "")) } ?: said
+}
+
 /** `text/html; charset=utf-8` without what comes after it. */
 internal fun URLConnection.plainType() = getHeaderField("Content-Type")?.substringBefore(';')?.trim()?.lowercase()?.takeIf { Regex("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+").matches(it) }

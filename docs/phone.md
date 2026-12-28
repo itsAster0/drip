@@ -447,7 +447,7 @@ Both begin with three values, and take the rest by name:
 | `file_name: "Marks.pdf"` | What another app shows. Without it, the `title` with the type that the server says |
 | `headers: ["X-Course": id]` | For every server that has a part in it |
 | `secret_headers: ["Authorization": key]` | For the first server alone |
-| `types: ["application/pdf", "image/*"]` | Check the server’s Content-Type before writing, even on resume. Case and parameters do not matter. Missing or different types fail once and leave no file. An empty list accepts anything |
+| `types: ["application/pdf", "image/*"]` | Check the server’s Content-Type before writing, even on resume. Case and parameters do not matter. Missing or different types fail once and leave no file. For `application/octet-stream`, or none, the end of the name that the server proposes tells the type. An empty list accepts anything |
 | `query: ["ticket": token]` | Private fields for the first request only. Leave these names out of the address |
 | `cookies: jar` | What [`Http`](native.md#cookies) gave, for files behind a sign-in. For the first server alone |
 | `form: ["id": id]` | Makes it a `POST`. For the first server alone |
@@ -505,7 +505,7 @@ In a test use `downloads.becomes("report", .Failed, why: .Status(403))`.
 | What is private is in a file of the app until the download is over | It has to begin again when the app is closed. The file is sealed in the internal folder that no backup has, and is deleted at the end. The list of downloads doesn't have it |
 | `why` has four cases | They are what an app does different things for: sign in again, free some space, or offer to try once more. The address and what the server wrote are in none of them, and not in the log |
 | Ten tries without a new byte, and then it fails | Android waits longer before each one, so that is about two hours. A 404 fails at once, and a server that has too much to do is asked again |
-| A file name is cleaned | No `/` leads out of the folder, no dot hides it, and no character turns around how its end is shown. It has at most 180 bytes, and is cut between two characters. The name that a server proposes doesn't count |
+| A file name is cleaned | No `/` leads out of the folder, no dot hides it, and no character turns around how its end is shown. It has at most 180 bytes, and is cut between two characters. The name that a server proposes doesn't count, only its end when the server doesn't say what the file is |
 | Two files with one name are two | In the app's folder each has a folder of its own. In the phone's Downloads the second is `Marks (1).pdf`. A half one is not to be seen there |
 | The app looks twice a second how far it is, while it's open | While it's closed, nothing looks |
 | Two effects, `Downloads` and `Files` | What names a host is asked for one with [each call](spec.md#effects). Opening and removing a file have no address, so they are in an effect without one |

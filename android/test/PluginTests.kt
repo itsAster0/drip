@@ -2285,6 +2285,22 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(0L, files.one(path)!!.loaded)
             check(files.loads.places.isGone(files.loads.find(path)!!))
         }
+        // Many servers say the same of every file. Then the end of the name that they propose counts, and not the name.
+        val some = "Content-Type: application/octet-stream"
+        val names = listOf("attachment; filename=\"../a b.PDF\"", "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf", "attachment; filename=x; filename*=UTF-8''x.pdf")
+        for ((at, name) in names.withIndex()) {
+            files.serve { Reply(200, byteArrayOf(1), listOf(some, "Content-Disposition: $name")) }
+            same("", files.start("/some$at", title = "Notes", types = pdf))
+            same(State.Done, files.ends(this, "/some$at"))
+            same("application/pdf", files.loads.find("/some$at")!!.type)
+            files.loads.remove("/some$at")
+        }
+        for ((at, name) in listOf("Content-Disposition: attachment; filename=login.html", "Content-Disposition: inline", "X-None: 1").withIndex()) {
+            files.serve { Reply(200, byteArrayOf(1), listOf(some, name)) }
+            same("", files.start("/other$at", types = pdf))
+            same(State.Failed, files.ends(this, "/other$at"))
+            same(Why.WrongType, files.one("/other$at")!!.why)
+        }
         files.serve { Reply(200, byteArrayOf(1), listOf("Content-Type: Image/PNG; charset=UTF-8")) }
         same("", files.start("/image", public = true, types = listOf("image/*")))
         same(State.Done, files.ends(this, "/image"))

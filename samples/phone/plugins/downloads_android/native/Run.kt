@@ -160,7 +160,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
 
     private fun take(asks: HttpURLConnection, status: Int, from: Long) {
         if (load.types.isNotEmpty() && (status in 200..203 || status == 206)) {
-            val type = asks.plainType() ?: throw Refused(Why.WrongType)
+            val type = asks.fileType() ?: throw Refused(Why.WrongType)
             val family = type.substringBefore('/') + "/*"
             if (load.types.none {
                     val wanted = it.substringBefore(';').trim()
@@ -174,7 +174,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                 if (size != null && size > loads.places.space(load)) throw Refused(Why.NoSpace)
                 // The old half and the new file never meet.
                 val there = loads.change(load) {
-                    loads.places.begin(this, asks.plainType())
+                    loads.places.begin(this, asks.fileType())
                     loaded = 0
                     shown = 0
                     this.size = size
