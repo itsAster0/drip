@@ -757,6 +757,44 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         until("Tab reaches Show") { find(2)!!.isFocused }
     },
 
+    "one press of enter on a real keyboard goes one field on" to {
+        show {
+            field(1, 100, enter = 1)
+            field(2, 300, bits = 1)
+            box(0, 3, 2, 100, 500, 300, 100).hears(3, 1).says(3, 1, 0, "Sign in")
+            focus(1)
+        }
+        heard("focus 1 1")
+        until("the keyboard") { keyboardOpen() }
+        settle()
+        keys("ada")
+        heard("typed 1 3 ada")
+        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            key(code)
+            heard("focus 2 1")
+            settle()
+            same(true, main { find(2)!!.isFocused }, "the password has the focus")
+            show { focus(1) }
+            until("the first one again") { find(1)!!.isFocused }
+            settle()
+        }
+        // Held down, it goes no further than that, and the script can move the focus while it's down.
+        val began = SystemClock.uptimeMillis()
+        fun enter(action: Int, repeat: Int) = runner.sendKeySync(KeyEvent(began, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_ENTER, repeat))
+        enter(KeyEvent.ACTION_DOWN, 0)
+        for (repeat in 1..3) enter(KeyEvent.ACTION_DOWN, repeat)
+        enter(KeyEvent.ACTION_UP, 0)
+        settle()
+        same(true, main { find(2)!!.isFocused }, "still the password")
+        check(events.none { it.startsWith("submit") || it.startsWith("tap") }) { "$events" }
+        // What is typed next lands there, and a press of its own counts again.
+        keys("s3cret")
+        heard("typed 2 6 s3cret")
+        key(KeyEvent.KEYCODE_ENTER)
+        heard("submit 2")
+        same(1, events.count { it.startsWith("submit") })
+    },
+
     "Next, mirrored: fields in a dialog go right to left and stop there" to {
         show {
             field(1, 700)

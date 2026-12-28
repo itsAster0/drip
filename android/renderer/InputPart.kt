@@ -259,7 +259,29 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         node?.let { screen.events.typed(it, run, text) }
     }
 
+    /** The enter key of a real keyboard went down in this field, and hasn't come up again. */
+    private var entering = false
+
+    private fun isEnter(code: Int) = code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    // It moves the focus when it goes down, so the rest of the same press comes to another field. There Android would go on once more.
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        if (isEnter(code)) {
+            if (event.repeatCount == 0) entering = true else if (!entering) return true
+        }
+        return super.onKeyDown(code, event)
+    }
+
+    override fun onKeyUp(code: Int, event: KeyEvent): Boolean {
+        if (isEnter(code)) {
+            if (!entering) return true
+            entering = false
+        }
+        return super.onKeyUp(code, event)
+    }
+
     override fun onFocusChanged(on: Boolean, direction: Int, from: Rect?) {
+        entering = false
         composing?.letGo()
         super.onFocusChanged(on, direction, from)
         if (!screen.quiet) node?.let { screen.events.focus(it, on) }
