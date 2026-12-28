@@ -96,34 +96,8 @@ fn one_answer_for_all_inputs_says_so() {
     assert!(shown.contains("answer(seats(1), ..)"), "{shown}");
 }
 
-#[test]
-fn let_binds_a_source_in_a_screen_page_and_button() {
-    let text = r#"
-state fetches = 0
-source classes(id: text): [text] = load(id)
-fn load(id: text) -> [text]! {
-  fetches += 1
-  return ["{id}:{fetches}"]
-}
-
-screen Week(id: text) {
-  let week = classes(id)
-  let again = week
-  page(week) { items =>
-    text(items.join(","))
-    button("Refresh") { again.refresh() }
-  }
-}
-
-test "screen binds source with let" {
-  open(Week("tue"))
-  wait(1ms)
-  check(shows("tue:1"))
-  press("Refresh")
-  wait(1ms)
-  check(shows("tue:2"))
-}
-"#;
+/// Runs the first test of a script.
+fn runs(text: &str) {
     let checked = check(&[Source {
         name: "main",
         text,
@@ -152,4 +126,82 @@ test "screen binds source with let" {
         Outcome::Needs(effect) => panic!("needs {effect}"),
         _ => panic!("stopped"),
     }
+}
+
+#[test]
+fn let_binds_a_source_in_a_screen_page_and_button() {
+    let text = r#"
+state fetches = 0
+source classes(id: text): [text] = load(id)
+fn load(id: text) -> [text]! {
+  fetches += 1
+  return ["{id}:{fetches}"]
+}
+
+screen Week(id: text) {
+  let week = classes(id)
+  let again = week
+  page(week) { items =>
+    text(items.join(","))
+    button("Refresh") { again.refresh() }
+  }
+}
+
+test "screen binds source with let" {
+  open(Week("tue"))
+  wait(1ms)
+  check(shows("tue:1"))
+  press("Refresh")
+  wait(1ms)
+  check(shows("tue:2"))
+}
+"#;
+    runs(text);
+}
+
+#[test]
+fn a_list_of_a_source_with_a_name_of_its_own_can_be_worked_out() {
+    let text = r#"
+type Day { key id: int, parts: [int] }
+state days = [Day { id: 1, parts: [1, 2] }]
+state many = 1
+source all: [Day] = fetch()
+source some(n: int): [Day] = few(n)
+fn fetch() -> [Day]! { return days }
+fn few(n: int) -> [Day]! { return days.filter(it => it.id <= n) }
+
+view Said(n: int, error: Error?) { text("Said {n} {error == nil}") }
+
+scope Trip(id: int) {
+  source own: [Day] = few(id)
+}
+
+screen One(trip: Trip) {
+  let a = all
+  let b = a
+  let c = some(many)
+  let d = trip.own
+  Said(a.value.sum(it => it.parts.len), a.error)
+  text("b {b.value.sum(it => it.parts.len)}")
+  text("c {c.value.sum(it => it.parts.len + a.value.len)}")
+  text("d {d.value.sum(it => it.parts.len)}")
+  for day in a.value.filter(it => it.id < 9) { text("day {day.id} of {a.value.count(it => it.id > 0)}") }
+  button("Add") {
+    days.push(Day { id: 2, parts: [3] })
+    a.refresh()
+    c.refresh()
+    many = 2
+  }
+}
+
+test "each name follows its source" {
+  open(One(Trip.open(1)))
+  wait(1ms)
+  check(shows("Said 2 true") && shows("b 2") && shows("c 3") && shows("d 2") && shows("day 1 of 1"))
+  press("Add")
+  wait(1ms)
+  check(shows("Said 3 true") && shows("b 3") && shows("c 7") && shows("d 2") && shows("day 2 of 2"))
+}
+"#;
+    runs(text);
 }

@@ -147,6 +147,7 @@ impl<'t> Lower<'t> {
                     if let ExprKind::Source { .. } = &value.kind {
                         if let Some((source_id, scope)) = self.source_place(value) {
                             self.f.code.sources.insert(*local, source_id);
+                            self.source_in_view(*local, value);
                             self.f
                                 .code
                                 .slots
@@ -158,6 +159,7 @@ impl<'t> Lower<'t> {
                         && let Some(&source_id) = self.f.code.sources.get(&other)
                     {
                         self.f.code.sources.insert(*local, source_id);
+                        self.source_in_view(*local, value);
                         let slots = self.f.code.slots.get(&other).cloned().unwrap_or_default();
                         self.f.code.slots.insert(*local, slots);
                         return;

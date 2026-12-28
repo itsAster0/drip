@@ -2990,6 +2990,9 @@ screen Home() {
   About(chosen)
   page(fetched) { got => text("Got {names(got.filter(it => it.size > least))}") }
   text("Fetched {fetched.value.count(it => it.done)}")
+  let named = fetched
+  let again = named
+  text("Named {named.value.count(it => it.done)} {again.value.count(it => it.size > least)}")
   button("Tap") { taps += 1 }
   button("Least") { least = (least + 3) % 10 }
   button("Words") { words = if words == "" { "b" } else if words == "b" { "zz" } else { "" } }

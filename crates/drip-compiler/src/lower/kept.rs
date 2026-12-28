@@ -42,6 +42,8 @@ pub(super) struct Keeping<'t> {
     /// How often the answer in this local was worked out.
     turns: HashMap<LocalId, Slot>,
     again: HashMap<LocalId, Again<'t>>,
+    /// The sources under a name of their own.
+    sources: HashMap<LocalId, &'t Expr>,
     /// The last one, for the `let` around it.
     last: Option<(*const Expr, Slot)>,
 }
@@ -221,6 +223,13 @@ impl<'t> Lower<'t> {
         }
     }
 
+    /// `let local = source` in a view
+    pub(super) fn source_in_view(&mut self, local: LocalId, source: &'t Expr) {
+        if let Some(keeping) = &mut self.f.keeping {
+            keeping.sources.insert(local, source);
+        }
+    }
+
     /// `page(source) { local => .. }`
     pub(super) fn page_in_view(&mut self, local: LocalId, source: Id, scope: Option<Slot>) {
         let ty = self.ty(&self.f.code.locals[local].ty);
@@ -269,6 +278,17 @@ impl<'t> Lower<'t> {
             if own.kind == LocalKind::State
                 || value.span.start <= own.span.start && own.span.end <= value.span.end
             {
+                continue;
+            }
+            // Its slot is a place and no value, so what counts is what stands behind the name.
+            if self.f.code.sources.contains_key(&local) {
+                let source = (self.f.keeping.as_ref()).and_then(|it| it.sources.get(&local));
+                let Some(&source) = source else {
+                    return false;
+                };
+                if !self.work_of(source).pure || !self.comes_from(source, from) {
+                    return false;
+                }
                 continue;
             }
             let Some(slots) = self.f.code.slots.get(&local).cloned() else {
