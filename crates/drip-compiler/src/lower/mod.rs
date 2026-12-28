@@ -58,7 +58,15 @@ pub(crate) enum Tells {
 }
 
 /// Whether the app build that the module is for has this part of an effect.
-pub(crate) type Has<'t> = &'t dyn Fn(Id, usize) -> bool;
+pub(crate) struct Has<'t> {
+    pub part: &'t dyn Fn(Id, usize) -> bool,
+    pub prefix: &'t dyn Fn(Id, usize, &Call, Place) -> usize,
+}
+
+pub(crate) const ALL: Has<'static> = Has {
+    part: &|_, _| true,
+    prefix: &|_, _, _, _| usize::MAX,
+};
 /// Whether the app build that the module is for has this bundled asset file (`fonts/...`, `pictures/...`, `icons/...`).
 pub(crate) type HasAsset<'t> = &'t dyn Fn(&str) -> bool;
 /// Whether the app build that the module is for has this engine capability (`canvas`, `look.blur`, ..).
@@ -531,15 +539,7 @@ pub(crate) fn lower_checked<'t>(
     roots: &[Id],
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
-    lower_with(
-        app,
-        roots,
-        Tells::Nothing,
-        &|_, _| true,
-        &|_| true,
-        &|_| true,
-        skip,
-    )
+    lower_with(app, roots, Tells::Nothing, ALL, &|_| true, &|_| true, skip)
 }
 
 fn lower_with<'t>(

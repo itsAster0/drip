@@ -66,7 +66,7 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
         app,
         wanted,
         Tells::Nothing,
-        &|_, _| true,
+        lower::ALL,
         &|_| true,
         &|_| true,
         true,
@@ -102,6 +102,20 @@ pub fn build_for_caps<'t>(
     has_asset: &'t dyn Fn(&str) -> bool,
     has_cap: &'t dyn Fn(&str) -> bool,
 ) -> Result<Built<'t>, Vec<Error>> {
+    build_for_prefixes(app, wanted, has, has_asset, has_cap, &|_, _, _, _| {
+        usize::MAX
+    })
+}
+
+/// Like build_for_caps, with the number of inputs the native plugin takes for each call.
+pub fn build_for_prefixes<'t>(
+    app: &'t App,
+    wanted: &[Id],
+    has: &'t dyn Fn(Id, usize) -> bool,
+    has_asset: &'t dyn Fn(&str) -> bool,
+    has_cap: &'t dyn Fn(&str) -> bool,
+    prefix: &'t dyn Fn(Id, usize, &crate::typed::Call, Place) -> usize,
+) -> Result<Built<'t>, Vec<Error>> {
     let waits = crate::explains::waits_for_itself(app);
     if !waits.is_empty() {
         return Err(waits);
@@ -113,7 +127,15 @@ pub fn build_for_caps<'t>(
         let own = decl.file == app.files.len() - 1;
         (!own && has(effect, part)).then_some(id)
     }));
-    build_all(app, &wanted, Tells::Changes, has, has_asset, has_cap, true)
+    build_all(
+        app,
+        &wanted,
+        Tells::Changes,
+        Has { part: has, prefix },
+        has_asset,
+        has_cap,
+        true,
+    )
 }
 
 /// What in the first `files` of the app can't run, with the messages that a test or `main` would give: everything with the code
@@ -191,7 +213,7 @@ pub fn build_to_run<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Er
         app,
         wanted,
         Tells::All,
-        &|_, _| true,
+        lower::ALL,
         &|_| true,
         &|_| true,
         true,
@@ -204,7 +226,7 @@ pub(crate) fn build_fast<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, V
         app,
         wanted,
         Tells::All,
-        &|_, _| true,
+        lower::ALL,
         &|_| true,
         &|_| true,
         false,
@@ -217,7 +239,7 @@ pub(crate) fn build_let(app: &App, id: Id) -> Result<Built<'_>, Vec<Error>> {
         app,
         &[id],
         Tells::Results,
-        &|_, _| true,
+        lower::ALL,
         &|_| true,
         &|_| true,
         true,

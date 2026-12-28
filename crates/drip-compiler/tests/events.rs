@@ -369,3 +369,16 @@ test "read" {
 "#;
     assert_eq!(outcome(text, "read"), "passed");
 }
+
+#[test]
+fn plugin_prefix_answers_keep_their_own_inputs() {
+    let text = r#"
+effect Fetch { read(key: int, query: private [text: text] = [:]) -> int }
+test answer Fetch { read(key: int) -> int { key } }
+test "read" {
+  check(Fetch.read(12, query: ["name": "Ada"]) == 12)
+  check(Fetch.read(3) == 3)
+}
+"#;
+    assert_eq!(outcome(text, "read"), "passed");
+}

@@ -956,10 +956,10 @@ impl<'t> Lower<'t> {
     pub(super) fn has(&self, id: Id, part: Option<usize>) -> bool {
         self.by_build.set(true);
         let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
-            return (self.has)(id, 0);
+            return (self.has.part)(id, 0);
         };
         let mut parts = part.map_or(0..calls.len(), |at| at..at + 1);
-        parts.all(|at| (self.has)(id, at))
+        parts.all(|at| (self.has.part)(id, at))
     }
 
     /// Whether the target build carries this bundled font, picture or icon.
@@ -1155,8 +1155,25 @@ impl<'t> Lower<'t> {
         if opens(inputs) {
             return self.open_call(id, at, call, span);
         }
+        // Pick the wire shape before evaluating defaults or computing slot counts.
+        let count = if self.test || self.app.answer_of(id, at).is_some() {
+            inputs.len()
+        } else {
+            (self.has.prefix)(
+                id,
+                at,
+                call,
+                Place {
+                    span,
+                    ..self.f.place
+                },
+            )
+            .min(inputs.len())
+        };
+        let inputs = &inputs[..count];
+        let args = &call.inputs[..count.min(call.inputs.len())];
         let types = self.input_types(id, inputs, &[].into());
-        let mut given = self.given(id, inputs, &call.inputs, &types, &[].into());
+        let mut given = self.given(id, inputs, args, &types, &[].into());
         self.bound_inputs(id, inputs, call, span, &mut given);
         let result = self.ty(result);
         if self.test && self.is_language(id, "Phone") {
