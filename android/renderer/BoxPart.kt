@@ -338,7 +338,11 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         else -> drag?.y
     } ?: 0f
 
-    private fun source(of: Follow): Source? = if (of.along == Follow.BACK) screen.back else of.source?.view as Source?
+    private fun source(of: Follow): Source? = when (of.along) {
+        Follow.BACK -> screen.back
+        Follow.EVENT -> screen.told(of.run)
+        else -> of.source?.view as Source?
+    }
 
     fun follow(new: List<Follow>) {
         val oldFollowed = followed

@@ -15,6 +15,7 @@ use crate::layout::{
 };
 use drip_code::views::{Draws, Told, named, number_of};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Where the inputs of a field are.
 const VALUE: usize = 2;
@@ -1590,6 +1591,11 @@ impl Views {
     /// Gives the renderer what follows a track, once every list is there.
     pub(super) fn send_trails(&mut self, tree: &mut Tree) {
         let mut trails = std::mem::take(&mut self.trails);
+        for (trail, _) in trails.iter().flat_map(|it| &it.follows) {
+            if let Trail::Event(name) = trail {
+                self.number_event(name);
+            }
+        }
         trails.retain(|it| {
             let Trails {
                 node,
@@ -1604,6 +1610,11 @@ impl Views {
                 let mut way = tree.unit();
                 match *trail {
                     Trail::Time => return Some(follow),
+                    Trail::Event(ref name) => {
+                        let number = self.events.iter().position(|it| it == name)?;
+                        follow.along = Along::Event(number as u32);
+                        return Some(follow);
+                    }
                     Trail::List(number) => {
                         follow.along = Along::Scroll(self.scroll(*view, number)?)
                     }
@@ -1740,6 +1751,9 @@ impl Views {
                     SpecUniform::Track(track) => {
                         let resolved_along = match track.along {
                             Trail::Time => Some((Along::Time(track.run), 1.0f32)),
+                            Trail::Event(ref name) => {
+                                Some((Along::Event(self.number_event(name)), 1.0))
+                            }
                             Trail::List(number) => self
                                 .scroll(view, number)
                                 .map(|id| (Along::Scroll(id), unit)),
@@ -1791,6 +1805,15 @@ impl Views {
             });
         }
         tree.set_paints(out);
+    }
+
+    /// The renderer finds an event of a plugin by a number.
+    fn number_event(&mut self, name: &Rc<str>) -> u32 {
+        let found = self.events.iter().position(|it| it == name);
+        found.unwrap_or_else(|| {
+            self.events.push(name.clone());
+            self.events.len() - 1
+        }) as u32
     }
 
     /// The closest list with this number: in this view, or else in one around it and what that holds.
@@ -2273,6 +2296,11 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Foll
             return None;
         };
         let track = looks.track(place);
+        // How a phone is held has nothing to do with the way of reading.
+        let value = match track.along {
+            Trail::Event(_) if what == Changes::Across => unit,
+            _ => value,
+        };
         let points = if track.points.is_empty() {
             // As far as the finger went, in units. No screen is larger than this.
             &[[-10_000.0; 2], [10_000.0; 2]]
@@ -2285,7 +2313,7 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Foll
             again: track.again,
             points: points.iter().map(|it| [it[0], it[1] * value]).collect(),
         };
-        Some((track.along, follow))
+        Some((track.along.clone(), follow))
     };
     all.into_iter().filter_map(one).collect()
 }

@@ -156,6 +156,32 @@ impl<'t> Lower<'t> {
         Some((self.call_language("finger", &[], from, &ty), ty))
     }
 
+    /// `Sensors.roll.follow(points)`. The engine hears the event for the renderer while something in sight follows it.
+    pub(super) fn follows_event(
+        &mut self,
+        effect: Id,
+        at: usize,
+        call: &'t Call,
+        span: Span,
+    ) -> (Vec<Slot>, Type) {
+        // Without anybody who sends it, it stays at 0.
+        if self.has(effect, Some(at)) {
+            let place = Place {
+                span,
+                ..self.f.place
+            };
+            self.followed.push(((effect, at), place, self.f.id));
+        }
+        let ty = Type::Named(self.names["Moving"][0], [].into());
+        let name = self.effect_name(effect, at);
+        let mut from = vec![self.text_of(&name)];
+        for points in call.inputs.iter().flatten() {
+            let points_ty = self.ty(&points.ty);
+            from.extend(self.expr_as(points, &points_ty));
+        }
+        (self.call_language("along_event", &[], from, &ty), ty)
+    }
+
     /// `drag.x` alone in a look, which the renderer moves without a script.
     pub(super) fn with_finger(&mut self, value: &'t Expr, want: &Type) -> Option<Vec<Slot>> {
         // The checker has made a `Moving.Is` of the number.

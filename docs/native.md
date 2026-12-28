@@ -86,6 +86,7 @@ class HttpAnswer(private val app: App) : Http {
 | `event(name: text)`, which is only told | `fun event(name: String)` | `fn event(&mut self, name: String)` |
 | `open<T>(run: (Session) -> T!) -> T!` | `fun open(call: Tries<Unit>)` | `Tries<()>` |
 | `on code: text` | `CameraEvents(app).code("..")`, or [`CameraEvents.code(wakes, "..") { why -> }`](#a-plugin-that-wakes-the-app) | `CameraEvents(app).code(..)` |
+| `on level: num` that a look [follows](views.md#what-moves-with-the-phone) | The same call. Send it as often as it's worth, such as each 40 ms, and only when it changed | The same |
 | `on` listener count (0→1, 1→0) | `override fun listening(event: String, yes: Boolean)` | `fn listening(&mut self, event: &str, yes: bool)` |
 
 | Type | In Kotlin | In Rust |

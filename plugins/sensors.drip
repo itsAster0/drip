@@ -1,7 +1,5 @@
 pub enum Kind { Light, Tilt, Shake, Heading, Near, Pressure, Steps }
 
-pub type Tilt { roll: num, pitch: num }
-
 pub type Steps { count: int, at: time }
 
 pub type StepTotal { count: int, since: time }
@@ -14,7 +12,10 @@ pub effect Sensors {
   /// Steps counted by the phone since `since` (last restart), or `nil` without the sensor or grant.
   total_steps() -> StepTotal?
   on light: num
-  on tilt: Tilt
+  /// How many degrees the phone leans to the right, from -90 to 90.
+  on roll: num
+  /// How many degrees its top is up, from -90 to 90. It's 0 on a table and 90 when the phone stands.
+  on pitch: num
   on shaken: nil
   on heading: num
   on near: bool

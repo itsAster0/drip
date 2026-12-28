@@ -13,7 +13,7 @@ import kotlin.math.exp
 internal class Follow(
     val what: Int,
     val along: Int,
-    /** Another number begins a time again. */
+    /** Another number begins a time again. For an event of a plugin it says which one. */
     val run: Int,
     val source: Node?,
     private val again: Boolean,
@@ -59,6 +59,7 @@ internal class Follow(
         const val SCROLLED = 3
         const val BACK = 4
         const val SLIP = 5
+        const val EVENT = 6
 
         /** 2^29, as far as a place can be. A header in a long list has a track there. */
         const val MOST = 536870912f
@@ -67,7 +68,7 @@ internal class Follow(
 
 internal fun Reader.follow(find: (Int) -> Node): Follow {
     val what = u8(4, "a value that follows")
-    val along = u8(5, "the way of a track")
+    val along = u8(Follow.EVENT, "the way of a track")
     val number = i32()
     val again = bool()
     val count = u16()
@@ -82,7 +83,7 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
         if (count == 0) fail("a time needs points")
         return Follow(what, along, number, null, again, ways, values)
     }
-    if (along == Follow.BACK) return Follow(what, along, 0, null, again, ways, values)
+    if (along == Follow.BACK || along == Follow.EVENT) return Follow(what, along, number, null, again, ways, values)
     val source = find(number)
     if (if (along == Follow.SCROLLED) source.part != SCROLL else !source.isBox) fail("a part ${source.part} can't be followed this way")
     return Follow(what, along, 0, source, again, ways, values)
@@ -123,8 +124,53 @@ internal interface Source {
     fun way(along: Int): Float
 }
 
+/**
+ * The number that a plugin sends with an event, such as how far the phone leans. It comes some times in a second, and this goes there in each frame
+ * between. It begins at 0 and stays there when nothing is to move.
+ */
+internal class Told(private val movers: Movers) : Source, Mover {
+    override val followers = ArrayList<Follower>(0)
+    private var place = 0f
+    private var goal = 0f
+    private var last = -1L
+    private var left = 0
+
+    override fun way(along: Int) = if (ValueAnimator.areAnimatorsEnabled()) place else 0f
+
+    fun go(to: Float) {
+        goal = to
+        if (!ValueAnimator.areAnimatorsEnabled() || goal == place) return
+        // One that begins again counts from its first frame.
+        if (left == 0) last = -1
+        left = REST
+        movers.add(this)
+    }
+
+    override fun step(now: Long): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            left = 0
+            return false
+        }
+        val passed = if (last < 0) FRAME else (now - last).toInt().coerceIn(1, REST)
+        last = now
+        left -= passed
+        if (left <= 0) left = 0
+        // In any unit: after this long nobody sees what is left of the way.
+        place = if (left == 0) goal else goal + (place - goal) * exp(-passed / SOFT)
+        for (i in followers.indices) followers[i].moved()
+        return left > 0
+    }
+
+    private companion object {
+        /** So many milliseconds bring it two thirds of the way. That is a bit more than there is between two numbers of a sensor. */
+        const val SOFT = 60f
+        const val REST = 420
+        const val FRAME = 16
+    }
+}
+
 /** The phone's back gesture, from 0 to 1. Android moves nothing by itself for it. */
-internal class BackGesture(movers: Movers, private val events: Events, private val screen: Screen) : Source {
+internal class BackGesture(movers: Movers, private val events: Events, val screen: Screen) : Source {
     var shared = 0
     override val followers = ArrayList<Follower>(0)
     private var part = 0f

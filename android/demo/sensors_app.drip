@@ -26,10 +26,13 @@ screen Home() {
     hpa = v
     log("sensors_app pressure {v}")
   }
-  on Sensors.tilt { t =>
-    roll = t.roll
-    pitch = t.pitch
-    log("sensors_app tilt {t.roll} {t.pitch}")
+  on Sensors.roll { r =>
+    roll = r
+    log("sensors_app roll {r}")
+  }
+  on Sensors.pitch { p =>
+    pitch = p
+    log("sensors_app pitch {p}")
   }
   on Sensors.shaken {
     shakes += 1

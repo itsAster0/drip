@@ -8,6 +8,7 @@ use drip_code::caps::{
     look_by_id, look_by_name,
 };
 use drip_code::views::{Told, named, number_of};
+use std::rc::Rc;
 
 const FIELDS: usize = LOOK_FIELD_COUNT;
 
@@ -114,7 +115,7 @@ impl ShaderSpec {
 }
 
 /// What a track runs along, with the numbers that the compiler gave.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Trail {
     Time,
     List(u32),
@@ -122,6 +123,8 @@ pub enum Trail {
     Finger(u32, u8),
     /// What goes along with the scrolls around it.
     Slip(u32),
+    /// The number that a plugin sends with this event.
+    Event(Rc<str>),
 }
 
 /// Points that a value goes along.
@@ -139,17 +142,21 @@ impl Track {
     /// Reads what `track` in the file of the language writes.
     fn read(words: &str) -> Option<Track> {
         let mut words = words.split(' ');
+        let first = words.next()?;
         let mut int = || words.next()?.parse::<i64>().ok();
-        let (along, run, again) = (int()?, int()?, int()?);
+        let (run, again) = (int()?, int()?);
         let mut points = Vec::new();
         while let Some(at) = words.next() {
             points.push([at.parse().ok()?, words.next()?.parse().ok()?]);
         }
         Some(Track {
-            along: match along {
-                0 => Trail::Time,
-                1.. => Trail::List(along as u32),
-                _ => {
+            along: match first.parse::<i64>() {
+                // The name of an event has dots in it.
+                Err(_) if first.contains('.') => Trail::Event(first.into()),
+                Err(_) => return None,
+                Ok(0) => Trail::Time,
+                Ok(along @ 1..) => Trail::List(along as u32),
+                Ok(along) => {
                     let along = along.unsigned_abs();
                     let number = (along / 4) as u32;
                     match along % 4 {
@@ -942,6 +949,14 @@ mod mini_protocol_tests {
         let scroll_track = Track::read("5 0 0 0 0 200 1").unwrap();
         assert_eq!(scroll_track.along, Trail::List(5));
         assert_eq!(scroll_track.points, [[0.0, 0.0], [200.0, 1.0]]);
+        let event_track = Track::read("sensors.Sensors.roll 0 0 -20 -12 20 12").unwrap();
+        assert_eq!(
+            event_track.along,
+            Trail::Event("sensors.Sensors.roll".into())
+        );
+        assert_eq!(event_track.points, [[-20.0, -12.0], [20.0, 12.0]]);
+        assert!(Track::read("nothing 0 0").is_none());
+
         let finger_track = Track::read("-9 2 1 -10 0.5 10 1").unwrap();
         assert_eq!(finger_track.along, Trail::Finger(2, 1));
         assert!(finger_track.again);

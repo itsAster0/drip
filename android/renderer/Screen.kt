@@ -67,6 +67,10 @@ internal class Screen(
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
     val back = BackGesture(movers, events, this)
+    private val told = HashMap<Int, Told>(0)
+
+    /** What follows an event of a plugin finds it here by its number, also before anything came. */
+    fun told(event: Int) = told.getOrPut(event) { Told(movers) }
     /** Created lazily on the first `SHADERS` or `PAINTS` change. */
     var shaders: Shaders? = null
         private set
@@ -261,6 +265,7 @@ internal class Screen(
                 reshader(root)
             }
             SLIP -> (view as BoxPart).slip(change.value as Float, change.a)
+            EVENT -> told(change.a).go(change.value as Float)
             LIGHT -> light(change.flag)
             TAKES_BACK -> takesBack(change.flag)
             SCALE -> (change.value as FloatArray).let { scale(it[0], it[1]) }

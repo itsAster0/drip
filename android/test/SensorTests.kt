@@ -281,7 +281,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(5, fake.unregisterCount)
     },
 
-    "sensors_android handles tilt rotations, shared accelerometer fallback, shake bursts and heading" to {
+    "sensors_android handles how it leans in each rotation, shared accelerometer fallback, shake bursts and heading" to {
         val script = SensorScript(this)
         val fake = FakeSensorSource()
         val sensors = SensorsAnswer(script.app, fake)
@@ -297,32 +297,54 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(false, script.askBool { sensors.has(it, Kind.Shake) })
         same(true, script.askBool { sensors.has(it, Kind.Heading) })
 
-        sensors.setListening("Sensors.tilt", true)
+        sensors.setListening("Sensors.roll", true)
+        sensors.setListening("Sensors.pitch", true)
         same(1, fake.activeCount(Sensor.TYPE_GRAVITY))
 
         // Upright portrait: gy = +9.81 -> roll 0, pitch +90.
         fake.rotation = Surface.ROTATION_0
         fake.send(Sensor.TYPE_GRAVITY, 0f, 9.81f, 0f)
-        same("sensors.Sensors.tilt" to listOf(Record(listOf(0.0, 90.0))), script.events.poll())
+        same("sensors.Sensors.roll" to listOf(0.0), script.events.poll())
+        same("sensors.Sensors.pitch" to listOf(90.0), script.events.poll())
 
         // Same physical vector (gy = +9.81) with ROTATION_90 (phone turned 90 CCW, +Y now left):
         // sx = -gy = -9.81, sy = 0 -> roll +90, pitch 0.
         fake.advance(100)
         fake.rotation = Surface.ROTATION_90
         fake.send(Sensor.TYPE_GRAVITY, 0f, 9.81f, 0f)
-        same("sensors.Sensors.tilt" to listOf(Record(listOf(90.0, 0.0))), script.events.poll())
+        same("sensors.Sensors.roll" to listOf(90.0), script.events.poll())
+        same("sensors.Sensors.pitch" to listOf(0.0), script.events.poll())
 
         // ROTATION_180: sx = 0, sy = -9.81 -> roll 0, pitch -90.
         fake.advance(100)
         fake.rotation = Surface.ROTATION_180
         fake.send(Sensor.TYPE_GRAVITY, 0f, 9.81f, 0f)
-        same("sensors.Sensors.tilt" to listOf(Record(listOf(0.0, -90.0))), script.events.poll())
+        same("sensors.Sensors.roll" to listOf(0.0), script.events.poll())
+        same("sensors.Sensors.pitch" to listOf(-90.0), script.events.poll())
 
         // ROTATION_270: sx = +9.81, sy = 0 -> roll -90, pitch 0.
         fake.advance(100)
         fake.rotation = Surface.ROTATION_270
         fake.send(Sensor.TYPE_GRAVITY, 0f, 9.81f, 0f)
-        same("sensors.Sensors.tilt" to listOf(Record(listOf(-90.0, 0.0))), script.events.poll())
+        same("sensors.Sensors.roll" to listOf(-90.0), script.events.poll())
+        same("sensors.Sensors.pitch" to listOf(0.0), script.events.poll())
+
+        // A phone that lies still says nothing new, and the last one of a burst counts.
+        fake.advance(100)
+        fake.rotation = Surface.ROTATION_0
+        fake.send(Sensor.TYPE_GRAVITY, 0f, 0f, 9.81f)
+        same("sensors.Sensors.roll" to listOf(0.0), script.events.poll())
+        same(null, script.events.poll(), "its top was as far up before")
+        fake.advance(100)
+        fake.send(Sensor.TYPE_GRAVITY, 0.02f, 0f, 9.81f)
+        same(null, script.events.poll())
+        fake.send(Sensor.TYPE_GRAVITY, -1f, 0f, 9.81f)
+        same(5.8, script.events.poll()!!.second[0])
+        fake.send(Sensor.TYPE_GRAVITY, -2f, 0f, 9.81f)
+        fake.send(Sensor.TYPE_GRAVITY, -3f, 0f, 9.81f)
+        same(null, script.events.poll())
+        fake.advance(40)
+        same(17.0, script.events.poll()!!.second[0])
 
         // Bad bounds dropped.
         fake.advance(100)
@@ -375,7 +397,8 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         fake.advance(150)
         nearDeg(135.0, script.events.poll()!!.second[0] as Double, what = "heading throttle")
 
-        sensors.setListening("Sensors.tilt", false)
+        sensors.setListening("Sensors.roll", false)
+        sensors.setListening("Sensors.pitch", false)
         sensors.setListening("Sensors.heading", false)
 
         // Accelerometer fallback for tilt + shared single listener with shaken.
@@ -384,18 +407,20 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(true, script.askBool { sensors.has(it, Kind.Tilt) })
         same(true, script.askBool { sensors.has(it, Kind.Shake) })
         fake.rotation = Surface.ROTATION_0
-        sensors.setListening("Sensors.tilt", true)
+        sensors.setListening("Sensors.roll", true)
+        sensors.setListening("Sensors.pitch", true)
         sensors.setListening("Sensors.shaken", true)
         same(1, fake.activeCount(Sensor.TYPE_ACCELEROMETER), "tilt and shaken must share one listener")
 
         // First accelerometer sample initializes gravity (flat face up -> roll 0, pitch 0) and does not trigger shake.
         fake.send(Sensor.TYPE_ACCELEROMETER, 0f, 0f, 9.81f)
-        same("sensors.Sensors.tilt" to listOf(Record(listOf(0.0, 0.0))), script.events.poll())
+        same("sensors.Sensors.roll" to listOf(0.0), script.events.poll())
+        same("sensors.Sensors.pitch" to listOf(0.0), script.events.poll())
 
         // Single spike above 12 m/s^2 does not trigger shake.
         fake.advance(40)
         fake.send(Sensor.TYPE_ACCELEROMETER, 20f, 0f, 9.81f)
-        same(null, script.events.poll())
+        while (true) check((script.events.poll() ?: break).first != "sensors.Sensors.shaken") { "one spike is no shake" }
 
         // Opposite peak after > 400 ms window expires does not pair with the first spike.
         fake.advance(450)
@@ -439,7 +464,8 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         same(1, mergedShaken, "burst shakes merge into one")
 
-        sensors.setListening("Sensors.tilt", false)
+        sensors.setListening("Sensors.roll", false)
+        sensors.setListening("Sensors.pitch", false)
         sensors.setListening("Sensors.shaken", false)
         same(0, fake.activeCount(Sensor.TYPE_ACCELEROMETER))
     },
@@ -572,11 +598,12 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
             sensors.listening("Sensors.light", true)
             sensors.listening("Sensors.near", true)
             sensors.listening("Sensors.pressure", true)
-            sensors.listening("Sensors.tilt", true)
+            sensors.listening("Sensors.roll", true)
+            sensors.listening("Sensors.pitch", true)
             sensors.listening("Sensors.heading", true)
             val seen = mutableSetOf<String>()
             val deadline = System.currentTimeMillis() + 10_000
-            while (seen.size < 5 && System.currentTimeMillis() < deadline) {
+            while (seen.size < 6 && System.currentTimeMillis() < deadline) {
                 val ev = script.events.poll(1, TimeUnit.SECONDS) ?: continue
                 seen += ev.first
                 if (ev.first == "sensors.Sensors.heading") {
@@ -589,7 +616,8 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
                     "sensors.Sensors.light",
                     "sensors.Sensors.near",
                     "sensors.Sensors.pressure",
-                    "sensors.Sensors.tilt",
+                    "sensors.Sensors.roll",
+                    "sensors.Sensors.pitch",
                     "sensors.Sensors.heading",
                 ),
                 seen,
@@ -599,7 +627,8 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
             sensors.listening("Sensors.light", false)
             sensors.listening("Sensors.near", false)
             sensors.listening("Sensors.pressure", false)
-            sensors.listening("Sensors.tilt", false)
+            sensors.listening("Sensors.roll", false)
+            sensors.listening("Sensors.pitch", false)
             sensors.listening("Sensors.heading", false)
             main { Unit }
         }

@@ -60,6 +60,8 @@ pub struct Screen {
     pub scale: Option<[f32; 2]>,
     /// The names of the views that plugins bring. `None` allows all.
     pub phones: Option<Vec<String>>,
+    /// What plugins sent for what follows it.
+    pub events: BTreeMap<u32, f32>,
     /// How many changes were read, over all blocks.
     pub changes: usize,
     /// Shared-element flights seen in the last applied block: `(to, from, motion, along)`.
@@ -90,6 +92,7 @@ impl Screen {
             takes_back: false,
             scale: None,
             phones: None,
+            events: BTreeMap::new(),
             changes: 0,
             shared: Vec::new(),
             scroll_to: Vec::new(),
@@ -124,7 +127,7 @@ impl Screen {
             let nodes: Vec<Id> = self.nodes.keys().copied().collect();
             for node in self.nodes.values_mut() {
                 node.follows.retain(|it| match it.along {
-                    Along::Time(_) | Along::Back => true,
+                    Along::Time(_) | Along::Back | Along::Event(_) => true,
                     Along::FingerAcross(id)
                     | Along::FingerDown(id)
                     | Along::Scroll(id)
@@ -349,7 +352,7 @@ impl Screen {
                     let at = r.at;
                     let follow = Follow::get(r)?;
                     let (source, parts): (_, &[u8]) = match follow.along {
-                        Along::Time(_) | Along::Back => (id, &[1, 8]),
+                        Along::Time(_) | Along::Back | Along::Event(_) => (id, &[1, 8]),
                         Along::FingerAcross(id) | Along::FingerDown(id) | Along::Slip(id) => {
                             (id, &[1, 8])
                         }
@@ -466,6 +469,10 @@ impl Screen {
                 };
                 node.slip = height;
             }
+            change::EVENT => {
+                let (number, value) = (u32::get(r)?, f32::get_within(r, -FAR as f32, FAR as f32)?);
+                self.events.insert(number, value);
+            }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
             change::TAKES_BACK => self.takes_back = bool::get(r)?,
@@ -489,7 +496,7 @@ impl Screen {
                     for uniform in &paint.uniforms {
                         if let ShaderUniform::Track(track) = uniform {
                             let (source, parts): (_, &[u8]) = match track.along {
-                                Along::Time(_) | Along::Back => continue,
+                                Along::Time(_) | Along::Back | Along::Event(_) => continue,
                                 Along::FingerAcross(id)
                                 | Along::FingerDown(id)
                                 | Along::Slip(id) => (id, &[1, 8]),

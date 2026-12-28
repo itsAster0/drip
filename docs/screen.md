@@ -62,6 +62,7 @@ the end, each a `u8` and its values:
 | 31 | `counting` | node, paragraph, run `u32`, motion `u16`, from and to `f64`, decimals `u8` (0 to 18), then texts: ten digits, the point, the sign between groups; three `u8`: the digits in the last group, in the others, and how many have to be before the first sign; then texts: minus, before and after the number | Of a `counting`. The paragraph is what it says at the end. A new `run` begins a count from the number that is seen, and the first one from `from`. Motion 0 shows the paragraph at once |
 | 32 | `takes_back` | on `bool` | Whether the app does something with the phone's back: a page to go back to, something over the page, or an `on back`. A new renderer begins with no. See [the back gesture](#the-back-gesture) |
 | 33 | `slip` | node, height `f32`, place `u8` | How far a bar can go away with the upright scrolls in a `box`, in pixels. A height of 0 ends it. Place 0 leaves it where it is, 1 begins with the bar away, and 2 brings it back. See [below](#what-moves-without-the-engine) |
+| 34 | `event` | number `u32`, value `f32` | What a plugin sent last with the event of this number, for all that follows it. It comes before or after the first `follow` with it |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -180,6 +181,7 @@ the place on the way `f32` and the value there `f32`.
 | 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
 | 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
 | | | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
+| | | 6 | The number that a plugin sent last with an event, in its own unit | Of the event, as in `event` |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
   point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.
@@ -199,6 +201,10 @@ the place on the way `f32` and the value there `f32`.
 between 0 and the height. The stretch at an end moves nothing, and neither do `scroll_to`, `scroll_by`, a place that is restored or other sizes. When no finger is down and
 nothing flies, a sum in between goes to the closer end with a spring (stiffness 1400, damping ratio 0.9), or at once with "remove animations". It goes to 0 when the outermost scroll that moved last,
 or the one that is here now, is at its top, and also when there is none. `slipped` tells the engine the end, so that a renderer that begins anew gets it back.
+
+**An event of a plugin (`event`).** A sensor speaks some times in a second and not in each frame. So the renderer brings what follows it two thirds of the way in 60 ms, and to the
+number itself 420 ms after the last one. Then no frame is drawn any more until the next. It begins at 0, and with "remove animations" it stays there: this is only for the eye. A renderer that
+begins anew gets the last number of each again. The engine tells the plugin to listen only while the renderer has something that follows the event.
 
 **Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It uses the given motion (0 means the usual spring that never goes too far) and sends `rests` at once, so the script can begin while the part still moves. A box without places goes back to 0. The
 finger can't pull it past the first or the last one.

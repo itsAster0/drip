@@ -95,7 +95,7 @@ private fun World.fling(page: ScrollPart, down: Boolean) {
     up(x, y + way / 2)
 }
 
-private fun World.scaled(work: () -> Unit) {
+internal fun World.scaled(work: () -> Unit) {
     val old = shell("settings get global animator_duration_scale").trim().takeIf { it.isNotEmpty() && it != "null" } ?: "1"
     try {
         shell("settings put global animator_duration_scale 0")

@@ -76,6 +76,7 @@ internal const val PAINTS = 30
 internal const val SHOW_COUNT = 31
 internal const val TAKES_BACK = 32
 internal const val SLIP = 33
+internal const val EVENT = 34
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -313,6 +314,10 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 if (!node.isBox) fail("no bar goes away with a part ${node.part}", start + 1)
                 val height = f32(0f, Follow.MOST, "the height of a bar")
                 changes += Change(kind, node, height, a = u8(2, "a place for a bar"))
+            }
+            EVENT -> {
+                val event = i32()
+                changes += Change(kind, null, f32(-Follow.MOST, Follow.MOST, "the number of an event"), a = event)
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
             SHOW_COUNT -> {

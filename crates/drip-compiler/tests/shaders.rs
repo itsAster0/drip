@@ -246,6 +246,26 @@ fn main() { open(Home()) }
     }
 }
 
+#[test]
+fn an_event_of_a_plugin_is_a_number_of_a_shader() {
+    let text = r#"
+effect Pulse { on beat: num }
+fn tint(u: num, p: num) -> Color { return rgb(clamp(u * p, 0.0, 1.0), 0.2, 0.5) }
+screen Home() {
+  box(height: 74, fill: shader(tint, p: Pulse.beat.follow([0: 0, 90: 1]), else: .card)) { text("Bar") }
+}
+fn main() { open(Home()) }
+"#;
+    let phone = Phone::new(text);
+    match &phone.window.screen.paints[0].uniforms[0] {
+        ShaderUniform::Track(t) => {
+            assert_eq!(t.along, Along::Event(0));
+            assert_eq!(t.points, [[0.0, 0.0], [90.0, 1.0]]);
+        }
+        other => panic!("expected Track uniform, got {other:?}"),
+    }
+}
+
 /// A bar can glow less while it goes away, as it can fade.
 #[test]
 fn a_slip_is_a_number_of_a_shader() {

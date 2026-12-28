@@ -431,6 +431,8 @@ pub struct Made<'t> {
     /// The native views, such as `maps.Map`, and where.
     pub(crate) phones: Vec<Shown>,
     /// Bundled fonts, pictures and icons used by each lowered function.
+    /// The events that something follows, and in which function that is said.
+    pub(crate) followed: Vec<((Id, usize), Place, FuncId)>,
     pub(crate) assets: Vec<(AssetUse, FuncId)>,
     /// Each `let` of a file that isn't written as a plain value.
     pub(crate) lets: HashSet<Id>,
@@ -501,6 +503,7 @@ pub(crate) struct Lower<'t> {
     others: Vec<FuncId>,
     heard: Vec<Heard>,
     phones: Vec<Shown>,
+    followed: Vec<((Id, usize), Place, FuncId)>,
     assets: Vec<(AssetUse, FuncId)>,
     lets: HashSet<Id>,
     by_build: std::cell::Cell<bool>,
@@ -628,6 +631,7 @@ fn lower_with<'t>(
         others: lower.others,
         heard: lower.heard,
         phones: lower.phones,
+        followed: lower.followed,
         assets: lower.assets,
         lets: lower.lets,
         by_build: lower.by_build.get(),
@@ -792,6 +796,7 @@ impl<'t> Lower<'t> {
             others: vec![],
             heard: vec![],
             phones: vec![],
+            followed: vec![],
             assets: vec![],
             lets: HashSet::new(),
             by_build: std::cell::Cell::new(false),

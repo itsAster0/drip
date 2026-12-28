@@ -1708,6 +1708,12 @@ fn track(along: int, again: int, repeat: bool, points: [int: num], unit: num) ->
   for at, value in points { words = "{words} {at * unit} {value}" }
   return Moving.On(words)
 }
+// `Sensors.roll.follow(points)`. In place of a number, its first word is the event of the plugin.
+fn along_event(event: text, points: [int: num]) -> Moving {
+  var words = "{event} 0 0"
+  for at, value in points { words = "{words} {at} {value}" }
+  return Moving.On(words)
+}
 /// Changes by itself. The points are in percent of the time. It runs when the part comes, and once more whenever `again` is another number.
 pub fn steps(time: duration, points: [int: num], repeat: bool = false, again: int = 0) -> Moving {
   track(0, again, repeat, points, time / 1ms / 100)

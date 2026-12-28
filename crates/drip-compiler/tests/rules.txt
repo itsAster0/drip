@@ -5254,3 +5254,23 @@ app:4:5: E001: `on` can't be inside a function or a block
   4 |     on open { seen += 1 }
     |     ^^
   Fix: move it to the top of the file, a scope, a screen, a view or a behaviour
+=== Screens: only a number can be followed
+--- good
+effect Pulse {
+  on beat: num
+  on count: int
+}
+screen Home() {
+  box(move: Pulse.beat.follow([-20: -12, 20: 12]), opacity: Pulse.count.follow([0: 0, 9: 1])) { text("Card") }
+}
+--- bad
+type Lean { roll: num }
+effect Pulse { on lean: Lean }
+screen Home() {
+  box(move: Pulse.lean.follow([0: 0, 9: 1])) { text("Card") }
+}
+--- says
+app:4:13: E075: `Pulse.lean` gives no number, so nothing can follow it
+  4 |   box(move: Pulse.lean.follow([0: 0, 9: 1])) { text("Card") }
+    |             ^^^^^^^^^^
+  Fix: do something with it in a block: `on Pulse.lean { }`

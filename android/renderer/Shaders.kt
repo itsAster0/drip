@@ -76,7 +76,7 @@ internal fun Reader.shaderFill(shaderCount: Int, find: (Int) -> Node): ShaderFil
 }
 
 private fun Reader.shaderTrack(find: (Int) -> Node): ShaderTrack {
-    val along = u8(5, "the way of a track")
+    val along = u8(Follow.EVENT, "the way of a track")
     val number = i32()
     val again = bool()
     val count = u16()
@@ -91,7 +91,7 @@ private fun Reader.shaderTrack(find: (Int) -> Node): ShaderTrack {
         if (count == 0) fail("a time needs points")
         return ShaderTrack(along, number, null, again, ways, values)
     }
-    if (along == Follow.BACK) return ShaderTrack(along, 0, null, again, ways, values)
+    if (along == Follow.BACK || along == Follow.EVENT) return ShaderTrack(along, number, null, again, ways, values)
     val source = find(number)
     if (if (along == Follow.SCROLLED) source.part != SCROLL else !source.isBox) {
         fail("a part ${source.part} can't be followed this way")
@@ -329,8 +329,11 @@ internal class ShaderTracks {
         }
     }
 
-    private fun sourceOf(track: ShaderTrack, back: BackGesture): Source? =
-        if (track.along == Follow.BACK) back else track.source?.view as Source?
+    private fun sourceOf(track: ShaderTrack, back: BackGesture): Source? = when (track.along) {
+        Follow.BACK -> back
+        Follow.EVENT -> back.screen.told(track.run)
+        else -> track.source?.view as Source?
+    }
 
     private companion object {
         const val NOT_YET = -1L

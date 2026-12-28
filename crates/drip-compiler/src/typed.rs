@@ -912,6 +912,8 @@ pub enum Target {
     Calls,
     /// `happen(Push.opened, note)`: an effect, one of its events, and what comes with it.
     Happen(Id, usize),
+    /// `Sensors.roll.follow(points)`: an effect and one of its events that gives a number. The points are the only input.
+    Follows(Id, usize),
     /// `s.errors(Http.get, [.Offline, ..])` in a plugin `Sim` hook.
     SimErrors(Id, usize),
     /// `s.event(Links.opened, "/broken")` in a plugin `Sim` hook.

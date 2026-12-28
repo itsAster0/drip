@@ -717,7 +717,12 @@ impl<'t> Built<'t> {
         let told = self.told("on.sent");
         let of_views = self.made.heard.iter();
         let of_views = of_views.filter(|(_, _, step)| told.contains(&(step.file, step.span)));
-        of_files.chain(of_views.map(|it| (it.0, it.1))).collect()
+        let followed = self.made.followed.iter();
+        let followed = followed.filter(|it| self.reached.contains(&it.2));
+        of_files
+            .chain(of_views.map(|it| (it.0, it.1)))
+            .chain(followed.map(|it| (it.0, it.1)))
+            .collect()
     }
 
     /// The native views that something in the module shows, such as `maps.Map`, and where.

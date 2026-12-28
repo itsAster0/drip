@@ -1,0 +1,37 @@
+// What follows an event of a plugin: cards that move as the phone leans, a shader with the same number, and a switch between them.
+
+use sensors
+
+state shows = true
+state drawn = 0
+
+fn shine(u: num, at: num) -> Color {
+  let light = clamp(1 - abs(u - at) * 4, 0.0, 1.0)
+  return rgb(0.2 + 0.6 * light, 0.2 + 0.6 * light, 0.3 + 0.6 * light)
+}
+
+view Card() {
+  box(move: Sensors.roll.follow([-20: -40, 20: 40]), move_down: Sensors.pitch.follow([20: -40, 80: 40]), pad: .medium) {
+    text("Card")
+  }
+}
+
+screen Other() {
+  text("Other page")
+  button("Back") { back() }
+}
+
+screen Main() {
+  column(height: .fill, width: .fill, pad: .large, gap: .large) {
+    button("Show") { shows = !shows }
+    button("Draw") { drawn += 1 }
+    button("Open") { go(Other()) }
+    if shows {
+      Card()
+      box(rotate: Sensors.roll.follow([-90: -90, 90: 90])) { text("Needle {drawn}") }
+      box(width: 120, height: 60, fill: shader(shine, at: Sensors.roll.follow([-20: 0, 20: 1]), else: .card)) { text("Shine") }
+    }
+  }
+}
+
+fn main() { open(Main()) }

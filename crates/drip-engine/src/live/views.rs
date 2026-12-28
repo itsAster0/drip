@@ -19,6 +19,7 @@ use kept::{Kept, Works};
 use list::Rows;
 use ons::{On, When};
 use reads::Reads;
+use std::rc::Rc;
 
 /// The start that calls a function which takes nothing, as buttons and screens have.
 const CALL: &str = "call () -> nil";
@@ -681,6 +682,8 @@ pub struct Views {
     /// What a finger moves now.
     slid: Option<Slid>,
     trails: Vec<Trails>,
+    /// The events of plugins that something has followed. Their places are the numbers that the renderer knows.
+    events: Vec<Rc<str>>,
     /// Active `on scroll.past(..)` handlers per scroll node, in the order sent in `marks`.
     scroll_marks: Vec<(Id, Vec<u32>)>,
     /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
@@ -806,6 +809,7 @@ impl Views {
             tipped: Vec::new(),
             slid: None,
             trails: Vec::new(),
+            events: Vec::new(),
             scroll_marks: Vec::new(),
             paged: Vec::new(),
             turns: Vec::new(),
@@ -847,6 +851,19 @@ impl Views {
     /// How many mounted views listen to each effect event.
     pub fn sent_events(&self) -> &std::collections::BTreeMap<String, usize> {
         &self.sent_counts
+    }
+
+    /// Whether something that the renderer has now moves with this event of a plugin.
+    pub fn is_followed(&self, event: &str) -> bool {
+        self.followed().any(|it| it == event)
+    }
+
+    /// The events of plugins that move something now. None when nothing is to move.
+    pub fn followed(&self) -> impl Iterator<Item = &str> {
+        let still = self.events.is_empty() || self.is_less_motion();
+        let tree = self.tree.as_ref().filter(|_| !still);
+        let numbers = tree.map(Tree::events).unwrap_or_default();
+        (numbers.into_iter()).filter_map(|it| self.events.get(it as usize).map(|it| &**it))
     }
 
     /// The node around this one.

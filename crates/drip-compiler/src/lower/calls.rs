@@ -80,6 +80,7 @@ impl<'t> Lower<'t> {
                 self.happen(*id, *at, call, span);
                 return (vec![], Type::Nil);
             }
+            Target::Follows(id, at) => return self.follows_event(*id, *at, call, span),
             Target::SimErrors(id, at) => {
                 self.sim_errors(*id, *at, call);
                 return (vec![], Type::Nil);

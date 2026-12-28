@@ -472,6 +472,8 @@ pub struct Tree {
     /// What the renderer keeps until its way out has ended, and when that is.
     leaving: Vec<(Id, i64)>,
     scroll_to: Vec<(Id, [i32; 2], ScrollWay)>,
+    /// The number of each event of a plugin that something follows, its last value, and whether the renderer has that.
+    told: Vec<(u32, f32, bool)>,
     /// Those with `moves`.
     movers: Vec<Id>,
     /// Nodes carrying a `shared` key (or that did before leaving).
@@ -633,6 +635,7 @@ impl Tree {
             now: 0,
             leaving: Vec::new(),
             scroll_to: Vec::new(),
+            told: Vec::new(),
             movers: Vec::new(),
             shared_nodes: Vec::new(),
             cross_share: CrossShare::None,

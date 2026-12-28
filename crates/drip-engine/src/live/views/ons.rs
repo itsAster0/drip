@@ -416,6 +416,19 @@ impl<I: Interpreter + Draws> Live<I> {
         starts: &[u32],
         mut inputs: Vec<Value>,
     ) {
+        if let [value] = &inputs[..]
+            && self.views.is_followed(event)
+        {
+            let value = match value {
+                Value::Num(value) => *value as f32,
+                Value::Int(value) => *value as f32,
+                _ => 0.0,
+            };
+            let number = self.views.events.iter().position(|it| **it == *event);
+            if let (Some(tree), Some(number)) = (&mut self.views.tree, number) {
+                tree.set_event(number as u32, value);
+            }
+        }
         for &start in starts {
             self.on(out, super::super::APP, start, inputs.clone());
         }

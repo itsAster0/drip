@@ -180,6 +180,9 @@ impl<'a> Checker<'a> {
                     }
                 },
                 Some(Head::Decl(id)) => self.call_static(id, name, args, block, hint, span),
+                None if name.text == "follow" && self.is_event(left) => {
+                    self.follows_event(left, args, span)
+                }
                 None => {
                     let value = self.plain(left, None);
                     self.probe_member(name.span, &value.ty);
@@ -2735,6 +2738,60 @@ impl<'a> Checker<'a> {
         call(
             Target::Happen(id, at),
             simple(Type::Nil, inputs),
+            None,
+            span,
+        )
+    }
+
+    /// Whether this is `Effect.part`.
+    fn is_event(&mut self, tree: &'a tree::Expr) -> bool {
+        let Tree::Member { of, .. } = &tree.kind else {
+            return false;
+        };
+        matches!(self.head(of), Some(Head::Decl(id)) if matches!(self.nodes[id], Node::Effect(_)))
+    }
+
+    /// `Sensors.roll.follow([-20: -12, 20: 12])`. What a plugin sends goes to the renderer, and no script runs for it.
+    fn follows_event(
+        &mut self,
+        of: &'a tree::Expr,
+        args: &'a [tree::Arg],
+        span: Span,
+    ) -> Expr {
+        let (event, gives) = self.event(of);
+        let Event::Effect(id, at) = event else {
+            self.look_at(args, None);
+            return wrong(span);
+        };
+        let source = self.source(of.span).to_string();
+        if !matches!(gives, Type::Num | Type::Int) {
+            if !gives.is_wrong() {
+                self.error(
+                    "E075",
+                    of.span,
+                    format!("`{source}` gives no number, so nothing can follow it"),
+                    format!("do something with it in a block: `on {source} {{ }}`"),
+                );
+            }
+            self.look_at(args, None);
+            return wrong(span);
+        }
+        let [points] = args else {
+            self.error(
+                "E020",
+                span,
+                "`follow` takes its points",
+                format!("write `{source}.follow([-20: -12, 20: 12])`"),
+            );
+            self.look_at(args, None);
+            return wrong(span);
+        };
+        let want = Type::Map(Type::Int.into(), Type::Num.into());
+        let points = self.value(&points.value, &want, Role::Other("points of `follow`"));
+        let moving = Type::named(self.known.moving, &[]);
+        call(
+            Target::Follows(id, at),
+            simple(moving, vec![Some(points)]),
             None,
             span,
         )

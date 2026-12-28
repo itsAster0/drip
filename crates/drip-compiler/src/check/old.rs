@@ -594,7 +594,11 @@ impl<'t> Follow<'_, '_, 't> {
                 vec![]
             }
             Target::Answer | Target::Calls => vec![],
-            Target::Back | Target::Happen(..) | Target::SimErrors(..) | Target::SimEvent(..) => {
+            Target::Back
+            | Target::Happen(..)
+            | Target::Follows(..)
+            | Target::SimErrors(..)
+            | Target::SimEvent(..) => {
                 let args: Vec<&Expr> = call.inputs.iter().flatten().collect();
                 self.values(&args);
                 vec![]

@@ -4,7 +4,7 @@
 use super::solve::{X, Y};
 use super::wire::{Mistake, Reader, Wire, get_short, put_short};
 use super::write::{change, start};
-use super::{Id, Kind, Refused, Tree, WINDOW, hears, slot};
+use super::{Id, Kind, Refused, ShaderUniform, Tree, WINDOW, hears, slot};
 
 /// The part of a box that changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,12 +34,15 @@ pub enum Along {
     Back,
     /// How far what goes along with the scrolls in this box has gone away, in pixels. See [`Tree::set_slip`].
     Slip(Id),
+    /// What a plugin sent last with an event, by a number for that event. Only its sender knows the unit, and it begins at 0. See
+    /// [`Tree::set_event`].
+    Event(u32),
 }
 
 impl Along {
     fn source(self) -> Option<Id> {
         match self {
-            Along::Time(_) | Along::Back => None,
+            Along::Time(_) | Along::Back | Along::Event(_) => None,
             Along::FingerAcross(id)
             | Along::FingerDown(id)
             | Along::Scroll(id)
@@ -88,6 +91,7 @@ pub(super) fn put_track(along: Along, again: bool, points: &[[f32; 2]], out: &mu
         Along::Scroll(id) => (3, id),
         Along::Back => (4, 0),
         Along::Slip(id) => (5, id),
+        Along::Event(number) => (6, number),
     };
     kind.put(out);
     source.put(out);
@@ -105,6 +109,7 @@ pub(super) fn get_track(r: &mut Reader) -> Result<(Along, bool, Vec<[f32; 2]>), 
         3 => Along::Scroll(source),
         4 => Along::Back,
         5 => Along::Slip(source),
+        6 => Along::Event(source),
         _ => return r.wrong(at, "an unknown way of a track"),
     };
     let again = bool::get(r)?;
@@ -220,6 +225,50 @@ impl Tree {
             self.shown_or_not(id);
         }
         Ok(())
+    }
+
+    /// Something that follows this event goes to another place. The renderer glides there.
+    pub fn set_event(&mut self, number: u32, value: f32) {
+        self.told.retain(|it| it.0 != number);
+        self.told.push((number, limited(value), false));
+    }
+
+    /// The numbers of the events that something follows which the renderer has.
+    pub fn events(&self) -> Vec<u32> {
+        let mut all = Vec::new();
+        let mut add = |along: &Along| {
+            if let Along::Event(number) = along
+                && !all.contains(number)
+            {
+                all.push(*number);
+            }
+        };
+        for &id in &self.movers {
+            let moves = self
+                .known(id)
+                .ok()
+                .and_then(|n| self.paint[n].moves.as_ref());
+            for follow in moves.iter().flat_map(|it| &it.follows_sent) {
+                add(&follow.along);
+            }
+        }
+        for uniform in self.paints.now.iter().flat_map(|it| &it.uniforms) {
+            if let ShaderUniform::Track(track) = uniform {
+                add(&track.along);
+            }
+        }
+        all
+    }
+
+    pub(super) fn write_events(&mut self, bare: bool, out: &mut Vec<u8>) {
+        for (number, value, sent) in &mut self.told {
+            if !*sent || bare {
+                change::EVENT.put(out);
+                number.put(out);
+                value.put(out);
+                *sent = true;
+            }
+        }
     }
 
     pub fn rest(&self, id: Id) -> Option<&Rest> {

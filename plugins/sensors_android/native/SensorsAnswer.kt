@@ -27,7 +27,6 @@ import plugin.sensors.Sensors
 import plugin.sensors.SensorsEvents
 import plugin.sensors.StepTotal
 import plugin.sensors.Steps
-import plugin.sensors.Tilt
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -173,6 +172,8 @@ private class AndroidSensorSource(private val app: App) : SensorSource {
 internal class ThrottleSlot<T>(
     private val minGapMs: Long,
     private val source: SensorSource,
+    /** Whether a value says nothing new after another one. */
+    private val same: (T, T) -> Boolean = { a, b -> a == b },
     private val emit: (T) -> Unit,
 ) {
     private var lastSent: T? = null
@@ -188,7 +189,7 @@ internal class ThrottleSlot<T>(
         val value = pending as T
         pending = null
         hasPending = false
-        if (lastSent != null && value == lastSent) return@Runnable
+        if (lastSent?.let { same(value, it) } == true) return@Runnable
         lastSent = value
         lastSentAtMs = source.nowMs()
         emit(value)
@@ -201,7 +202,7 @@ internal class ThrottleSlot<T>(
             hasPending = true
             return
         }
-        if (lastSent != null && value == lastSent) return
+        if (lastSent?.let { same(value, it) } == true) return
         val elapsed = if (lastSentAtMs == Long.MIN_VALUE) minGapMs else now - lastSentAtMs
         if (elapsed >= minGapMs) {
             lastSent = value
@@ -240,10 +241,13 @@ class SensorsAnswer internal constructor(
     private val lightSlot = ThrottleSlot<Double>(1000L, source) { events.light(it) }
     private val nearSlot = ThrottleSlot<Boolean>(100L, source) { events.near(it) }
     private val pressureSlot = ThrottleSlot<Double>(1000L, source) { events.pressure(it) }
-    private val tiltSlot = ThrottleSlot<Tilt>(100L, source) { events.tilt(it) }
+
+    // A sensor is never quite still. Without this, a phone on a table would move the page all the time.
+    private val rollSlot = ThrottleSlot<Double>(LEAN_MS, source, ::still) { events.roll(it) }
+    private val pitchSlot = ThrottleSlot<Double>(LEAN_MS, source, ::still) { events.pitch(it) }
     private val headingSlot = ThrottleSlot<Double>(200L, source) { events.heading(it) }
 
-    // Filtered gravity estimate shared by shake detection and accelerometer tilt fallback.
+    // Filtered gravity estimate shared by shake detection and accelerometer fallback for the lean.
     private var accelInitialized = false
     private var gravX = 0.0
     private var gravY = 0.0
@@ -386,7 +390,8 @@ class SensorsAnswer internal constructor(
             "Sensors.light" -> lightSlot.reset()
             "Sensors.near" -> nearSlot.reset()
             "Sensors.pressure" -> pressureSlot.reset()
-            "Sensors.tilt" -> tiltSlot.reset()
+            "Sensors.roll" -> rollSlot.reset()
+            "Sensors.pitch" -> pitchSlot.reset()
             "Sensors.shaken" -> resetShake()
             "Sensors.heading" -> headingSlot.reset()
             "Sensors.steps" -> resetSteps()
@@ -397,7 +402,8 @@ class SensorsAnswer internal constructor(
         lightSlot.reset()
         nearSlot.reset()
         pressureSlot.reset()
-        tiltSlot.reset()
+        rollSlot.reset()
+        pitchSlot.reset()
         resetShake()
         headingSlot.reset()
         resetSteps()
@@ -433,7 +439,7 @@ class SensorsAnswer internal constructor(
             if ("Sensors.light" in wanted) needed[Sensor.TYPE_LIGHT] = SensorManager.SENSOR_DELAY_NORMAL
             if ("Sensors.near" in wanted) needed[Sensor.TYPE_PROXIMITY] = SensorManager.SENSOR_DELAY_NORMAL
             if ("Sensors.pressure" in wanted) needed[Sensor.TYPE_PRESSURE] = SensorManager.SENSOR_DELAY_NORMAL
-            if ("Sensors.tilt" in wanted) {
+            if (wantsLean) {
                 val type = if (source.hasSensor(Sensor.TYPE_GRAVITY)) Sensor.TYPE_GRAVITY else Sensor.TYPE_ACCELEROMETER
                 needed[type] = MOTION_US
             }
@@ -478,9 +484,8 @@ class SensorsAnswer internal constructor(
                 val hpa = values[0]
                 if (hpa.isFinite() && hpa > 0f) pressureSlot.offer(hpa.toDouble())
             }
-            Sensor.TYPE_GRAVITY -> if ("Sensors.tilt" in wanted && values.size >= 3) {
-                tiltFromGravity(values[0].toDouble(), values[1].toDouble(), values[2].toDouble(), source.displayRotation())
-                    ?.let(tiltSlot::offer)
+            Sensor.TYPE_GRAVITY -> if (values.size >= 3) {
+                offerLean(values[0].toDouble(), values[1].toDouble(), values[2].toDouble())
             }
             Sensor.TYPE_ACCELEROMETER -> if (values.size >= 3) {
                 val ax = values[0].toDouble()
@@ -497,9 +502,7 @@ class SensorsAnswer internal constructor(
                     gravY = GRAVITY_ALPHA * gravY + (1.0 - GRAVITY_ALPHA) * ay
                     gravZ = GRAVITY_ALPHA * gravZ + (1.0 - GRAVITY_ALPHA) * az
                 }
-                if ("Sensors.tilt" in wanted && Sensor.TYPE_GRAVITY !in activeSensors) {
-                    tiltFromGravity(gravX, gravY, gravZ, source.displayRotation())?.let(tiltSlot::offer)
-                }
+                if (Sensor.TYPE_GRAVITY !in activeSensors) offerLean(gravX, gravY, gravZ)
                 if ("Sensors.shaken" in wanted) {
                     detectShake(ax - gravX, ay - gravY, az - gravZ)
                 }
@@ -531,6 +534,15 @@ class SensorsAnswer internal constructor(
                 }
             }
         }
+    }
+
+    private val wantsLean get() = "Sensors.roll" in wanted || "Sensors.pitch" in wanted
+
+    private fun offerLean(x: Double, y: Double, z: Double) {
+        if (!wantsLean) return
+        val (roll, pitch) = leanFromGravity(x, y, z, source.displayRotation()) ?: return
+        if ("Sensors.roll" in wanted) rollSlot.offer(roll)
+        if ("Sensors.pitch" in wanted) pitchSlot.offer(pitch)
     }
 
     private fun detectShake(lx: Double, ly: Double, lz: Double) {
@@ -633,6 +645,9 @@ class SensorsAnswer internal constructor(
 
     internal companion object {
         const val MOTION_US = 40_000
+        const val LEAN_MS = 40L
+
+        fun still(a: Double, b: Double) = abs(a - b) < 0.2
         const val HEADING_US = 200_000
         const val GRAVITY_ALPHA = 0.8
         const val SHAKE_THRESHOLD = 12.0
@@ -645,7 +660,7 @@ class SensorsAnswer internal constructor(
             return if (rounded == 0.0) 0.0 else rounded
         }
 
-        internal fun tiltFromGravity(gx: Double, gy: Double, gz: Double, rotation: Int): Tilt? {
+        internal fun leanFromGravity(gx: Double, gy: Double, gz: Double, rotation: Int): Pair<Double, Double>? {
             if (!gx.isFinite() || !gy.isFinite() || !gz.isFinite()) return null
             if (sqrt(gx * gx + gy * gy + gz * gz) < 1e-3) return null
             val sx: Double
@@ -670,7 +685,7 @@ class SensorsAnswer internal constructor(
             }
             val roll = roundTenth(Math.toDegrees(atan2(-sx, hypot(sy, gz))))
             val pitch = roundTenth(Math.toDegrees(atan2(sy, hypot(sx, gz))))
-            return Tilt(roll, pitch)
+            return roll to pitch
         }
     }
 }

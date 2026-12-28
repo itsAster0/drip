@@ -116,7 +116,7 @@ With [`use sockets`](guide/sockets.md), an app opens a `wss://` connection to a 
 
 ## Sensors
 
-With [`use sensors`](sensors.md), an app checks hardware with `Sensors.has(kind)` without a grant, listens to `light`, `tilt`, `shaken`, `heading`, `near`, `pressure` and `steps` only while a visible screen or top-level handler wants them (stopping when hidden or with the screen off), asks for activity recognition via `Sensors.allow_steps()` on Android 10 and later, and reads the phone's step counter since last restart with `Sensors.total_steps()`. See [sensors.md](sensors.md).
+With [`use sensors`](sensors.md), an app checks hardware with `Sensors.has(kind)` without a grant, listens to `light`, `roll`, `pitch`, `shaken`, `heading`, `near`, `pressure` and `steps` only while a visible screen or top-level handler wants them (stopping when hidden or with the screen off), asks for activity recognition via `Sensors.allow_steps()` on Android 10 and later, and reads the phone's step counter since last restart with `Sensors.total_steps()`. See [sensors.md](sensors.md).
 
 ## Jobs at a moment
 

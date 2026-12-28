@@ -429,7 +429,9 @@ impl App {
     fn reconcile_listening(&mut self, phone: &mut dyn Phone) {
         if self.listening.is_empty()
             && (!self.visible
-                || (self.hears.events.is_empty() && self.live.views.sent_events().is_empty()))
+                || (self.hears.events.is_empty()
+                    && self.live.views.sent_events().is_empty()
+                    && self.live.views.followed().next().is_none()))
         {
             return;
         }
@@ -439,7 +441,8 @@ impl App {
             self.visible
                 && is_plugin(event)
                 && (self.hears.events.contains_key(event)
-                    || self.live.views.sent_events().contains_key(event))
+                    || self.live.views.sent_events().contains_key(event)
+                    || self.live.views.is_followed(event))
         };
         let mut stop = Vec::new();
         for event in &self.listening {
@@ -462,7 +465,13 @@ impl App {
                     start.push(event.clone());
                 }
             }
+            for event in self.live.views.followed() {
+                if is_plugin(event) && !self.listening.contains(event) {
+                    start.push(event.to_string());
+                }
+            }
             start.sort();
+            start.dedup();
         }
         for event in stop {
             self.listening.remove(&event);
@@ -553,6 +562,12 @@ impl App {
     pub fn hear(&mut self, news: News, phone: &mut dyn Phone) {
         self.untidy = true;
         let recorder = self.replays.recorder.as_mut();
+        // What only moves something comes many times in a second, and no script hears of it.
+        let moves = matches!(&news, News::Happened { event, .. }
+            if self.live.views.is_followed(event)
+                && !self.hears.events.contains_key(event)
+                && !self.live.views.sent_events().contains_key(event));
+        let recorder = recorder.filter(|_| !moves);
         let line = recorder.and_then(|it| it.news(&self.live, &news));
         #[cfg(any(test, feature = "edits"))]
         let desc = match &news {
@@ -2634,6 +2649,80 @@ pub mod tests {
             busy_120 <= base_120,
             "120 Hz late frames regressed: {busy_120} > {base_120}"
         );
+    }
+
+    #[test]
+    fn what_follows_an_event_gets_its_number_and_runs_no_script() {
+        let source = r#"
+            effect Pulse {
+              on beat: num
+              on chime: nil
+            }
+            state shows = true
+            state hears = false
+            state count = 0
+            view Ear() {
+              on Pulse.beat { _ => count += 1 }
+              text("ear")
+            }
+            screen Cover() { button("Back") { back() } }
+            screen Home() {
+              text("count {count}")
+              button("Shows") { shows = !shows }
+              button("Hears") { hears = !hears }
+              button("Cover") { go(Cover()) }
+              if shows { box(move: Pulse.beat.follow([-20: -12, 20: 12])) { text("Card") } }
+              if hears { Ear() }
+            }
+            fn main() { open(Home()) }
+        "#;
+        let beat = |value| News::Happened {
+            event: "main.Pulse.beat".into(),
+            inputs: vec![Value::Num(value)],
+        };
+        let told = |runs: &mut Runs| std::mem::take(&mut runs.phone.listening);
+        let on = [("main.Pulse.beat".to_string(), true)];
+        let off = [("main.Pulse.beat".to_string(), false)];
+        let mut runs = Runs::new(source);
+        runs.hear(News::Active);
+        // The phone wants less motion.
+        assert!(told(&mut runs).is_empty());
+        runs.deliver(&Window::event(false, true));
+        assert_eq!(told(&mut runs), on);
+
+        let drawn = runs.app.live.views.drawn;
+        runs.hear(beat(5.0));
+        let events = &runs.phone.window.screen.events;
+        assert_eq!(events.values().copied().collect::<Vec<_>>(), [5.0]);
+        assert_eq!(runs.app.live.views.drawn, drawn, "no view was drawn");
+        let blocks = runs.phone.blocks;
+        runs.press("Cover");
+        assert_eq!(told(&mut runs), off, "nothing in sight follows it");
+        runs.press("Back");
+        assert_eq!(told(&mut runs), on);
+        assert!(runs.phone.blocks > blocks);
+
+        // A script that hears it too gets each one.
+        runs.press("Hears");
+        assert!(told(&mut runs).is_empty());
+        runs.hear(beat(7.0));
+        assert!(runs.shows("count 1"));
+        runs.press("Shows");
+        assert!(told(&mut runs).is_empty());
+        runs.press("Hears");
+        assert_eq!(told(&mut runs), off);
+
+        // Another renderer hears the last one again. Until it says that things may move, nothing does.
+        runs.press("Shows");
+        assert_eq!(told(&mut runs), on);
+        runs.hear(News::Renderer);
+        assert_eq!(told(&mut runs), off);
+        runs.deliver(&Window::event(false, true));
+        assert_eq!(told(&mut runs), on);
+        let events = &runs.phone.window.screen.events;
+        assert_eq!(events.values().copied().collect::<Vec<_>>(), [7.0]);
+        runs.hear(News::Background);
+        assert_eq!(told(&mut runs), off);
     }
 
     #[test]

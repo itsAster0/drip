@@ -830,10 +830,8 @@ screen Home() {
   on Sensors.light { v => lux = v }
   on Sensors.near { v => covered = v }
   on Sensors.pressure { v => hpa = v }
-  on Sensors.tilt { t =>
-    roll = t.roll
-    pitch = t.pitch
-  }
+  on Sensors.roll { r => roll = r }
+  on Sensors.pitch { p => pitch = p }
   on Sensors.shaken { shakes += 1 }
   on Sensors.heading { d => bearing = d }
   on Sensors.steps { s => count += s.count }
@@ -852,7 +850,8 @@ test "sensors stand-in and events" {
   happen(Sensors.light, 80.0)
   happen(Sensors.near, true)
   happen(Sensors.pressure, 1012.5)
-  happen(Sensors.tilt, sensors.Tilt { roll: 12.5, pitch: -4.0 })
+  happen(Sensors.roll, 12.5)
+  happen(Sensors.pitch, -4.0)
   happen(Sensors.shaken)
   happen(Sensors.heading, 180.5)
   happen(Sensors.steps, sensors.Steps { count: 3, at: Clock.now() })

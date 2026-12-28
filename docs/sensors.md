@@ -16,7 +16,9 @@ let available = Sensors.has(.Light)     // has(kind: Kind) -> bool
 Sensors.allow_steps()                   // -> nil!, only on user request
 let boot = Sensors.total_steps()        // -> StepTotal?, nil without sensor or grant
 on Sensors.light { lux => brightness = lux }
-on Sensors.tilt { t => angle = t.roll }
+on Sensors.roll { degrees => angle = degrees }
+on Sensors.pitch { degrees => up = degrees }
+box(move: Sensors.roll.follow([-20: -12, 20: 12])) { text("Card") }  // moves with the phone, without a script
 on Sensors.shaken { roll_dice() }
 on Sensors.heading { degrees => bearing = degrees }
 on Sensors.near { near => covered = near }
@@ -36,6 +38,11 @@ Only `allow_steps` asks for `ACTIVITY_RECOGNITION` from Android 10
 via `plugin.drip`, as `Camera.allow` does. Refusal gives `.Denied`. Stop on revocation.
 Test answers default to absent, `nil` and denied. Tests inject each event with `happen`.
 
+## Moving with the phone
+
+Don't write `roll` into a state to move something: the page would be drawn 25 times in a second. `Sensors.roll.follow(points)` in a look gives the number
+to the renderer alone. [views.md](views.md#what-moves-with-the-phone) has the rules, which are the same for every plugin.
+
 ## Live steps and `total_steps()`
 
 A hunt or campus tour adds each live `s.count` from `on Sensors.steps`.
@@ -53,7 +60,7 @@ A missing counter, missing grant or no reading within 1.5 seconds gives `nil`.
 | Event / call | `Sensor.TYPE_` source and units | Minimum gap |
 |---|---|---|
 | `light: num` | `LIGHT` in lux | 1 s |
-| `tilt: Tilt { roll: num, pitch: num }` | `GRAVITY` or filtered `ACCELEROMETER` in screen-relative degrees | 100 ms |
+| `roll: num`, `pitch: num` | `GRAVITY` or filtered `ACCELEROMETER`. Degrees that the screen leans to the right, and that its top is up: 0 on a table, 90 when it stands. Only changes of 0.2° or more, so a phone that lies still is quiet | 40 ms |
 | `shaken` (no value) | `ACCELEROMETER`, two opposite peaks above 12 m/s² after removing gravity within 400 ms | 500 ms |
 | `heading: num` | `ROTATION_VECTOR` remapped to screen, clockwise from magnetic north in `[0°, 360°)` | 200 ms |
 | `near: bool` | `PROXIMITY` below `min(5 cm, maximum range)` | 100 ms |

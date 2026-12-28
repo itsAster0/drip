@@ -39,6 +39,7 @@ pub(super) mod change {
     pub const COUNTING: u8 = 31;
     pub const TAKES_BACK: u8 = 32;
     pub const SLIP: u8 = 33;
+    pub const EVENT: u8 = 34;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -170,6 +171,7 @@ impl Tree {
             change::PAINTS.put(&mut out);
             put_short(&self.paints.now, &mut out);
         }
+        self.write_events(bare, &mut out);
         let scroll_to = std::mem::take(&mut self.scroll_to);
         for &(id, to, way) in &scroll_to {
             let n = slot(id);

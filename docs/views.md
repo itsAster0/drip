@@ -870,6 +870,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `scrolled()`, `scroll.follow(points)` | A track over how far a `list` or a `scroll` with `scroll: scroll` is scrolled |
 | `drag.follow(points)`, `move: drag.x`, `move_down: drag.y` | A track over how far the finger went, and the way of the finger itself |
 | `slip(74)`, `move_down: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it |
+| `Sensors.roll.follow(points)` | A track over the number that [an event of a plugin](#what-moves-with-the-phone) brings |
 | `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
 | `on drag.rested { place => }` | The part has come all the way to its place. `on drag.end` runs before that, when the finger lets go, so most need only that one |
@@ -900,6 +901,24 @@ pub behavior Sheet(closed: () -> nil) {
   moves each card alone.
 - **A part with `rest` begins at the first place in the list, and a list in it goes first**, as in a `sheet`. A drag without `rest` goes back to 0 and takes
   the finger at once, as a slider has to. Drawn again, it stays where the finger brought it.
+
+#### What moves with the phone
+
+```
+use sensors
+
+view Card() {
+  box(move: Sensors.roll.follow([-20: -12, 20: 12]), move_down: Sensors.pitch.follow([20: -12, 80: 12])) { text("Card") }
+}
+```
+
+- **Each event of a plugin that gives an `int` or a `num` can be followed**, also one of your own plugin: how far the phone leans, how loud it is, how far a song is. The places in the points are in
+  the unit of the event. They're whole numbers, so let a plugin send percent and not a part of 1.
+- **No script runs for it, and no view is drawn again.** The renderer glides from one number to the next. For something that a script has to know, there is `on Sensors.roll { r => .. }`.
+- **The plugin listens only while something on the screen follows it.** It stops under another screen, when the app is hidden and when the screen is off.
+- **With "Remove animations" it stays at 0**, and the plugin isn't asked. So this is for what is nice to see. A needle that says something takes its number from a state.
+- On a phone without the sensor it stays at 0 too. `Sensors.has(.Tilt)` says which it is.
+- `move` goes to the right here also where reading goes from right to left, because the phone leans the same way for everybody.
 
 ### Shaders
 
