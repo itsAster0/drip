@@ -3719,6 +3719,35 @@ app:5:57: E086: What is open here is closed after its block, so nothing can keep
   5 |   Camera.open() { camera => go(Shows(() => Camera.photo(camera))) } else fail
     |                                                         ^^^^^^
   Fix: give it to a function, and keep what that gives
+=== Plugins: a button can open something in its own block, and keeps none of it
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+screen Shows(photo: () -> text!) { button("Now") { photo() else { return } } }
+state said = ""
+screen Home() {
+  button("Now") {
+    Camera.open() { camera =>
+      let same = camera
+      said = Camera.photo(same) else fail
+    } else { return }
+  }
+}
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+screen Shows(photo: () -> text!) { button("Now") { photo() else { return } } }
+state said = ""
+screen Home() {
+  button("Now") {
+    Camera.open() { camera => go(Shows(() => Camera.photo(camera))) } else { return }
+  }
+}
+--- says
+app:7:59: E086: What is open here is closed after its block, so nothing can keep it
+  7 |     Camera.open() { camera => go(Shows(() => Camera.photo(camera))) } else { return }
+    |                                                           ^^^^^^
+  Fix: give it to a function, and keep what that gives
 === Plugins: nothing is told while drawing
 --- good
 effect Track { event(name: text) }

@@ -151,13 +151,14 @@ impl Checker<'_> {
             if file == self.language {
                 continue;
             }
-            each_body(&mut decl.kind, &mut |block| {
+            each_body(&mut decl.kind, &mut |body| {
                 let mut walk = Walk {
                     opened,
+                    locals: &body.locals,
                     plain: &plain,
                     found: vec![],
                 };
-                each_expr(Part::Block(block), &mut |value| walk.value(value));
+                each_expr(Part::Block(&body.block), &mut |value| walk.value(value));
                 found.extend(walk.found.into_iter().map(|span| (file, span)));
             });
         }
@@ -190,6 +191,7 @@ fn keeps(ty: &Type, opened: &HashSet<Id>) -> bool {
 /// Finds the values in a body that would keep something open.
 struct Walk<'c> {
     opened: &'c HashSet<Id>,
+    locals: &'c [Local],
     /// Which declarations are functions that only run while they are called.
     plain: &'c [bool],
     found: Vec<Span>,
@@ -198,13 +200,14 @@ struct Walk<'c> {
 impl Walk<'_> {
     fn value(&mut self, value: &Expr) {
         // A screen, or a `single fn`, can still be there when the block is over. A function that is kept can't use what is open: see E051.
+        // What it opens itself, as a button does in its block, is closed there too.
         if let ExprKind::Call(call) = &value.kind
             && let Target::Decl(id) = call.to
             && !self.plain[id]
         {
             for input in call.inputs.iter().flatten() {
                 each_expr(Part::Expr(input), &mut |value| {
-                    if is_open(&value.ty, self.opened) {
+                    if is_open(&value.ty, self.opened) && !self.is_from(value, input.span) {
                         self.wrong(value.span);
                     }
                 });
@@ -214,6 +217,15 @@ impl Walk<'_> {
         if !named && keeps(&value.ty, self.opened) {
             self.wrong(value.span);
         }
+    }
+
+    /// Whether this is a name that was given inside of `around`.
+    fn is_from(&self, value: &Expr, around: Span) -> bool {
+        let ExprKind::Local(local) = value.kind else {
+            return false;
+        };
+        let given = self.locals[local].span;
+        around.start <= given.start && given.end <= around.end
     }
 
     /// The whole of it comes first, and one message is enough.

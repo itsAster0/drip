@@ -1051,7 +1051,7 @@ impl Checker<'_> {
                 };
             }
             each_body(&mut kind, &mut |body| {
-                each_expr_mut(PartMut::Block(body), &mut |value| {
+                each_expr_mut(PartMut::Block(&mut body.block), &mut |value| {
                     if let ExprKind::Call(call) = &mut value.kind
                         && let Some(does) = does.get(&address(call))
                     {
@@ -1967,20 +1967,20 @@ fn distances(units: &[Unit]) -> HashMap<(Id, Act), usize> {
 }
 
 /// Every body of a declaration. Defaults can't call anything that pauses or changes state, so they are left out.
-pub(super) fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
+pub(super) fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Body)) {
     let mut one = |body: &mut Option<Body>| {
         if let Some(body) = body {
-            f(&mut body.block);
+            f(body);
         }
     };
     match kind {
         DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) | DeclKind::Behavior(it) => {
             one(&mut it.body);
         }
-        DeclKind::Source { fetch, .. } => f(&mut fetch.block),
-        DeclKind::On(on) => f(&mut on.body.block),
-        DeclKind::Test(body) | DeclKind::Always(body) => f(&mut body.block),
-        DeclKind::Word(value) => f(&mut value.body.block),
+        DeclKind::Source { fetch, .. } => f(fetch),
+        DeclKind::On(on) => f(&mut on.body),
+        DeclKind::Test(body) | DeclKind::Always(body) => f(body),
+        DeclKind::Word(value) => f(&mut value.body),
         _ => {}
     }
 }
