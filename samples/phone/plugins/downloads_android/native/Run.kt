@@ -148,6 +148,14 @@ internal class Run(private val context: Context, private val loads: Loads, val l
     }
 
     private fun take(asks: HttpURLConnection, status: Int, from: Long) {
+        if (load.types.isNotEmpty() && (status in 200..203 || status == 206)) {
+            val type = asks.plainType() ?: throw Refused()
+            val family = type.substringBefore('/') + "/*"
+            if (load.types.none {
+                    val wanted = it.substringBefore(';').trim()
+                    wanted.equals(type, true) || wanted.equals(family, true)
+                }) throw Refused()
+        }
         when {
             status == 206 && from > 0 && goesOn(asks, from) -> receive(asks, from)
             status in 200..203 -> {

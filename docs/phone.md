@@ -446,6 +446,7 @@ Both begin with three values, and take the rest by name:
 | `file_name: "Marks.pdf"` | What another app shows. Without it, the `title` with the type that the server says |
 | `headers: ["X-Course": id]` | For every server that has a part in it |
 | `secret_headers: ["Authorization": key]` | For the first server alone |
+| `types: ["application/pdf", "image/*"]` | Check the server’s Content-Type before writing, even on resume. Case and parameters do not matter. Missing or different types fail once and leave no file. An empty list accepts anything |
 | `query: ["ticket": token]` | Private fields for the first request only. Leave these names out of the address |
 | `cookies: jar` | What [`Http`](native.md#cookies) gave, for files behind a sign-in. For the first server alone |
 | `form: ["id": id]` | Makes it a `POST`. For the first server alone |

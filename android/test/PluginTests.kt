@@ -198,13 +198,13 @@ private class Loading(world: World) {
     fun start(
         path: String, title: String = "A file", to: Place = Place.App, public: Boolean = false, fileName: String? = null,
         headers: Map<String, String> = emptyMap(), secret: Map<String, String> = emptyMap(), cookies: String = "", form: Map<String, String>? = null,
-        onMobile: Boolean = true, roaming: Boolean = false, charging: Boolean = false, done: Boolean = false, query: Map<String, String> = emptyMap(),
+        onMobile: Boolean = true, roaming: Boolean = false, charging: Boolean = false, done: Boolean = false, query: Map<String, String> = emptyMap(), types: List<String> = emptyList(),
     ) = script.ask(Kinds.nil) {
         val url = "https://a.example.com$path"
         if (public) {
-            downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query)
+            downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types)
         } else {
-            downloads.start(it, url, path, title, to, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query)
+            downloads.start(it, url, path, title, to, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types)
         }
     }
 
@@ -2244,6 +2244,30 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("two halves") { it.asked.size >= 2 && it.one("/short")!!.loaded > 0 }
         check(it.one("/short")!!.state != State.Done) { "half a file is done" }
         it.loads.remove("/short")
+    },
+
+    "loads: a sign-in page cannot replace a PDF, even on resume" to {
+        val files = Loading(this)
+        val pdf = listOf("APPLICATION/Pdf")
+        for (path in listOf("/login", "/missing", "/resume")) {
+            files.serve { asked ->
+                when {
+                    path == "/missing" -> Reply(200, "unknown".toByteArray())
+                    path != "/resume" -> Reply(200, "sign in".toByteArray(), listOf("Content-Type: text/html"))
+                    "range" !in asked.headers -> part(asked, ByteArray(100000), cut = true)
+                    else -> Reply(206, ByteArray(50000), listOf("Content-Type: text/html", "Content-Range: bytes 50000-99999/100000"))
+                }
+            }
+            same("", files.start(path, types = pdf))
+            same(State.Failed, files.ends(this, path))
+            same(if (path == "/resume") 2 else 1, files.asked.size)
+            same(0L, files.one(path)!!.loaded)
+            check(files.loads.places.isGone(files.loads.find(path)!!))
+        }
+        files.serve { Reply(200, byteArrayOf(1), listOf("Content-Type: Image/PNG; charset=UTF-8")) }
+        same("", files.start("/image", public = true, types = listOf("image/*")))
+        same(State.Done, files.ends(this, "/image"))
+        files.loads.remove("/image")
     },
 
     "loads: a private query never follows a redirect or appears in public" to {

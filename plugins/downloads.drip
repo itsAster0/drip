@@ -32,17 +32,18 @@ pub effect Downloads(host: text) {
   /// notification.
   /// - `file_name` is what another app shows, and comes from the `title` without one.
   /// - `cookies`, `secret_headers` and `form` go to this server alone. What signs in, such as `Authorization`, belongs there and not in `headers`.
+  /// - `types` lists the allowed content types, such as `["image/*"]`. An empty list accepts anything.
   /// - With a `form` it's a `POST`, and one that breaks off fails.
   /// - Without `on_mobile` it waits for a network that costs nothing. With `roaming` it also loads abroad, and with `charging` only at the charger.
   /// - `notice_done` leaves a notification that opens the file.
   start(url: text, name: text, title: text, to: Place = .App, file_name: text? = nil, headers: [text: text] = [:],
     secret_headers: private [text: text] = [:], cookies: private text = "", form: private [text: text]? = nil, on_mobile: bool = true,
-    roaming: bool = false, charging: bool = false, notice_done: bool = false, query: private [text: text] = [:]) -> nil!
+    roaming: bool = false, charging: bool = false, notice_done: bool = false, query: private [text: text] = [:], types: [text] = []) -> nil!
   /// The same, into the phone's Downloads, in a folder with the name of the app. The user finds it there without the app, and it stays when the
   /// app goes. Up to Android 9 the user has to allow that, and a no is `.Denied`.
   start_public(url: text, name: text, title: text, file_name: text? = nil, headers: [text: text] = [:],
     secret_headers: private [text: text] = [:], cookies: private text = "", form: private [text: text]? = nil, on_mobile: bool = true,
-    roaming: bool = false, charging: bool = false, notice_done: bool = false, query: private [text: text] = [:]) -> nil!
+    roaming: bool = false, charging: bool = false, notice_done: bool = false, query: private [text: text] = [:], types: [text] = []) -> nil!
 }
 
 /// What `Downloads` has begun. It's an effect of its own because it needs no address.
@@ -85,11 +86,11 @@ saved on_phone: [Download] = []
 
 test answer Downloads {
   start(url: text, name: text, title: text, to: Place, file_name: text?, headers: [text: text], secret_headers: private [text: text],
-    cookies: private text, form: private [text: text]?, on_mobile: bool, roaming: bool, charging: bool, notice_done: bool, query: private [text: text]) -> nil! {
+    cookies: private text, form: private [text: text]?, on_mobile: bool, roaming: bool, charging: bool, notice_done: bool, query: private [text: text], types: [text]) -> nil! {
     begin(name, title, headers) else fail
   }
   start_public(url: text, name: text, title: text, file_name: text?, headers: [text: text], secret_headers: private [text: text],
-    cookies: private text, form: private [text: text]?, on_mobile: bool, roaming: bool, charging: bool, notice_done: bool, query: private [text: text]) -> nil! {
+    cookies: private text, form: private [text: text]?, on_mobile: bool, roaming: bool, charging: bool, notice_done: bool, query: private [text: text], types: [text]) -> nil! {
     begin(name, title, headers) else fail
   }
 }

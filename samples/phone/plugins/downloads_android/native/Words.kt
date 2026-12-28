@@ -92,4 +92,4 @@ private fun typeOf(end: String) = if (end == "") null else MimeTypeMap.getSingle
 internal fun typeOf(name: String, said: String?) = typeOf(name.substringAfterLast('.', "")) ?: said ?: "application/octet-stream"
 
 /** `text/html; charset=utf-8` without what comes after it. */
-internal fun URLConnection.plainType() = contentType?.substringBefore(';')?.trim()?.lowercase()?.takeIf { Regex("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+").matches(it) }
+internal fun URLConnection.plainType() = getHeaderField("Content-Type")?.substringBefore(';')?.trim()?.lowercase()?.takeIf { Regex("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+").matches(it) }

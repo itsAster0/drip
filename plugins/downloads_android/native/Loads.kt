@@ -33,6 +33,7 @@ internal class Load(
     val roaming: Boolean,
     val charging: Boolean,
     val noticeDone: Boolean,
+    val types: List<String> = emptyList(),
 ) {
     var state: State = State.Waiting
 
@@ -244,6 +245,7 @@ internal class Loads private constructor(private val context: Context) {
                 getInt("number"), getString("name"), getString("title"), getString("to"), getString("file"), optString("url"),
                 optString("hosts").split(' '), optJSONObject("headers")?.texts() ?: emptyMap(), getBoolean("post"), getBoolean("mobile"),
                 getBoolean("roaming"), getBoolean("charging"), getBoolean("notice"),
+                optJSONArray("types")?.let { types -> List(types.length()) { types.getString(it) } }.orEmpty(),
             ).also {
                 it.state = when (getString("state")) {
                     "Done" -> State.Done
@@ -270,6 +272,7 @@ internal class Loads private constructor(private val context: Context) {
             one.put("state", if (it.isOpen) "Waiting" else it.state.toString()).put("loaded", it.loaded).put("size", it.size).put("tag", it.tag)
             one.put("type", it.type).put("public", it.public).put("sent", it.sent).put("tries", it.tries).put("told", it.told)
             // An address can be a secret too, such as one that is good for an hour.
+            if (it.isOpen && it.types.isNotEmpty()) one.put("types", org.json.JSONArray(it.types))
             if (it.isOpen) one.put("url", it.url).put("hosts", it.hosts.joinToString(" ")).put("headers", JSONObject(it.headers))
             list.put(one)
         }
