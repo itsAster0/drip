@@ -891,7 +891,7 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
             states.push(seen(source).into());
         }
         Some(Content::Canvas(_)) if kind.is_empty() => kind = "canvas".into(),
-        Some(Content::Canvas(_)) => {}
+        Some(Content::Canvas(_) | Content::Counting { .. }) => {}
         Some(Content::Phone { name, .. }) => kind = name.clone(),
         None => {
             if let Some((across, inside)) = node.scroll {
@@ -944,9 +944,10 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
 fn text(node: &Shown) -> Option<String> {
     let bare = |text: &str| text.strip_prefix(VEIL).unwrap_or(text).to_string();
     match node.content.as_ref()? {
-        Content::Text(paragraph) => {
-            Some(paragraph.pieces.iter().map(|it| bare(&it.text)).collect())
-        }
+        Content::Text(paragraph)
+        | Content::Counting {
+            words: paragraph, ..
+        } => Some(paragraph.pieces.iter().map(|it| bare(&it.text)).collect()),
         Content::Input(input) if bare(&input.value).is_empty() => Some(input.hint.clone()),
         Content::Input(input) if input.is_hidden() => None,
         Content::Input(input) => Some(bare(&input.value)),

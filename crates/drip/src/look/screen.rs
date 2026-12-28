@@ -87,7 +87,9 @@ impl<'a, 'b> Tree<'a, 'b> {
     /// Its text is empty.
     pub fn is_empty(&self, i: usize) -> bool {
         match self.node(i).and_then(|it| it.content.as_ref()) {
-            Some(Content::Text(text)) => text.pieces.iter().all(|it| it.text.trim().is_empty()),
+            Some(Content::Text(text) | Content::Counting { words: text, .. }) => {
+                text.pieces.iter().all(|it| it.text.trim().is_empty())
+            }
             _ => false,
         }
     }
@@ -186,7 +188,9 @@ impl<'a, 'b> Tree<'a, 'b> {
 
     fn no_room(&self, i: usize, axis: usize) -> String {
         let empty = match self.node(i).and_then(|it| it.content.as_ref()) {
-            Some(Content::Text(text)) => text.pieces.iter().all(|it| it.text.is_empty()),
+            Some(Content::Text(text) | Content::Counting { words: text, .. }) => {
+                text.pieces.iter().all(|it| it.text.is_empty())
+            }
             _ => false,
         };
         if empty && !self.is_private(i) {
@@ -311,7 +315,9 @@ impl<'a, 'b> Tree<'a, 'b> {
     }
 
     fn shortened(&self, i: usize) -> Option<String> {
-        let Content::Text(text) = self.node(i)?.content.as_ref()? else {
+        let (Content::Text(text) | Content::Counting { words: text, .. }) =
+            self.node(i)?.content.as_ref()?
+        else {
             return None;
         };
         let needs = lines_of(text, self.place(i)[2]);

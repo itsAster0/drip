@@ -36,6 +36,7 @@ pub(super) mod change {
     pub const SCALE: u8 = 28;
     pub const SHADERS: u8 = 29;
     pub const PAINTS: u8 = 30;
+    pub const COUNTING: u8 = 31;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -313,6 +314,7 @@ impl Tree {
 
     fn write_values(&mut self, n: usize, out: &mut Vec<u8>) {
         let (id, motion) = (self.nodes[n].id, self.in_table(self.paint[n].motion));
+        let motions = self.motions.now.len();
         let paint = &mut self.paint[n];
         let fresh = std::mem::take(&mut paint.fresh);
         if paint.content.take_changed() || fresh {
@@ -322,7 +324,7 @@ impl Tree {
                 // What was typed before could be a password.
                 paint.content.spare = None;
             }
-            match &paint.content.now {
+            match &mut paint.content.now {
                 None => {}
                 Some(Content::Text(paragraph)) => {
                     start(out, change::TEXT, id);
@@ -352,6 +354,14 @@ impl Tree {
                     start(out, change::PHONE, id);
                     name.put(out);
                     data.put(out);
+                }
+                Some(Content::Counting { words, count, .. }) => {
+                    if usize::from(count.motion) > motions {
+                        count.motion = 0;
+                    }
+                    start(out, change::COUNTING, id);
+                    words.put(out);
+                    count.put(out);
                 }
             }
         }
@@ -506,6 +516,7 @@ impl Tree {
             Some(Content::Input(_)) => 5,
             Some(Content::Phone { .. }) if self.nodes[n].kind.is_some() => 8,
             Some(Content::Phone { .. }) => 7,
+            Some(Content::Counting { .. }) => 9,
         }
     }
 

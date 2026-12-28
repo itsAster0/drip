@@ -114,7 +114,7 @@ macro_rules! numbers {
         }
     )* };
 }
-numbers!(u8 u16 u32 i32);
+numbers!(u8 u16 u32 i32 u64);
 
 /// A script can divide by zero, so what isn't a number goes out as 0. Nothing but numbers comes in.
 impl Wire for f32 {
@@ -125,6 +125,22 @@ impl Wire for f32 {
     fn get(r: &mut Reader) -> Result<Self, Mistake> {
         let at = r.at;
         let found = f32::from_bits(u32::get(r)?);
+        if found.is_finite() {
+            Ok(found)
+        } else {
+            r.wrong(at, "not a number")
+        }
+    }
+}
+
+impl Wire for f64 {
+    fn put(&self, out: &mut Vec<u8>) {
+        let good = if self.is_finite() { *self } else { 0.0 };
+        good.to_bits().put(out);
+    }
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        let found = f64::from_bits(u64::get(r)?);
         if found.is_finite() {
             Ok(found)
         } else {
@@ -483,8 +499,8 @@ records! {
         color: Color,
         /// Behind the letters.
         behind: Color,
-        /// 1 underline, 2 strike through.
-        lines: u8 = 0 to 3,
+        /// 1 underline, 2 strike through, 4 digits of the same width.
+        lines: u8 = 0 to 7,
     }
 
     #[derive(Default)]
@@ -534,6 +550,28 @@ records! {
         state: u8 = 0 to 127,
         label: String,
         value: String,
+    }
+
+    /// What the renderer needs to write a number on its way as `show` writes the last one.
+    #[derive(Default)]
+    Count {
+        /// Another one begins a new count, from the number that is seen.
+        run: u32,
+        /// 0 shows the last words at once.
+        motion: u16,
+        from: f64,
+        to: f64,
+        decimals: u8 = 0 to 18,
+        /// 0 to 9 as the phone's language writes them.
+        digits: String,
+        point: String,
+        group: String,
+        /// How many digits the last group and the others have, and how many have to be in front of the last one.
+        groups: [u8; 3],
+        minus: String,
+        /// Around the number, such as a percent sign.
+        before: String,
+        after: String,
     }
 
     #[derive(Default)]
@@ -605,6 +643,7 @@ impl Default for Style {
 
 impl Style {
     pub const UNDERLINE: u8 = 1;
+    pub const SAME_WIDTH: u8 = 4;
 }
 
 impl Input {

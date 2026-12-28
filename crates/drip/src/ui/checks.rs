@@ -70,7 +70,9 @@ impl<'a> Page<'a, '_> {
                 .iter()
                 .any(|it| !it.is_empty() && seen::drawn(self.app, self.built, it).1);
             let style = match tree.node(shows).and_then(|it| it.content.as_ref()) {
-                Some(Content::Text(text)) => text.pieces.first().map(|it| &it.style),
+                Some(Content::Text(text) | Content::Counting { words: text, .. }) => {
+                    text.pieces.first().map(|it| &it.style)
+                }
                 Some(Content::Input(input)) => Some(&input.style),
                 _ => None,
             };
@@ -130,7 +132,9 @@ impl<'a> Page<'a, '_> {
             .content
             .as_ref()?
         {
-            Content::Text(text) if !tree.is_empty(i) => Some(text),
+            Content::Text(text) | Content::Counting { words: text, .. } if !tree.is_empty(i) => {
+                Some(text)
+            }
             _ => None,
         }
     }
@@ -141,7 +145,9 @@ impl<'a> Page<'a, '_> {
             return "A private text".into();
         }
         let text = match tree.node(i).and_then(|it| it.content.as_ref()) {
-            Some(Content::Text(text)) => text.pieces.iter().map(|it| &*it.text).collect(),
+            Some(Content::Text(text) | Content::Counting { words: text, .. }) => {
+                text.pieces.iter().map(|it| &*it.text).collect()
+            }
             Some(Content::Input(input)) if !input.hint.is_empty() => input.hint.clone(),
             Some(Content::Input(_)) => return "A field".into(),
             _ => String::new(),
@@ -619,7 +625,7 @@ impl<'a> Page<'a, '_> {
             let says = |it: usize| {
                 let node = tree.node(it)?;
                 let text = match &node.content {
-                    Some(Content::Text(text)) => {
+                    Some(Content::Text(text) | Content::Counting { words: text, .. }) => {
                         text.pieces.iter().any(|it| !it.text.trim().is_empty())
                     }
                     Some(Content::Input(_)) => true,

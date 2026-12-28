@@ -249,7 +249,7 @@ impl Tree {
     }
 
     /// How long a motion of the table takes, in milliseconds.
-    fn length(&self, motion: u16) -> i64 {
+    pub(super) fn length(&self, motion: u16) -> i64 {
         let at = usize::from(motion).checked_sub(1);
         match at.and_then(|at| self.motions.now.get(at)) {
             Some(Motion::Time { ms, .. }) => (ms.ceil() as i64).clamp(0, LONGEST),

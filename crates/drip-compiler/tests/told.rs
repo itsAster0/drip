@@ -953,6 +953,7 @@ screen Home() {
               tap_at { spot => msg = "{spot.x}" }
               action("Act") { count += 1 }
               text("hello")
+              counting(count)
             }
             card {
               paragraph {
@@ -1096,6 +1097,10 @@ fn main() {
         (
             "draw.column",
             &["tell(int,int)->()", "tell(int,int,int,text)->()"],
+        ),
+        (
+            "draw.counting",
+            &["tell(int,int,num,int,bool,int,bool,num,bool,text)->()"],
         ),
         ("draw.drag", &["tell(int,int,int,text,int,bool)->()"]),
         (

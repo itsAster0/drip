@@ -605,6 +605,7 @@ pub const ENGINE_EFFECT_DEPS: &[(&str, &[&str])] = &[
     ("draw.canvas", &["view:canvas", "proto:shader_spec"]),
     ("draw.card", &["view:card"]),
     ("draw.column", &["view:column"]),
+    ("draw.counting", &["view:counting", "proto:phone_table"]),
     ("draw.drag", &["fn:drag", "proto:rests_words"]),
     ("draw.dressed", &[]),
     ("draw.end", &[]),

@@ -1528,7 +1528,9 @@ impl<'a> Checker<'a> {
             if let Some(view) = sig.view
                 && look.is_none()
                 && is_look_name(&arg.value)
-                && !next.is_some_and(|at| self.takes_dot(&types[at]))
+                && !next.is_some_and(|at| {
+                    self.takes_dot(&types[at], &arg.value, !sig.inputs[at].has_default)
+                })
             {
                 let ty = Type::Look(view);
                 look = Some(Box::new(self.value(
@@ -1722,6 +1724,7 @@ impl<'a> Checker<'a> {
                 | "pages"
                 | "button"
                 | "text"
+                | "counting"
                 | "paragraph"
                 | "link"
                 | "input"
@@ -1941,13 +1944,21 @@ impl<'a> Checker<'a> {
         Some(value)
     }
 
-    /// Whether a dot means something for this input already, so it isn't a look.
-    fn takes_dot(&self, ty: &Type) -> bool {
+    /// Whether a dot means something for this input already, so it isn't a look. An input that can be left out leaves a name that isn't
+    /// one of its cases to the look, as in `counting(points, .title)`.
+    fn takes_dot(&self, ty: &Type, value: &tree::Expr, required: bool) -> bool {
         match ty.open().0 {
-            Type::Named(id, _) => {
-                matches!(self.nodes[*id], Node::Enum(_)) || self.theme_group(ty).is_some()
+            Type::Named(id, _) if matches!(self.nodes[*id], Node::Enum(_)) => {
+                required
+                    || dot_name(value).is_some_and(|name| {
+                        let cases = self.cases(*id);
+                        cases
+                            .iter()
+                            .any(|it| super::values::snake(&it.name) == name)
+                    })
             }
-            Type::Maybe(of) => self.takes_dot(of),
+            Type::Named(..) => self.theme_group(ty).is_some(),
+            Type::Maybe(of) => self.takes_dot(of, value, required),
             _ => false,
         }
     }
@@ -3341,6 +3352,23 @@ fn is_look_name(tree: &tree::Expr) -> bool {
             .iter()
             .all(|arm| matches!(&arm.body, tree::SmallBody::Expr(value) if is_look_name(value))),
         _ => false,
+    }
+}
+
+/// The first name with a dot in what `is_look_name` found.
+fn dot_name(tree: &tree::Expr) -> Option<&str> {
+    match &tree.kind {
+        Tree::Dot(name) => Some(&name.text),
+        Tree::Paren(of) => dot_name(of),
+        Tree::If { branches, .. } => match &branches.first()?.body.statements.first()?.kind {
+            tree::StmtKind::Expr { value, .. } => dot_name(value),
+            _ => None,
+        },
+        Tree::Match { arms, .. } => match &arms.first()?.body {
+            tree::SmallBody::Expr(value) => dot_name(value),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

@@ -828,6 +828,7 @@ over the air, and a theme can restyle or rebuild it.
 | `canvas` | Lines and shapes | Our own view, `Canvas` | `CALayer` |
 | `input` | Typing | `EditText` | `UITextField`, `UITextView` |
 | `scroll` | Scrolling | Our own view | `UIScrollView` |
+| `counting` | A text whose number [counts](views.md#numbers-that-count) | Our own view, `Canvas` | `UILabel` |
 | `phone` | A view that a plugin brings | `FrameLayout` | `UIView` |
 
 | Made from them | Parts |

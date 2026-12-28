@@ -8,10 +8,10 @@ use super::super::{Live, Outside};
 use super::draw::Hands;
 use super::*;
 use crate::layout::{
-    Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind,
-    Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain, Pressed, Purpose, Rest, Role,
-    Saying, ShaderFill, ShaderTrack, ShaderUniform, Size, Style, TextAlign, Values, Way, Ways,
-    hears,
+    Align, Along, Changes, Color, Columns, Content, Count, Enter, Fit, Input, InputKind, Justify,
+    Kind, Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain, Pressed, Purpose, Reach,
+    Rest, Role, Saying, ShaderFill, ShaderTrack, ShaderUniform, Size, Style, TextAlign, Values,
+    Way, Ways, fits, hears,
 };
 use drip_code::views::{Draws, Told, named, number_of};
 use std::cell::RefCell;
@@ -65,6 +65,19 @@ pub(super) const ANCHORS: usize = 3;
 
 /// Whether a text is bold.
 const BOLD: usize = 3;
+
+/// Where the inputs of `counting` are. The digits and `from` have before them whether they are there.
+const COUNT_VALUE: usize = 2;
+const PERCENT: usize = 3;
+const DIGITS: usize = 4;
+const FROM: usize = 6;
+const COUNT_BOLD: usize = 8;
+/// What `counting_words` gives.
+const COUNT_WORDS: usize = 9;
+
+/// A `counting` that has shown a number counts to the next one, and one that comes back or into sight shows it at once.
+const COUNTS: u32 = 0;
+pub(super) const RESTS: u32 = 1;
 
 /// Where the inputs of `says` are.
 const ROLE: usize = 2;
@@ -150,6 +163,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
             STARTS + 1 + tale.text(line, STARTS).matches('\n').count()
         }
         Means::Text | Means::Link | Means::Icon | Means::Image => 4,
+        Means::Counting => COUNT_WORDS + 1,
         Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed => 3,
         Means::Above => SHADE_ALPHA + 1,
         Means::Holder(Kind::Grid(_)) => 3,
@@ -175,6 +189,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Holder(_) => "column",
         Means::Card => "card",
         Means::Text => "text",
+        Means::Counting => "counting",
         Means::Paragraph => "paragraph",
         Means::Arranged => "arranged",
         Means::Canvas => "canvas",
@@ -212,6 +227,11 @@ impl Views {
             Means::Themed | Means::Dressed | Means::Above => tree.add(Kind::Column),
             Means::Pages => tree.add(Kind::Scroll { across: true }),
             Means::Text | Means::Paragraph | Means::Link => tree.add_leaf(text()),
+            Means::Counting => tree.add_leaf(Content::Counting {
+                words: Paragraph::default(),
+                count: Box::default(),
+                reach: Reach::default(),
+            }),
             Means::Space => tree.add(Kind::Space),
             Means::Icon | Means::Image => tree.add_leaf(Content::Image {
                 source: String::new(),
@@ -274,6 +294,9 @@ impl Views {
             let inside = self.dress_part(tree, v, at, worn);
             if part.means == Means::Pages {
                 self.view_mut(v).parts[at].of = NONE;
+            }
+            if part.means == Means::Counting {
+                self.view_mut(v).parts[at].of = COUNTS;
             }
             // A bad module can tell a list without its rows.
             if part.means == Means::List && part.of != NONE {
@@ -649,6 +672,41 @@ impl Views {
             }
             dress_text(tree, node, looks, font_scale, &words);
         }
+        if part.means == Means::Counting {
+            let mut own = style(looks, tree.unit() * font_scale, inside);
+            if tale.is_true(line, COUNT_BOLD) {
+                own.weight = 700;
+            }
+            own.behind = looks.color(worn.theme, &set, "fill");
+            own.lines = Style::SAME_WIDTH;
+            let motion = if now & LESS_MOTION != 0 { 0 } else { motion };
+            let (text, count) = count(tale, line, part.of, tree.count_of(part.node), motion);
+            let before = tree.count_of(part.node).filter(|_| part.of == COUNTS);
+            let reach = match before {
+                Some((old, reach)) if old.run == count.run => reach,
+                _ => Reach::new(tree, &count, before.map(|it| it.1)),
+            };
+            let words = Paragraph {
+                style: own.clone(),
+                align: text_align(&set),
+                lines: text_lines(&set),
+                pieces: vec![Piece {
+                    text: text.to_owned(),
+                    style: own,
+                    link: 0,
+                }],
+            };
+            let count = Box::new(count);
+            tree.set_content(
+                part.node,
+                Content::Counting {
+                    words,
+                    count,
+                    reach,
+                },
+            )
+            .expect("it's a counting");
+        }
         if matches!(part.means, Means::Paragraph | Means::Link) {
             let scale = tree.unit() * font_scale;
             let mut links = 0;
@@ -821,6 +879,7 @@ impl Views {
         let plain = matches!(
             part.means,
             Means::Text
+                | Means::Counting
                 | Means::Paragraph
                 | Means::Link
                 | Means::Icon
@@ -1929,6 +1988,76 @@ fn motion(tree: &mut Tree, ms: i64) -> u16 {
         ms: ms.min(layout::LONGEST) as f32,
         curve: [0.25, 0.1, 0.25, 1.0],
     })
+}
+
+/// The last words of a `counting`, and how the renderer gets there from what `old` shows.
+fn count<'t>(
+    tale: &'t Tale,
+    line: usize,
+    of: u32,
+    old: Option<(&Count, Reach)>,
+    motion: u16,
+) -> (&'t str, Count) {
+    let mut told = tale.text(line, COUNT_WORDS).split('|');
+    let mut next = || told.next().unwrap_or_default();
+    let words = next();
+    let [digits, point, group, groups, minus, percent] = [(); 6].map(|()| next().to_owned());
+    let is_percent = tale.int(line, PERCENT) == 1;
+    let number = |at| match tale.input(line, at) {
+        Told::Num(n) if is_percent => n * 100.0,
+        Told::Num(n) => n,
+        _ => 0.0,
+    };
+    let to = number(COUNT_VALUE);
+    let exactly = tale.is_true(line, DIGITS);
+    let mut decimals = match tale.int(line, DIGITS + 1) {
+        most if exactly => most.clamp(0, 18) as u8,
+        _ if is_percent => 0,
+        _ => 3,
+    };
+    let mut can = fits(to, decimals);
+    if can && !exactly {
+        let mut all = (to.abs() * 10f64.powi(decimals.into())).round() as i64;
+        while decimals > 0 && all % 10 == 0 {
+            all /= 10;
+            decimals -= 1;
+        }
+    }
+    let (from, run, motion) = match old {
+        Some((old, _)) if of == COUNTS && old.to == to => {
+            // Dressed again on its way. It goes on, or stops with less motion.
+            (old.from, old.run, if motion == 0 { 0 } else { old.motion })
+        }
+        Some((old, _)) if of == COUNTS => (old.to, old.run.wrapping_add(1), motion),
+        _ if of == NONE && tale.is_true(line, FROM) => (number(FROM + 1), 0, motion),
+        _ => (to, 0, 0),
+    };
+    // A spring can go past its goal by as much as the whole way.
+    can &= fits(from, decimals) && fits(to + (to - from), decimals);
+    let (before, after) = percent
+        .split_once('0')
+        .filter(|_| is_percent)
+        .unwrap_or_default();
+    let count = Count {
+        run,
+        motion: if can { motion } else { 0 },
+        from,
+        to,
+        decimals,
+        digits,
+        point,
+        group,
+        groups: [0, 1, 2].map(|at| {
+            groups
+                .as_bytes()
+                .get(at)
+                .map_or(0, |it| it.wrapping_sub(b'0'))
+        }),
+        minus,
+        before: before.to_owned(),
+        after: after.to_owned(),
+    };
+    (words, count)
 }
 
 fn corners(looks: &Looks, unit: f32, right_to_left: bool, theme: i64, set: &Set) -> [f32; 4] {

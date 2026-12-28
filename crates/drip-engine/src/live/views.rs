@@ -146,6 +146,8 @@ enum Means {
     Text,
     /// Holds texts and links, which are pieces of one text.
     Paragraph,
+    /// A number that counts to its new value.
+    Counting,
     /// A text that does something when it's tapped, alone or in a paragraph.
     Link,
     /// Something else that can be done with the part around it, by name.
@@ -239,7 +241,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 66] = {
+const MEANS: [(&str, Means); 67] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -308,6 +310,7 @@ const MEANS: [(&str, Means); 66] = {
         ("lock.give", Means::Unlock),
         ("scroll.show", Means::ScrollShow),
         ("display.size", Means::DisplaySize),
+        ("draw.counting", Means::Counting),
     ]
 };
 
@@ -351,7 +354,7 @@ struct Part {
     /// In the tree, or `NONE` while it isn't there.
     node: Id,
     /// The view, the list, the `on`, the native view or the `arranged` that it stands for.
-    /// While covered, a scroll offset or page index for a scroll or pager.
+    /// While covered, a scroll offset or page index for a scroll or pager. For a `counting`, `COUNTS`, `RESTS` or `NONE`.
     of: u32,
 }
 
@@ -630,6 +633,8 @@ pub struct Views {
     left: bool,
     /// The screen can be seen already, so a new part in it comes in the way that its look says.
     coming: bool,
+    /// This row of a list was there before and only comes into sight, so its numbers don't count.
+    in_old_row: bool,
     /// How often a layout of the app was asked where its parts go.
     pub arranges: usize,
     /// How often a `canvas` of the app was asked for its figures.
@@ -733,6 +738,7 @@ impl Views {
             busy: Vec::new(),
             left: false,
             coming: false,
+            in_old_row: false,
             arranges: 0,
             painted: 0,
             drawn: 0,

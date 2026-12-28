@@ -992,6 +992,10 @@ fn grouped(plain: text) -> text {
   }
   return parts.reverse().join(phone_table[3])
 }
+// What `counting` shows at the end, and how this language writes the numbers on the way there.
+fn counting_words(value: num, style: NumberStyle, digits: int?) -> text {
+  "{value.show(style, digits)}|{phone_table.slice(1, 7).join("|")}"
+}
 type DayParts { year: int, month: int, day: int }
 fn parts_of(days: int) -> DayParts {
   // The year begins in March here, so that a day more in February is at its end.
@@ -1834,6 +1838,11 @@ pub look text.title { font: .title }
 pub look text.small { font: .small }
 pub look text.good { ink: .good }
 pub look text.bad { ink: .bad }
+pub look counting { transition: spring(300, damping: 1) }
+pub look counting.title { font: .title }
+pub look counting.small { font: .small }
+pub look counting.good { ink: .good }
+pub look counting.bad { ink: .bad }
 pub look link { ink: .accent }
 // Large enough for a finger.
 pub look button { pad: .medium  corners: .button  disabled { opacity: 0.5 } }
@@ -2644,3 +2653,12 @@ pub enum DisplaySize {
 pub type Display { }
 /// Changes the display size of the whole app while running. Scales phones within the app's `display limit` (15% by default).
 fn display_use(size: DisplaySize) { touched += 1 }
+/// A number as `show` writes it, that counts to each new value. With `from` it also counts there when it first comes. The `transition` of
+/// its look says how, and `spring(300, damping: 1)` is the usual one.
+pub view counting(
+  value: private num
+  style: NumberStyle = .Plain
+  digits: int? = nil
+  from: private num? = nil
+  bold: bool = false
+) { }

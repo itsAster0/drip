@@ -26,7 +26,8 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
             5 => "input",
             6 => "scroll",
             7 => "phone",
-            _ => "holder",
+            8 => "holder",
+            _ => "counting",
         };
         let [x, y, width, height] = node.place;
         write!(f, "{name} {x},{y} {width}x{height}")?;
@@ -64,7 +65,7 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
 
 fn show_content(content: &Content, f: &mut Formatter) -> Result {
     match content {
-        Content::Text(paragraph) => show_text(paragraph, f),
+        Content::Text(words) | Content::Counting { words, .. } => show_text(words, f),
         Content::Image {
             source,
             fit,

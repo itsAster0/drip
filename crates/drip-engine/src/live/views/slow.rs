@@ -35,7 +35,10 @@ fn text_of(tree: &Tree, node: Id) -> Option<String> {
         return Some(label);
     }
     match tree.content_of(node)? {
-        Content::Text(paragraph) => {
+        Content::Text(paragraph)
+        | Content::Counting {
+            words: paragraph, ..
+        } => {
             let mut combined = String::new();
             for piece in &paragraph.pieces {
                 if piece.text.starts_with(VEIL) {

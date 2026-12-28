@@ -1,6 +1,7 @@
 //! The screen as a tree of nodes. Someone changes the tree, `present` lays it out by the rules of docs/layout.md and gives
 //! the changes for the renderer as the bytes of docs/screen.md. Only what changed is worked out again.
 
+mod counting;
 mod deliver;
 mod list;
 mod moves;
@@ -14,6 +15,7 @@ mod ways;
 mod wire;
 mod write;
 
+pub use counting::{Reach, fits};
 pub use list::List;
 pub(crate) use moves::normalize_points;
 pub use moves::{Along, Changes, Follow, Places, Rest};
@@ -21,9 +23,9 @@ pub use own::{Area, LabelAnchor, Piece as OwnPiece, Placed};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
-    Color, Dash, DragState, Enter, Event, Fit, Form, Gradient, Input, InputKind, Look, Mistake,
-    Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack, ShaderUniform,
-    Shape, Step, Stop, Style, TextAlign, Window,
+    Color, Count, Dash, DragState, Enter, Event, Fit, Form, Gradient, Input, InputKind, Look,
+    Mistake, Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack,
+    ShaderUniform, Shape, Step, Stop, Style, TextAlign, Window,
 };
 pub(crate) use write::longest_rising;
 
@@ -187,6 +189,12 @@ pub enum Content {
         name: String,
         data: Vec<u8>,
     },
+    /// A text with a number that counts to a new one.
+    Counting {
+        words: Paragraph,
+        count: Box<Count>,
+        reach: Reach,
+    },
 }
 
 impl Content {
@@ -195,6 +203,11 @@ impl Content {
     fn measured(&self) -> Option<Paragraph> {
         match self {
             Content::Text(paragraph) => Some(paragraph.clone()),
+            Content::Counting {
+                words,
+                count,
+                reach,
+            } => Some(counting::widest(words, count, reach)),
             Content::Input(input) => {
                 let one_line = input.lines == 1 || input.is_hidden();
                 let text = if one_line || input.value.is_empty() {
@@ -219,7 +232,7 @@ impl Content {
 
     fn colors(&self) -> usize {
         match self {
-            Content::Text(paragraph) => paragraph.colors(),
+            Content::Text(words) | Content::Counting { words, .. } => words.colors(),
             Content::Image { tint, .. } => tint.colors(),
             Content::Canvas(shapes) => shapes.colors(),
             Content::Input(input) => input.colors(),
@@ -838,6 +851,9 @@ impl Tree {
                 };
                 places.push((node.id, [from_start, y], ScrollWay::Jump));
             }
+            if let Some(Content::Counting { count, .. }) = &mut paint.content.now {
+                count.motion = 0;
+            }
             paint.fresh = node.id == WINDOW;
             paint.comes = false;
             paint.goes = false;
@@ -858,7 +874,7 @@ impl Tree {
             // It may have other letters.
             if matches!(
                 paint.content.now,
-                Some(Content::Text(_) | Content::Input(_))
+                Some(Content::Text(_) | Content::Input(_) | Content::Counting { .. })
             ) {
                 node.own = None;
                 node.word = None;
@@ -1809,7 +1825,7 @@ impl Tree {
     fn is_text(&self, n: usize) -> bool {
         matches!(
             self.paint[n].content.now,
-            Some(Content::Text(_) | Content::Input(_))
+            Some(Content::Text(_) | Content::Input(_) | Content::Counting { .. })
         )
     }
 

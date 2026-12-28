@@ -2,11 +2,11 @@
 
 use super::moves::{Along, Follow};
 use super::wire::{
-    Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, ShaderFill, ShaderUniform,
-    Wire, get_short,
+    Count, Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, ShaderFill,
+    ShaderUniform, Wire, get_short,
 };
 use super::write::{VERSION, change};
-use super::{Content, FAR, Id, MAX_DEPTH, WINDOW, hears};
+use super::{Content, FAR, Id, MAX_DEPTH, Reach, WINDOW, hears};
 use std::collections::BTreeMap;
 
 /// A node as a renderer has it.
@@ -194,7 +194,7 @@ impl Screen {
                 if self.nodes.contains_key(&id) {
                     return r.wrong(start, "a node that exists already");
                 }
-                if !(1..=8).contains(&part) {
+                if !(1..=9).contains(&part) {
                     return r.wrong(start, "an unknown part");
                 }
                 self.nodes.insert(id, new_node(part));
@@ -259,6 +259,24 @@ impl Screen {
             change::TEXT => {
                 let node = self.node(r, &[2])?;
                 node.content = Some(Content::Text(Wire::get(r)?));
+            }
+            change::COUNTING => {
+                let motions = self.motions.len();
+                let node = self.node(r, &[9])?;
+                let words = Wire::get(r)?;
+                let at = r.at;
+                let count = Count::get(r)?;
+                if usize::from(count.motion) > motions {
+                    return r.wrong(at + 4, "a motion that isn't in the table");
+                }
+                if count.digits.chars().count() != 10 {
+                    return r.wrong(at, "a count without ten digits");
+                }
+                node.content = Some(Content::Counting {
+                    words,
+                    count: Box::new(count),
+                    reach: Reach::default(),
+                });
             }
             change::IMAGE => {
                 let node = self.node(r, &[3])?;

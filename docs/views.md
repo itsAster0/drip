@@ -745,23 +745,27 @@ look Instant { enter: .None }
 | Horizontal slide uses `place`; fade and grow use `look` | Reuses existing wire changes and `MotionRun` velocity handoff; lets a mid-enter back gesture layer cleanly on top of a sliding page without jumping |
 | Departing page stays in `leaving` with `HEARS = 0` and hidden `SAYS` | Zero per-frame engine work, deterministic test clock, and fingers/Tab/TalkBack hit only the new page from frame 1 |
 
-### Numbers that count (proposal)
+### Numbers that count
 
-Use `counting(share, .Percent, digits: 1, from: 0, transition: 500ms)` for one line.
-Without `from`, the first drawing shows the answer. Keep the integer and decimal forms of
-`show`. A `transition` on ordinary text would also count in dates and names. A flag on
-`text(share.show(.Percent))` loses the scale and rounding when `show` returns text.
+`counting(share, .Percent, digits: 1, from: 0, transition: 500ms)` takes what `show` of a number takes and runs to each new value.
+`transition` is the one of every look. Without it, it's `spring(300, damping: 1)`, which never goes past its goal. Without `from`, a new
+part shows its value at once. Points, money, steps and percentages all have digits to count. Durations, dates and texts have none, so they are a mistake
+of the compiler.
 
-- Give tests and accessibility the final words from `show` at once. Tell the screen reader
-  once per change. Send the renderer the value and format too, including the phone's digits,
-  grouping, decimal point, minus sign and percent pattern. Ordinary text needs none of this.
-- Before layout, reserve equal digit slots for the wider endpoint, allowing for signs,
-  separators and fractional places even when trailing zeros disappear. Keep that space across
-  interruptions. Measurement needs the previous bounds for this part, since two rows with
-  the same answer can start at different widths.
-- Draw from the last number seen, even on a second change. Use the shared frame clock for
-  visible rows, forget the count on reuse and jump to the answer for Remove animations or
-  `less_motion`. Only the drawing changes on a frame. No script or layout runs.
+| Form | Why, or why not |
+|---|---|
+| A view of its own, `counting(n)` | **Chosen.** It has the number, so nothing has to be read out of a text, and other texts cost nothing more |
+| `transition` on `text` | It would also count in a date or a name |
+| `text(n.show(), counts: true)` | `show` gives a text, and the value and its rounding are gone |
+
+- **What goes to the renderer.** The last words from `show`, both values, the decimals, and the digits and signs of the phone's language.
+  At rest the part is a text like any other, so the last frame is exactly those words. Tests and a screen reader only know them, and hear them once.
+- **On the way** the renderer writes each frame itself, with as many decimals as the last number, and rounds like `show`. No script and no layout runs.
+- **The width.** All digits have the same width where the font can do that (`tnum`), and the layout keeps space for the longest number on the way: a minus,
+  the signs between groups, how far a spring goes past its goal, and what a count that isn't over still shows. It keeps that until the next change.
+- **A change on the way** goes on from the number that is seen, and a spring from its speed too.
+- **At once:** a page that comes back, a row that scrolls into sight, "Remove animations", `less_motion`, and a number of 9 × 10¹⁸ or more, where `show`
+  has no fixed digits.
 
 ### Tracks
 

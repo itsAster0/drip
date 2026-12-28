@@ -697,7 +697,7 @@ impl<'a> Checker<'a> {
         if self.decls[part].file == self.language
             && matches!(
                 self.decls[part].name.as_str(),
-                "text" | "link" | "paragraph"
+                "text" | "link" | "paragraph" | "counting"
             )
         {
             self.error(

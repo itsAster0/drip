@@ -10,7 +10,7 @@ use drip_code::caps::{
 use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 30] = [
+const PARTS: [&str; 31] = [
     "arranged",
     "canvas",
     "labels",
@@ -41,6 +41,7 @@ const PARTS: [&str; 30] = [
     "pages",
     "zooms",
     "image",
+    "counting",
 ];
 
 /// What a `state` of a view keeps.
@@ -609,12 +610,25 @@ impl<'t> Lower<'t> {
             values.push(match call.inputs.get(at) {
                 Some(Some(value)) => {
                     let slots = self.expr_as(value, ty);
-                    self.veiled(value, slots)
+                    // A mark is for a text, and here `counting_words` gives it.
+                    if name == "counting" {
+                        slots
+                    } else {
+                        self.veiled(value, slots)
+                    }
                 }
                 _ => match function.inputs[at].default.get() {
                     Some(body) => self.default(body, id, &of, ty),
                     None => self.zeros(ty),
                 },
+            });
+        }
+        if name == "counting" {
+            let shown = values[..3].concat();
+            let shown = self.call_language("counting_words", &[], shown, &Type::Text);
+            values.push(match call.inputs.first() {
+                Some(Some(value)) => self.veiled(value, shown),
+                _ => shown,
             });
         }
         if name == "arranged" {

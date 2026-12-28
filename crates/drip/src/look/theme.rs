@@ -211,7 +211,7 @@ fn parts_with(look: &Look, sight: &Sight, name: i64) -> Vec<String> {
         let own = &node.look;
         let mut all = vec![own.fill, own.gradient, own.border_color, own.shadow_color];
         match &node.content {
-            Some(Content::Text(text)) => {
+            Some(Content::Text(text) | Content::Counting { words: text, .. }) => {
                 all.extend(
                     text.pieces
                         .iter()

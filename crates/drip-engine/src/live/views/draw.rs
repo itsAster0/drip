@@ -384,6 +384,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.settle_fields();
             self.settle_drags();
             let mut tree = self.views.tree.take().expect("no frame is inside another");
+            tree.set_now(self.sources.now);
             good = self.draw(out, &mut tree, measure);
             self.views.tree = Some(tree);
             // What an `on` does and a fetch that begins now are on the screen in the same frame.
@@ -417,7 +418,6 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.sync_paints(&mut tree);
         tree.set_colors(self.views.looks.colors());
         tree.set_light(self.views.looks.is_light(tree.behind_bars()));
-        tree.set_now(self.sources.now);
         let cross = if peeks.is_none()
             && let (Some((from_num, from_root, from_look)), Some((to_num, to_root, to_look))) =
                 (shown_page, curr_page)
@@ -2203,6 +2203,11 @@ impl<I: Interpreter + Draws> Live<I> {
                         _ => {}
                     }
                 }
+                if means == Means::Counting {
+                    // Only a new one can begin at its `from`.
+                    let old = before.is_some() || self.views.in_old_row;
+                    part.of = if old { tree::RESTS } else { NONE };
+                }
                 if self.views.coming {
                     let _ = tree.comes(part.node);
                 }
@@ -2895,8 +2900,10 @@ impl<I: Interpreter + Draws> Live<I> {
         let one = self.views.view_mut(view);
         (one.root, one.worn) = (node, worn);
         let coming = std::mem::replace(&mut self.views.coming, came);
+        let around = std::mem::replace(&mut self.views.in_old_row, !came);
         self.redraw(out, tree, view, false);
         self.views.dress_those_again(tree);
+        self.views.in_old_row = around;
         self.views.coming = coming;
     }
 }

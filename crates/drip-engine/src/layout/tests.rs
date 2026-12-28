@@ -3949,3 +3949,53 @@ fn shaders_and_paints_wire_roundtrip_and_validation() {
     0u8.put(&mut bad_nested); // 0 uniforms
     assert!(screen.apply(&bad_nested).is_err());
 }
+
+#[test]
+fn a_count_arrives_and_a_bad_one_is_refused() {
+    let mut tree = window(400, 800);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let motion = tree.motion_for(Motion::Time {
+        ms: 400.0,
+        curve: [0.25, 0.1, 0.25, 1.0],
+    });
+    let count = Count {
+        motion,
+        to: 85.5,
+        decimals: 1,
+        digits: "0123456789".into(),
+        point: ".".into(),
+        after: "%".into(),
+        ..Count::default()
+    };
+    let Content::Text(words) = words("85.5%") else {
+        unreachable!()
+    };
+    let content = Content::Counting {
+        words: words.clone(),
+        reach: Reach::new(&tree, &count, None),
+        count: Box::new(count.clone()),
+    };
+    let node = put_leaf(&mut tree, WINDOW, content, Values::default());
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    let Some(Content::Counting {
+        words: w, count: c, ..
+    }) = &screen.nodes[&node].content
+    else {
+        panic!("{:?}", screen.nodes[&node].content);
+    };
+    assert_eq!((w, &**c), (&words, &count));
+
+    let mut refuses = |change: &dyn Fn(&mut Count)| {
+        let mut bad = count.clone();
+        change(&mut bad);
+        let mut block = vec![1, change::COUNTING];
+        node.put(&mut block);
+        words.put(&mut block);
+        bad.put(&mut block);
+        screen.apply(&block).is_err()
+    };
+    assert!(!refuses(&|_| {}));
+    assert!(refuses(&|it| it.motion = 99));
+    assert!(refuses(&|it| it.digits = "01234".into()));
+}
