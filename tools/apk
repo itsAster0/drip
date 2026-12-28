@@ -48,7 +48,8 @@ if [ "$kind" != release ]; then
   wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
-  cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/sockets* plugins/unlock* plugins/camera $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
+  cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/sounds* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/sockets* plugins/unlock* plugins/camera $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
+  cp -r android/demo/sounds out/apps
   cp crates/drip/tests/native/main.drip out/apps/native.drip
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
@@ -170,6 +171,8 @@ else
   tools/android-newer out/debug-dex/classes*.dex
   "$drip" built out/updates/main.drip $manifest out/lib/*/libdrip.so out/debug-dex/classes*.dex
   # Not `debuggable`: Android would never compile it, and the tests would see a list that lags as on no phone.
+  cp -r out/apps/sounds "out/$kind-assets"
+  printf broken > "out/$kind-assets/sounds/broken.wav"
   pack demo $manifest out/debug-dex "out/$kind-assets" out
   [ "$(echo $(traces demo))" = "$brings" ] || { echo "of $brings the demo only has" $(traces demo); exit 1; }
   # The tests may use what is `internal` in the renderer.

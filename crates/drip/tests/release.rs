@@ -3248,3 +3248,57 @@ fn short_sound_files_have_a_shared_budget_and_unique_names() {
     }
     refuses("12 files");
 }
+
+#[test]
+fn sound_names_follow_the_build_on_the_phone() {
+    let app = Project::new("sound-release");
+    for file in [
+        "sounds.drip",
+        "sounds_android/sounds_android.drip",
+        "sounds_android/native/SoundsAnswer.kt",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins")
+            .join(file);
+        app.write(
+            &format!("plugins/{file}"),
+            &std::fs::read_to_string(path).unwrap(),
+        );
+    }
+    let guarded = r#"use sounds
+fn main() { if has sound "tick" { Sounds.play("tick") } }
+"#;
+    app.write("app.drip", guarded);
+    app.release();
+    app.write("sounds/tick.wav", "cue");
+    let direct = "use sounds\nfn main() { Sounds.play(\"tick\") }\n";
+    app.write("app.drip", &direct.replace("tick", "tik"));
+    for args in [
+        vec!["check", "app.drip"],
+        vec!["build", "app.drip", "module"],
+    ] {
+        let (ok, text) = app.drip(&args);
+        assert!(
+            !ok && text.contains("tik") && text.contains("tick"),
+            "{text}"
+        );
+    }
+    app.write("app.drip", direct);
+    let said = app.release();
+    assert!(
+        said.contains("build 1") && said.contains("the file sounds/tick is missing"),
+        "{said}"
+    );
+    app.write(
+        "app.drip",
+        &guarded.replace("fn main() {", "state n = 0\nfn main() { n += 1\n"),
+    );
+    let said = app.release();
+    assert!(said.contains("Over the air to build 1:"), "{said}");
+    app.write(
+        "app.drip",
+        &format!("{direct}test \"a cue\" {{ main()\n check(calls(Sounds.play) == 1) }}\n"),
+    );
+    let (ok, text) = app.drip(&["test", "app.drip"]);
+    assert!(ok, "{text}");
+}
