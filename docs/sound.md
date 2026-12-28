@@ -6,7 +6,7 @@ player need files, web audio, controls, titles and progress. Courses, recorded
 talks and audiobooks need speed and continuous play. Apps choose scores, chapters
 and order. Recording needs its own microphone grant and lifetime in a later plugin.
 
-## Short cues
+## Short cues (built)
 
 `use sounds` gives `Sounds.play("tick")`, a tell like Feel.select(). Test with
 `check(calls(Sounds.play) == 1)` and an empty test answer. Use device volume.
@@ -16,11 +16,12 @@ AudioAttributes.USAGE_ASSISTANCE_SONIFICATION. Drop cold or excess cues.
 Require window focus. Skip silent, vibrate, disabled sound effects and call
 modes. Take no audio focus. Stop voices on hiding or headphone removal.
 
-Add public plugin asset declarations. Like pictures and icons, check literal names
+Put files directly in `sounds/`. Use unique names without the extension in scripts.
+Like pictures and icons, check literal names
 at build time and include each in the [release list and has](release.md). Reject
-unknown names. Store uncompressed in the APK for AssetManager.openFd. Accept
+unknown names. Guard an optional cue with `if has sound "tick" { Sounds.play("tick") }`. Store uncompressed in the APK for AssetManager.openFd. Accept
 whatever SoundPool decodes including Ogg, MP3 and WAV. At most 12 clips, 3 s
-and 512 KiB per file, 3 MiB total. Check decoded PCM too (under SoundPool's
+and 512 KiB per file, 3 MiB total. Android checks duration and decoded PCM before loading (under SoundPool's
 1 MB per sample to avoid truncation, 4 MiB total). No downloads for cues.
 
 ## One player

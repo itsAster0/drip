@@ -1,3 +1,4 @@
+use sounds
 // Line chart with axes, gauge, timeline and dashed border for emulator and `drip test` checks.
 
 let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
@@ -26,7 +27,10 @@ screen Overview() {
     column(width: .fill, pad: 16, gap: 16) {
       row(width: .fill, justify: .between, align: .center) {
         text("Charts", .title)
-        button("Boost") { health = if health < 90 { 92.0 } else { 76.0 } }
+        button("Boost") {
+          health = if health < 90 { 92.0 } else { 76.0 }
+          Sounds.play("tick")
+        }
       }
 
       // 1. Line chart with axes, gradient fill, dashed target line, radial peak dot and following labels.
@@ -185,5 +189,6 @@ test "charts shows axes, gauge, timeline and updates on boost" {
   check(shows("Plan") && shows("Build") && shows("Test") && shows("Ship"))
   check(shows("Target rainfall: 75 mm"))
   press("Boost")
+  check(calls(Sounds.play) == 1)
   check(shows("92%"))
 }
