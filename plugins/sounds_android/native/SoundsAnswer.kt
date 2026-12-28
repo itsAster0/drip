@@ -17,6 +17,10 @@ import drip.plugin.App
 import plugin.sounds.Sounds
 
 private const val VOICES = 4
+
+/** A cue that comes later than this after its tap would sound like a mistake. */
+private const val LATE = 250L
+
 private data class Clip(val id: Int, val millis: Long)
 
 class SoundsAnswer(private val app: App) : Sounds {
@@ -24,7 +28,10 @@ class SoundsAnswer(private val app: App) : Sounds {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var pool: SoundPool? = null
     private val ready = mutableMapOf<String, Clip>()
-    private val voices = mutableMapOf<Int, Long>()
+    internal val voices = mutableMapOf<Int, Long>()
+
+    // The last cue that was asked for while it was loading, and until when it may still begin.
+    private var waiting: Pair<String, Long>? = null
 
     override fun play(name: String) {
         val screen = app.activity ?: return
@@ -37,11 +44,13 @@ class SoundsAnswer(private val app: App) : Sounds {
     internal fun playNow(name: String): Int {
         if (app.activity?.hasWindowFocus() != true) return 0
         if (pool == null) app.whileVisible(::start)
-        val clip = ready[name] ?: return 0
         if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || audio.mode != AudioManager.MODE_NORMAL ||
             Settings.System.getInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, 1) == 0
         ) return 0
         val now = SystemClock.elapsedRealtime()
+        val clip = ready[name]
+        waiting = if (clip == null) name to now + LATE else null
+        if (clip == null) return 0
         voices.values.removeAll { it <= now }
         if (voices.size >= VOICES) return 0
         val stream = pool?.play(clip.id, 1f, 1f, 1, 0, 1f) ?: return 0
@@ -67,6 +76,7 @@ class SoundsAnswer(private val app: App) : Sounds {
         worker.post { load(sounds) }
         return {
             context.unregisterReceiver(noisy)
+            waiting = null
             ready.clear()
             voices.keys.forEach { sounds.stop(it) }
             voices.clear()
@@ -82,7 +92,11 @@ class SoundsAnswer(private val app: App) : Sounds {
         sounds.setOnLoadCompleteListener { _, id, status ->
             val clip = pending.remove(id)
             if (clip != null && status == 0) app.main {
-                if (pool === sounds) ready[clip.first] = Clip(id, clip.second)
+                if (pool === sounds) {
+                    ready[clip.first] = Clip(id, clip.second)
+                    val (name, until) = waiting ?: return@main
+                    if (name == clip.first && SystemClock.elapsedRealtime() <= until) playNow(name)
+                }
             }
         }
         val assets = context.assets

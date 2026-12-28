@@ -28,6 +28,16 @@ val soundTests: List<Pair<String, World.() -> Unit>> = listOf(
                 app.visibility(true)
                 same(0, sounds.playNow("tick"), "cold")
             }
+            // It plays by itself once it's loaded. A busy phone can need longer than it may be late.
+            check((1..5).any {
+                main {
+                    app.visibility(false)
+                    app.visibility(true)
+                    sounds.playNow("tick")
+                }
+                Thread.sleep(400)
+                main { sounds.voices.isNotEmpty() }
+            }) { "the cold cue never played" }
             until("a SoundPool stream") { sounds.playNow("tick") > 0 }
             main {
                 same(0, sounds.playNow("missing"))

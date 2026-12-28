@@ -12,7 +12,8 @@ and order. Recording needs its own microphone grant and lifetime in a later plug
 `check(calls(Sounds.play) == 1)` and an empty test answer. Use device volume.
 Leave out per-cue volume until several kinds of apps need separate mixes.
 A single media player would delay taps. Preload with SoundPool, four voices,
-AudioAttributes.USAGE_ASSISTANCE_SONIFICATION. Drop cold or excess cues.
+AudioAttributes.USAGE_ASSISTANCE_SONIFICATION. Drop excess cues. A cue that is
+still loading plays within 250 ms of its tap or not at all.
 Require window focus. Skip silent, vibrate, disabled sound effects and call
 modes. Take no audio focus. Stop voices on hiding or headphone removal.
 
