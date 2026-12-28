@@ -1,0 +1,36 @@
+// `on back` on a phone: a tab, a form with steps, a dialog over it, and a block with a bug.
+
+state tab = 0
+state step = 0
+state asks = false
+state broken = false
+state few = [1]
+
+screen Home() {
+  if tab != 0 {
+    on back { tab = 0 }
+  }
+  column(width: .fill, height: .fill, pad: .medium, gap: .small) {
+    text("tab {tab}")
+    button("Week") { tab = 1 }
+    button("Form") { go(Form()) }
+  }
+}
+
+screen Form() {
+  if step > 0 {
+    on back { step -= 1 }
+  }
+  column(width: .fill, height: .fill, pad: .medium, gap: .small) {
+    text("step {step}")
+    button("Further") { step += 1 }
+    button("Ask") { asks = true }
+    button("Break") { broken = true }
+    if broken {
+      on back { step = few[9] }
+    }
+  }
+  dialog(asks, () => { asks = false }) { text("Lies over it") }
+}
+
+fn main() { open(Home()) }

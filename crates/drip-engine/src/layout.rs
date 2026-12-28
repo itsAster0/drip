@@ -457,6 +457,8 @@ pub struct Tree {
     paints: Field<Vec<ShaderFill>>,
     /// Whether the page is light, for the letters of the phone's own bars. Not known before the first theme.
     light: Field<Option<bool>>,
+    /// Whether the app does something with the phone's back.
+    takes_back: Field<bool>,
     /// Effective `(unit, font_scale)` sent to the renderer when display scaling is active.
     scale: Field<Option<[f32; 2]>>,
     /// The renderer has begun again and has no tables.
@@ -622,6 +624,7 @@ impl Tree {
             shaders_dev: false,
             paints: Field::new(Vec::new()),
             light: Field::new(None),
+            takes_back: Field::new(false),
             scale: Field::new(None),
             bare: false,
             focus: None,
@@ -1448,6 +1451,10 @@ impl Tree {
 
     pub fn set_light(&mut self, light: bool) {
         self.light.set(Some(light));
+    }
+
+    pub fn set_takes_back(&mut self, takes: bool) {
+        self.takes_back.set(takes);
     }
 
     pub fn set_scale(&mut self, unit: f32, font_scale: f32) {

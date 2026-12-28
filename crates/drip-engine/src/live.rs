@@ -1561,6 +1561,9 @@ impl<I: Interpreter> Live<I> {
                 .used
                 .saturating_add(task.used.saturating_mul(calls.count() as u64));
         }
+        if end == End::Bug {
+            self.views.bug_in(task.number);
+        }
         out.say(Out::Ended {
             task: task.number,
             end,

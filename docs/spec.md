@@ -664,6 +664,7 @@ on change(next_class, after: 300ms) { alerts.show(next_class) }
 on open { wait(350ms)  warm = true }          // only in a screen or a view
 ```
 
+- `on back { }` takes the phone's back while it's there, also in an `if` of a screen or a view. See [the phone's back](views.md#the-phones-back).
 - At the top of a file, `on` works for as long as the app runs. In a screen or view, it works while that is
   shown, and what it waits for is cancelled after that.
 - A tap runs to its end, also when its screen has closed. Changes to state that is gone are dropped.

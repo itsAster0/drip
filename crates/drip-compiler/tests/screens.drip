@@ -746,3 +746,23 @@ test "a long press picks a song" {
   press("Red")
   check(favourites.len == 0)
 }
+
+state step = 0
+
+screen Steps3() {
+  text("Step {step}")
+  button("Further") { step += 1 }
+  if step > 0 {
+    on back { step -= 1 }
+  }
+}
+
+test "back goes one step back before it closes the screen" {
+  open(Songs())
+  go(Steps3())
+  press("Further")
+  press_back()
+  check(shows("Step 0"))
+  press_back()
+  check(shows("Blue"))
+}

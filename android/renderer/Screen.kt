@@ -36,6 +36,7 @@ internal class Screen(
     val phones: Map<String, PhoneMaker>,
     deliver: (ByteBuffer) -> Unit,
     private val light: (Boolean) -> Unit,
+    private val takesBack: (Boolean) -> Unit,
 ) {
     val events = Events(deliver)
 
@@ -253,6 +254,7 @@ internal class Screen(
                 reshader(root)
             }
             LIGHT -> light(change.flag)
+            TAKES_BACK -> takesBack(change.flag)
             SCALE -> (change.value as FloatArray).let { scale(it[0], it[1]) }
             ZOOM -> (change.value as FloatArray).let { (view as BoxPart).zooms(it[0], it[1]) }
             OFFERS -> {

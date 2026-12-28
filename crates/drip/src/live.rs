@@ -1075,6 +1075,13 @@ fn once(
                             (last.places, last.fetch) = (asker.places, asker.fetch);
                         }
                     }
+                    ("screen.press_back", _) => {
+                        draw(&mut live, &mut said, &mut window, &mut meter);
+                        meter.begin(&live, call, "press_back()".into());
+                        live.deliver(&mut said, &[8]).expect("it's an event");
+                        asked.insert(call, Asked::Drawn);
+                        timers.quiet(call, *now);
+                    }
                     ("screen.drawn", _) => {
                         meter.begin(&live, call, "open".into());
                         draw(&mut live, &mut said, &mut window, &mut meter);

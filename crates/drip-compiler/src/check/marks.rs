@@ -76,6 +76,8 @@ pub(crate) const HAPPEN: &str =
 pub(crate) const SHADER: &str =
     "Paints a box or a canvas figure on the graphics chip using a pure function";
 pub(crate) const ON_OPEN: &str = "Happens once, when this is shown for the first time";
+pub(crate) const ON_BACK: &str =
+    "Happens when the user goes back with the phone while this is shown, and then the page stays";
 pub(crate) const SHARED: &str = "Pairs this part with one of the same key that leaves in the same redraw, so it moves from there";
 pub(crate) const MARK: &str = "Names this part so `scroll.show(key)` can scroll to it";
 

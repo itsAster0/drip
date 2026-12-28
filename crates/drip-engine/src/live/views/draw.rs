@@ -243,7 +243,7 @@ impl<I: Interpreter> Live<I> {
 
     /// Closes the screen `from`, or the last one for 0. When that one is gone already, someone was quicker, and no other screen has to go
     /// for it.
-    fn go_back(&mut self, out: &mut impl Outside, from: u64, answer: Option<Held>) {
+    pub(super) fn go_back(&mut self, out: &mut impl Outside, from: u64, answer: Option<Held>) {
         let screens = &self.views.screens;
         let at = match from {
             0 => screens.len().checked_sub(1),
@@ -373,6 +373,7 @@ impl<I: Interpreter + Draws> Live<I> {
         measure: &mut dyn Measure,
     ) -> Result<Vec<u8>, Mistake> {
         let mut good = Ok(());
+        self.back_again(out);
         for _ in 0..ROUNDS {
             // Before drawing takes the tree, because screens that close leave it. Whoever asked one goes on right away.
             for _ in 0..ROUNDS {
@@ -411,7 +412,9 @@ impl<I: Interpreter + Draws> Live<I> {
             layout::CrossShare::None
         };
         let less_motion = self.views.less_motion();
+        let takes_back = self.views.takes_back();
         let mut tree = self.views.tree.take().expect("drawing gave it back");
+        tree.set_takes_back(takes_back);
         if std::mem::take(&mut self.views.shaders_dirty) {
             tree.set_shaders(self.views.looks.shaders.clone(), self.views.warn_shaders);
         }
@@ -561,18 +564,15 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Tap { node, at }) => self.tap(out, node, at),
             Some(Event::Long(node)) => self.hold(out, node),
             Some(Event::Backs { on, from_right }) => {
-                // What lies over a screen just closes.
-                let shows = on && self.views.screens.len() > 1 && self.views.on_top().is_none();
+                // What lies over a screen just closes, and after an `on back` the page is still there.
+                let shows = on
+                    && self.views.screens.len() > 1
+                    && self.views.on_top().is_none()
+                    && !self.views.has_on_back();
                 self.views.peeks = shows.then_some(from_right);
             }
             Some(Event::Arrives(node)) => self.arrived(out, node),
-            Some(Event::Back) => match self.views.on_top() {
-                Some(node) => self.call_part(out, node, 0),
-                None => {
-                    self.go_back(out, 0, None);
-                    self.settle(out);
-                }
-            },
+            Some(Event::Back) => self.press_back(out),
             Some(Event::Drag {
                 node, state, by, ..
             }) => self.dragged(out, node, state, by),
@@ -661,7 +661,7 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     /// Calls a function without inputs that a part was told, the `which`th one. It takes no second one while that runs.
-    fn call_part(&mut self, out: &mut impl Outside, node: Id, which: usize) {
+    pub(super) fn call_part(&mut self, out: &mut impl Outside, node: Id, which: usize) {
         if self.is_busy(node) {
             return;
         }

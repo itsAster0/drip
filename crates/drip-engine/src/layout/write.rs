@@ -37,6 +37,7 @@ pub(super) mod change {
     pub const SHADERS: u8 = 29;
     pub const PAINTS: u8 = 30;
     pub const COUNTING: u8 = 31;
+    pub const TAKES_BACK: u8 = 32;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -91,6 +92,11 @@ impl Tree {
         {
             change::LIGHT.put(&mut out);
             light.put(&mut out);
+        }
+        // A new renderer leaves it to Android at first.
+        if self.takes_back.take_changed() || bare && self.takes_back.now {
+            change::TAKES_BACK.put(&mut out);
+            self.takes_back.now.put(&mut out);
         }
         if let Some([unit, font_scale]) = self.scale.now
             && (self.scale.take_changed() || bare)

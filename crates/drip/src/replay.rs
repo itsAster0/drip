@@ -1020,7 +1020,7 @@ fn said(name: &str) -> &str {
         "typed" => "types into",
         "submit" => "the enter key in",
         "focus" => "the focus leaves",
-        "back" => "back()",
+        "back" => "press_back()",
         "backs" => "the back gesture begins or ends",
         "pictured" => "the picture came for",
         "rests" | "arrives" => "comes to rest:",

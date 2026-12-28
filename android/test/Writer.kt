@@ -148,6 +148,8 @@ class Writer {
 
     fun share(to: Int, from: Int, motion: Int = 0, along: Int = 0) = u8(25).i32(to).i32(from).u16(motion).u8(along)
 
+    fun takesBack(takes: Boolean) = apply { u8(32).bool(takes) }
+
     fun marks(node: Int, vararg items: Pair<Int, Boolean>) = apply {
         u8(26).i32(node).u16(items.size)
         for ((at, past) in items) i32(at).bool(past)

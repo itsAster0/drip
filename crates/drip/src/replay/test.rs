@@ -201,7 +201,7 @@ impl Test<'_, '_> {
                     self.says(write_to(text, by));
                     field = Some((self.out.len() - 1, way, by));
                 }
-                What::Back => self.says("back()"),
+                What::Back => self.says("press_back()"),
                 What::Happens { event, inputs } => {
                     let line = self.happens(event, inputs);
                     let cannot =

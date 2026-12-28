@@ -1604,6 +1604,8 @@ pub fn visible(what: text) -> bool { }
 pub fn press(what: text, by: text = "") { touched += 1 }
 /// The same with a long press, for a `hold`.
 pub fn press_long(what: text, by: text = "") { touched += 1 }
+/// Presses the phone's back: it closes what lies over the screen, runs an `on back`, or closes the screen.
+pub fn press_back() { touched += 1 }
 /// Writes this into the first field, or into the one that shows `by`, such as its hint, or that is closest to that text.
 pub fn write(what: text, by: text = "") { touched += 1 }
 pub fn open<T>(screen: Screen<T>) { touched += 1 }

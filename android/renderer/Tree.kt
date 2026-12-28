@@ -74,6 +74,7 @@ internal const val SCALE = 28
 internal const val SHADERS = 29
 internal const val PAINTS = 30
 internal const val SHOW_COUNT = 31
+internal const val TAKES_BACK = 32
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -251,7 +252,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 if (name !in phones) fail("this app has no view \"$name\"", nameAt)
                 changes += Change(kind, node, PhoneData(name, raw()))
             }
-            LIGHT -> changes += Change(kind, null, flag = bool())
+            LIGHT, TAKES_BACK -> changes += Change(kind, null, flag = bool())
             SCALE -> changes += Change(kind, null, floatArrayOf(f32(0.001f, 100f, "a unit"), f32(0.001f, 100f, "a font scale")))
             ZOOM -> {
                 val node = child()

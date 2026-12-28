@@ -26,6 +26,8 @@ pub(super) enum When {
     Drag,
     /// When a scroll crosses a threshold in units.
     Past,
+    /// When the user presses the phone's back. `backs.rs` finds the one that hears it.
+    Back,
 }
 
 /// Where the inputs of each are. The site is the first.
@@ -55,7 +57,7 @@ impl When {
     /// Where the name of the start that calls its block is.
     fn start(self) -> usize {
         match self {
-            When::Open => 1,
+            When::Open | When::Back => 1,
             When::Every | When::Sent => 2,
             When::Change | When::Drag | When::Past => 3,
         }
@@ -87,6 +89,17 @@ pub(super) struct On {
     pub past: bool,
     /// For `When::Sent`: the event name currently counted in `Views::sent_counts`.
     sent: Option<String>,
+}
+
+impl On {
+    /// Its last run.
+    pub fn task(&self) -> u64 {
+        self.task
+    }
+
+    pub fn ran(&mut self, task: u64) {
+        self.task = task;
+    }
 }
 
 impl Views {
@@ -354,11 +367,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 let view = self.views.view(on.view);
                 let label = match on.when {
                     When::Sent => view.tale.text(on.line as usize, EFFECT).to_owned(),
-                    _ => {
-                        let start = self.vm.text(view.start);
-                        let name = start.strip_prefix("view ").unwrap_or(start);
-                        name.rsplit_once('.').map_or(name, |(_, s)| s).to_owned()
-                    }
+                    _ => self.name_of_view(on.view),
                 };
                 let kind = match on.when {
                     When::Open => "open",
@@ -367,6 +376,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     When::Sent => "sent",
                     When::Drag => "drag",
                     When::Past => "past",
+                    When::Back => "back",
                 };
                 self.last_on = Some((kind, label));
             }
@@ -381,6 +391,13 @@ impl<I: Interpreter + Draws> Live<I> {
             any = true;
         }
         any
+    }
+
+    #[cfg(feature = "slow")]
+    pub(super) fn name_of_view(&self, v: u32) -> String {
+        let start = self.vm.text(self.views.view(v).start);
+        let name = start.strip_prefix("view ").unwrap_or(start);
+        name.rsplit_once('.').map_or(name, |(_, s)| s).to_owned()
     }
 
     /// An effect sent something, which all `starts` at the top of a file and all views that wrote an `on` for it hear.

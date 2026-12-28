@@ -126,6 +126,37 @@ bottom counts as well as a `tab_bar`.
 
 `back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 
+### The phone's back
+
+The phone's back closes what lies over the screen, or else the screen. `on back { .. }` in a screen or a view takes that press instead:
+
+```
+state tab = 0
+
+screen Library() {
+  if tab != 0 {
+    on back { tab = 0 }
+  }
+  text("tab {tab}")
+  button("Shelves") { tab = 1 }
+}
+```
+
+- **It counts only while it is there**, so an `if` around it says when. That needs no word of its own, such as `on back(when: ..)`, and the
+  engine knows before the press whether anybody wants it. Android has to know that from version 13 on. Any other `on` still stands at the top
+  of a view: what `on open` or `on every` should mean in an `if` that comes and goes isn't plain to see, and a small view says it.
+- **The innermost one runs**, and of several next to each other the last one, as what is drawn last lies on top. Only one runs. In a `pager`,
+  only those on the page that can be seen count.
+- **A `dialog`, a `sheet` and whatever else is made with `above` closes first.** An `on back` inside it comes before that, because it's further in:
+  so a sheet with steps goes one step back.
+- **`back()` in a script doesn't ask it.** So a button "Close" closes, and the block itself can end with `back()` after a question.
+- **Nobody gets locked in.** When the block has a bug, the same press goes on to what it would have done without it: the next `on back` around it, or
+  the page closes. A press while the block still waits, such as for the network, does the same. A question that it asks lies over the page and closes first.
+- **No page moves with the gesture**, because this one stays. The block runs when the user goes through with it.
+- **Android leaves the app by itself** when there is no page to go back to and no `on back`, and shows on the way what is behind. The app then
+  goes on where it was when the user comes back soon, as after the home button. On Android 12 and older the app closes by its own `back`.
+- In a test, `press_back()` presses it. `back()` there closes the screen, as anywhere else. `has on.back` says whether the build that a user has can do it.
+
 **Handlers** are functions, kept by the engine with the part. A tap starts a task that calls it. It took its `let`s along when the part was
 drawn, and reads `state` new each time. A button takes no second tap while its task runs.
 
@@ -490,6 +521,7 @@ view SongRow(name: text) {
 | `on open` | Once, after the view was drawn for the first time. Not again when it's scrolled back or shown again |
 | `on every(10s)` | While the view can be seen. Under another screen no time runs, and what is due when it comes back runs at once |
 | `on change(value)` | When the value was another one while drawing. With `after:`, once it stayed the same for that long |
+| `on back` | When the user goes back with the phone while the view is there. See [the phone's back](#the-phones-back) |
 | `on Push.opened { note => }` | As long as the view is there, also under another screen, so nothing gets lost |
 
 - A block never runs twice at the same time. What comes meanwhile waits.
@@ -1016,6 +1048,7 @@ test "a tap adds one" {
 - **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text: first
   by what holds both, such as the row, then by distance. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
 - **`press_long("Blue")`** does the same with a [long press](#a-long-press).
+- **`press_back()`** presses [the phone's back](#the-phones-back).
 - **`write("Ada", by: "Your name")`** types into the field that shows this text, such as its hint, or else into the one closest to it. Without
   `by`, it's the first one. It replaces what is there, and a field that is `disabled` stops the test.
 - **`open`, `press`, `write` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the

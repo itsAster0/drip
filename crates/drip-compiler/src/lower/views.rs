@@ -1361,6 +1361,7 @@ impl<'t> Lower<'t> {
             "toast",
             "press",
             "press_long",
+            "press_back",
             "write",
             "shows",
             "visible",
@@ -1476,6 +1477,10 @@ impl<'t> Lower<'t> {
                     _ => "There is no such field on the screen to write into",
                 });
                 self.begin(yes);
+                Some((vec![], Type::Nil))
+            }
+            "press_back" => {
+                self.ask("screen.press_back".into(), vec![], &Type::Nil);
                 Some((vec![], Type::Nil))
             }
             "visible" => {

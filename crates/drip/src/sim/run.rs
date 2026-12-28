@@ -850,6 +850,21 @@ fn run_with_probe(
                                 spot,
                             });
                         }
+                        ("screen.press_back", _) => {
+                            draw(&mut sim.live, &mut sim.said, &mut sim.window);
+                            consecutive.clear();
+                            if let Some(log) = rlog.as_deref_mut() {
+                                let ms = sim.now.as_millis() as u64;
+                                log.events.push(ReplayEvent::Back { ms });
+                            }
+                            steps.push(Step {
+                                text: "press Back".into(),
+                                spot: None,
+                            });
+                            let _ = sim.live.deliver(&mut sim.said, &[8]);
+                            sim.asked.insert(call, Asked::Drawn);
+                            sim.timers.quiet(call, sim.now);
+                        }
                         ("screen.drawn", _) => {
                             draw(&mut sim.live, &mut sim.said, &mut sim.window);
                             if sim.live.shows_something() {
@@ -2365,6 +2380,12 @@ fn run_clean_prefix(
                     (name, [Value::Int(delay), ..]) if name.starts_with(ANSWERED) => {
                         timers.after(call, *delay, *now);
                         answers.insert(call);
+                    }
+                    ("screen.press_back", _) => {
+                        draw(&mut live, &mut said, &mut window);
+                        let _ = live.deliver(&mut said, &[8]);
+                        asked.insert(call, Asked::Drawn);
+                        timers.quiet(call, *now);
                     }
                     ("screen.drawn", _) => {
                         draw(&mut live, &mut said, &mut window);

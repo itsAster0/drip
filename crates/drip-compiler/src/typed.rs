@@ -553,6 +553,8 @@ pub struct On {
 pub enum Event {
     /// `on open`
     Open,
+    /// `on back`
+    Back,
     /// `on Push.opened`: an effect and one of its parts.
     Effect(Id, usize),
     /// `on courses.changed`, `on every(1s)` or `on drag.end`.
@@ -796,7 +798,7 @@ pub enum ExprKind {
     Has(Id, Option<usize>),
     /// A bundled font, picture or icon of the app.
     HasAsset(crate::tree::AssetKind, String),
-    /// An engine capability (`canvas`, `labels`, `arranged`, `shader`, `hold`, `look.<field>`, `Display.use`, `scroll.past`, `scroll.show`).
+    /// An engine capability (`canvas`, `labels`, `arranged`, `shader`, `hold`, `look.<field>`, `Display.use`, `on.back`, `scroll.past`, `scroll.show`).
     HasCap(String),
     Fail {
         /// An error, or a text that becomes `.Failed`.

@@ -26,7 +26,7 @@ class Renderer(
     private val texts = Texts(activity, colours)
     private val measuring = Measuring(texts)
     private val tree = Tree(texts, phones.keys)
-    internal val screen = Screen(activity, tree.window, texts, colours, phones, deliver, ::bars)
+    internal val screen = Screen(activity, tree.window, texts, colours, phones, deliver, ::bars, ::takeBack)
 
     /** The window, which is node 0. */
     val view: View get() = screen.root
@@ -37,7 +37,7 @@ class Renderer(
      */
     var mirrored: Boolean? by screen::mirrored
 
-    /** Fills the activity's window, behind the bars and the keyboard too, and takes over its back. For `onCreate`. */
+    /** Fills the activity's window, behind the bars and the keyboard too, and takes over its back while the app does something with it. For `onCreate`. */
     fun open() {
         val window = activity.window
         @Suppress("DEPRECATION")
@@ -59,9 +59,6 @@ class Renderer(
         window.decorView.setOnGenericMotionListener { _, event ->
             event.actionMasked == MotionEvent.ACTION_SCROLL && view.dispatchGenericMotionEvent(event)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            forget = From33.takeBack(activity, screen)
-        }
     }
 
     /** Dark letters in Android's bars on a light page. */
@@ -78,7 +75,17 @@ class Renderer(
         }
     }
 
-    private var forget = {}
+    private var forget: (() -> Unit)? = null
+
+    /**
+     * From Android 13 on, Android has to know before a press whether the app does something with it. Without that it leaves the app by itself,
+     * and shows what is below the app while the finger still moves.
+     */
+    private fun takeBack(takes: Boolean) {
+        if (Build.VERSION.SDK_INT < 33 || takes == (forget != null)) return
+        forget?.invoke()
+        forget = if (takes) From33.takeBack(activity, screen) else null
+    }
 
     /**
      * Tells where each scroll is, and nothing after that. For another renderer of the same engine, which goes on from there. This one
@@ -86,7 +93,7 @@ class Renderer(
      */
     fun close() {
         screen.close()
-        forget()
+        takeBack(false)
         // The activity can stay, with a `FailedPage`.
         activity.window.decorView.setOnGenericMotionListener(null)
     }

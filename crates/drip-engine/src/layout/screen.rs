@@ -51,6 +51,8 @@ pub struct Screen {
     pub focus: Id,
     /// Whether the page is light.
     pub light: Option<bool>,
+    /// Whether the app wants the phone's back. Else Android leaves the app.
+    pub takes_back: bool,
     /// Effective `(unit, font_scale)` from `scale` changes.
     pub scale: Option<[f32; 2]>,
     /// The names of the views that plugins bring. `None` allows all.
@@ -82,6 +84,7 @@ impl Screen {
             paints: Vec::new(),
             focus: WINDOW,
             light: None,
+            takes_back: false,
             scale: None,
             phones: None,
             changes: 0,
@@ -444,6 +447,7 @@ impl Screen {
             }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
+            change::TAKES_BACK => self.takes_back = bool::get(r)?,
             change::SCALE => {
                 let unit = f32::get_within(r, 0.001, 100.0)?;
                 let font_scale = f32::get_within(r, 0.001, 100.0)?;

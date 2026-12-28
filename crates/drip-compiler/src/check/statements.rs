@@ -1,6 +1,6 @@
 //! Bodies: statements, what they may change, and what leaves a block.
 
-use super::marks::{Means, ON_OPEN};
+use super::marks::{Means, ON_BACK, ON_OPEN};
 use super::values::{Role, a, expr, wrong};
 use super::walk::{Part, each_expr};
 use super::{Checker, Node, kept};
@@ -378,6 +378,14 @@ impl<'a> Checker<'a> {
             Node::On(it) => {
                 let on = self.within(id, |c| {
                     let (event, _, block) = c.on(it);
+                    if matches!(event, Event::Back) {
+                        c.error(
+                            "E075",
+                            it.event.span,
+                            "`on back` counts while something is shown, and nothing is drawn here",
+                            "write it in the screen or the view that it's for, such as in an `if` there",
+                        );
+                    }
                     let mut body = Body {
                         locals: std::mem::take(&mut c.ctx.locals),
                         block,
@@ -1370,6 +1378,14 @@ impl<'a> Checker<'a> {
             tree::StmtKind::Source(it) => self.local_source(it),
             tree::StmtKind::On(it) => {
                 let (event, names, body) = self.on(it);
+                if matches!(event, Event::Back) && !self.ctx.drawing {
+                    self.error(
+                        "E075",
+                        it.event.span,
+                        "`on back` counts while something is shown, and nothing is drawn here",
+                        "write it in the screen or the view that it's for, such as in an `if` there",
+                    );
+                }
                 StmtKind::On { event, names, body }
             }
             tree::StmtKind::Look(it) => StmtKind::Look(self.look(it)),
@@ -2542,10 +2558,14 @@ impl<'a> Checker<'a> {
     pub(super) fn event(&mut self, tree: &'a tree::Expr) -> (Event, Type) {
         let nothing = |c: &Self| (Event::Value(wrong(tree.span)), c.known(&Type::Wrong));
         if let Tree::Name(name) = &tree.kind
-            && name == "open"
+            && let "open" | "back" = &**name
         {
-            self.mark(tree.span, || Means::Word(ON_OPEN));
-            return (Event::Open, Type::Nil);
+            let back = name == "back";
+            self.mark(tree.span, || {
+                Means::Word(if back { ON_BACK } else { ON_OPEN })
+            });
+            let event = if back { Event::Back } else { Event::Open };
+            return (event, Type::Nil);
         }
         if let Tree::Member { of, name } = &tree.kind
             && let Some(super::values::Head::Decl(id)) = self.head(of)

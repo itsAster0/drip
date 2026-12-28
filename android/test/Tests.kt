@@ -1431,6 +1431,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "back" to {
+        show { takesBack(true) }
         key(KeyEvent.KEYCODE_BACK)
         heard("back")
     },

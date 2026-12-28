@@ -225,3 +225,253 @@ fn hold_and_action_on_one_part_do_not_build() {
     ));
     assert_eq!(said, "");
 }
+
+impl Phone {
+    /// Presses the phone's back, and says whether Android would leave the app.
+    fn back(&mut self) -> bool {
+        self.said.0.retain(|out| !matches!(out, Out::Leave));
+        self.send(&[8]);
+        self.said.0.iter().any(|out| matches!(out, Out::Leave))
+    }
+
+    /// Whether Android gives the app its back.
+    fn takes_back(&self) -> bool {
+        self.window.screen.takes_back
+    }
+
+    /// Answers each `wait`.
+    fn goes_on(&mut self) {
+        let waits = |out: &Out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        };
+        let calls: Vec<u64> = self.said.0.iter().filter_map(waits).collect();
+        self.said.0.retain(|out| !matches!(out, Out::Start { .. }));
+        for call in calls {
+            self.live.answer(&mut self.said, call, vec![]);
+        }
+        self.draw();
+    }
+}
+
+const TABS: &str = r#"
+state tab = 0
+state said = ""
+screen Home() {
+  if tab != 0 {
+    on back { tab = 0 }
+  }
+  text("tab {tab}")
+  button("Two") { tab = 1 }
+  button("Next") { go(Next()) }
+}
+screen Next() {
+  text("Next page")
+  button("Close") { back() }
+  on back { said = "{said}n" }
+  text("said {said}")
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn an_on_back_counts_only_while_it_is_there() {
+    let mut phone = Phone::new(TABS);
+    // On the first tab nothing hears it, so Android leaves the app by itself.
+    assert!(!phone.takes_back());
+    phone.press("Two");
+    assert!(phone.takes_back());
+    assert!(!phone.back());
+    assert!(phone.has("tab 0"), "{}", phone.window.screen);
+    assert!(!phone.takes_back());
+    assert!(phone.back());
+    assert!(phone.bugs().is_empty());
+}
+
+#[test]
+fn back_in_a_script_asks_no_on_back() {
+    let mut phone = Phone::new(TABS);
+    phone.press("Next");
+    assert!(phone.takes_back());
+    assert!(!phone.back() && !phone.back());
+    assert!(phone.has("said nn"), "{}", phone.window.screen);
+    phone.press("Close");
+    assert!(phone.has("tab 0"), "{}", phone.window.screen);
+    // The page below has none that is there, and it's the last one.
+    assert!(!phone.takes_back());
+}
+
+#[test]
+fn a_gesture_moves_no_page_when_an_on_back_hears_it() {
+    let mut phone = Phone::new(TABS);
+    phone.press("Two");
+    phone.press("Next");
+    let begins = [14, 1, 0];
+    phone.send(&begins);
+    // Else the page below would be there too.
+    assert!(!phone.has("tab 1"), "{}", phone.window.screen);
+    let mut nodes = phone.window.screen.nodes.values();
+    assert!(nodes.all(|it| it.follows.is_empty()));
+    assert!(!phone.back());
+    assert!(phone.has("said n"));
+    // Without one it shows.
+    let mut phone = Phone::new(&TABS.replace("on back { said", "on open { said"));
+    phone.press("Next");
+    phone.send(&begins);
+    assert!(phone.has("tab 0") && phone.has("Next page"));
+}
+
+const INNER: &str = r#"
+state said = ""
+state inner = true
+state open = false
+state deeper = false
+state page = 0
+view Inner(name: text) {
+  box {
+    text(name)
+    on back { said = "{said}{name}" }
+  }
+}
+screen Home() {
+  if inner {
+    Inner("a")
+    column { Inner("b") }
+  }
+  on back { said = "{said}1" }
+  on back { said = "{said}2" }
+  text("said {said}")
+  button("Inner") { inner = !inner }
+  button("Open") { open = true }
+  dialog(open, () => { open = false }) {
+    text("Lies over it")
+    button("Deeper") { deeper = true }
+    if deeper {
+      on back { deeper = false }
+    }
+  }
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn the_innermost_on_back_counts_or_the_last_one() {
+    let mut phone = Phone::new(INNER);
+    phone.back();
+    // Both views are inside the screen, and `b` was told after `a`.
+    assert!(phone.has("said b"), "{}", phone.window.screen);
+    phone.press("Inner");
+    phone.back();
+    assert!(phone.has("said b2"), "{}", phone.window.screen);
+}
+
+#[test]
+fn what_lies_over_the_screen_closes_first() {
+    let mut phone = Phone::new(INNER);
+    phone.press("Open");
+    phone.press("Deeper");
+    // One inside the dialog comes before the dialog itself.
+    phone.back();
+    assert!(phone.has("Lies over it") && phone.has("said "));
+    phone.back();
+    assert!(!phone.has("Lies over it") && phone.has("said "));
+    phone.back();
+    assert!(phone.has("said b"), "{}", phone.window.screen);
+}
+
+const BUGS: &str = r#"
+state kind = 0
+state said = ""
+state few = [1]
+view Wrong() {
+  if kind > 0 {
+    on back {
+      if kind == 2 { wait(1s) }
+      if kind == 3 { while kind == 3 { said = "x" } }
+      said = "wrong{few[7]}"
+    }
+  }
+  text("said {said}")
+}
+screen Home() {
+  button("Next") { go(Next()) }
+}
+screen Outer() {
+  on back { said = "outer" }
+  Wrong()
+}
+screen Next() {
+  Wrong()
+  button("Bug") { kind = 1 }
+  button("Later") { kind = 2 }
+  button("Endless") { kind = 3 }
+  button("Outer") { kind = 1  go(Outer()) }
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn a_bug_in_an_on_back_never_locks_anyone_in() {
+    for kind in ["Bug", "Endless"] {
+        let mut phone = Phone::new(BUGS);
+        phone.press("Next");
+        phone.press(kind);
+        assert!(!phone.back());
+        assert_eq!(phone.bugs().len(), 1, "{kind}");
+        // The same press closed the page, and only this one.
+        assert!(phone.has("Next") && !phone.has("Bug"), "{kind}");
+        assert!(phone.back());
+    }
+    // One around it hears the press then, because without the inner one it would have.
+    let mut phone = Phone::new(BUGS);
+    phone.press("Next");
+    phone.press("Outer");
+    phone.back();
+    assert_eq!(phone.bugs().len(), 1);
+    assert!(phone.has("said outer"), "{}", phone.window.screen);
+}
+
+#[test]
+fn an_on_back_that_waits_holds_nobody() {
+    // A bug after a pause still closes the page.
+    let mut phone = Phone::new(BUGS);
+    phone.press("Next");
+    phone.press("Later");
+    assert!(!phone.back());
+    assert!(phone.has("Bug"));
+    phone.goes_on();
+    assert_eq!(phone.bugs().len(), 1);
+    assert!(phone.has("Next") && !phone.has("Bug"));
+    // A second press doesn't wait for the first one.
+    let mut phone = Phone::new(BUGS);
+    phone.press("Next");
+    phone.press("Later");
+    phone.back();
+    phone.back();
+    assert!(phone.has("Next") && !phone.has("Bug"));
+}
+
+#[test]
+fn only_the_page_of_a_pager_that_is_seen_hears_back() {
+    let text = r#"
+state said = ""
+state at = 0
+view Page(n: int) {
+  text("Page {n}")
+  if n != 1 { on back { said = "{said}{n}" } }
+}
+screen Home() {
+  text("said {said}")
+  button("Second") { at = 1 }
+  pager([0, 1, 2], at, next => { at = next }) { n => Page(n) }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert!(phone.takes_back());
+    phone.back();
+    assert!(phone.has("said 0"), "{}", phone.window.screen);
+    phone.press("Second");
+    assert!(!phone.takes_back());
+    assert!(phone.back());
+}

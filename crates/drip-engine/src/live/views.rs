@@ -1,5 +1,6 @@
 //! Screens: which views there are, what each one told and read, and what to draw again. `docs/views.md` says how it works.
 
+mod backs;
 mod draw;
 mod kept;
 mod list;
@@ -243,7 +244,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 68] = {
+const MEANS: [(&str, Means); 69] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -289,6 +290,7 @@ const MEANS: [(&str, Means); 68] = {
         ("on.sent", Means::On(When::Sent)),
         ("on.drag", Means::On(When::Drag)),
         ("on.past", Means::On(When::Past)),
+        ("on.back", Means::On(When::Back)),
         ("draw.list", Means::List),
         ("draw.loop", Means::Loop),
         ("draw.item", Means::Item),
@@ -614,6 +616,7 @@ pub struct Views {
     scroll_marks: Vec<(Id, Vec<u32>)>,
     /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
+    press: backs::Press,
     /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
     peeks: Option<bool>,
     /// True when the top screen was closed while a back gesture was active.
@@ -734,6 +737,7 @@ impl Views {
             paged: Vec::new(),
             peeks: None,
             peeking_back: false,
+            press: backs::Press::default(),
             replaced: false,
             shown_page: None,
             spot: [0.0; 4],

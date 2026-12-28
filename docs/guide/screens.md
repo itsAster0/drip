@@ -58,7 +58,7 @@ fn clear() {
 ```
 
 `ask` opens the screen and waits. It gives `nil` when the user leaves without an answer, or when no screen is open. Without `over`, it's a whole page; `over dialog`, `sheet`, `menu` or a view like `view Panel(open: bool, close: () -> nil, body: view) { }` puts it over the page, styled with `look dialog.panel { }` or built with `above(close) { }`.
-`back()` closes the screen that it's in, also after a pause. `toast("Saved")` shows a few words over the screen for 4 seconds.
+`back()` closes the screen that it's in, also after a pause. `if step > 0 { on back { step -= 1 } }` in a screen or a view takes the phone's own back instead, as long as it's there. A `dialog` still closes first. `toast("Saved")` shows a few words over the screen for 4 seconds.
 
 ## Views inside views
 

@@ -647,6 +647,7 @@ pub const ENGINE_EFFECT_DEPS: &[(&str, &[&str])] = &[
     ("log", &["fn:log"]),
     ("look", &[]),
     ("look.set", &["proto:track"]),
+    ("on.back", &[]),
     ("on.change", &["fn:change"]),
     ("on.drag", &["fn:drag"]),
     ("on.every", &["fn:every"]),

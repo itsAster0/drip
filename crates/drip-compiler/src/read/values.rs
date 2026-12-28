@@ -192,7 +192,9 @@ impl Reader<'_> {
             }
             _ => return Ok(None),
         };
-        if place == Place::Function {
+        // This one can stand in an `if`, which says when it counts. The checker knows whether anything is drawn there.
+        let is_back = self.text(self.at + 1) == "back" && self.ahead(2) == Kind::BraceOpen;
+        if place == Place::Function && !is_back {
             self.error(
                 "`on` can't be inside a function or a block",
                 &format!("move it to {places}"),

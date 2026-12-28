@@ -5170,3 +5170,58 @@ app:4:5: E072: `hold` and `action` want the same long press on one part
   5 |     action("Remove") { toast("gone") }
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: leave out the `hold`, and give what it does a name with another `action`
+=== Screens: `on back` belongs where something is shown
+--- good
+state step = 0
+screen Home() {
+  if step > 0 {
+    on back { step -= 1 }
+  }
+  text("Step {step}")
+}
+--- bad
+state step = 0
+on back { step -= 1 }
+--- says
+app:2:4: E075: `on back` counts while something is shown, and nothing is drawn here
+  2 | on back { step -= 1 }
+    |    ^^^^
+  Fix: write it in the screen or the view that it's for, such as in an `if` there
+=== Screens: `on back` in a function that draws nothing
+--- good
+state step = 0
+fn further() { step += 1 }
+screen Home() {
+  if step > 0 { on back { step -= 1 } }
+  button("Further") { further() }
+}
+--- bad
+state step = 0
+fn further() {
+  on back { step -= 1 }
+}
+--- says
+app:3:6: E075: `on back` counts while something is shown, and nothing is drawn here
+  3 |   on back { step -= 1 }
+    |      ^^^^
+  Fix: write it in the screen or the view that it's for, such as in an `if` there
+=== Screens: any other `on` stands at the top of a view
+--- good
+state seen = 0
+screen Home() {
+  on open { seen += 1 }
+  text("{seen}")
+}
+--- bad
+state seen = 0
+screen Home() {
+  if seen == 0 {
+    on open { seen += 1 }
+  }
+  text("{seen}")
+}
+--- says
+app:4:5: E001: `on` can't be inside a function or a block
+  4 |     on open { seen += 1 }
+    |     ^^
+  Fix: move it to the top of the file, a scope, a screen, a view or a behaviour

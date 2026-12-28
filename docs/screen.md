@@ -60,6 +60,7 @@ the end, each a `u8` and its values:
 | 29 | `shaders` | developing `bool`, count `u16`, that many AGSL texts | The whole table of shader programs, omitted when the app uses none. Compiled once off the UI thread; refused programs fall back to each paint's `else` colour and log one line when `developing` is true |
 | 30 | `paints` | count `u16`, that many shader fills | The whole table of live shader fills referenced by colour kind 3, omitted when none are live. Each fill is `program u16`, fallback colour (kind 0–2), count `u8` of uniforms (0 float `f32`, 1 colour kind 0–2, 2 track: `along` + `again bool` + `u16` points of 2 × `f32`, 3 int `i32`) |
 | 31 | `counting` | node, paragraph, run `u32`, motion `u16`, from and to `f64`, decimals `u8` (0 to 18), then texts: ten digits, the point, the sign between groups; three `u8`: the digits in the last group, in the others, and how many have to be before the first sign; then texts: minus, before and after the number | Of a `counting`. The paragraph is what it says at the end. A new `run` begins a count from the number that is seen, and the first one from `from`. Motion 0 shows the paragraph at once |
+| 32 | `takes_back` | on `bool` | Whether the app does something with the phone's back: a page to go back to, something over the page, or an `on back`. A new renderer begins with no. See [the back gesture](#the-back-gesture) |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -227,8 +228,10 @@ From Android 14 on the page follows the finger that comes in from the edge, and 
   pages: at 0 where `from` is, at 1 where `to` is. Both are read anew for each frame, so their pages' motion and scroll count, and so does a flight that hadn't landed. When the user
   gives up, the part goes back with the page. When not, `share` with `along` 0 goes on from where it's seen. Until then taps do nothing, and a screen reader finds only `from`.
 - **A page that is only seen this way starts no fetch**, because it's still under another one.
-- What lies over a page, such as a dialog, just closes. On the last page nothing follows: Android shows its home below only
-  for an app that never hears of a back.
+- What lies over a page, such as a dialog, just closes, and an [`on back`](views.md#the-phones-back) just runs. No page moves for either.
+- **From Android 13 on the renderer asks for the back exactly while `takes_back` is true.** Without that Android leaves the app and
+  shows its home below the finger, which it can do only for an app that said so before the finger came. On Android 12 and older every press
+  comes through `onBackPressed`, and the engine leaves the app.
 - Before Android 14, and for a back by a key, there is only `back`.
 
 **`arrives` is the only end of a motion that is sent.** How long all others take is known to the [engine's own clock](views.md#coming-going-and-changing). Only a part that a

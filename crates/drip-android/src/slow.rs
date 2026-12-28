@@ -536,6 +536,7 @@ impl SlowWatch {
                 "sent" => format!("on {target}"),
                 "drag" => "dragging".into(),
                 "past" => "scrolling past a place".into(),
+                "back" => "going back".into(),
                 _ => return None,
             });
         }
