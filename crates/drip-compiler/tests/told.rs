@@ -938,7 +938,11 @@ screen Home() {
   on change(count) { log("{count}") }
   on Ping.heard { text_val => msg = text_val }
   on scroller.past(50) { _ => toast("past") }
-  on scroller.turned { _ => toast("turned") }
+  let away = slip(74)
+  on scroller.turned { _ =>
+    toast("turned")
+    away.show()
+  }
   on back { toast("back") }
 
   themed(Alt) {
@@ -1149,6 +1153,7 @@ fn main() {
                 "tell([Figure{int,num,num,num,num,num,[{int,num,num,num,num,num,num}]?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,num,bool,[num]?}])->()",
             ],
         ),
+        ("draw.slip", &["tell(int,int,num)->()"]),
         ("draw.space", &["tell(int,int,num)->()"]),
         (
             "draw.stack",
@@ -1209,6 +1214,7 @@ fn main() {
         ("screen.over", &["tell()->()"]),
         ("screen.toast", &["tell(fn()->())->()"]),
         ("scroll.show", &["tell(int,text,int,bool)->()"]),
+        ("slip.show", &["tell(int)->()"]),
         ("shader.def", &["tell(int,text)->()"]),
         ("span.begins", &["tell(text)->()"]),
         ("span.ends", &["tell()->()"]),

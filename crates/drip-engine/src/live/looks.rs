@@ -120,6 +120,8 @@ pub enum Trail {
     List(u32),
     /// A drag, and which way of it: 0 is its own, 1 across, 2 down.
     Finger(u32, u8),
+    /// What goes along with the scrolls around it.
+    Slip(u32),
 }
 
 /// Points that a value goes along.
@@ -149,7 +151,11 @@ impl Track {
                 1.. => Trail::List(along as u32),
                 _ => {
                     let along = along.unsigned_abs();
-                    Trail::Finger((along / 4) as u32, (along % 4) as u8)
+                    let number = (along / 4) as u32;
+                    match along % 4 {
+                        3 => Trail::Slip(number),
+                        way => Trail::Finger(number, way as u8),
+                    }
                 }
             },
             run: run as u32,

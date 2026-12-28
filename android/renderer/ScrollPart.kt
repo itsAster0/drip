@@ -105,10 +105,27 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             markRuns[i] = run
             if (run >= -markPlaces[i]) mark(i, !markPast[i])
         }
+        if (by != 0 && !across) slips { slip, page -> slip.moved(page, by) }
         return by
     }
 
+    /** Each bar that goes along with this scroll, and the outermost upright scroll around this one that is in the same box. */
+    private inline fun slips(work: (Slip, ScrollPart) -> Unit) {
+        if (screen.slips.isEmpty()) return
+        var page = this
+        var at = parent
+        while (at != null) {
+            if (at is ScrollPart && !at.across) page = at
+            (at as? BoxPart)?.slip?.let { work(it, page) }
+            at = at.parent
+        }
+    }
+
     val flies get() = !scroller.isFinished
+    val atTop get() = offset == 0
+
+    /** Whether a part is on the page where this pager rests. */
+    fun isAt(child: View) = places.isNotEmpty() && pageOf(child) == at
 
     fun rest(new: Rest) {
         // Another width moves all places. The page stays, and at once.
@@ -134,6 +151,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         at = page
         node?.let { screen.events.rests(it, at) }
         glide(speed)
+        slips { slip, _ -> slip.rest() }
     }
 
     private fun glide(speed: Float) {
@@ -316,7 +334,10 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
      * drawn, so the engine would hear of it a frame later. False at the end.
      */
     fun fly(): Boolean {
-        if (!scroller.computeScrollOffset()) return false
+        if (!scroller.computeScrollOffset()) {
+            slips { slip, _ -> slip.rest() }
+            return false
+        }
         val to = carried + if (across) scroller.currX else scroller.currY
         if (glides && !userTook) move(to) else moveForUser(to)
         if (to < 0 || to > range) {
@@ -511,7 +532,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         glides = false
         snap.stop()
         scroller.abortAnimation()
-        return moveForUser(offset + Math.round(by * wheel)) != 0
+        val moved = moveForUser(offset + Math.round(by * wheel)) != 0
+        if (moved) slips { slip, _ -> slip.soon() }
+        return moved
     }
 
     private val wheel = ViewConfiguration.get(context).run { if (across) scaledHorizontalScrollFactor else scaledVerticalScrollFactor }

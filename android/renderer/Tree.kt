@@ -75,6 +75,7 @@ internal const val SHADERS = 29
 internal const val PAINTS = 30
 internal const val SHOW_COUNT = 31
 internal const val TAKES_BACK = 32
+internal const val SLIP = 33
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -306,6 +307,12 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val node = child()
                 if (!node.isBox && node.part != SCROLL) fail("a part ${node.part} rests nowhere", start + 1)
                 changes += Change(REST, node, rest(kind == REST_TICK) { motionAt() })
+            }
+            SLIP -> {
+                val node = child()
+                if (!node.isBox) fail("no bar goes away with a part ${node.part}", start + 1)
+                val height = f32(0f, Follow.MOST, "the height of a bar")
+                changes += Change(kind, node, height, a = u8(2, "a place for a bar"))
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
             SHOW_COUNT -> {

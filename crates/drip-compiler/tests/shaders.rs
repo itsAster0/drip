@@ -246,6 +246,30 @@ fn main() { open(Home()) }
     }
 }
 
+/// A bar can glow less while it goes away, as it can fade.
+#[test]
+fn a_slip_is_a_number_of_a_shader() {
+    let text = r#"
+fn tint(u: num, p: num) -> Color { return rgb(clamp(u * p, 0.0, 1.0), 0.2, 0.5) }
+screen Home() {
+  let away = slip(74)
+  scroll(height: 300) { space(1200) }
+  box(width: .fill, height: 74, fill: shader(tint, p: away.follow([0: 1, 74: 0]), else: .card)) { text("Bar") }
+}
+fn main() { open(Home()) }
+"#;
+    let phone = Phone::new(text);
+    let screen = &phone.window.screen;
+    let ShaderUniform::Track(track) = &screen.paints[0].uniforms[0] else {
+        panic!("{:?}", screen.paints[0]);
+    };
+    let Along::Slip(id) = track.along else {
+        panic!("{:?}", track.along);
+    };
+    assert!(screen.nodes[&id].slip > 0.0);
+    assert_eq!(track.points.last(), Some(&[screen.nodes[&id].slip, 0.0]));
+}
+
 #[test]
 fn app_without_shaders_has_zero_shader_bytes_and_no_start() {
     let text = r#"

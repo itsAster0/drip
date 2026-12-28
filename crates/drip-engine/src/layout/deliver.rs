@@ -47,7 +47,8 @@ impl Tree {
             | Event::Offer { node, .. }
             | Event::Zoomed { node, .. }
             | Event::Called { node, .. }
-            | Event::Passed { node, .. } => node,
+            | Event::Passed { node, .. }
+            | Event::Slipped { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -72,7 +73,9 @@ impl Tree {
             Event::Rests { .. } => kind.is_some(),
             // A button can have it from a keyboard, and a field in any way.
             Event::Focus { .. } if kind.is_some() => !scrolls,
-            Event::Offer { .. } | Event::Zoomed { .. } => kind.is_some() && !scrolls,
+            Event::Offer { .. } | Event::Zoomed { .. } | Event::Slipped { .. } => {
+                kind.is_some() && !scrolls
+            }
             Event::Link { .. } => matches!(paint.content.now, Some(Content::Text(_))),
             Event::Pictured { .. } => matches!(paint.content.now, Some(Content::Image { .. })),
             Event::Called { .. } => matches!(paint.content.now, Some(Content::Phone { .. })),
@@ -86,6 +89,11 @@ impl Tree {
             });
         }
         let hears = bits == 0 || paint.hears.now & bits != 0;
+        if let Event::Slipped { away, .. } = event {
+            // No script hears of it. It only has to be there again after another screen.
+            self.slipped(n, away);
+            return Ok(None);
+        }
         if let Event::Scrolled { to, .. } = event {
             self.paint[n].scrolled = Some(to);
         }

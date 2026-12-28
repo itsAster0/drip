@@ -73,6 +73,7 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
     fun pictured(node: Node, width: Int, height: Int) = start(10).putInt(node.id).putInt(width).putInt(height).send()
 
     fun passed(node: Node, which: Int, past: Boolean) = start(18).putInt(node.id).putShort(which.toShort()).bool(past).send()
+    fun slipped(node: Node, away: Boolean) = start(19).putInt(node.id).bool(away).send()
 }
 
 /** What the engine has to know about the window. */

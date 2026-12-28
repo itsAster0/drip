@@ -188,6 +188,8 @@ enum Means {
     On(When),
     /// A finger moves the part around it.
     Drag,
+    /// The scrolls in the part around it take a bar along.
+    Slip,
     /// A finger pulls the part around it away.
     Swipe,
     /// Rests at each of its children.
@@ -216,6 +218,8 @@ enum Means {
     Unlock,
     /// Scrolls a `scroll` or `list` to a marked part or row.
     ScrollShow,
+    /// Brings back what went along with a scroll.
+    SlipShow,
     /// Changes the display size preset while running.
     DisplaySize,
     Nothing,
@@ -244,7 +248,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 70] = {
+const MEANS: [(&str, Means); 72] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -281,6 +285,7 @@ const MEANS: [(&str, Means); 70] = {
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),
+        ("draw.slip", Means::Slip),
         ("draw.swipe", Means::Swipe),
         ("draw.pages", Means::Pages),
         ("draw.zooms", Means::Zoom),
@@ -315,6 +320,7 @@ const MEANS: [(&str, Means); 70] = {
         ("close", Means::Close),
         ("lock.give", Means::Unlock),
         ("scroll.show", Means::ScrollShow),
+        ("slip.show", Means::SlipShow),
         ("display.size", Means::DisplaySize),
         ("draw.counting", Means::Counting),
     ]
@@ -610,6 +616,11 @@ pub struct Views {
     tips: Vec<(Id, u32, u32)>,
     /// The nodes that have one, which can be a button inside of such a part
     tipped: Vec<Id>,
+    /// The parts whose scrolls take a bar along, each with the view that says so and its line, and those that the tree knows
+    slips: Vec<(Id, u32, u32)>,
+    slipping: Vec<Id>,
+    /// The view and the number of each `show` of a slip, for the next drawing
+    slip_shows: Vec<(u32, i64)>,
     /// What a finger moves now.
     slid: Option<Slid>,
     trails: Vec<Trails>,
@@ -731,6 +742,9 @@ impl Views {
             hears: Vec::new(),
             says: Vec::new(),
             tips: Vec::new(),
+            slips: Vec::new(),
+            slipping: Vec::new(),
+            slip_shows: Vec::new(),
             tipped: Vec::new(),
             slid: None,
             trails: Vec::new(),

@@ -200,7 +200,7 @@ pub fn topic_of(name: &str, view: bool) -> Option<&'static str> {
         | "Motion" | "Transition" | "Moving" | "Track" | "Along" | "Theme" | "Look" | "Whens"
         | "spring" | "steps" | "over" => "looks",
         "go" | "open" | "ask" | "toast" | "press_long" | "press_back" | "drag" | "Drag"
-        | "scrolled" | "Scrolled" | "Role" | "Keyboard" => "screens",
+        | "slip" | "Slip" | "scrolled" | "Scrolled" | "Role" | "Keyboard" => "screens",
         "Source" | "Change" => "sources",
         "Error" => "errors",
         "App" | "Event" | "change" | "every" => "state",

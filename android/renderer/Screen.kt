@@ -50,15 +50,19 @@ internal class Screen(
     val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     val shadow = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    val accessibility: AccessibilityManager = context.getSystemService(AccessibilityManager::class.java)
     private val keyboard = context.getSystemService(InputMethodManager::class.java)
     val spoken get() = accessibility.isEnabled
+
+    /** Somebody feels their way over the screen. */
+    val explored get() = accessibility.isTouchExplorationEnabled
 
     val glasses = ArrayList<BoxPart>()
     val scrolled = ArrayList<ScrollPart>()
     // Plain scrolls report only before a tap, which may open another screen.
     val moved = LinkedHashSet<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
+    val slips = ArrayList<Slip>(0)
     val flights = ArrayList<SharedFlight>()
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
@@ -142,6 +146,7 @@ internal class Screen(
         }
         each(root)
         while (flights.isNotEmpty()) flights.last().cancel()
+        while (slips.isNotEmpty()) slips.last().close()
         for (i in pendingFlights.indices) pendingFlights[i].release()
         pendingFlights.clear()
         events.close()
@@ -171,6 +176,8 @@ internal class Screen(
         for (i in changes.indices) show(changes[i], preCaptured?.get(i))
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
+        // Another page can be here now, or this one has another size.
+        for (i in slips.indices) slips[i].rest()
         wakeShaders()
         if (pendingFlights.isNotEmpty()) {
             for (i in pendingFlights.indices) pendingFlights[i].start(this)
@@ -253,6 +260,7 @@ internal class Screen(
                 (shaders ?: Shaders().also { shaders = it }).swapPaints(list)
                 reshader(root)
             }
+            SLIP -> (view as BoxPart).slip(change.value as Float, change.a)
             LIGHT -> light(change.flag)
             TAKES_BACK -> takesBack(change.flag)
             SCALE -> (change.value as FloatArray).let { scale(it[0], it[1]) }

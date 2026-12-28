@@ -58,6 +58,7 @@ internal class Follow(
         const val FINGER_DOWN = 2
         const val SCROLLED = 3
         const val BACK = 4
+        const val SLIP = 5
 
         /** 2^29, as far as a place can be. A header in a long list has a track there. */
         const val MOST = 536870912f
@@ -66,7 +67,7 @@ internal class Follow(
 
 internal fun Reader.follow(find: (Int) -> Node): Follow {
     val what = u8(4, "a value that follows")
-    val along = u8(4, "the way of a track")
+    val along = u8(5, "the way of a track")
     val number = i32()
     val again = bool()
     val count = u16()

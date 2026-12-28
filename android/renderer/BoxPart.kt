@@ -62,6 +62,31 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     private var drag: Drag? = null
 
+    /** A bar that goes along with the scrolls in here. */
+    var slip: Slip? = null
+        private set
+
+    fun slip(height: Float, to: Int) {
+        if (height == 0f) {
+            slip?.close()
+            slip = null
+            for (i in followers.indices) followers[i].moved()
+        } else {
+            (slip ?: Slip(this, screen).also { slip = it }).show(height, to)
+        }
+    }
+
+    /** Keyboard focus in a bar that is away brings it back. */
+    private fun comeBack() {
+        if (isInTouchMode) return
+        for (it in follows) if (it.along == Follow.SLIP) (it.source?.view as? BoxPart)?.slip?.show()
+    }
+
+    override fun requestChildFocus(child: View, focused: View) {
+        super.requestChildFocus(child, focused)
+        comeBack()
+    }
+
     /** Active shared-element flight drawing this box in the window overlay instead of in its parent. */
     internal var flight: SharedFlight? = null
 
@@ -259,8 +284,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (flight != null && !inFlightTouch || access.exiting) return false
+        val begins = event.actionMasked == MotionEvent.ACTION_DOWN
+        // One that is moved away is somewhere else for a finger too. One that only faded has to be told.
+        if (begins && alpha == 0f && follows.any { it.what == Follow.OPACITY && it.along == Follow.SLIP }) return false
         val taken = passOn(event)
         if (event.ends) drag?.gone(event)
+        if (begins && taken) slip?.held(true) else if (event.ends) slip?.held(false)
         return taken
     }
 
@@ -303,7 +332,11 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private var handedBlock = -1
     override val followers = ArrayList<Follower>(0)
 
-    override fun way(along: Int) = drag?.let { if (along == Follow.FINGER_ACROSS) it.x else it.y } ?: 0f
+    override fun way(along: Int) = when (along) {
+        Follow.SLIP -> slip?.value
+        Follow.FINGER_ACROSS -> drag?.x
+        else -> drag?.y
+    } ?: 0f
 
     private fun source(of: Follow): Source? = if (of.along == Follow.BACK) screen.back else of.source?.view as Source?
 
@@ -714,6 +747,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun onFocusChanged(on: Boolean, direction: Int, from: Rect?) {
         super.onFocusChanged(on, direction, from)
         if (!screen.quiet) node?.let { screen.events.focus(it, on) }
+        if (on) comeBack()
     }
 
     override fun performContextClick() = performLongClick()
@@ -854,6 +888,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         handed = 0
         handedBlock = -1
         followers.clear()
+        slip?.close()
+        slip = null
         resting = null
         zooms(1f, 1f)
         zoomed(1f, 0f, 0f)

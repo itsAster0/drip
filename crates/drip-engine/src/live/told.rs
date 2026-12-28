@@ -89,6 +89,13 @@ impl Tale {
         }
     }
 
+    pub fn num(&self, line: usize, at: usize) -> f64 {
+        match self.input(line, at) {
+            Told::Num(value) => value,
+            _ => 0.0,
+        }
+    }
+
     /// The site of a part. It comes as a value to keep when the part has a start of its own.
     pub fn site(&self, line: usize) -> i64 {
         match self.input(line, 0) {

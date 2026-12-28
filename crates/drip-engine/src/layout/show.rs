@@ -220,6 +220,10 @@ fn show_moves(node: &Shown, f: &mut Formatter) -> Result {
         let points = follow.points.len();
         write!(f, " {what:?}~{along:?}:{points}")?;
     }
+    if node.slip > 0.0 {
+        let place = if node.slipped { "away" } else { "there" };
+        write!(f, " slips={} {place}", node.slip)?;
+    }
     if let Some((places, at)) = &node.rest {
         write!(f, " rests={at} of {places:?}")?;
     }

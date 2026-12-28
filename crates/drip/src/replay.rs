@@ -1030,6 +1030,7 @@ fn said(name: &str) -> &str {
         "link" => "a link in",
         "offer" => "another action of",
         "passed" => "scrolls past",
+        "slipped" => "a bar goes away or comes back in",
         name => name,
     }
 }

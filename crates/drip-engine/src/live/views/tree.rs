@@ -36,6 +36,10 @@ const ABOUT: usize = 13;
 /// Where a scroll and a list have the number that something follows them by.
 const SCROLL_NUMBER: usize = 3;
 const LIST_NUMBER: usize = 5;
+/// The number that something finds a `slip` by, and how far it goes. Then, in `of` of its part, that it was away.
+const SLIP_NUMBER: usize = 1;
+const SLIP_HEIGHT: usize = 2;
+const AWAY: u32 = 1;
 /// Which rows of a list stay at the top, as words.
 pub(super) const STAYS: usize = 6;
 /// Which slot of each list item holds its key for `scroll.show`.
@@ -1191,7 +1195,7 @@ impl Views {
     pub(super) fn remember_scrolls(&mut self, tree: &Tree, v: u32) {
         for at in 0..self.view(v).parts.len() {
             let part = self.view(v).parts[at];
-            if part.node == NONE && part.means != Means::View {
+            if part.node == NONE && !matches!(part.means, Means::View | Means::Slip) {
                 continue;
             }
             match part.means {
@@ -1201,6 +1205,10 @@ impl Views {
                 Means::Pages => {
                     self.view_mut(v).parts[at].of =
                         tree.rest(part.node).map_or(NONE, |it| it.at as u32);
+                }
+                Means::Slip => {
+                    let away = tree.is_slipped(self.tapped(v, at));
+                    self.view_mut(v).parts[at].of = if away { AWAY } else { NONE };
                 }
                 Means::View if part.of != NONE => self.remember_scrolls(tree, part.of),
                 Means::List if part.of != NONE => {
@@ -1254,6 +1262,7 @@ impl Views {
         self.hears.retain(|it| it.1 != v);
         self.says.retain(|it| it.1 != v);
         self.tips.retain(|it| it.1 != v);
+        self.slips.retain(|it| it.1 != v);
         any
     }
 
@@ -1450,6 +1459,58 @@ impl Views {
         }
     }
 
+    /// Says for which parts a bar goes along with the scrolls in them, and how far.
+    pub(super) fn send_slips(&mut self, tree: &mut Tree) {
+        let mut old = std::mem::take(&mut self.slipping);
+        for &(node, v, line) in &self.slips {
+            if tree.parent(node).is_none() {
+                continue;
+            }
+            let view = self.view(v);
+            let height = view.tale.num(line as usize, SLIP_HEIGHT) as f32 * tree.unit();
+            let away = view.parts.iter().any(|it| it.line == line && it.of == AWAY);
+            if tree.set_slip(node, height, away).is_ok() {
+                old.retain(|it| *it != node);
+                self.slipping.push(node);
+            }
+        }
+        for node in old {
+            let _ = tree.set_slip(node, 0.0, false);
+        }
+        for (v, number) in std::mem::take(&mut self.slip_shows) {
+            if let Some(node) = self.slip_of(v, number) {
+                tree.show_slip(node);
+            }
+        }
+    }
+
+    fn is_slip(&self, slip: &(Id, u32, u32), number: i64) -> bool {
+        self.view(slip.1).tale.int(slip.2 as usize, SLIP_NUMBER) == number
+    }
+
+    /// The part with this `slip`: of this view or the closest one around it, or else the last one that there is.
+    fn slip_of(&self, mut v: u32, number: i64) -> Option<Id> {
+        let mut all = self.slips.iter().filter(|it| self.is_slip(it, number));
+        while self.all.get(v as usize).is_some_and(Option::is_some) {
+            if let Some(slip) = all.clone().find(|it| it.1 == v) {
+                return Some(slip.0);
+            }
+            v = self.view(v).parent;
+        }
+        all.next_back().map(|it| it.0)
+    }
+
+    /// The closest box around a part, or the part itself, whose scrolls take along what has this number.
+    fn slip_around(&self, tree: &Tree, mut node: Id, number: u32) -> Option<Id> {
+        loop {
+            let mut of_node = self.slips.iter().filter(|it| it.0 == node);
+            if of_node.any(|it| self.is_slip(it, i64::from(number))) {
+                return Some(node);
+            }
+            node = tree.parent(node)?;
+        }
+    }
+
     /// What `focused` counts for: the part with the focus, and what is around it up to the next part that takes taps itself.
     pub(super) fn light(&mut self, tree: &Tree) {
         self.lit.clear();
@@ -1489,6 +1550,9 @@ impl Views {
                     Trail::Time => return Some(follow),
                     Trail::List(number) => {
                         follow.along = Along::Scroll(self.scroll(*view, number)?)
+                    }
+                    Trail::Slip(number) => {
+                        follow.along = Along::Slip(self.slip_around(tree, *node, number)?);
                     }
                     Trail::Finger(number, axis) => {
                         let (of, upright) = self.finger(tree, *node, number)?;
@@ -1622,6 +1686,9 @@ impl Views {
                             Trail::List(number) => self
                                 .scroll(view, number)
                                 .map(|id| (Along::Scroll(id), unit)),
+                            Trail::Slip(number) => self
+                                .slip_around(tree, node, number)
+                                .map(|id| (Along::Slip(id), unit)),
                             Trail::Finger(number, axis) => {
                                 self.finger(tree, node, number).map(|(of, upright)| {
                                     if axis == 2 || axis == 0 && upright {

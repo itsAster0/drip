@@ -180,6 +180,10 @@ impl<I: Interpreter> Live<I> {
                     });
                     self.views.scroll_shows.push(req);
                 }
+                Means::SlipShow => {
+                    let show = (task.view, told.int(line, 0));
+                    self.views.slip_shows.push(show);
+                }
                 _ => {}
             }
         }
@@ -312,6 +316,7 @@ impl<I: Interpreter> Live<I> {
         self.views.hears.retain(|it| it.1 != v);
         self.views.says.retain(|it| it.1 != v);
         self.views.tips.retain(|it| it.1 != v);
+        self.views.slips.retain(|it| it.1 != v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
         for node in nodes {
             self.views.part_marks.remove(&node);
@@ -1037,6 +1042,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.send_trails(tree);
         self.views.send_marks(tree);
         self.views.send_tips(tree);
+        self.views.send_slips(tree);
         self.resolve_shared(out, tree);
         // What a layout read counts for the sources too, so it's asked before those are looked at.
         self.layout(out, tree, measure)?;
@@ -1224,6 +1230,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.send_trails(tree);
             self.views.send_marks(tree);
             self.views.send_tips(tree);
+            self.views.send_slips(tree);
             self.layout(out, tree, measure)?;
         }
         Ok(())
@@ -1894,6 +1901,7 @@ impl<I: Interpreter + Draws> Live<I> {
         said.extend(of_view.map(|it| it.0));
         views.says.retain(|it| it.1 != v);
         views.tips.retain(|it| it.1 != v);
+        views.slips.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
             let node = match part.means {
@@ -1919,6 +1927,11 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Tip => {
                     let node = views.tapped(v, at);
                     views.tips.push((node, v, part.line));
+                    continue;
+                }
+                Means::Slip => {
+                    let node = views.tapped(v, at);
+                    views.slips.push((node, v, part.line));
                     continue;
                 }
                 Means::Pages => {
@@ -2116,6 +2129,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 | Means::Back
                 | Means::Toast
                 | Means::ScrollShow
+                | Means::SlipShow
                 | Means::DisplaySize
                 | Means::Nothing => continue,
                 _ => {}

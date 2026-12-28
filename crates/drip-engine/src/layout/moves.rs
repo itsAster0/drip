@@ -32,13 +32,18 @@ pub enum Along {
     Scroll(Id),
     /// How far the phone's back gesture is, from 0 to 1.
     Back,
+    /// How far what goes along with the scrolls in this box has gone away, in pixels. See [`Tree::set_slip`].
+    Slip(Id),
 }
 
 impl Along {
     fn source(self) -> Option<Id> {
         match self {
             Along::Time(_) | Along::Back => None,
-            Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => Some(id),
+            Along::FingerAcross(id)
+            | Along::FingerDown(id)
+            | Along::Scroll(id)
+            | Along::Slip(id) => Some(id),
         }
     }
 }
@@ -82,6 +87,7 @@ pub(super) fn put_track(along: Along, again: bool, points: &[[f32; 2]], out: &mu
         Along::FingerDown(id) => (2, id),
         Along::Scroll(id) => (3, id),
         Along::Back => (4, 0),
+        Along::Slip(id) => (5, id),
     };
     kind.put(out);
     source.put(out);
@@ -98,6 +104,7 @@ pub(super) fn get_track(r: &mut Reader) -> Result<(Along, bool, Vec<[f32; 2]>), 
         2 => Along::FingerDown(source),
         3 => Along::Scroll(source),
         4 => Along::Back,
+        5 => Along::Slip(source),
         _ => return r.wrong(at, "an unknown way of a track"),
     };
     let again = bool::get(r)?;
@@ -161,16 +168,29 @@ pub struct Rest {
     pub at: usize,
 }
 
+/// How far a bar can go away with the scrolls of a box, in pixels, and where it is. Only the renderer knows the way in between.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Slip {
+    pub height: f32,
+    /// It has gone all the way, or goes there now.
+    pub away: bool,
+    /// The script wants it back.
+    shows: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Moves {
     pub follows: Vec<Follow>,
     pub rest: Option<Rest>,
     /// Scroll thresholds in pixels, each with the engine's last known `past` state.
     pub marks: Vec<(i32, bool)>,
+    /// Without a height there is none.
+    pub slip: Slip,
     /// What the renderer has.
     pub follows_sent: Vec<Follow>,
     pub rest_sent: Option<(Vec<f32>, u16, bool, u16)>,
     pub marks_sent: Vec<(i32, bool)>,
+    pub slip_sent: f32,
 }
 
 impl Moves {
@@ -179,6 +199,7 @@ impl Moves {
         self.follows_sent.clear();
         self.rest_sent = None;
         self.marks_sent.clear();
+        self.slip_sent = 0.0;
     }
 }
 
@@ -235,6 +256,51 @@ impl Tree {
             self.shown_or_not(id);
         }
         Ok(())
+    }
+
+    /// Lets a bar go away by up to so many pixels with the upright scrolls in this box, or with 0 no more. What follows it runs along
+    /// [`Along::Slip`]. `away` is where a new one begins.
+    pub fn set_slip(&mut self, id: Id, height: f32, away: bool) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        let height = limited(height).max(0.0);
+        let change = |moves: &mut Moves| {
+            if moves.slip.height == 0.0 && moves.slip_sent == 0.0 {
+                moves.slip.away = away;
+            }
+            moves.slip.height = height;
+        };
+        if self.moves(n, height > 0.0, change) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// Brings it back.
+    pub fn show_slip(&mut self, id: Id) {
+        if let Ok(n) = self.known(id)
+            && let Some(moves) = &mut self.paint[n].moves
+        {
+            (moves.slip.away, moves.slip.shows) = (false, true);
+        }
+    }
+
+    /// Whether what goes along with the scrolls of this box is away.
+    pub fn is_slipped(&self, id: Id) -> bool {
+        let moves = self
+            .known(id)
+            .ok()
+            .and_then(|n| self.paint[n].moves.as_ref());
+        moves.is_some_and(|it| it.slip.away)
+    }
+
+    /// The renderer has brought it to one of its ends.
+    pub(super) fn slipped(&mut self, n: usize, away: bool) {
+        if let Some(moves) = &mut self.paint[n].moves {
+            moves.slip.away = away && moves.slip.height > 0.0;
+        }
     }
 
     /// Says whether there is something to change.
@@ -357,6 +423,28 @@ impl Tree {
                 }
                 moves.marks_sent = moves.marks.clone();
             }
+            let Slip {
+                height,
+                away,
+                shows,
+            } = moves.slip;
+            let is_new = moves.slip_sent == 0.0;
+            if height != moves.slip_sent || shows && !is_new {
+                start(out, change::SLIP, id);
+                height.put(out);
+                // Otherwise it stays where the renderer has it.
+                let to = if is_new && away {
+                    1u8
+                } else if shows && !is_new {
+                    2
+                } else {
+                    0
+                };
+                to.put(out);
+                moves.slip_sent = height;
+            }
+            moves.slip.shows = false;
+            moves.slip.away &= height > 0.0;
         }
         self.movers = movers;
     }

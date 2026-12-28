@@ -38,6 +38,7 @@ pub(super) mod change {
     pub const PAINTS: u8 = 30;
     pub const COUNTING: u8 = 31;
     pub const TAKES_BACK: u8 = 32;
+    pub const SLIP: u8 = 33;
 }
 
 pub(super) const VERSION: u8 = 1;

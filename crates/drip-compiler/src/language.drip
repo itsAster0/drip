@@ -2646,6 +2646,18 @@ pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(scroll_numbe
 pub fn past(self: Scrolled, at: num) -> Event<bool> { }
 /// Fires once each time the user scrolls the other way for a little while: `true` when it goes up, `false` when it goes down. At the top it goes up.
 pub fn turned(self: Scrolled) -> Event<bool> { }
+/// How far a bar has gone away with a scroll. `y` is that number, for a look such as `move_down: away.y`.
+pub type Slip { y: Moving, number: int }
+/// Lets a bar go away while the user reads on, and brings it back with the finger: `let away = slip(74)`. Each upright `scroll` and `list` in the
+/// part around it takes it along, from 0 up to `height`. When nothing moves any more, it goes to the end that's closer. At the top of a page it's there.
+pub fn slip(height: num) -> Slip { }
+// The compiler gives each `slip(..)` a number of its own, as a `drag`. The rest of 4 says which it is.
+fn slip_as(number: int) -> Slip { Slip { y: track(-4 * number - 3, 0, false, [:], 1), number } }
+fn slip_number(of: Slip) -> int { of.number }
+/// A value for each of these places. Between two of them it's mixed, and outside it stays.
+pub fn follow(self: Slip, points: [int: num]) -> Moving { track(-4 * self.number - 3, 0, false, points, 1) }
+/// Brings it back, such as after a change of the tab.
+pub fn show(self: Slip) { touched += 1 }
 /// Where in a `scroll` or `list` to put a part when scrolling to it.
 pub enum ScrollAt { Start, Center, End }
 /// Scrolls the `scroll` or `list` with this handle to the part with `mark: key` (or the `list` row with this key).

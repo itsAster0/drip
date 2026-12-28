@@ -76,7 +76,7 @@ internal fun Reader.shaderFill(shaderCount: Int, find: (Int) -> Node): ShaderFil
 }
 
 private fun Reader.shaderTrack(find: (Int) -> Node): ShaderTrack {
-    val along = u8(4, "the way of a track")
+    val along = u8(5, "the way of a track")
     val number = i32()
     val again = bool()
     val count = u16()

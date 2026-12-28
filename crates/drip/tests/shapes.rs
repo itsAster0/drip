@@ -467,6 +467,14 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
         },
         Feature {
             kind: Kind::Effect,
+            name: "draw.slip".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "slip.show".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
             name: "scroll.show".into(),
         },
     ] {
@@ -491,6 +499,8 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
         "draw.hold",
         "on.back",
         "on.turned",
+        "draw.slip",
+        "slip.show",
         "scroll.show",
     ] {
         old_caps.caps.remove(cap);
@@ -500,6 +510,11 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
 fn tint(u: num, v: num, base: Color) -> Color { base }
 fn pack(area: Area) -> Placed { Placed { size: area.room ?? 0.0, parts: [] } }
 
+view Slipping() {
+  let away = slip(74)
+  box(move_down: away.y) { text(\"bar\") }
+  button(\"Show\") { away.show() }
+}
 view TurnWatcher(s: Scrolled) {
   on s.turned { _ => toast(\"turned\") }
 }
@@ -551,6 +566,11 @@ screen Home() {
     } else {
       text(\"fallback turned\")
     }
+    if has slip {
+      Slipping()
+    } else {
+      text(\"fallback slip\")
+    }
     if has on.back {
       on back { toast(\"stays\") }
     } else {
@@ -595,6 +615,7 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback hold"));
     assert!(checked.texts.iter().any(|t| t == "fallback back"));
     assert!(checked.texts.iter().any(|t| t == "fallback turned"));
+    assert!(checked.texts.iter().any(|t| t == "fallback slip"));
 }
 
 /// One source for every engine capability's shape: changing a default value in `language.drip`

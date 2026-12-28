@@ -869,6 +869,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
 | `scrolled()`, `scroll.follow(points)` | A track over how far a `list` or a `scroll` with `scroll: scroll` is scrolled |
 | `drag.follow(points)`, `move: drag.x`, `move_down: drag.y` | A track over how far the finger went, and the way of the finger itself |
+| `slip(74)`, `move_down: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it |
 | `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
 | `on drag.rested { place => }` | The part has come all the way to its place. `on drag.end` runs before that, when the finger lets go, so most need only that one |
@@ -1016,7 +1017,57 @@ screen Articles() {
 - **Only what the user moves counts**: a finger, a fling, a wheel or a screen reader. `where.show`, another size, or content that gets shorter or
   longer says nothing, because nobody looks for anything then.
 - **At the very top it's always up**, whatever brought the page there. Else a bar could stay away where no scroll can bring it back.
+- For a bar that goes along with the finger, no script has to run at all: see [below](#a-bar-that-goes-along).
 - `has scroll.turned` says whether the build that a user has can do it. In the bytes it's a mark [below 0](screen.md), so it needed no event of its own.
+
+### A bar that goes along
+
+In a feed, a shop or a long article, the bar at the edge can make room while someone reads on, and come back with the finger as soon as they scroll up. `slip` is
+the track for it: how far the page went since it last turned, from 0 up to a height.
+
+```
+state tab = 0
+
+view Feed(name: text) {
+  scroll(height: .fill, width: .fill) { for n in 1..50 { text("{name} {n}") } }
+}
+
+screen Shop() {
+  let away = slip(74)
+  stack(height: .fill) {
+    if tab == 0 { Feed("Offer") } else { Feed("Order") }
+    box(move_down: away.y, opacity: away.follow([0: 1, 74: 0])) {
+      tab_bar(["Offers", "Orders"], tab) { at =>
+        tab = at
+        away.show()
+      }
+    }
+  }
+}
+```
+
+- **Each upright `scroll` and `list` in the part around it takes it along**, by the way that it really moved. So 30 units up bring back 30 of the bar,
+  wherever the page is. It takes nothing from the scroll, and the stretch at the end of a page isn't a way. Of scrolls inside each other each only counts what it moved itself. What
+  goes sideways doesn't count, and neither does a `dialog` or a `sheet`, because it lies over the screen.
+- **Only what the user moves counts**, as for `turned`. `where.show`, a page that comes back where it was, and content that gets another size move nothing.
+- **At rest it's away or there, never in between.** Once the finger is up and nothing flies, a spring brings it to the end that is closer. A finger that
+  rests on the page starts none, and a new scroll takes it along from where it is. With "remove animations" it follows the finger all the same, and jumps to its end.
+- **At the top of a page it's there**, and also on a page that is too short to scroll or has no scroll. This counts for the page that moved last or that comes, so nobody can lose the bar.
+- **`away.show()`** in an event brings it back, such as the one that changes the tab. As for `where.show`, nothing happens after a bug or `else undo`, and
+  an `on change(tab)` can't do it, since that one only hears of a change and makes none.
+- **Away, it takes no taps.** What moved gets them at its new place, and what has only faded to 0 gets none. While somebody feels their way over
+  the screen with a screen reader, it stays. The focus of a keyboard that goes into it brings it back.
+- It's away again after another screen, and after a redraw. When the height changes, one that is all the way away stays so.
+- **It fits wherever the tracks of `drag` and `scrolled()` do**, also as a number of a shader. No script and no engine runs in a frame.
+- `has slip` says whether the build that a user has can do it.
+
+| Decision | Reason |
+|---|---|
+| Not `where.slip(74)` on the handle of a page | The bar stands outside the pages, and each has its own `scrolled()`. With one track for the part around all of them, nothing is handed up, and another tab changes no source, so nothing can jump |
+| `let away = slip(74)` counts for the part around it, and there is no `box(slip: away)` | `drag(..)` works that way already. It's one line less, and nobody can make a track and forget to give it to a part |
+| `away` is a value, and not only a name as for a `drag` | Pages and bars are often views of their own, and they can get it as an input, as they get a `scrolled()` |
+| The spring can't be changed | It only ends what a finger began and takes a fifth of a second. An input can come later without changing an app |
+| A box over it with a `drag` stays as it is | A `sheet` hears a drag and can hold a `slip` too, so they don't share the places where a drag rests |
 
 ### Scrolling to a part
 

@@ -1376,10 +1376,20 @@ impl<'t> Lower<'t> {
             let DeclKind::Fn(function) = &self.app.decls[id].kind else {
                 return None;
             };
-            let is_scrolled = function.inputs.first().is_some_and(
-                |it| matches!(it.ty, Type::Named(s, _) if self.is_language(s, "Scrolled")),
-            );
-            if !is_scrolled {
+            let of = |name| {
+                function.inputs.first().is_some_and(
+                    |it| matches!(it.ty, Type::Named(s, _) if self.is_language(s, name)),
+                )
+            };
+            if of("Slip") {
+                let slip = call.inputs.first()?.as_ref()?;
+                let ty = self.ty(&slip.ty);
+                let slots = self.expr_as(slip, &ty);
+                let number = self.call_language("slip_number", &[], slots, &Type::Int);
+                self.tell("slip.show", number, vec![]);
+                return Some((vec![], Type::Nil));
+            }
+            if !of("Scrolled") {
                 return None;
             }
         }

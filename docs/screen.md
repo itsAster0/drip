@@ -61,6 +61,7 @@ the end, each a `u8` and its values:
 | 30 | `paints` | count `u16`, that many shader fills | The whole table of live shader fills referenced by colour kind 3, omitted when none are live. Each fill is `program u16`, fallback colour (kind 0–2), count `u8` of uniforms (0 float `f32`, 1 colour kind 0–2, 2 track: `along` + `again bool` + `u16` points of 2 × `f32`, 3 int `i32`) |
 | 31 | `counting` | node, paragraph, run `u32`, motion `u16`, from and to `f64`, decimals `u8` (0 to 18), then texts: ten digits, the point, the sign between groups; three `u8`: the digits in the last group, in the others, and how many have to be before the first sign; then texts: minus, before and after the number | Of a `counting`. The paragraph is what it says at the end. A new `run` begins a count from the number that is seen, and the first one from `from`. Motion 0 shows the paragraph at once |
 | 32 | `takes_back` | on `bool` | Whether the app does something with the phone's back: a page to go back to, something over the page, or an `on back`. A new renderer begins with no. See [the back gesture](#the-back-gesture) |
+| 33 | `slip` | node, height `f32`, place `u8` | How far a bar can go away with the upright scrolls in a `box`, in pixels. A height of 0 ends it. Place 0 leaves it where it is, 1 begins with the bar away, and 2 brings it back. See [below](#what-moves-without-the-engine) |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -150,6 +151,7 @@ One block for each event. It starts with a `u8`:
 | 16 | `zoomed` | node, scale `f32`. What is in a box with `zoom` is so much larger now, and rests |
 | 17 | `called` | node, function `i64`, then [values](../android/README.md) with their count. The view of a plugin calls a function whose number was in its data |
 | 18 | `passed` | node (`scroll`), which `u16`, past `bool`. Sent once each time the scroll crosses mark `which` (`offset > 0` for place 0, `offset >= place` otherwise), or turns for a mark below 0: `past` is true when it goes down now, and false when it goes up or is at 0. Never per frame |
+| 19 | `slipped` | node, away `bool`. The bar of a `slip` goes to its other end now. Never sent while it's on the way |
 
 ## Lists
 
@@ -176,6 +178,7 @@ the place on the way `f32` and the value there `f32`.
 | 2 | Pixels to the right | 2 | The same down | Node |
 | 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
 | 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
+| | | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
   point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.
@@ -190,6 +193,11 @@ the place on the way `f32` and the value there `f32`.
 **Scroll marks (`marks` and `passed`).** A `scroll` with `marks` checks its offset against each mark in pixels (`offset > 0` for place 0, `offset >= place` otherwise) on scroll and after `settle` (once `scroll_to`, `scroll_by` and range clamping have run). Only when the boolean side differs from `past` does it update `past` and send `passed`. Because `marks` carries the engine's last known `past` state and `deliver` updates it when `passed` arrives, a changed threshold, shorter content, or a returning screen fires once if and only if the side actually changed, and never per frame.
 
 **Shared parts (`share`).** When a `shared` box leaves and one with the same key arrives in one block — on one screen, or between two pages that change places on `go`, `back` or `open` — the engine sends `share` after `make`/`put`/`place`/`look` for `to` and before `drop` for `from`. Both `to` and `from` must be existing child boxes (`box` or `holder`, never the window, and `to != from`), `motion` must be in the table, and `along` is 0 (own motion) or 1 (back gesture). For `along` 0, `from` is dropped in the same block (even if its departing page fades out over 200 ms with `says` hidden and disabled so fingers and screen readers pass straight to the new page). The renderer captures `from`'s live window bounds (including scroll or an active flight), look and children before `drop` removes `from`, then starts the flight after `scroll_to`/`scroll_by` settle so both scroll positions count. For `along` 1 (back gesture), `to` is on the newly woken page below and `from` stays live on the top page (not dropped): one overlay copy interpolates from `from` to `to` along the gesture progress (0 to 1), with zero engine traffic per frame. While flying, `to` draws in the window overlay above neighbours and unclipped by scrolls; touches hitting it go to `to`, and screen readers see only one screen and one copy. With `motion` 0 or "remove animations" on, it jumps at once.
+
+**A bar that goes along (`slip`).** The renderer adds up how far each upright scroll in the box really moved by a finger, a fling, a wheel or a screen reader's page, and keeps the sum
+between 0 and the height. The stretch at an end moves nothing, and neither do `scroll_to`, `scroll_by`, a place that is restored or other sizes. When no finger is down and
+nothing flies, a sum in between goes to the closer end with a spring (stiffness 1400, damping ratio 0.9), or at once with "remove animations". It goes to 0 when the outermost scroll that moved last,
+or the one that is here now, is at its top, and also when there is none. `slipped` tells the engine the end, so that a renderer that begins anew gets it back.
 
 **Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It uses the given motion (0 means the usual spring that never goes too far) and sends `rests` at once, so the script can begin while the part still moves. A box without places goes back to 0. The
 finger can't pull it past the first or the last one.

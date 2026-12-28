@@ -802,6 +802,10 @@ impl<'a> Scripts<'a> {
                     }
                 }
                 "hold" => add_engine_effect(&mut one, "draw.hold"),
+                "slip" => {
+                    add_engine_effect(&mut one, "draw.slip");
+                    add_engine_effect(&mut one, "slip.show");
+                }
                 "Display.use" => add_engine_effect(&mut one, "display.size"),
                 "on.back" => add_engine_effect(&mut one, "on.back"),
                 "scroll.past" => add_engine_effect(&mut one, "on.past"),
@@ -962,6 +966,9 @@ impl<'a> Scripts<'a> {
                     }
                     "draw.hold" => {
                         "wrap it in `if has hold { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "draw.slip" | "slip.show" => {
+                        "wrap it in `if has slip { .. } else { .. }` or ship a new app for the store"
                     }
                     "display.size" => {
                         "wrap it in `if has Display.use { .. } else { .. }` or ship a new app for the store"

@@ -3,7 +3,7 @@
 use drip_code::Bug;
 use drip_code::border::{APP, Interpreter};
 use drip_compiler::{Source, build_to_run, check};
-use drip_engine::layout::hears;
+use drip_engine::layout::{Along, Changes, hears};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -533,4 +533,127 @@ fn a_scroll_that_turns_says_so_once() {
     phone.send(&ups[0]);
     assert!(phone.has("said dudu"));
     assert!(phone.window.settle_marks().is_empty());
+}
+
+const SLIPS: &str = r#"
+state tab = 0
+state tall = false
+state more = 0
+fn too_early(away: Slip) -> int! {
+  wait(1s)
+  away.show()
+  fail("not now")
+}
+view Bar(away: Slip) {
+  box(move_down: away.y, opacity: away.follow([0: 1, 74: 0])) { text("Bar") }
+  button("Inside") { away.show() }
+}
+screen Home() {
+  let away = slip(if tall { 110 } else { 74 })
+  button("Tall") { tall = !tall }
+  button("More") { more += 1 }
+  button("Show") { away.show() }
+  button("Undo") { too_early(away) else undo }
+  button("Tab") {
+    tab += 1
+    away.show()
+  }
+  button("Other") { go(Other()) }
+  text("{tab} {more}")
+  scroll(height: 300) { box(height: 5000) { text("Rest") } }
+  Bar(away)
+}
+screen Other() { button("Close") { back() } }
+fn main() { go(Home()) }
+"#;
+
+impl Phone {
+    /// The part whose scrolls take a bar along: its node, how far, and whether the bar is away.
+    fn slip(&self) -> (u32, f32, bool) {
+        let mut nodes = self.window.screen.nodes.iter();
+        let (id, node) = nodes.find(|it| it.1.slip > 0.0).unwrap();
+        (*id, node.slip, node.slipped)
+    }
+
+    /// The renderer has brought it to an end.
+    fn slips(&mut self, away: bool) {
+        let (id, ..) = self.slip();
+        self.window.screen.nodes.get_mut(&id).unwrap().slipped = away;
+        self.send(&[&[19][..], &id.to_le_bytes(), &[u8::from(away)]].concat());
+    }
+}
+
+#[test]
+fn a_bar_goes_along_with_the_scrolls_around_it() {
+    let mut phone = Phone::new(SLIPS);
+    let (home, height, away) = phone.slip();
+    assert_eq!((height, away), (74.0, false));
+    // The bar runs along that part, though another view draws it.
+    let follows = |phone: &Phone| {
+        let nodes = phone.window.screen.nodes.values();
+        let all: Vec<_> = nodes.flat_map(|it| it.follows.clone()).collect();
+        all
+    };
+    let all = follows(&phone);
+    assert_eq!(all.len(), 2, "{}", phone.window.screen);
+    assert!(all.iter().all(|it| it.along == Along::Slip(home)));
+    let fades = all.iter().find(|it| it.what == Changes::Opacity).unwrap();
+    assert_eq!(fades.points, [[0.0, 1.0], [74.0, 0.0]]);
+    // Drawn again, it stays away. No script hears that it went, so nothing is drawn for that.
+    phone.slips(true);
+    phone.press("More");
+    assert_eq!(phone.slip(), (home, 74.0, true));
+    phone.press("Tall");
+    assert_eq!(phone.slip(), (home, 110.0, true));
+    phone.press("Tall");
+    // After another screen the renderer begins anew, and it's still away.
+    phone.press("Other");
+    assert!(phone.window.screen.nodes.values().all(|it| it.slip == 0.0));
+    phone.press("Close");
+    let (again, height, away) = phone.slip();
+    assert_eq!((height, away), (74.0, true));
+    assert!(
+        follows(&phone)
+            .iter()
+            .all(|it| it.along == Along::Slip(again))
+    );
+}
+
+#[test]
+fn a_script_brings_a_bar_back() {
+    let mut phone = Phone::new(SLIPS);
+    for back in ["Show", "Inside", "Tab"] {
+        phone.slips(true);
+        phone.press(back);
+        assert!(!phone.slip().2, "{back}");
+    }
+    phone.slips(true);
+    phone.press("Undo");
+    phone.goes_on();
+    assert!(phone.slip().2, "it was undone");
+    // Between its ends the engine still has it there, and a `show` goes out all the same.
+    phone.slips(false);
+    let (id, ..) = phone.slip();
+    phone.window.screen.nodes.get_mut(&id).unwrap().slipped = true;
+    phone.press("Show");
+    assert!(!phone.slip().2);
+}
+
+/// The bar would have nothing to go along with, and nobody would find out why it never moves.
+#[test]
+fn a_slip_belongs_into_a_view() {
+    let text = "fn far() -> Slip { return slip(74) }\nscreen Home() {\n  let it = far()\n  box(move_down: it.y) { text(\"x\") }\n}\nfn main() { go(Home()) }\n";
+    let app = check(&[Source {
+        name: "main",
+        text,
+        plugin: false,
+    }]);
+    let app = app.app.unwrap_or_else(|| panic!("{}", errors(text)));
+    let main = app.decls.iter().position(|decl| decl.name == "main");
+    let built = build_to_run(&app, &[main.unwrap()]);
+    let said = match built {
+        Err(errors) => format!("{errors:?}"),
+        Ok(built) => format!("{:?}", built.runs[0].func.as_ref().err()),
+    };
+    assert!(said.contains("A `slip` can't run here"), "{said}");
 }

@@ -1112,6 +1112,11 @@ pub enum Event {
         which: u16,
         past: bool,
     },
+    /// What goes along with the scrolls of a box goes to one of its ends, where it's away or all there.
+    Slipped {
+        node: u32,
+        away: bool,
+    },
 }
 
 impl Event {
@@ -1209,6 +1214,10 @@ impl Event {
                 node: Wire::get(r)?,
                 which: Wire::get(r)?,
                 past: Wire::get(r)?,
+            },
+            19 => Event::Slipped {
+                node: Wire::get(r)?,
+                away: Wire::get(r)?,
             },
             _ => return r.wrong(0, "an unknown event"),
         };

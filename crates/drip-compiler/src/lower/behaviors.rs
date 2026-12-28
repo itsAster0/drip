@@ -93,6 +93,28 @@ impl<'t> Lower<'t> {
         self.tell("draw.drag", from, vec![]);
     }
 
+    /// `slip(74)`. Its value only has the number that the engine finds it by, because where it is only the renderer knows.
+    pub(super) fn slip(&mut self, call: &'t Call, span: Span) -> (Vec<Slot>, Type) {
+        let ty = Type::Named(self.names["Slip"][0], [].into());
+        if !self.f.view {
+            self.cannot(
+                span,
+                "A `slip` can't run here",
+                "put `let away = slip(..)` into the screen or the view around the pages and the bar",
+            );
+            return (self.zeros(&ty), ty);
+        }
+        let path = self.types.path(self.f.code.owner);
+        let number = number_of(&format!("{path} slip {span:?}")) & 0x7fff_ffff | 1;
+        let mut from = vec![self.own_site("slip"), self.int(number)];
+        if let Some(Some(height)) = call.inputs.first() {
+            from.extend(self.expr_as(height, &Type::Num));
+        }
+        self.tell("draw.slip", from, vec![]);
+        let number = vec![self.int(number)];
+        (self.call_language("slip_as", &[], number, &ty), ty)
+    }
+
     /// What the engine finds a drag by. It's the same for a behaviour on several parts, and what follows it takes the closest one.
     fn drag_number(&self, local: LocalId) -> i64 {
         let path = self.types.path(self.f.code.owner);

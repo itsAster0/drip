@@ -1,0 +1,77 @@
+// `slip` on a phone: one bar over pages that are long, short, side by side or have a list of their own.
+
+state tab = 0
+state page = 0
+state tall = false
+state few = false
+state tapped = 0
+state faded = 0
+state redrawn = 0
+
+fn shown_too_early(away: Slip) -> int! {
+  wait(10ms)
+  away.show()
+  fail("not now")
+}
+
+view Lines(name: text, count: int, where: Scrolled) {
+  scroll(height: .fill, width: .fill, scroll: where) {
+    for n in 1..count { box(pad: .medium, width: .fill, mark: n) { text("{name} {n}") } }
+  }
+}
+
+view Bar() {
+  row(gap: .small, fill: .ink, height: 74, width: .fill) {
+    button("Tap the bar") { tapped += 1 }
+    text("tapped {tapped} faded {faded}", ink: .page)
+  }
+}
+
+screen Main() {
+  let where = scrolled()
+  let others = scrolled()
+  let away = slip(if tall { 110 } else { 74 })
+  column(height: .fill, width: .fill) {
+    row(gap: .small) {
+      for name, at in ["Long", "Short", "Pair", "Nest", "None"] { button(name) { tab = at } }
+    }
+    row(gap: .small) {
+      button("Show") { away.show() }
+      button("Undo") { shown_too_early(away) else undo }
+      button("Tall") { tall = !tall }
+      button("Few") { few = !few }
+    }
+    row(gap: .small) {
+      button("Again") { redrawn += 1 }
+      button("Jump") { where.show(30) }
+      button("Other") { go(Other()) }
+    }
+    text("redrawn {redrawn}")
+    box(opacity: away.follow([0: 1, 74: 0]), fill: .accent, width: 120, height: 40) {
+      tap { faded += 1 }
+      text("Fades")
+    }
+    stack(height: .fill, width: .fill) {
+      if tab == 0 { Lines("Line", if few { 2 } else { 60 }, where) }
+      if tab == 1 { Lines("Note", 2, others) }
+      if tab == 2 {
+        pager(["Left", "Right"], page, at => { page = at }, height: .fill) { name => Lines(name, 60, others) }
+      }
+      if tab == 3 {
+        scroll(height: .fill, width: .fill) {
+          list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], height: 300) { n => text("Inner {n}", height: 48) }
+          for n in 1..40 { text("Outer {n}", height: 48) }
+        }
+      }
+      if tab == 4 { text("Nothing to scroll") }
+    }
+    box(move_down: away.y) {
+      says(.None, "Bar")
+      Bar()
+    }
+  }
+}
+
+screen Other() { button("Close") { back() } }
+
+fn main() { open(Main()) }

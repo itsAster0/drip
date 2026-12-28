@@ -152,6 +152,9 @@ impl<'t> Lower<'t> {
             let ty = self.ty(&function.result);
             return (self.call_language("scrolled_as", &[], number, &ty), ty);
         }
+        if self.is_language(id, "slip") {
+            return self.slip(call, span);
+        }
         if let Some(moving) = self.follows_drag(id, call, span) {
             return moving;
         }

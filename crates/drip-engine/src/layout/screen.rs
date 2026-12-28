@@ -39,6 +39,9 @@ pub struct Shown {
     pub rest: Option<(Vec<f32>, u16)>,
     /// Scroll thresholds in pixels, and whether each is currently past.
     pub marks: Vec<(i32, bool)>,
+    /// How far a bar can go away with the scrolls in here, and whether it has.
+    pub slip: f32,
+    pub slipped: bool,
 }
 
 pub struct Screen {
@@ -122,9 +125,10 @@ impl Screen {
             for node in self.nodes.values_mut() {
                 node.follows.retain(|it| match it.along {
                     Along::Time(_) | Along::Back => true,
-                    Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => {
-                        nodes.binary_search(&id).is_ok()
-                    }
+                    Along::FingerAcross(id)
+                    | Along::FingerDown(id)
+                    | Along::Scroll(id)
+                    | Along::Slip(id) => nodes.binary_search(&id).is_ok(),
                 });
             }
         }
@@ -346,7 +350,9 @@ impl Screen {
                     let follow = Follow::get(r)?;
                     let (source, parts): (_, &[u8]) = match follow.along {
                         Along::Time(_) | Along::Back => (id, &[1, 8]),
-                        Along::FingerAcross(id) | Along::FingerDown(id) => (id, &[1, 8]),
+                        Along::FingerAcross(id) | Along::FingerDown(id) | Along::Slip(id) => {
+                            (id, &[1, 8])
+                        }
                         Along::Scroll(id) => (id, &[6]),
                     };
                     let source = self.nodes.get(&source);
@@ -445,6 +451,21 @@ impl Screen {
                 }
                 node.marks = marks;
             }
+            change::SLIP => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window can't let a bar go away");
+                }
+                let node = self.node(r, &[1, 8])?;
+                let height = f32::get_within(r, 0.0, FAR as f32)?;
+                let at = r.at;
+                node.slipped = match u8::get(r)? {
+                    0 => node.slipped && height > 0.0,
+                    1 => true,
+                    2 => false,
+                    _ => return r.wrong(at, "an unknown place for a bar"),
+                };
+                node.slip = height;
+            }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
             change::TAKES_BACK => self.takes_back = bool::get(r)?,
@@ -469,7 +490,9 @@ impl Screen {
                         if let ShaderUniform::Track(track) = uniform {
                             let (source, parts): (_, &[u8]) = match track.along {
                                 Along::Time(_) | Along::Back => continue,
-                                Along::FingerAcross(id) | Along::FingerDown(id) => (id, &[1, 8]),
+                                Along::FingerAcross(id)
+                                | Along::FingerDown(id)
+                                | Along::Slip(id) => (id, &[1, 8]),
                                 Along::Scroll(id) => (id, &[6]),
                             };
                             if self
@@ -541,6 +564,8 @@ fn new_node(part: u8) -> Shown {
         settle: 0,
         rest: None,
         marks: Vec::new(),
+        slip: 0.0,
+        slipped: false,
     }
 }
 
