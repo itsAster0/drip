@@ -1,0 +1,60 @@
+// Numbers that count: the points of a game, the balance of an account and a part of the steps of a day.
+
+state points = 1240
+state balance = 86.5
+state steps = 0.42
+state seed = 7
+
+screen Home() {
+  column(pad: .large, gap: 10, width: .fill) {
+    text(tr("Points"))
+    counting(points, .title, from: 0, transition: 800ms)
+    text(tr("Balance"))
+    counting(balance, digits: 2, if balance < 0 { .bad } else { .good }, transition: 2s)
+    text(tr("Steps"))
+    counting(steps, .Percent, digits: 1, bold: true)
+    row(gap: 10) {
+      button("Play") { points += 98765 }
+      button("Pay") { balance -= 1234.56 }
+      button("Walk") { steps = 0.963 }
+    }
+    button("Many") { go(Many()) }
+    for name in Language.all() {
+      button(name) { Language.use(name) }
+    }
+  }
+}
+
+// Fifty of them, of every size and form.
+type Line { key id: int, value: num, part: bool, digits: int? }
+fn lines(seed: int) -> [Line] {
+  var all: [Line] = []
+  var at = seed
+  for id in 0..50 {
+    at = (at * 1103515245 + 12345) % 2147483648
+    var size = 1.0
+    for _ in 0..id % 7 { size *= 10 }
+    all.push(Line {
+      id
+      value: (at - 1073741824) / 1073741824.0 * size
+      part: id % 3 == 0
+      digits: if id % 4 == 0 { nil } else { id % 4 - 1 }
+    })
+  }
+  return all
+}
+
+screen Many() {
+  column(pad: .large, gap: 10, width: .fill, height: .fill) {
+    button("Next") { seed += 1 }
+    scroll(width: .fill, height: .fill) {
+      column {
+        for one in lines(seed) {
+          counting(one.value, if one.part { .Percent } else { .Plain }, digits: one.digits, transition: 500ms)
+        }
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }

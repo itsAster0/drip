@@ -1,0 +1,8 @@
+Points
+  = गुण
+
+Balance
+  = शिल्लक
+
+Steps
+  = पावले

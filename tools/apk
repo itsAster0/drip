@@ -45,7 +45,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz"
+  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/sockets* plugins/unlock* plugins/camera $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
@@ -61,8 +61,10 @@ if [ "$kind" != release ]; then
     plugins/http_android plugins/share_android out/apps/plugins
   echo 'answer Http with stand_in' > out/apps/app.drip
   # An app of its own with its translations. Without `app.drip`, its file would belong to the app around it.
-  cp -r android/demo/spoken out/apps
-  echo '// Its texts are next to it.' > out/apps/spoken/app.drip
+  for app in spoken numbers; do
+    cp -r android/demo/$app out/apps
+    echo '// Its texts are next to it.' > out/apps/$app/app.drip
+  done
   cp -r android/demo/display_size out/apps
   mkdir -p out/apps/display_size/plugins
   cp -r $given/http.drip $given/captcha.drip android/demo/plugins/stand_in out/apps/display_size/plugins

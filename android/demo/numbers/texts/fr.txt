@@ -1,0 +1,8 @@
+Points
+  = Points
+
+Balance
+  = Solde
+
+Steps
+  = Pas

@@ -1,0 +1,8 @@
+Points
+  = Puan
+
+Balance
+  = Bakiye
+
+Steps
+  = Adım
