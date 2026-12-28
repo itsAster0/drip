@@ -199,6 +199,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "sounds",
+        about: "Short sound cues bundled with the app",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "switches",
         about: "Remote feature switches changed without a release",
         deps: &[],

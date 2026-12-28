@@ -1,0 +1,9 @@
+/// Short cues bundled with the app.
+pub effect Sounds {
+  /// Play a cue if it is ready and the phone allows sound.
+  play(name: text)
+}
+
+test answer Sounds {
+  play(name: text) { }
+}
