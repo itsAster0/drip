@@ -2584,7 +2584,10 @@ behavior Pull(works: bool, run: () -> nil) {
   on drag.end { place => if place > 0 { run() } }
 }
 
-view toast_shown(message: text) {
+// What `toast` opens. A theme can build a view anew but no screen, so this one only holds the view.
+view toast_opened(message: text) { toast_shown(message) }
+/// What `toast` shows. A theme can bring its own.
+pub view toast_shown(message: text) {
   row(.toast) {
     says(.None, message, live: true)
     text(message)

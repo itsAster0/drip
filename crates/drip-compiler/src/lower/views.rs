@@ -1436,7 +1436,7 @@ impl<'t> Lower<'t> {
             }
             "toast" => {
                 self.dress();
-                let shown = self.screen_value(self.names["toast_shown"][0], call);
+                let shown = self.screen_value(self.names["toast_opened"][0], call);
                 let start = self.call_start(&screen);
                 self.tell("screen.toast", vec![shown], vec![start]);
                 Some((vec![], Type::Nil))

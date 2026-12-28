@@ -119,7 +119,9 @@ screen Sure(question: text) -> bool over dialog {
   An update finds the same screen by name and inputs, and `saved` uses the same keys whether the screen is a panel or a page.
 
 **`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds, also when the clock is set back. A new one
-takes the place of the last, because a row of them would tell about things that are long over. Its look is `row.toast`. It stands above
+takes the place of the last, because a row of them would tell about things that are long over. Its look is `row.toast`, and a theme can
+[build it anew](spec.md#themes-and-looks), as a `dialog`: `view toast_shown(message: text) { row(.toast) { says(.None, message, live: true)  text(message) } }`.
+When it comes, how long it stays and where are the same for each. Its `says` is a part of the view, so leave it in for screen readers. It stands above
 the keyboard and above a bar at the bottom of the screen, so a tap meant for a tab reaches it. **What a bar is** needs no name: all that
 comes after the part of a `column` that takes the rest of the height, as under a `list`. So a button of one's own that stays at the
 bottom counts as well as a `tab_bar`.

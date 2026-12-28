@@ -2027,6 +2027,39 @@ fn a_toast_stands_above_a_bar() {
     assert!((700..776).contains(&toast.1), "{}", phone.window.screen);
 }
 
+/// As with a `dialog`, the theme that counts then says of which parts it's made.
+#[test]
+fn a_theme_builds_the_toast_anew() {
+    let mut phone = Phone::new(
+        r#"
+        theme Base { }
+        theme Loud from Base {
+          view toast_shown(message: text) {
+            row(.toast) { says(.None, message, live: true)  text("({message})") }
+          }
+        }
+        state loud = false
+        screen Home() {
+          button("Save") { toast("Saved") }
+          button("Loud") { Theme.use(Loud) }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    phone.press("Save", "");
+    assert!(phone.has("Saved") && !phone.has("(Saved)"));
+    phone.press("Loud", "");
+    phone.press("Save", "");
+    assert!(phone.has("(Saved)"), "{}", phone.window.screen);
+    let said = phone
+        .window
+        .screen
+        .nodes
+        .values()
+        .any(|it| it.says.label == "Saved");
+    assert!(said, "{}", phone.window.screen);
+}
+
 /// Below its button, above it at the bottom, at the other end near an edge, and never behind the keyboard or a bar.
 #[test]
 fn a_popover_lies_next_to_the_part_before_it() {
