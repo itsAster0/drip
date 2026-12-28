@@ -196,6 +196,7 @@ let page = Http.post("/code", form: ["code": code], headers: ["User-Agent": brow
 if page.url.has("/login/error") { fail("The code was wrong") }
 ```
 
+- All four calls take `query: ["ticket": token]`. Names and values are encoded as UTF-8. Leave those names out of `url`. Only the first request gets them. They stay out of `page.url`.
 - `headers` go with the question, also when the server sends it on to a page of its own. What the connection says by itself, such as `Host`, `Content-Type` and
   `Cookie`, isn't taken, and neither is a line end: then the call fails and nothing is sent. They're `private`, because a key for a server often is one of them.
 - `send: .Parts` sends a form as `multipart/form-data`, as some servers want it. `Http.upload` streams 1–10 files alongside `form`, and `Http.put` streams one file as the raw body (`PUT`). See [uploads.md](uploads.md).

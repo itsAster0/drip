@@ -8,6 +8,7 @@ import android.os.SystemClock
 import drip.plugin.isOn
 import drip.plugin.sameServer
 import drip.plugin.sentTo
+import drip.plugin.withQuery
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -100,7 +101,8 @@ internal class Run(private val context: Context, private val loads: Loads, val l
         // Until it leaves the first server. After that, even an address there could be one that somebody else has picked.
         var first = true
         repeat(MOST_SERVERS) {
-            val asks = at.openConnection() as HttpURLConnection
+            val request = if (it == 0) at.withQuery(secrets.query) else at
+            val asks = request.openConnection() as HttpURLConnection
             connection = asks
             if (stopped) throw IOException()
             asks.connectTimeout = 15_000

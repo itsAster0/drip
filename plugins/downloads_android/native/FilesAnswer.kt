@@ -6,6 +6,8 @@ import drip.plugin.App
 import drip.plugin.Call
 import drip.plugin.Error
 import drip.plugin.Tries
+import drip.plugin.withQuery
+import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -20,8 +22,8 @@ class DownloadsAnswer(private val app: App) : Downloads {
     override fun start(
         call: Tries<Unit>, url: String, name: String, title: String, to: Place, file_name: String?, headers: Map<String, String>,
         secret_headers: Map<String, String>, cookies: String, form: Map<String, String>?, on_mobile: Boolean, roaming: Boolean, charging: Boolean,
-        notice_done: Boolean,
-    ) = begin(call, Secrets(secret_headers, cookies, form), name, headers) {
+        notice_done: Boolean, query: Map<String, String>,
+    ) = begin(call, Secrets(secret_headers, cookies, form, query), url, name, headers) {
         val place = if (to == Place.Private) "Private" else "App"
         Load(it, name, title, place, file_name ?: title, url, call.hosts, headers, form != null, on_mobile, roaming, charging, notice_done)
     }
@@ -29,14 +31,17 @@ class DownloadsAnswer(private val app: App) : Downloads {
     override fun start_public(
         call: Tries<Unit>, url: String, name: String, title: String, file_name: String?, headers: Map<String, String>,
         secret_headers: Map<String, String>, cookies: String, form: Map<String, String>?, on_mobile: Boolean, roaming: Boolean, charging: Boolean,
-        notice_done: Boolean,
-    ) = begin(call, Secrets(secret_headers, cookies, form), name, headers) {
+        notice_done: Boolean, query: Map<String, String>,
+    ) = begin(call, Secrets(secret_headers, cookies, form, query), url, name, headers) {
         Load(it, name, title, "Public", file_name ?: title, url, call.hosts, headers, form != null, on_mobile, roaming, charging, notice_done)
     }
 
-    private fun begin(call: Tries<Unit>, secrets: Secrets, name: String, headers: Map<String, String>, new: (number: Int) -> Load) = call.work {
+    private fun begin(call: Tries<Unit>, secrets: Secrets, url: String, name: String, headers: Map<String, String>, new: (number: Int) -> Load) = call.work {
         try {
             check(headers, secrets.headers, secrets.cookies)
+            URL(url).withQuery(secrets.query)
+        } catch (wrong: IllegalArgumentException) {
+            return@work call.fail(Error.Failed(wrong.message!!))
         } catch (wrong: Wrong) {
             return@work call.fail(Error.Failed(wrong.message!!))
         }

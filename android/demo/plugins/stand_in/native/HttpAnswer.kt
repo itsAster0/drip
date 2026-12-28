@@ -39,7 +39,7 @@ object Vtop {
 
 /** Answers as VTOP does. */
 class HttpAnswer(@Suppress("unused") private val app: App) : Http {
-    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>) = this.answer(call, "get", url) { path ->
+    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, query: Map<String, String>) = this.answer(call, "get", url) { path ->
         when (path) {
             "/attendance" -> said(COURSES, 200, "")
             "/vtop/open/page" -> said("a picture", 401, "a visitor")
@@ -54,7 +54,7 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
         }
     }
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send) = this.answer(call, "post", url, form["id"]) { path ->
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send, query: Map<String, String>) = this.answer(call, "post", url, form["id"]) { path ->
         when {
             // For the app in `samples/phone/notes.drip`.
             path == "https://notes.example.com/notes" -> said("", 200, "").also { Vtop.notes += form["text"]!! }
@@ -67,10 +67,10 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
         }
     }
 
-    override fun upload(call: Tries<Page>, url: String, files: List<Part>, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long) =
+    override fun upload(call: Tries<Page>, url: String, files: List<Part>, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long, query: Map<String, String>) =
         this.answer(call, "upload", url) { said("uploaded ${files.size}", 200, cookies) }
 
-    override fun put(call: Tries<Page>, url: String, file: Image, mime: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long) =
+    override fun put(call: Tries<Page>, url: String, file: Image, mime: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long, query: Map<String, String>) =
         this.answer(call, "put", url) { said("put $mime", 200, cookies) }
 
     private fun said(body: String, status: Long, cookies: String) = Page(body, status, cookies, "")

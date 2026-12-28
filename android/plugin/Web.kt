@@ -33,3 +33,25 @@ fun URL.isOn(hosts: List<String>): Boolean {
 }
 
 private fun URL.effectivePort() = if (port != -1) port else defaultPort
+
+/** Build only the first request with these fields. Resolve redirects against the original URL. */
+fun URL.withQuery(fields: Map<String, String>): URL {
+    if (fields.isEmpty()) return this
+    for (pair in query?.split('&').orEmpty()) {
+        val name = try {
+            java.net.URLDecoder.decode(pair.substringBefore('='), "UTF-8")
+        } catch (_: IllegalArgumentException) {
+            throw IllegalArgumentException("The query in the address isn't valid")
+        }
+        require(name !in fields) { "The address already has a query named `$name`" }
+    }
+    fun encode(text: String) = java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+    val more = fields.entries.joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }
+    val base = toString().substringBefore('#')
+    val join = when {
+        query == null -> "?"
+        query.isEmpty() || query.endsWith('&') -> ""
+        else -> "&"
+    }
+    return URL(base + join + more + (ref?.let { "#$it" } ?: ""))
+}

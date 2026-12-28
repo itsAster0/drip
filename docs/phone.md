@@ -446,6 +446,7 @@ Both begin with three values, and take the rest by name:
 | `file_name: "Marks.pdf"` | What another app shows. Without it, the `title` with the type that the server says |
 | `headers: ["X-Course": id]` | For every server that has a part in it |
 | `secret_headers: ["Authorization": key]` | For the first server alone |
+| `query: ["ticket": token]` | Private fields for the first request only. Leave these names out of the address |
 | `cookies: jar` | What [`Http`](native.md#cookies) gave, for files behind a sign-in. For the first server alone |
 | `form: ["id": id]` | Makes it a `POST`. For the first server alone |
 | `on_mobile: false` | Waits for a network that costs nothing |
@@ -478,7 +479,7 @@ Both begin with three values, and take the rest by name:
 | `start_public` is a function and no value of `to` | A permission belongs to a [function](design.md#what-a-plugin-needs-from-the-phone). So only an app that uses it has the permission, and only there the user is asked |
 | What is private goes to the first server alone, and not even back to it from another | Otherwise one open redirect would give away a session. And an address that another server picked could do something in the user's name |
 | `Authorization` in `headers` is an error | `headers` go to every server. The mistake shows at the first try, and in tests |
-| What is private is in a file of the app until the download is over | It has to begin again when the app is closed. The file is in the internal folder that no backup has, and is deleted at the end. The list of downloads doesn't have it |
+| What is private is in a file of the app until the download is over | It has to begin again when the app is closed. The file is sealed in the internal folder that no backup has, and is deleted at the end. The list of downloads doesn't have it |
 | `Failed` says no reason | "Try again" is what an app can offer in each case. For the same reason, nothing about the address is in the log |
 | Ten tries without a new byte, and then it fails | Android waits longer before each one, so that is about two hours. A 404 fails at once, and a server that has too much to do is asked again |
 | A file name is cleaned | No `/` leads out of the folder, no dot hides it, and no character turns around how its end is shown. It has at most 180 bytes, and is cut between two characters. The name that a server proposes doesn't count |

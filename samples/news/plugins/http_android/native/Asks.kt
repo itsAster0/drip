@@ -4,6 +4,7 @@ import drip.plugin.Error
 import drip.plugin.Tries
 import drip.plugin.sameServer
 import drip.plugin.sentTo
+import drip.plugin.withQuery
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -76,8 +77,8 @@ private class ProgressStream(private val inner: OutputStream, private val lastPr
 }
 
 /** Waits for the answer, on a thread for slow work, or throws [Broken]. With a [body] it sends [Body.method]. [most] is how many bytes may come. */
-internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: String = "", connect: Int = CONNECT, wait: Int = READ, redirects: Int = REDIRECTS, headers: Map<String, String> = emptyMap()): Answered =
-    fetch(call, url, body, cookies, connect, wait, redirects, headers) { connection, jar, status, at ->
+internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: String = "", connect: Int = CONNECT, wait: Int = READ, redirects: Int = REDIRECTS, headers: Map<String, String> = emptyMap(), query: Map<String, String> = emptyMap()): Answered =
+    fetch(call, url, body, cookies, connect, wait, redirects, headers, query) { connection, jar, status, at ->
         val bytes = ByteArrayOutputStream()
         if (!connection.copyBody(status, most, bytes)) throw Broken(Error.Failed("The answer is too long"))
         Answered(status, connection.contentType ?: "", bytes.toByteArray(), jar.text, "$at")
@@ -104,6 +105,7 @@ private fun <T> fetch(
     wait: Int = READ,
     redirects: Int = REDIRECTS,
     headers: Map<String, String> = emptyMap(),
+    query: Map<String, String> = emptyMap(),
     read: (HttpURLConnection, Cookies, Int, URL) -> T,
 ): T {
     if (!headers.all { (name, value) -> isHeader(name, value) }) throw Broken(Error.Failed("The question has a header that can't be sent"))
@@ -118,7 +120,12 @@ private fun <T> fetch(
     var reached = false
     val jar = Cookies(cookies)
     repeat(redirects + 1) {
-        val connection = at.openConnection() as HttpURLConnection
+        val request = try {
+            if (it == 0) at.withQuery(query) else at
+        } catch (wrong: IllegalArgumentException) {
+            throw Broken(Error.Failed(wrong.message!!))
+        }
+        val connection = request.openConnection() as HttpURLConnection
         open.set(connection)
         // Nobody hears this any more.
         if (gone.get()) throw Broken(Error.Offline)

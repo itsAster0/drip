@@ -7,6 +7,8 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.util.AtomicFile
+import drip.engine.Vault
+import java.nio.ByteBuffer
 import java.io.File
 import java.io.IOException
 import org.json.JSONObject
@@ -61,12 +63,13 @@ internal class Load(
 }
 
 /** What goes to the first server alone. In a file of its own, which is gone as soon as the download is over. */
-internal class Secrets(val headers: Map<String, String>, val cookies: String, val form: Map<String, String>?)
+internal class Secrets(val headers: Map<String, String>, val cookies: String, val form: Map<String, String>?, val query: Map<String, String> = emptyMap())
 
 /** All downloads of this app, on the disk after each change. Android's `JobScheduler` runs them, one job for each. */
 internal class Loads private constructor(private val context: Context) {
     private val home = File(context.noBackupFilesDir, "downloads").apply { mkdirs() }
     private val file = AtomicFile(File(home, "list"))
+    private val vault = Vault(File(home, "key"))
     private val jobs = context.getSystemService(JobScheduler::class.java)
     private val all = ArrayList<Load>()
 
@@ -83,6 +86,7 @@ internal class Loads private constructor(private val context: Context) {
         // The phone can go off between two steps.
         val there = all.mapTo(HashSet()) { it.number }
         home.listFiles().orEmpty().filter { it.name.startsWith(SECRET) && it.name.removePrefix(SECRET).toIntOrNull() !in there }.forEach { it.delete() }
+        for (load in all) if (!load.isOpen) secret(load.number).delete()
         places.sweep(there)
         for (load in all) if (load.state == State.Loading) load.state = State.Waiting
         plan()
@@ -94,7 +98,7 @@ internal class Loads private constructor(private val context: Context) {
         if (all.any { it.name == name && it.isOpen }) return
         remove(name)
         val load = new(next++)
-        if (secrets.headers.isNotEmpty() || secrets.cookies != "" || secrets.form != null) keep(load.number, secrets)
+        if (secrets.headers.isNotEmpty() || secrets.cookies != "" || secrets.form != null || secrets.query.isNotEmpty()) keep(load.number, secrets)
         all += load
         try {
             write()
@@ -172,23 +176,29 @@ internal class Loads private constructor(private val context: Context) {
     fun change(load: Load, how: Load.() -> Unit): Boolean {
         if (load !in all) return false
         load.how()
-        if (!load.isOpen) secret(load.number).delete()
         write()
+        if (!load.isOpen) secret(load.number).delete()
         return true
     }
 
+    @Synchronized
     fun secrets(load: Load): Secrets {
         val file = secret(load.number)
         if (!file.exists()) return Secrets(emptyMap(), "", null)
-        val it = JSONObject(AtomicFile(file).readFully().decodeToString())
-        return Secrets(it.getJSONObject("headers").texts(), it.getString("cookies"), it.optJSONObject("form")?.texts())
+        val open = vault.open(ByteBuffer.wrap(AtomicFile(file).readFully())) ?: throw IOException()
+        check(open.get(open.limit() - 1) == 1.toByte())
+        val it = JSONObject(ByteArray(open.remaining() - 1).also { open.get(it) }.decodeToString())
+        check(it.getInt("number") == load.number)
+        return Secrets(it.getJSONObject("headers").texts(), it.getString("cookies"), it.optJSONObject("form")?.texts(), it.getJSONObject("query").texts())
     }
 
     private fun secret(number: Int) = File(home, "$SECRET$number")
 
     private fun keep(number: Int, secrets: Secrets) {
         val it = JSONObject().put("headers", JSONObject(secrets.headers)).put("cookies", secrets.cookies)
-        AtomicFile(secret(number)).put(it.put("form", secrets.form?.let { form -> JSONObject(form) }))
+        it.put("form", secrets.form?.let { form -> JSONObject(form) }).put("query", JSONObject(secrets.query)).put("number", number)
+        val sealed = vault.seal(ByteBuffer.wrap(it.toString().encodeToByteArray())) ?: throw IOException()
+        AtomicFile(secret(number)).put(ByteArray(sealed.remaining()).also { sealed.get(it) })
     }
 
     /** Gives each that waits a job, also when Android has thrown it away, as it does when the user ends the app in the settings. */
@@ -263,7 +273,7 @@ internal class Loads private constructor(private val context: Context) {
             if (it.isOpen) one.put("url", it.url).put("hosts", it.hosts.joinToString(" ")).put("headers", JSONObject(it.headers))
             list.put(one)
         }
-        file.put(JSONObject().put("next", next).put("all", list))
+        file.put(JSONObject().put("next", next).put("all", list).toString().encodeToByteArray())
     }
 
     companion object {
@@ -285,10 +295,10 @@ internal class Loads private constructor(private val context: Context) {
 private fun JSONObject.texts() = keys().asSequence().associateWith(::getString)
 
 /** All of it or nothing. */
-private fun AtomicFile.put(what: JSONObject) {
+private fun AtomicFile.put(what: ByteArray) {
     val out = startWrite()
     try {
-        out.write(what.toString().encodeToByteArray())
+        out.write(what)
         finishWrite(out)
     } catch (error: IOException) {
         failWrite(out)

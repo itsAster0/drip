@@ -1107,3 +1107,38 @@ fn main() { open(Day()) }
     let screen_top = runs.replay(&["3"]);
     assert!(screen_top.contains("Class 0"), "{screen_top}");
 }
+
+#[test]
+fn private_query_stays_out_of_recordings_and_reports() {
+    let app = r#"use http
+needs Http("in.example")
+state ticket: private text = "queryMarker77"
+screen Home() {
+  button("Ask") {
+    Http.get("/file", query: ["ticket": ticket]) else { return }
+  }
+}
+fn main() { open(Home()) }
+test "ask" {
+  answer(Http.get, fail(.Offline))
+  open(Home())
+  press("Ask")
+}
+"#;
+    let http = include_str!("../../../plugins/http.drip").to_owned() + "\nanswer Http\n";
+    let mut runs = Runs::with_files("query", app, "", &[("plugins/http.drip", &http)]);
+    runs.press("Ask");
+    assert_eq!(runs.screen.calls.len(), 1);
+    assert!(!runs.ends().contains("queryMarker77"));
+    for args in [
+        &["look", "network", "app.drip", "ask"][..],
+        &["test", "app.drip"],
+    ] {
+        let (code, said) = drip(&runs.folder, args);
+        assert_eq!(code, 0, "{said}");
+        assert!(!said.contains("queryMarker77"));
+        if args[0] == "look" {
+            assert!(said.contains("Http.get(") && said.contains("private"), "{said}");
+        }
+    }
+}

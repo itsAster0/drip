@@ -17,11 +17,11 @@ import plugin.http.Part
 import plugin.http.Send
 
 class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
-    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>) =
-        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers) { null }
+    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, query: Map<String, String>) =
+        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) { null }
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send) =
-        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers) {
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send, query: Map<String, String>) =
+        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) {
             if (send == Send.Parts) form.inParts() else form.plain()
         }
 
@@ -37,7 +37,8 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         answer: Long,
         headers: Map<String, String>,
         limit: Long,
-    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers) {
+        query: Map<String, String>,
+    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) {
         prepareMultipart(files, form, limit)
     }
 
@@ -53,7 +54,8 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         answer: Long,
         headers: Map<String, String>,
         limit: Long,
-    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers) {
+        query: Map<String, String>,
+    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) {
         preparePut(file, mime, limit)
     }
 
@@ -66,12 +68,13 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         redirects: Long,
         answer: Long,
         headers: Map<String, String>,
+        query: Map<String, String>,
         makeBody: () -> Body?,
     ) = call.work {
         var body: Body? = null
         try {
             body = makeBody()
-            call.done(ask(call, url, body, answer.toInt(), cookies, connect.toInt(), wait.toInt(), redirects.toInt(), headers).page())
+            call.done(ask(call, url, body, answer.toInt(), cookies, connect.toInt(), wait.toInt(), redirects.toInt(), headers, query).page())
         } catch (error: Broken) {
             call.fail(error.why)
         } finally {
