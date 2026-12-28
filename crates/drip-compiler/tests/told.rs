@@ -1086,8 +1086,8 @@ fn main() {
             "draw.box",
             &[
                 "tell(int,int)->()",
-                "tell(int,int,int,int,num)->()",
                 "tell(int,int,int,int,num,int,int,num)->()",
+                "tell(int,int,int,int,num,int,int,num,int,int)->()",
                 "tell(int,int,int,int,num,text)->()",
                 "tell(int,int,int,text)->()",
             ],

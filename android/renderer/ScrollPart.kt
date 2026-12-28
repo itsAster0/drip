@@ -234,7 +234,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** After a block: the size of this box or of what's inside may have changed. */
     fun settle() {
         val hadWish = wish != null
+        placing = wish?.way == 0
         wish?.let { scroll(if (across) it.x else it.y, it.way) }
+        placing = false
         wish = null
         // A finger needs nothing for this: it only moves the page by what the finger moves. A fling counts from its start.
         val by = if (across) byX else byY
@@ -259,6 +261,17 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     private var settled = 0
+
+    /** The engine puts it where it was before, which nobody did by hand. */
+    private var placing = false
+
+    /** Android shows the bar for a moment when a part is new, for longer than after a move. On each page that a pager brings that would flash. */
+    public override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean {
+        if (placing || startDelay > scrollBarDefaultDelayBeforeFade && isPaged) return false
+        return super.awakenScrollBars(startDelay, invalidate)
+    }
+
+    private val isPaged get() = generateSequence(parent) { it.parent }.any { it is ScrollPart && it.places.isNotEmpty() }
 
     private fun move(to: Int) {
         val place = to.coerceIn(0, range)

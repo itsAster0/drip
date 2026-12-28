@@ -1919,6 +1919,40 @@ fn a_pager_with_a_height_makes_only_the_pages_near_it() {
 }
 
 #[test]
+fn a_page_fills_the_pager_and_a_short_one_is_in_its_middle() {
+    let source = r#"
+        screen Home() {
+          pager([1, 2, 3], height: 300) { n =>
+            if n == 1 { box(height: .fill, fill: #112233) { text("Full") } }
+            if n == 2 { box(fill: #112233) { text("Short") } }
+            if n == 3 { box(height: 200, fill: #112233) { text("Tall") } }
+          }
+        }
+        fn main() { open(Home()) }
+    "#;
+    // How far down the box around this text begins, and how tall it is.
+    let around = |phone: &Phone, what: &str| {
+        let nodes = &phone.window.screen.nodes;
+        let mut at = nodes[&node_of(phone, what)].parent;
+        let tall = nodes[&at.unwrap()].place[3];
+        let mut down = 0;
+        while let Some(id) = at {
+            down += nodes[&id].place[1];
+            at = nodes[&id].parent;
+        }
+        [down, tall]
+    };
+    let phone = Phone::new(source);
+    assert_eq!(around(&phone, "Full"), [0, 300], "{}", phone.window.screen);
+    assert_eq!(around(&phone, "Short"), [140, 20]);
+    // Without a height it's as tall as the tallest page.
+    let phone = Phone::new(&source.replace(", height: 300)", ")"));
+    assert_eq!(around(&phone, "Full"), [0, 200], "{}", phone.window.screen);
+    assert_eq!(around(&phone, "Short"), [90, 20]);
+    assert_eq!(around(&phone, "Tall"), [0, 200]);
+}
+
+#[test]
 fn a_jump_makes_the_pages_on_its_way() {
     let mut phone = Phone::new(TURNED);
     phone.press("To 5", "");

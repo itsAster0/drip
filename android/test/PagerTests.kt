@@ -98,6 +98,35 @@ internal val pagerTests: List<Pair<String, World.() -> Unit>> = listOf(
         val again = main { pager.parts().filterIsInstance<ScrollPart>().first { it !== pager && it.isShown } }
         check(again !== page) { "it was never away" }
         same(300, main { again.scrollY }, "where it was read")
+        main {
+            val moved = android.view.ViewConfiguration.getScrollDefaultDelay()
+            check(!again.awakenScrollBars(moved * 4, false)) { "a page that comes shows its scroll bar" }
+            check(again.awakenScrollBars(moved, false)) { "one that is moved shows none" }
+        }
+    },
+
+    "turning: what a jump passed isn't kept" to {
+        val pager = turner()
+        val gone = ArrayList<java.lang.ref.WeakReference<android.view.View>>()
+        val watch = android.view.ViewTreeObserver.OnPreDrawListener {
+            for (page in pager.parts().filterIsInstance<ScrollPart>()) if (page !== pager && gone.none { it.get() === page }) gone += java.lang.ref.WeakReference(page)
+            true
+        }
+        main { pager.viewTreeObserver.addOnPreDrawListener(watch) }
+        for ((name, to) in listOf("To 40" to 40, "To 1" to 1, "To 40" to 40)) {
+            press(name)
+            until("only the pages near $to") { made() == listOf(to - 1, to, to + 1) }
+        }
+        main { pager.viewTreeObserver.removeOnPreDrawListener(watch) }
+        check(gone.size > 10) { "only ${gone.size} pages came" }
+        fun kept() = gone.mapNotNull { it.get() }.filter { !it.isAttachedToWindow }
+        repeat(5) {
+            Runtime.getRuntime().gc()
+            Runtime.getRuntime().runFinalization()
+            Thread.sleep(100)
+        }
+        android.util.Log.i("drip", "kept ${kept().size} of ${gone.size}")
+        check(kept().size <= 1) { "kept ${kept().size} of ${gone.size}" }
     },
 
     "turning: another width on the way" to {

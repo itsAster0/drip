@@ -2304,7 +2304,8 @@ fn no_page(at: int) { return }
 pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, tick: bool = false, settle: Transition? = nil, body: (T) -> view) {
   let edge = if items.len > 1 { max(peek, 0) + max(gap, 0) } else { 0 }
   pages(at, set, tick, settle, pad_x: edge, gap: max(gap, 0)) {
-    for one in items { box(width: .Part(1)) { one_page { body(one) } } }
+    // As tall as the pager. A shorter page is in the middle of that.
+    for one in items { box(width: .Part(1), height: .Fill, justify: .Center) { one_page { body(one) } } }
   }
 }
 // A view of its own, so that the engine can leave it out while it's far away.
