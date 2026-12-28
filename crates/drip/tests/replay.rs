@@ -1130,6 +1130,12 @@ test "ask" {
     runs.press("Ask");
     assert_eq!(runs.screen.calls.len(), 1);
     assert!(!runs.ends().contains("queryMarker77"));
+    let invalid = app.replace("button(\"Ask\") {", "button(\"Ask\") { log(ticket)");
+    fs::write(runs.folder.join("app.drip"), invalid).unwrap();
+    let (code, error) = drip(&runs.folder, &["check", "app.drip"]);
+    assert_ne!(code, 0);
+    assert!(error.contains("private") && !error.contains("queryMarker77"));
+    fs::write(runs.folder.join("app.drip"), app).unwrap();
     for args in [
         &["look", "network", "app.drip", "ask"][..],
         &["test", "app.drip"],
@@ -1138,7 +1144,10 @@ test "ask" {
         assert_eq!(code, 0, "{said}");
         assert!(!said.contains("queryMarker77"));
         if args[0] == "look" {
-            assert!(said.contains("Http.get(") && said.contains("private"), "{said}");
+            assert!(
+                said.contains("Http.get(") && said.contains("private"),
+                "{said}"
+            );
         }
     }
 }

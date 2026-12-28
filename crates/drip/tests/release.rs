@@ -3302,3 +3302,15 @@ fn main() { if has sound "tick" { Sounds.play("tick") } }
     let (ok, text) = app.drip(&["test", "app.drip"]);
     assert!(ok, "{text}");
 }
+
+#[test]
+fn a_defaulted_private_query_changes_even_a_call_without_it() {
+    let project = Project::new("default-query");
+    project.release();
+    project.write(
+        "plugins/http.drip",
+        &HTTP.replace("url: text", "url: text, query: private [text: text] = [:]"),
+    );
+    let decision = project.release();
+    assert!(decision.contains("The store needs build 2"), "{decision}");
+}

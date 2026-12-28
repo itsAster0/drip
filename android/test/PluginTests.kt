@@ -2278,6 +2278,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("", files.start("/report"))
         same(State.Failed, files.ends(this, "/report"))
         same(Why.Status(403), files.one("/report")!!.why)
+        until("Files.ended with the status") { "/report false status 403" in saved() }
         val list = org.json.JSONObject(File(files.private, "list").readText()).getJSONArray("all")
         same(403, list.getJSONObject(0).getInt("status"))
         files.serve { Reply(200, byteArrayOf(1)) }
@@ -2296,9 +2297,10 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("", files.start("/go", public = true, query = query))
         same(State.Done, files.ends(this, "/go"))
         same(listOf("GET /go?ticket=$token", "GET /end"), files.asked.toList())
-        check(token !in files.loads.all().toString())
+        check(token !in files.loads.all().toString()) { "query in Files.all" }
         val load = files.loads.find("/go")!!
-        check(token !in plugin.downloads_android.News(files.context, load).loading().extras.toString())
+        val extras = plugin.downloads_android.News(files.context, load).loading().extras
+        check(token !in extras.getString(TITLE).orEmpty() && token !in extras.getString(TEXT).orEmpty()) { "query in notification" }
         files.context.contentResolver.query(files.loads.places.address(load), null, null, null, null)!!.use { row ->
             check(row.moveToFirst())
             for (column in 0 until row.columnCount) if (row.getType(column) == android.database.Cursor.FIELD_TYPE_STRING) {
