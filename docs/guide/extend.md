@@ -33,6 +33,7 @@ pub behavior Swipe(away: () -> nil) {
 ```
 
 - An effect only says what it looks like. Whoever does the work is apart, so an app can bring its own and tests can answer it. An effect checked against a host takes an input, as in `pub effect Http(host: text) { get(url: text) -> Page! }`, with `url: text` first.
+- A native answer to an effect with `on` events can override `listening(event, yes)` to start work on the first visible listener and stop on the last, hide or shutdown. Without an `on`, nothing runs. See [native.md](../native.md#observing-an-app).
 - A function without `->`, such as `event(name: text)`, is only told: nobody waits for it. With `-> nil` the caller waits until it's done.
 - `answer Track { event(name: text) { send(name) } }` does the work in Drip, with every function of the effect. Beside the effect it's the default. `answer Bugs { found(bug: text, release: text) { } }` hears of [each bug](../native.md#the-log-and-bugs) once. After `Replay.record(true)`, `Replay.now()` in it gives [what the user did](../replay.md), without anything private.
 - An answer in Drip can leave out trailing inputs with defaults. Keep the other names in order so two texts cannot trade places.

@@ -178,7 +178,32 @@ pub fn plugins(typed: &App, native: &Native, code: &Code) -> Result<String, Stri
             );
         }
     }
-    Ok(out + "            _ => return false,\n        }\n        true\n    }\n}\n")
+    out += "            _ => return false,\n        }\n        true\n    }\n";
+    if native.effects.iter().any(|it| !it.events.is_empty()) {
+        out += "\n    #[allow(unused_variables, unused_mut, unreachable_code, clippy::match_single_binding)]\n    \
+                fn listening(&mut self, event: &str, yes: bool) -> bool {\n        \
+                let app = self.app.clone();\n        match event {\n";
+        for (at, effect) in native.effects.iter().enumerate() {
+            if effect.events.is_empty() {
+                continue;
+            }
+            let (name, class) = (&typed.decls[effect.id].name, class(effect));
+            let file = module(typed.decls[effect.id].file);
+            let path = typed.path(effect.id);
+            for (event, _) in &effect.events {
+                let full = format!("{path}.{event}");
+                let qualified = format!("{name}.{event}");
+                out += &format!(
+                    "            {full:?} => app.told({qualified:?}, || {{\n                \
+                     crate::plugin::{file}::{name}::listening(\n                    \
+                     self.answer{at}.get_or_insert_with(|| {class}::new(app.clone())),\n                    \
+                     {qualified:?},\n                    yes,\n                )\n            }}),\n"
+                );
+            }
+        }
+        out += "            _ => return false,\n        }\n        true\n    }\n";
+    }
+    Ok(out + "}\n")
 }
 
 fn named(out: &mut String, names: &Names, at: usize) {
@@ -340,6 +365,10 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
             free(&call.name, &TAKEN),
             all.join(", ")
         );
+    }
+    if !effect.events.is_empty() {
+        *out += "\n            /// Whether any visible script listens to `event` (e.g. `Sensors.light`).\n            \
+                 fn listening(&mut self, _event: &str, _yes: bool) {}\n";
     }
     *out += "        }\n";
     if effect.events.is_empty() {

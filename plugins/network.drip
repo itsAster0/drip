@@ -12,9 +12,11 @@ pub type Connection { status: Status, metered: bool }
 
 pub effect Network {
   /// A fresh Android reading, also in a job.
-  read(watch: bool = false, mode: Mode = settings.mode, interval: duration = settings.interval) -> Connection
+  read() -> Connection
   /// Try again in the chosen mode, sharing a check already in progress.
   check(mode: Mode = settings.mode, interval: duration = settings.interval) -> Connection
+  /// Sets the mode and interval used while listening.
+  setup(mode: Mode = settings.mode, interval: duration = settings.interval)
   on changed: Connection
 }
 
@@ -24,7 +26,7 @@ pub effect Probe(host: text) {
 }
 
 state latest = Connection { status: .Unknown, metered: false }
-on App.active { latest = Network.read(watch: true) }
+on App.active { Network.setup() }
 on Network.changed { value => latest = value }
 
 pub fn now() -> Connection { latest }
@@ -40,8 +42,9 @@ pub view watch() {
 }
 
 test answer Network {
-  read(watch: bool, mode: Mode, interval: duration) -> Connection { latest }
+  read() -> Connection { latest }
   check(mode: Mode, interval: duration) -> Connection { latest }
+  setup(mode: Mode, interval: duration) { }
 }
 
 test answer Probe {

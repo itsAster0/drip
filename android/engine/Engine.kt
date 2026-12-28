@@ -141,6 +141,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private var well = false
     private var wellTask: Runnable? = null
     private var seenBugs: HashSet<String>? = null
+    private var listening: HashSet<String>? = null
 
     /** The engine ends for an update. Only its thread uses this. */
     private var restarts = false
@@ -291,6 +292,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             }
             run(number, direct(module), parts.take().slice(), updates, memoryCap, if (plugins?.app?.hasObservers == true) 1 else 0)
         } finally {
+            listening?.let { active ->
+                val left = active.toList()
+                active.clear()
+                for (event in left) plugins?.listening(event, false)
+            }
             plugins?.ended()
             permissions?.ended()
         }
@@ -462,6 +468,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 server?.background()
             }
             10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
+            14 -> {
+                val event = bytes.text()
+                val yes = bytes.get().toInt() == 1
+                if (yes) (listening ?: HashSet<String>().also { listening = it }).add(event)
+                else listening?.remove(event)
+                plugins?.listening(event, yes)
+            }
             else -> throw IllegalStateException("the engine said $kind")
         }
     }

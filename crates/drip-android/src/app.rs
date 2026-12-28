@@ -141,6 +141,9 @@ pub struct App {
     calls: Vec<u64>,
     plugins: Option<Rust>,
     hears: Hears<u32>,
+    visible: bool,
+    /// Events currently reported as `listening(..., true)` to plugins.
+    listening: BTreeSet<String>,
     random: u64,
     has_window: bool,
     /// The last bug.
@@ -344,6 +347,8 @@ impl App {
             hard: None,
             plugins,
             hears,
+            visible: false,
+            listening: BTreeSet::new(),
             live,
             said,
             timers: Timers::default(),
@@ -407,9 +412,73 @@ impl App {
 
     /// The user has left, and the engine may go on for its jobs.
     pub fn leaves(&mut self, phone: &mut dyn Phone) {
+        self.visible = false;
         self.has_window = false;
         self.live.hide_all(&mut self.said);
         self.settle(phone);
+        self.reconcile_listening(phone);
+    }
+
+    /// The engine is ending, so any active event listeners are told to stop.
+    pub fn stop_listening(&mut self, phone: &mut dyn Phone) {
+        self.visible = false;
+        self.reconcile_listening(phone);
+    }
+
+    /// Reconciles active event listeners (top-level `on` + mounted view `on`, gated on visibility).
+    fn reconcile_listening(&mut self, phone: &mut dyn Phone) {
+        if self.listening.is_empty()
+            && (!self.visible
+                || (self.hears.events.is_empty() && self.live.views.sent_events().is_empty()))
+        {
+            return;
+        }
+        // Built-in language events (`App.active`, `Updates.changed`, etc.) have one dot; plugin events have two (`file.Effect.event`).
+        let is_plugin = |event: &str| event.bytes().filter(|&b| b == b'.').count() >= 2;
+        let has = |event: &str| {
+            self.visible
+                && is_plugin(event)
+                && (self.hears.events.contains_key(event)
+                    || self.live.views.sent_events().contains_key(event))
+        };
+        let mut stop = Vec::new();
+        for event in &self.listening {
+            if !has(event) {
+                stop.push(event.clone());
+            }
+        }
+        let mut start = Vec::new();
+        if self.visible {
+            for event in self.hears.events.keys() {
+                if is_plugin(event) && !self.listening.contains(event) {
+                    start.push(event.clone());
+                }
+            }
+            for event in self.live.views.sent_events().keys() {
+                if is_plugin(event)
+                    && !self.listening.contains(event)
+                    && !self.hears.events.contains_key(event)
+                {
+                    start.push(event.clone());
+                }
+            }
+            start.sort();
+        }
+        for event in stop {
+            self.listening.remove(&event);
+            self.tell_listening(&event, false, phone);
+        }
+        for event in start {
+            self.listening.insert(event.clone());
+            self.tell_listening(&event, true, phone);
+        }
+    }
+
+    fn tell_listening(&mut self, event: &str, yes: bool, phone: &mut dyn Phone) {
+        let own = self.plugins.as_mut();
+        if !own.is_some_and(|it| it.plugins.listening(event, yes)) {
+            phone.say(&Say::Listening { event, yes });
+        }
     }
 
     /// Writes down what happened, and what the app did after it. Nothing when nobody wants that.
@@ -502,6 +571,7 @@ impl App {
         let seg = desc
             .as_ref()
             .map(|_| self.slow.begin_segment(&mut self.live));
+        let mut reconcile = false;
         match news {
             News::Answer { call, results } => {
                 // One that was cancelled meanwhile is fine, and one that Kotlin made up does nothing.
@@ -512,10 +582,14 @@ impl App {
                 self.live.answer(&mut self.said, call, results);
             }
             News::Active => {
+                self.visible = true;
+                reconcile = true;
                 self.live.away(&mut self.said, false);
                 self.begin(&self.hears.active.clone());
             }
             News::Background => {
+                self.visible = false;
+                reconcile = true;
                 self.live.away(&mut self.said, true);
                 self.begin(&self.hears.background.clone());
             }
@@ -542,7 +616,8 @@ impl App {
                 Ok(module) => {
                     let module = module.for_phone(phone.memory_cap());
                     if module.settings == self.live.settings {
-                        self.edit(module)
+                        self.edit(module);
+                        reconcile = true;
                     } else {
                         phone.say(&Say::Trouble(
                             "settings changed: restart the app to use them",
@@ -559,6 +634,9 @@ impl App {
             News::Lines(_) => {}
         }
         self.settle(phone);
+        if reconcile {
+            self.reconcile_listening(phone);
+        }
         #[cfg(any(test, feature = "edits"))]
         if let (Some(desc), Some((cpu, gc))) = (desc, seg) {
             self.slow.end_segment(&self.live.vm, desc, false, cpu, gc);
@@ -963,6 +1041,7 @@ impl App {
             }
         }
         self.ever_shown |= self.shows_something();
+        self.reconcile_listening(phone);
         // A screen may be empty while it loads, also when another task had a bug. After one in its view or in `main` it stays so,
         // unless `main` still goes on and fills it.
         if self.has_window
@@ -1187,6 +1266,8 @@ pub mod tests {
         pub begun: Vec<u64>,
         /// The names of the words, each time that there were others.
         pub words: Vec<Vec<String>>,
+        /// Each `Say::Listening` sent to Kotlin.
+        pub listening: Vec<(String, bool)>,
     }
 
     impl Measure for Test {
@@ -1230,6 +1311,7 @@ pub mod tests {
                 Say::Left => self.lefts += 1,
                 Say::Restart => self.restarts += 1,
                 Say::Memory(_) => {}
+                Say::Listening { event, yes } => self.listening.push((event.into(), yes)),
                 Say::Begins { number } => self.begun.push(number),
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
                 Say::Words(words) => {
@@ -2549,6 +2631,189 @@ pub mod tests {
         assert!(
             busy_120 <= base_120,
             "120 Hz late frames regressed: {busy_120} > {base_120}"
+        );
+    }
+
+    #[test]
+    fn listening_tracks_views_redraw_cover_hide_reload_and_shutdown() {
+        let base = r#"
+            effect Pulse {
+              on beat: int
+              on chime: nil
+            }
+            state a = false
+            state b = false
+            state count = 0
+            view Ear() {
+              on Pulse.beat { _ => count += 1 }
+              text("ear")
+            }
+            screen Cover() {
+              text("cover")
+              button("Back") { back() }
+            }
+            screen Home() {
+              text("count {count}")
+              button("A") { a = !a }
+              button("B") { b = !b }
+              button("Redraw") { count += 1 }
+              button("Cover") { go(Cover()) }
+              if a { Ear() }
+              if b { Ear() }
+            }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::new(base);
+        // Without any active `on` (or before `Active`), nothing is sent.
+        assert!(runs.phone.listening.is_empty());
+        runs.hear(News::Active);
+        assert!(runs.phone.listening.is_empty());
+
+        // First view mounts: 0 -> 1 sends true once.
+        runs.press("A");
+        assert_eq!(runs.phone.listening, [("main.Pulse.beat".into(), true)]);
+        runs.phone.listening.clear();
+
+        // Second view mounts: 1 -> 2 sends nothing.
+        runs.press("B");
+        assert!(runs.phone.listening.is_empty());
+
+        // Unrelated redraw sends nothing.
+        runs.press("Redraw");
+        assert!(runs.phone.listening.is_empty());
+
+        // Covering with another screen keeps mounted views listening.
+        runs.press("Cover");
+        assert!(runs.phone.listening.is_empty());
+        runs.press("Back");
+        assert!(runs.phone.listening.is_empty());
+
+        // Removing one of two views: 2 -> 1 sends nothing.
+        runs.press("A");
+        assert!(runs.phone.listening.is_empty());
+
+        // Background stops listening; Active restores it.
+        runs.hear(News::Background);
+        assert_eq!(runs.phone.listening, [("main.Pulse.beat".into(), false)]);
+        runs.phone.listening.clear();
+        runs.hear(News::Active);
+        assert_eq!(runs.phone.listening, [("main.Pulse.beat".into(), true)]);
+        runs.phone.listening.clear();
+
+        // Reload switching the view's `on` from `Pulse.beat` to `Pulse.chime` rebinds cleanly.
+        let edited = module(&base.replace(
+            "on Pulse.beat { _ => count += 1 }",
+            "on Pulse.chime { count += 1 }",
+        ));
+        runs.hear(News::Edit(edited));
+        assert_eq!(
+            runs.phone.listening,
+            [
+                ("main.Pulse.beat".into(), false),
+                ("main.Pulse.chime".into(), true),
+            ]
+        );
+        runs.phone.listening.clear();
+
+        // Reload removing the `on` stops it.
+        let quiet = module(&base.replace("on Pulse.beat { _ => count += 1 }", ""));
+        runs.hear(News::Edit(quiet));
+        assert_eq!(runs.phone.listening, [("main.Pulse.chime".into(), false)]);
+        runs.phone.listening.clear();
+
+        // Reload adding top-level `on Pulse.beat` starts it, and shutdown stops it.
+        let top = module(&format!("on Pulse.beat {{ _ => count += 1 }}\n{base}"));
+        runs.hear(News::Edit(top));
+        assert_eq!(runs.phone.listening, [("main.Pulse.beat".into(), true)]);
+        runs.phone.listening.clear();
+        // Mounting and unmounting a view while top-level `on` exists makes no extra calls.
+        runs.press("A");
+        runs.press("A");
+        assert!(runs.phone.listening.is_empty());
+        // Leaving stops listening.
+        runs.hear(News::Leaves);
+        assert_eq!(runs.phone.listening, [("main.Pulse.beat".into(), false)]);
+        runs.phone.listening.clear();
+        // Returning + shutdown sends false once.
+        runs.comes_back();
+        runs.hear(News::Active);
+        assert_eq!(runs.phone.listening, [("main.Pulse.beat".into(), true)]);
+        runs.phone.listening.clear();
+        runs.app.stop_listening(&mut runs.phone);
+        assert_eq!(runs.phone.listening, [("main.Pulse.beat".into(), false)]);
+        runs.phone.listening.clear();
+        // Second stop is a no-op.
+        runs.app.stop_listening(&mut runs.phone);
+        assert!(runs.phone.listening.is_empty());
+    }
+
+    #[test]
+    fn listening_routes_to_rust_first_and_zero_cost_without_on() {
+        use std::sync::{Arc, Mutex};
+        struct RustListener {
+            seen: Arc<Mutex<Vec<(String, bool)>>>,
+        }
+        impl Plugins for RustListener {
+            fn asked(&mut self, _: u64, _: &str, _: &[Value]) -> bool {
+                false
+            }
+            fn listening(&mut self, event: &str, yes: bool) -> bool {
+                if event == "main.Own.ping" {
+                    self.seen.lock().unwrap().push((event.into(), yes));
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        let code = module(
+            r#"
+            effect Own { on ping: nil }
+            effect KotlinSide { on pong: nil }
+            on App.active { }
+            on App.background { }
+            on Own.ping { }
+            on KotlinSide.pong { }
+            screen Home() { text("hi") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let rust = Rust {
+            app: drip_plugin::App::new(|_| {}),
+            plugins: Box::new(RustListener { seen: seen.clone() }),
+        };
+        let mut phone = Test::default();
+        let now = Now {
+            clock: 1_780_000_000_000,
+            run: Duration::from_secs(1),
+        };
+        let mut app = App::new(
+            load(&code).unwrap(),
+            None,
+            now,
+            Some(rust),
+            String::new(),
+            Replays::default(),
+            &mut phone,
+        );
+        app.hear(News::Active, &mut phone);
+        assert_eq!(*seen.lock().unwrap(), [("main.Own.ping".into(), true)]);
+        assert_eq!(phone.listening, [("main.KotlinSide.pong".into(), true)]);
+        app.stop_listening(&mut phone);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                ("main.Own.ping".into(), true),
+                ("main.Own.ping".into(), false),
+            ]
+        );
+        assert_eq!(
+            phone.listening,
+            [
+                ("main.KotlinSide.pong".into(), true),
+                ("main.KotlinSide.pong".into(), false),
+            ]
         );
     }
 }

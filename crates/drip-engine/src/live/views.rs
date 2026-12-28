@@ -537,6 +537,8 @@ pub struct Views {
     lists: Vec<Option<Rows>>,
     ons: Vec<Option<On>>,
     free_ons: Vec<u32>,
+    /// How many mounted views listen to each effect event (`When::Sent`).
+    sent_counts: std::collections::BTreeMap<String, usize>,
     natives: Vec<Option<Native>>,
     free_natives: Vec<u32>,
     arranged: Vec<Option<Arranged>>,
@@ -684,6 +686,7 @@ impl Views {
             lists: Vec::new(),
             ons: Vec::new(),
             free_ons: Vec::new(),
+            sent_counts: std::collections::BTreeMap::new(),
             natives: Vec::new(),
             free_natives: Vec::new(),
             arranged: Vec::new(),
@@ -758,6 +761,11 @@ impl Views {
     /// How many places there are for lists, for a test: those that are gone don't stay.
     pub fn lists(&self) -> usize {
         self.lists.len()
+    }
+
+    /// How many mounted views listen to each effect event.
+    pub fn sent_events(&self) -> &std::collections::BTreeMap<String, usize> {
+        &self.sent_counts
     }
 
     /// The node around this one.

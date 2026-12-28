@@ -19,6 +19,7 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
     private val events = NetworkEvents(app)
     private val timer = Handler(Looper.getMainLooper()) { refresh(true); true }
     private var listener: ConnectivityManager.NetworkCallback? = null
+    private var stopServer: (() -> Unit)? = null
     private var mode: Mode = Mode.Balanced
     private var interval = 30000L
     private var last: Connection? = null
@@ -47,8 +48,10 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
     }
 
     private fun publish(value: Connection) {
-        if (last != null && value != last) events.changed(value)
-        last = value
+        if (value != last) {
+            last = value
+            events.changed(value)
+        }
     }
 
     // The old route can disappear before Android announces the replacement. Re-read once after the grace period.
@@ -94,27 +97,50 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
         }
     }
 
-    private fun listen(): () -> Unit {
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            private fun changed() = app.main { if (listener === this) refresh() }
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed()
-            override fun onLost(network: Network) = app.main {
-                // activeNetwork can still be the lost route at this point.
-                if (listener === this && !timer.hasMessages(OFFLINE)) timer.sendEmptyMessageDelayed(OFFLINE, 1000)
-            }
+    override fun setup(mode: Mode, interval: Long) = app.main {
+        val changed = this.mode != mode || this.interval != interval
+        this.mode = mode
+        this.interval = interval
+        if (changed && listener != null) {
+            stopServer?.invoke()
+            stopServer = if (mode == Mode.Fast) null else app.hearServers(::hint)
+            if (mode == Mode.Accurate && manager.activeNetwork != null) schedule()
         }
-        manager.registerDefaultNetworkCallback(callback)
-        listener = callback
-        val stop = if (mode == Mode.Fast) null else app.hearServers(::hint)
-        return {
-            listener = null
-            stop?.invoke()
-            timer.removeCallbacksAndMessages(null)
-            revision++
-            android = null
-            proof = null
-            finish()
-            manager.unregisterNetworkCallback(callback)
+    }
+
+    override fun listening(event: String, yes: Boolean) {
+        if (event != "Network.changed") return
+        app.main {
+            if (yes) {
+                if (listener != null) return@main
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    private fun changed() = app.main { if (listener === this) refresh() }
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed()
+                    override fun onLost(network: Network) = app.main {
+                        // activeNetwork can still be the lost route at this point.
+                        if (listener === this && !timer.hasMessages(OFFLINE)) timer.sendEmptyMessageDelayed(OFFLINE, 1000)
+                    }
+                }
+                manager.registerDefaultNetworkCallback(callback)
+                listener = callback
+                stopServer = if (mode == Mode.Fast) null else app.hearServers(::hint)
+                last = null
+                refresh(true)
+                if (mode == Mode.Accurate && manager.activeNetwork != null) schedule()
+            } else {
+                val callback = listener ?: return@main
+                listener = null
+                stopServer?.invoke()
+                stopServer = null
+                timer.removeCallbacksAndMessages(null)
+                revision++
+                route = null
+                android = null
+                proof = null
+                last = null
+                finish()
+                manager.unregisterNetworkCallback(callback)
+            }
         }
     }
 
@@ -162,17 +188,8 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
         }
     }
 
-    override fun read(call: Call<Connection>, watch: Boolean, mode: Mode, interval: Long) = call.main {
-        if (watch && listener == null) {
-            this.mode = mode
-            this.interval = interval
-            app.whileVisible(::listen)
-        }
-        if (watch && listener != null) {
-            refresh(true)
-            if (mode == Mode.Accurate) schedule()
-            call.done(last!!)
-        } else call.done(reading(manager.activeNetwork))
+    override fun read(call: Call<Connection>) = call.main {
+        call.done(reading(manager.activeNetwork))
     }
 
     override fun check(call: Call<Connection>, mode: Mode, interval: Long) = call.main {

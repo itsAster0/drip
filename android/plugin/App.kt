@@ -433,6 +433,9 @@ abstract class Plugins(val app: App) {
     /** What the app made with words, once its `main` is over, and again when there are others. */
     open fun words(words: List<Word>) {}
 
+    /** Whether any visible script listens to [event]. Called on the engine's thread on 0->1 and 1->0. */
+    open fun listening(event: String, yes: Boolean) {}
+
     /** The native views, by their plugin and class, such as `maps.Map`. */
     abstract val views: Map<String, (App, Caller) -> Shown>
 

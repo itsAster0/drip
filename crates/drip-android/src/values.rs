@@ -101,6 +101,8 @@ pub enum Say<'a> {
     Restart,
     /// Per-start sample for interested observers. See Usage::flags.
     Memory(u8),
+    /// Whether any visible script listens to this event right now (0->1 and 1->0).
+    Listening { event: &'a str, yes: bool },
 }
 
 /// What the download needs next.
@@ -170,6 +172,11 @@ pub fn write(say: &Say) -> Vec<u8> {
         Say::Left => out.push(9),
         Say::Restart => out.push(12),
         Say::Memory(flags) => out.extend([13, *flags]),
+        Say::Listening { event, yes } => {
+            out.push(14);
+            put_text(&mut out, event);
+            out.push(u8::from(*yes));
+        }
         Say::Begins { number } => {
             out.push(11);
             out.extend(number.to_le_bytes());
@@ -425,5 +432,24 @@ pub mod tests {
         expected.extend(2u64.to_le_bytes());
         expected.extend(3u64.to_le_bytes());
         assert_eq!(bytes, expected);
+    }
+
+    #[test]
+    fn listening_say_encodes_event_and_flag() {
+        let on = write(&Say::Listening {
+            event: "sensors.Sensors.light",
+            yes: true,
+        });
+        let mut expected = vec![14];
+        put_text(&mut expected, "sensors.Sensors.light");
+        expected.push(1);
+        assert_eq!(on, expected);
+
+        let off = write(&Say::Listening {
+            event: "sensors.Sensors.light",
+            yes: false,
+        });
+        *expected.last_mut().unwrap() = 0;
+        assert_eq!(off, expected);
     }
 }

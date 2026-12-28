@@ -299,6 +299,15 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
              fun words(words: {list}<{word}>) {{}}\n"
         );
     }
+    if !effect.events.is_empty() {
+        let text = names.own("String", "kotlin");
+        let flag = names.own("Boolean", "kotlin");
+        *out += &format!(
+            "\n    /** Whether any visible script listens to `event` (e.g. `{name}.{}`). On the engine's thread, on 0->1 and 1->0. */\n    \
+             fun listening(event: {text}, yes: {flag}) {{}}\n",
+            effect.events[0].0
+        );
+    }
     *out += "}\n";
     if effect.events.is_empty() {
         return;
@@ -412,6 +421,26 @@ pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String 
         .collect();
     if !words.is_empty() {
         out += &format!("\n    override fun words(words: List<Word>) {{\n{words}    }}\n");
+    }
+    let mut listened = String::new();
+    for (at, effect) in native.effects.iter().enumerate() {
+        if effect.events.is_empty() {
+            continue;
+        }
+        let name = &typed.decls[effect.id].name;
+        let path = typed.path(effect.id);
+        for (event, _) in &effect.events {
+            let full = format!("{path}.{event}");
+            let qualified = format!("{name}.{event}");
+            listened += &format!(
+                "            \"{full}\" -> told(\"{qualified}\") {{ answer{at}.listening(\"{qualified}\", yes) }}\n"
+            );
+        }
+    }
+    if !listened.is_empty() {
+        out += &format!(
+            "\n    override fun listening(event: String, yes: Boolean) {{\n        when (event) {{\n{listened}        }}\n    }}\n"
+        );
     }
     out += "\n    override fun asked(call: Long, effect: String, inputs: Slots): Boolean {\n        when (effect.substringBefore(' ')) {\n";
     for (at, effect) in native.effects.iter().enumerate() {

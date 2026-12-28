@@ -417,28 +417,29 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     "battery_android reads without a screen, skips duplicates and catches up once" to {
         val script = Script(this)
         val battery = BatteryAnswer(script.app)
-        fun read(watch: Boolean) = script.ask(ChargeKind) { battery.read(it, watch) }!!
+        fun read() = script.ask(ChargeKind) { battery.read(it) }!!
         try {
             shell("dumpsys battery set level 70")
-            awaitReading("70 percent without a screen") { read(false).startsWith("[70,") }
-            main { script.app.visibility(true) }
-            read(true)
+            awaitReading("70 percent without a screen") { read().startsWith("[70,") }
+            battery.listening("Battery.changed", true)
+            same(70L, script.changes.poll(10, TimeUnit.SECONDS)?.first())
             shell("dumpsys battery set level 10")
             same(10L, script.changes.poll(10, TimeUnit.SECONDS)?.first())
             shell("dumpsys battery set level 10")
-            read(true)
-            main { script.app.visibility(false) }
-            shell("dumpsys battery set level 60")
-            awaitReading("60 percent in the background") { read(false).startsWith("[60,") }
             same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
-            main { script.app.visibility(true) }
-            read(true)
+            battery.listening("Battery.changed", false)
+            main { Unit }
+            shell("dumpsys battery set level 60")
+            awaitReading("60 percent in the background") { read().startsWith("[60,") }
+            same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
+            battery.listening("Battery.changed", true)
             same(60L, script.changes.poll(5, TimeUnit.SECONDS)?.first())
-            script.app.ended()
+            battery.listening("Battery.changed", false)
             main { Unit }
             shell("dumpsys battery set level 40")
             same(null, script.changes.poll(500, TimeUnit.MILLISECONDS))
         } finally {
+            battery.listening("Battery.changed", false)
             script.app.ended()
             shell("dumpsys battery reset")
         }
@@ -451,8 +452,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             Script(this, "network.Probe.to in.example")
         }
         val readers = phones.mapValues { NetworkAnswer(it.value.app) }
-        fun read(mode: Mode, watch: Boolean = false) = phones.getValue(mode).ask(ConnectionKind) {
-            readers.getValue(mode).read(it, watch, mode, 5000)
+        fun read(mode: Mode) = phones.getValue(mode).ask(ConnectionKind) {
+            readers.getValue(mode).read(it)
         }
         fun waitFor(status: Long, began: Long) {
             for ((mode, script) in phones) {
@@ -469,8 +470,9 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             awaitReading("validated Wi-Fi") { read(Mode.Fast) == "[3, false]" }
             for ((mode, script) in phones) {
                 if (mode == Mode.Accurate) script.ask(Kinds.nil) { ProbeAnswer(script.app).to(it, "https://in.example/status") }
-                main { script.app.visibility(true) }
-                same("[3, false]", read(mode, true))
+                readers.getValue(mode).setup(mode, 5000)
+                readers.getValue(mode).listening("Network.changed", true)
+                same(listOf(3L, false), script.changes.poll(5, TimeUnit.SECONDS), "initial $mode")
             }
             shell("svc wifi disable")
             awaitReading("mobile data") { read(Mode.Fast) == "[3, true]" }
@@ -484,6 +486,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             waitFor(3L, up)
             for (script in phones.values) same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
         } finally {
+            readers.values.forEach { it.listening("Network.changed", false) }
             phones.values.forEach { it.app.ended() }
             shell("svc wifi " + if (wifi == "0") "disable" else "enable")
             shell("svc data " + if (data == "0") "disable" else "enable")
@@ -499,10 +502,11 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             script.ask(Kinds.nil) { ProbeAnswer(script.app).to(it, "https://in.example$path") }
             Web.answer = { Reply(500) }
             awaitReading("Wi-Fi after handover") {
-                script.ask(ConnectionKind) { network.read(it, false, Mode.Accurate, 5000) } == "[3, false]"
+                script.ask(ConnectionKind) { network.read(it) } == "[3, false]"
             }
-            main { script.app.visibility(true) }
-            script.ask(ConnectionKind) { network.read(it, true, Mode.Accurate, 5000) }
+            network.setup(Mode.Accurate, 5000)
+            network.listening("Network.changed", true)
+            same(listOf(3L, false), script.changes.poll(5, TimeUnit.SECONDS), "initial")
             same("[3, false]", checkNow())
             same("[3, false]", checkNow())
             same(1, Web.asked.count { it == "HEAD $path" })
@@ -518,7 +522,75 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
         } finally {
             Web.online = true
+            network.listening("Network.changed", false)
             script.app.ended()
+        }
+    },
+
+    "listen: outside plugin gets listening 0->1, 1->0 and Battery/Network initial events" to {
+        // Test initial events through the real app Engine (Battery & Network migrated to listening).
+        shell("dumpsys battery set level 55")
+        try {
+            until("initial battery and network") {
+                val words = renderer.view.words().joinToString(" ")
+                "bat 55" in words && "net Online" in words
+            }
+        } finally {
+            shell("dumpsys battery reset")
+        }
+        // Test an outside Kotlin plugin directly on an Engine: first/last, redraw, cover, background, active, shutdown.
+        val app = App(runner.targetContext)
+        val events = LinkedBlockingQueue<Pair<String, Boolean>>()
+        val outside = object : drip.plugin.Plugins(app) {
+            override val made = drip.app.Plugins(app).made
+            override val views = emptyMap<String, (App, drip.plugin.Caller) -> drip.plugin.Shown>()
+            override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) = effect == "network.Network.setup"
+            override fun listening(event: String, yes: Boolean) {
+                events.add(event to yes)
+            }
+        }
+        val folder = files("listen-outside")
+        val engine = drip.engine.Engine(folder, folder, folder, outside)
+        val window = java.nio.ByteBuffer.allocateDirect(48).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put(9).putInt(1000).putInt(2000).putFloat(2f).putFloat(1f).putInt(40, 1000).apply { position(44); flip() }
+        val blocks = LinkedBlockingQueue<ByteArray>()
+        val phone = object : drip.engine.Phone {
+            override fun present(changes: java.nio.ByteBuffer) {
+                val copy = ByteArray(changes.remaining())
+                changes.duplicate().get(copy)
+                blocks.add(copy)
+            }
+            override fun measure(questions: java.nio.ByteBuffer): java.nio.ByteBuffer {
+                val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()
+                return java.nio.ByteBuffer.allocateDirect(12 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                    repeat(count) { putInt(10).putInt(10).putInt(10) }
+                    flip()
+                }
+            }
+            override fun trouble(what: String) {}
+            override fun ended() {}
+            override fun failed(why: Throwable) {}
+        }
+        try {
+            engine.start(activity.assets.open("listen").use { it.readBytes() }, phone)
+            engine.deliver(window)
+            check(blocks.poll(5, TimeUnit.SECONDS) != null)
+            same(null, events.poll(200, TimeUnit.MILLISECONDS), "before active")
+            main { engine.active() }
+            val start = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
+            same(setOf("battery.Battery.changed" to true, "network.Network.changed" to true), start)
+            same(null, events.poll(200, TimeUnit.MILLISECONDS), "no view listener yet")
+            main { engine.background() }
+            val bg = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
+            same(setOf("battery.Battery.changed" to false, "network.Network.changed" to false), bg)
+            main { engine.active() }
+            val back = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
+            same(setOf("battery.Battery.changed" to true, "network.Network.changed" to true), back)
+            engine.close()
+            val end = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
+            same(setOf("battery.Battery.changed" to false, "network.Network.changed" to false), end)
+        } finally {
+            engine.close()
         }
     },
 

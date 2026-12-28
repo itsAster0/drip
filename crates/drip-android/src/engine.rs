@@ -265,136 +265,141 @@ pub fn run<P: Plugins + 'static>(
             phone.say(&Say::Memory(flags));
         }
     };
-    loop {
-        let (mut all, closed) = inbox.take(most);
-        if closed && all.is_empty() {
-            break;
-        }
-        let idle = all.is_empty();
-        app.at(now(), phone);
-        // What the phone answers at once, such as its language, has come by now and belongs into the same frame. Only one more look,
-        // so nobody who tells something all the time holds a frame back.
-        for look in 0..2 {
-            if look == 1 {
-                all = inbox.more();
-            }
-            for came in all.drain(..) {
-                match came {
-                    Came::Event(bytes) => app
-                        .deliver(&bytes, phone)
-                        .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?,
-                    Came::News(bytes) => {
-                        let news =
-                            read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
-                        if news == News::Returns {
-                            let ready = (release.as_ref())
-                                .is_some_and(|it| it.has_ready() && !it.is_unsure());
-                            restarts |= screen && ready && app.is_idle() && app.flush(phone);
-                            if !restarts {
-                                app.hear(News::Active, phone);
-                            }
-                            continue;
-                        }
-                        if release.is_some() && matches!(news, News::Edit(_)) {
-                            // Whoever comes that far in an app with updates must not get around the signature.
-                            phone.say(&Say::Trouble("an app with updates takes no edit"));
-                            continue;
-                        }
-                        let leaves = news == News::Background;
-                        if let (News::Drawn, Some(release)) = (&news, &mut release) {
-                            release.drawn();
-                        }
-                        if news == News::Leaves && screen {
-                            (screen, left) = (false, true);
-                        }
-                        if news == News::Renderer && !screen {
-                            (screen, left) = (true, false);
-                            if let Some(release) = &mut release {
-                                release.opens(began.elapsed());
-                            }
-                        }
-                        app.hear(news, phone);
-                        if leaves {
-                            app.flush(phone);
-                            if let Some(release) = &mut release {
-                                release.went_well(&mut |it| phone.say(it));
-                            }
-                        }
-                    }
-                    Came::Told(told) => app.hear(told.into(), phone),
-                    Came::Worker(done) => app.worked(done, phone),
-                }
-            }
-        }
-        app.work(phone);
-        if std::mem::take(&mut app.done) && screen {
-            (screen, left) = (false, true);
-            app.leaves(phone);
-        }
-        // A release that nobody has seen is held back, so what a job saves would be lost. It ends with its screen.
-        if closed || left && release.as_ref().is_some_and(Running::is_unsure) {
-            // Whoever sends something from now on needs another engine.
-            inbox.close();
-            break;
-        }
-        if screen {
-            if observes {
-                sample(&app, phone);
-            }
-            app.present(phone)?;
-        } else {
-            #[cfg(any(test, feature = "edits"))]
-            app.cancel_slow();
-            phone.is_well()?;
-            app.note(None);
-            if !app.has_jobs() && inbox.ends() {
+    let ended: Result<(), String> = (|| {
+        loop {
+            let (mut all, closed) = inbox.take(most);
+            if closed && all.is_empty() {
                 break;
             }
-            if std::mem::take(&mut left) {
-                app.flush(phone);
-                if let Some(release) = &mut release {
-                    release.ended(&mut |it| phone.say(it));
+            let idle = all.is_empty();
+            app.at(now(), phone);
+            // What the phone answers at once, such as its language, has come by now and belongs into the same frame. Only one more look,
+            // so nobody who tells something all the time holds a frame back.
+            for look in 0..2 {
+                if look == 1 {
+                    all = inbox.more();
                 }
-                phone.say(&Say::Left);
-            }
-        }
-        if let Some(release) = &mut release {
-            if app.shows_something() {
-                release.given(&mut |it| phone.say(it));
-            }
-            if let Some(gone) = release.works(began.elapsed(), &mut |it| phone.say(it)) {
-                app.stays(gone);
-            }
-        }
-        if app.wants_restart() {
-            // A job has no screen, and a new release is never tried without one.
-            let ready = release.as_ref().filter(|it| screen && it.has_ready());
-            // What nobody has seen may still be undone, and holds back what it saves. So this waits until it's good.
-            if !ready.is_some_and(Running::is_unsure) {
-                restarts |= ready.is_some() && app.flush(phone);
-                if !restarts {
-                    app.no_restart(phone);
-                    most = Some(Duration::ZERO);
-                    continue;
+                for came in all.drain(..) {
+                    match came {
+                        Came::Event(bytes) => app
+                            .deliver(&bytes, phone)
+                            .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?,
+                        Came::News(bytes) => {
+                            let news = read(&bytes)
+                                .map_err(|at| format!("news with a mistake at {at}"))?;
+                            if news == News::Returns {
+                                let ready = (release.as_ref())
+                                    .is_some_and(|it| it.has_ready() && !it.is_unsure());
+                                restarts |= screen && ready && app.is_idle() && app.flush(phone);
+                                if !restarts {
+                                    app.hear(News::Active, phone);
+                                }
+                                continue;
+                            }
+                            if release.is_some() && matches!(news, News::Edit(_)) {
+                                // Whoever comes that far in an app with updates must not get around the signature.
+                                phone.say(&Say::Trouble("an app with updates takes no edit"));
+                                continue;
+                            }
+                            let leaves = news == News::Background;
+                            if let (News::Drawn, Some(release)) = (&news, &mut release) {
+                                release.drawn();
+                            }
+                            if news == News::Leaves && screen {
+                                (screen, left) = (false, true);
+                            }
+                            if news == News::Renderer && !screen {
+                                (screen, left) = (true, false);
+                                if let Some(release) = &mut release {
+                                    release.opens(began.elapsed());
+                                }
+                            }
+                            app.hear(news, phone);
+                            if leaves {
+                                app.flush(phone);
+                                if let Some(release) = &mut release {
+                                    release.went_well(&mut |it| phone.say(it));
+                                }
+                            }
+                        }
+                        Came::Told(told) => app.hear(told.into(), phone),
+                        Came::Worker(done) => app.worked(done, phone),
+                    }
                 }
             }
+            app.work(phone);
+            if std::mem::take(&mut app.done) && screen {
+                (screen, left) = (false, true);
+                app.leaves(phone);
+            }
+            // A release that nobody has seen is held back, so what a job saves would be lost. It ends with its screen.
+            if closed || left && release.as_ref().is_some_and(Running::is_unsure) {
+                // Whoever sends something from now on needs another engine.
+                inbox.close();
+                break;
+            }
+            if screen {
+                if observes {
+                    sample(&app, phone);
+                }
+                app.present(phone)?;
+            } else {
+                #[cfg(any(test, feature = "edits"))]
+                app.cancel_slow();
+                phone.is_well()?;
+                app.note(None);
+                if !app.has_jobs() && inbox.ends() {
+                    break;
+                }
+                if std::mem::take(&mut left) {
+                    app.flush(phone);
+                    if let Some(release) = &mut release {
+                        release.ended(&mut |it| phone.say(it));
+                    }
+                    phone.say(&Say::Left);
+                }
+            }
+            if let Some(release) = &mut release {
+                if app.shows_something() {
+                    release.given(&mut |it| phone.say(it));
+                }
+                if let Some(gone) = release.works(began.elapsed(), &mut |it| phone.say(it)) {
+                    app.stays(gone);
+                }
+            }
+            if app.wants_restart() {
+                // A job has no screen, and a new release is never tried without one.
+                let ready = release.as_ref().filter(|it| screen && it.has_ready());
+                // What nobody has seen may still be undone, and holds back what it saves. So this waits until it's good.
+                if !ready.is_some_and(Running::is_unsure) {
+                    restarts |= ready.is_some() && app.flush(phone);
+                    if !restarts {
+                        app.no_restart(phone);
+                        most = Some(Duration::ZERO);
+                        continue;
+                    }
+                }
+            }
+            if restarts {
+                inbox.close();
+                continue;
+            }
+            // The first round only shows. Cleanup waits until nothing else came.
+            let more = if idle { app.clean(phone) } else { true };
+            if observes && idle && screen {
+                sample(&app, phone);
+            }
+            most = if more {
+                Some(Duration::ZERO)
+            } else {
+                let release = release.as_ref().and_then(|it| it.rests(began.elapsed()));
+                app.rests(now()).into_iter().chain(release).min()
+            };
         }
-        if restarts {
-            inbox.close();
-            continue;
-        }
-        // The first round only shows. Cleanup waits until nothing else came.
-        let more = if idle { app.clean(phone) } else { true };
-        if observes && idle && screen {
-            sample(&app, phone);
-        }
-        most = if more {
-            Some(Duration::ZERO)
-        } else {
-            let release = release.as_ref().and_then(|it| it.rests(began.elapsed()));
-            app.rests(now()).into_iter().chain(release).min()
-        };
-    }
+        Ok(())
+    })();
+    app.stop_listening(phone);
+    ended?;
     if let Some(release) = &mut release {
         release.ended(&mut |it| phone.say(it));
     }
@@ -661,6 +666,7 @@ mod tests {
         let inbox = Arc::new(Inbox::default());
         std::thread::scope(|scope| {
             scope.spawn(|| println!("{:?}", runs(&inbox, &app, &folder, shown)));
+            inbox.send(Came::News(vec![2]));
             inbox.send(Came::Event(Window::begins()));
             // It ends with "over". An answer that never comes leaves the last screen for the message.
             let mut last = String::new();

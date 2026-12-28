@@ -1,0 +1,40 @@
+use all
+use battery
+use network
+
+state show_a = false
+state show_b = false
+state ticks = 0
+state heard = ""
+
+view Ear() {
+  on All.heard { msg => heard = msg }
+  text("ear")
+}
+
+screen Cover() {
+  text("Cover")
+  button("Back") { back() }
+}
+
+fn net_name(status: network.Status) -> text {
+  match status {
+    .Unknown => "Unknown"
+    .None => "None"
+    .Limited => "Limited"
+    .Online => "Online"
+    _ => "Other"
+  }
+}
+
+screen Home() {
+  text("ticks {ticks} heard {heard} bat {battery.now().percent} net {net_name(network.now().status)}")
+  button("A") { show_a = !show_a }
+  button("B") { show_b = !show_b }
+  button("Redraw") { ticks += 1 }
+  button("Cover") { go(Cover()) }
+  if show_a { Ear() }
+  if show_b { Ear() }
+}
+
+fn main() { open(Home()) }

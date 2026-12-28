@@ -29,32 +29,41 @@ class BatteryAnswer(private val app: App) : Battery {
         return Charge(percent, battery.isCharging, power.isPowerSaveMode)
     }
 
-    private fun listen(): () -> Unit {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (listener === this) update(current())
+    private fun update(value: Charge) {
+        if (value != last) {
+            last = value
+            events.changed(value)
+        }
+    }
+
+    override fun listening(event: String, yes: Boolean) {
+        if (event != "Battery.changed") return
+        app.main {
+            if (yes) {
+                if (listener != null) return@main
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        if (listener === this) update(current())
+                    }
+                }
+                // Both broadcasts are from the system. Never read extras from a sender.
+                context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
+                    addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                })
+                listener = receiver
+                val value = current()
+                last = value
+                events.changed(value)
+            } else {
+                val receiver = listener ?: return@main
+                listener = null
+                last = null
+                context.unregisterReceiver(receiver)
             }
         }
-        // Both broadcasts are from the system. Never read extras from a sender.
-        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
-            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-        })
-        listener = receiver
-        return {
-            listener = null
-            context.unregisterReceiver(receiver)
-        }
     }
 
-    private fun update(value: Charge) {
-        if (last != null && value != last) events.changed(value)
-        last = value
-    }
-
-    override fun read(call: Call<Charge>, watch: Boolean) = call.main {
-        if (watch && listener == null) app.whileVisible(::listen)
-        val value = current()
-        if (watch && listener != null) update(value)
-        call.done(value)
+    override fun read(call: Call<Charge>) = call.main {
+        call.done(current())
     }
 }

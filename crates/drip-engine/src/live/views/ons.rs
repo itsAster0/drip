@@ -85,9 +85,20 @@ pub(super) struct On {
     times: i64,
     /// For `on scroll.past`: whether the scroll is currently past its threshold.
     pub past: bool,
+    /// For `When::Sent`: the event name currently counted in `Views::sent_counts`.
+    sent: Option<String>,
 }
 
 impl Views {
+    fn dec_sent(&mut self, name: &str) {
+        if let Some(count) = self.sent_counts.get_mut(name) {
+            *count -= 1;
+            if *count == 0 {
+                self.sent_counts.remove(name);
+            }
+        }
+    }
+
     /// The table entry for a part that is an `on`, after its view was drawn.
     pub(super) fn told_on(&mut self, v: u32, at: usize, when: When, now: i64) {
         let part = self.view(v).parts[at];
@@ -99,6 +110,10 @@ impl Views {
                 When::Open => vec![vec![]],
                 _ => vec![],
             };
+            let sent = (when == When::Sent).then(|| tale.text(line, EFFECT).to_owned());
+            if let Some(name) = &sent {
+                *self.sent_counts.entry(name.clone()).or_insert(0) += 1;
+            }
             let on = On {
                 view: v,
                 line: part.line,
@@ -108,17 +123,34 @@ impl Views {
                 due: (when == When::Every).then(|| now.saturating_add(time.max(1))),
                 times,
                 past: false,
+                sent,
             };
             let of = put(&mut self.ons, &mut self.free_ons, on);
             self.view_mut(v).parts[at].of = of;
             return;
         }
+        let changed_sent = if when == When::Sent {
+            let name = tale.text(line, EFFECT);
+            let on = self.ons[part.of as usize]
+                .as_ref()
+                .expect("its part knows it");
+            (on.sent.as_deref() != Some(name)).then(|| name.to_owned())
+        } else {
+            None
+        };
         let on = self.ons[part.of as usize].as_mut();
         let on = on.expect("its part knows it");
         on.line = part.line;
         if when == When::Change && on.times != times {
             on.times = times;
             on.due = Some(now.saturating_add(time.max(0)));
+        }
+        if let Some(new_name) = changed_sent {
+            let old = on.sent.replace(new_name.clone());
+            if let Some(old) = old {
+                self.dec_sent(&old);
+            }
+            *self.sent_counts.entry(new_name).or_insert(0) += 1;
         }
     }
 
@@ -133,9 +165,12 @@ impl Views {
 
     /// The part is gone. Gives the run that has to stop.
     pub(super) fn drop_on(&mut self, of: u32) -> u64 {
-        let on = self.ons[of as usize].take();
+        let on = self.ons[of as usize].take().expect("an `on` goes once");
         self.free_ons.push(of);
-        on.expect("an `on` goes once").task
+        if let Some(name) = on.sent {
+            self.dec_sent(&name);
+        }
+        on.task
     }
 
     /// When the next `on` runs that nothing from outside starts. One that can't be seen waits until it's there again.

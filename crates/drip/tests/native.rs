@@ -778,3 +778,135 @@ fn pick_can_be_answered_and_ships_only_when_used() {
             .contains("uses-permission")
     );
 }
+
+#[test]
+fn outside_plugin_gets_listening_hook_in_kotlin_and_rust() {
+    let bell = "pub effect Bell {\n  ring()\n  on rang: text\n}\n";
+    let main = "use bell\n\nstate last = \"\"\non Bell.rang { msg => last = msg }\nscreen Home() { text(last) }\n\nfn main() { open(Home()) }\n";
+
+    // Kotlin outside plugin: generates default `listening` on interface and routes in `Plugins.kt`.
+    let kt = App::new(
+        "outside_listen_kt",
+        &[
+            ("app.drip", "answer Bell with door\n"),
+            ("main.drip", main),
+            ("plugins/bell.drip", bell),
+            ("plugins/door/door.drip", "use bell\nanswer Bell\n"),
+            (
+                "plugins/door/native/BellAnswer.kt",
+                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell\n",
+            ),
+        ],
+    );
+    assert_eq!(kt.good(), "out: 1 effect, 0 native views\n");
+    let iface = kt.read("out/kotlin/bell.kt");
+    assert!(
+        iface.contains("fun listening(event: String, yes: Boolean) {}"),
+        "{iface}"
+    );
+    let plugins = kt.read("out/kotlin/Plugins.kt");
+    assert!(
+        plugins.contains("override fun listening(event: String, yes: Boolean)")
+            && plugins.contains("\"bell.Bell.rang\" -> told(\"Bell.rang\") { answer0.listening(\"Bell.rang\", yes) }"),
+        "{plugins}"
+    );
+
+    // Effect without `on` events gets no `listening` hook or override.
+    let quiet = App::new(
+        "outside_no_events",
+        &[
+            ("app.drip", APP),
+            ("main.drip", MAIN),
+            ("plugins/bell.drip", BELL),
+            ("plugins/door/door.drip", DOOR),
+            (
+                "plugins/door/native/BellAnswer.kt",
+                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell\n",
+            ),
+        ],
+    );
+    assert_eq!(quiet.good(), "out: 1 effect, 0 native views\n");
+    assert!(!quiet.read("out/kotlin/bell.kt").contains("listening"));
+    assert!(!quiet.read("out/kotlin/Plugins.kt").contains("listening"));
+
+    // Rust outside plugin: generates default `listening` on trait, routes in `plugins.rs`,
+    // and delivers initial event from `listening("Bell.rang", true)` in a real `drip-android` run.
+    let rs = App::new(
+        "outside_listen_rs",
+        &[
+            ("app.drip", "answer Bell with door\n"),
+            (
+                "main.drip",
+                "use bell\n\n\
+                 state last = \"\"\n\
+                 state show_ear = true\n\
+                 view Ear() {\n  on Bell.rang { msg => last = msg }\n  text(last)\n}\n\
+                 screen Home() {\n  if show_ear { Ear() }\n  if last == \"ding\" {\n    text(\"all good\")\n    text(\"over\")\n  }\n}\n\
+                 fn main() { open(Home()) }\n",
+            ),
+            ("plugins/bell.drip", bell),
+            ("plugins/door/door.drip", "use bell\nanswer Bell\n"),
+            (
+                "plugins/door/native/lib.rs",
+                "use crate::plugin::bell::{Bell, BellEvents};\n\
+                 use drip_plugin::App;\n\
+                 pub struct BellAnswer { app: App }\n\
+                 impl BellAnswer { pub fn new(app: App) -> Self { BellAnswer { app } } }\n\
+                 impl Bell for BellAnswer {\n\
+                     fn ring(&mut self) {}\n\
+                     fn listening(&mut self, event: &str, yes: bool) {\n\
+                         println!(\"listening {event} {yes}\");\n\
+                         if event == \"Bell.rang\" && yes {\n\
+                             BellEvents(self.app.clone()).rang(\"ding\".into());\n\
+                         }\n\
+                     }\n\
+                 }\n",
+            ),
+        ],
+    );
+    assert_eq!(rs.good(), "out: 1 effect, 0 native views\n");
+    let generated = rs.read("out/rust/plugins.rs");
+    assert!(
+        generated.contains("fn listening(&mut self, _event: &str, _yes: bool) {}")
+            && generated.contains("fn listening(&mut self, event: &str, yes: bool) -> bool")
+            && generated.contains("\"bell.Bell.rang\""),
+        "{generated}"
+    );
+    let module = rs.0.join("out/app.dripm");
+    let built = drip(
+        &rs.0,
+        &["build", "main.drip", &module.display().to_string()],
+    );
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut cargo = Command::new(env::var("CARGO").unwrap_or("cargo".into()));
+    cargo.current_dir(here).args([
+        "test",
+        "-p",
+        "drip-android",
+        "--lib",
+        "--",
+        "--ignored",
+        "--nocapture",
+        "an_app_with_its_plugins",
+    ]);
+    cargo
+        .env("CARGO_TARGET_DIR", rs.0.join("out/target"))
+        .env("DRIP_PLUGINS", rs.0.join("out/rust/plugins.rs"))
+        .env("DRIP_MODULE", &module);
+    let ran = cargo.output().unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+    assert!(
+        said.contains("listening Bell.rang true") && said.contains("listening Bell.rang false"),
+        "{said}"
+    );
+}

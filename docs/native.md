@@ -86,6 +86,7 @@ class HttpAnswer(private val app: App) : Http {
 | `event(name: text)`, which is only told | `fun event(name: String)` | `fn event(&mut self, name: String)` |
 | `open<T>(run: (Session) -> T!) -> T!` | `fun open(call: Tries<Unit>)` | `Tries<()>` |
 | `on code: text` | `CameraEvents(app).code("..")`, or [`CameraEvents.code(wakes, "..") { why -> }`](#a-plugin-that-wakes-the-app) | `CameraEvents(app).code(..)` |
+| `on` listener count (0→1, 1→0) | `override fun listening(event: String, yes: Boolean)` | `fn listening(&mut self, event: &str, yes: bool)` |
 
 | Type | In Kotlin | In Rust |
 |---|---|---|
@@ -410,6 +411,12 @@ The language has two effects that no script calls. An app says who answers them,
 - `drip run` and `drip test` don't call the answers. A test calls the function that the answer uses.
 
 ### Observing an app
+
+An effect with `on` events gets an optional `listening(event, yes)` hook on its generated interface (Kotlin) and trait (Rust).
+`event` is the qualified name, such as `"Sensors.light"` or `"Battery.changed"`. The engine calls it on the engine's thread,
+outside drawing, once when the first visible top-level or mounted-view `on` starts listening (`true`), and once when the last
+one leaves, the app goes to the background or leaves, a live reload drops it, or the engine shuts down (`false`).
+Redraws and covering a screen with `go` do not toggle it. Without an `on` handler, nothing is called and nothing is allocated.
 
 For a listener needed only in front, call `app.whileVisible { startListening(); ::stopListening }` on the main thread
 from an effect in `on App.active`. It skips a late start and stops once on background or engine exit.

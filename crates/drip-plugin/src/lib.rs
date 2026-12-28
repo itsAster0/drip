@@ -60,6 +60,11 @@ pub enum Told {
 pub trait Plugins {
     /// Gives `false` when none of them does this effect. `call` is 0 for one that is only told.
     fn asked(&mut self, call: u64, effect: &str, inputs: &[Value]) -> bool;
+
+    /// Gives `false` when none of them owns this event.
+    fn listening(&mut self, _event: &str, _yes: bool) -> bool {
+        false
+    }
 }
 
 /// The app that a plugin is in.
