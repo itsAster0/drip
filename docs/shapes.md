@@ -63,7 +63,8 @@ Plugins already avoid this: [`List`](release.md#the-list) compares each effect, 
    - `drip-engine/build.rs` generates the engine's sorted `ENGINE_CAPS` table directly from `language.drip` at build time (zero hand-written digests). `decode()` refuses unknown `FORMAT`, opcodes, setting IDs, or trailing tags; `EngineCaps::check_module()` checks `needs` before instruction 0 runs.
 4. **Records with more or fewer fields, and new optional arguments.**
    - **Rule:** new fields on built-in records and new optional inputs on engine parts go **only at the end**, with defaults.
-   - **Prefix lowering waits for an app that hits it.** Emitting a second wire form for the same call risks the engine reading something different than was meant, so records and calls stay strict unless an optional trailing input at its default naturally keeps the old call unchanged (as plain `fill: Color` already does).
+   - **Plugin effects.** Append optional inputs only when their defaults keep the old behaviour. Give a change of meaning a new name. The compiler fills defaults for the inputs an older build knows, so even a changed default there reaches the plugin.
+   - For each build, compare the shorter signature with the build's list, including input names, order, types, private marks and result. Drop the tail only when all calls use its plain defaults. If a call needs more, try the fallback of `has` first. The module and signed list use one signature per call. The phone still checks exact equality. Engine effects, views and looks stay strict.
    - **Saved values stay compatible:** the phone keeps users' saved values across every update, including values saved by version 17 modules.
 5. **Plain one-sentence errors and `has`.**
    - When an older build lacks a used capability, `drip release` prints one plain sentence naming what is missing, `file:line:col`, and what to do — **with no numbers or digests**, e.g.:
@@ -121,5 +122,5 @@ Each step is one commit with its tests:
 2. **Tagged `Settings`, module `needs` trailer, `FORMAT`, and build-time `ENGINE_CAPS`.** Switch `bytes.rs` to `FORMAT` (18), tagged `(u16, u32)` settings, and the trailing `needs` section; generate `ENGINE_CAPS` from `language.drip` in `drip-engine/build.rs` and verify on load; prove saved values from v17 still load.
 3. **Real engine shapes in `List`, per-feature `drip release`, and engine-only OTA.** Add `Kind::Op`, `Kind::Look`, `Kind::Setting` and `Look.meaning`; emit real `Look` + `Shape`s for engine effects; report missing capabilities in one plain sentence with no numbers or digests; send OTA with a one-line note when only the engine changed.
 4. **Extend `has` to engine capabilities.** Allow `if has canvas`, `labels`, `arranged`, `shader`, `look.<field>`, `Display.use`, `scroll.past`, `scroll.show` at compile time, stripping dead branches so no op, look ID or effect leaks into older builds' modules; add `has` hints to `drip release` errors.
-5. **Prefix lowering** — *waits for an app that hits it.*
+5. **Prefix lowering for plugin calls** — an empty `query` keeps the old `Http.get` call.
 6. **Older-engine compatibility sweep and docs.** Add the reduced-engine vs. newer-module sweep (compatible, forged-list hostile, meaning-bump, and `has` fallback cases) and update `docs/module.md`, `docs/release.md`, and `docs/guide/release.md`.

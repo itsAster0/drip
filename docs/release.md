@@ -298,8 +298,7 @@ It can't see Kotlin of the engine that was compiled earlier and put beside a new
 
 - **Builds with the same features, types and permissions get one release.** What a feature looks like counts, never a version.
 - A build that can't run its release gets none, and the message says what is missing. The others still get theirs.
-- The store is needed when a native half, the engine, a feature or a permission changed since the newest build. A repair
-  inside a native half only shows in its SHA-256, which is kept next to the build's list.
+- The store is needed for changes to permissions, native code and plugin features. One exception is a [plugin call with new trailing defaults](shapes.md). When the script fits the old signature, the old native half stays on the phone. This also defers any repairs bundled with that extension. Ship repairs separately when phones need them right away. A change to the engine alone needs the store only for features the script uses.
 - Saved types are compared with every build and every release ever sent. A wrong change stops everything. Making a value `private`, or
   not any more, is no change of its type.
 - **A value that needs another type gets a new name**, and [a function makes it from the old one](saved.md#a-new-type). The type of the old name is

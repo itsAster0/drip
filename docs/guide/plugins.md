@@ -11,6 +11,7 @@ The language itself brings only `App`, `Clock`, `Random`, `Permission`, `Reason`
   `Http.get("/stops")` goes to the only one, and with several each call has the whole address, with `https://`.
 - A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails. `if has maps.map` asks for a native view.
 - The first use asks the user for permission, and a no is the error `.Denied`. A plugin with `answer Reason` can show [a screen before that](../design.md#asking-the-user), and `Permission.ask(Camera.allow)` asks early.
+- A plugin can add optional inputs at the end of a call. Their defaults must do what the old plugin did. For a change of meaning, use a new name. For example, `Http.get("/stops", query: [:])` still works on a build from before `query`.
 - An effect starts with a capital, because it may pause: use it in events, never while drawing.
 - The plugin that does the work of an effect says `answer Http`, and comes with `use http`. A plugin in `plugins/` that nothing uses isn't in the app. When there are two, `app.drip` picks one: `answer Http with http_android`.
 - `drip release app.drip AndroidManifest.xml` makes an update, or says why the store is needed. A native half in `plugins/camera/native`
