@@ -25,7 +25,7 @@ The language itself brings only `App`, `Clock`, `Random`, `Permission`, `Reason`
 - `use links.to(Course) as course_link` writes and reads links to a screen: `course_link.write(id)`, and `course_link.read(link)` in `on Links.opened`.
 - `Downloads.start("/notes.pdf", id, "Notes")` of the plugin `downloads` goes on while the app is closed. Any view can show `downloads.progress()` and `downloads.get(id)`.
 
-See [drip guide camera](camera.md) for the camera and code scanning, and [drip guide phone](phone.md) for clipboard, network, battery, other apps and files.
+See [drip guide camera](camera.md) for the camera and code scanning, [drip guide sound](sound.md) for longer sound, and [drip guide phone](phone.md) for clipboard, network, battery, other apps and files.
 `drip guide extend` says what a plugin can add, and how to write one.
 
 ## Locking a screen

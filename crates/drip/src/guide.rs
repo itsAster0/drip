@@ -6,7 +6,7 @@ const GUIDE: &str = include_str!("../../../docs/guide/guide.md");
 const HABITS: &str = "habits";
 
 /// Name, what it is about, and the page.
-pub const TOPICS: [(&str, &str, &str); 23] = [
+pub const TOPICS: [(&str, &str, &str); 24] = [
     (
         HABITS,
         "What people write from other languages, and what to write here",
@@ -81,6 +81,11 @@ pub const TOPICS: [(&str, &str, &str); 23] = [
         "camera",
         "Live camera preview, QR/barcode scanning, torch and photos",
         include_str!("../../../docs/guide/camera.md"),
+    ),
+    (
+        "sound",
+        "Longer sound from files and the web, also without the app",
+        include_str!("../../../docs/guide/sound.md"),
     ),
     (
         "extend",
