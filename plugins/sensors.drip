@@ -1,13 +1,29 @@
-pub enum Kind { Light, Near, Pressure }
+pub enum Kind { Light, Tilt, Shake, Heading, Near, Pressure, Steps }
+
+pub type Tilt { roll: num, pitch: num }
+
+pub type Steps { count: int, at: time }
+
+pub type StepTotal { count: int, since: time }
 
 pub effect Sensors {
   /// Whether this phone has the sensor. Needs no permission.
   has(kind: Kind) -> bool
+  /// Asks for activity recognition on Android 10 and later. Refusal fails with `.Denied`.
+  allow_steps() -> nil!
+  /// Steps counted by the phone since `since` (last restart), or `nil` without the sensor or grant.
+  total_steps() -> StepTotal?
   on light: num
+  on tilt: Tilt
+  on shaken: nil
+  on heading: num
   on near: bool
   on pressure: num
+  on steps: Steps
 }
 
 test answer Sensors {
   has(kind: Kind) -> bool { false }
+  allow_steps() -> nil! { fail(.Denied) }
+  total_steps() -> StepTotal? { nil }
 }

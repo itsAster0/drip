@@ -21,7 +21,7 @@ Jobs at a moment, notifications, links to a place in the app and files chosen or
 | [`network` and `battery`](#network-and-battery) | Works |
 | [`camera`](camera.md) | Works |
 | [`sounds` and `audio`](sound.md) | Proposed |
-| [`sensors`](sensors.md) | Proposed |
+| [`sensors`](sensors.md) | Works |
 
 ## Network and battery
 
@@ -112,6 +112,10 @@ With [`use camera`](guide/camera.md), an app embeds `camera.preview` in its own 
 ## Web sockets
 
 With [`use sockets`](guide/sockets.md), an app opens a `wss://` connection to a host listed in `needs Sockets(..)`, sends and receives UTF-8 text messages, and closes it cleanly when the block ends, when no screen shows the source, or when the app goes to the background. Binary frames fail with Close `1003`, unread messages pause reading at `message` (1 MB by default), and concurrent sends over the limit fail with `.Full`. See [sockets.md](sockets.md).
+
+## Sensors
+
+With [`use sensors`](sensors.md), an app checks hardware with `Sensors.has(kind)` without a grant, listens to `light`, `tilt`, `shaken`, `heading`, `near`, `pressure` and `steps` only while a visible screen or top-level handler wants them (stopping when hidden or with the screen off), asks for activity recognition via `Sensors.allow_steps()` on Android 10 and later, and reads the phone's step counter since last restart with `Sensors.total_steps()`. See [sensors.md](sensors.md).
 
 ## Jobs at a moment
 

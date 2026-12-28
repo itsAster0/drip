@@ -1,0 +1,3 @@
+android {
+  permission: "android.permission.ACTIVITY_RECOGNITION" for Sensors.allow_steps
+}

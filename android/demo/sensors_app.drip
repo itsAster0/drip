@@ -1,0 +1,63 @@
+use sensors
+
+state lux = -1.0
+state covered = false
+state hpa = -1.0
+state roll = 0.0
+state pitch = 0.0
+state shakes = 0
+state bearing = -1.0
+state step_count = 0
+state grant_note = "idle"
+state total_note = "idle"
+
+fn yes_no(v: bool) -> text { if v { "yes" } else { "no" } }
+
+screen Home() {
+  on Sensors.light { v =>
+    lux = v
+    log("sensors_app light {v}")
+  }
+  on Sensors.near { v =>
+    covered = v
+    log("sensors_app near {yes_no(v)}")
+  }
+  on Sensors.pressure { v =>
+    hpa = v
+    log("sensors_app pressure {v}")
+  }
+  on Sensors.tilt { t =>
+    roll = t.roll
+    pitch = t.pitch
+    log("sensors_app tilt {t.roll} {t.pitch}")
+  }
+  on Sensors.shaken {
+    shakes += 1
+    log("sensors_app shaken {shakes}")
+  }
+  on Sensors.heading { d =>
+    bearing = d
+    log("sensors_app heading {d}")
+  }
+  on Sensors.steps { s => step_count += s.count }
+
+  text("lux {lux} near {yes_no(covered)} hpa {hpa}")
+  text("tilt {roll} {pitch} heading {bearing} shakes {shakes}")
+  text("steps {step_count} grant {grant_note} total {total_note}")
+  button("Allow steps") {
+    Sensors.allow_steps() else err {
+      grant_note = if err == .Denied { "denied" } else { "err" }
+      return
+    }
+    grant_note = "allowed"
+  }
+  button("Total steps") {
+    if let t = Sensors.total_steps() {
+      total_note = "{t.count}"
+    } else {
+      total_note = "nil"
+    }
+  }
+}
+
+fn main() { open(Home()) }

@@ -57,3 +57,17 @@ screen Album() {
 
 Closing the picker gives `nil` for one photo or `Pick.file(["application/pdf"])`, and an empty list for `Pick.photos(4)`.
 Each choice has a name, MIME type (`mime`), size and a `private Image`. See [phone.md](../phone.md) and `drip guide uploads`.
+
+## Sensors
+
+```
+use sensors
+
+screen Level() {
+  state roll = 0.0
+  on Sensors.tilt { t => roll = t.roll }
+  text("Roll {roll}")
+}
+```
+
+Check hardware with `Sensors.has(.Tilt)`. Also `light`, `near`, `pressure`, `shaken`, `heading`, `steps`, `Sensors.allow_steps()` and `Sensors.total_steps()`. See [sensors.md](../sensors.md).

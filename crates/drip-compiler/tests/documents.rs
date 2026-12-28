@@ -74,7 +74,12 @@ const AROUND: &str = include_str!("documents.txt");
 const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
-const OTHERS: [(&str, &str, bool); 23] = [
+const OTHERS: [(&str, &str, bool); 24] = [
+    (
+        "sensors",
+        include_str!("../../../plugins/sensors.drip"),
+        true,
+    ),
     (
         "battery",
         include_str!("../../../plugins/battery.drip"),

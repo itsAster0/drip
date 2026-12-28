@@ -776,7 +776,9 @@ fn sensors_test_answers_and_ships_only_when_used() {
     let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
     fs::write(dir.join("main.drip"), home).unwrap();
     assert!(good(&dir, &["plugin"]).contains("sensors"));
-    good(&dir, &["plugin", "add", "sensors"]);
+    let added = good(&dir, &["plugin", "add", "sensors"]);
+    assert!(added.contains("ACTIVITY_RECOGNITION"), "{added}");
+    assert!(dir.join("plugins/sensors_android/plugin.drip").is_file());
     let native = |source: &str| {
         fs::write(dir.join("main.drip"), source).unwrap();
         good(&dir, &["native", "main.drip", "out"]);
@@ -787,25 +789,83 @@ fn sensors_test_answers_and_ships_only_when_used() {
 state lux = 0.0
 state covered = false
 state hpa = 0.0
+state roll = 0.0
+state pitch = 0.0
+state shakes = 0
+state bearing = 0.0
+state count = 0
 screen Home() {
   on Sensors.light { v => lux = v }
   on Sensors.near { v => covered = v }
   on Sensors.pressure { v => hpa = v }
-  text("{lux} {covered} {hpa}")
+  on Sensors.tilt { t =>
+    roll = t.roll
+    pitch = t.pitch
+  }
+  on Sensors.shaken { shakes += 1 }
+  on Sensors.heading { d => bearing = d }
+  on Sensors.steps { s => count += s.count }
+  text("Hi")
 }
 fn main() { open(Home()) }
-test "light, near and pressure" {
-  check(!Sensors.has(.Light))
+test "sensors stand-in and events" {
+  check(!Sensors.has(.Light) && !Sensors.has(.Tilt) && !Sensors.has(.Shake) && !Sensors.has(.Heading) && !Sensors.has(.Near) && !Sensors.has(.Pressure) && !Sensors.has(.Steps))
+  check(Sensors.total_steps() == nil)
   answer(Sensors.has, true)
-  check(Sensors.has(.Light))
+  check(Sensors.has(.Light) && Sensors.has(.Steps))
+  let total = sensors.StepTotal { count: 42, since: Clock.now() }
+  answer(Sensors.total_steps, total)
+  check(Sensors.total_steps() == total)
   open(Home())
   happen(Sensors.light, 80.0)
   happen(Sensors.near, true)
   happen(Sensors.pressure, 1012.5)
-  check(lux == 80.0 && covered && hpa == 1012.5)
+  happen(Sensors.tilt, sensors.Tilt { roll: 12.5, pitch: -4.0 })
+  happen(Sensors.shaken)
+  happen(Sensors.heading, 180.5)
+  happen(Sensors.steps, sensors.Steps { count: 3, at: Clock.now() })
+  check(lux == 80.0 && covered && hpa == 1012.5 && roll == 12.5 && pitch == -4.0 && shakes == 1 && bearing == 180.5 && count == 3)
 }"#;
     let files = native(app);
     assert!(files.contains("SensorsAnswer.kt"), "{files}");
+    let plugins_kt = fs::read_to_string(dir.join("out/kotlin/Plugins.kt")).unwrap();
+    assert!(
+        !plugins_kt.contains("ACTIVITY_RECOGNITION"),
+        "apps without allow_steps must not prompt for ACTIVITY_RECOGNITION:\n{plugins_kt}"
+    );
+    let plain_manifest = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"in.example.sensors\">\n  <application />\n</manifest>\n";
+    fs::write(dir.join("AndroidManifest.xml"), plain_manifest).unwrap();
+    good(&dir, &["keys", "main.drip"]);
+    good(
+        &dir,
+        &["release", "main.drip", "AndroidManifest.xml", "--try"],
+    );
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+
+    // Calling Sensors.allow_steps() requires ACTIVITY_RECOGNITION in the manifest and fails .Denied in tests by default.
+    let with_steps = format!(
+        "{}\nfn ask_steps() -> bool {{\n  Sensors.allow_steps() else {{ return false }}\n  return true\n}}\ntest \"steps grant defaults to denied\" {{\n  check(!ask_steps())\n  answer(Sensors.allow_steps, nil)\n  check(ask_steps())\n}}\n",
+        app.replace(
+            "text(\"Hi\")",
+            "button(\"Allow\") { Sensors.allow_steps() else { return } }\n  text(\"Hi\")"
+        )
+    );
+    let files2 = native(&with_steps);
+    assert!(files2.contains("SensorsAnswer.kt"), "{files2}");
+    let (code, out, err) = run(
+        &dir,
+        &["release", "main.drip", "AndroidManifest.xml", "--try"],
+    );
+    let said = format!("{out}{err}");
+    assert_ne!(code, 0, "release without ACTIVITY_RECOGNITION must fail");
+    assert!(said.contains("ACTIVITY_RECOGNITION"), "{said}");
+    let steps_manifest = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"in.example.sensors\">\n  <uses-permission android:name=\"android.permission.ACTIVITY_RECOGNITION\" />\n  <application />\n</manifest>\n";
+    fs::write(dir.join("AndroidManifest.xml"), steps_manifest).unwrap();
+    good(
+        &dir,
+        &["release", "main.drip", "AndroidManifest.xml", "--try"],
+    );
     good(&dir, &["test", "main.drip"]);
     good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
 }

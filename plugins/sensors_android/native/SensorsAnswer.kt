@@ -1,38 +1,68 @@
 package plugin.sensors_android
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
+import android.view.Surface
+import android.view.WindowManager
 import drip.plugin.App
 import drip.plugin.Call
+import drip.plugin.Error
+import drip.plugin.Tries
 import plugin.sensors.Kind
 import plugin.sensors.Sensors
 import plugin.sensors.SensorsEvents
+import plugin.sensors.StepTotal
+import plugin.sensors.Steps
+import plugin.sensors.Tilt
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.sqrt
 
 internal interface SensorSource {
     fun hasSensor(type: Int): Boolean
     fun maxRange(type: Int): Float
     fun isInteractive(): Boolean
+    fun displayRotation(): Int
+    fun hasStepsPermission(): Boolean
     fun nowMs(): Long
+    fun wallTimeMs(): Long
+    fun elapsedNanos(): Long
+    fun bootTimeSinceMs(): Long
     fun postDelayed(delayMs: Long, action: Runnable)
     fun removeCallbacks(action: Runnable)
     fun register(type: Int, samplingUs: Int, onValue: (FloatArray, Long) -> Unit): (() -> Unit)?
     fun registerScreen(onChange: (Boolean) -> Unit): () -> Unit
 }
 
-private class AndroidSensorSource(private val context: Context) : SensorSource {
+private object From30 {
+    fun displayRotation(context: Context): Int =
+        runCatching { context.display?.rotation ?: Surface.ROTATION_0 }.getOrDefault(Surface.ROTATION_0)
+}
+
+private class AndroidSensorSource(private val app: App) : SensorSource {
+    private val context = app.context.applicationContext
     private val manager = context.getSystemService(SensorManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
+    private val bootFile by lazy { File(context.noBackupFilesDir, "sensors_boot") }
+    private var cachedBootCount = Int.MIN_VALUE
+    private var cachedBootSinceMs = Long.MIN_VALUE
 
     override fun hasSensor(type: Int) = manager?.getDefaultSensor(type) != null
 
@@ -40,7 +70,58 @@ private class AndroidSensorSource(private val context: Context) : SensorSource {
 
     override fun isInteractive() = power?.isInteractive ?: true
 
+    override fun displayRotation(): Int {
+        val host = app.activity ?: context
+        return if (Build.VERSION.SDK_INT >= 30) {
+            From30.displayRotation(host)
+        } else {
+            @Suppress("DEPRECATION")
+            (host.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        }
+    }
+
+    override fun hasStepsPermission(): Boolean =
+        Build.VERSION.SDK_INT < 29 ||
+            context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+
     override fun nowMs() = SystemClock.uptimeMillis()
+
+    override fun wallTimeMs() = System.currentTimeMillis()
+
+    override fun elapsedNanos() = SystemClock.elapsedRealtimeNanos()
+
+    override fun bootTimeSinceMs(): Long {
+        val bootCount = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
+        if (cachedBootSinceMs == Long.MIN_VALUE && bootFile.isFile) {
+            runCatching {
+                val lines = bootFile.readText().lines()
+                if (lines.size >= 2) {
+                    cachedBootCount = lines[0].toInt()
+                    cachedBootSinceMs = lines[1].toLong()
+                }
+            }
+        }
+        val approx = ((System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 1000L) * 1000L
+        if (bootCount >= 0) {
+            if (cachedBootSinceMs != Long.MIN_VALUE && cachedBootCount == bootCount) {
+                return cachedBootSinceMs
+            }
+            val next = if (approx == cachedBootSinceMs) approx + 1000L else approx
+            cachedBootCount = bootCount
+            cachedBootSinceMs = next
+            runCatching { bootFile.writeText("$bootCount\n$next\n") }
+            return next
+        }
+        if (cachedBootSinceMs != Long.MIN_VALUE && abs(approx - cachedBootSinceMs) < 60_000L) {
+            return cachedBootSinceMs
+        }
+        cachedBootCount = -1
+        cachedBootSinceMs = approx
+        runCatching { bootFile.writeText("-1\n$approx\n") }
+        return approx
+    }
 
     override fun postDelayed(delayMs: Long, action: Runnable) {
         handler.postDelayed(action, delayMs.coerceAtLeast(0L))
@@ -59,7 +140,11 @@ private class AndroidSensorSource(private val context: Context) : SensorSource {
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        val ok = manager.registerListener(listener, sensor, samplingUs, handler)
+        val ok = try {
+            manager.registerListener(listener, sensor, samplingUs, handler)
+        } catch (_: SecurityException) {
+            false
+        }
         if (!ok) return null
         return {
             if (active) {
@@ -144,7 +229,7 @@ class SensorsAnswer internal constructor(
     private val app: App,
     private val source: SensorSource,
 ) : Sensors {
-    constructor(app: App) : this(app, AndroidSensorSource(app.context.applicationContext))
+    constructor(app: App) : this(app, AndroidSensorSource(app))
 
     private val events = SensorsEvents(app)
     private val wanted = HashSet<String>()
@@ -155,6 +240,57 @@ class SensorsAnswer internal constructor(
     private val lightSlot = ThrottleSlot<Double>(1000L, source) { events.light(it) }
     private val nearSlot = ThrottleSlot<Boolean>(100L, source) { events.near(it) }
     private val pressureSlot = ThrottleSlot<Double>(1000L, source) { events.pressure(it) }
+    private val tiltSlot = ThrottleSlot<Tilt>(100L, source) { events.tilt(it) }
+    private val headingSlot = ThrottleSlot<Double>(200L, source) { events.heading(it) }
+
+    // Filtered gravity estimate shared by shake detection and accelerometer tilt fallback.
+    private var accelInitialized = false
+    private var gravX = 0.0
+    private var gravY = 0.0
+    private var gravZ = 0.0
+
+    // Shake detection: two opposite peaks above 12 m/s^2 within 400 ms, merged across 500 ms.
+    private var peakTimeMs = -1L
+    private var peakX = 0.0
+    private var peakY = 0.0
+    private var peakZ = 0.0
+    private var peakMag = 0.0
+    private var lastShakeAtMs = Long.MIN_VALUE
+    private var pendingShake = false
+    private var shakeScheduled = false
+    private val shakeFlush = Runnable {
+        shakeScheduled = false
+        if (!pendingShake || "Sensors.shaken" !in wanted || !screenOn) return@Runnable
+        pendingShake = false
+        lastShakeAtMs = source.nowMs()
+        events.shaken()
+    }
+
+    // Heading scratch arrays (main thread only).
+    private val rotMatrix = FloatArray(9)
+    private val remappedMatrix = FloatArray(9)
+    private val orientation = FloatArray(3)
+
+    // Step batching (1 s minimum gap, adding step counts and keeping the last step's wall time).
+    private var lastStepCounter: Long? = null
+    private var lastStepSentAtMs = Long.MIN_VALUE
+    private var pendingStepCount = 0L
+    private var pendingStepAt = 0L
+    private var stepScheduled = false
+    private val stepFlush = Runnable {
+        stepScheduled = false
+        if (!source.hasStepsPermission()) {
+            resetSteps()
+            reconcile()
+            return@Runnable
+        }
+        val count = pendingStepCount
+        if (count <= 0L || "Sensors.steps" !in wanted || !screenOn) return@Runnable
+        val at = pendingStepAt
+        pendingStepCount = 0L
+        lastStepSentAtMs = source.nowMs()
+        events.steps(Steps(count, at))
+    }
 
     override fun has(call: Call<Boolean>, kind: Kind) {
         call.done(hasKind(kind))
@@ -162,8 +298,68 @@ class SensorsAnswer internal constructor(
 
     private fun hasKind(kind: Kind): Boolean = when (kind) {
         Kind.Light -> source.hasSensor(Sensor.TYPE_LIGHT)
+        Kind.Tilt -> source.hasSensor(Sensor.TYPE_GRAVITY) || source.hasSensor(Sensor.TYPE_ACCELEROMETER)
+        Kind.Shake -> source.hasSensor(Sensor.TYPE_ACCELEROMETER)
+        Kind.Heading -> source.hasSensor(Sensor.TYPE_ROTATION_VECTOR)
         Kind.Near -> source.hasSensor(Sensor.TYPE_PROXIMITY)
         Kind.Pressure -> source.hasSensor(Sensor.TYPE_PRESSURE)
+        Kind.Steps -> source.hasSensor(Sensor.TYPE_STEP_DETECTOR) || source.hasSensor(Sensor.TYPE_STEP_COUNTER)
+    }
+
+    override fun allow_steps(call: Tries<Unit>) = call.main {
+        if (!source.hasStepsPermission()) {
+            call.fail(Error.Denied)
+            return@main
+        }
+        if ("Sensors.steps" in wanted) {
+            screenOn = source.isInteractive()
+            reconcile()
+        }
+        call.done(Unit)
+    }
+
+    override fun total_steps(call: Call<StepTotal?>) = call.main {
+        if (!source.hasStepsPermission() || !source.hasSensor(Sensor.TYPE_STEP_COUNTER)) {
+            call.done(null)
+            return@main
+        }
+        var stop: (() -> Unit)? = null
+        var finished = false
+        lateinit var timeout: Runnable
+        fun finish(result: StepTotal?) {
+            if (finished) return
+            finished = true
+            source.removeCallbacks(timeout)
+            stop?.invoke()
+            stop = null
+            call.done(result)
+        }
+        timeout = Runnable { finish(null) }
+        call.onCancel {
+            app.main {
+                if (!finished) {
+                    finished = true
+                    source.removeCallbacks(timeout)
+                    stop?.invoke()
+                    stop = null
+                }
+            }
+        }
+        val reg = source.register(Sensor.TYPE_STEP_COUNTER, SensorManager.SENSOR_DELAY_NORMAL) { values, _ ->
+            if (!source.hasStepsPermission()) {
+                finish(null)
+            } else if (values.isNotEmpty() && values[0].isFinite() && values[0] >= 0f) {
+                finish(StepTotal(values[0].toLong(), source.bootTimeSinceMs()))
+            }
+        }
+        if (finished) {
+            reg?.invoke()
+        } else if (reg == null) {
+            finish(null)
+        } else {
+            stop = reg
+            source.postDelayed(1500L, timeout)
+        }
     }
 
     override fun listening(event: String, yes: Boolean) {
@@ -190,6 +386,10 @@ class SensorsAnswer internal constructor(
             "Sensors.light" -> lightSlot.reset()
             "Sensors.near" -> nearSlot.reset()
             "Sensors.pressure" -> pressureSlot.reset()
+            "Sensors.tilt" -> tiltSlot.reset()
+            "Sensors.shaken" -> resetShake()
+            "Sensors.heading" -> headingSlot.reset()
+            "Sensors.steps" -> resetSteps()
         }
     }
 
@@ -197,6 +397,28 @@ class SensorsAnswer internal constructor(
         lightSlot.reset()
         nearSlot.reset()
         pressureSlot.reset()
+        tiltSlot.reset()
+        resetShake()
+        headingSlot.reset()
+        resetSteps()
+        accelInitialized = false
+    }
+
+    private fun resetShake() {
+        source.removeCallbacks(shakeFlush)
+        shakeScheduled = false
+        pendingShake = false
+        lastShakeAtMs = Long.MIN_VALUE
+        peakTimeMs = -1L
+    }
+
+    private fun resetSteps() {
+        source.removeCallbacks(stepFlush)
+        stepScheduled = false
+        pendingStepCount = 0L
+        pendingStepAt = 0L
+        lastStepSentAtMs = Long.MIN_VALUE
+        lastStepCounter = null
     }
 
     private fun reconcile() {
@@ -211,10 +433,22 @@ class SensorsAnswer internal constructor(
             if ("Sensors.light" in wanted) needed[Sensor.TYPE_LIGHT] = SensorManager.SENSOR_DELAY_NORMAL
             if ("Sensors.near" in wanted) needed[Sensor.TYPE_PROXIMITY] = SensorManager.SENSOR_DELAY_NORMAL
             if ("Sensors.pressure" in wanted) needed[Sensor.TYPE_PRESSURE] = SensorManager.SENSOR_DELAY_NORMAL
+            if ("Sensors.tilt" in wanted) {
+                val type = if (source.hasSensor(Sensor.TYPE_GRAVITY)) Sensor.TYPE_GRAVITY else Sensor.TYPE_ACCELEROMETER
+                needed[type] = MOTION_US
+            }
+            if ("Sensors.shaken" in wanted) needed[Sensor.TYPE_ACCELEROMETER] = MOTION_US
+            if ("Sensors.heading" in wanted) needed[Sensor.TYPE_ROTATION_VECTOR] = HEADING_US
+            if ("Sensors.steps" in wanted && source.hasStepsPermission()) {
+                val type = if (source.hasSensor(Sensor.TYPE_STEP_DETECTOR)) Sensor.TYPE_STEP_DETECTOR else Sensor.TYPE_STEP_COUNTER
+                needed[type] = SensorManager.SENSOR_DELAY_NORMAL
+            }
         }
         val toRemove = activeSensors.keys.filter { it !in needed }
         for (type in toRemove) {
             activeSensors.remove(type)?.invoke()
+            if (type == Sensor.TYPE_ACCELEROMETER) accelInitialized = false
+            if (type == Sensor.TYPE_STEP_COUNTER) lastStepCounter = null
         }
         for ((type, rate) in needed) {
             if (type in activeSensors) continue
@@ -225,7 +459,7 @@ class SensorsAnswer internal constructor(
         }
     }
 
-    private fun handleSensor(type: Int, values: FloatArray, @Suppress("UNUSED_PARAMETER") timestamp: Long) {
+    private fun handleSensor(type: Int, values: FloatArray, timestamp: Long) {
         if (values.isEmpty()) return
         when (type) {
             Sensor.TYPE_LIGHT -> if ("Sensors.light" in wanted) {
@@ -244,6 +478,199 @@ class SensorsAnswer internal constructor(
                 val hpa = values[0]
                 if (hpa.isFinite() && hpa > 0f) pressureSlot.offer(hpa.toDouble())
             }
+            Sensor.TYPE_GRAVITY -> if ("Sensors.tilt" in wanted && values.size >= 3) {
+                tiltFromGravity(values[0].toDouble(), values[1].toDouble(), values[2].toDouble(), source.displayRotation())
+                    ?.let(tiltSlot::offer)
+            }
+            Sensor.TYPE_ACCELEROMETER -> if (values.size >= 3) {
+                val ax = values[0].toDouble()
+                val ay = values[1].toDouble()
+                val az = values[2].toDouble()
+                if (!ax.isFinite() || !ay.isFinite() || !az.isFinite()) return
+                if (!accelInitialized) {
+                    gravX = ax
+                    gravY = ay
+                    gravZ = az
+                    accelInitialized = true
+                } else {
+                    gravX = GRAVITY_ALPHA * gravX + (1.0 - GRAVITY_ALPHA) * ax
+                    gravY = GRAVITY_ALPHA * gravY + (1.0 - GRAVITY_ALPHA) * ay
+                    gravZ = GRAVITY_ALPHA * gravZ + (1.0 - GRAVITY_ALPHA) * az
+                }
+                if ("Sensors.tilt" in wanted && Sensor.TYPE_GRAVITY !in activeSensors) {
+                    tiltFromGravity(gravX, gravY, gravZ, source.displayRotation())?.let(tiltSlot::offer)
+                }
+                if ("Sensors.shaken" in wanted) {
+                    detectShake(ax - gravX, ay - gravY, az - gravZ)
+                }
+            }
+            Sensor.TYPE_ROTATION_VECTOR -> if ("Sensors.heading" in wanted && values.size >= 3) {
+                headingFromVector(values, source.displayRotation())?.let(headingSlot::offer)
+            }
+            Sensor.TYPE_STEP_DETECTOR -> if ("Sensors.steps" in wanted) {
+                if (!source.hasStepsPermission()) {
+                    resetSteps()
+                    reconcile()
+                    return
+                }
+                offerSteps(1L, eventWallTimeMs(timestamp))
+            }
+            Sensor.TYPE_STEP_COUNTER -> if ("Sensors.steps" in wanted && Sensor.TYPE_STEP_DETECTOR !in activeSensors) {
+                if (!source.hasStepsPermission()) {
+                    resetSteps()
+                    reconcile()
+                    return
+                }
+                val raw = values[0]
+                if (!raw.isFinite() || raw < 0f) return
+                val count = raw.toLong()
+                val prev = lastStepCounter
+                lastStepCounter = count
+                if (prev != null && count > prev) {
+                    offerSteps(count - prev, eventWallTimeMs(timestamp))
+                }
+            }
+        }
+    }
+
+    private fun detectShake(lx: Double, ly: Double, lz: Double) {
+        val mag = sqrt(lx * lx + ly * ly + lz * lz)
+        if (!mag.isFinite() || mag <= SHAKE_THRESHOLD) return
+        val dx = lx / mag
+        val dy = ly / mag
+        val dz = lz / mag
+        val now = source.nowMs()
+        if (peakTimeMs >= 0L && now - peakTimeMs <= SHAKE_WINDOW_MS) {
+            val dot = dx * peakX + dy * peakY + dz * peakZ
+            if (dot < -0.5) {
+                peakTimeMs = -1L
+                offerShake()
+                return
+            }
+            if (mag > peakMag) {
+                peakX = dx
+                peakY = dy
+                peakZ = dz
+                peakMag = mag
+            }
+        } else {
+            peakTimeMs = now
+            peakX = dx
+            peakY = dy
+            peakZ = dz
+            peakMag = mag
+        }
+    }
+
+    private fun offerShake() {
+        val now = source.nowMs()
+        if (shakeScheduled) {
+            pendingShake = true
+            return
+        }
+        val elapsed = if (lastShakeAtMs == Long.MIN_VALUE) SHAKE_GAP_MS else now - lastShakeAtMs
+        if (elapsed >= SHAKE_GAP_MS) {
+            lastShakeAtMs = now
+            events.shaken()
+        } else {
+            pendingShake = true
+            shakeScheduled = true
+            source.postDelayed(SHAKE_GAP_MS - elapsed, shakeFlush)
+        }
+    }
+
+    private fun eventWallTimeMs(timestampNanos: Long): Long {
+        val wall = source.wallTimeMs()
+        if (timestampNanos <= 0L) return wall
+        return wall + (timestampNanos - source.elapsedNanos()) / 1_000_000L
+    }
+
+    private fun offerSteps(delta: Long, atWallMs: Long) {
+        if (delta <= 0L) return
+        val now = source.nowMs()
+        if (stepScheduled) {
+            pendingStepCount += delta
+            pendingStepAt = atWallMs
+            return
+        }
+        val elapsed = if (lastStepSentAtMs == Long.MIN_VALUE) STEPS_GAP_MS else now - lastStepSentAtMs
+        if (elapsed >= STEPS_GAP_MS) {
+            lastStepSentAtMs = now
+            events.steps(Steps(delta, atWallMs))
+        } else {
+            pendingStepCount = delta
+            pendingStepAt = atWallMs
+            stepScheduled = true
+            source.postDelayed(STEPS_GAP_MS - elapsed, stepFlush)
+        }
+    }
+
+    private fun headingFromVector(values: FloatArray, rotation: Int): Double? {
+        for (i in 0 until minOf(values.size, 4)) if (!values[i].isFinite()) return null
+        SensorManager.getRotationMatrixFromVector(rotMatrix, values)
+        val matrix = when (rotation) {
+            Surface.ROTATION_90 -> {
+                SensorManager.remapCoordinateSystem(rotMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remappedMatrix)
+                remappedMatrix
+            }
+            Surface.ROTATION_180 -> {
+                SensorManager.remapCoordinateSystem(rotMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remappedMatrix)
+                remappedMatrix
+            }
+            Surface.ROTATION_270 -> {
+                SensorManager.remapCoordinateSystem(rotMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remappedMatrix)
+                remappedMatrix
+            }
+            else -> rotMatrix
+        }
+        SensorManager.getOrientation(matrix, orientation)
+        val raw = Math.toDegrees(orientation[0].toDouble())
+        if (!raw.isFinite()) return null
+        var deg = roundTenth(((raw % 360.0) + 360.0) % 360.0)
+        if (deg >= 360.0) deg = 0.0
+        return deg
+    }
+
+    internal companion object {
+        const val MOTION_US = 40_000
+        const val HEADING_US = 200_000
+        const val GRAVITY_ALPHA = 0.8
+        const val SHAKE_THRESHOLD = 12.0
+        const val SHAKE_WINDOW_MS = 400L
+        const val SHAKE_GAP_MS = 500L
+        const val STEPS_GAP_MS = 1000L
+
+        internal fun roundTenth(value: Double): Double {
+            val rounded = Math.round(value * 10.0) / 10.0
+            return if (rounded == 0.0) 0.0 else rounded
+        }
+
+        internal fun tiltFromGravity(gx: Double, gy: Double, gz: Double, rotation: Int): Tilt? {
+            if (!gx.isFinite() || !gy.isFinite() || !gz.isFinite()) return null
+            if (sqrt(gx * gx + gy * gy + gz * gz) < 1e-3) return null
+            val sx: Double
+            val sy: Double
+            when (rotation) {
+                Surface.ROTATION_90 -> {
+                    sx = -gy
+                    sy = gx
+                }
+                Surface.ROTATION_180 -> {
+                    sx = -gx
+                    sy = -gy
+                }
+                Surface.ROTATION_270 -> {
+                    sx = gy
+                    sy = -gx
+                }
+                else -> {
+                    sx = gx
+                    sy = gy
+                }
+            }
+            val roll = roundTenth(Math.toDegrees(atan2(-sx, hypot(sy, gz))))
+            val pitch = roundTenth(Math.toDegrees(atan2(sy, hypot(sx, gz))))
+            return Tilt(roll, pitch)
         }
     }
 }

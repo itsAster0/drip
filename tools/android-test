@@ -20,8 +20,12 @@ if [ "$sdk" -lt 29 ]; then
   $adb shell pm revoke drip.demo android.permission.WRITE_EXTERNAL_STORAGE || true
   $adb shell pm revoke drip.demo android.permission.READ_EXTERNAL_STORAGE || true
 fi
+if [ "$sdk" -ge 29 ]; then
+  $adb shell pm revoke drip.demo android.permission.ACTIVITY_RECOGNITION || true
+fi
 if [ "$sdk" -ge 31 ]; then
   $adb shell pm clear-permission-flags drip.demo android.permission.CAMERA user-set user-fixed
+  $adb shell pm clear-permission-flags drip.demo android.permission.ACTIVITY_RECOGNITION user-set user-fixed || true
   $adb shell appops set drip.demo SCHEDULE_EXACT_ALARM deny
 fi
 if [ "$sdk" -ge 33 ]; then
