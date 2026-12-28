@@ -559,7 +559,7 @@ fn same_content(a: &List, b: &List) -> bool {
 
 /// Plain sentence for builds whose module format differs from the current compiler's.
 pub(crate) const OLDER_FORMAT: &str =
-    "this build uses an older module format; ship a new app for the store to use it";
+    "an older Drip is inside, so only a new app from the store helps";
 
 pub(crate) fn code_of(list: &List) -> Option<&str> {
     list.features

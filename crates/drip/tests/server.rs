@@ -1213,9 +1213,7 @@ fn drel_v1_releases_send_and_sync_between_developers() {
     let sent = ann.good(SEND);
     assert!(
         sent.contains("Release 2, version 2.0")
-            && sent.contains(
-                "this build uses an older module format; ship a new app for the store to use it"
-            )
+            && sent.contains("an older Drip is inside, so only a new app from the store helps")
             && sent.contains("Sent release 2, version 2.0"),
         "{sent}"
     );

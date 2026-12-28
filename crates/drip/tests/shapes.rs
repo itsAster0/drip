@@ -834,8 +834,8 @@ fn project_with_drel_v1_releases_continues_cleanly() {
     let out2 = s.release();
     assert!(
         out2.contains("Release 2, version 2.0")
-            && out2.contains("Only with an app from the store for build 1:\n  this build uses an older module format; ship a new app for the store to use it\n")
-            && out2.contains("The store needs build 2:\n  this build uses an older module format; ship a new app for the store to use it\n"),
+            && out2.contains("Only with an app from the store for build 1:\n  an older Drip is inside, so only a new app from the store helps\n")
+            && out2.contains("The store needs build 2:\n  an older Drip is inside, so only a new app from the store helps\n"),
         "unexpected release 2 output:\n{out2}"
     );
     // Build 1's v1 file on disk stays untouched, and build 2 is written as DREL v2.
@@ -850,7 +850,7 @@ fn project_with_drel_v1_releases_continues_cleanly() {
     let out3 = s.release();
     assert!(
         out3.contains("Release 3, version 2.1")
-            && out3.contains("Only with an app from the store for build 1:\n  this build uses an older module format; ship a new app for the store to use it\n")
+            && out3.contains("Only with an app from the store for build 1:\n  an older Drip is inside, so only a new app from the store helps\n")
             && out3.contains("Over the air to build 2:")
             && !out3.contains("The store needs"),
         "unexpected release 3 output:\n{out3}"
