@@ -123,4 +123,6 @@ Tries, events, services and files. Use [listener counts](sensors.md) for progres
 4. Web playback. Fake ranges, no ranges, redirects, stalls and cancellation.
 5. Renderer tilt last. Compare release APKs at each step. Expect zero absent,
    3–6 kB plus clips and 18–35 kB for audio against [camera's 64 KiB](camera.md).
+   Measured: audio adds 19 kB to the release of the demo (37 kB of classes before
+   compression), the same with and without AudioWeb, and nothing to the engine's library.
    Only phones settle latency, calls, routing and radio and decoder drain.
