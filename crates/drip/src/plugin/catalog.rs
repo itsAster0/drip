@@ -185,6 +185,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "sensors",
+        about: "Foreground light, proximity, pressure, motion and step sensors",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "share",
         about: "Hand text to another app through Android's share sheet",
         deps: &[],

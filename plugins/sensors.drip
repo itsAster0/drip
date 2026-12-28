@@ -1,0 +1,13 @@
+pub enum Kind { Light, Near, Pressure }
+
+pub effect Sensors {
+  /// Whether this phone has the sensor. Needs no permission.
+  has(kind: Kind) -> bool
+  on light: num
+  on near: bool
+  on pressure: num
+}
+
+test answer Sensors {
+  has(kind: Kind) -> bool { false }
+}

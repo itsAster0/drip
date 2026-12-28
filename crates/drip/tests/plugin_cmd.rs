@@ -771,6 +771,46 @@ fn apps_open_only_when_used() {
 }
 
 #[test]
+fn sensors_test_answers_and_ships_only_when_used() {
+    let dir = temp_dir("sensors");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    fs::write(dir.join("main.drip"), home).unwrap();
+    assert!(good(&dir, &["plugin"]).contains("sensors"));
+    good(&dir, &["plugin", "add", "sensors"]);
+    let native = |source: &str| {
+        fs::write(dir.join("main.drip"), source).unwrap();
+        good(&dir, &["native", "main.drip", "out"]);
+        fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
+    };
+    assert!(!native(home).contains("SensorsAnswer"));
+    let app = r#"use sensors
+state lux = 0.0
+state covered = false
+state hpa = 0.0
+screen Home() {
+  on Sensors.light { v => lux = v }
+  on Sensors.near { v => covered = v }
+  on Sensors.pressure { v => hpa = v }
+  text("{lux} {covered} {hpa}")
+}
+fn main() { open(Home()) }
+test "light, near and pressure" {
+  check(!Sensors.has(.Light))
+  answer(Sensors.has, true)
+  check(Sensors.has(.Light))
+  open(Home())
+  happen(Sensors.light, 80.0)
+  happen(Sensors.near, true)
+  happen(Sensors.pressure, 1012.5)
+  check(lux == 80.0 && covered && hpa == 1012.5)
+}"#;
+    let files = native(app);
+    assert!(files.contains("SensorsAnswer.kt"), "{files}");
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+}
+
+#[test]
 fn network_and_battery_change_in_views_and_answer_jobs() {
     let dir = temp_dir("power");
     let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
