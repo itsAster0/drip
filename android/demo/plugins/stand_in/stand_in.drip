@@ -9,6 +9,7 @@ answer Desk
 pub type Card = new private text
 
 pub effect Desk {
+  label(room: text, copies: int = 1) -> text
   /// The user's cards, and what each one is for.
   cards() -> [Card: text]
   on used: Card

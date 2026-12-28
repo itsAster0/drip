@@ -161,6 +161,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         good("One 1", 1)
         restart()
         good("Two 1", 2)
+        good("Library x3", 2)
         same(false, takes(server(2)), "nothing new once running")
 
         // It ends with a bug. The app begins again by itself, twice, and what it saved is gone.

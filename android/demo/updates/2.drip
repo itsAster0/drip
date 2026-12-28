@@ -1,7 +1,10 @@
 // Release 2 of the app in the tests for updates.
 
+use stand_in
+
 saved taps = 0
 state session = 0
+state received = ""
 state restarting = false
 state checked = ""
 
@@ -25,6 +28,7 @@ screen Home() {
   } else {
     column(pad: .large, gap: 10) {
       text("Two {taps}", .title)
+      text(received)
       text("Session {session} {checked}")
       match Updates.state {
         .Ready(w, note) => {
@@ -63,5 +67,6 @@ screen Home() {
 }
 
 fn main() {
+  received = Desk.label("Library")
   open(Home())
 }
