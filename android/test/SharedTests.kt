@@ -44,7 +44,7 @@ private fun World.savePng(name: String, bitmap: Bitmap) {
 
 private fun World.flightOf(node: Int): SharedFlight? = (find(node) as? BoxPart)?.flight
 
-private fun World.withAnimatorScale(scale: String, work: () -> Unit) {
+internal fun World.withAnimatorScale(scale: String, work: () -> Unit) {
     fun set(value: String) = runner.uiAutomation.executeShellCommand("settings put global animator_duration_scale $value").close()
     val old = shell("settings get global animator_duration_scale").takeIf { it.isNotEmpty() && it != "null" } ?: "1"
     try {

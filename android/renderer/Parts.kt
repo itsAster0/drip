@@ -147,7 +147,7 @@ internal abstract class Leaf(protected val screen: Screen) : View(screen.context
 }
 
 /** A text. It draws the layout that was measured. */
-internal class TextPart(screen: Screen) : Leaf(screen) {
+internal open class TextPart(screen: Screen) : Leaf(screen) {
     var lines: Lines? = null
         set(value) {
             val changed = screen.spoken && field?.words != value?.words

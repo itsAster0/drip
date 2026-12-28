@@ -51,6 +51,12 @@ internal class Reader(block: ByteBuffer) {
         return value
     }
 
+    fun f64(): Double {
+        val value = bytes.getDouble(take(8))
+        if (value.isNaN() || value.isInfinite()) fail("this isn't a number", at - 8)
+        return value
+    }
+
     fun f32(least: Float, most: Float, what: String): Float {
         val value = f32()
         if (value < least || value > most) fail("$what can't be $value", at - 4)

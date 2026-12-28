@@ -69,6 +69,7 @@ class Writer {
     fun u16(value: Int) = apply { space(2).putShort(value.toShort()) }
     fun i32(value: Int) = apply { space(4).putInt(value) }
     fun f32(value: Float) = apply { space(4).putFloat(value) }
+    fun f64(value: Double) = apply { space(8).putDouble(value) }
     fun bool(value: Boolean) = u8(if (value) 1 else 0)
     fun raw(data: ByteArray) = apply { i32(data.size); space(data.size).put(data) }
     fun text(value: String) = raw(value.toByteArray())
@@ -177,6 +178,12 @@ class Writer {
 
     fun phone(node: Int, name: String, data: ByteArray) = u8(17).i32(node).text(name).raw(data)
 
+    /** A count in English, which is about the number that [words] ends with. */
+    fun counting(
+        node: Int, words: Words, from: Double, to: Double, run: Int, motion: Int, decimals: Int = 0, digits: String = "0123456789",
+    ) = u8(31).i32(node).words(words).i32(run).u16(motion).f64(from).f64(to).u8(decimals)
+        .text(digits).text(".").text(",").u8(3).u8(3).u8(1).text("-").text("").text("")
+
     fun question(width: Int, words: Words) = i32(width).words(words)
 
     /** What was written, and an empty writer again. It's good until the next write. */
@@ -196,6 +203,7 @@ class Writer {
         const val SCROLL = 6
         const val PHONE = 7
         const val HOLDER = 8
+        const val COUNTING = 9
 
         fun block() = Writer().u8(1)
         fun questions(count: Int) = Writer().i32(count)

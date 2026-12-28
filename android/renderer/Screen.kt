@@ -200,6 +200,7 @@ internal class Screen(
             PLACE -> place(node!!, view!!, change)
             LOOK -> (view as BoxPart).show(change.value as Look, change.motion)
             SHOW_TEXT -> (view as TextPart).lines = change.value as Lines
+            SHOW_COUNT -> (view as CountingPart).show(change.value as Count)
             SHOW_IMAGE -> {
                 (view as ImagePart).show(change.value as Picture)
                 unsettled += view
@@ -291,6 +292,7 @@ internal class Screen(
         INPUT -> InputPart(this)
         SCROLL -> ScrollPart(this)
         PHONE -> PhonePart(this)
+        COUNTING -> CountingPart(this)
         else -> HolderPart(this)
     }
 
@@ -318,7 +320,7 @@ internal class Screen(
         if (view is InputPart && view.signsIn) signedIn = true
         // Fields, pictures and scroll boxes keep too much of their own to be worth it, and there are few of them.
         if (view is BoxPart && view !is HolderPart && boxes.size < SPARE) boxes += view
-        if (view is TextPart && words.size < SPARE) words += view
+        if (view is TextPart && view !is CountingPart && words.size < SPARE) words += view
     }
 
     private fun place(node: Node, view: View, change: Change) {

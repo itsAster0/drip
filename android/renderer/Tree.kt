@@ -12,6 +12,7 @@ internal const val INPUT = 5
 internal const val SCROLL = 6
 internal const val PHONE = 7
 internal const val HOLDER = 8
+internal const val COUNTING = 9
 
 /** One node. The engine's thread owns the first half and the main thread the second. */
 internal class Node(val id: Int, val part: Int) {
@@ -72,6 +73,7 @@ internal const val REST_TICK = 27
 internal const val SCALE = 28
 internal const val SHADERS = 29
 internal const val PAINTS = 30
+internal const val SHOW_COUNT = 31
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -103,7 +105,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
         val reader = Reader(block)
         if (texts.direction() != mirrored) {
             mirrored = !mirrored
-            nodes.values.filterTo(unsettled) { it.part == TEXT }
+            nodes.values.filterTo(unsettled) { it.paragraph != null }
         }
         try {
             val version = reader.u8()
@@ -135,7 +137,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             MAKE -> {
                 val id = i32()
                 val part = u8()
-                if (part !in BOX..HOLDER) fail("there is no part $part", at - 1)
+                if (part !in BOX..COUNTING) fail("there is no part $part", at - 1)
                 if (id in nodes) fail("node ${id.toUInt()} exists already", start + 1)
                 val node = Node(id, part)
                 nodes[id] = node
@@ -170,7 +172,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val width = pixels(0)
                 val height = pixels(0)
                 val motion = motionAt()
-                if (node.part == TEXT && node.width != width) unsettled += node
+                if (node.paragraph != null && node.width != width) unsettled += node
                 node.width = width
                 changes += Change(kind, node, null, x, y, width, height, motion = motion)
             }
@@ -305,6 +307,12 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 changes += Change(REST, node, rest(kind == REST_TICK) { motionAt() })
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
+            SHOW_COUNT -> {
+                val node = node(COUNTING)
+                node.paragraph = paragraph()
+                unsettled += node
+                changes += Change(kind, node, count { motionAt() })
+            }
             else -> fail("there is no change $kind", start)
         }
     }

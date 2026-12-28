@@ -39,7 +39,7 @@ internal fun Reader.style() = Style(
     spacing = f32(-10_000f, 10_000f, "space between letters"),
     colour = colour(),
     behind = colour(),
-    bits = u8(3, "the bits of a style"),
+    bits = u8(7, "the bits of a style"),
 )
 
 internal fun Reader.paragraph(): Paragraph {

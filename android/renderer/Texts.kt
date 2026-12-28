@@ -69,11 +69,10 @@ internal class Lines(
     fun fit(space: Int) = space == given || (space >= width && (space < given || whole))
 
     /** Every line leans to the same side, so one step moves all of them when the space isn't what it was. */
-    fun shift(space: Int): Float = when (side) {
-        LEFT -> 0f
-        CENTRE -> (space - given) / 2f
-        else -> (space - given).toFloat()
-    }
+    fun shift(space: Int): Float = (space - given) * lean
+
+    /** Which part of the free space is on the left. */
+    val lean get() = side / 2f
 
     companion object {
         const val LEFT = 0
@@ -279,6 +278,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
             paint.letterSpacing = style.spacing / style.size
             paint.isUnderlineText = style.bits and 1 != 0
             paint.isStrikeThruText = style.bits and 2 != 0
+            paint.fontFeatureSettings = if (style.bits and 4 != 0) "tnum" else null
         }
     }
 }
