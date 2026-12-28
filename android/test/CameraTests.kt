@@ -1193,6 +1193,8 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         // 5. End-to-end decoding into Drip UI + 2s duplicate suppression + 1D 2-frame consensus.
         val (g1, d1) = TestQrEncoder.encode("TICKET-42", 2, QrTables.EC_M)
         val img1 = renderQrImage(g1, d1, 480, 480, 7f)
+        preview.onlyInjected = true
+        SystemClock.sleep(100) // A live frame that is on its way may still come.
         preview.injectFrame(img1, 480, 480)
         shows("code:TICKET-42")
         val countAfterFirst = main { renderer.view.words().firstOrNull { it.startsWith("count:") } }
@@ -1211,6 +1213,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("code:PARCEL-99")
         val expectedNext = "count:${countAfterFirst!!.removePrefix("count:").toInt() + 1}"
         shows(expectedNext)
+        preview.onlyInjected = false
 
         // 6. Pause: compare UI frames with paused camera + verify worker wakes 0 times while paused.
         press("Pause")

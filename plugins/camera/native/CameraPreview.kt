@@ -303,6 +303,10 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
     }
 
+    /** A test sets this while it injects frames. The slot only keeps the newest one, so a live frame would take its place. */
+    @Volatile
+    internal var onlyInjected = false
+
     /** Injects a grayscale frame directly into the newest-frame worker (for deterministic tests). */
     internal fun injectFrame(luma: ByteArray, width: Int, height: Int) {
         startWorker()
@@ -873,6 +877,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             val pixelStride = plane.pixelStride
             val buf = plane.buffer
             val needed = w * h
+            if (onlyInjected) return
             val dst = frameSlot.acquireWriteBuffer(needed)
             if (pixelStride == 1 && rowStride == w) {
                 buf.get(dst, 0, needed)
