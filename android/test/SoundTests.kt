@@ -22,13 +22,13 @@ val soundTests: List<Pair<String, World.() -> Unit>> = listOf(
             if (!access) shell("cmd notification allow_dnd drip.demo")
             shell("settings put system sound_effects_enabled 1")
             ring(AudioManager.RINGER_MODE_NORMAL)
-            until("window focus") { main { activity.hasWindowFocus() } }
+            until("window focus") { activity.hasWindowFocus() }
             main {
                 app.activity = activity
                 app.visibility(true)
                 same(0, sounds.playNow("tick"), "cold")
             }
-            until("a SoundPool stream") { main { sounds.playNow("tick") > 0 } }
+            until("a SoundPool stream") { sounds.playNow("tick") > 0 }
             main {
                 same(0, sounds.playNow("missing"))
                 same(0, sounds.playNow("broken"))
