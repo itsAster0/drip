@@ -14,6 +14,7 @@ import java.io.IOException
 import org.json.JSONObject
 import plugin.downloads.Download
 import plugin.downloads.State
+import plugin.downloads.Why
 
 /** One download, as it's on the disk. What it needs from a script is in there only until it's over. */
 internal class Load(
@@ -35,6 +36,7 @@ internal class Load(
     val noticeDone: Boolean,
     val types: List<String> = emptyList(),
 ) {
+    var why: Why? = null
     var state: State = State.Waiting
 
     /** So much of it is surely on the disk while it loads, and all of it at the end. */
@@ -142,7 +144,7 @@ internal class Loads private constructor(private val context: Context) {
         return all()
     }
 
-    fun shown(load: Load) = Download(load.name, load.title, load.state, if (load.isOpen) maxOf(load.shown, load.loaded) else load.loaded, load.size)
+    fun shown(load: Load) = Download(load.name, load.title, load.state, if (load.isOpen) maxOf(load.shown, load.loaded) else load.loaded, load.size, load.why)
 
     @Synchronized
     fun find(number: Int) = all.firstOrNull { it.number == number }
@@ -252,6 +254,12 @@ internal class Loads private constructor(private val context: Context) {
                     "Failed" -> State.Failed
                     else -> State.Waiting
                 }
+                if (it.state == State.Failed) it.why = when (text("why")) {
+                    "status" -> Why.Status(getLong("status"))
+                    "type" -> Why.WrongType
+                    "space" -> Why.NoSpace
+                    else -> Why.Other
+                }
                 it.loaded = getLong("loaded")
                 it.size = number("size")
                 it.tag = text("tag")
@@ -270,6 +278,12 @@ internal class Loads private constructor(private val context: Context) {
             val one = JSONObject().put("number", it.number).put("name", it.name).put("title", it.title).put("to", it.to).put("file", it.fileName)
             one.put("post", it.isPost).put("mobile", it.onMobile).put("roaming", it.roaming).put("charging", it.charging).put("notice", it.noticeDone)
             one.put("state", if (it.isOpen) "Waiting" else it.state.toString()).put("loaded", it.loaded).put("size", it.size).put("tag", it.tag)
+            when (val why = it.why) {
+                is Why.Status -> one.put("why", "status").put("status", why.value)
+                Why.WrongType -> one.put("why", "type")
+                Why.NoSpace -> one.put("why", "space")
+                Why.Other, null -> Unit
+            }
             one.put("type", it.type).put("public", it.public).put("sent", it.sent).put("tries", it.tries).put("told", it.told)
             // An address can be a secret too, such as one that is good for an hour.
             if (it.isOpen && it.types.isNotEmpty()) one.put("types", org.json.JSONArray(it.types))

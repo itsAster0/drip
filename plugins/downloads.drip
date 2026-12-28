@@ -9,6 +9,9 @@ pub enum State {
   Failed
 }
 
+/// Why a download failed. Status carries the HTTP status number.
+pub enum Why { Status(int), WrongType, NoSpace, Other }
+
 /// The `name` is all that a script has of a file: it opens it, cancels it and takes it away. Where the file is, only the plugin knows.
 pub type Download {
   key name: text
@@ -17,6 +20,7 @@ pub type Download {
   /// In bytes. A server doesn't always say how many there are.
   loaded: int
   size: int?
+  why: Why? = nil
 }
 
 /// Where the files of the app are. For the phone's own Downloads there is `start_public`.
@@ -121,10 +125,10 @@ fn put(name: text, new: Download?) {
 
 /// Only for tests: what became of one meanwhile, such as `downloads.becomes("notes", .Done)`. `false` when nothing with this name waits or
 /// loads.
-pub fn becomes(name: text, state: State, loaded: int = 0, size: int? = nil) -> bool {
+pub fn becomes(name: text, state: State, loaded: int = 0, size: int? = nil, why: Why = .Other) -> bool {
   let old = on_phone.find(name) else { return false }
   if !is_open(old) { return false }
-  let new = Download { name, title: old.title, state, loaded, size }
+  let new = Download { name, title: old.title, state, loaded, size, why: if state == .Failed { why } else { nil } }
   put(name, new)
   if !is_open(new) { happen(Files.ended, new) }
   return true

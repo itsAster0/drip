@@ -18,9 +18,15 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import plugin.downloads.State
+import plugin.downloads.Why
 
 /** Trying again would change nothing. */
-private class Refused : Exception()
+private class Refused(val why: Why = Why.Other) : Exception()
+private class Retry(val status: Int) : IOException()
+
+private fun Throwable.noSpace() = generateSequence(this) { it.cause }.any {
+    it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC
+}
 
 /** Loads one, for as long as Android gives it. The messages of exceptions stay here, because they can have addresses and headers in them. */
 internal class Run(private val context: Context, private val loads: Loads, val load: Load, private val shows: () -> Unit) {
@@ -52,12 +58,16 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                         return false
                     }
                     break
-                } catch (_: IOException) {
+                } catch (refused: Refused) {
+                    return fail(refused.why)
+                } catch (error: IOException) {
+                    if (error.noSpace()) return fail(Why.NoSpace)
+                    val why = if (error is Retry) Why.Status(error.status.toLong()) else Why.Other
                     if (stopped) break
                     // The server has the form. Nobody knows what a second one would do.
-                    if (load.sent) return fail()
+                    if (load.sent) return fail(why)
                     loads.change(load) { tries = if (loaded > before) 0 else tries + 1 }
-                    if (load.tries >= MOST_TRIES) return fail()
+                    if (load.tries >= MOST_TRIES) return fail(why)
                     if (load.tries > 1) break
                     Thread.sleep(1000)
                 } catch (_: Exception) {
@@ -73,10 +83,11 @@ internal class Run(private val context: Context, private val loads: Loads, val l
         }
     }
 
-    private fun fail(): Boolean {
+    private fun fail(reason: Why = Why.Other): Boolean {
         loads.change(load) {
             loads.places.delete(this)
             loaded = 0
+            why = reason
             state = State.Failed
         }
         return false
@@ -149,18 +160,18 @@ internal class Run(private val context: Context, private val loads: Loads, val l
 
     private fun take(asks: HttpURLConnection, status: Int, from: Long) {
         if (load.types.isNotEmpty() && (status in 200..203 || status == 206)) {
-            val type = asks.plainType() ?: throw Refused()
+            val type = asks.plainType() ?: throw Refused(Why.WrongType)
             val family = type.substringBefore('/') + "/*"
             if (load.types.none {
                     val wanted = it.substringBefore(';').trim()
                     wanted.equals(type, true) || wanted.equals(family, true)
-                }) throw Refused()
+                }) throw Refused(Why.WrongType)
         }
         when {
             status == 206 && from > 0 && goesOn(asks, from) -> receive(asks, from)
             status in 200..203 -> {
                 val size = asks.contentLengthLong.takeIf { it >= 0 }
-                if (size != null && size > loads.places.space(load)) throw Refused()
+                if (size != null && size > loads.places.space(load)) throw Refused(Why.NoSpace)
                 // The old half and the new file never meet.
                 val there = loads.change(load) {
                     loads.places.begin(this, asks.plainType())
@@ -179,11 +190,11 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                     loaded = 0
                     tag = null
                 }
-                if (from == 0L) throw Refused()
-                throw IOException()
+                if (from == 0L) throw Refused(Why.Status(status.toLong()))
+                throw Retry(status)
             }
-            status == 408 || status == 425 || status == 429 || status >= 500 -> throw IOException()
-            else -> throw Refused()
+            status == 408 || status == 425 || status == 429 || status >= 500 -> throw Retry(status)
+            else -> throw Refused(Why.Status(status.toLong()))
         }
     }
 
@@ -245,8 +256,9 @@ internal class Run(private val context: Context, private val loads: Loads, val l
 
     private fun orRefused(run: () -> Unit) = try {
         run()
-    } catch (_: IOException) {
-        throw if (stopped) IOException() else Refused()
+    } catch (error: IOException) {
+        if (stopped) throw error
+        throw Refused(if (error.noSpace()) Why.NoSpace else Why.Other)
     }
 
     private companion object {

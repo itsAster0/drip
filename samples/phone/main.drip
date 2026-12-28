@@ -349,3 +349,13 @@ test "an important update shows its note and starts with a tap" {
   press("Restart to update")
   check(shows("Starting the new version...") && calls(Updates.restart) == 1)
 }
+
+test "the same name can start again after sign-in" {
+  Downloads.start("/sheet.pdf", "sheet", "Marks", types: ["application/pdf"]) else fail
+  check(downloads.becomes("sheet", .Failed, why: .Status(401)))
+  let sheet = downloads.get("sheet") else fail
+  check(sheet.why == downloads.Why.Status(401))
+  Downloads.start("/sheet.pdf", "sheet", "Marks") else fail
+  check(downloads.becomes("sheet", .Done))
+  check(downloads.get("sheet")?.why == nil)
+}

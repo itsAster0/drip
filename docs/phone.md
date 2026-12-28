@@ -470,6 +470,27 @@ Both begin with three values, and take the rest by name:
 - **`start_public` needs a permission up to Android 9.** The app's manifest says so with `android:maxSdkVersion="28"`, and `drip release` shows the line. The user is asked at the first use, and a no is `.Denied`.
 - An event can take some minutes when the app is closed. Longer work belongs in a [job](#jobs-at-a-moment). It can come a second time when the phone goes off in the middle of it.
 
+### When a download fails
+
+`Files.ended` and `Files.all()` give the same `why`, even after a restart. It is `nil` unless the state is `.Failed`.
+A clinic that serves a sign-in page instead of a PDF can ask the user to sign in again.
+Remember the name until the next screen opens. After sign-in, call `Downloads.start` again with that name and the new ticket.
+
+```
+fn sign_in_again(file: downloads.Download) -> bool {
+  let why = file.why else { return false }
+  if let .Status(code) = why { return code == 401 || code == 403 }
+  return why == .WrongType
+}
+
+fn retry(ticket: private text) -> nil! {
+  Downloads.start("/report", "report", "Lab report", query: ["ticket": ticket], types: ["application/pdf"]) else fail
+}
+```
+
+For `.NoSpace`, ask the user to free space. For `.Other`, offer a retry.
+In a test use `downloads.becomes("report", .Failed, why: .Status(403))`.
+
 ### Decisions
 
 | Decision | Reason |

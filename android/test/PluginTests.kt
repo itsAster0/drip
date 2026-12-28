@@ -54,6 +54,7 @@ import plugin.clipboard_android.ClipboardAnswer
 import plugin.unlock_android.UnlockAnswer
 import plugin.downloads.Place
 import plugin.downloads.State
+import plugin.downloads.Why
 import plugin.downloads_android.DownloadsAnswer
 import plugin.downloads_android.Load
 import plugin.downloads_android.Loads
@@ -2260,6 +2261,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             same("", files.start(path, types = pdf))
             same(State.Failed, files.ends(this, path))
+            same(Why.WrongType, files.one(path)!!.why)
             same(if (path == "/resume") 2 else 1, files.asked.size)
             same(0L, files.one(path)!!.loaded)
             check(files.loads.places.isGone(files.loads.find(path)!!))
@@ -2268,6 +2270,21 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("", files.start("/image", public = true, types = listOf("image/*")))
         same(State.Done, files.ends(this, "/image"))
         files.loads.remove("/image")
+    },
+
+    "loads: a failed status survives on disk until the same name starts again" to {
+        val files = Loading(this)
+        files.serve { Reply(403) }
+        same("", files.start("/report"))
+        same(State.Failed, files.ends(this, "/report"))
+        same(Why.Status(403), files.one("/report")!!.why)
+        val list = org.json.JSONObject(File(files.private, "list").readText()).getJSONArray("all")
+        same(403, list.getJSONObject(0).getInt("status"))
+        files.serve { Reply(200, byteArrayOf(1)) }
+        same("", files.start("/report"))
+        same(State.Done, files.ends(this, "/report"))
+        same(null, files.one("/report")!!.why)
+        files.loads.remove("/report")
     },
 
     "loads: a private query never follows a redirect or appears in public" to {
