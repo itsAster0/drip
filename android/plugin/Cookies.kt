@@ -1,4 +1,4 @@
-package plugin.http_android
+package drip.plugin
 
 import java.net.HttpCookie
 import java.net.URL
@@ -16,12 +16,16 @@ private class Cookie(
 )
 
 /**
- * What servers want to hear again with the next question, such as who is signed in. The script keeps [text] and gives it back, so the plugin
- * has nothing of anybody after an answer.
+ * What servers want to hear again with the next question, such as who is signed in. The script keeps [text] and gives it back, so a plugin
+ * has nothing of anybody after an answer. Every plugin that asks a server reads and writes it with this, so what one of them got is good for
+ * all of them.
  */
-internal class Cookies(text: String) {
+class Cookies(text: String) {
     /** The oldest first. One in each line, and what isn't from here is left out. */
     private val all = text.lines().mapNotNull(::read).toMutableList()
+
+    /** Whether there are none, or none that could be read. */
+    val isEmpty get() = all.isEmpty()
 
     val text get() = all.joinToString("\n") { it.run { "$host\t$path\t$wide\t$secure\t$until\t$name\t$value" } }
 

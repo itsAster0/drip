@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.SystemClock
+import drip.plugin.Cookies
 import drip.plugin.isOn
 import drip.plugin.sameServer
 import drip.plugin.sentTo
@@ -109,6 +110,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
         val from = if (goesOn) load.loaded else 0
         var at = URL(load.url)
         var form = secrets.form
+        val jar = Cookies(secrets.cookies)
         // Until it leaves the first server. After that, even an address there could be one that somebody else has picked.
         var first = true
         repeat(MOST_SERVERS) {
@@ -123,7 +125,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
             for ((name, value) in load.headers) asks.setRequestProperty(name, value)
             if (first) {
                 for ((name, value) in secrets.headers) asks.setRequestProperty(name, value)
-                if (secrets.cookies != "") asks.setRequestProperty("Cookie", secrets.cookies)
+                jar.of(at)?.let { asks.setRequestProperty("Cookie", it) }
             }
             // A packed one has another length, and no parts that fit together.
             asks.setRequestProperty("Accept-Encoding", "identity")
@@ -146,6 +148,8 @@ internal class Run(private val context: Context, private val loads: Loads, val l
             val status = asks.responseCode
             if (status !in listOf(301, 302, 303, 307, 308)) return take(asks, status, from)
             val next = sentTo(at, asks.getHeaderField("Location"))?.takeIf { it.isOn(load.hosts) } ?: throw Refused()
+            // The next page of this server gets what just came, as with `Http`. The script never sees it.
+            if (first) for ((name, values) in asks.headerFields) if (name.equals("Set-Cookie", true)) values.forEach { jar.hear(at, it) }
             asks.disconnect()
             // As a browser does: only these two send the form again.
             if (status != 307 && status != 308) form = null

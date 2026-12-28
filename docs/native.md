@@ -220,6 +220,7 @@ account.cookies = page.cookies                       // `saved cookies: private 
 let marks = Http.get("/marks", cookies: cookies) else fail
 ```
 
+- **One form for all.** `Http`, `Downloads` and `Sockets` take the same text. A plugin of your own reads and writes it with `Cookies` in `drip.plugin`.
 - **The plugin keeps none.** An answer has those that came, together with those that were given with the question. A question without `cookies` sends none.
 - **They are private**, so the build lets them into no `log`, and what is `saved` of them is sealed. `Account.forget(name)` at signing out removes them.
 - What they look like is up to the plugin, so a script only hands them on. Which server and folder gets which one, and for how long, is in there.

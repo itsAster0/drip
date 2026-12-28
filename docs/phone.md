@@ -449,7 +449,7 @@ Both begin with three values, and take the rest by name:
 | `secret_headers: ["Authorization": key]` | For the first server alone |
 | `types: ["application/pdf", "image/*"]` | Check the server’s Content-Type before writing, even on resume. Case and parameters do not matter. Missing or different types fail once and leave no file. For `application/octet-stream`, or none, the end of the name that the server proposes tells the type. An empty list accepts anything |
 | `query: ["ticket": token]` | Private fields for the first request only. Leave these names out of the address |
-| `cookies: jar` | What [`Http`](native.md#cookies) gave, for files behind a sign-in. For the first server alone |
+| `cookies: jar` | What [`Http`](native.md#cookies) gave in `page.cookies`, for files behind a sign-in. Those that fit the address go to the first server alone. The text of a `Cookie` header is a mistake |
 | `form: ["id": id]` | Makes it a `POST`. For the first server alone |
 | `on_mobile: false` | Waits for a network that costs nothing |
 | `roaming: true` | Loads abroad too |

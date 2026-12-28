@@ -1,6 +1,7 @@
 package plugin.sockets_android
 
 import drip.plugin.App
+import drip.plugin.Cookies
 import drip.plugin.Error
 import drip.plugin.Tries
 import java.io.IOException
@@ -9,6 +10,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.URI
+import java.net.URL
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
@@ -490,7 +492,7 @@ private class Connection(
         sb.append("Connection: Upgrade\r\n")
         sb.append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
         sb.append("Sec-WebSocket-Version: 13\r\n")
-        cookieHeader(cookies, target.host, target.target)?.let {
+        Cookies(cookies).of(URL("https", target.host, target.target))?.let {
             sb.append("Cookie: ").append(it).append("\r\n")
         }
         for ((k, v) in headers) {

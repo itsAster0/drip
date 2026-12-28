@@ -1,6 +1,7 @@
 package plugin.http_android
 
 import drip.plugin.App
+import drip.plugin.Cookies
 import drip.plugin.Error
 import drip.plugin.Tries
 import java.io.IOException

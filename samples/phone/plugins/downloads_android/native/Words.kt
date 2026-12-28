@@ -1,6 +1,7 @@
 package plugin.downloads_android
 
 import android.webkit.MimeTypeMap
+import drip.plugin.Cookies
 import java.net.URLConnection
 import java.text.BreakIterator
 
@@ -30,7 +31,8 @@ internal fun check(headers: Map<String, String>, secret: Map<String, String>, co
         if (!seen.add(small)) throw Wrong("The header `$name` is there twice")
         if (!isValue(value)) throw Wrong("The header `$name` has a character that no header can have")
     }
-    if (!isValue(cookies)) throw Wrong("The cookies have a character that no header can have")
+    // The text of a header has no server and no end, so it could go to the wrong one.
+    if (cookies.isNotBlank() && Cookies(cookies).isEmpty) throw Wrong("`cookies` isn't what `Http` gave as `page.cookies`")
 }
 
 /** A line break would begin another header. Android refuses the other ones in a message that has the value in it. */

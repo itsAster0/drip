@@ -38,7 +38,6 @@ library=$!
 kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
   android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/trial/Trial.kt samples/trial/Speed.kt \
   plugins/http_android/native/Asks.kt \
-  plugins/http_android/native/Cookies.kt \
   plugins/http_android/native/HttpAnswer.kt \
   "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
 "$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib"

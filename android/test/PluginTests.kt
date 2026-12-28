@@ -173,6 +173,9 @@ internal fun World.notice(name: String, title: String = ""): Notification {
 private fun Notification.says(what: String) = extras.getCharSequence(what).toString()
 
 /** Asks for downloads as a script that `needs Downloads("a.example.com", "*.files.example.com")`, from the server of [Web]. */
+/** One cookie for the server of these tests, as `Http` gives them to a script. */
+private fun jar(name: String, value: String) = "a.example.com\t/\tfalse\ttrue\t0\t$name\t$value"
+
 private class Loading(world: World) {
     val context = world.activity.applicationContext!!
     val script = Script(world, "test *.files.example.com a.example.com")
@@ -2178,7 +2181,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // The first answer breaks off in the middle, and then the server has too much to do.
             if (ranges.size > 1 && !open) Reply(503) else part(asked, file, cut = ranges.size == 1)
         }
-        same("", it.start("/notes", "The notes", cookies = "who=ada"))
+        same("", it.start("/notes", "The notes", cookies = jar("who", "ada")))
         // The app itself begins one too, with what a script says.
         press("Begin")
         until("the break") { ranges.size >= 3 && it.one("/notes")!!.run { state == State.Waiting && loaded == 200_000L } }
@@ -2264,6 +2267,34 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("two halves") { it.asked.size >= 2 && it.one("/short")!!.loaded > 0 }
         check(it.one("/short")!!.state != State.Done) { "half a file is done" }
         it.loads.remove("/short")
+    },
+
+    "loads: what Http gave as cookies signs a download in" to {
+        val files = Loading(this)
+        val seen = ArrayList<String>()
+        val redirect = "Location: /file"
+        files.serve { asked ->
+            seen += "${asked.path} ${asked.headers["cookie"] ?: "-"}"
+            when (asked.path) {
+                "/login" -> Reply(200, headers = listOf("Set-Cookie: who=ada; Secure", "Set-Cookie: deep=1; Path=/files", "Set-Cookie: gone=1; Max-Age=0"))
+                "/go" -> Reply(302, headers = listOf(redirect, "Set-Cookie: step=2", "Set-Cookie: who=eve"))
+                else -> Reply(200, byteArrayOf(1))
+            }
+        }
+        val script = Script(this)
+        script.ask(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/login", "", 15000, 30000, 5, 1024, emptyMap(), emptyMap()) }!!
+        fun line(host: String, path: String, wide: Boolean, until: Long, name: String) = "$host\t$path\t$wide\ttrue\t$until\t$name\t1"
+        val both = listOf(
+            jar("who", "ada"), line("a.example.com", "/files", false, 0, "deep"), line("example.com", "/", true, 0, "all"),
+            line("b.example.com", "/", false, 0, "other"), line("a.example.com", "/", false, 1000, "old"),
+        ).joinToString("\n")
+        for (path in listOf("/files/x", "/file", "/go")) {
+            same("", files.start(path, cookies = both))
+            same(State.Done, files.ends(this, path))
+            files.loads.remove(path)
+        }
+        same(listOf("/login -", "/files/x deep=1; who=ada; all=1", "/file who=ada; all=1", "/go who=ada; all=1", "/file all=1; step=2; who=eve"), seen)
+        same("failed 4 `cookies` isn't what `Http` gave as `page.cookies`", files.start("/plain", cookies = "who=ada"))
     },
 
     "loads: a sign-in page cannot replace a PDF, even on resume" to {
@@ -2356,7 +2387,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         )
         fun asks(path: String, status: Int = 302, form: Map<String, String>? = null): Pair<State, List<String>> {
             it.serve { asked -> to[asked.path]?.let { Reply(status, headers = listOf("Location: $it")) } ?: Reply(200, "file".toByteArray()) }
-            same("", it.start(path, headers = mapOf("X-Plain" to "open"), secret = mapOf("Authorization" to "Bearer 7"), cookies = "who=ada", form = form))
+            same("", it.start(path, headers = mapOf("X-Plain" to "open"), secret = mapOf("Authorization" to "Bearer 7"), cookies = jar("who", "ada"), form = form))
             return (it.ends(this, path) to it.asked.toList()).also { _ -> it.loads.remove(path) }
         }
         val all = "Bearer 7 who=ada open"
@@ -2401,7 +2432,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val secret = "s3cr3t"
         fun kept() = it.private.walk().filter { it.isFile }.map { it.readBytes().decodeToString() }.joinToString("\n")
         it.serve { asked -> part(asked, ByteArray(100_000), cut = true) }
-        fun start(path: String) = it.start(path, "Marks", secret = mapOf("X-Key" to secret), cookies = "who=$secret", form = mapOf("pin" to secret), query = mapOf("ticket" to secret))
+        fun start(path: String) = it.start(path, "Marks", secret = mapOf("X-Key" to secret), cookies = jar("who", secret), form = mapOf("pin" to secret), query = mapOf("ticket" to secret))
         start("/broken")
         same(State.Failed, it.ends(this, "/broken"))
         same(1, it.asked.size, "how often the server got the form")
@@ -2412,7 +2443,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the server") { it.asked.isNotEmpty() }
         check(secret !in kept()) { "the secrets are readable" }
         val saved = it.loads.secrets(it.loads.find("/slow")!!)
-        same("who=$secret", saved.cookies)
+        same(jar("who", secret), saved.cookies)
         same(secret, saved.query["ticket"])
         same(secret, saved.headers["X-Key"])
         same(secret, saved.form?.get("pin"))
@@ -2446,7 +2477,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         for (value in listOf("s3cr3t\r\nHost: evil.com", "s3cr3t\n", "s3cr3t\u0000", "s3cr3t ü")) {
             same("failed 4 The header `X-Key` has a character that no header can have", plain("X-Key", value))
             same("failed 4 The header `X-Key` has a character that no header can have", it.start("/file", secret = mapOf("X-Key" to value)))
-            same("failed 4 The cookies have a character that no header can have", it.start("/file", cookies = value))
+            same("failed 4 `cookies` isn't what `Http` gave as `page.cookies`", it.start("/file", cookies = value))
         }
         same("failed 4 The header `x-key` is there twice", it.start("/file", headers = mapOf("X-Key" to "1"), secret = mapOf("x-key" to "2")))
         same(emptyList<String>(), it.asked.toList(), "what the server heard")
@@ -2596,7 +2627,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val it = Loading(this)
         fun shown(title: String) = notices.activeNotifications.firstOrNull { it.notification.extras.getString(TITLE) == title }?.notification
         it.serve { asked -> if (asked.path == "/slow") part(asked, ByteArray(100_000), cut = true) else Reply(200, "file".toByteArray(), listOf("Content-Type: text/plain")) }
-        it.start("/slow", "The slow one", cookies = "who=s3cr3t")
+        it.start("/slow", "The slow one", cookies = jar("who", "s3cr3t"))
         until("the notification") { shown("The slow one") != null }
         check("s3cr3t" !in "${shown("The slow one")!!.extras}") { "it says something private" }
         shown("The slow one")!!.actions.single().actionIntent.send()
