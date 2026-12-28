@@ -98,8 +98,10 @@ internal class Access(private val view: View, private val screen: Screen) {
         val offers = offers
         if (offers.isNotEmpty()) {
             // The menu of the long press has the same, which would only be a longer way.
-            info.isLongClickable = false
-            info.removeAction(AccessibilityAction.ACTION_LONG_CLICK)
+            if (!(view as BoxPart).hearsLong) {
+                info.isLongClickable = false
+                info.removeAction(AccessibilityAction.ACTION_LONG_CLICK)
+            }
             for ((which, name) in offers.withIndex()) info.addAction(AccessibilityAction(FIRST_OFFER + which, name))
         }
         if (slides) {

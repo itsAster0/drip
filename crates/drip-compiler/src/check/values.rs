@@ -2312,6 +2312,7 @@ impl<'a> Checker<'a> {
             ["labels"] => Some(Ok("labels".into())),
             ["arranged"] => Some(Ok("arranged".into())),
             ["shader"] => Some(Ok("shader".into())),
+            ["hold"] => Some(Ok("hold".into())),
             ["Display", "use"] => Some(Ok("Display.use".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),

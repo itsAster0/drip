@@ -1602,6 +1602,8 @@ pub fn shows(what: text) -> bool { }
 pub fn visible(what: text) -> bool { }
 /// Taps what shows this text, or the closest one to where `by` is shown.
 pub fn press(what: text, by: text = "") { touched += 1 }
+/// The same with a long press, for a `hold`.
+pub fn press_long(what: text, by: text = "") { touched += 1 }
 /// Writes this into the first field, or into the one that shows `by`, such as its hint, or that is closest to that text.
 pub fn write(what: text, by: text = "") { touched += 1 }
 pub fn open<T>(screen: Screen<T>) { touched += 1 }
@@ -2594,6 +2596,9 @@ pub type Spot { x: num, y: num, width: num, height: num }
 /// The same as `tap`, for a block that needs the place: `tap_at { spot => stars = ceil(5 * spot.x / spot.width) }`. A screen reader and a keyboard tap
 /// in the middle, so say with `says` what it is, or give them another way.
 pub view tap_at(run: (Spot) -> nil) { }
+/// What a long press on the part around it does, such as `hold { picked = stop.id }`. The tap doesn't come as well. A screen reader offers it as a long
+/// press. For more than one thing, take `action`: Android shows its menu for the same finger, so a part has only one of the two.
+pub view hold(run: () -> nil) { }
 /// Another way to what a finger does to the part around it, such as `action("Remove") { away() }` next to a swipe. A screen reader and a
 /// long press offer all of them by their names.
 pub view action(name: text, run: () -> nil) { }

@@ -674,11 +674,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     var offers = emptyList<String>()
         set(value) {
             field = value
-            stopTab()
             isLongClickable = hearsLong || value.isNotEmpty()
             isContextClickable = isLongClickable
+            stopTab()
         }
-    private var hearsLong = false
+    var hearsLong = false
+        private set
 
     /** What it is, in Android's own tooltip: after a long press, under a mouse, and for a screen reader. */
     var tip = ""
@@ -692,7 +693,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     /** The Tab key stops at what the keyboard can use, and not at a card that only a finger moves. */
     fun stopTab() {
-        isFocusable = isClickable || access.slides || offers.isNotEmpty()
+        isFocusable = isClickable || access.slides || isLongClickable
     }
 
     private fun showOffers(): Boolean {
@@ -722,7 +723,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         val menu = code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_F10 && event.isShiftPressed ||
             !isClickable && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_SPACE)
-        if (menu && showOffers()) return true
+        if (menu && (hearsLong && performLongClick() || showOffers())) return true
         val way = when (code) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> 1
             KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -768,6 +769,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun shouldDelayChildPressedState() = false
 
     override fun performClick(): Boolean {
+        // Android also calls this for a part with only a `hold`. The tap belongs to the one around it, if that takes any.
+        if (!isClickable) return hearsLong && tapAround()
         super.performClick()
         // Android does this only for a listener.
         playSoundEffect(SoundEffectConstants.CLICK)
@@ -810,9 +813,13 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         if (event.actionMasked == MotionEvent.ACTION_DOWN) tipShown = false
         if (!tapped || tip.isEmpty() || tipShown || isClickable || isLongClickable) return
         if (event.x < 0 || event.y < 0 || event.x >= width || event.y >= height) return
+        tapAround()
+    }
+
+    private fun tapAround(): Boolean {
         var around = parent
         while (around is View && !around.isClickable) around = around.parent
-        (around as? BoxPart)?.performClick()
+        return (around as? BoxPart)?.performClick() ?: false
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent) = drag?.follow(event) ?: false

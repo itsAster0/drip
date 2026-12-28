@@ -455,6 +455,10 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
         },
         Feature {
             kind: Kind::Effect,
+            name: "draw.hold".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
             name: "scroll.show".into(),
         },
     ] {
@@ -476,6 +480,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
         "look:blur",
         "display.size",
         "on.past",
+        "draw.hold",
         "scroll.show",
     ] {
         old_caps.caps.remove(cap);
@@ -527,6 +532,14 @@ screen Home() {
     } else {
       text(\"fallback display\")
     }
+    if has hold {
+      box {
+        text(\"H\")
+        hold { toast(\"held\") }
+      }
+    } else {
+      text(\"fallback hold\")
+    }
     if has scroll.show {
       button(\"Jump\") { scroller.show(\"top\", at: .Start) }
     } else {
@@ -555,6 +568,7 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback canvas"));
     assert!(checked.texts.iter().any(|t| t == "fallback blur"));
     assert!(checked.texts.iter().any(|t| t == "fallback show"));
+    assert!(checked.texts.iter().any(|t| t == "fallback hold"));
 }
 
 /// One source for every engine capability's shape: changing a default value in `language.drip`

@@ -30,6 +30,10 @@ pub enum ReplayEvent {
         ms: u64,
         way: String,
     },
+    Long {
+        ms: u64,
+        way: String,
+    },
     Typed {
         ms: u64,
         way: String,
@@ -206,6 +210,16 @@ pub fn write_file(
                 ev_bytes.extend((h as f32 / 2.0).to_le_bytes());
                 let _ = app.deliver(&ev_bytes, &mut screen);
             }
+            ReplayEvent::Long { way, .. } => {
+                let Some(parsed) = Way::read(way) else {
+                    continue;
+                };
+                let Some(node) = find_node(&app, &screen.window, &parsed) else {
+                    continue;
+                };
+                let ev_bytes = [&[2][..], &node.to_le_bytes()].concat();
+                let _ = app.deliver(&ev_bytes, &mut screen);
+            }
             ReplayEvent::Typed {
                 way, text, hidden, ..
             } => {
@@ -281,6 +295,7 @@ fn event_ms(ev: &ReplayEvent) -> Option<u64> {
     match ev {
         ReplayEvent::Window { ms, .. }
         | ReplayEvent::Tap { ms, .. }
+        | ReplayEvent::Long { ms, .. }
         | ReplayEvent::Typed { ms, .. }
         | ReplayEvent::Back { ms }
         | ReplayEvent::Background { ms }

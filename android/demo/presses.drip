@@ -1,0 +1,44 @@
+// A long press beside a tap, on a phone: one part with both, one inside another, one far down a list, and one with a tooltip.
+
+state said = "nothing"
+state off = false
+fn many() -> [text] {
+  var all: [text] = []
+  for n in 1..60 { all.push("Song {n}") }
+  return all
+}
+
+screen Home() {
+  column(width: .fill, height: .fill, pad: .medium, gap: .small) {
+    text(said)
+    button("Off") { off = !off }
+    box(width: .fill, pad: .medium, fill: .card) {
+      says(.Button, disabled: off)
+      text("Both")
+      tap { said = "tapped both" }
+      hold { said = "held both" }
+    }
+    column(width: .fill, pad: .medium, fill: .card, gap: .small) {
+      text("Around")
+      tap { said = "tapped around" }
+      hold { said = "held around" }
+      box(width: .fill, pad: .medium, fill: .page) {
+        text("Inside")
+        hold { said = "held inside" }
+      }
+      box(width: .fill, pad: .medium, fill: .page) {
+        text("Only taps")
+        tap { said = "tapped inside" }
+      }
+    }
+    list(many(), height: .fill, width: .fill) { song =>
+      box(width: .fill, pad: .medium) {
+        text(song)
+        tap { said = "tapped {song}" }
+        hold { said = "held {song}" }
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }

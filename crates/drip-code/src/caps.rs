@@ -610,6 +610,7 @@ pub const ENGINE_EFFECT_DEPS: &[(&str, &[&str])] = &[
     ("draw.dressed", &[]),
     ("draw.end", &[]),
     ("draw.grid", &["view:grid"]),
+    ("draw.hold", &["view:hold"]),
     ("draw.holder", &["view:phone"]),
     ("draw.icon", &["view:icon"]),
     ("draw.image", &["view:image"]),

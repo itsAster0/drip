@@ -164,7 +164,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         }
         Means::Text | Means::Link | Means::Icon | Means::Image => 4,
         Means::Counting => COUNT_WORDS + 1,
-        Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed => 3,
+        Means::Zoom | Means::Space | Means::Tap | Means::Hold | Means::Themed | Means::Dressed => 3,
         Means::Above => SHADE_ALPHA + 1,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
@@ -1266,9 +1266,16 @@ impl Views {
     /// Each line that hears the taps of this node, in the order in which they were drawn.
     pub(super) fn all_heard_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
         let of_node = self.hears.iter().filter(move |it| it.0 == node);
-        let others = [Means::Drag, Means::Link, Means::Action];
+        let others = [Means::Drag, Means::Link, Means::Action, Means::Hold];
         let taps = of_node.filter(move |it| !others.contains(&self.means_of(it.1, it.2)));
         taps.map(|it| (it.1, it.2))
+    }
+
+    /// Each line that hears a long press on this node.
+    pub(super) fn long_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
+        let of_node = self.hears.iter().filter(move |it| it.0 == node);
+        let long = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Hold);
+        long.map(|it| (it.1, it.2))
     }
 
     /// Those that listen to the same node come in the order in which they are written.
@@ -1327,6 +1334,7 @@ impl Views {
                     }
                 }
                 Means::Swipe => hears::DRAG_DOWN | hears::AFTER_SCROLLS,
+                Means::Hold => hears::LONG,
                 // These say what happened without being asked.
                 Means::Pages | Means::Link | Means::Action => 0,
                 _ => hears::TAP,

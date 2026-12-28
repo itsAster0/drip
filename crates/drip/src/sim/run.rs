@@ -822,6 +822,7 @@ fn run_with_probe(
                             if let Some(last) = steps.last_mut()
                                 && !last.text.contains(" -> asks ")
                                 && (last.text.starts_with("tap ")
+                                    || last.text.starts_with("press long ")
                                     || last.text.starts_with("write "))
                             {
                                 if let Some(tap_spot) = last.spot.take() {
@@ -884,15 +885,18 @@ fn run_with_probe(
                             sim.timers.quiet(call, sim.now);
                         }
                         (
-                            does @ ("screen.press" | "screen.write"),
+                            does @ ("screen.press" | "screen.press_long" | "screen.write"),
                             [Value::Text(what), Value::Text(by)],
                         ) => {
                             let types = does == "screen.write";
+                            let long = does == "screen.press_long";
                             draw(&mut sim.live, &mut sim.said, &mut sim.window);
                             consecutive.clear();
                             let parent = |node| sim.live.views.parent(node);
                             let events = if types {
                                 sim.window.write(what, by, parent)
+                            } else if long {
+                                sim.window.press_long(what, by, parent).map(|ev| vec![ev])
                             } else {
                                 sim.window.press(what, by, parent).map(|ev| vec![ev])
                             };
@@ -906,14 +910,20 @@ fn run_with_probe(
                                         && let Some(n) = node
                                     {
                                         let way = sim.live.views.way_of(n);
-                                        log.events.push(ReplayEvent::Tap {
-                                            ms: sim.now.as_millis() as u64,
-                                            way: way.to_string(),
+                                        let ms = sim.now.as_millis() as u64;
+                                        let way = way.to_string();
+                                        log.events.push(match long {
+                                            true => ReplayEvent::Long { ms, way },
+                                            false => ReplayEvent::Tap { ms, way },
                                         });
                                     }
-                                    last_tap = Some((ev.clone(), label.clone(), spot));
+                                    // Only a tap comes twice by mistake.
+                                    if !long {
+                                        last_tap = Some((ev.clone(), label.clone(), spot));
+                                    }
+                                    let name = if long { "press long" } else { "tap" };
                                     steps.push(Step {
-                                        text: format!("tap {label}"),
+                                        text: format!("{name} {label}"),
                                         spot,
                                     });
                                 } else if types {
@@ -2372,14 +2382,17 @@ fn run_clean_prefix(
                         timers.quiet(call, *now);
                     }
                     (
-                        does @ ("screen.press" | "screen.write"),
+                        does @ ("screen.press" | "screen.press_long" | "screen.write"),
                         [Value::Text(what), Value::Text(by)],
                     ) => {
                         let types = does == "screen.write";
+                        let long = does == "screen.press_long";
                         draw(&mut live, &mut said, &mut window);
                         let parent = |n| live.views.parent(n);
                         let evs = if types {
                             window.write(what, by, parent)
+                        } else if long {
+                            window.press_long(what, by, parent).map(|e| vec![e])
                         } else {
                             window.press(what, by, parent).map(|e| vec![e])
                         };

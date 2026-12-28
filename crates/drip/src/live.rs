@@ -342,8 +342,8 @@ pub fn in_file(name: &str) -> &str {
     name.split_once('.').map_or(name, |it| it.1)
 }
 
-/// A `press` or a `write` as the test has it, without what is private on the screen or goes into a private field.
-fn step(live: &Live<Vm>, window: &Window, types: bool, what: &str, by: &str) -> String {
+/// A `press`, a `press_long` or a `write` as the test has it, without what is private on the screen or goes into a private field.
+fn step(live: &Live<Vm>, window: &Window, name: &str, what: &str, by: &str) -> String {
     let is_private = |node| live.views.way_of(node).is_private();
     let shown = |text: &str| {
         let texts = window.texts();
@@ -353,10 +353,10 @@ fn step(live: &Live<Vm>, window: &Window, types: bool, what: &str, by: &str) -> 
         }
     };
     let field = window.field(by, |node| live.views.parent(node));
-    let (name, what) = match types {
-        true if field.is_some_and(is_private) => ("write", "private".into()),
-        true => ("write", quoted(what)),
-        false => ("press", shown(what)),
+    let what = match name {
+        "write" if field.is_some_and(is_private) => "private".into(),
+        "write" => quoted(what),
+        _ => shown(what),
     };
     match by {
         "" => format!("{name}({what})"),
@@ -1102,18 +1102,26 @@ fn once(
                         timers.quiet(call, *now);
                     }
                     (
-                        does @ ("screen.press" | "screen.write"),
+                        does @ ("screen.press" | "screen.press_long" | "screen.write"),
                         [Value::Text(what), Value::Text(by)],
                     ) => {
                         let types = does == "screen.write";
+                        let long = does == "screen.press_long";
                         draw(&mut live, &mut said, &mut window, &mut meter);
                         if meter.on {
-                            let step = step(&live, &window, types, what, by);
+                            let name = match (types, long) {
+                                (true, _) => "write",
+                                (_, true) => "press_long",
+                                _ => "press",
+                            };
+                            let step = step(&live, &window, name, what, by);
                             meter.begin(&live, call, step);
                         }
                         let parent = |node| live.views.parent(node);
                         let events = if types {
                             window.write(what, by, parent)
+                        } else if long {
+                            window.press_long(what, by, parent).map(|it| vec![it])
                         } else {
                             window.press(what, by, parent).map(|event| vec![event])
                         };

@@ -194,8 +194,8 @@ impl Test<'_, '_> {
                 self.says(format!("// Step {}: {note}", it.number));
             }
             match &it.what {
-                What::Press { what, by } => {
-                    self.says(format!("press({}{})", quoted(what), by_of(by)));
+                What::Press { press, what, by } => {
+                    self.says(format!("{press}({}{})", quoted(what), by_of(by)));
                 }
                 What::Write { way, text, by } => {
                     self.says(write_to(text, by));

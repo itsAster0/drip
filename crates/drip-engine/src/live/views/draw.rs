@@ -559,6 +559,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
         match tree.deliver(bytes)? {
             Some(Event::Tap { node, at }) => self.tap(out, node, at),
+            Some(Event::Long(node)) => self.hold(out, node),
             Some(Event::Backs { on, from_right }) => {
                 // What lies over a screen just closes.
                 let shows = on && self.views.screens.len() > 1 && self.views.on_top().is_none();
@@ -683,6 +684,21 @@ impl<I: Interpreter + Draws> Live<I> {
             if let Some(task) = self.call_at(out, place, which, &start, inputs, false) {
                 self.views.busy.push((node, task));
             }
+        }
+        self.settle(out);
+    }
+
+    /// A long press. As for a tap, all behaviours of the part hear it, and none while the last one still runs.
+    fn hold(&mut self, out: &mut impl Outside, node: Id) {
+        if self.is_busy(node) {
+            return;
+        }
+        for at in 0.. {
+            let Some(place) = self.views.long_by(node).nth(at) else {
+                break;
+            };
+            let task = self.call_at(out, place, 0, CALL, Vec::new(), false);
+            self.views.busy.extend(task.map(|task| (node, task)));
         }
         self.settle(out);
     }
@@ -1851,7 +1867,7 @@ impl<I: Interpreter + Draws> Live<I> {
             while let Some(one) = parts.get(inside) {
                 if matches!(
                     one.means,
-                    Means::Tap | Means::TapAt | Means::Drag | Means::Action
+                    Means::Tap | Means::TapAt | Means::Hold | Means::Drag | Means::Action
                 ) {
                     self.hear_parts(tree, part.of);
                     break;
@@ -1884,6 +1900,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Button | Means::Input | Means::Above => part.node,
                 Means::Tap
                 | Means::TapAt
+                | Means::Hold
                 | Means::Drag
                 | Means::Swipe
                 | Means::Says
@@ -1920,7 +1937,12 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             if matches!(
                 part.means,
-                Means::Button | Means::Tap | Means::TapAt | Means::Drag | Means::Action
+                Means::Button
+                    | Means::Tap
+                    | Means::TapAt
+                    | Means::Hold
+                    | Means::Drag
+                    | Means::Action
             ) && views.is_off(v, at)
             {
                 continue;

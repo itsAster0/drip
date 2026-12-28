@@ -178,6 +178,8 @@ enum Means {
     Tap,
     /// The same, for a block that gets the place.
     TapAt,
+    /// A long press on the part around it.
+    Hold,
     /// What the part around it is.
     Says,
     /// A look for the part around it.
@@ -241,7 +243,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 67] = {
+const MEANS: [(&str, Means); 68] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -274,6 +276,7 @@ const MEANS: [(&str, Means); 67] = {
         ("draw.anchors", Means::Anchors),
         ("draw.tap", Means::Tap),
         ("draw.tap_at", Means::TapAt),
+        ("draw.hold", Means::Hold),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),

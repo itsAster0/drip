@@ -504,6 +504,20 @@ impl Window {
         Some(bytes)
     }
 
+    /// The event of a long press on what shows this text, as for [`press`](Self::press).
+    pub fn press_long(
+        &self,
+        what: &str,
+        by: &str,
+        parent: impl Fn(Id) -> Option<Id>,
+    ) -> Option<Vec<u8>> {
+        let found = self.showing_reachable(what).into_iter();
+        let mut found: Vec<Id> = found.filter_map(|id| self.holds(id)).collect();
+        found.dedup();
+        let node = self.closest(&found, by, parent)?;
+        Some([&[2][..], &node.to_le_bytes()].concat())
+    }
+
     /// The field that shows `by`, or the one that is closest to that text as for [`press`](Self::press). Without `by`, it's the first one.
     pub fn field(&self, by: &str, parent: impl Fn(Id) -> Option<Id>) -> Option<Id> {
         let input = |id: Id| match &self.screen.nodes[&id].content {
@@ -556,7 +570,7 @@ impl Window {
         Some(events)
     }
 
-    /// What [`press`](Self::press) has to be told for this event, a `what` and a `by`, or [`write`](Self::write) for a field, which needs
+    /// What [`press`](Self::press) or [`press_long`](Self::press_long) has to be told for this event, a `what` and a `by`, or [`write`](Self::write) for a field, which needs
     /// only the `by`. Nothing when no text tells it from the others.
     pub fn told_by(
         &self,
@@ -574,12 +588,18 @@ impl Window {
             if types {
                 return self.field(by, &parent) == Some(node);
             }
-            let found = self.press(what, by, &parent);
+            let found = match event[0] {
+                2 => self.press_long(what, by, &parent),
+                _ => self.press(what, by, &parent),
+            };
             found.is_some_and(|it| it.get(..size) == Some(&event[..size]))
         };
         let own = self.finds(types).into_iter();
         let mut own: Vec<String> = own
-            .filter(|it| it.0 == node || self.hears(it.0) == Some(node))
+            .filter(|it| {
+                let takes = [self.hears(it.0), self.holds(it.0)];
+                it.0 == node || takes.contains(&Some(node))
+            })
             .map(|it| it.1)
             .collect();
         if types {
@@ -678,6 +698,16 @@ impl Window {
     fn hears(&self, id: Id) -> Option<Id> {
         let mut around = self.around(id);
         around.find(|id| self.screen.nodes[id].hears & hears::TAP != 0)
+    }
+
+    /// What takes a long press on this node. A finger only reaches the innermost part that takes any.
+    fn holds(&self, id: Id) -> Option<Id> {
+        let takes = |id: &Id| {
+            let node = &self.screen.nodes[id];
+            node.hears & (hears::TAP | hears::LONG) != 0 || !node.offers.is_empty()
+        };
+        let first = self.around(id).find(takes);
+        first.filter(|id| self.screen.nodes[id].hears & hears::LONG != 0)
     }
 
     /// The middle of a node in the window.

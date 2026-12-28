@@ -274,7 +274,7 @@ a mouse that rests, at a place with room. When the box has no text and no label,
 - **It's Android's own**, so it looks and goes away as in other apps. A theme can't change it.
 - **It takes no tap away.** Android gives every touch to a view with a tooltip. So the renderer passes a tap on to the card around it when the box
   itself takes none.
-- A box that hears a long press or has `offers` keeps those, and shows its tooltip only under a mouse.
+- A box that hears a long press (`hold`) or has `offers` keeps those, and shows its tooltip only under a mouse.
 
 ## A mouse and a keyboard
 

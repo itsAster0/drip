@@ -438,6 +438,7 @@ state, updates and closing work as for any view, and there is little that is new
 | `tap { }` | The part around it takes taps, as with a `tap` in the view itself |
 | `look { }` | One line for each value. It counts after what the view writes at the part, and before the look of the part. The behaviour written last comes first |
 | `drag(.Sideways)` | The part around it hears a finger that goes this way |
+| `hold { }` | The part around it takes a long press. See [below](#a-long-press) |
 | `tap_at { spot => .. }` | As `tap`, for a block that needs the place: `spot.x` and `spot.y`, and how large the part is. For five stars or a colour to pick. It works in any view |
 | `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
 | `on ..` | Its block as a function, and when to call it. Any view can have one |
@@ -453,6 +454,34 @@ state, updates and closing work as for any view, and there is little that is new
 - **`move: drag.x` follows the finger [without a script](#tracks).** Anything worked out from it, such as `drag.x * 2`, doesn't build, because nobody knows the
   value while drawing: `drag.follow([0: 0, 100: 200])` says the same as data.
 - At the top of a row or a screen, a behaviour hears the finger, but its look has no part to go to. Put a `box` there.
+
+### A long press
+
+`hold { .. }` stands wherever `tap { .. }` does, also beside one, and its block runs once a finger stayed on the part for as long as this phone asks:
+
+```
+state playing = ""
+state picked: [text] = []
+
+view SongRow(name: text) {
+  row {
+    text(name)
+    tap { playing = name }
+    hold { picked.push(name) }
+  }
+}
+```
+
+- **The finger that held doesn't tap as well** when it goes up. One that scrolls does neither.
+- **The innermost part under the finger that takes a tap, a long press or has an `action` gets it.** So a long press on a button inside does nothing
+  for the row. A part with only a `hold` gives a tap on to the part around it, because it has no use for one.
+- **Nothing on the screen says that it's there**, so it's hard to find. Let a tap or a button lead to the same place, and use `hold` for the
+  short way. A screen reader offers it as its long press, and so do the menu key and the other button of a mouse. When it's off or its last
+  event still runs, it takes none, as with a `tap`.
+- `hold` and `action` on one part don't build (E072): Android opens the names of the actions with the same long press, and one of the
+  two would never come. Beside a `tooltip`, `hold` gets the finger, and the tooltip comes with a mouse and a screen reader.
+- In a test, `press_long("Blue")` does it, with `by:` as for `press`. It isn't called `hold` for the same reason as `press`: that is a part already.
+- `has hold` says whether the build that a user has can do it.
 
 ### `on` in a view
 
@@ -986,6 +1015,7 @@ test "a tap adds one" {
 
 - **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text: first
   by what holds both, such as the row, then by distance. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
+- **`press_long("Blue")`** does the same with a [long press](#a-long-press).
 - **`write("Ada", by: "Your name")`** types into the field that shows this text, such as its hint, or else into the one closest to it. Without
   `by`, it's the first one. It replaces what is there, and a field that is `disabled` stops the test.
 - **`open`, `press`, `write` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the

@@ -801,6 +801,7 @@ impl<'a> Scripts<'a> {
                         add_look_def(&mut one, def);
                     }
                 }
+                "hold" => add_engine_effect(&mut one, "draw.hold"),
                 "Display.use" => add_engine_effect(&mut one, "display.size"),
                 "scroll.past" => add_engine_effect(&mut one, "on.past"),
                 "scroll.show" => add_engine_effect(&mut one, "scroll.show"),
@@ -956,6 +957,9 @@ impl<'a> Scripts<'a> {
                     }
                     "shader.def" => {
                         "wrap it in `if has shader { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "draw.hold" => {
+                        "wrap it in `if has hold { .. } else { .. }` or ship a new app for the store"
                     }
                     "display.size" => {
                         "wrap it in `if has Display.use { .. } else { .. }` or ship a new app for the store"

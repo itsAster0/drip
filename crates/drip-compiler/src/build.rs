@@ -893,6 +893,7 @@ fn is_synthetic_effect(raw_without_tell: &str) -> bool {
             "screen.drawn"
                 | "screen.resize"
                 | "screen.press"
+                | "screen.press_long"
                 | "screen.write"
                 | "screen.visible"
                 | "screen.shows"

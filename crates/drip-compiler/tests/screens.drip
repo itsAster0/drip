@@ -720,3 +720,29 @@ test "a panel blocks pressing the page below" {
   press("Ask dialog")
   press("Behind")
 }
+
+state favourites: [text] = []
+
+view Song(name: text) {
+  row {
+    text(name)
+    text(if favourites.has(name) { "picked" } else { "not yet" })
+    tap { favourites = [] }
+    hold { favourites.push(name) }
+  }
+}
+
+screen Songs() {
+  Song("Blue")
+  Song("Red")
+}
+
+test "a long press picks a song" {
+  open(Songs())
+  press_long("Red")
+  check(favourites == ["Red"])
+  press_long("not yet", by: "Blue")
+  check(favourites == ["Red", "Blue"])
+  press("Red")
+  check(favourites.len == 0)
+}

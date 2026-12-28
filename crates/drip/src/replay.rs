@@ -221,6 +221,8 @@ struct Went {
 /// What a test can do too.
 enum What {
     Press {
+        /// `press` or `press_long`.
+        press: &'static str,
         what: String,
         by: String,
     },
@@ -865,10 +867,15 @@ impl<'a> Run<'a> {
         }
         let parent = |node| self.app.views().parent(node);
         let (what, says) = match name {
-            "tap" | "link" | "offer" => match self.screen.window.told_by(&bytes, parent) {
+            "tap" | "link" | "offer" | "long" => match self.screen.window.told_by(&bytes, parent) {
                 Some((what, by)) => {
-                    let says = format!("press({}{})", quoted(&what), by_of(&by));
-                    (What::Press { what, by }, says)
+                    let press = if name == "long" {
+                        "press_long"
+                    } else {
+                        "press"
+                    };
+                    let says = format!("{press}({}{})", quoted(&what), by_of(&by));
+                    (What::Press { press, what, by }, says)
                 }
                 None => (What::Other, says),
             },

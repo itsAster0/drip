@@ -1035,6 +1035,7 @@ impl Checker<'_> {
         self.drawn_by_behaviors();
         self.pieces();
         self.taps_in_scrolls();
+        self.held_twice();
         self.only_dragged();
         for id in 0..self.decls.len() {
             let own = Does {
@@ -1634,7 +1635,8 @@ impl Checker<'_> {
                     && let Target::Decl(to) = call.to
                     && matches!(self.decls[to].kind, DeclKind::View(_))
                     && !(self.decls[to].file == self.language
-                        && ["tap", "tap_at", "says", "action"].contains(&&*self.decls[to].name))
+                        && ["tap", "tap_at", "hold", "says", "action"]
+                            .contains(&&*self.decls[to].name))
                 {
                     found.push((decl.file, value.span, self.decls[to].name.clone()));
                 }
@@ -1715,7 +1717,7 @@ impl Checker<'_> {
                 }
                 each_direct(Part::Expr(inside), &mut |call, span| {
                     if let Target::Decl(to) = call.to
-                        && own(to, &["tap", "tap_at", "action"])
+                        && own(to, &["tap", "tap_at", "hold", "action"])
                     {
                         found.push((decl.file, span, self.decls[to].name.clone()));
                     }
@@ -1730,6 +1732,75 @@ impl Checker<'_> {
                 format!("`{name}` does nothing in a `scroll`, which only scrolls"),
                 "put a `column` into the `scroll`, and this and the rest into that",
             );
+        }
+    }
+
+    /// Android shows the names of each `action` after a long press, so a `hold` on the same part would never let them come.
+    fn held_twice(&mut self) {
+        // 0 is a `hold` and 1 an `action`, also in a behaviour on the part.
+        let own = |to: Id| {
+            let decl = &self.decls[to];
+            let names = ["hold", "action"];
+            let at = names.iter().position(|name| *name == &*decl.name);
+            at.filter(|_| decl.file == self.language)
+        };
+        let mut wants: HashMap<Id, [bool; 2]> = HashMap::new();
+        for (id, decl) in self.decls.iter().enumerate() {
+            let DeclKind::Behavior(Function {
+                body: Some(body), ..
+            }) = &decl.kind
+            else {
+                continue;
+            };
+            each_call(&body.block, &mut |call, _| {
+                if let Target::Decl(to) = call.to
+                    && let Some(at) = own(to)
+                {
+                    wants.entry(id).or_default()[at] = true;
+                }
+            });
+        }
+        let mut found = vec![];
+        for decl in &self.decls {
+            let (DeclKind::View(function)
+            | DeclKind::Screen(function)
+            | DeclKind::Behavior(function)) = &decl.kind
+            else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            let mut look = |block: &Block| {
+                let mut seen: [Option<Span>; 2] = [None; 2];
+                each_direct(Part::Block(block), &mut |call, span| {
+                    let Target::Decl(to) = call.to else { return };
+                    let mut has = wants.get(&to).copied().unwrap_or_default();
+                    if let Some(at) = own(to) {
+                        has[at] = true;
+                    }
+                    for (place, _) in seen.iter_mut().zip(has).filter(|it| it.1) {
+                        place.get_or_insert(span);
+                    }
+                });
+                if let [Some(hold), Some(action)] = seen {
+                    found.push((decl.file, hold, action));
+                }
+            };
+            look(&body.block);
+            each_expr(Part::Block(&body.block), &mut |value| {
+                if let ExprKind::Small { body, .. } = &value.kind {
+                    look(body);
+                }
+            });
+        }
+        for (file, hold, action) in found {
+            self.error_in(
+                file,
+                "E072",
+                hold,
+                "`hold` and `action` want the same long press on one part",
+                "leave out the `hold`, and give what it does a name with another `action`",
+            )
+            .note(file, action, "the `action` is here");
         }
     }
 

@@ -55,7 +55,7 @@ internal fun World.said(name: String): List<String> {
 }
 
 /** The part that shows this text. */
-private fun World.showing(text: String): View? = renderer.view.parts().firstOrNull { view ->
+internal fun World.showing(text: String): View? = renderer.view.parts().firstOrNull { view ->
     view is TextPart && view.lines?.words == text || view is EditText && (view.hint?.toString() == text || view.text.toString() == text)
 }
 
@@ -112,7 +112,7 @@ private fun World.box(text: String): View {
 }
 
 private fun World.turning() = renderer.view.parts().firstOrNull { it is BoxPart && it.rotation != 0f }
-private fun World.unit() = renderer.view.resources.displayMetrics.density
+internal fun World.unit() = renderer.view.resources.displayMetrics.density
 
 /** Whatever a tap does something to has a name. */
 private fun named(lines: List<String>) = check(lines.none { "\"\" clickable" in it }) { "no name:\n${lines.joinToString("\n")}" }

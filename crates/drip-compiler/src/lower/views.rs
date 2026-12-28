@@ -10,7 +10,7 @@ use drip_code::caps::{
 use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 31] = [
+const PARTS: [&str; 32] = [
     "arranged",
     "canvas",
     "labels",
@@ -31,6 +31,7 @@ const PARTS: [&str; 31] = [
     "list",
     "tap",
     "tap_at",
+    "hold",
     "scroll",
     "grid",
     "icon",
@@ -1359,6 +1360,7 @@ impl<'t> Lower<'t> {
             "ask",
             "toast",
             "press",
+            "press_long",
             "write",
             "shows",
             "visible",
@@ -1455,7 +1457,7 @@ impl<'t> Lower<'t> {
                 self.ask("screen.resize".into(), width, &Type::Nil);
                 Some((vec![], Type::Nil))
             }
-            "press" | "write" => {
+            "press" | "press_long" | "write" => {
                 let mut from = self.expr_as(input(0)?, &Type::Text);
                 from.extend(match input(1) {
                     Some(by) => self.expr_as(by, &Type::Text),
@@ -1468,6 +1470,9 @@ impl<'t> Lower<'t> {
                 self.begin(no);
                 self.stop(match name {
                     "press" => "Nothing on the screen that can be pressed shows this text",
+                    "press_long" => {
+                        "Nothing on the screen that shows this text does something after a long press"
+                    }
                     _ => "There is no such field on the screen to write into",
                 });
                 self.begin(yes);

@@ -5145,3 +5145,28 @@ app:2:19: E051: `Clock.now` may pause, so it can't be used in the first value of
   2 |   state started = Clock.now()
     |                   ^^^^^^^^^^^
   Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`
+=== Views: `hold` and `action` can't share a part
+--- good
+screen Home() {
+  box {
+    text("Milk")
+    tap { toast("open") }
+    hold { toast("picked") }
+  }
+}
+--- bad
+screen Home() {
+  box {
+    text("Milk")
+    hold { toast("picked") }
+    action("Remove") { toast("gone") }
+  }
+}
+--- says
+app:4:5: E072: `hold` and `action` want the same long press on one part
+  4 |     hold { toast("picked") }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  app:5:5: the `action` is here
+  5 |     action("Remove") { toast("gone") }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: leave out the `hold`, and give what it does a name with another `action`

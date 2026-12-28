@@ -1169,3 +1169,36 @@ fn plugin_prefix_recording_replays_with_a_new_optional_input() {
     assert!(said.contains("The bug at step 15:"), "{said}");
     assert!(!said.contains("isn't the same as on the phone"), "{said}");
 }
+
+#[test]
+fn a_long_press_replays_and_becomes_a_test() {
+    let source = r#"
+state picked: [text] = []
+
+view Song(name: text) {
+  box {
+    text(name)
+    tap { picked = [] }
+    hold { picked.push(name) }
+  }
+}
+
+screen Songs() {
+  Song("Blue")
+  Song("Red")
+  button("Bug") { picked = [picked[7]] }
+}
+
+fn main() { open(Songs()) }
+"#;
+    let mut runs = Runs::of("long_press", source, CAMPUS);
+    let parent = |node| runs.app.views().parent(node);
+    let long = runs.screen.window.press_long("Red", "", parent).unwrap();
+    runs.deliver(&[long]);
+    runs.press("Bug");
+    runs.ends();
+    let said = runs.replay(&[]);
+    assert!(said.contains("press_long(\"Red\")"), "{said}");
+    let said = runs.replay(&["--test"]);
+    assert!(said.contains("  press_long(\"Red\")\n"), "{said}");
+}

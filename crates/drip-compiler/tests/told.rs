@@ -956,6 +956,7 @@ screen Home() {
               counting(count)
             }
             card {
+              hold { count += 1 }
               paragraph {
                 text("hi ")
                 link("open") { go(Other()) }
@@ -1109,6 +1110,7 @@ fn main() {
         ),
         ("draw.end", &["tell()->()"]),
         ("draw.grid", &["tell(int,int,int)->()"]),
+        ("draw.hold", &["tell(int,int,fn()->())->()"]),
         ("draw.holder", &["tell(int,int,text,text,text)->()"]),
         ("draw.icon", &["tell(int,int,text,text)->()"]),
         ("draw.image", &["tell(int,int,text,text)->()"]),

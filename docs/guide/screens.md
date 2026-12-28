@@ -35,7 +35,7 @@ screen Detail(stop: Stop) {
 ```
 
 - **Drawing can't pause and can't change state.** Both belong in an event: the block of a `button`, `tap`, `input` or `on`.
-- `tap { }` makes the part around it react to a tap, also a single text: `box { text("Terms")  tap { open = !open } }`. Of a `tap` inside another one, only the inner one runs.
+- `tap { }` makes the part around it react to a tap, also a single text: `box { text("Terms")  tap { open = !open } }`. Of a `tap` inside another one, only the inner one runs. `hold { }` beside it runs after a long press, and then the `tap` doesn't. What only a `hold` reaches is hard to find, so let something that can be seen do it too.
 - `list(items) { item => }` builds only the rows that can be seen. A row's state follows its item. With `list(rows, stays: row => row.day) { row => }`, such a row stays at the top until the next one comes. A `for` over keyed records, numbers or text keeps each item's view and state by key too; without a key it goes by place. With `let where = scrolled()`, `where.show(key, at: .Center)` scrolls to a `mark: key` part or a keyed `list` row (even unbuilt); in `on open` it opens straight there.
 - `input` shows `value` and hands each new text to its block, which sets the state. What the block doesn't take goes from the field too.
   It takes `hint`, `keyboard`, `secret` for passwords, `disabled`, `autofocus`, `submit` for Enter, `leave` when focus moves, and `about` for a screen reader. By default Next follows enabled fields in reading order and ends with Done. Tab also reaches buttons and tappable labels.
