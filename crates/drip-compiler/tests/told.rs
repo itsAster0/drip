@@ -1116,7 +1116,7 @@ fn main() {
             "draw.counting",
             &["tell(int,int,num,int,bool,int,bool,num,bool,text)->()"],
         ),
-        ("draw.drag", &["tell(int,int,int,text,int,bool)->()"]),
+        ("draw.drag", &["tell(int,int,int,text,bool,num,bool)->()"]),
         (
             "draw.dressed",
             &["tell(int,int,int)->()", "tell(int,int,int,int,num)->()"],

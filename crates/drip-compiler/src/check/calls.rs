@@ -1537,6 +1537,25 @@ impl<'a> Checker<'a> {
                             error.edit(name.span, new);
                         }
                     }
+                    None if matches!(sig.of, Of::Decl(id) if id == self.known.drag)
+                        && name.text == "at" =>
+                    {
+                        good = false;
+                        let literal = (!name.is_all(&arg.value))
+                            .then(|| super::renamed::drag_at_literal(args, &arg.value))
+                            .flatten()
+                            .map(|span| self.source(span).to_string());
+                        let error = self.error(
+                            "E020",
+                            name.span,
+                            "`drag` has no input `at` (`place` takes the place itself, not its number in `rest`)",
+                            "write `place:` with the value from `rest`, such as `rest: [0, 72], place: 72`",
+                        );
+                        if let Some(value) = literal {
+                            error.edit(name.span, "place");
+                            error.edit(arg.value.span, value);
+                        }
+                    }
                     None if of_phone => {
                         if more.iter().any(|it| it.0 == name.text) {
                             good = false;
@@ -1697,6 +1716,20 @@ impl<'a> Checker<'a> {
             && let Some(Some(key_arg)) = given.get(1)
         {
             self.check_key_expr("show", key_arg);
+        }
+        if good
+            && matches!(sig.of, Of::Decl(id) if id == self.known.drag)
+            && let Some(Some(way)) = given.first()
+            && matches!(way.kind, ExprKind::Case { case: 2, .. })
+            && let Some(Some(rest)) = given.get(1)
+            && !matches!(&rest.kind, ExprKind::List(items) if items.is_empty())
+        {
+            self.error(
+                "E020",
+                rest.span,
+                "`rest` can't be used with `Way.Both`",
+                "leave out `rest`, or use `.Across` or `.Down`",
+            );
         }
         let (names, more): (Vec<_>, Vec<_>) = more.into_iter().unzip();
         given.extend(more.into_iter().map(Some));

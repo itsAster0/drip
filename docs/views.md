@@ -470,7 +470,7 @@ state, updates and closing work as for any view, and there is little that is new
 |---|---|
 | `tap { }` | The part around it takes taps, as with a `tap` in the view itself |
 | `look { }` | One line for each value. It counts after what the view writes at the part, and before the look of the part. The behaviour written last comes first |
-| `drag(.Across)` | The part around it hears a finger that goes this way |
+| `drag(.Across)` | The part around it hears a finger that goes this way (`.Across`, `.Down`, or `.Both`) |
 | `hold { }` | The part around it takes a long press. See [below](#a-long-press) |
 | `tap_at { spot => .. }` | As `tap`, for a block that needs the place: `spot.x` and `spot.y`, and how large the part is. For five stars or a colour to pick. It works in any view |
 | `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
@@ -481,9 +481,11 @@ state, updates and closing work as for any view, and there is little that is new
   something to look at needs none. A slider needs none either: `says(.Slider)` can be moved without a finger. In a test, `press("Remove", by: "Milk")` does it.
 - A part that goes both ways listens to the way in which the finger went first.
 - **Something that draws in a behaviour doesn't build**, because it would lie anywhere in the part. `says` is fine.
-- `drag` gives how far the finger went and how large the part is. When something else takes the finger, such as a scroll, it's back at 0. With `rest` it's
-  where the part is, and `on drag.end` hears the place where it comes to rest, also after a scroll took the finger. `on drag.moved`
-  runs in the frame of the finger. When its block still waits, only the newest place is kept for it.
+- `drag.x` and `drag.y` always say how far the part is from its own place, and `drag.width` and `drag.height` how large the part is. With `.Across`
+  only `x` changes (`y` is 0); with `.Down` only `y` (`x` is 0); with `.Both` both follow the finger. When something else takes the finger, such as a
+  scroll, a drag without `rest` is back at 0. With `rest`, `on drag.end` hears the place where it comes to rest, also after a scroll took the finger;
+  without `rest`, it hears `x` for `.Across`, `y` for `.Down`, and the distance `sqrt(x^2 + y^2)` for `.Both`. `on drag.moved` runs in the frame of
+  the finger. When its block still waits, only the newest place is kept for it.
 - **`move_x: drag.x` follows the finger [without a script](#tracks).** Anything worked out from it, such as `drag.x * 2`, doesn't build, because nobody knows the
   value while drawing: `drag.follow([0: 0, 100: 200])` says the same as data.
 - At the top of a row or a screen, a behaviour hears the finger, but its look has no part to go to. Put a `box` there.
@@ -874,8 +876,8 @@ pub behavior Sheet(closed: () -> nil) {
 | `drag.follow(points)`, `move_x: drag.x`, `move_y: drag.y` | A track over how far the finger went, and the way of the finger itself |
 | `slip(74)`, `move_y: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it |
 | `Sensors.roll.follow(points)` | A track over the number that [an event of a plugin](#what-moves-with-the-phone) brings |
-| `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
-| `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
+| `place: if busy { 72 } else { 0 }` | For a `drag` with `rest`: the place in `rest` where the script wants it (or the closest one when none is equal). Default `nil` starts at the first place in `rest`. Another place goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
+| `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which. Not used with `.Both` (a compile-time mistake when `way` is `.Both`, and ignored otherwise) |
 | `on drag.rested { place => }` | The part has come all the way to its place. `on drag.end` runs before that, when the finger lets go, so most need only that one |
 | `pager(items, at, next => { at = next }) { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there. On a pager or a drag with resting places, set `settle: 250ms` or `settle: spring(300, damping: 0.9)` to change how it gets there |
 

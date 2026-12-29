@@ -1790,7 +1790,7 @@ fn a_tick_travels_with_the_places() {
     assert_eq!(pager.rest.unwrap().1, 1);
 
     assert!(!around(&Phone::new(PULLS), "One").tick);
-    for args in ["tick: true", "at: 1, tick: true"] {
+    for args in ["tick: true", "place: 320, tick: true"] {
         let source = PULLS.replace("640])", &format!("640], {args})"));
         assert!(around(&Phone::new(&source), "One").tick);
     }
@@ -7897,4 +7897,178 @@ fn main() { open(Home()) }
         .cloned()
         .collect();
     assert!(canvases.iter().any(|c| (c.look.opacity - 0.3).abs() < 1e-6));
+}
+
+#[test]
+fn drag_axes_mask_inactive_axis_and_both_gives_distance() {
+    let mut phone = Phone::new(
+        r#"
+state log = ""
+
+behavior Across() {
+  let d = drag(.Across)
+  action("A") { }
+  look { move_x: d.x }
+  on d.moved { log = "a:{round(d.x)},{round(d.y)}" }
+  on d.end { far => log = "ae:{round(d.x)},{round(d.y)},{round(far)}" }
+}
+
+behavior Down() {
+  let d = drag(.Down)
+  action("D") { }
+  look { move_y: d.y }
+  on d.moved { log = "d:{round(d.x)},{round(d.y)}" }
+  on d.end { far => log = "de:{round(d.x)},{round(d.y)},{round(far)}" }
+}
+
+behavior Free() {
+  let d = drag(.Both)
+  action("F") { }
+  look { move_x: d.x  move_y: d.y }
+  on d.moved { log = "b:{round(d.x)},{round(d.y)}" }
+  on d.end { dist => log = "be:{round(d.x)},{round(d.y)},{round(dist)}" }
+}
+
+behavior DynamicBoth(way: Way) {
+  let d = drag(way, rest: [0, 100])
+  action("Dyn") { }
+  look { move_x: d.x  move_y: d.y }
+  on d.end { dist => log = "dy:{round(d.x)},{round(d.y)},{round(dist)}" }
+}
+
+screen Home() {
+  column {
+    text(log)
+    card { Across()  text("AcrossCard") }
+    card { Down()  text("DownCard") }
+    card { Free()  text("FreeCard") }
+    card { DynamicBoth(.Both)  text("DynCard") }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    let of = |phone: &Phone, label: &str| {
+        let mut at = phone
+            .window
+            .parts()
+            .into_iter()
+            .find_map(|part| {
+                part.text
+                    .filter(|(_, words)| words == label)
+                    .map(|(id, _)| id)
+            })
+            .expect(label);
+        while phone.window.screen.nodes[&at].follows.is_empty() {
+            at = phone.window.screen.nodes[&at].parent.unwrap();
+        }
+        at
+    };
+    let across = of(&phone, "AcrossCard");
+    let down = of(&phone, "DownCard");
+    let free = of(&phone, "FreeCard");
+    let dyn_both = of(&phone, "DynCard");
+
+    assert_eq!(phone.window.screen.nodes[&across].hears, hears::DRAG_ACROSS);
+    assert_eq!(phone.window.screen.nodes[&down].hears, hears::DRAG_DOWN);
+    assert_eq!(
+        phone.window.screen.nodes[&free].hears,
+        hears::DRAG_ACROSS | hears::DRAG_DOWN
+    );
+    // Dynamic `.Both` with `rest` safely ignores `rest` (no AFTER_SCROLLS, no rest places).
+    assert_eq!(
+        phone.window.screen.nodes[&dyn_both].hears,
+        hears::DRAG_ACROSS | hears::DRAG_DOWN
+    );
+    assert!(phone.window.screen.nodes[&dyn_both].rest.is_none());
+
+    // `.Across` zeroes `y` even on a diagonal event.
+    phone.drag(across, 0, [0.0, 0.0]);
+    phone.drag(across, 1, [40.0, 25.0]);
+    assert!(phone.has("a:40,0"), "{}", phone.window.screen);
+    phone.drag(across, 2, [40.0, 25.0]);
+    assert!(phone.has("ae:40,0,40"), "{}", phone.window.screen);
+
+    // `.Down` zeroes `x` even on a diagonal event.
+    phone.drag(down, 0, [0.0, 0.0]);
+    phone.drag(down, 1, [18.0, 50.0]);
+    assert!(phone.has("d:0,50"), "{}", phone.window.screen);
+    phone.drag(down, 2, [18.0, 50.0]);
+    assert!(phone.has("de:0,50,50"), "{}", phone.window.screen);
+
+    // `.Both` keeps both `x` and `y` and gives Euclidean distance (3-4-5 triangle -> 50) in `end`.
+    phone.drag(free, 0, [0.0, 0.0]);
+    phone.drag(free, 1, [30.0, 40.0]);
+    assert!(phone.has("b:30,40"), "{}", phone.window.screen);
+    phone.drag(free, 2, [30.0, 40.0]);
+    assert!(phone.has("be:30,40,50"), "{}", phone.window.screen);
+
+    // TakenAway on `.Both` resets to 0, 0, distance 0.
+    phone.drag(free, 0, [0.0, 0.0]);
+    phone.drag(free, 1, [15.0, 20.0]);
+    phone.drag(free, 3, [15.0, 20.0]);
+    assert!(phone.has("be:0,0,0"), "{}", phone.window.screen);
+
+    // Dynamic `.Both` also delivers both axes and distance.
+    phone.drag(dyn_both, 0, [0.0, 0.0]);
+    phone.drag(dyn_both, 2, [60.0, 80.0]);
+    assert!(phone.has("dy:60,80,100"), "{}", phone.window.screen);
+}
+
+#[test]
+fn drag_place_picks_exact_or_closest_rest_and_defaults_to_first() {
+    let mut phone = Phone::new(
+        r#"
+state wanted: num? = nil
+state ended = -1
+
+behavior Sheet(p: num?) {
+  let d = drag(.Down, rest: [10, 72, 200], place: p)
+  action("Sheet") { }
+  look { move_y: d.y }
+  on d.end { at => ended = round(at) }
+}
+
+screen Home() {
+  column {
+    text("ended {ended}")
+    button("Exact72") { wanted = 72 }
+    button("Near200") { wanted = 160 }
+    button("Tie") { wanted = 41 }
+    button("Nil") { wanted = nil }
+    card { Sheet(wanted)  text("Panel") }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    let panel_at = |phone: &Phone| around(phone, "Panel").rest.as_ref().unwrap().1;
+    // Default `place: nil` starts at the first rest place (index 0 -> 10).
+    assert_eq!(panel_at(&phone), 0);
+
+    // Exact match `72` -> index 1.
+    phone.press("Exact72", "");
+    assert_eq!(panel_at(&phone), 1);
+
+    // Closest match `160` -> closer to 200 (gap 40) than 72 (gap 88) -> index 2.
+    phone.press("Near200", "");
+    assert_eq!(panel_at(&phone), 2);
+
+    // Exact tie `41` between 10 (gap 31) and 72 (gap 31) -> first one (index 0).
+    phone.press("Tie", "");
+    assert_eq!(panel_at(&phone), 0);
+
+    // Finger moves to index 2 (200), script keeps `wanted = 41` (index 0), so after `on drag.end` it settles back to 0.
+    rests(&mut phone, "Panel", 2);
+    assert!(phone.has("ended 200"));
+    assert_eq!(panel_at(&phone), 0);
+
+    // Clearing `place` back to `nil` lets the finger move it without snapping back.
+    phone.press("Nil", "");
+    rests(&mut phone, "Panel", 1);
+    assert!(phone.has("ended 72"));
 }

@@ -1986,7 +1986,10 @@ impl Checker<'_> {
                     };
                     let Target::Decl(id) = call.to else { continue };
                     for way in ways.get(&id).into_iter().flatten() {
-                        match seen.iter().find(|(other, ..)| other == way) {
+                        match seen
+                            .iter()
+                            .find(|(other, ..)| other == way || *other == 2 || *way == 2)
+                        {
                             Some((_, first, place)) => {
                                 found.push((decl.file, id, *span, *first, *place))
                             }

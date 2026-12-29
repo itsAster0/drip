@@ -451,3 +451,84 @@ fn main() { go(Home()) }
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn drag_at_and_both_rest_checks_and_fix() {
+    // Literal `rest` and `at` are rewritten by `drip fix`, even together with old `Way` names.
+    let before = "\
+behavior PullA() {
+  let d = drag(.Upright, rest: [0, 72], at: 1)
+  action(\"Pull\") { }
+  look { move_down: d.y }
+}
+behavior PullB() {
+  let d = drag(.Across, rest: [-100, 0, 100], at: 0)
+  action(\"Slide\") { }
+  look { move_x: d.x }
+}
+screen Home() {
+  box { PullA()  text(\"A\") }
+  box { PullB()  text(\"B\") }
+}
+fn main() { go(Home()) }
+";
+    let expected = "\
+behavior PullA() {
+  let d = drag(.Down, rest: [0, 72], place: 72)
+  action(\"Pull\") { }
+  look { move_y: d.y }
+}
+behavior PullB() {
+  let d = drag(.Across, rest: [-100, 0, 100], place: -100)
+  action(\"Slide\") { }
+  look { move_x: d.x }
+}
+screen Home() {
+  box { PullA()  text(\"A\") }
+  box { PullB()  text(\"B\") }
+}
+fn main() { go(Home()) }
+";
+    let after = fix(&sources(before));
+    assert_eq!(after[0], expected);
+    let errors: Vec<_> = check(&sources(&after[0]))
+        .errors
+        .into_iter()
+        .filter(|it| !it.warning)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // Non-literal `at:` explains `place:` and is not rewritten blindly.
+    let dynamic_at = "\
+behavior Pull(works: bool) {
+  let d = drag(.Down, rest: [0, 72], at: if works { 1 } else { 0 })
+  action(\"Pull\") { }
+}
+";
+    let msg = mistakes(dynamic_at);
+    assert!(msg.contains("place:"), "{msg}");
+    assert!(msg.contains("rest: [0, 72], place: 72"), "{msg}");
+    assert_eq!(fix(&sources(dynamic_at))[0], dynamic_at);
+
+    // `rest` with `.Both` is a compile-time mistake.
+    let both_rest = "\
+behavior Free() {
+  let d = drag(.Both, rest: [0, 100])
+  action(\"Move\") { }
+}
+";
+    let msg = mistakes(both_rest);
+    assert!(
+        msg.contains("`rest` can't be used with `Way.Both`"),
+        "{msg}"
+    );
+
+    // `.Both` clashes with `.Across` or `.Down` on the same part.
+    let clash = "\
+behavior A() { let d = drag(.Both)  action(\"A\") { } }
+behavior B() { let d = drag(.Across)  action(\"B\") { } }
+screen Home() { box { A()  B()  text(\"x\") } }
+";
+    let msg = mistakes(clash);
+    assert!(msg.contains("E072"), "{msg}");
+}

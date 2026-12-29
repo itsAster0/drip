@@ -412,8 +412,8 @@ struct Slid {
     node: Id,
     /// How far it is, across and down.
     by: [f64; 2],
-    /// Whether it goes up and down. Not known before it moved, when the part can go both ways.
-    upright: Option<bool>,
+    /// Which way the drag goes. Not known before it moved, when the part hears both `.Across` and `.Down`.
+    way: Option<ons::Axis>,
 }
 
 struct View {

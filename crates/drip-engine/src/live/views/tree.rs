@@ -1427,8 +1427,11 @@ impl Views {
         of_node.fold(0, |bits, &(_, v, line)| {
             bits | match self.means_of(v, line) {
                 Means::Drag => {
-                    let way =
-                        [hears::DRAG_ACROSS, hears::DRAG_DOWN][usize::from(self.way(v, line) == 1)];
+                    let way = match self.axis(v, line) {
+                        super::ons::Axis::Across => hears::DRAG_ACROSS,
+                        super::ons::Axis::Down => hears::DRAG_DOWN,
+                        super::ons::Axis::Both => hears::DRAG_ACROSS | hears::DRAG_DOWN,
+                    };
                     // What rests somewhere is a sheet or a drawer, and a list in it goes first.
                     way | if self.rests(v, line).is_empty() {
                         0
@@ -1659,8 +1662,8 @@ impl Views {
                         follow.along = Along::Slip(self.slip_around(tree, *node, number)?);
                     }
                     Trail::Finger(number, axis) => {
-                        let (of, upright) = self.finger(tree, *node, number)?;
-                        if axis == 2 || axis == 0 && upright {
+                        let (of, finger_way) = self.finger(tree, *node, number)?;
+                        if axis == 2 || axis == 0 && finger_way == super::ons::Axis::Down {
                             follow.along = Along::FingerDown(of);
                         } else {
                             follow.along = Along::FingerAcross(of);
@@ -1798,8 +1801,10 @@ impl Views {
                                 .slip_around(tree, node, number)
                                 .map(|id| (Along::Slip(id), unit)),
                             Trail::Finger(number, axis) => {
-                                self.finger(tree, node, number).map(|(of, upright)| {
-                                    if axis == 2 || axis == 0 && upright {
+                                self.finger(tree, node, number).map(|(of, finger_way)| {
+                                    if axis == 2
+                                        || axis == 0 && finger_way == super::ons::Axis::Down
+                                    {
                                         (Along::FingerDown(of), unit)
                                     } else {
                                         (
@@ -1863,13 +1868,13 @@ impl Views {
         }
     }
 
-    /// The closest box around a part, or the part itself, that hears the drag with this number, and whether it goes up and down.
-    fn finger(&self, tree: &Tree, mut node: Id, number: u32) -> Option<(Id, bool)> {
+    /// The closest box around a part, or the part itself, that hears the drag with this number, and its axis.
+    fn finger(&self, tree: &Tree, mut node: Id, number: u32) -> Option<(Id, super::ons::Axis)> {
         loop {
             let of_node = self.hears.iter().filter(|it| it.0 == node);
             let mut drags = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Drag);
             if let Some(&(_, v, line)) = drags.find(|it| self.is_drag(it.1, it.2, number)) {
-                return Some((node, self.way(v, line) == 1));
+                return Some((node, self.axis(v, line)));
             }
             node = tree.parent(node)?;
         }

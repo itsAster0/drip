@@ -49,8 +49,46 @@ const WAY: usize = 2;
 /// Its places to rest, as words.
 const PLACES: usize = 3;
 
-/// Which of these the script wants it to be at, when it says so.
-const PLACE: usize = 4;
+/// Whether the script asks for a place in `rest`, and which place (as a number in units).
+const HAS_PLACE: usize = 4;
+const PLACE: usize = 5;
+const TICK: usize = 6;
+const SETTLE: usize = 7;
+
+/// Which way a `drag` follows the finger.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Axis {
+    Across,
+    Down,
+    Both,
+}
+
+impl Axis {
+    fn from_way(way: i64) -> Self {
+        match way {
+            1 => Axis::Down,
+            2 => Axis::Both,
+            _ => Axis::Across,
+        }
+    }
+
+    /// How far the part is from its own place along this axis, and the number `end` gives without `rest`.
+    fn project(self, by: [f64; 2]) -> ([f64; 2], f64) {
+        match self {
+            Axis::Across => ([by[0], 0.0], by[0]),
+            Axis::Down => ([0.0, by[1]], by[1]),
+            Axis::Both => (by, by[0].hypot(by[1])),
+        }
+    }
+
+    fn rested(self, at: f64) -> [f64; 2] {
+        match self {
+            Axis::Across => [at, 0.0],
+            Axis::Down => [0.0, at],
+            Axis::Both => [0.0, 0.0],
+        }
+    }
+}
 
 /// Which `on drag.moved` it is.
 const MOVED: i64 = 1;
@@ -72,7 +110,7 @@ impl When {
 struct Dragged {
     view: u32,
     number: i64,
-    upright: bool,
+    way: Axis,
     rests: Vec<f64>,
 }
 
@@ -349,7 +387,7 @@ impl Views {
         let drag = |&(_, view, line): &(Id, u32, u32)| Dragged {
             view,
             number: self.view(view).tale.int(line as usize, DRAG),
-            upright: self.way(view, line) == 1,
+            way: self.axis(view, line),
             rests: self.rests(view, line),
         };
         drags.map(drag).collect()
@@ -492,24 +530,31 @@ impl<I: Interpreter + Draws> Live<I> {
         // A part without a size can't be dragged, and nothing should be divided by 0.
         let [width, height] = size.map(|it| f64::from(it.max(1)) / unit);
         let had = self.views.slid.filter(|it| it.node == node);
-        let mut upright = had.and_then(|it| it.upright);
-        let begins = upright.is_none();
+        let mut way = had.and_then(|it| it.way);
+        let begins = way.is_none();
         if begins {
-            let mut ways = drags.iter().map(|it| it.upright);
+            let mut ways = drags.iter().map(|it| it.way);
             let first = ways.next();
-            upright = match first {
+            way = match first {
                 Some(way) if ways.all(|it| it == way) => first,
                 _ if by == [0.0; 2] => None,
-                _ => Some(by[1].abs() > by[0].abs()),
+                _ if by[1].abs() > by[0].abs() => Some(Axis::Down),
+                _ => Some(Axis::Across),
             };
         }
-        let moved = had.map_or([0.0; 2], |it| it.by) != by;
+        let prev = had.map_or([0.0; 2], |it| it.by);
         let ends = matches!(state, DragState::Ends | DragState::TakenAway);
-        self.views.slid = (!ends).then_some(Slid { node, by, upright });
-        let Some(upright) = upright else { return };
-        let record = Value::Record([by[0], by[1], width, height].map(Value::Num).to_vec());
-        for drag in drags.into_iter().filter(|it| it.upright == upright) {
-            let value = [record.clone(), Value::Num(by[usize::from(upright)])];
+        self.views.slid = (!ends).then_some(Slid { node, by, way });
+        let Some(chosen) = way else { return };
+        for drag in drags
+            .into_iter()
+            .filter(|it| it.way == chosen || it.way == Axis::Both)
+        {
+            let ([x, y], far) = drag.way.project(by);
+            let (old, _) = drag.way.project(prev);
+            let moved = old != [x, y];
+            let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
+            let value = [record, Value::Num(far)];
             if begins {
                 self.tell_drag(out, &drag, 0, &value);
             }
@@ -535,7 +580,7 @@ impl<I: Interpreter + Draws> Live<I> {
             if !self.views.let_go.contains(&node) {
                 self.views.let_go.push(node);
             }
-            let [x, y] = if drag.upright { [0.0, at] } else { [at, 0.0] };
+            let [x, y] = drag.way.rested(at);
             let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
             self.tell_drag(out, &drag, ENDED, &[record, Value::Num(at)]);
         }
@@ -587,7 +632,7 @@ impl<I: Interpreter + Draws> Live<I> {
         for drag in self.views.dragged(node) {
             // One without places is back where it began.
             let at = drag.rests.get(place).copied().unwrap_or(0.0);
-            let [x, y] = if drag.upright { [0.0, at] } else { [at, 0.0] };
+            let [x, y] = drag.way.rested(at);
             let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
             self.tell_drag(out, &drag, RESTED, &[record, Value::Num(at)]);
         }
@@ -606,35 +651,59 @@ impl<I: Interpreter + Draws> Live<I> {
 }
 
 impl Views {
-    /// The way of the `drag` in this line: 0 across, 1 up and down.
+    /// The way of the `drag` in this line: 0 across, 1 down, 2 both.
     pub(super) fn way(&self, v: u32, line: u32) -> i64 {
         self.view(v).tale.int(line as usize, WAY)
     }
 
-    /// The places where its part can rest, in the order of the script.
+    pub(super) fn axis(&self, v: u32, line: u32) -> Axis {
+        Axis::from_way(self.way(v, line))
+    }
+
+    /// The places where its part can rest, in the order of the script. Ignored for `.Both`.
     pub(super) fn rests(&self, v: u32, line: u32) -> Vec<f64> {
+        if self.axis(v, line) == Axis::Both {
+            return Vec::new();
+        }
         let words = self.view(v).tale.text(line as usize, PLACES).split(' ');
         words.filter_map(|it| it.parse().ok()).collect()
     }
 
-    /// Which of these places the script says, if it does.
+    /// Which of these places the script says, if it does: the index of the closest place in `rest`.
     pub(super) fn wants(&self, v: u32, line: u32) -> Option<usize> {
-        match self.view(v).tale.input(line as usize, PLACE) {
-            Told::Int(at) => Some(usize::try_from(at).unwrap_or(0)),
-            _ => None,
+        let tale = &self.view(v).tale;
+        if !matches!(tale.input(line as usize, HAS_PLACE), Told::Bool(true)) {
+            return None;
         }
+        let target = match tale.input(line as usize, PLACE) {
+            Told::Num(n) if n.is_finite() => n,
+            Told::Int(n) => n as f64,
+            _ => return None,
+        };
+        closest_rest(&self.rests(v, line), target)
     }
 
     pub(super) fn rest_options(&self, tree: &mut Tree, v: u32, line: u32) -> (bool, u16) {
-        let mut inputs = self.view(v).tale.inputs(line as usize).skip(PLACE);
-        let tick = inputs.find(|it| matches!(it, Told::Bool(_)));
+        let tale = &self.view(v).tale;
+        let tick = matches!(tale.input(line as usize, TICK), Told::Bool(true));
         (
-            matches!(tick, Some(Told::Bool(true))),
-            super::tree::settle_motion(tree, inputs),
+            tick,
+            super::tree::settle_motion(tree, tale.inputs(line as usize).skip(SETTLE)),
         )
     }
 
     pub(super) fn is_drag(&self, v: u32, line: u32, number: u32) -> bool {
         self.view(v).tale.int(line as usize, DRAG) == i64::from(number)
     }
+}
+
+fn closest_rest(rests: &[f64], target: f64) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (at, &place) in rests.iter().enumerate() {
+        let gap = (place - target).abs();
+        if best.is_none_or(|(_, was)| gap < was) {
+            best = Some((at, gap));
+        }
+    }
+    best.map(|(at, _)| at)
 }
