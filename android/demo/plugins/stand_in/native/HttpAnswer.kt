@@ -67,7 +67,7 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
         }
     }
 
-    override fun upload(call: Tries<Page>, url: String, files: List<Part>, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long, query: Map<String, String>) =
+    override fun upload(call: Tries<Page>, url: String, files: List<Part>, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long, query: Map<String, String>, file_count: Long) =
         this.answer(call, "upload", url) { said("uploaded ${files.size}", 200, cookies) }
 
     override fun put(call: Tries<Page>, url: String, file: Image, mime: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long, query: Map<String, String>) =

@@ -31,7 +31,7 @@ internal class News(private val context: Context, private val load: Load) {
         return new(R.drawable.stat_sys_download).setOngoing(true).setContentText(if (loaded == 0L) null else far).setContentIntent(opens)
             .setProgress(1000, if (size == null || size == 0L) 0 else (loaded * 1000 / size).toInt(), size == null)
             // It goes when the phone ends the app in the middle.
-            .setTimeoutAfter(120_000).setCategory(Notification.CATEGORY_PROGRESS)
+            .setTimeoutAfter(load.limits.notice).setCategory(Notification.CATEGORY_PROGRESS)
             .addAction(Notification.Action.Builder(null, context.getString(R.string.cancel), cancel).build()).build()
     }
 

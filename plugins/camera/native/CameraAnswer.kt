@@ -33,7 +33,9 @@ class CameraAnswer(private val app: App) : Camera {
         call.done(queryHasTorch(app.context, facing))
     }
 
-    override fun photo(call: Tries<Photo?>, facing: Facing, max_side: Long, max_size: Long) {
+    override fun photo(call: Tries<Photo?>, facing: Facing, max_side: Long, max_size: Long, limits: Limits) {
+        val (bytes, reserve, cache, parallel) = limits
+        if (bytes <= 0 || reserve < 0 || bytes > Long.MAX_VALUE - reserve) return call.fail(Error.Full)
         Photos.checkLimits(max_side, max_size)?.let {
             call.fail(it)
             return
@@ -45,7 +47,7 @@ class CameraAnswer(private val app: App) : Camera {
         val appContext = app.context.applicationContext
         val temp: File
         try {
-            temp = CameraFiles.shelf.begin(appContext.cacheDir)
+            temp = CameraFiles.shelf.begin(appContext.cacheDir, bytes, reserve, parallel)
         } catch (problem: CameraProblem) {
             call.fail(problem.why)
             return
@@ -98,9 +100,9 @@ class CameraAnswer(private val app: App) : Camera {
                         call.fail(Error.Failed("No photo was saved"))
                         return@work
                     }
-                    if (length > PHOTO_LIMIT) {
+                    if (length > bytes) {
                         CameraFiles.shelf.abort(temp)
-                        call.fail(Error.Failed("Photo is larger than 20 MiB"))
+                        call.fail(Error.Failed("Photo is larger than $bytes bytes"))
                         return@work
                     }
                     if (max_side > 0L || max_size > 0L) {
@@ -111,7 +113,7 @@ class CameraAnswer(private val app: App) : Camera {
                             out = out,
                             maxSide = max_side.toInt(),
                             maxSize = max_size,
-                            reserve = PHOTO_RESERVE,
+                            reserve = reserve,
                             cancelled = { cancelled.get() },
                         )
                         if (problem != null) {
@@ -120,7 +122,7 @@ class CameraAnswer(private val app: App) : Camera {
                             call.fail(problem)
                             return@work
                         }
-                        val stored = CameraFiles.shelf.commit(appContext.cacheDir, temp, out.length(), source = out)
+                        val stored = CameraFiles.shelf.commit(appContext.cacheDir, temp, out.length(), cache, source = out)
                         call.done(Photo("photo.jpg", "image/jpeg", stored.length(), Image(stored)))
                         return@work
                     }
@@ -137,7 +139,7 @@ class CameraAnswer(private val app: App) : Camera {
                         "image/webp" -> "webp"
                         else -> "jpg"
                     }
-                    val stored = CameraFiles.shelf.commit(appContext.cacheDir, temp, length)
+                    val stored = CameraFiles.shelf.commit(appContext.cacheDir, temp, length, cache)
                     call.done(Photo("photo.$ext", mime, stored.length(), Image(stored)))
                 } catch (_: IOException) {
                     resized?.delete()

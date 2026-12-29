@@ -22,6 +22,7 @@ internal fun check(headers: Map<String, String>, secret: Map<String, String>, co
     val seen = HashSet<String>()
     for ((all, isSecret) in listOf(headers to false, secret to true)) for ((name, value) in all) {
         val small = name.lowercase()
+        // fixed: HTTP header names use ASCII digits
         if (name.isEmpty() || !name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "!#$%&'*+-.^_`|~" }) {
             throw Wrong("This isn't the name of a header")
         }
@@ -40,18 +41,19 @@ private fun isValue(text: String) = text.all { it == '\t' || it in ' '..'~' }
 
 // What a file may be called.
 
-/** In bytes. Android puts up to 30 before and after it, and no name has more than 255. */
-private const val LONGEST = 180
-
 /**
  * A name that is safe on every phone and says what the user expects. It never leads into another folder, is never hidden, and has nothing in it
  * that makes `exe.pdf` look like `fdp.exe`.
  */
+/** In bytes. Android puts up to 30 before and after it, and no name has more than 255. */
+private const val LONGEST = 180 // fixed: see above
+
 internal fun fileName(wanted: String, type: String?): String {
     val name = clean(wanted)
     val last = name.substringAfterLast('.', "")
     val known = typeOf(last) != null
     // Older versions of Android don't know `gz`. `Notes for week 3.5` has no type at its end.
+    // fixed: longer ends are rarely ones, and digits alone are none
     val end = if (known || last.length in 2..5 && last.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } && last.any { it > '9' }) ".$last" else ""
     val more = if (known || type == null) null else MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
     return shortened(name.dropLast(end.length).ifEmpty { "file" }, if (more == null) end else "$end.$more")
@@ -65,7 +67,7 @@ private fun clean(text: String): String {
     for (point in text.codePoints().toArray()) when {
         // Two letters of some languages only stand together with these.
         point == 0x200C || point == 0x200D -> good.appendCodePoint(point)
-        point < 128 && point.toChar() in "/\\:*?\"<>|" -> good.append('_')
+        point < 128 && point.toChar() in "/\\:*?\"<>|" -> good.append('_') // fixed: ASCII punctuation
         else -> when (Character.getType(point).toByte()) {
             Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.SURROGATE -> {}
             else -> good.appendCodePoint(point)

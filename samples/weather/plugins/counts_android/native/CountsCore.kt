@@ -95,7 +95,7 @@ class CountsCore internal constructor(
         var bugStarts: Int = 0,
         var crashes: Int = 0,
         var cut: Int = 0,
-        val memory: IntArray = IntArray(8),
+        val memory: IntArray = IntArray(8), // fixed: memory fields in the counts format
         val bugs: LinkedHashMap<String, Int> = LinkedHashMap(),
         val undone: LinkedHashSet<Long> = LinkedHashSet(),
     ) {
@@ -153,10 +153,19 @@ class CountsCore internal constructor(
         current = null
     }
 
-    internal fun begin(phones: Phones, ask: Boolean) {
+    private var intervalMs = 0L
+    private var retryMs = 0L
+    private var backoffMs = 0L
+    @Volatile private var timeoutMs = 0
+
+    internal fun begin(phones: Phones, ask: Boolean, interval: Long, retry: Long, backoff: Long, timeout: Long) {
         var deleteId = false
         lock.withLock {
             ensureLoadedLocked()
+            intervalMs = interval.coerceAtLeast(1L)
+            retryMs = retry.coerceAtLeast(1L)
+            backoffMs = backoff.coerceAtLeast(retryMs)
+            timeoutMs = timeout.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
             if (initialized && this.phones == phones && this.ask == ask) return
             this.phones = phones
             this.ask = ask
@@ -354,7 +363,7 @@ class CountsCore internal constructor(
         if (open.warned) bucket.memory[0]++
         if (open.over) bucket.memory[1]++
         if (open.lowered) bucket.memory[2]++
-        if (open.peak in BANDS.indices) bucket.memory[3 + open.peak]++
+        if (open.peak in BANDS.indices) bucket.memory[3 + open.peak]++ // fixed: memory fields in the counts format
         val isBad = open.hadBug || crashed
         if (isBad) bucket.bad += 1
         if (open.hadBug) bucket.bugStarts += 1
@@ -404,10 +413,14 @@ class CountsCore internal constructor(
     private fun isDueLocked(now: Long): Boolean {
         if (!initialized || !isAllowedLocked()) return false
         if (queue.none { !it.isEmpty() }) return false
-        val wait = if (fails > 0) minOf(MAX_BACKOFF_MS, MIN_WAIT_MS shl minOf(fails - 1, 6)) else MIN_WAIT_MS
+        var wait = retryMs
+        for (attempt in 1 until fails) {
+            if (wait >= backoffMs) break
+            wait += minOf(wait, backoffMs - wait)
+        }
         if (lastTry > 0 && now - lastTry in 0 until wait) return false
         if (queue.any { it.hasBad() }) return true
-        return lastSent == 0L || now - lastSent >= DAY_MS || now < lastSent
+        return lastSent == 0L || now - lastSent >= intervalMs || now < lastSent
     }
 
     private fun sendInBackground(info: AppInfo) {
@@ -438,7 +451,7 @@ class CountsCore internal constructor(
                     val next = queue.firstOrNull { !it.isEmpty() } ?: return@withLock null
                     if (!next.frozen) {
                         next.frozen = true
-                        next.msg = randomHex(8)
+                        next.msg = randomHex(8) // fixed: message id width for deduplication
                         trimAndSaveQueueLocked()
                     }
                     next to phones
@@ -472,7 +485,7 @@ class CountsCore internal constructor(
                             true
                         }
                         PostResult.RETRY -> {
-                            fails = minOf(fails + 1, 20)
+                            fails = (fails + 1).coerceAtMost(Long.SIZE_BITS)
                             saveMetaLocked()
                             false
                         }
@@ -488,7 +501,7 @@ class CountsCore internal constructor(
         val bugs = bucket.bugs.entries.sortedByDescending { it.key.startsWith("Memory ") }
         var take = bugs.size
         while (true) {
-            val sb = StringBuilder(256)
+            val sb = StringBuilder(256) // fixed: initial buffer capacity
             sb.append("drip counts 1\n")
             sb.append("msg ").append(bucket.msg).append('\n')
             sb.append("app ").append(bucket.app).append('\n')
@@ -528,8 +541,8 @@ class CountsCore internal constructor(
         return try {
             connection.requestMethod = "POST"
             connection.doOutput = true
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS
+            connection.connectTimeout = timeoutMs
+            connection.readTimeout = timeoutMs
             connection.useCaches = false
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
@@ -538,11 +551,11 @@ class CountsCore internal constructor(
             connection.setFixedLengthStreamingMode(body.size)
             connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream // fixed: HTTP response codes
             stream?.close()
             when {
-                code in 200..299 -> PostResult.OK
-                code == 400 || code == 413 || code == 422 -> PostResult.DROP
+                code in 200..299 -> PostResult.OK // fixed: HTTP response codes
+                code == 400 || code == 413 || code == 422 -> PostResult.DROP // fixed: HTTP response codes
                 else -> PostResult.RETRY
             }
         } catch (_: Throwable) {
@@ -688,8 +701,8 @@ class CountsCore internal constructor(
             val v = line.substringAfter('=', "")
             if (k == "header") {
                 val p = v.split('|')
-                if (p.size >= 5) {
-                    cur = Bucket(p[0], p[1], p[2].toLongOrNull() ?: 0L, p[3], p[4]).also { queue += it }
+                if (p.size >= 5) { // fixed: five bucket fields in the queue format
+                    cur = Bucket(p[0], p[1], p[2].toLongOrNull() ?: 0L, p[3], p[4]).also { queue += it } // fixed: five bucket fields in the queue format
                 }
                 continue
             }
@@ -772,15 +785,11 @@ class CountsCore internal constructor(
     }
 
     companion object {
-        private const val MAX_QUEUE_BYTES = 16 * 1024
-        private const val MAX_MSG_BYTES = 4 * 1024
-        private const val MAX_BUGS = 16
-        private const val MAX_UNDONE = 16
-        private const val MAX_BUG_LEN = 256
-        private const val DAY_MS = 86_400_000L
-        private const val MIN_WAIT_MS = 60_000L
-        private const val MAX_BACKOFF_MS = 3_600_000L
-        private const val TIMEOUT_MS = 10_000
+        private const val MAX_QUEUE_BYTES = 16 * 1024 // fixed: bound private data retained on disk
+        private const val MAX_MSG_BYTES = 4 * 1024 // fixed: counts wire format and privacy bounds
+        private const val MAX_BUGS = 16 // fixed: counts wire format and privacy bounds
+        private const val MAX_UNDONE = 16 // fixed: counts wire format and privacy bounds
+        private const val MAX_BUG_LEN = 256 // fixed: counts wire format and privacy bounds
 
         private val BANDS = listOf("32", "64", "96", "128", "more")
         private val MEMORY = listOf("mem_warn", "mem_over", "mem_lower") + BANDS.map { "mem_peak $it" }
@@ -814,7 +823,7 @@ class CountsCore internal constructor(
             val out = CharArray(bytes * 2)
             for (i in raw.indices) {
                 val b = raw[i].toInt() and 0xFF
-                out[i * 2] = HEX[b ushr 4]
+                out[i * 2] = HEX[b ushr 4] // fixed: high hex digit
                 out[i * 2 + 1] = HEX[b and 0x0F]
             }
             return String(out)

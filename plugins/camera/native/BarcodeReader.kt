@@ -1,3 +1,4 @@
+// fixed values: barcode patterns and decoding
 package plugin.camera
 
 import kotlin.math.abs

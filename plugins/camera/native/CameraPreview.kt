@@ -46,7 +46,7 @@ internal class FrameSlot {
     internal class LumaFrame(val data: ByteArray, val width: Int, val height: Int)
 
     private val lock = Object()
-    private val pool = arrayOfNulls<ByteArray>(3)
+    private val pool = arrayOfNulls<ByteArray>(3) // fixed: one buffer each for writing, waiting and decoding
     private var latest: LumaFrame? = null
     private var inUse: ByteArray? = null
     private var running = false
@@ -78,7 +78,7 @@ internal class FrameSlot {
     /** Returns a buffer not currently held by the worker or parked as [latest]. */
     fun acquireWriteBuffer(needed: Int): ByteArray = synchronized(lock) {
         val pendingData = latest?.data
-        for (i in 0 until 3) {
+        for (i in pool.indices) {
             val candidate = pool[i]
             if (candidate !== inUse && candidate !== pendingData) {
                 val buf = if (candidate != null && candidate.size >= needed) candidate else ByteArray(needed)
@@ -122,7 +122,7 @@ internal class FrameSlot {
  * Live `camera2` preview and code scanner view for Android 8-16.
  * Uses `TextureView` so Drip rounded corners (`clipPath`) and overlays work cleanly,
  * copies only the luminance (Y) plane into a 3-buffer newest-frame slot (never a queue)
- * decoded on one dedicated daemon thread at <= ~15 fps, and releases the camera immediately
+ * decoded on one dedicated daemon thread at the requested interval, and releases the camera immediately
  * on detach, pause, background, or preemption.
  */
 class CameraPreview(private val app: App) : CameraPreviewView {
@@ -196,19 +196,20 @@ class CameraPreview(private val app: App) : CameraPreviewView {
     private var previewSurface: Surface? = null
     private var imageReader: ImageReader? = null
     private var previewSize: Size? = null
-    private var sensorOrientation = 90
+    private var sensorOrientation = 90 // fixed: fallback quarter turn when Android gives no orientation
     private var hasFlash = false
     private var hasContinuousAf = false
     private var activeTorch = false
 
-    private val busyRetry = BusyRetry()
+    @Volatile private lateinit var options: Reading
+    private var busyRetry = BusyRetry(0, 0)
     private val mainHandler = Handler(appContext.mainLooper)
     private var pendingBusyRetry: Runnable? = null
 
-    // 3-buffer newest-frame slot + dedicated decoder thread + <= 15 fps analysis throttle.
+    // 3-buffer newest-frame slot + dedicated decoder thread + analysis throttle.
     private val frameSlot = FrameSlot()
     private var workerThread: Thread? = null
-    private val scanner = CodeScanner()
+    @Volatile private lateinit var scanner: CodeScanner
     private var lastAcceptedFrameMs = 0L
 
     // Diagnostics for emulator/benchmark measurements (zero overhead in normal runs).
@@ -273,10 +274,17 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         torch: Boolean,
         paused: Boolean,
         kinds: List<Kind>,
+        reading: Reading,
         on_state: (State) -> Unit,
         on_code: (Code) -> Unit,
     ) {
-        val facingChanged = this.facing != facing
+        val changed = !::options.isInitialized || reading != options
+        if (changed) {
+            options = reading
+            scanner = CodeScanner(reading.cooldown, reading.confirm, reading.remember.toInt())
+            busyRetry = BusyRetry(reading.retries, reading.retry)
+        }
+        val facingChanged = this.facing != facing || changed
         val pauseChanged = synchronized(stateLock) { this.paused != paused }
         val newKinds = kinds.toSet()
         val kindsChanged = this.kinds != newKinds
@@ -855,7 +863,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
     }
 
-    /** Extracts ONLY the Y (luminance) plane at <= ~15 fps into the 3-buffer newest-frame slot. */
+    /** Extracts ONLY the Y (luminance) plane at the requested interval into the 3-buffer newest-frame slot. */
     private fun onImageAvailable(reader: ImageReader) {
         val image = try {
             reader.acquireLatestImage()
@@ -867,7 +875,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             val active = synchronized(stateLock) { !paused && foreground }
             if (!active || kinds.isEmpty()) return
             val nowMs = SystemClock.elapsedRealtime()
-            if (nowMs - lastAcceptedFrameMs < MIN_ANALYSIS_INTERVAL_MS) return
+            if (nowMs - lastAcceptedFrameMs < options.interval) return
             lastAcceptedFrameMs = nowMs
 
             val plane = image.planes[0]
@@ -897,10 +905,10 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             }
             // Sample 16 pixels to track whether the feed is non-black (for sensor-privacy tests).
             var lumaSum = 0
-            val step = (needed / 16).coerceAtLeast(1)
+            val step = (needed / 16).coerceAtLeast(1) // fixed: diagnostic luminance samples for privacy tests
             var sCount = 0
             var idx = 0
-            while (idx < needed && sCount < 16) {
+            while (idx < needed && sCount < 16) { // fixed: diagnostic luminance samples for privacy tests
                 lumaSum += dst[idx].toInt() and 0xFF
                 idx += step
                 sCount++
@@ -979,9 +987,9 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             (appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation ?: Surface.ROTATION_0
         }
         return when (rot) {
-            Surface.ROTATION_90 -> 90
-            Surface.ROTATION_180 -> 180
-            Surface.ROTATION_270 -> 270
+            Surface.ROTATION_90 -> 90 // fixed: display rotation in degrees
+            Surface.ROTATION_180 -> 180 // fixed: display rotation in degrees
+            Surface.ROTATION_270 -> 270 // fixed: display rotation in degrees
             else -> 0
         }
     }
@@ -1009,13 +1017,13 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             val previewChoices = map.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
             val yuvChoices = map.getOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty()
             if (previewChoices.isEmpty() || yuvChoices.isEmpty()) continue
-            val pSize = pickSize(previewChoices, 1280, 720)
-            // Prefer 1280x720 with the same aspect ratio as the preview so what the user sees is what is read.
-            val aSize = pickSizeMatching(yuvChoices, pSize, 1280, 720)
+            val pSize = pickSize(previewChoices, options)
+            // Prefer a stream with the same aspect ratio as the preview so what the user sees is what is read.
+            val aSize = pickSizeMatching(yuvChoices, pSize, options)
             val afModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
             return SelectedCamera(
                 id = id,
-                sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
+                sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90, // fixed: fallback quarter turn when Android gives no orientation
                 hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
                 hasContinuousAf = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in afModes,
                 previewSize = pSize,
@@ -1026,25 +1034,23 @@ class CameraPreview(private val app: App) : CameraPreviewView {
     }
 
     companion object {
-        /** Cap code analysis at ~15 fps (67 ms between accepted frames) to save battery. */
-        internal const val MIN_ANALYSIS_INTERVAL_MS = 67L
 
-        /** Picks the closest size to target (<= 1920x1080), preferring aspect ratio matching [ref]. */
-        internal fun pickSizeMatching(choices: List<Size>, ref: Size, targetW: Int, targetH: Int): Size {
+        /** Picks the closest size to target, preferring aspect ratio matching [ref]. */
+        private fun pickSizeMatching(choices: List<Size>, ref: Size, options: Reading): Size {
             val refRatio = ref.width.toDouble() / ref.height.coerceAtLeast(1)
             val sameAspect = choices.filter { s ->
-                abs(s.width.toDouble() / s.height.coerceAtLeast(1) - refRatio) < 0.08
+                abs(s.width.toDouble() / s.height.coerceAtLeast(1) - refRatio) < 0.08 // fixed: match common camera aspect ratios despite rounding
             }
-            return pickSize(sameAspect.ifEmpty { choices }, targetW, targetH)
+            return pickSize(sameAspect.ifEmpty { choices }, options)
         }
 
-        /** Picks the closest size to target (<= 1920x1080). */
-        internal fun pickSize(choices: List<Size>, targetW: Int, targetH: Int): Size {
-            val targetArea = targetW.toLong() * targetH
-            val capped = choices.filter { it.width <= 1920 && it.height <= 1080 }.ifEmpty { choices }
+        /** Picks the closest size to target. */
+        private fun pickSize(choices: List<Size>, options: Reading): Size {
+            val targetArea = options.frame_width * options.frame_height
+            val capped = choices.filter { it.width <= options.max_width && it.height <= options.max_height }.ifEmpty { choices }
             return capped.minByOrNull { s ->
                 val area = s.width.toLong() * s.height
-                val penalty = if (area < targetArea / 2) 10L else 1L
+                val penalty = if (area < targetArea / 2) 10L else 1L // fixed: ranking weight for undersized streams
                 abs(area - targetArea) * penalty
             } ?: choices.first()
         }
@@ -1064,8 +1070,8 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             val matrix = Matrix()
             val cx = viewW / 2f
             val cy = viewH / 2f
-            val rotatedDisplay = displayDeg == 90 || displayDeg == 270
-            val sensorVertical = sensorOrientation == 90 || sensorOrientation == 270
+            val rotatedDisplay = displayDeg == 90 || displayDeg == 270 // fixed: display rotation in degrees
+            val sensorVertical = sensorOrientation == 90 || sensorOrientation == 270 // fixed: display rotation in degrees
             val uprightW = (if (rotatedDisplay xor sensorVertical) bufH else bufW).toFloat()
             val uprightH = (if (rotatedDisplay xor sensorVertical) bufW else bufH).toFloat()
             val scale = max(viewW / uprightW, viewH / uprightH)
@@ -1074,12 +1080,12 @@ class CameraPreview(private val app: App) : CameraPreviewView {
                 val sx = (uprightH * scale) / viewW
                 val sy = (uprightW * scale) / viewH
                 matrix.setScale(sx, sy, cx, cy)
-                matrix.postRotate(if (displayDeg == 90) -90f else 90f, cx, cy)
+                matrix.postRotate(if (displayDeg == 90) -90f else 90f, cx, cy) // fixed: display rotation in degrees
             } else {
                 val sx = (uprightW * scale) / viewW
                 val sy = (uprightH * scale) / viewH
                 matrix.setScale(sx, sy, cx, cy)
-                if (displayDeg == 180) matrix.postRotate(180f, cx, cy)
+                if (displayDeg == 180) matrix.postRotate(180f, cx, cy) // fixed: display rotation in degrees
             }
             return matrix
         }
@@ -1107,12 +1113,12 @@ private object From30 {
 /**
  * Bounded retry state machine for `.Busy` (preempted / in-use) camera recovery.
  * Allows at most [maxAttempts] automatic reopen attempts (shared between `onCameraAvailable`
- * and fallback backoff timers of 1 s, 2 s, 4 s) so a phone where `onCameraAvailable` never
+ * and fallback backoff timers) so a phone where `onCameraAvailable` never
  * arrives — or fires while the camera is still busy — never enters a retry loop.
  */
 internal class BusyRetry(
-    val maxAttempts: Int = 3,
-    val delaysMs: LongArray = longArrayOf(1_000L, 2_000L, 4_000L),
+    val maxAttempts: Long,
+    val initialDelay: Long,
 ) {
     var attempts: Int = 0
         private set
@@ -1126,7 +1132,7 @@ internal class BusyRetry(
             return null
         }
         waiting = true
-        return delaysMs[attempts.coerceAtMost(delaysMs.lastIndex)]
+        return initialDelay shl attempts
     }
 
     /** Consumes one reopen attempt (from `onCameraAvailable` or timer). Returns false if capped. */

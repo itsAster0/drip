@@ -56,7 +56,7 @@ screen Album() {
 ```
 
 Closing the picker gives `nil` for one photo or `Pick.file(["application/pdf"])`, and an empty list for `Pick.photos(4)`.
-Each choice has a name, MIME type (`mime`), size and a `private Image`. See [phone.md](../phone.md) and `drip guide uploads`.
+Each choice has a name, MIME type (`mime`), size and a `private Image`. Change limits in `app.drip` (`settings pick { bytes: 50 MB  photos: 20 }`) or per call with `Pick.file(["application/pdf"], limits: pick.Limits { timeout: 1m })`. See [phone.md](../phone.md) and `drip guide uploads`.
 
 ## Sensors
 
@@ -72,4 +72,4 @@ screen Level() {
 
 To move something with the phone, let it follow the number, without a script: `box(move_x: Sensors.roll.follow([-20: -12, 20: 12])) { text("Card") }`.
 
-Check hardware with `Sensors.has(.Tilt)`. How far its top is up is `pitch`. Also `light`, `near`, `pressure`, `shaken`, `heading`, `steps`, `Sensors.allow_steps()` and `Sensors.total_steps()`. See [sensors.md](../sensors.md).
+Check hardware with `Sensors.has(.Tilt)`. How far its top is up is `pitch`. Also `light`, `near`, `pressure`, `shaken`, `heading`, `steps`, `Sensors.allow_steps()` and `Sensors.total_steps()`. Change gaps and thresholds in `app.drip` (`settings sensors { strength: 15  heading_gap: 100ms }`). See [sensors.md](../sensors.md).

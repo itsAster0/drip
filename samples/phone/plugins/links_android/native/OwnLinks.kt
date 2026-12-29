@@ -66,6 +66,7 @@ open class OwnLinks : Activity() {
     }
 
     private companion object {
+        // fixed: a link comes before any script runs that could say it
         const val LONGEST = 4000
     }
 }

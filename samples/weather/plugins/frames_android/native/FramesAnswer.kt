@@ -32,17 +32,19 @@ class FramesAnswer(private val app: App) : Frames {
             frames.addLast(Frame(SystemClock.uptimeMillis(), took, took > most))
             forget()
         }
+        // fixed: `drip look` and `frames` ask each second, so nobody looks any more
         if (SystemClock.uptimeMillis() - asked > 3000) stop()
     }
 
     /** How long one frame may take, in nanoseconds. */
-    @Volatile private var turn = 16_666_667L
+    @Volatile private var turn = 16_666_667L // fixed: until the first question says it
 
     override fun last_second(call: Call<Measured>) = call.main {
         val activity = app.activity
         @Suppress("DEPRECATION")
+        // fixed: when there is no screen, and then nothing is measured
         val rate = activity?.windowManager?.defaultDisplay?.refreshRate ?: 60f
-        turn = (1e9 / rate).toLong()
+        turn = (1e9 / rate).toLong() // fixed: nanoseconds
         val window = activity?.window
         thread.post {
             asked = SystemClock.uptimeMillis()

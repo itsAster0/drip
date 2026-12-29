@@ -169,8 +169,7 @@ pub effect Lines(host: text) {
 - It notices by itself that the other side is gone, because a phone that changes its network hears nothing of it.
 - A function that takes a handle of the same effect needs no `url`: the engine has looked at the address when it was opened.
 
-`http_android` does this with server-sent events, which every web server can send and Android can read. It holds 1 MB, in which an empty message counts too, and a server that has said nothing for a minute is gone
-for it. So the server sends a line with `:` more often than that. The kind of an event and its number aren't given to the script. For bidirectional text over `wss://`, [`sockets`](sockets.md) implements RFC 6455 on Android's own TLS sockets without a library.
+`http_android` does this with server-sent events, which every web server can send and Android can read. It holds 1 MB by default (`lines.event`), in which an empty message counts too, allows 15 s to connect (`lines.connect`), and treats a server that has said nothing for a minute (`lines.quiet`) as gone. So the server sends a line with `:` more often than that. Change them in `app.drip` (`settings lines { quiet: 2m  connect: 20s }`) or on `Lines.open`. The kind of an event and its number aren't given to the script. For bidirectional text over `wss://`, [`sockets`](sockets.md) implements RFC 6455 on Android's own TLS sockets without a library.
 
 ## Keeping something private
 
@@ -184,7 +183,7 @@ deletes it afterwards. What a script keeps in `saved x: private` is sealed alrea
   reads the file when the picture comes on the screen, about as large as it's shown.
 - Another picture gets another file name, because the renderer keeps what it has read by that name. When the file is gone, nothing is shown.
 - A picture from the web is an effect like any other: `source photo: Image? = Pictures.load(url)`. So `needs`, waiting, failing, trying again and tests
-  are those that every `source` has, and a row far down fetches nothing.
+  are those that every `source` has, and a row far down fetches nothing. Defaults in `plugins/pictures.drip` (64 MB `pictures.room`, 20 MB `pictures.each`, 24 h `pictures.fresh`, 15 s `pictures.connect`, 30 s `pictures.wait`, 5 `pictures.redirects`) change with `settings pictures { fresh: 7d  room: 128 MB }` in `app.drip` or per-call inputs on `Pictures.load` (all but `room`).
 - A script can keep an `Image` in a state, but not in a `saved`, because Android may clear the folder.
 
 ## Examples
@@ -209,7 +208,7 @@ if page.url.has("/login/error") { fail("The code was wrong") }
 - All four calls take `query: ["ticket": token]`. Names and values are encoded as UTF-8. Leave those names out of `url`. Only the first request gets them. They stay out of `page.url`.
 - `headers` go with the question, also when the server sends it on to a page of its own. What the connection says by itself, such as `Host`, `Content-Type` and
   `Cookie`, isn't taken, and neither is a line end: then the call fails and nothing is sent. They're `private`, because a key for a server often is one of them.
-- `send: .Parts` sends a form as `multipart/form-data`, as some servers want it. `Http.upload` streams 1–10 files alongside `form`, and `Http.put` streams one file as the raw body (`PUT`). See [uploads.md](uploads.md).
+- `send: .Parts` sends a form as `multipart/form-data`, as some servers want it. `Http.upload` streams 1 to 10 files by default (`http.file_count`) alongside `form`, and `Http.put` streams one file as the raw body (`PUT`). See [uploads.md](uploads.md).
 - `page.url` is the last address. Some servers answer a wrong password with a redirect and a page that says 200, so only the address tells.
 
 ### Cookies

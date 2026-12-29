@@ -33,7 +33,7 @@ test "turning counts on and off" {
 }
 ```
 
-- Put the settings in `app.drip`. Omit the block for the defaults.
+- Put the settings in `app.drip`. Omit the block for the defaults. Timing defaults (24 h `counts.interval`, 1 m `counts.retry`, 1 h `counts.backoff`, 10 s `counts.timeout`) also change there, as in `settings counts { interval: 12h  timeout: 20s }`.
 - `phones` picks the phone id: `.Off` sends no id, `.Month` makes a new id each UTC month from the Android Keystore, and `.Always` keeps one id until uninstall or clear data.
 - By default (`phones` is `.Month` and `ask` is `false`), the app sends a monthly id without asking first. In countries where you must ask first, set `ask` to `true` or `phones` to `.Off` — you decide what your app needs.
 - When `ask` is `true`, nothing is recorded, no id is made and nothing leaves the phone until `Counts.allow(true)`.

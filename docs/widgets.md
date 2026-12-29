@@ -46,7 +46,7 @@ A tap beside all marks opens the app.
 
 - When the user leaves the app.
 - After a job, or an event such as a pressed button on a notice, while nobody sees the app. Also after `on Widgets.pressed`.
-- When the last scene begins, but not within 15 minutes of the last drawing.
+- When the last scene begins, but not within 15 minutes of the last drawing by default (`widgets.rest`, changeable with `settings widgets { rest: 30m }` in `app.drip`).
 - When somebody puts it there or changes its size, after a restart, and with another clock, time zone or language.
 
 **Nothing runs without such a widget on the home screen.** The block doesn't, and Android starts nothing for it.

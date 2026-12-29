@@ -21,6 +21,8 @@ import drip.plugin.Outlet
 import drip.plugin.Record
 import drip.plugin.Tries
 import plugin.audio.Position
+import plugin.audio.Playback
+import plugin.audio.Stream
 import plugin.audio.State
 import plugin.audio_android.AudioAnswer
 import plugin.audio_android.AudioWebAnswer
@@ -91,7 +93,7 @@ internal class Listening(val world: World, hosts: String = "a.example.com") : Ou
     }
 
     fun file(name: String, seconds: Double) = File(app.context.cacheDir, "saved").apply { mkdirs() }.resolve(name).also { it.writeBytes(tone(seconds)) }
-    fun plays(file: File, title: String = "", by: String = "") = same("ok", ask { audio.file(it, Image(file), title, by) }, "start")
+    fun plays(file: File, title: String = "", by: String = "", paused: Long = 300000, queue: Long = 100) = same("ok", ask { audio.file(it, Image(file), title, by, how.copy(queue = queue, paused = paused)) }, "start")
     fun adds(file: File) = ask { audio.append(it, Image(file), "", "") }
     fun now(): Position = if (Looper.myLooper() == Looper.getMainLooper()) Player.now() else world.main { Player.now() }
     fun until(state: State, seconds: Int = 20, index: Long? = null) = world.until("$state", seconds) { Player.now().let { it.state == state && (index == null || it.index == index) } }
@@ -112,6 +114,13 @@ private fun World.service() = activity.getSystemService(ActivityManager::class.j
 
 private const val NOTHING = "failed 4 Nothing is playing"
 
+// As the settings have them.
+private val how = Playback(letters = 128, queue = 100, paused = 300_000, tick = 1000, slowest = 50, fastest = 200)
+private val stream = Stream(
+    block = BLOCK.toLong(), ahead = 3, stall = 500, connect = 15_000, wait = 30_000, later = 10_000, patience = 30_000,
+    idle_retry = 10_000, retry = 500, max_retry = 4000,
+)
+
 val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
     "audio plays a file, waits, jumps, goes faster and ends" to {
         Listening(this).run {
@@ -131,6 +140,7 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
             SystemClock.sleep(1500)
             same(told, events.size, "events while paused")
             same("ok", ask { audio.seek(it, 3000) })
+            same("failed 4 The speed is from 0.5 to 2", ask { audio.speed(it, Double.NaN) })
             same("ok", ask { audio.speed(it, 2.0) })
             until("the jump") { now().at in 2900..3100 }
             same(State.Paused, now().state, "a new speed starts nothing")
@@ -141,7 +151,6 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(took in 1000..2700) { "three seconds took $took ms at twice the speed" }
             same(Position(6000, 6000, 2.0, 0, State.Ended), now())
             same(NOTHING, resume())
-            same("failed 4 The speed is from 0.5 to 2", ask { audio.speed(it, Double.NaN) })
             until("the end of the service") { player() == null && service() == null }
             // Nobody listens any more, so nobody hears of the next.
             audio.listening("Audio.changed", false)
@@ -181,11 +190,14 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
     "audio says what can't be played, and keeps at most 100" to {
         Listening(this).run {
             val broken = file("broken", 0.0).also { it.writeText("this is no sound") }
-            same("failed 4 This can't be played", ask { audio.file(it, Image(broken), "", "") })
+            same("failed 4 This can't be played", ask { audio.file(it, Image(broken), "", "", how) })
             same(State.Failed, now().state)
-            same("failed 4 This file can't be read", ask { audio.file(it, Image("/nowhere"), "", "") })
-            same("failed 4 A title has at most 128 characters", ask { audio.file(it, Image(broken), "é".repeat(129), "") })
+            same("failed 4 This file can't be read", ask { audio.file(it, Image("/nowhere"), "", "", how) })
+            same("failed 4 A title has at most 128 characters", ask { audio.file(it, Image(broken), "é".repeat(129), "", how) })
             val one = file("one", 1.0)
+            plays(one, queue = 1)
+            same("ok", adds(one))
+            same("failed 3", adds(one))
             plays(one, "\uD83C\uDFB5".repeat(128))
             same("ok", adds(broken))
             repeat(99) { same("ok", adds(one)) }
@@ -255,26 +267,20 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
         Listening(this).run {
             val one = file("one", 30.0)
             main { app.visibility(false) }
-            same("failed 2", ask { audio.file(it, Image(one), "", "") })
+            same("failed 2", ask { audio.file(it, Image(one), "", "", how) })
             main { app.visibility(true) }
             plays(one)
             main { app.visibility(false) }
             // What plays already makes room for another, as a job may ask for.
-            plays(one)
-            val before = Player.patience
-            try {
-                Player.patience = 600
-                same("ok", pause())
-                SystemClock.sleep(200)
-                same("ok", resume())
-                SystemClock.sleep(800)
-                same(State.Playing, now().state, "it goes on")
-                same("ok", pause())
-                until(State.Idle)
-                until("the end of the service") { player() == null && service() == null }
-            } finally {
-                Player.patience = before
-            }
+            plays(one, paused = 600)
+            same("ok", pause())
+            SystemClock.sleep(200)
+            same("ok", resume())
+            SystemClock.sleep(800)
+            same(State.Playing, now().state, "it goes on")
+            same("ok", pause())
+            until(State.Idle)
+            until("the end of the service") { player() == null && service() == null }
         }
     },
     "audio_app: goes on without the app, and the app finds it again" to {
@@ -309,8 +315,8 @@ private const val SECOND = 192_000
 /** With so many bytes for each second, what the phone has at once is over after some seconds: four blocks, and up to 4 MB of a WAV file in Android's decoder. */
 private fun loud(seconds: Double) = tone(seconds, SECOND / 2)
 
-private fun Listening.web(path: String, title: String = "") = ask { audioWeb.play(it, "https://a.example.com$path", title, "") }
-private fun Listening.webAdds(path: String) = ask { audioWeb.append(it, "https://a.example.com$path", "", "") }
+private fun Listening.web(path: String, title: String = "", patience: Long = 30000) = ask { audioWeb.play(it, "https://a.example.com$path", title, "", how, stream.copy(patience = patience)) }
+private fun Listening.webAdds(path: String) = ask { audioWeb.append(it, "https://a.example.com$path", "", "", stream) }
 
 val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
     "audio from the web asks for a part at a time, and for the one that is needed" to {
@@ -346,7 +352,6 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
     "audio from the web waits for a network that comes back, and gives up on one that doesn't" to {
         Listening(this).run {
-            val before = WebSource.patience
             try {
                 Web.answer = parts(loud(25.0))
                 audio.listening("Audio.changed", true)
@@ -365,8 +370,7 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
                 until(State.Ended)
                 same(25_000L, now().at)
 
-                WebSource.patience = 1500
-                same("ok", web("/one"))
+                same("ok", web("/one", patience = 1500))
                 same("ok", webAdds("/two"))
                 Web.online = false
                 until(State.Failed)
@@ -376,7 +380,6 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
                 same("failed 0", web("/one"), "offline")
             } finally {
                 Web.online = true
-                WebSource.patience = before
                 audio.listening("Audio.changed", false)
             }
         }
@@ -385,9 +388,9 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
         Listening(this).run {
             val sound = loud(12.0)
             val good = parts(sound)
-            same("failed 2", ask { audioWeb.play(it, "https://b.example.com/one", "", "") }, "a server that isn't in needs")
-            same("failed 2", ask { audioWeb.append(it, "http://a.example.com/one", "", "") }, "without a safe connection")
-            same("failed 4 This address can't be used", ask { audioWeb.play(it, "https://me:secret@a.example.com/one", "", "") })
+            same("failed 2", ask { audioWeb.play(it, "https://b.example.com/one", "", "", how, stream) }, "a server that isn't in needs")
+            same("failed 2", ask { audioWeb.append(it, "http://a.example.com/one", "", "", stream) }, "without a safe connection")
+            same("failed 4 This address can't be used", ask { audioWeb.play(it, "https://me:secret@a.example.com/one", "", "", how, stream) })
             same("failed 4 This address can't be used", web("/" + "a".repeat(4096)))
             Web.answer = { Reply(404) }
             same("failed 4 The server has no sound here (404)", web("/one"))
@@ -403,7 +406,7 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("failed 4 The connection broke off", web("/one"))
             Web.answer = parts("this is no sound".toByteArray())
             same("failed 4 This can't be played", web("/one"))
-            same("failed 4 The connection to the server isn't safe", Listening(world, "wrong.example.com").run { ask { audioWeb.play(it, "https://wrong.example.com/one", "", "") } })
+            same("failed 4 The connection to the server isn't safe", Listening(world, "wrong.example.com").run { ask { audioWeb.play(it, "https://wrong.example.com/one", "", "", how, stream) } })
             // Another file under the same address, in the middle.
             for (other in listOf<(Asked) -> Reply>(parts(sound, "\"two\""), parts(sound + sound), { Reply(200, sound) })) {
                 Web.answer = { (if (it.headers["range"]!!.startsWith("bytes=0-")) good else other)(it) }
@@ -443,7 +446,7 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
             out.write(sound, 3 * BLOCK + 9, sound.size - 3 * BLOCK - 9)
             true
         }
-        val source = WebSource(URL("https://a.example.com/one")) {}
+        val source = WebSource(URL("https://a.example.com/one"), stream) {}
         try {
             val ready = CountDownLatch(1)
             var broken: Any? = null
@@ -481,17 +484,17 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
                 Web.left += path
                 true
             }
-            val call = begin { audioWeb.play(it, "https://a.example.com/one", "", "") }
+            val call = begin { audioWeb.play(it, "https://a.example.com/one", "", "", how, stream) }
             check(hangs.await(10, TimeUnit.SECONDS)) { "nobody asked" }
             same(State.Loading, now().state)
             onEngine { app.cancelled(call) }
             until(State.Idle)
             until("the phone to hang up") { "/one" in Web.left }
             // Another start does the same to the first, and tells it.
-            begin { audioWeb.play(it, "https://a.example.com/two", "", "") }
+            begin { audioWeb.play(it, "https://a.example.com/two", "", "", how, stream) }
             until("the question") { now().state == State.Loading }
             val file = file("one", 5.0)
-            begin { audio.file(it, Image(file), "", "") }
+            begin { audio.file(it, Image(file), "", "", how) }
             same(listOf("failed 4 It was stopped", "ok"), listOf(next(), next()))
             same(State.Playing, now().state)
             Web.raw = null

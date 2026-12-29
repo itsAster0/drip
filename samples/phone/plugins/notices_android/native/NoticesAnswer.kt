@@ -31,7 +31,7 @@ class NoticesAnswer(private val app: App) : Notices {
     private val news by lazy { News(context) }
     private val icon by lazy(::ownIcon)
 
-    override fun show(call: Tries<Unit>, notice: Notice) = call.work {
+    override fun show(call: Tries<Unit>, notice: Notice, remember: Long) = call.work {
         if (notice.buttons.isNotEmpty() && context !is Home) app.trouble("no button of a notice can work, because the `Application` of the app isn't a `Home`")
         manager.createNotificationChannel(made(notice.channel))
         val muted = manager.getNotificationChannel(notice.channel.id)?.importance == NotificationManager.IMPORTANCE_NONE
@@ -42,7 +42,7 @@ class NoticesAnswer(private val app: App) : Notices {
             if (!old || manager.activeNotifications.any { it.tag == notice.name }) {
                 manager.notify(notice.name, ID, made(notice, old))
                 // After it: if the app is stopped in between, the same one takes its place later, and none is lost.
-                if (!old) news.keep(notice.name, notice.news)
+                if (!old) news.keep(notice.name, notice.news, remember)
             }
         }
         call.done(Unit)
@@ -104,11 +104,12 @@ class NoticesAnswer(private val app: App) : Notices {
         val info = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
         val named = info.metaData?.getInt("drip.notice_icon") ?: 0
         if (named != 0) return Icon.createWithResource(context, named)
+        // fixed: Android's size for this icon
         val size = (24 * context.resources.displayMetrics.density).toInt()
         val picture = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = size * 0.9f
+            textSize = size * 0.9f // fixed: one letter fills it
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }

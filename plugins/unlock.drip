@@ -1,11 +1,16 @@
+pub settings {
+  /// After this, a question that nobody has answered counts as a no.
+  wait: duration = 2m from 10s to 10m
+}
+
 pub effect Unlock {
   /// The phone has a PIN, pattern or password. This never opens a prompt.
   ready() -> bool!
   /// True only after Android confirms. False for refusal, nil for no screen lock.
-  ask(reason: text) -> bool?!
+  ask(reason: text, wait: duration = settings.wait) -> bool?!
 }
 
 test answer Unlock {
   ready() -> bool! { true }
-  ask(reason: text) -> bool?! { false }
+  ask(reason: text, wait: duration) -> bool?! { false }
 }

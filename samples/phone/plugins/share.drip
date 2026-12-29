@@ -1,6 +1,12 @@
 // Gives a text to another app that the user picks. `share_android` does it.
 
+pub settings {
+  /// The longest text. Android itself can't take more than about a million bytes from one app to another.
+  most: int = 100000 from 1 to 400000
+}
+
 pub effect Share {
   /// Waits until the list of apps is there. Nobody hears what the user does with it.
-  send(words: text) -> nil!
+  /// `title` stands above the list where Android shows one.
+  send(words: text, title: text = "", most: int = settings.most) -> nil!
 }

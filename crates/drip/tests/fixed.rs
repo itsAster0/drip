@@ -3,31 +3,7 @@
 use std::{fs, path::Path};
 
 /// Those that still have some. Nothing new comes here.
-const NOT_YET: &[&str] = &[
-    "apps_android",
-    "audio_android",
-    "background_android",
-    "battery_android",
-    "camera",
-    "clipboard_android",
-    "counts_android",
-    "downloads_android",
-    "frames_android",
-    "http_android",
-    "links_android",
-    "network_android",
-    "notices_android",
-    "pick_android",
-    "place_android",
-    "sensors_android",
-    "share_android",
-    "sockets_android",
-    "sounds_android",
-    "switches_android",
-    "table_android",
-    "unlock_android",
-    "widgets_android",
-];
+const NOT_YET: &[&str] = &[];
 
 /// The lines with a number that nobody can change. `// fixed: why` on the line or on the one above says why it has to be so, and
 /// `// fixed values: why` at the top of a file that all of its numbers do, such as those of a code that a camera reads.

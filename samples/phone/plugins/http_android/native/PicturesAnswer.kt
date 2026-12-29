@@ -8,8 +8,6 @@ import java.io.File
 import java.security.MessageDigest
 import plugin.pictures.Pictures
 
-private const val DAY = 86_400_000L
-
 /**
  * Keeps each picture in a file, in the folder that Android may clear. The start of its name is made from the address, and its time says when
  * the server was asked last. A new picture gets a new name, because the screen may still show the old one.
@@ -25,7 +23,7 @@ class PicturesAnswer(app: App) : Pictures {
     /** Cleans leftovers from earlier runs before the first picture. */
     private var tidied = false
 
-    override fun load(call: Tries<Image>, url: String, each: Long, room: Long) = call.work {
+    override fun load(call: Tries<Image>, url: String, each: Long, room: Long, connect: Long, wait: Long, redirects: Long, fresh: Long) = call.work {
         synchronized(lock) {
             if (!tidied) makeRoom(room, cleanHalf = true)
             tidied = true
@@ -35,7 +33,7 @@ class PicturesAnswer(app: App) : Pictures {
             folder.listFiles { file -> file.name.startsWith(name) }?.maxByOrNull { it.lastModified() }?.also { given += it }
         }
         val now = System.currentTimeMillis()
-        if (old != null && now - old.lastModified() in 0 until DAY) return@work call.done(Image(old))
+        if (old != null && now - old.lastModified() in 0 until fresh) return@work call.done(Image(old))
         folder.mkdirs()
         // It gets its name when all of it is there, because the app can end at any time.
         val half = synchronized(lock) {
@@ -44,7 +42,7 @@ class PicturesAnswer(app: App) : Pictures {
         var kept = false
         try {
             val status = try {
-                askInto(call, url, each.toInt(), half)
+                askInto(call, url, each.toInt(), half, connect.toInt(), wait.toInt(), redirects.toInt())
             } catch (error: Broken) {
                 // Yesterday's picture is better than none.
                 return@work if (old != null) call.done(Image(old)) else call.fail(error.why)
@@ -69,8 +67,8 @@ class PicturesAnswer(app: App) : Pictures {
 
     private fun sameBytes(a: File, b: File): Boolean {
         if (a.length() != b.length()) return false
-        val one = ByteArray(16_384)
-        val two = ByteArray(16_384)
+        val one = ByteArray(16_384) // fixed: comparison buffer only
+        val two = ByteArray(one.size)
         a.inputStream().use { first ->
             b.inputStream().use { second ->
                 while (true) {

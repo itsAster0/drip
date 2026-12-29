@@ -98,7 +98,7 @@ internal class Shelf private constructor(private val context: Context) {
 
     /** The new pictures take the place of the old ones all at once, or not at all. */
     @Synchronized
-    fun put(name: String, pictures: List<Picture>) {
+    fun put(name: String, pictures: List<Picture>, rest: Long) {
         folder.mkdirs()
         val new = JSONArray()
         val copied = HashMap<String, String>()
@@ -116,7 +116,7 @@ internal class Shelf private constructor(private val context: Context) {
         }
         val list = list(name)
         val out = list.startWrite()
-        out.write(JSONObject().put("drawn", System.currentTimeMillis()).put("pictures", new).toString().encodeToByteArray())
+        out.write(JSONObject().put("drawn", System.currentTimeMillis()).put("rest", rest).put("pictures", new).toString().encodeToByteArray())
         list.finishWrite(out)
         val used = copied.values.toSet()
         folder.listFiles { it -> it.name.startsWith("${id(name)}-") && it.name !in used }?.forEach(File::delete)
@@ -134,6 +134,7 @@ internal class Shelf private constructor(private val context: Context) {
             all.getJSONObject(at).run {
                 val taps = getJSONArray("taps")
                 val each = List(taps.length()) { tap ->
+                    // fixed: the places in the list that `put` writes
                     taps.getJSONArray(tap).run { Tap(getString(0), getString(1), getDouble(2), getDouble(3), getDouble(4), getDouble(5)) }
                 }
                 Kept(Place(getDouble("width"), getDouble("height"), getBoolean("dark")), getLong("from"), getString("file"), getString("words"), each)
@@ -171,6 +172,7 @@ internal class Shelf private constructor(private val context: Context) {
 
     /** The one for this size, or for the closest that was drawn. */
     private fun now(all: List<Kept>, size: SizeF, dark: Boolean): Kept {
+        // fixed: the mode only counts among those with the same size
         val far = { it: Kept -> abs(it.place.width - size.width) + abs(it.place.height - size.height) + if (it.place.dark == dark) 0.0 else 0.1 }
         val least = all.minOf(far)
         val scenes = all.filter { far(it) == least }
@@ -179,8 +181,9 @@ internal class Shelf private constructor(private val context: Context) {
     }
 
     private fun views(name: String, all: List<Kept>, sizes: List<SizeF>): RemoteViews {
-        // Android takes six bytes for each pixel of the display in one go, and refuses what is more.
+        // fixed: Android takes six bytes for each pixel of the display in one go, and refuses what is more.
         val room = metrics.widthPixels.toLong() * metrics.heightPixels * 5
+        // fixed: a pixel has four bytes
         fun bytes(sizes: List<SizeF>) = sizes.sumOf { (it.width * metrics.density).toLong() * (it.height * metrics.density).toLong() * 4 }
         val both = Build.VERSION.SDK_INT >= 31 && bytes(sizes) * 2 <= room
         val some = if (bytes(sizes) <= room) sizes else sizes.take(1)
@@ -268,8 +271,8 @@ internal class Shelf private constructor(private val context: Context) {
         val over = placed().filter { name -> kept(name).map { it.from }.distinct().let { all -> all.size > 1 && all.all { it <= now } } }
         if (over.isEmpty()) return
         // One whose scenes are all short doesn't keep the phone awake.
-        val last = over.minOf { read(it)?.optLong("drawn") ?: 0 }
-        drawSoon((last + PAUSE - now).coerceIn(0, PAUSE))
+        val soon = over.minOf { name -> read(name)?.run { (optLong("drawn") + optLong("rest") - now).coerceIn(0, optLong("rest")) } ?: 0 }
+        drawSoon(soon)
     }
 
     /** Android starts the app for it, without a screen. */
@@ -285,9 +288,8 @@ internal class Shelf private constructor(private val context: Context) {
     companion object {
         private const val CLASS = "plugin.widgets_android.Widget_"
         const val JOB = 0x44725769
-        private const val MOST_SIZES = 4
-        private const val WINDOW = 10 * 60_000L
-        private const val PAUSE = 15 * 60_000L
+        private const val MOST_SIZES = 4 // fixed: each is a picture, and Android takes only so much of them
+        private const val WINDOW = 10 * 60_000L // fixed: Android's own rule
 
         val later = Executors.newSingleThreadExecutor { run -> Thread(run, "widgets").apply { isDaemon = true } }
 

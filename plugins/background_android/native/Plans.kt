@@ -193,13 +193,15 @@ internal class Plans private constructor(private val context: Context) {
     companion object {
         /** The first of our numbers, far from those that people pick. Each job has two: for `every`, and for a moment. */
         private const val FIRST = 0x44726970
+
+        // fixed: the middle between one day and the next
         const val HALF_A_DAY = 12 * 60 * 60_000L
 
         /** So much later than its moment a job may come, when Android has no other reason to wait. */
-        const val LATE = 4 * 60_000L
+        const val LATE = 4 * 60_000L // fixed: measured with how late Android is
 
         /** With two alarms in an hour, one job is 26 minutes late at most with this. More and less of it are both worse. */
-        const val TWO_AN_HOUR = 35 * 60_000L
+        const val TWO_AN_HOUR = 35 * 60_000L // fixed: measured, as it says above
 
         private var one: Plans? = null
 
@@ -218,6 +220,7 @@ internal class Plans private constructor(private val context: Context) {
          * comes sooner, because it was awake anyway, there is a next step, which is less than half as long. None is made in the last [direct].
          */
         fun step(moment: Long, now: Long, direct: Long = 0) =
+            // fixed: from Android's three quarters
             if (moment - now <= direct) moment else minOf(moment, now + (moment + LATE - now) * 4 / 7)
 
         /** The first one after [after]. An hour that the clock leaves out in spring becomes the next. */

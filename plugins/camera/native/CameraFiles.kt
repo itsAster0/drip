@@ -16,17 +16,14 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal class CameraProblem(val why: Error) : Exception()
 
-internal const val PHOTO_LIMIT = 20L * 1024 * 1024
-internal const val PHOTO_RESERVE = 2L * 1024 * 1024
 
 /**
  * Bounded private cache for photos taken by `Camera.photo`, matching `pick_android`'s rules:
- * first use in a process clears leftovers, each photo is at most 20 MiB, and completed photos
- * stay up to 200 MiB (oldest evicted first).
+ * first use in a process clears leftovers, and completed photos are evicted oldest first.
  */
-internal class PhotoShelf(private val room: Long = 200L * 1024 * 1024) {
+internal class PhotoShelf {
     private val kept = ArrayDeque<Pair<File, Long>>()
-    private val inFlight = HashSet<File>()
+    private val inFlight = HashMap<File, Long>()
     private var used = 0L
     private var started = false
 
@@ -34,7 +31,7 @@ internal class PhotoShelf(private val room: Long = 200L * 1024 * 1024) {
         @Synchronized get() = inFlight.size
 
     @Synchronized
-    fun begin(cache: File): File {
+    fun begin(cache: File, bytes: Long, reserve: Long, parallel: Long): File {
         val root = File(cache, "camera")
         if (!started) {
             if (!root.deleteRecursively()) throw CameraProblem(Error.Full)
@@ -42,22 +39,23 @@ internal class PhotoShelf(private val room: Long = 200L * 1024 * 1024) {
         }
         val dir = File(root, "pending")
         dir.mkdirs()
-        if (inFlight.size >= 3) throw CameraProblem(Error.Failed("Another photo is still in progress"))
-        if (root.usableSpace < PHOTO_LIMIT * (inFlight.size + 1) + PHOTO_RESERVE) throw CameraProblem(Error.Full)
+        if (inFlight.size >= parallel) throw CameraProblem(Error.Failed("Another photo is still in progress"))
+        if (root.usableSpace - inFlight.values.sum() - reserve < bytes) throw CameraProblem(Error.Full)
         val file = File(dir, "${UUID.randomUUID()}.jpg")
         if (!file.createNewFile()) throw CameraProblem(Error.Full)
-        inFlight.add(file)
+        inFlight[file] = bytes
         return file
     }
 
     @Synchronized
-    fun commit(cache: File, temp: File, bytes: Long, source: File = temp): File {
+    fun commit(cache: File, temp: File, bytes: Long, room: Long, source: File = temp): File {
         inFlight.remove(temp)
         val root = File(cache, "camera")
         val keptDir = File(root, "photos").apply { mkdirs() }
         val dest = File(keptDir, "${UUID.randomUUID()}.jpg")
         try {
-            val size = maxOf(bytes, 4096L)
+            val size = maxOf(bytes, 4096L) // fixed: minimum disk block charge
+            if (size > room) throw CameraProblem(Error.Full)
             while (used + size > room && kept.isNotEmpty()) {
                 val (old, cost) = kept.first()
                 if (!old.delete()) throw CameraProblem(Error.Full)

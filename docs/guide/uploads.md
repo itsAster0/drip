@@ -74,6 +74,6 @@ test "choose a photo, fail once and try again" {
 ```
 
 - Pass `max_side` or `max_size` to `Pick.photo` or `Pick.photos` to shrink camera photos, apply rotation and take out EXIF location (GPS).
-- Send up to 10 files (including PDFs from `Pick.file(["application/pdf"])`) with `Http.upload`. For a signed URL expecting the file alone as the body, call `Http.put(url, doc.image, doc.mime)`.
-- Check file sizes upfront with `limit` (or `settings http { upload: 10 MB  send_wait: 3m }` in `app.drip`) so oversized files fail before sending rather than hitting a mid-stream close.
+- Send up to 10 files by default (`http.file_count`) with `Http.upload` (including PDFs from `Pick.file(["application/pdf"])`). For a signed URL expecting the file alone as the body, call `Http.put(url, doc.image, doc.mime)`.
+- Check file sizes upfront with `limit` (or `settings http { upload: 10 MB  send_wait: 3m  file_count: 20 }` in `app.drip`) so oversized files fail before sending rather than hitting a mid-stream close.
 - Picked files are `private Image`: they stream directly from disk, go only to hosts in `needs`, and never follow cross-host redirects. See [uploads.md](../uploads.md).

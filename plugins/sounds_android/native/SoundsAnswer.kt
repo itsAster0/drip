@@ -14,12 +14,8 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.provider.Settings
 import drip.plugin.App
+import plugin.sounds.Limits
 import plugin.sounds.Sounds
-
-private const val VOICES = 4
-
-/** A cue that comes later than this after its tap would sound like a mistake. */
-private const val LATE = 250L
 
 private data class Clip(val id: Int, val millis: Long)
 
@@ -33,6 +29,10 @@ class SoundsAnswer(private val app: App) : Sounds {
     // The last cue that was asked for while it was loading, and until when it may still begin.
     private var waiting: Pair<String, Long>? = null
 
+    private var limits: Limits? = null
+
+    override fun setup(limits: Limits) = app.main { this.limits = limits }
+
     override fun play(name: String) {
         val screen = app.activity ?: return
         app.main {
@@ -43,26 +43,27 @@ class SoundsAnswer(private val app: App) : Sounds {
     // SoundPool replaces an old voice on overflow. Keep end times to drop the new one instead.
     internal fun playNow(name: String): Int {
         if (app.activity?.hasWindowFocus() != true) return 0
-        if (pool == null) app.whileVisible(::start)
+        val limits = limits ?: return 0
+        if (pool == null) app.whileVisible { start(limits) }
         if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || audio.mode != AudioManager.MODE_NORMAL ||
             Settings.System.getInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, 1) == 0
         ) return 0
         val now = SystemClock.elapsedRealtime()
         val clip = ready[name]
-        waiting = if (clip == null) name to now + LATE else null
+        waiting = if (clip == null) name to now + limits.late else null
         if (clip == null) return 0
         voices.values.removeAll { it <= now }
-        if (voices.size >= VOICES) return 0
+        if (voices.size >= limits.voices) return 0
         val stream = pool?.play(clip.id, 1f, 1f, 1, 0, 1f) ?: return 0
         if (stream != 0) voices[stream] = now + clip.millis
         return stream
     }
 
-    private fun start(): () -> Unit {
+    private fun start(limits: Limits): () -> Unit {
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        val sounds = SoundPool.Builder().setMaxStreams(VOICES).setAudioAttributes(attributes).build()
+        val sounds = SoundPool.Builder().setMaxStreams(limits.voices.toInt()).setAudioAttributes(attributes).build()
         pool = sounds
         val noisy = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -73,7 +74,7 @@ class SoundsAnswer(private val app: App) : Sounds {
         context.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         val thread = HandlerThread("Load sounds").apply { start() }
         val worker = Handler(thread.looper)
-        worker.post { load(sounds) }
+        worker.post { load(sounds, limits) }
         return {
             context.unregisterReceiver(noisy)
             waiting = null
@@ -86,7 +87,7 @@ class SoundsAnswer(private val app: App) : Sounds {
         }
     }
 
-    private fun load(sounds: SoundPool) {
+    private fun load(sounds: SoundPool, limits: Limits) {
         // The listener and load calls share this looper, so even a fast callback finds its name.
         val pending = mutableMapOf<Int, Pair<String, Long>>()
         sounds.setOnLoadCompleteListener { _, id, status ->
@@ -103,10 +104,10 @@ class SoundsAnswer(private val app: App) : Sounds {
         val files = try { assets.list("sounds") ?: return } catch (_: Exception) { return }
         var encoded = 0L
         var decoded = 0L
-        for (file in files.take(12)) {
+        for (file in files.take(limits.files.toInt())) {
             try {
                 assets.openFd("sounds/$file").use { fd ->
-                    if (fd.length !in 1..524288L || encoded + fd.length > 3 * 1024 * 1024) return@use
+                    if (fd.length !in 1..limits.each || encoded + fd.length > limits.encoded) return@use
                     val reader = MediaExtractor()
                     val format = try {
                         reader.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
@@ -117,14 +118,16 @@ class SoundsAnswer(private val app: App) : Sounds {
                     val us = format.getLong(MediaFormat.KEY_DURATION)
                     val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    if (us !in 1..3_000_000L || rate !in 1..384000 || channels !in 1..32) return@use
+                    if (us !in 1..limits.length * 1000 || rate !in 1..limits.rate || channels !in 1..limits.channels) return@use
+                    // fixed: round microseconds up to frames, with two bytes per sample
                     val pcm = ((us * rate + 999999) / 1000000) * channels * 2
-                    if (pcm >= 1_000_000 || decoded + pcm > 4 * 1024 * 1024) return@use
+                    // fixed: SoundPool truncates a sample at one megabyte
+                    if (pcm >= 1_000_000 || decoded + pcm > limits.decoded) return@use
                     val id = sounds.load(fd, 1)
                     if (id != 0) {
                         encoded += fd.length
                         decoded += pcm
-                        pending[id] = file.substringBeforeLast('.') to ((us + 999) / 1000)
+                        pending[id] = file.substringBeforeLast('.') to ((us + 999) / 1000) // fixed: round microseconds up to milliseconds
                     }
                 }
             } catch (_: Exception) {

@@ -25,7 +25,7 @@ fn follow(to: Connected<[bus.Stop]>) -> nil! {
 - All screens share one connection. It ends with the last one and when the app goes to the back, and then begins anew. So connect first, then ask for everything.
 - While it's connected, `loading` and `is_old` are false. When it's gone, the value stays, `is_old` is true, `error` says why, and it tries again like any source, after 2 seconds at first.
 - `Lines.next` gives all that came since the last time. So count or keep each one there, and `give` once.
-- No `fresh for` and no `.get()`. `.refresh()` connects again. `to` can't leave the block.
+- No `fresh for` and no `.get()`. `.refresh()` connects again. `to` can't leave the block. Change limits with `settings lines { quiet: 2m  connect: 20s }` or on `Lines.open`.
 
 | The server sends | What the loop gives |
 |---|---|

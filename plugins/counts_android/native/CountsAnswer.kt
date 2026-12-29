@@ -14,7 +14,7 @@ class CountsAnswer(app: App) : Counts {
         core.enqueue { core.awaitSettings() }
     }
 
-    override fun begin(phones: Phones, ask: Boolean) = core.enqueue { core.begin(phones, ask) }
+    override fun begin(phones: Phones, ask: Boolean, interval: Long, retry: Long, backoff: Long, timeout: Long) = core.enqueue { core.begin(phones, ask, interval, retry, backoff, timeout) }
 
     override fun allow(yes: Boolean) = core.allowAsync(yes)
 

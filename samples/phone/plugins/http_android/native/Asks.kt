@@ -47,10 +47,6 @@ internal class BytesBody(override val type: String, private val body: ByteArray,
 /** There is no answer. The kind of [why] says whether the server may have got it: `Offline` is only for what never reached it. */
 internal class Broken(val why: Error) : Exception()
 
-private const val CONNECT = 15_000
-private const val READ = 30_000
-private const val REDIRECTS = 5
-
 /** Shared daemon watch for stalled request-body writes; never started when an app only makes GET calls. */
 private val writeWatch: ScheduledExecutorService by lazy {
     ScheduledThreadPoolExecutor(1) { task ->
@@ -78,7 +74,7 @@ private class ProgressStream(private val inner: OutputStream, private val lastPr
 }
 
 /** Waits for the answer, on a thread for slow work, or throws [Broken]. With a [body] it sends [Body.method]. [most] is how many bytes may come. */
-internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: String = "", connect: Int = CONNECT, wait: Int = READ, redirects: Int = REDIRECTS, headers: Map<String, String> = emptyMap(), query: Map<String, String> = emptyMap()): Answered =
+internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: String = "", connect: Int, wait: Int, redirects: Int, headers: Map<String, String> = emptyMap(), query: Map<String, String> = emptyMap()): Answered =
     fetch(call, url, body, cookies, connect, wait, redirects, headers, query) { connection, jar, status, at ->
         val bytes = ByteArrayOutputStream()
         if (!connection.copyBody(status, most, bytes)) throw Broken(Error.Failed("The answer is too long"))
@@ -86,8 +82,8 @@ internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: S
     }
 
 /** Streams a `GET` answer straight into [into] when its status is 200, and returns the status. */
-internal fun askInto(call: Tries<*>, url: String, most: Int, into: File): Int =
-    fetch(call, url, null, "") { connection, _, status, _ ->
+internal fun askInto(call: Tries<*>, url: String, most: Int, into: File, connect: Int, wait: Int, redirects: Int): Int =
+    fetch(call, url, null, "", connect, wait, redirects) { connection, _, status, _ ->
         if (status == 200) {
             val ok = into.outputStream().use { out -> connection.copyBody(status, most, out) }
             if (!ok) throw Broken(Error.Failed("The answer is too long"))
@@ -102,9 +98,9 @@ private fun <T> fetch(
     url: String,
     initialBody: Body?,
     cookies: String,
-    connect: Int = CONNECT,
-    wait: Int = READ,
-    redirects: Int = REDIRECTS,
+    connect: Int,
+    wait: Int,
+    redirects: Int,
     headers: Map<String, String> = emptyMap(),
     query: Map<String, String> = emptyMap(),
     read: (HttpURLConnection, Cookies, Int, URL) -> T,
@@ -179,7 +175,7 @@ private fun <T> fetch(
                         } else {
                             arm(waitNs - idle)
                         }
-                    }, delayNs.coerceAtLeast(1_000_000L), TimeUnit.NANOSECONDS)
+                    }, delayNs.coerceAtLeast(1_000_000L), TimeUnit.NANOSECONDS) // fixed: millisecond timer resolution
                     scheduled.set(future)
                     if (writeDone.get() || gone.get()) future.cancel(false)
                 }
@@ -239,6 +235,7 @@ private val TAKEN = setOf("host", "cookie", "content-type", "content-length", "t
 
 /** Nothing that would begin another line. */
 private fun isHeader(name: String, value: String) =
+    // fixed: ASCII digits in an HTTP header name
     name.isNotEmpty() && name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' } &&
         name.lowercase() !in TAKEN && value.all { it in ' '..'~' }
 
@@ -252,7 +249,7 @@ private fun HttpURLConnection.copyBody(status: Int, most: Int, out: OutputStream
     var total = 0
     // `errorStream` has the page of a 404, and is null when there is none.
     (if (status >= 400) errorStream else inputStream)?.use { body ->
-        val piece = ByteArray(16_384)
+        val piece = ByteArray(16_384) // fixed: copy buffer only
         while (true) {
             val count = body.read(piece)
             if (count < 0) break

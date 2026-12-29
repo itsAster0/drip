@@ -29,10 +29,7 @@ import plugin.sockets.Socket
 import plugin.sockets.Sockets
 
 /** Per-message overhead so empty messages cannot fill memory without limit. */
-private const val EACH_OVERHEAD = 32
-private const val MAX_HANDSHAKE_HEADER = 16_384
-private const val MAX_PROXY_HEADER = 8_192
-private const val CLOSE_GRACE_MS = 2_000L
+private const val EACH_OVERHEAD = 32 // fixed: charge for the queue entry even for empty messages
 
 /** Test hook allowing local TLS test servers without mutating global `SSLContext`. */
 internal class TlsConfig(
@@ -62,12 +59,15 @@ class SocketsAnswer internal constructor(
         quiet: Long,
         ping: Long,
         message: Long,
+        grace: Long,
+        handshake: Long,
+        proxy: Long,
     ) {
         val target = parseWssUrl(url) ?: return call.fail(Error.Denied)
         if (!headers.all { (k, v) -> isValidHeader(k, v) }) {
             return call.fail(Error.Failed("The connection has a header that can't be sent"))
         }
-        val maxMessage = message.coerceIn(1024L, 16L * 1024L * 1024L).toInt()
+        val maxMessage = message.coerceIn(1024L, 16L * 1024L * 1024L).toInt() // fixed: bounds of the message setting protect frame allocations
         val conn = Connection(
             app = app,
             tls = tls,
@@ -78,6 +78,9 @@ class SocketsAnswer internal constructor(
             quietMs = quiet.coerceAtLeast(1L),
             pingMs = ping.coerceAtLeast(0L),
             maxMessage = maxMessage,
+            grace = grace.coerceAtLeast(0L),
+            handshakeBytes = handshake.coerceIn(1L, 1024L * 1024).toInt(),
+            proxyBytes = proxy.coerceIn(1L, 1024L * 1024).toInt(),
             openCall = call,
             onDone = { all.remove(call.number) },
         )
@@ -107,7 +110,7 @@ class SocketsAnswer internal constructor(
 }
 
 internal data class WssTarget(val host: String, val port: Int, val target: String) {
-    val hostHeader: String get() = if (port == 443) host else "$host:$port"
+    val hostHeader: String get() = if (port == 443) host else "$host:$port" // fixed: default TLS port
 }
 
 internal fun parseWssUrl(url: String): WssTarget? {
@@ -127,15 +130,15 @@ internal fun parseWssUrl(url: String): WssTarget? {
     val port: Int
     if (colon < 0) {
         host = authority.lowercase()
-        port = 443
+        port = 443 // fixed: default TLS port
     } else {
         if (authority.indexOf(':', colon + 1) >= 0) return null
         host = authority.substring(0, colon).lowercase()
         val portStr = authority.substring(colon + 1)
-        if (portStr.isEmpty() || portStr.startsWith('0') || !portStr.all { it in '0'..'9' }) return null
-        port = portStr.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        if (portStr.isEmpty() || portStr.startsWith('0') || !portStr.all { it in '0'..'9' }) return null // fixed: decimal TCP port
+        port = portStr.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null // fixed: decimal TCP port
     }
-    if (host.isEmpty() || host.length > 253 || host.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' && it != '.' }) return null
+    if (host.isEmpty() || host.length > 253 || host.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' && it != '.' }) return null // fixed: DNS host syntax
     return WssTarget(host, port, pathAndQuery)
 }
 
@@ -165,6 +168,9 @@ private class Connection(
     private val quietMs: Long,
     private val pingMs: Long,
     private val maxMessage: Int,
+    private val grace: Long,
+    private val handshakeBytes: Int,
+    private val proxyBytes: Int,
     private val openCall: Tries<Unit>,
     private val onDone: () -> Unit,
 ) {
@@ -335,9 +341,9 @@ private class Connection(
             }
             engine = ssl
             val session = ssl.session
-            val netIn = ByteBuffer.allocate(maxOf(session.packetBufferSize, 16_384))
-            val netOut = ByteBuffer.allocate(maxOf(session.packetBufferSize, 16_384))
-            val appIn = ByteBuffer.allocate(maxOf(session.applicationBufferSize, 16_384))
+            val netIn = ByteBuffer.allocate(maxOf(session.packetBufferSize, 16_384)) // fixed: TLS record buffers
+            val netOut = ByteBuffer.allocate(maxOf(session.packetBufferSize, 16_384)) // fixed: TLS record buffers
+            val appIn = ByteBuffer.allocate(maxOf(session.applicationBufferSize, 16_384)) // fixed: TLS record buffers
 
             val io = TlsIo(channel, selector, key, ssl, netIn, netOut, appIn)
             io.handshake(connectDeadline) { cancelled }
@@ -456,7 +462,7 @@ private class Connection(
                 selector.selectedKeys().clear()
             }
         }
-        val buf = ByteArray(MAX_PROXY_HEADER)
+        val buf = ByteArray(proxyBytes)
         var got = 0
         val single = ByteBuffer.allocate(1)
         while (true) {
@@ -474,18 +480,18 @@ private class Connection(
             }
             if (got >= buf.size) throw Broken(Error.Failed("The proxy answer is too long"))
             buf[got++] = single.get(0)
-            if (got >= 4 && buf[got - 4] == '\r'.code.toByte() && buf[got - 3] == '\n'.code.toByte() &&
+            if (got >= 4 && buf[got - 4] == '\r'.code.toByte() && buf[got - 3] == '\n'.code.toByte() && // fixed: HTTP CRLF pair
                 buf[got - 2] == '\r'.code.toByte() && buf[got - 1] == '\n'.code.toByte()
             ) break
         }
         key.interestOps(0)
         val statusLine = String(buf, 0, got, Charsets.US_ASCII).substringBefore("\r\n")
         val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
-        if (code != 200) throw Broken(Error.Failed("The proxy refused the connection (${code ?: 0})"))
+        if (code != 200) throw Broken(Error.Failed("The proxy refused the connection (${code ?: 0})")) // fixed: HTTP CONNECT success
     }
 
     private fun buildHandshakeRequest(wsKey: String): ByteArray {
-        val sb = StringBuilder(256)
+        val sb = StringBuilder(256) // fixed: initial buffer capacity
         sb.append("GET ").append(target.target).append(" HTTP/1.1\r\n")
         sb.append("Host: ").append(target.hostHeader).append("\r\n")
         sb.append("Upgrade: websocket\r\n")
@@ -503,17 +509,17 @@ private class Connection(
     }
 
     private fun readHandshakeResponse(io: TlsIo, expectedAccept: String, deadline: Long) {
-        val headerBytes = ByteArray(MAX_HANDSHAKE_HEADER)
+        val headerBytes = ByteArray(handshakeBytes)
         var got = 0
         var headerEnd = -1
         while (headerEnd < 0) {
             io.appIn.flip()
             while (io.appIn.hasRemaining()) {
-                if (got >= MAX_HANDSHAKE_HEADER) throw Broken(Error.Failed("The server answer is too long"))
+                if (got >= handshakeBytes) throw Broken(Error.Failed("The server answer is too long"))
                 headerBytes[got++] = io.appIn.get()
-                if (got >= 4 &&
-                    headerBytes[got - 4] == '\r'.code.toByte() &&
-                    headerBytes[got - 3] == '\n'.code.toByte() &&
+                if (got >= 4 && // fixed: HTTP CRLF pair
+                    headerBytes[got - 4] == '\r'.code.toByte() && // fixed: HTTP CRLF pair
+                    headerBytes[got - 3] == '\n'.code.toByte() && // fixed: HTTP CRLF pair
                     headerBytes[got - 2] == '\r'.code.toByte() &&
                     headerBytes[got - 1] == '\n'.code.toByte()
                 ) {
@@ -528,7 +534,7 @@ private class Connection(
                 }
             }
         }
-        val text = String(headerBytes, 0, headerEnd - 4, Charsets.ISO_8859_1)
+        val text = String(headerBytes, 0, headerEnd - 4, Charsets.ISO_8859_1) // fixed: HTTP CRLF pair
         val lines = text.split("\r\n")
         val statusParts = lines.firstOrNull()?.split(' ') ?: emptyList()
         if (statusParts.size < 2 || !statusParts[0].equals("HTTP/1.1", ignoreCase = true)) {
@@ -627,11 +633,11 @@ private class Connection(
                         val replyCode = ev.code?.takeIf(::isValidSendCloseCode) ?: 1000
                         FrameEncoder.encodeClose(replyCode, "")?.let { enqueueControl(it, isClose = true) }
                         closeSent = true
-                        closeDeadline = nowMs() + CLOSE_GRACE_MS
+                        closeDeadline = nowMs() + grace
                     }
                     if (endReason == null) {
                         endReason = if (scriptClosed) Error.Offline
-                        else Error.Failed("The server closed the connection (${ev.code ?: 1005})")
+                        else Error.Failed("The server closed the connection (${ev.code ?: 1005})") // fixed: WebSocket close codes
                     }
                 }
                 is FrameEvent.ProtocolError -> {
@@ -639,7 +645,7 @@ private class Connection(
                     if (!closeSent) {
                         FrameEncoder.encodeClose(ev.closeCode, "")?.let { enqueueControl(it, isClose = true) }
                         closeSent = true
-                        closeDeadline = nowMs() + CLOSE_GRACE_MS
+                        closeDeadline = nowMs() + grace
                     }
                     if (endReason == null) endReason = ev.why
                 }
@@ -649,7 +655,7 @@ private class Connection(
         fun drainAppIn(): Boolean {
             if (io.appIn.position() == 0) return true
             io.appIn.flip()
-            val scratch = ByteArray(minOf(io.appIn.remaining(), 8192))
+            val scratch = ByteArray(minOf(io.appIn.remaining(), 8192)) // fixed: initial buffer capacity
             while (io.appIn.hasRemaining() && !peerClosed && !shouldPauseRead()) {
                 val n = minOf(io.appIn.remaining(), scratch.size)
                 io.appIn.get(scratch, 0, n)
@@ -668,7 +674,7 @@ private class Connection(
                 activeOut = controlOut.removeFirst()
                 if (activeOut!!.isClose) {
                     closeSent = true
-                    if (closeDeadline == Long.MAX_VALUE) closeDeadline = nowMs() + CLOSE_GRACE_MS
+                    if (closeDeadline == Long.MAX_VALUE) closeDeadline = nowMs() + grace
                 }
                 return@synchronized activeOut
             }
@@ -775,7 +781,7 @@ private class Connection(
                 continue
             }
             if (!closeSent && !paused && now - lastActivity >= quietMs) {
-                FrameEncoder.encodeClose(1001, "")?.let {
+                FrameEncoder.encodeClose(1001, "")?.let { // fixed: WebSocket close codes
                     runCatching {
                         io.wrapStep(ByteBuffer.wrap(it))
                         io.flushNetOut()
@@ -1008,7 +1014,7 @@ private class TlsIo(
 
 private fun isIpLiteral(host: String): Boolean =
     ':' in host || host.split('.').let { parts ->
-        parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.all { it in '0'..'9' } && (p.toIntOrNull() ?: -1) in 0..255 }
+        parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.all { it in '0'..'9' } && (p.toIntOrNull() ?: -1) in 0..255 } // fixed: IPv4 octets
     }
 
 private fun nowMs(): Long = System.nanoTime() / 1_000_000L

@@ -11,7 +11,7 @@ import plugin.network.Probe
 class ProbeAnswer(private val app: App) : Probe {
     override fun to(call: Call<Unit>, url: String) = call.main {
         val address = runCatching { URL(url) }.getOrNull()
-        if (url.length > 2048 || url.any { it <= ' ' || it == '\\' } || address == null ||
+        if (url.any { it <= ' ' || it == '\\' } || address == null ||
             address.userInfo != null || address.ref != null || !address.isOn(call.hosts)) {
             app.trouble("Probe.to needs an HTTPS address on the app's declared host")
         } else {
@@ -28,14 +28,14 @@ class ProbeAnswer(private val app: App) : Probe {
 }
 
 /** No redirects, response body, saved result or custom trust policy. Even a 404 proves the server answered. */
-internal fun answered(address: URL): Boolean {
+internal fun answered(address: URL, wait: Int): Boolean {
     val request = address.openConnection() as HttpsURLConnection
     return try {
         request.instanceFollowRedirects = false
         request.useCaches = false
         request.requestMethod = "HEAD"
-        request.connectTimeout = 2000
-        request.readTimeout = 2000
+        request.connectTimeout = wait
+        request.readTimeout = wait
         request.responseCode in 100..599
     } finally {
         request.disconnect()

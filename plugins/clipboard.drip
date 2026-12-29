@@ -1,16 +1,21 @@
+pub settings {
+  /// The longest text, both ways. Android itself can't take more than about a million bytes.
+  most: int = 100000 from 1 to 400000
+}
+
 pub effect Clipboard {
   /// True when the app should show "Copied" itself. With secret, Android 13 and later hide the preview.
-  copy(words: text, secret: bool = false) -> bool!
+  copy(words: text, secret: bool = false, most: int = settings.most) -> bool!
   /// Ask only on a tap. Nothing or a non-text item gives nil.
-  read() -> text?!
+  read(most: int = settings.most) -> text?!
 }
 
 state copied: text? = nil
 
 test answer Clipboard {
-  copy(words: text, secret: bool) -> bool! {
+  copy(words: text, secret: bool, most: int) -> bool! {
     copied = words
     return true
   }
-  read() -> text?! { copied }
+  read(most: int) -> text?! { copied }
 }

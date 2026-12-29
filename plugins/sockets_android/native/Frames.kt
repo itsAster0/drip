@@ -1,3 +1,4 @@
+// fixed values: RFC 6455 frame format and close codes
 package plugin.sockets_android
 
 import drip.plugin.Error

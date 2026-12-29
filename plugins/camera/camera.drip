@@ -1,3 +1,34 @@
+pub settings {
+  /// Most input bytes per call.
+  bytes: size = 20 MB from 1 KB to 512 MB
+  /// Free disk space to leave.
+  reserve: size = 2 MB from 0 KB to 512 MB
+  /// Space for completed files, oldest removed first.
+  cache: size = 200 MB from 4 KB to 2048 MB
+  /// Most calls writing files at once.
+  parallel: int = 3 from 1 to 32
+  /// Shortest time between frames read for codes.
+  interval: duration = 67ms from 1ms to 5s
+  /// Time out of sight before repeating a code.
+  cooldown: duration = 2s from 0ms to 1m
+  /// Time for two line barcode readings to agree.
+  confirm: duration = 1s from 1ms to 1m
+  /// How many recent codes to remember.
+  remember: int = 32 from 1 to 4096
+  /// Times to retry a busy camera.
+  retries: int = 3 from 0 to 10
+  /// First retry delay, doubled after each try.
+  retry: duration = 1s from 1ms to 1m
+  /// Preferred camera width in pixels.
+  frame_width: int = 1280 from 1 to 8192
+  /// Preferred camera height in pixels.
+  frame_height: int = 720 from 1 to 8192
+  /// Prefer camera widths up to this many pixels.
+  max_width: int = 1920 from 1 to 8192
+  /// Prefer camera heights up to this many pixels.
+  max_height: int = 1080 from 1 to 8192
+}
+
 /// Which camera lens to open.
 pub enum Facing { Back, Front }
 
@@ -36,13 +67,40 @@ pub type Words {
   failed: text = "Camera could not start"
 }
 
+/// How photos are kept.
+pub type Limits {
+  bytes: int = settings.bytes
+  reserve: int = settings.reserve
+  cache: int = settings.cache
+  parallel: int = settings.parallel
+}
+
+/// How the preview opens the camera and reads codes.
+pub type Reading {
+  interval: duration = settings.interval
+  cooldown: duration = settings.cooldown
+  confirm: duration = settings.confirm
+  remember: int = settings.remember
+  retries: int = settings.retries
+  retry: duration = settings.retry
+  frame_width: int = settings.frame_width
+  frame_height: int = settings.frame_height
+  max_width: int = settings.max_width
+  max_height: int = settings.max_height
+}
+
 pub effect Camera {
   /// Asks for camera permission before showing `camera.preview`. Fails with `.Denied` on refusal.
   allow() -> nil!
   /// Takes a photo with the phone's camera app. Dismissal gives `nil`.
   /// `max_side` scales photos so neither side exceeds it in pixels (64–16384); `max_size` lowers JPEG quality to fit within this many bytes (4 KB–20 MB).
   /// Either one re-encodes as JPEG, applies EXIF rotation and strips all EXIF metadata (including GPS).
-  photo(facing: Facing = .Back, max_side: int = 0, max_size: int = 0) -> Photo?!
+  photo(
+    facing: Facing = .Back,
+    max_side: int = 0,
+    max_size: int = 0,
+    limits: Limits = Limits { }
+  ) -> Photo?!
   /// Whether that lens has a flash unit usable as a torch. Needs no permission.
   has_torch(facing: Facing = .Back) -> bool
   on code: Code
@@ -62,6 +120,7 @@ pub view preview(
   torch: bool = false,
   paused: bool = false,
   kinds: [Kind] = [.Qr],
+  reading: Reading = Reading { },
   on_state: (State) -> nil = no_state,
   on_code: (Code) -> nil = no_code
 ) {
@@ -75,6 +134,7 @@ pub view preview(
     torch:,
     paused:,
     kinds:,
+    reading:,
     on_state:,
     on_code:,
     width: .fill,
@@ -147,7 +207,12 @@ fn status_text(status: State, words: Words) -> text {
 
 test answer Camera {
   allow() -> nil! { }
-  photo(facing: Facing, max_side: int, max_size: int) -> Photo?! { nil }
+  photo(
+    facing: Facing,
+    max_side: int,
+    max_size: int,
+    limits: Limits
+  ) -> Photo?! { nil }
   has_torch(facing: Facing) -> bool { true }
 }
 

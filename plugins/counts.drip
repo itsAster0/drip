@@ -11,6 +11,14 @@ pub enum Phones {
 }
 
 pub settings {
+  /// Time between regular reports.
+  interval: duration = 24h from 1m to 168h
+  /// Shortest wait between attempts.
+  retry: duration = 1m from 1s to 1h
+  /// Longest wait after failures, at least retry.
+  backoff: duration = 1h from 1s to 24h
+  /// Time to connect or wait for a reply.
+  timeout: duration = 10s from 1ms to 5m
   /// Choose how long a phone id lasts, or send none.
   phones: Phones = .Month
   /// Wait for consent before recording or sending anything.
@@ -18,7 +26,14 @@ pub settings {
 }
 
 pub effect Counts {
-  begin(phones: Phones, ask: bool)
+  begin(
+    phones: Phones,
+    ask: bool,
+    interval: duration = settings.interval,
+    retry: duration = settings.retry,
+    backoff: duration = settings.backoff,
+    timeout: duration = settings.timeout
+  )
   /// Persists whether counts may be recorded and sent. `false` removes the id and clears queued counts.
   allow(yes: bool)
   /// Whether counts are currently allowed.
@@ -36,7 +51,14 @@ state consent: bool? = nil
 state custom_server = ""
 
 test answer Counts {
-  begin(phones: Phones, ask: bool) { }
+  begin(
+    phones: Phones,
+    ask: bool,
+    interval: duration,
+    retry: duration,
+    backoff: duration,
+    timeout: duration
+  ) { }
   allow(yes: bool) { consent = yes }
   allowed(ask: bool) -> bool { consent ?? !ask }
 }

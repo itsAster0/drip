@@ -1,3 +1,4 @@
+// fixed values: QR error correction
 package plugin.camera
 
 /**

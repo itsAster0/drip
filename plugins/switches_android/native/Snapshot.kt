@@ -5,6 +5,7 @@ import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
 import plugin.switches.Value
 
+// fixed values: the form of the answer, which the server keeps to as well
 internal const val MAX_BYTES = 64 * 1024
 
 private fun ByteBuffer.byte(): Int? = if (hasRemaining()) get().toInt() and 255 else null

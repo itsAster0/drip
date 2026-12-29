@@ -11,9 +11,9 @@ package plugin.camera
  *   invalidates any in-flight scan started before the reset.
  */
 internal class CodeScanner(
-    private val cooldownMs: Long = 2_000L,
-    private val confirm1dWindowMs: Long = 1_000L,
-    private val maxRemembered: Int = 32,
+    private val cooldownMs: Long,
+    private val confirm1dWindowMs: Long,
+    private val maxRemembered: Int,
 ) {
     private val qr = QrReader()
     private val barcode = BarcodeReader()
@@ -67,7 +67,7 @@ internal class CodeScanner(
             return null
         }
 
-        // Line barcodes have a weak check digit; require two separate frames within 1 second to agree.
+        // Line barcodes have a weak check digit; require two separate frames within the confirmation window to agree.
         if (found.kind !is Kind.Qr) {
             val prev = pending1d
             if (prev == found && nowMs >= pending1dMs && (nowMs - pending1dMs) <= confirm1dWindowMs) {

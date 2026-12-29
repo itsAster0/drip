@@ -23,6 +23,7 @@ import drip.plugin.Call
 import drip.plugin.Error
 import drip.plugin.Tries
 import plugin.sensors.Kind
+import plugin.sensors.Readings
 import plugin.sensors.Sensors
 import plugin.sensors.SensorsEvents
 import plugin.sensors.StepTotal
@@ -113,7 +114,7 @@ private class AndroidSensorSource(private val app: App) : SensorSource {
             runCatching { bootFile.writeText("$bootCount\n$next\n") }
             return next
         }
-        if (cachedBootSinceMs != Long.MIN_VALUE && abs(approx - cachedBootSinceMs) < 60_000L) {
+        if (cachedBootSinceMs != Long.MIN_VALUE && abs(approx - cachedBootSinceMs) < 60_000L) { // fixed: allow clock drift when Android hides the boot count
             return cachedBootSinceMs
         }
         cachedBootCount = -1
@@ -170,7 +171,7 @@ private class AndroidSensorSource(private val app: App) : SensorSource {
 }
 
 internal class ThrottleSlot<T>(
-    private val minGapMs: Long,
+    var minGapMs: Long,
     private val source: SensorSource,
     /** Whether a value says nothing new after another one. */
     private val same: (T, T) -> Boolean = { a, b -> a == b },
@@ -232,20 +233,39 @@ class SensorsAnswer internal constructor(
 ) : Sensors {
     constructor(app: App) : this(app, AndroidSensorSource(app))
 
+    private lateinit var readings: Readings
+    private fun still(a: Double, b: Double) =
+        abs(a - b) < readings.tilt_change / 10.0 // fixed: tenths of a degree
+
+    override fun setup(readings: Readings) = app.main {
+        if (::readings.isInitialized && this.readings == readings) return@main
+        resetAllSlots()
+        activeSensors.values.forEach { it() }
+        activeSensors.clear()
+        this.readings = readings
+        lightSlot.minGapMs = readings.light_gap
+        nearSlot.minGapMs = readings.near_gap
+        pressureSlot.minGapMs = readings.pressure_gap
+        rollSlot.minGapMs = readings.motion
+        pitchSlot.minGapMs = readings.motion
+        headingSlot.minGapMs = readings.heading_gap
+        reconcile()
+    }
+
     private val events = SensorsEvents(app)
     private val wanted = HashSet<String>()
     private val activeSensors = HashMap<Int, () -> Unit>()
     private var stopScreen: (() -> Unit)? = null
     private var screenOn = true
 
-    private val lightSlot = ThrottleSlot<Double>(1000L, source) { events.light(it) }
-    private val nearSlot = ThrottleSlot<Boolean>(100L, source) { events.near(it) }
-    private val pressureSlot = ThrottleSlot<Double>(1000L, source) { events.pressure(it) }
+    private val lightSlot = ThrottleSlot<Double>(0L, source) { events.light(it) }
+    private val nearSlot = ThrottleSlot<Boolean>(0L, source) { events.near(it) }
+    private val pressureSlot = ThrottleSlot<Double>(0L, source) { events.pressure(it) }
 
     // A sensor is never quite still. Without this, a phone on a table would move the page all the time.
-    private val rollSlot = ThrottleSlot<Double>(LEAN_MS, source, ::still) { events.roll(it) }
-    private val pitchSlot = ThrottleSlot<Double>(LEAN_MS, source, ::still) { events.pitch(it) }
-    private val headingSlot = ThrottleSlot<Double>(200L, source) { events.heading(it) }
+    private val rollSlot = ThrottleSlot<Double>(0L, source, ::still) { events.roll(it) }
+    private val pitchSlot = ThrottleSlot<Double>(0L, source, ::still) { events.pitch(it) }
+    private val headingSlot = ThrottleSlot<Double>(0L, source) { events.heading(it) }
 
     // Filtered gravity estimate shared by shake detection and accelerometer fallback for the lean.
     private var accelInitialized = false
@@ -253,7 +273,7 @@ class SensorsAnswer internal constructor(
     private var gravY = 0.0
     private var gravZ = 0.0
 
-    // Shake detection: two opposite peaks above 12 m/s^2 within 400 ms, merged across 500 ms.
+    // Shake detection: two opposite peaks above the chosen threshold.
     private var peakTimeMs = -1L
     private var peakX = 0.0
     private var peakY = 0.0
@@ -271,11 +291,11 @@ class SensorsAnswer internal constructor(
     }
 
     // Heading scratch arrays (main thread only).
-    private val rotMatrix = FloatArray(9)
-    private val remappedMatrix = FloatArray(9)
-    private val orientation = FloatArray(3)
+    private val rotMatrix = FloatArray(9) // fixed: Android rotation matrix and orientation dimensions
+    private val remappedMatrix = FloatArray(9) // fixed: Android rotation matrix and orientation dimensions
+    private val orientation = FloatArray(3) // fixed: Android rotation matrix and orientation dimensions
 
-    // Step batching (1 s minimum gap, adding step counts and keeping the last step's wall time).
+    // Step batching (adding step counts and keeping the last step's wall time).
     private var lastStepCounter: Long? = null
     private var lastStepSentAtMs = Long.MIN_VALUE
     private var pendingStepCount = 0L
@@ -322,28 +342,28 @@ class SensorsAnswer internal constructor(
         call.done(Unit)
     }
 
-    override fun total_steps(call: Call<StepTotal?>) = call.main {
+    override fun total_steps(call: Call<StepTotal?>, timeout: Long) = call.main {
         if (!source.hasStepsPermission() || !source.hasSensor(Sensor.TYPE_STEP_COUNTER)) {
             call.done(null)
             return@main
         }
         var stop: (() -> Unit)? = null
         var finished = false
-        lateinit var timeout: Runnable
+        lateinit var expire: Runnable
         fun finish(result: StepTotal?) {
             if (finished) return
             finished = true
-            source.removeCallbacks(timeout)
+            source.removeCallbacks(expire)
             stop?.invoke()
             stop = null
             call.done(result)
         }
-        timeout = Runnable { finish(null) }
+        expire = Runnable { finish(null) }
         call.onCancel {
             app.main {
                 if (!finished) {
                     finished = true
-                    source.removeCallbacks(timeout)
+                    source.removeCallbacks(expire)
                     stop?.invoke()
                     stop = null
                 }
@@ -362,7 +382,7 @@ class SensorsAnswer internal constructor(
             finish(null)
         } else {
             stop = reg
-            source.postDelayed(1500L, timeout)
+            source.postDelayed(timeout, expire)
         }
     }
 
@@ -427,6 +447,8 @@ class SensorsAnswer internal constructor(
         lastStepCounter = null
     }
 
+    private fun sampling(ms: Long) = ms.coerceIn(1L, Int.MAX_VALUE / 1000L).toInt() * 1000
+
     private fun reconcile() {
         if (wanted.isEmpty()) {
             stopScreen?.invoke()
@@ -435,16 +457,16 @@ class SensorsAnswer internal constructor(
             stopScreen = source.registerScreen(::onScreenChanged)
         }
         val needed = HashMap<Int, Int>()
-        if (screenOn && wanted.isNotEmpty()) {
+        if (::readings.isInitialized && screenOn && wanted.isNotEmpty()) {
             if ("Sensors.light" in wanted) needed[Sensor.TYPE_LIGHT] = SensorManager.SENSOR_DELAY_NORMAL
             if ("Sensors.near" in wanted) needed[Sensor.TYPE_PROXIMITY] = SensorManager.SENSOR_DELAY_NORMAL
             if ("Sensors.pressure" in wanted) needed[Sensor.TYPE_PRESSURE] = SensorManager.SENSOR_DELAY_NORMAL
             if (wantsLean) {
                 val type = if (source.hasSensor(Sensor.TYPE_GRAVITY)) Sensor.TYPE_GRAVITY else Sensor.TYPE_ACCELEROMETER
-                needed[type] = MOTION_US
+                needed[type] = sampling(readings.motion)
             }
-            if ("Sensors.shaken" in wanted) needed[Sensor.TYPE_ACCELEROMETER] = MOTION_US
-            if ("Sensors.heading" in wanted) needed[Sensor.TYPE_ROTATION_VECTOR] = HEADING_US
+            if ("Sensors.shaken" in wanted) needed[Sensor.TYPE_ACCELEROMETER] = sampling(readings.motion)
+            if ("Sensors.heading" in wanted) needed[Sensor.TYPE_ROTATION_VECTOR] = sampling(readings.heading_gap)
             if ("Sensors.steps" in wanted && source.hasStepsPermission()) {
                 val type = if (source.hasSensor(Sensor.TYPE_STEP_DETECTOR)) Sensor.TYPE_STEP_DETECTOR else Sensor.TYPE_STEP_COUNTER
                 needed[type] = SensorManager.SENSOR_DELAY_NORMAL
@@ -476,7 +498,7 @@ class SensorsAnswer internal constructor(
                 val distance = values[0]
                 if (distance.isFinite() && distance >= 0f) {
                     val range = source.maxRange(Sensor.TYPE_PROXIMITY)
-                    val threshold = if (range.isFinite() && range > 0f) minOf(5f, range) else 5f
+                    val threshold = if (range.isFinite() && range > 0f) minOf(readings.near_cm.toFloat(), range) else readings.near_cm.toFloat()
                     nearSlot.offer(distance < threshold)
                 }
             }
@@ -484,10 +506,10 @@ class SensorsAnswer internal constructor(
                 val hpa = values[0]
                 if (hpa.isFinite() && hpa > 0f) pressureSlot.offer(hpa.toDouble())
             }
-            Sensor.TYPE_GRAVITY -> if (values.size >= 3) {
+            Sensor.TYPE_GRAVITY -> if (values.size >= 3) { // fixed: three spatial axes
                 offerLean(values[0].toDouble(), values[1].toDouble(), values[2].toDouble())
             }
-            Sensor.TYPE_ACCELEROMETER -> if (values.size >= 3) {
+            Sensor.TYPE_ACCELEROMETER -> if (values.size >= 3) { // fixed: three spatial axes
                 val ax = values[0].toDouble()
                 val ay = values[1].toDouble()
                 val az = values[2].toDouble()
@@ -498,16 +520,17 @@ class SensorsAnswer internal constructor(
                     gravZ = az
                     accelInitialized = true
                 } else {
-                    gravX = GRAVITY_ALPHA * gravX + (1.0 - GRAVITY_ALPHA) * ax
-                    gravY = GRAVITY_ALPHA * gravY + (1.0 - GRAVITY_ALPHA) * ay
-                    gravZ = GRAVITY_ALPHA * gravZ + (1.0 - GRAVITY_ALPHA) * az
+                    val alpha = readings.smoothing / 100.0 // fixed: percent
+                    gravX = alpha * gravX + (1.0 - alpha) * ax
+                    gravY = alpha * gravY + (1.0 - alpha) * ay
+                    gravZ = alpha * gravZ + (1.0 - alpha) * az
                 }
                 if (Sensor.TYPE_GRAVITY !in activeSensors) offerLean(gravX, gravY, gravZ)
                 if ("Sensors.shaken" in wanted) {
                     detectShake(ax - gravX, ay - gravY, az - gravZ)
                 }
             }
-            Sensor.TYPE_ROTATION_VECTOR -> if ("Sensors.heading" in wanted && values.size >= 3) {
+            Sensor.TYPE_ROTATION_VECTOR -> if ("Sensors.heading" in wanted && values.size >= 3) { // fixed: three spatial axes
                 headingFromVector(values, source.displayRotation())?.let(headingSlot::offer)
             }
             Sensor.TYPE_STEP_DETECTOR -> if ("Sensors.steps" in wanted) {
@@ -547,12 +570,12 @@ class SensorsAnswer internal constructor(
 
     private fun detectShake(lx: Double, ly: Double, lz: Double) {
         val mag = sqrt(lx * lx + ly * ly + lz * lz)
-        if (!mag.isFinite() || mag <= SHAKE_THRESHOLD) return
+        if (!mag.isFinite() || mag <= readings.strength) return
         val dx = lx / mag
         val dy = ly / mag
         val dz = lz / mag
         val now = source.nowMs()
-        if (peakTimeMs >= 0L && now - peakTimeMs <= SHAKE_WINDOW_MS) {
+        if (peakTimeMs >= 0L && now - peakTimeMs <= readings.window) {
             val dot = dx * peakX + dy * peakY + dz * peakZ
             if (dot < -0.5) {
                 peakTimeMs = -1L
@@ -580,14 +603,14 @@ class SensorsAnswer internal constructor(
             pendingShake = true
             return
         }
-        val elapsed = if (lastShakeAtMs == Long.MIN_VALUE) SHAKE_GAP_MS else now - lastShakeAtMs
-        if (elapsed >= SHAKE_GAP_MS) {
+        val elapsed = if (lastShakeAtMs == Long.MIN_VALUE) readings.shake_gap else now - lastShakeAtMs
+        if (elapsed >= readings.shake_gap) {
             lastShakeAtMs = now
             events.shaken()
         } else {
             pendingShake = true
             shakeScheduled = true
-            source.postDelayed(SHAKE_GAP_MS - elapsed, shakeFlush)
+            source.postDelayed(readings.shake_gap - elapsed, shakeFlush)
         }
     }
 
@@ -605,20 +628,20 @@ class SensorsAnswer internal constructor(
             pendingStepAt = atWallMs
             return
         }
-        val elapsed = if (lastStepSentAtMs == Long.MIN_VALUE) STEPS_GAP_MS else now - lastStepSentAtMs
-        if (elapsed >= STEPS_GAP_MS) {
+        val elapsed = if (lastStepSentAtMs == Long.MIN_VALUE) readings.steps_gap else now - lastStepSentAtMs
+        if (elapsed >= readings.steps_gap) {
             lastStepSentAtMs = now
             events.steps(Steps(delta, atWallMs))
         } else {
             pendingStepCount = delta
             pendingStepAt = atWallMs
             stepScheduled = true
-            source.postDelayed(STEPS_GAP_MS - elapsed, stepFlush)
+            source.postDelayed(readings.steps_gap - elapsed, stepFlush)
         }
     }
 
     private fun headingFromVector(values: FloatArray, rotation: Int): Double? {
-        for (i in 0 until minOf(values.size, 4)) if (!values[i].isFinite()) return null
+        for (i in 0 until minOf(values.size, 4)) if (!values[i].isFinite()) return null // fixed: rotation quaternion components
         SensorManager.getRotationMatrixFromVector(rotMatrix, values)
         val matrix = when (rotation) {
             Surface.ROTATION_90 -> {
@@ -638,31 +661,20 @@ class SensorsAnswer internal constructor(
         SensorManager.getOrientation(matrix, orientation)
         val raw = Math.toDegrees(orientation[0].toDouble())
         if (!raw.isFinite()) return null
-        var deg = roundTenth(((raw % 360.0) + 360.0) % 360.0)
-        if (deg >= 360.0) deg = 0.0
+        var deg = roundTenth(((raw % 360.0) + 360.0) % 360.0) // fixed: degrees in a turn
+        if (deg >= 360.0) deg = 0.0 // fixed: degrees in a turn
         return deg
     }
 
     internal companion object {
-        const val MOTION_US = 40_000
-        const val LEAN_MS = 40L
-
-        fun still(a: Double, b: Double) = abs(a - b) < 0.2
-        const val HEADING_US = 200_000
-        const val GRAVITY_ALPHA = 0.8
-        const val SHAKE_THRESHOLD = 12.0
-        const val SHAKE_WINDOW_MS = 400L
-        const val SHAKE_GAP_MS = 500L
-        const val STEPS_GAP_MS = 1000L
-
         internal fun roundTenth(value: Double): Double {
-            val rounded = Math.round(value * 10.0) / 10.0
+            val rounded = Math.round(value * 10.0) / 10.0 // fixed: convert tenths of a degree
             return if (rounded == 0.0) 0.0 else rounded
         }
 
         internal fun leanFromGravity(gx: Double, gy: Double, gz: Double, rotation: Int): Pair<Double, Double>? {
             if (!gx.isFinite() || !gy.isFinite() || !gz.isFinite()) return null
-            if (sqrt(gx * gx + gy * gy + gz * gz) < 1e-3) return null
+            if (sqrt(gx * gx + gy * gy + gz * gz) < 1e-3) return null // fixed: a near-zero vector has no reliable direction
             val sx: Double
             val sy: Double
             when (rotation) {

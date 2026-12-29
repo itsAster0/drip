@@ -366,7 +366,7 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
   something. So it's of use only with a plan, such as `--new --share "10, 100 after 1d"`.
 - **It never goes back.** That needs the key of the app. Phones that have the release keep it until `drip rollback .. --send`.
 - **At least 5 phones have to have had trouble.** One that can't start the app any more says so again and again. When phones send no ids, 5 bad starts do.
-- **On its first day, a good start counts for more.** A phone says at once that something went wrong, and only once a day that all is well. So after 6 hours each good
+- **On its first day, a good start counts for more.** A phone says at once that something went wrong, and only once a day by default (`counts.interval`) that all is well. So after 6 hours each good
   start counts for 4. Without that, each release would look bad at first.
 - When the release before had fewer starts than that, there is nothing to compare with, and only the first number counts.
 - The server looks every five minutes, at the starts in all channels. The log says ``the counts stopped release 9, version 42.7 in `main`: 31 of 412 starts were bad, and 3 of 5000 with the one before``.

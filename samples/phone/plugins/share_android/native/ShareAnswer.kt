@@ -7,13 +7,12 @@ import drip.plugin.Tries
 import plugin.share.Share
 
 class ShareAnswer(private val app: App) : Share {
-    override fun send(call: Tries<Unit>, words: String) = call.main {
+    override fun send(call: Tries<Unit>, words: String, title: String, most: Long) = call.main {
         // A job runs without a screen.
         val activity = app.activity ?: return@main call.fail(Error.Denied)
-        // Android can't take more than about a million bytes from one app to another.
-        if (words.length > 100_000) return@main call.fail(Error.Failed("This is too long to share"))
+        if (words.length > most) return@main call.fail(Error.Failed("This is too long to share"))
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, words)
-        activity.startActivity(Intent.createChooser(send, null))
+        activity.startActivity(Intent.createChooser(send, title.ifEmpty { null }))
         call.done(Unit)
     }
 }

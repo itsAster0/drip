@@ -40,7 +40,7 @@ Test answers default to absent, `nil` and denied. Tests inject each event with `
 
 ## Moving with the phone
 
-Don't write `roll` into a state to move something: the page would be drawn 25 times in a second. `Sensors.roll.follow(points)` in a look gives the number
+Don't write `roll` into a state to move something: the page would be drawn 25 times in a second by default (`sensors.motion`). `Sensors.roll.follow(points)` in a look gives the number
 to the renderer alone. [views.md](views.md#what-moves-with-the-phone) has the rules, which are the same for every plugin.
 
 ## Live steps and `total_steps()`
@@ -53,25 +53,31 @@ subtract the saved count if `since` still matches and the count hasn't fallen.
 Otherwise start a new baseline. A restart changes `since`. Don't add live
 events again for the same interval. Android may stop counting while no app
 uses the counter. Only steps the phone actually counted can be recovered.
-A missing counter, missing grant or no reading within 1.5 seconds gives `nil`.
+A missing counter, missing grant or no reading within 1.5 seconds by default (`sensors.timeout`, or `timeout:` on `Sensors.total_steps`) gives `nil`.
 
 ## Android 8–16
 
-| Event / call | `Sensor.TYPE_` source and units | Minimum gap |
+All gaps and thresholds below are defaults from `plugins/sensors.drip`, sent to the phone when the app becomes active (`Sensors.setup()`). Change them in `app.drip`:
+
+```
+settings sensors { strength: 15  window: 500ms  heading_gap: 100ms }
+```
+
+| Event / call | `Sensor.TYPE_` source and units | Default gap |
 |---|---|---|
-| `light: num` | `LIGHT` in lux | 1 s |
-| `roll: num`, `pitch: num` | `GRAVITY` or filtered `ACCELEROMETER`. Degrees that the screen leans to the right, and that its top is up: 0 on a table, 90 when it stands. Only changes of 0.2° or more, so a phone that lies still is quiet | 40 ms |
-| `shaken` (no value) | `ACCELEROMETER`, two opposite peaks above 12 m/s² after removing gravity within 400 ms | 500 ms |
-| `heading: num` | `ROTATION_VECTOR` remapped to screen, clockwise from magnetic north in `[0°, 360°)` | 200 ms |
-| `near: bool` | `PROXIMITY` below `min(5 cm, maximum range)` | 100 ms |
-| `pressure: num` | `PRESSURE` in hPa | 1 s |
-| `steps: Steps { count: int, at: time }` | `STEP_DETECTOR` (or `STEP_COUNTER` deltas), steps in batch and time of last step | 1 s |
-| `total_steps() -> StepTotal?` | `STEP_COUNTER` one-shot total and stable boot time `since` | on demand |
+| `light: num` | `LIGHT` in lux | 1 s (`sensors.light_gap`) |
+| `roll: num`, `pitch: num` | `GRAVITY` or filtered `ACCELEROMETER` (smoothing 80%, `sensors.smoothing`). Degrees that the screen leans to the right, and that its top is up: 0 on a table, 90 when it stands. Only changes of 0.2° or more (`sensors.tilt_change`, in tenths of a degree), so a phone that lies still is quiet | 40 ms (`sensors.motion`) |
+| `shaken` (no value) | `ACCELEROMETER`, two opposite peaks above 12 m/s² (`sensors.strength`) after removing gravity within 400 ms (`sensors.window`) | 500 ms (`sensors.shake_gap`) |
+| `heading: num` | `ROTATION_VECTOR` remapped to screen, clockwise from magnetic north in `[0°, 360°)` | 200 ms (`sensors.heading_gap`) |
+| `near: bool` | `PROXIMITY` below `min(5 cm, maximum range)` (`sensors.near_cm`) | 100 ms (`sensors.near_gap`) |
+| `pressure: num` | `PRESSURE` in hPa | 1 s (`sensors.pressure_gap`) |
+| `steps: Steps { count: int, at: time }` | `STEP_DETECTOR` (or `STEP_COUNTER` deltas), steps in batch and time of last step | 1 s (`sensors.steps_gap`) |
+| `total_steps(timeout:) -> StepTotal?` | `STEP_COUNTER` one-shot total and stable boot time `since` (1500 ms default via `sensors.timeout`) | on demand |
 
 For `steps`, convert the last `SensorEvent.timestamp` using `elapsedRealtimeNanos` and wall time at delivery. Prefer [individual steps](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion) for live events and fall back to `STEP_COUNTER` deltas when a phone only has the counter.
 
 Use `SensorManager.getDefaultSensor` and `registerListener` with `SensorEventListener`.
-Share one listener per sensor. Request 25 Hz for motion, 5 Hz for heading and
+Share one listener per sensor. Request the delay from `sensors.motion` (25 Hz by default) for motion, `sensors.heading_gap` (5 Hz by default) for heading and
 normal delay otherwise. Rates are hints. Send changes only. Keep one pending
 value per event, adding step counts and merging shakes. Drop stale callbacks.
 Unregister on last listener, hide or `ACTION_SCREEN_OFF`. Clear slots and check

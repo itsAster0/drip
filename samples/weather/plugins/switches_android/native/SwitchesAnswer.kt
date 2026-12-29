@@ -18,14 +18,16 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
     private var busy = false
     private var next = 0L
     private var pause = 0L
+    private var wait = 0
     private var source: String? = null
 
     init { app.observe(this) }
 
     // An older release in this build may not use the plugin. It must send nothing.
-    override fun begin(every: Long) {
+    override fun begin(every: Long, wait: Long) {
         synchronized(this) {
             pause = every
+            this.wait = wait.toInt()
             if (active) return
             active = true
             if (!shown || due == null) return
@@ -66,7 +68,7 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
 
     private fun download(info: AppInfo) {
         val address = info.server ?: return
-        val bytes = get(address.trimEnd('/') + "/" + info.id + "/switches") ?: return
+        val bytes = get(address.trimEnd('/') + "/" + info.id + "/switches", synchronized(this) { wait }) ?: return
         val answer = readSwitches(bytes, app::fits) ?: return
         synchronized(this) {
             next = SystemClock.elapsedRealtime() + pause
@@ -75,22 +77,22 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
     }
 }
 
-private fun get(address: String): ByteArray? = try {
+private fun get(address: String, wait: Int): ByteArray? = try {
     val url = URL(address)
     val local = url.protocol == "http" && url.host == "127.0.0.1"
     if ((!local && url.protocol != "https") || url.userInfo != null || url.query != null || url.ref != null ||
         CookieHandler.getDefault() != null) null
-    else read(url.openConnection() as HttpURLConnection)
+    else read(url.openConnection() as HttpURLConnection, wait)
 } catch (_: java.io.IOException) {
     null
 }
 
-private fun read(connection: HttpURLConnection): ByteArray? {
+private fun read(connection: HttpURLConnection, wait: Int): ByteArray? {
     try {
         connection.instanceFollowRedirects = false
         connection.useCaches = false
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 10_000
+        connection.connectTimeout = wait
+        connection.readTimeout = wait
         connection.setRequestProperty("User-Agent", "drip")
         connection.setRequestProperty("Accept-Encoding", "identity")
         if (connection.responseCode != 200) return null

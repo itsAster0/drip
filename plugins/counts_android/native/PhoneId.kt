@@ -1,3 +1,4 @@
+// fixed values: salt and identifier widths for the private counts format
 package plugin.counts_android
 
 import android.security.keystore.KeyGenParameterSpec

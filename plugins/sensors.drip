@@ -1,16 +1,64 @@
+pub settings {
+  /// Shortest time between light readings.
+  light_gap: duration = 1s from 1ms to 1m
+  /// Shortest time between proximity readings.
+  near_gap: duration = 100ms from 1ms to 1m
+  /// Shortest time between pressure readings.
+  pressure_gap: duration = 1s from 1ms to 1m
+  /// Sampling interval for tilt and shake.
+  motion: duration = 40ms from 5ms to 1s
+  /// Shortest time between headings.
+  heading_gap: duration = 200ms from 5ms to 1m
+  /// Shortest time between step batches.
+  steps_gap: duration = 1s from 1ms to 1m
+  /// Nearer than this many centimetres counts as near, up to the sensor range.
+  near_cm: int = 5 from 1 to 100
+  /// Smallest tilt change in tenths of a degree.
+  tilt_change: int = 2 from 0 to 900
+  /// Percent of the previous gravity estimate to keep.
+  smoothing: int = 80 from 0 to 99
+  /// Acceleration in metres per second squared a shake must exceed.
+  strength: int = 12 from 1 to 100
+  /// Time for two opposite shake peaks.
+  window: duration = 400ms from 1ms to 5s
+  /// Shortest time between shakes.
+  shake_gap: duration = 500ms from 1ms to 1m
+  /// How long to wait for the step counter.
+  timeout: duration = 1500ms from 1ms to 1m
+}
+
 pub enum Kind { Light, Tilt, Shake, Heading, Near, Pressure, Steps }
 
 pub type Steps { count: int, at: time }
 
 pub type StepTotal { count: int, since: time }
 
+on App.active { Sensors.setup() }
+
+/// How often sensors are read, and what counts as a change.
+pub type Readings {
+  light_gap: duration = settings.light_gap
+  near_gap: duration = settings.near_gap
+  pressure_gap: duration = settings.pressure_gap
+  motion: duration = settings.motion
+  heading_gap: duration = settings.heading_gap
+  steps_gap: duration = settings.steps_gap
+  near_cm: int = settings.near_cm
+  tilt_change: int = settings.tilt_change
+  smoothing: int = settings.smoothing
+  strength: int = settings.strength
+  window: duration = settings.window
+  shake_gap: duration = settings.shake_gap
+}
+
 pub effect Sensors {
+  setup(readings: Readings = Readings { })
   /// Whether this phone has the sensor. Needs no permission.
   has(kind: Kind) -> bool
   /// Asks for activity recognition on Android 10 and later. Refusal fails with `.Denied`.
   allow_steps() -> nil!
   /// Steps counted by the phone since `since` (last restart), or `nil` without the sensor or grant.
-  total_steps() -> StepTotal?
+  total_steps(timeout: duration = settings.timeout) -> StepTotal?
   on light: num
   /// How many degrees the phone leans to the right, from -90 to 90.
   on roll: num
@@ -24,7 +72,8 @@ pub effect Sensors {
 }
 
 test answer Sensors {
+  setup(readings: Readings) { }
   has(kind: Kind) -> bool { false }
   allow_steps() -> nil! { fail(.Denied) }
-  total_steps() -> StepTotal? { nil }
+  total_steps(timeout: duration) -> StepTotal? { nil }
 }

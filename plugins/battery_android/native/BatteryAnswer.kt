@@ -24,7 +24,9 @@ class BatteryAnswer(private val app: App) : Battery {
         val info = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val scale = info?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
         val level = info?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        // fixed: percent
         val percent = if (scale > 0 && level in 0..scale) level * 100L / scale
+            // fixed: percent
             else battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100).toLong()
         return Charge(percent, battery.isCharging, power.isPowerSaveMode)
     }

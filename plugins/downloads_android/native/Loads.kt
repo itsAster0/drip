@@ -12,8 +12,13 @@ import java.io.File
 import java.io.IOException
 import org.json.JSONObject
 import plugin.downloads.Download
+import plugin.downloads.Limits
 import plugin.downloads.State
 import plugin.downloads.Why
+
+/** Those of a download that began before each had its own. */
+// fixed: the app that began it had these
+private val first = Limits(connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000)
 
 /** One download, as it's on the disk. What it needs from a script is in there only until it's over. */
 internal class Load(
@@ -33,6 +38,7 @@ internal class Load(
     val roaming: Boolean,
     val charging: Boolean,
     val noticeDone: Boolean,
+    val limits: Limits,
     val types: List<String> = emptyList(),
 ) {
     var why: Why? = null
@@ -243,6 +249,12 @@ internal class Loads private constructor(private val context: Context) {
                 getInt("number"), getString("name"), getString("title"), getString("to"), getString("file"), optString("url"),
                 optString("hosts").split(' '), optJSONObject("headers")?.texts() ?: emptyMap(), getBoolean("post"), getBoolean("mobile"),
                 getBoolean("roaming"), getBoolean("charging"), getBoolean("notice"),
+                optJSONObject("limits")?.run {
+                    Limits(
+                        getLong("connect"), getLong("wait"), getLong("redirects"), getLong("tries"), getLong("quick"), getLong("retry"),
+                        getLong("save"), getLong("progress"), getLong("notice"),
+                    )
+                } ?: first,
                 optJSONArray("types")?.let { types -> List(types.length()) { types.getString(it) } }.orEmpty(),
             ).also {
                 it.state = when (getString("state")) {
@@ -272,6 +284,11 @@ internal class Loads private constructor(private val context: Context) {
         val list = org.json.JSONArray()
         for (it in all) {
             val one = JSONObject().put("number", it.number).put("name", it.name).put("title", it.title).put("to", it.to).put("file", it.fileName)
+            one.put("limits", with(it.limits) {
+                JSONObject().put("connect", connect).put("wait", wait).put("redirects", redirects).put("tries", tries)
+                    .put("quick", quick).put("retry", retry).put("save", save)
+                    .put("progress", progress).put("notice", notice)
+            })
             one.put("post", it.isPost).put("mobile", it.onMobile).put("roaming", it.roaming).put("charging", it.charging).put("notice", it.noticeDone)
             one.put("state", if (it.isOpen) "Waiting" else it.state.toString()).put("loaded", it.loaded).put("size", it.size).put("tag", it.tag)
             when (val why = it.why) {

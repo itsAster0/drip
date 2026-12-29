@@ -1,5 +1,28 @@
 // Files that go on loading while the app is closed. `downloads_android` loads them, and docs/phone.md says why they are like this.
 
+pub settings {
+  /// Time to connect to the server.
+  connect: duration = 15s from 1ms to 2m
+  /// Time to wait for more bytes.
+  wait: duration = 30s from 1ms to 5m
+  /// How many redirects to follow.
+  redirects: int = 5 from 0 to 10
+  /// Failed attempts without progress before giving up.
+  tries: int = 10 from 1 to 100
+  /// Retries before leaving the next try to Android.
+  quick: int = 1 from 0 to 10
+  /// Delay before a quick retry.
+  retry: duration = 1s from 1ms to 1m
+  /// Time between saves while bytes arrive.
+  save: duration = 5s from 1ms to 5m
+  /// Time between progress updates on the phone.
+  progress: duration = 1s from 1ms to 1m
+  /// Time before a stale progress notification disappears.
+  notice: duration = 2m from 1s to 1h
+  /// How often the open app checks downloads.
+  poll: duration = 500ms from 1ms to 1m
+}
+
 pub enum State {
   /// For a network, for its turn, or for the next try.
   Waiting
@@ -31,6 +54,19 @@ pub enum Place {
   Private
 }
 
+/// How a download goes on. Each keeps its own, also when the app or the phone starts again.
+pub type Limits {
+  connect: duration = settings.connect
+  wait: duration = settings.wait
+  redirects: int = settings.redirects
+  tries: int = settings.tries
+  quick: int = settings.quick
+  retry: duration = settings.retry
+  save: duration = settings.save
+  progress: duration = settings.progress
+  notice: duration = settings.notice
+}
+
 pub effect Downloads(host: text) {
   /// Begins one, or does nothing when one with this name waits or loads. One that is done or failed begins anew. The user sees the `title` in a
   /// notification.
@@ -55,7 +91,8 @@ pub effect Downloads(host: text) {
     charging: bool = false,
     notice_done: bool = false,
     query: private [text: text] = [:],
-    types: [text] = []
+    types: [text] = [],
+    limits: Limits = Limits { }
   ) -> nil!
   /// The same, into the phone's Downloads, in a folder with the name of the app. The user finds it there without the app, and it stays when the
   /// app goes. Up to Android 9 the user has to allow that, and a no is `.Denied`.
@@ -73,12 +110,14 @@ pub effect Downloads(host: text) {
     charging: bool = false,
     notice_done: bool = false,
     query: private [text: text] = [:],
-    types: [text] = []
+    types: [text] = [],
+    limits: Limits = Limits { }
   ) -> nil!
 }
 
 /// What `Downloads` has begun. It's an effect of its own because it needs no address.
 pub effect Files {
+  setup(poll: duration = settings.poll)
   /// Cancels it or removes the file, whichever there is.
   remove(name: text) -> nil
   /// Shows the file in another app. It fails with `.Denied` without a screen.
@@ -94,7 +133,10 @@ pub effect Files {
 state now: [Download] = []
 
 on Files.changed { all => now = all }
-on App.active { now = Files.all() }
+on App.active {
+  Files.setup()
+  now = Files.all()
+}
 
 /// All that there are, for any view.
 pub fn all() -> [Download] { now }
@@ -131,7 +173,8 @@ test answer Downloads {
     charging: bool,
     notice_done: bool,
     query: private [text: text],
-    types: [text]
+    types: [text],
+    limits: Limits
   ) -> nil! {
     begin(name, title, headers) else fail
   }
@@ -149,13 +192,15 @@ test answer Downloads {
     charging: bool,
     notice_done: bool,
     query: private [text: text],
-    types: [text]
+    types: [text],
+    limits: Limits
   ) -> nil! {
     begin(name, title, headers) else fail
   }
 }
 
 test answer Files {
+  setup(poll: duration) { }
   remove(name: text) -> nil { put(name, nil) }
   open(name: text) -> nil! {
     if !is_done(name) { fail("There is no such file") }

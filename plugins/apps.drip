@@ -1,14 +1,19 @@
+pub settings {
+  /// The longest text that goes to another app, such as the body of a mail. Android itself can't take more than about a million bytes.
+  most: int = 16000 from 1 to 400000
+}
+
 /// Opens another app. The user decides what to do there.
 pub effect Apps {
-  browser(url: text) -> nil!
-  mail(to: text, subject: text = "", body: text = "") -> nil!
+  browser(url: text, most: int = settings.most) -> nil!
+  mail(to: text, subject: text = "", body: text = "", most: int = settings.most) -> nil!
   dial(number: text) -> nil!
-  map(place: text) -> nil!
+  map(place: text, most: int = settings.most) -> nil!
 }
 
 test answer Apps {
-  browser(url: text) -> nil! { }
-  mail(to: text, subject: text, body: text) -> nil! { }
+  browser(url: text, most: int) -> nil! { }
+  mail(to: text, subject: text, body: text, most: int) -> nil! { }
   dial(number: text) -> nil! { }
-  map(place: text) -> nil! { }
+  map(place: text, most: int) -> nil! { }
 }

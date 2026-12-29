@@ -35,7 +35,7 @@ No mode can promise the next call will work. Try it directly and handle `.Offlin
 |---|---|---|---|
 | `.Fast` | Android callbacks only | When the default network or its validation changes | Wi-Fi can stay validated after losing internet |
 | `.Balanced` (default) | No requests of its own | Also on a server reply, even 404 or 500. A failed connection asks Android to recheck | Android may take time. A cancellation says nothing |
-| `.Accurate` | Also one HTTPS HEAD at a time | On return, network change, doubt and every 30 s in a visible `network.watch()` | A broken check server can look like a broken connection |
+| `.Accurate` | Also one HTTPS HEAD at a time | On return, network change, doubt and every 30 s by default (`network.interval`) in a visible `network.watch()` | A broken check server can look like a broken connection |
 
 On one Android 14 emulator run, Wi-Fi handed over to mobile data without an offline event.
 From disabling data to `.None`, Fast, Balanced and Accurate took 1088, 1090 and 1091 ms.
@@ -43,12 +43,12 @@ From enabling Wi-Fi to `.Online` they took 3191, 3195 and 3195 ms. Times include
 With Wi-Fi still up, Accurate noticed the test TLS server refusing connections in 5938 ms at a 5 s interval.
 Fast and Balanced have no deadline for an isolated server failure. A recent reply from another server outweighs a failed probe.
 
-After an online reading we allow one second for a replacement, even after loss, since Android cannot promise another route isn't coming.
+After an online reading we allow one second by default (`network.settle`) for a replacement, even after loss, since Android cannot promise another route isn't coming.
 A first reading with no network is immediate. `Network.check()` is for a retry button. A job uses `Network.read()` for Android's reading.
 
 For accurate checks set this in `app.drip`. Choose 5 seconds to an hour. Put `network.watch()` beside the banner.
-Checks share a request and respect the interval even on retry. Each failure doubles the gap up to 16 times.
-Connect and read each allow two seconds. Only a reply over valid TLS counts. No redirect is followed.
+Checks share a request and respect the interval even on retry. Each failure doubles the gap, four times at most by default (`network.slower`).
+Connect and read each allow two seconds by default (`network.answer`). Only a reply over valid TLS counts. No redirect is followed.
 
 ```
 use network
@@ -84,11 +84,16 @@ or `happen(Battery.changed, battery.Charge { percent: 10, charging: false, savin
 Android 8–16 leave sending and calling to the user. No call permission is needed. Even with package visibility limits from Android 11,
 Drip can ask directly without listing apps. If none can help, the call fails with “No app on this phone can do that”.
 Use `Share.send` for a choice of apps to receive text and `links` for links into your own app.
+Texts passed to `Apps.browser`, `Apps.mail` and `Apps.map` allow up to 16,000 UTF-16 units by default (`apps.most`), and `Share.send` allows 100,000 (`share.most`). Both also take `most:` on a single call, or a block in `app.drip`:
+
+```
+settings apps { most: 32000 }
+```
 
 ## Clipboard
 
 Read only on a tap. Drip requires a focused window even on Android 8–9. Android restricts background reads from 10 and can show a paste
-notice from 12. Only the first item's text crosses over, without formatting. Missing or non-text gives `nil`. Both ways allow 100,000 UTF-16 units.
+notice from 12. Only the first item's text crosses over, without formatting. Missing or non-text gives `nil`. Both ways allow 100,000 UTF-16 units by default (`clipboard.most`, or `most:` on `Clipboard.copy` and `Clipboard.read`, set in `app.drip` with `settings clipboard { most: 200000 }`).
 On Android 8–12 show “Copied” when `Clipboard.copy` returns true. Android 13–16 show their own notice and hide the preview with `secret: true`.
 Other apps can still paste it. The test answer keeps the last copy and returns true.
 
@@ -96,20 +101,25 @@ Other apps can still paste it. The test answer keeps the last copy and returns t
 
 With [`use pick`](guide/phone.md#choosing-a-photo), Android 13–16 show the system photo picker. Android 8–12 use Open Document for
 photos too. All versions use Open Document for files. No storage permission is needed. Older choosers can return too many photos,
-so the plugin checks the count again (1–10). Give `Pick.file` 1–16 lowercase MIME types, including wildcards like `image/*`.
+so the plugin checks the count again (up to 10 by default, `pick.photos`). Give `Pick.file` 1–16 lowercase MIME types, including wildcards like `image/*`.
 A dismissal is a normal choice to leave the screen alone, so it gives `nil` or an empty list.
 
-The plugin copies up to 20 MiB per selection on a worker. The name is for display only. The size counts bytes read and the MIME type
+The plugin copies up to 20 MB per call by default (`pick.bytes`) on a worker, with up to 3 parallel copies (`pick.parallel`) and a 30 s read timeout (`pick.timeout`). The name is for display only. The size counts bytes read and the MIME type
 is the provider's claim. `Chosen.image` is a `private Image`: use `image(choice.image, about: "Preview")` for pictures and [`Http.upload` or `Http.put`](uploads.md) to send it to an allowed host. Without `max_side` or `max_size`, it keeps the provider's bytes verbatim (on Android 14 without `ACCESS_MEDIA_LOCATION`, the system photo picker zeroed GPS in place while Open Document from Downloads, Files and Images kept it); passing either shrinks the photo, bakes EXIF rotation into pixels, and writes a fresh JPEG with all EXIF (including GPS) removed. The first copy in a new process clears earlier copies.
-The private cache keeps this run's choices up to 200 MiB (at least 4 KiB per batch), then drops the oldest batches.
+The private cache keeps this run's choices up to 200 MB by default (`pick.cache`, leaving 2 MB free via `pick.reserve`), then drops the oldest batches.
 Android can reclaim the cache sooner. Don't save the address.
+Change the defaults in `app.drip` with `settings pick { bytes: 50 MB  photos: 20 }`, or override one call with `limits: pick.Limits { timeout: 1m }`:
+
+```
+let chosen = Pick.file(["application/pdf"], limits: pick.Limits { timeout: 1m }) else fail
+```
 Android 9 and later apply a JPEG's EXIF rotation. Android 8 can show the same photo sideways.
 Rotation keeps the caller in the template activity. If Android destroys the activity, a waiting call fails. After process death the app starts normally, drops the old reply and bounds
 any leftover partial files with the same cache limit.
 
 ## Camera
 
-With [`use camera`](guide/camera.md), an app embeds `camera.preview` in its own screen (with its own size, corners and Drip overlay), calls `camera.scan()` for a ready-made scanning screen (with localizable `camera.Words`), toggles the torch when `Camera.has_torch()` is true, and takes photos with `Camera.photo(facing:, max_side:, max_size:)` in the same `Photo` shape (with a `private Image`) as `Pick.photo()`. It reads QR codes (versions 1–40, L/M/Q/H, all modes; local threshold and finder search adapted from ZXing under Apache-2.0) and EAN-13, EAN-8, UPC-A and Code 128 without Google services or any outside runtime library. See [camera.md](camera.md).
+With [`use camera`](guide/camera.md), an app embeds `camera.preview` in its own screen (with its own size, corners and Drip overlay), calls `camera.scan()` for a ready-made scanning screen (with localizable `camera.Words`), toggles the torch when `Camera.has_torch()` is true, and takes photos with `Camera.photo(facing:, max_side:, max_size:, limits:)` in the same `Photo` shape (with a `private Image`) as `Pick.photo()`. It reads QR codes (versions 1–40, L/M/Q/H, all modes; local threshold and finder search adapted from ZXing under Apache-2.0) and EAN-13, EAN-8, UPC-A and Code 128 without Google services or any outside runtime library. See [camera.md](camera.md).
 
 ## Web sockets
 
@@ -257,7 +267,7 @@ test "a reminder, and the button on it" {
 
 - **One at a moment is a [job](#jobs-at-a-moment) that shows it.** So what it says is worked out when it comes: a lesson that was moved or dropped meanwhile needs no other plan.
 - **`news` says what is new about it**, such as the id of a message, the day, or all that it lists. The same news under the same name makes a sound once. After that it only changes what is
-  still there, and stays away when the user has taken it away.
+  still there, and stays away when the user has taken it away. The phone remembers the last 500 notices by default (`notices.remember`, changeable with `settings notices { remember: 1000 }` in `app.drip` or `remember:` on `Notices.show`).
 - **So a job may show it each time**, without a note of its own about what it has told. It also holds when the phone stops the app right after it was shown: then the same one
   takes its place without a sound.
 - **The question for Android's permission comes before the first `show`**, with the app's [own screen](design.md#asking-the-user) if it has one. `Permission.ask(Notices.show)` asks early. A job asks
@@ -458,6 +468,7 @@ Both begin with three values, and take the rest by name:
 | `roaming: true` | Loads abroad too |
 | `charging: true` | Waits for the charger |
 | `notice_done: true` | Leaves a notification that opens the file |
+| `limits: downloads.Limits { tries: 20 }` | Overrides `downloads` settings (timeouts, redirects, retries and update rates) for this download; kept across restarts |
 
 | Place | Who can read it | When the app is removed |
 |---|---|---|
@@ -468,11 +479,17 @@ Both begin with three values, and take the rest by name:
 - **They go on when the app closes, after a restart of the phone and after an update of the app.** Without a network they wait for one.
 - **After a break they go on where they stopped**, when the server says which version of the file it is (`ETag`) and gives parts of it (`Range`). Otherwise the file begins anew, also when somebody has deleted the half one. It's done only when all of it is there.
 - **One with a `form` is sent once.** When it breaks off after that, it fails, because the server may have done something already.
-- **A server may send the download on**, up to five times, to servers that `needs` names, and only with `https`. Anything else fails.
+- **A server may send the download on**, up to five times by default (`downloads.redirects`), to servers that `needs` names, and only with `https`. Anything else fails.
 - **The script has a name and never a path.** The name is its own, such as the `id` of the file, so it can be in a `saved`.
 - The user sees a notification with the progress, and can cancel it there. That's the same as `Files.remove`. Since Android 13 it needs the user's yes to notifications, which an app asks for with [`notices`](#notifications). Without it they load all the same.
 - **`start_public` needs a permission up to Android 9.** The app's manifest says so with `android:maxSdkVersion="28"`, and `drip release` shows the line. The user is asked at the first use, and a no is `.Denied`.
 - An event can take some minutes when the app is closed. Longer work belongs in a [job](#jobs-at-a-moment). It can come a second time when the phone goes off in the middle of it.
+
+Timeouts, redirects, retries and update rates have defaults in `plugins/downloads.drip` (15 s connect, 30 s wait, 5 redirects, 10 tries, 500 ms open-app poll). Change them in `app.drip`, or pass `limits: downloads.Limits { ... }` per download:
+
+```
+settings downloads { tries: 20  wait: 1m  poll: 1s }
+```
 
 ### When a download fails
 
@@ -507,10 +524,10 @@ In a test use `downloads.becomes("report", .Failed, why: .Status(403))`.
 | `Authorization` in `headers` is an error | `headers` go to every server. The mistake shows at the first try, and in tests |
 | What is private is in a file of the app until the download is over | It has to begin again when the app is closed. The file is sealed in the internal folder that no backup has, and is deleted at the end. The list of downloads doesn't have it |
 | `why` has four cases | They are what an app does different things for: sign in again, free some space, or offer to try once more. The address and what the server wrote are in none of them, and not in the log |
-| Ten tries without a new byte, and then it fails | Android waits longer before each one, so that is about two hours. A 404 fails at once, and a server that has too much to do is asked again |
+| Ten tries without a new byte by default (`downloads.tries`), and then it fails | Android waits longer before each one, so that is about two hours. A 404 fails at once, and a server that has too much to do is asked again |
 | A file name is cleaned | No `/` leads out of the folder, no dot hides it, and no character turns around how its end is shown. It has at most 180 bytes, and is cut between two characters. The name that a server proposes doesn't count, only its end when the server doesn't say what the file is |
 | Two files with one name are two | In the app's folder each has a folder of its own. In the phone's Downloads the second is `Marks (1).pdf`. A half one is not to be seen there |
-| The app looks twice a second how far it is, while it's open | While it's closed, nothing looks |
+| The app looks twice a second by default (`downloads.poll`) how far it is, while it's open | While it's closed, nothing looks |
 | Two effects, `Downloads` and `Files` | What names a host is asked for one with [each call](spec.md#effects). Opening and removing a file have no address, so they are in an effect without one |
 | There is always a notification while it loads | The user sees what uses the network. Without one, Android wants a permission of its own |
 | Whether it says something at the end is up to the script | Whether a finished file is news, only the app knows |
@@ -522,7 +539,7 @@ In a test use `downloads.becomes("report", .Failed, why: .Status(403))`.
 With `use unlock`, `Unlock.ready()` checks for a PIN, pattern or password without asking.
 `Unlock.ask("Delete this notebook")` gives `true` only on confirmation, `false` on refusal or interruption and `nil` without a lock.
 Keep the reason to one line of at most 200 UTF-16 units. On error stay locked.
-A second request while one is open gives `false`. An answer after two minutes no longer counts.
+A second request while one is open gives `false`. An answer after two minutes no longer counts by default (`unlock.wait`, set in `app.drip` with `settings unlock { wait: 1m }` or `wait:` on `Unlock.ask`).
 See [how to ask again on return](guide/plugins.md#locking-a-screen).
 
 Android 8 opens the system credential screen. Android 9 and 10 offer a biometric with a button for that screen.

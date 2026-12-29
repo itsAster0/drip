@@ -11,9 +11,9 @@ and order. Recording needs its own microphone grant and lifetime in a later plug
 `use sounds` gives `Sounds.play("tick")`, a tell like Feel.select(). Test with
 `check(calls(Sounds.play) == 1)` and an empty test answer. Use device volume.
 Leave out per-cue volume until several kinds of apps need separate mixes.
-A single media player would delay taps. Preload with SoundPool, four voices,
+A single media player would delay taps. Preload with SoundPool, four voices by default (`sounds.voices`),
 AudioAttributes.USAGE_ASSISTANCE_SONIFICATION. Drop excess cues. A cue that is
-still loading plays within 250 ms of its tap or not at all.
+still loading plays within 250 ms of its tap by default (`sounds.late`) or not at all.
 Require window focus. Skip silent, vibrate, disabled sound effects and call
 modes. Take no audio focus. Stop voices on hiding or headphone removal.
 
@@ -23,9 +23,15 @@ Guard an optional cue with `if has sound "tick" { Sounds.play("tick") }`.
 The APK stores cues uncompressed for AssetManager.openFd. Use formats Android
 can read and SoundPool can play, including Ogg, MP3 and WAV. No downloads.
 
-The build allows up to 12 files, 512 KiB each and 3 MiB total. Before loading,
-Android checks duration (up to 3 seconds) and decoded PCM (under 1 MB per
-sample to avoid truncation, up to 4 MiB total).
+The build allows up to 12 files, 512 KB each and 3 MB total. Before loading,
+Android checks file count (`sounds.files`, 12), encoded sizes (`sounds.each` 512 KB, `sounds.encoded` 3 MB),
+duration (`sounds.length`, 3 s), sample rate (`sounds.rate`, 384,000 Hz), channels (`sounds.channels`, 32)
+and decoded PCM (under 1 MB per sample to avoid SoundPool truncation, up to 4 MB total via `sounds.decoded`).
+All defaults live in `plugins/sounds.drip`, sent once when the app becomes active, and change in `app.drip`:
+
+```
+settings sounds { voices: 8  decoded: 8 MB }
+```
 
 ## One player
 
@@ -51,27 +57,33 @@ What a script can count on:
 - A new start begins with speed 1. The speed stays for all that were appended.
 - Commands fail with a text when nothing plays. `stop` never does.
 - `seek` stays between 0 and the end. A web server without ranges refuses it.
-- After five minutes paused the player lets go of everything and is `.Idle`. The phone counts them while it's awake.
+- After five minutes paused by default (`audio.paused`) the player lets go of everything and is `.Idle`. The phone counts them while it's awake.
 - A file is opened when it's given, so it plays at its turn also when the cache has lost it since.
 - A swipe that takes the app away ends what is paused. What plays goes on.
-- **When the network goes away**, what is loaded plays on: up to three blocks, or 24 seconds of 128 kbit/s. Then it's `.Loading`. When the
-  network is back within half a minute, it goes on at the same place by itself. After that it's `.Failed`, with the place in `at`, and the list is
-  gone. So a script can start again and `seek` there. While it's paused, the half minute doesn't run.
+- **When the network goes away**, what is loaded plays on: up to three blocks by default (`audio.ahead`, at `audio.block` = 128 KB each, or 24 seconds of 128 kbit/s). Then it's `.Loading` (after `audio.stall`, 500 ms by default). When the
+  network is back within half a minute by default (`audio.patience`), it goes on at the same place by itself. After that it's `.Failed`, with the place in `at`, and the list is
+  gone. So a script can start again and `seek` there. While it's paused, `patience` doesn't run.
 - One appended from the web is asked for at its turn, so a wrong address shows only then, as `.Failed`.
 - In a test, `audio.lasts(1m)` says how long each one is, and `Clock.move` goes on to the next.
+- Change the defaults in `plugins/audio.drip` with `settings audio { ... }` in `app.drip`, or override one start with `how: audio.Playback { ... }` and `stream: audio.Stream { ... }`:
+
+```
+Audio.file(chosen.image, title: "Arrival", how: audio.Playback { queue: 5 })
+AudioWeb.play("/one.ogg", stream: audio.Stream { patience: 1m })
+```
 
 Like Http(host: text) and Sockets(wss: text), AudioWeb(host: text) requires
 url: text first on every ordinary call, so file and controls need a second effect.
 File inputs take private Image from Pick.file. Starts and appends take optional
-title and by (text, empty by default, 128 characters each). Commands return nil!
+title and by (text, empty by default, up to 128 characters each by default via `audio.letters`). Commands return nil!
 and now returns `Position { at: duration, length: duration?, speed: num, index: int, state: State }`.
 Send .Idle, .Loading, .Playing, .Paused, .Ended or .Failed on change and one
-position per second while playing and watched. Test answers use a fake clock
+position per second by default (`audio.tick`) while playing and watched. Test answers use a fake clock
 and queue. Try `answer(Audio.file, fail(.Denied))` or
 `happen(Audio.changed, audio.Position { at: 3s, length: nil, speed: 1.5, index: 0, state: .Paused })`.
 
 Leaving can end Engine without a job (AppEngine.leave). Playback cannot rely on a script to handle .Ended.
-Keep one ordered list in the service. Append up to 100 successors individually so each URL passes needs. Reject overflow
+Keep one ordered list in the service. Append up to 100 successors by default (`audio.queue`) individually so each URL passes needs. Reject overflow
 with .Full. Advance natively and emit .Ended only at the end. Start always
 replaces playback and clears the list after validation, even when full. Ignore
 old callbacks. Stop clears all. Page exit, screen off and script updates leave
@@ -88,12 +100,12 @@ playback alone. Cancel pending preparation if the initiating call is cancelled.
 - Declare FOREGROUND_SERVICE from 9, mediaPlayback type from 10 and
   [FOREGROUND_SERVICE_MEDIA_PLAYBACK](https://developer.android.com/develop/background-work/services/fgs/service-types) from 14. Respect 12+ background start limits.
   On 15–16 focus needs the top app or foreground service. Never start at boot.
-- Use MediaPlayer.prepareAsync, PlaybackParams (0.5–2×, defer while paused)
+- Use MediaPlayer.prepareAsync, PlaybackParams (0.5–2× by default via `audio.slowest` and `audio.fastest` in percent, defer while paused)
   and one wake lock while it plays or loads, because setWakeMode lets go between two files. USAGE_MEDIA follows media volume
   even in silent mode. Request AudioFocusRequest gain before playing. Pause on
   [focus loss](https://developer.android.com/media/optimize/audio-focus), even ducking or calls, and ACTION_AUDIO_BECOMING_NOISY.
   Abandon focus on pause or stop. Explicit resume only. Release on stop, end,
-  failure or five minutes paused. No automatic restart, saved history or logs.
+  failure or after `audio.paused` (five minutes by default). No automatic restart, saved history or logs.
 - Give the decoder a picked file descriptor or MediaDataSource. Allow [platform formats](https://developer.android.com/media/platform/supported-formats)
   including MP3, AAC, Ogg Vorbis/Opus, FLAC and PCM WAV across 8–16. xHE-AAC
   starts at 9. Other codecs and seek accuracy vary. Defer adaptive HLS/DASH
@@ -104,16 +116,16 @@ playback alone. Cancel pending preparation if the initiating call is cancelled.
 Only AudioWeb needs INTERNET. Recheck HTTPS with call.hosts. No redirects,
 credentials, cookies, uploads, cache or playlists. Keep only the checked URL
 in memory (4 KiB max). Never hand it to MediaPlayer. Block readAt off the UI
-thread using HttpsURLConnection with identity encoding and 128 KiB byte ranges.
+thread using HttpsURLConnection with identity encoding and 128 KB byte ranges by default (`audio.block`).
 Verify 206 Content-Range, length and any strong ETag (If-Range). Reuse connections.
 Fail on changed content or a 200 after a 206. Start decoding with the first block.
-Keep four blocks including up to three ahead. Seek cancels stale reads. On initial 200
+Keep up to `audio.ahead` blocks ahead (three by default, plus the current block). Seek cancels stale reads. On initial 200
 stream sequentially through about four blocks, one of them behind, report unknown size,
 reject seeks and fail if the decoder requires random access.
 No total size limit. Disconnect on cancellation. A stream without ranges stays connected while paused, because
-it can't be asked for again, and ends with the five minutes. At 32 kbit/s a block lasts 32 s, so 30 s idle would cut it off. Denial gives
+it can't be asked for again, and ends after `audio.paused` (five minutes by default). At 32 kbit/s a block lasts 32 s, so 30 s idle would cut it off. Denial gives
 .Denied, offline before sending .Offline, timeout .TimedOut, bad input .Failed(message).
-Later faults stop the list and publish .Failed. No answer, a broken connection, 408, 429 and 5xx are tried again until the decoder has waited 30 s. [Native](native.md) already has
+Later faults stop the list and publish .Failed. No answer, a broken connection, 408, 429 and 5xx are tried again (`audio.connect` 15 s, `audio.wait` 30 s, `audio.later` 10 s, `audio.retry` 500 ms up to `audio.max_retry` 4 s, `audio.idle_retry` 10 s while buffered) until the decoder has waited `audio.patience` (30 s by default). [Native](native.md) already has
 Tries, events, services and files. Use [listener counts](sensors.md) for progress.
 
 ## Commits and checks

@@ -42,8 +42,8 @@ class WidgetsAnswer(private val app: App) : Widgets {
 
     override fun places(call: Call<List<Place>>, name: String) = call.work { call.done(shelf.places(name)) }
 
-    override fun put(call: Tries<Unit>, name: String, pictures: List<Picture>) = call.work {
-        shelf.put(name, pictures)
+    override fun put(call: Tries<Unit>, name: String, pictures: List<Picture>, rest: Long) = call.work {
+        shelf.put(name, pictures, rest)
         call.done(Unit)
     }
 }

@@ -988,7 +988,7 @@ effect Http(host: text) {
     send: Send = .Plain,
     query: private [text: text] = [:]
   ) -> Page!
-  /// Sends 1 to 10 files with optional text fields as `multipart/form-data`.
+  /// Sends 1 to 10 files by default with optional text fields as `multipart/form-data`.
   upload(
     url: text,
     files: private [Part],
@@ -1000,7 +1000,8 @@ effect Http(host: text) {
     answer: int = settings.answer,
     headers: private [text: text] = [:],
     limit: int = settings.upload,
-    query: private [text: text] = [:]
+    query: private [text: text] = [:],
+    file_count: int = settings.file_count
   ) -> Page!
   /// Sends one file as the whole request body (`PUT`) with `Content-Type: mime`.
   put(

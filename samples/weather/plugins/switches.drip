@@ -10,16 +10,18 @@ pub enum Value {
 pub settings {
   /// How long a good answer is enough, while the app stays in memory. With `0s`, each look for updates also asks for these.
   every: duration = 0s from 0s to 7d
+  /// How long the server has to connect, and then for each part of its answer.
+  wait: duration = 10s from 100ms to 2m
 }
 
 pub effect Switches {
-  begin(every: duration = settings.every)
+  begin(every: duration = settings.every, wait: duration = settings.wait)
   on changed: [text: Value]
 }
 
 // A test supplies the complete answer with happen(Switches.changed, values).
 test answer Switches {
-  begin(every: duration) { }
+  begin(every: duration, wait: duration) { }
 }
 
 saved(in: .device) latest: [text: Value] = [:]

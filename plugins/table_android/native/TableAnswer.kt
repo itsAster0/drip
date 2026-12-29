@@ -123,6 +123,7 @@ internal class Store(private val file: File) {
     }
 
     /** In pieces, because SQLite takes at most 999 values at once. */
+    // fixed: as it says above
     fun rows(plan: Plan, keys: List<Cell>) = keys.chunked(500).flatMap { some ->
         val sql = "SELECT ${plan.columns.joinToString { it.name.quoted }} FROM ${plan.table} WHERE ${plan.key.quoted} IN (${some.joinToString { "?" }})"
         select(plan, sql, some, plan.columns.map { it.kind })

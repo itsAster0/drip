@@ -933,8 +933,7 @@ fn what_a_phone_wrote_down_can_still_be_read() {
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(folder.join("plugins")).unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // The app had `downloads` in it when they were written down. The `url` of a page came later and was added by hand.
-    let picks = "use downloads\nanswer Http with stand_in\n";
+    let picks = "answer Http with stand_in\n";
     fs::write(folder.join("app.drip"), picks).unwrap();
     fs::copy(
         root.join("android/demo/report.drip"),
@@ -947,8 +946,6 @@ fn what_a_phone_wrote_down_can_still_be_read() {
         "plugins/background_android",
         "plugins/notices.drip",
         "plugins/notices_android",
-        "plugins/downloads.drip",
-        "plugins/downloads_android",
         "crates/drip-compiler/tests/plugins/http.drip",
         "crates/drip-compiler/tests/plugins/captcha.drip",
         "android/demo/plugins/stand_in",

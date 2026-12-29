@@ -17,42 +17,42 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import plugin.pick.Chosen
+import plugin.pick.Limits
 
 internal class Problem(val why: Error) : Exception()
 
-private const val LIMIT = 20L * 1024 * 1024
-private const val RESERVE = 2L * 1024 * 1024
 
 /** Only completed batches count towards the cache. Never evict another caller's work in progress. */
-internal class Shelf(private val room: Long = 200L * 1024 * 1024) {
+internal class Shelf {
     private val kept = ArrayDeque<Pair<File, Long>>()
     private var used = 0L
-    private var copying = 0
+    private val copying = HashMap<File, Long>()
     private var started = false
 
     @Synchronized
-    fun begin(cache: File): File {
+    fun begin(cache: File, bytes: Long, reserve: Long, parallel: Long): File {
         val root = File(cache, "picked")
         if (!started) {
             if (!root.deleteRecursively()) throw Problem(Error.Full)
             started = true
         }
         root.mkdirs()
-        if (copying >= 3) throw Problem(Error.Failed("Other files are still being copied"))
-        if (root.usableSpace < LIMIT * (copying + 1) + RESERVE) throw Problem(Error.Full)
+        if (copying.size >= parallel) throw Problem(Error.Failed("Other files are still being copied"))
+        if (root.usableSpace - copying.values.sum() - reserve < bytes) throw Problem(Error.Full)
         val folder = File(root, UUID.randomUUID().toString())
         if (!folder.mkdir()) throw Problem(Error.Full)
-        copying++
+        copying[folder] = bytes
         return folder
     }
 
     @Synchronized
-    fun end(folder: File, bytes: Long?) {
-        copying--
+    fun end(folder: File, bytes: Long?, room: Long) {
+        copying.remove(folder)
         try {
             if (bytes == null) return
             // Charge at least one disk block, even for an empty document.
-            val size = maxOf(bytes, 4096L)
+            val size = maxOf(bytes, 4096L) // fixed: minimum disk block charge
+            if (size > room) throw Problem(Error.Full)
             while (used + size > room) {
                 val (old, cost) = kept.first()
                 if (!old.deleteRecursively()) throw Problem(Error.Full)
@@ -69,25 +69,27 @@ internal class Shelf(private val room: Long = 200L * 1024 * 1024) {
 
 private val shelf = Shelf()
 
+private const val LONGEST = 120 // fixed: a name to show, and one that every disk takes
+
 internal fun displayName(value: String?): String = buildString {
     val text = value.orEmpty()
     var i = 0
-    while (i < text.length && length < 120) {
+    while (i < text.length && length < LONGEST) {
         val point = text.codePointAt(i)
         i += Character.charCount(point)
         if (point == '/'.code || point == '\\'.code || Character.isISOControl(point) ||
             point in 0xd800..0xdfff || point == 0x061c || point in 0x200e..0x200f ||
             point in 0x202a..0x202e || point in 0x2066..0x2069) continue
-        if (length + Character.charCount(point) > 120) break
+        if (length + Character.charCount(point) > LONGEST) break
         appendCodePoint(point)
     }
 }.ifBlank { "file" }.let { if (it.all { c -> c == '.' }) "file" else it }
 
-internal class Copy(private val context: Context) {
+internal class Copy(private val context: Context, private val limits: Limits) {
     private val resolver = context.contentResolver
     private val signal = CancellationSignal()
     val stopped = AtomicBoolean()
-    private var left = LIMIT
+    private var left = limits.bytes
 
     fun cancel() = signal.cancel()
 
@@ -97,7 +99,7 @@ internal class Copy(private val context: Context) {
 
     fun read(items: List<Uri>, types: List<String>?, maxSide: Int = 0, maxSize: Long = 0L): List<Chosen> {
         checkWaiting()
-        val folder = shelf.begin(context.cacheDir)
+        val folder = shelf.begin(context.cacheDir, limits.bytes, limits.reserve, limits.parallel)
         var keptBytes: Long? = null
         try {
             val all = items.mapIndexed { index, uri -> one(uri, folder, index, types, maxSide, maxSize) }
@@ -105,13 +107,13 @@ internal class Copy(private val context: Context) {
             keptBytes = all.sumOf { it.size }
             return all
         } finally {
-            shelf.end(folder, keptBytes)
+            shelf.end(folder, keptBytes, limits.cache)
         }
     }
 
     private fun one(uri: Uri, folder: File, index: Int, types: List<String>?, maxSide: Int, maxSize: Long): Chosen {
         checkWaiting()
-        val mime = resolver.getType(uri)?.takeIf { it.length <= 127 }?.lowercase().orEmpty()
+        val mime = resolver.getType(uri)?.lowercase().orEmpty()
         if (!validType(mime) || (types ?: listOf("image/*")).none {
                 it == mime || it == "*/*" || it == mime.substringBefore('/') + "/*"
             }) throw Problem(Error.Failed("This file is of the wrong type"))
@@ -126,23 +128,25 @@ internal class Copy(private val context: Context) {
         ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
             val poll = StructPollfd().apply { fd = descriptor.fileDescriptor; events = OsConstants.POLLIN.toShort() }
             val watch = arrayOf(poll)
-            val buffer = ByteArray(65536)
+            val buffer = ByteArray(65536) // fixed: stream buffer size
             file.outputStream().use { output ->
-                var idle = 0
+                var remaining = limits.timeout
                 while (true) {
                     checkWaiting()
                     // Cloud providers can return pipes. Don't wait forever on a silent writer.
-                    if (Os.poll(watch, 200) == 0) {
-                        if (++idle >= 150) throw Problem(Error.TimedOut)
+                    val slice = minOf(remaining, 200L).toInt() // fixed: wake to check cancellation
+                    if (Os.poll(watch, slice) == 0) {
+                        remaining -= slice
+                        if (remaining <= 0) throw Problem(Error.TimedOut)
                         continue
                     }
-                    idle = 0
+                    remaining = limits.timeout
                     val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left + 1).toInt())
                     if (n < 0) break
                     if (n == 0) throw IOException()
                     left -= n
-                    if (left < 0) throw Problem(Error.Failed("Choose at most 20 MiB in total"))
-                    if (file.usableSpace < RESERVE + n) throw Problem(Error.Full)
+                    if (left < 0) throw Problem(Error.Failed("Choose at most ${limits.bytes} bytes in total"))
+                    if (file.usableSpace < limits.reserve + n) throw Problem(Error.Full)
                     output.write(buffer, 0, n)
                 }
             }
@@ -151,7 +155,7 @@ internal class Copy(private val context: Context) {
             if (maxSide > 0 || maxSize > 0L) {
                 val out = File(folder, "$index.jpg")
                 try {
-                    Photos.shrink(file, out, maxSide, maxSize, RESERVE) { stopped.get() }?.let { throw Problem(it) }
+                    Photos.shrink(file, out, maxSide, maxSize, limits.reserve) { stopped.get() }?.let { throw Problem(it) }
                 } finally {
                     file.delete()
                 }

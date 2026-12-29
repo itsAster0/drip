@@ -32,13 +32,18 @@ pub type Tap { mark: text, words: text, x: num, y: num, width: num, height: num 
 /// The `widget` is its name, and `button` what `presses` got.
 pub type Press { widget: text, button: text }
 
+pub settings {
+  /// How long a widget rests after it was drawn, when its last scene has begun. Android starts the app each time.
+  rest: duration = 15m from 1m to 1d
+}
+
 pub effect Widgets {
   /// Draws this widget again soon, such as after news from a server. Without one on the home screen, nothing happens.
   draw(name: text)
   /// What pictures of this widget are needed for. There are none without one on the home screen.
   places(name: text) -> [Place]
   /// Puts them there in the place of those before.
-  put(name: text, pictures: [Picture]) -> nil!
+  put(name: text, pictures: [Picture], rest: duration = settings.rest) -> nil!
   /// The user tapped a part with `presses`. The app doesn't open for that, and the widgets are drawn again after it.
   on pressed: Press
 }
@@ -87,7 +92,7 @@ state on_screen: [OnScreen] = []
 test answer Widgets {
   draw(name: text) { }
   places(name: text) -> [Place] { on_screen.find(name)?.places ?? [] }
-  put(name: text, pictures: [Picture]) -> nil! {
+  put(name: text, pictures: [Picture], rest: duration) -> nil! {
     let there = on_screen.find(name) else { return }
     there.pictures = pictures
   }

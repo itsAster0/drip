@@ -15,6 +15,7 @@ import android.os.PowerManager
 import drip.plugin.App
 import drip.plugin.Error
 import drip.plugin.Tries
+import plugin.audio.Playback
 import plugin.audio.Position
 import plugin.audio.State
 import java.io.Closeable
@@ -54,13 +55,14 @@ internal class Item(val source: Source, val title: String, val by: String)
  * All of it is on the main thread. Commands give null, or why they can't be done.
  */
 internal object Player {
-    private const val WAITING = 100
     private val nothing = Error.Failed("Nothing is playing")
     private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     private val handler = Handler(Looper.getMainLooper())
 
-    /** How long it stays paused before it lets go of everything, in milliseconds while the phone is awake. */
-    var patience = 5 * 60_000L
+    private lateinit var playback: Playback
+
+    /** How long a title may be. Without a player, what comes next fails anyway. */
+    val letters get() = if (item == null) Long.MAX_VALUE else playback.letters
 
     private lateinit var context: Context
     private val audio by lazy { context.getSystemService(AudioManager::class.java) }
@@ -105,13 +107,14 @@ internal object Player {
 
     // What scripts and the user's buttons do.
 
-    fun start(app: App, first: Item, call: Tries<Unit>) {
+    fun start(app: App, first: Item, call: Tries<Unit>, how: Playback) {
         if (!AudioService.begin(app)) {
             first.source.close()
             return call.fail(Error.Denied)
         }
         context = app.context.applicationContext
         clear()
+        playback = how
         starting = call
         call.onCancel { app.main { if (starting === call) stop() } }
         index = 0
@@ -121,7 +124,7 @@ internal object Player {
     }
 
     fun append(next: Item): Error? {
-        val why = if (item == null) nothing else if (waiting.size >= WAITING) Error.Full else null
+        val why = if (item == null) nothing else if (waiting.size >= playback.queue) Error.Full else null
         if (why == null) waiting += next else next.source.close()
         return why
     }
@@ -135,7 +138,7 @@ internal object Player {
         }
         quiet()
         handler.removeCallbacks(tired)
-        handler.postDelayed(tired, patience)
+        handler.postDelayed(tired, playback.paused)
         changed()
         return null
     }
@@ -162,8 +165,11 @@ internal object Player {
     }
 
     fun speed(rate: Double): Error? {
-        if (rate !in 0.5..2.0) return Error.Failed("The speed is from 0.5 to 2")
         if (item == null) return nothing
+        val how = playback
+        fun factor(percent: Long) = percent / 100.0 // fixed: percent to playback rate
+        fun label(percent: Long) = factor(percent).toString().removeSuffix(".0")
+        if (rate !in factor(how.slowest)..factor(how.fastest)) return Error.Failed("The speed is from ${label(how.slowest)} to ${label(how.fastest)}")
         val before = speed
         speed = rate
         // Android starts a paused player when it gets a speed.
@@ -247,7 +253,7 @@ internal object Player {
                 }
                 still = at
             }
-            handler.postDelayed(this, 500)
+            handler.postDelayed(this, 500) // fixed: how often it looks whether the sound still moves
         }
     }
 
@@ -404,12 +410,12 @@ internal object Player {
     private val tick = object : Runnable {
         override fun run() {
             tell()
-            handler.postDelayed(this, 1000)
+            handler.postDelayed(this, playback.tick)
         }
     }
 
     private fun ticks() {
         handler.removeCallbacks(tick)
-        if (state == State.Playing && watchers.isNotEmpty()) handler.postDelayed(tick, 1000)
+        if (state == State.Playing && watchers.isNotEmpty()) handler.postDelayed(tick, playback.tick)
     }
 }

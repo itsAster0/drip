@@ -1,3 +1,4 @@
+// fixed values: QR geometry and decoding
 package plugin.camera
 
 import java.nio.ByteBuffer

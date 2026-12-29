@@ -13,6 +13,7 @@ import drip.plugin.Record
 import drip.plugin.Slots
 import drip.plugin.Tries
 import plugin.sensors.Kind
+import plugin.sensors.Readings
 import plugin.sensors.StepTotal
 import plugin.sensors_android.SensorSource
 import plugin.sensors_android.SensorsAnswer
@@ -169,11 +170,18 @@ private fun zRotVec(degrees: Double): FloatArray {
     return floatArrayOf(0f, 0f, sin(rad / 2.0).toFloat(), cos(rad / 2.0).toFloat())
 }
 
+// As the settings have them.
+private val readings = Readings(
+    light_gap = 1000, near_gap = 100, pressure_gap = 1000, motion = 40, heading_gap = 200, steps_gap = 1000,
+    near_cm = 5, tilt_change = 2, smoothing = 80, strength = 12, window = 400, shake_gap = 500,
+)
+
 val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
     "sensors_android fakes absence, bounds, throttling and removal for light, near and pressure" to {
         val script = SensorScript(this)
         val fake = FakeSensorSource()
         val sensors = SensorsAnswer(script.app, fake)
+        main { sensors.setup(readings) }
 
         // Absence: has returns false, listening is silent and registers nothing.
         same(false, script.askBool { sensors.has(it, Kind.Light) })
@@ -279,12 +287,24 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         sensors.setListening("Sensors.near", false)
         same(null, fake.screenListener)
         same(5, fake.unregisterCount)
+
+        main { sensors.setup(readings.copy(light_gap = 25)) }
+        sensors.setListening("Sensors.light", true)
+        fake.send(Sensor.TYPE_LIGHT, 1f)
+        same("sensors.Sensors.light" to listOf(1.0), script.events.poll())
+        fake.send(Sensor.TYPE_LIGHT, 2f)
+        fake.advance(24)
+        same(null, script.events.poll())
+        fake.advance(1)
+        same("sensors.Sensors.light" to listOf(2.0), script.events.poll())
+        sensors.setListening("Sensors.light", false)
     },
 
     "sensors_android handles how it leans in each rotation, shared accelerometer fallback, shake bursts and heading" to {
         val script = SensorScript(this)
         val fake = FakeSensorSource()
         val sensors = SensorsAnswer(script.app, fake)
+        main { sensors.setup(readings) }
 
         // Absent motion sensors.
         same(false, script.askBool { sensors.has(it, Kind.Tilt) })
@@ -474,10 +494,11 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = SensorScript(this)
         val fake = FakeSensorSource()
         val sensors = SensorsAnswer(script.app, fake)
+        main { sensors.setup(readings) }
 
         // No hardware: has is false, total_steps is nil.
         same(false, script.askBool { sensors.has(it, Kind.Steps) })
-        same(null, script.askTotal { sensors.total_steps(it) })
+        same(null, script.askTotal { sensors.total_steps(it, 1500) })
 
         // Hardware present, but permission denied: listening is silent, allow_steps fails .Denied, total_steps is nil.
         fake.present += listOf(Sensor.TYPE_STEP_DETECTOR, Sensor.TYPE_STEP_COUNTER)
@@ -486,7 +507,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         sensors.setListening("Sensors.steps", true)
         same(0, fake.activeCount(Sensor.TYPE_STEP_DETECTOR))
         same("Denied", script.askAllow { sensors.allow_steps(it) })
-        same(null, script.askTotal { sensors.total_steps(it) })
+        same(null, script.askTotal { sensors.total_steps(it, 1500) })
 
         // Grant permission -> allow_steps succeeds and immediately starts the waiting listener!
         fake.stepsPermitted = true
@@ -520,10 +541,10 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(0, fake.activeCount(Sensor.TYPE_STEP_DETECTOR), "revocation must unregister listener")
 
         // total_steps() returns nil while revoked, and StepTotal(count, since) when granted.
-        same(null, script.askTotal { sensors.total_steps(it) })
+        same(null, script.askTotal { sensors.total_steps(it, 1500) })
         fake.stepsPermitted = true
         val since1 = fake.bootSinceMs
-        script.startTotal { sensors.total_steps(it) }
+        script.startTotal { sensors.total_steps(it, 1500) }
         main { Unit }
         same(1, fake.activeCount(Sensor.TYPE_STEP_COUNTER))
         main { fake.send(Sensor.TYPE_STEP_COUNTER, 1234f) }
@@ -531,30 +552,30 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(0, fake.activeCount(Sensor.TYPE_STEP_COUNTER), "total_steps must unregister after first value")
 
         // Same boot: second total_steps() keeps the exact same `since`.
-        script.startTotal { sensors.total_steps(it) }
+        script.startTotal { sensors.total_steps(it, 1500) }
         main { fake.send(Sensor.TYPE_STEP_COUNTER, 1240f) }
         same(StepTotal(1240L, since1), script.pollTotal())
 
         // Simulated reboot: `since` changes and count restarts.
         fake.bootSinceMs = since1 + 3_600_000L
-        script.startTotal { sensors.total_steps(it) }
+        script.startTotal { sensors.total_steps(it, 1500) }
         main { fake.send(Sensor.TYPE_STEP_COUNTER, 42f) }
         same(StepTotal(42L, since1 + 3_600_000L), script.pollTotal())
 
         // Cancelling a pending total_steps() unregisters its sensor listener.
-        val cancelId = script.startTotal { sensors.total_steps(it) }
+        val cancelId = script.startTotal { sensors.total_steps(it, 1500) }
         main { Unit }
         same(1, fake.activeCount(Sensor.TYPE_STEP_COUNTER))
         script.app.cancelled(cancelId)
         main { Unit } // drain app.main
         same(0, fake.activeCount(Sensor.TYPE_STEP_COUNTER), "cancelled total_steps must unregister")
 
-        script.startTotal { sensors.total_steps(it) }
+        script.startTotal { sensors.total_steps(it, 1500) }
         main { fake.advance(1500) }
         same(null, script.pollTotal(), "timeout")
         same(0, fake.activeCount(Sensor.TYPE_STEP_COUNTER))
 
-        script.startTotal { sensors.total_steps(it) }
+        script.startTotal { sensors.total_steps(it, 1500) }
         main {
             fake.stepsPermitted = false
             fake.send(Sensor.TYPE_STEP_COUNTER, 55f)
@@ -583,6 +604,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
     "sensors_android reads real emulator sensors across all kinds" to {
         val script = SensorScript(this)
         val sensors = SensorsAnswer(script.app)
+        main { sensors.setup(readings) }
         try {
             same(true, script.askBool { sensors.has(it, Kind.Light) }, "emulator has light")
             same(true, script.askBool { sensors.has(it, Kind.Near) }, "emulator has proximity")
@@ -592,7 +614,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(true, script.askBool { sensors.has(it, Kind.Heading) }, "emulator has heading")
             val hasSteps = script.askBool { sensors.has(it, Kind.Steps) }
             if (!hasSteps) {
-                same(null, script.askTotal { sensors.total_steps(it) }, "total_steps nil without sensor")
+                same(null, script.askTotal { sensors.total_steps(it, 1500) }, "total_steps nil without sensor")
             }
 
             sensors.listening("Sensors.light", true)

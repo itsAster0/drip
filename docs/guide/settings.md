@@ -50,6 +50,7 @@ pub effect Wire {
 - Every setting needs a `///` help line and a default. Numbers, sizes, durations and text lengths need `from .. to ..`.
 - `at most` caps a setting against an earlier setting of the same type or an app limit like `app.memory`.
 - An effect input defaulted to `settings.<name>` can be overridden per call within the declared range.
+- Plugins with many settings group per-call overrides in one record (`audio.Playback`, `audio.Stream`, `downloads.Limits`, `pick.Limits`, `camera.Limits`, `camera.Reading`).
 
 ## Environment at build time
 

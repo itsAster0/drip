@@ -97,7 +97,7 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("Stops", "Open")
         // A switch uses the release chance and sends no count, even before consent.
         val counts = CountsCore.of(activity.engine.plugins!!.app)
-        counts.begin(Phones.Month, ask = true)
+        counts.begin(Phones.Month, true, 86_400_000, 60_000, 3_600_000, 10_000)
         same(false, counts.isAllowed())
         val requests = java.util.concurrent.CopyOnWriteArrayList<Asked>()
         Web.answer = { requests += it; Reply(200, good) }
@@ -165,7 +165,7 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
             asked.set(0)
             Web.answer = { asked.incrementAndGet(); Reply(status, fileOf()) }
             val answer = SwitchesAnswer(App(activity.applicationContext).also { it.outlet = Silent })
-            answer.begin(every)
+            answer.begin(every, 10_000)
             answer.onShown(info)
             repeat(3) { answer.onSync(info) }
             same(looks, asked.get(), "every $every ms, status $status")

@@ -1,6 +1,12 @@
 // Bidirectional text connections over TLS (`wss://`). `sockets_android` does the work on Android, and an app can bring another one.
 
 pub settings {
+  /// Time to finish closing.
+  grace: duration = 2s from 0ms to 1m
+  /// Most bytes in the server handshake headers.
+  handshake: size = 16 KB from 1 KB to 1 MB
+  /// Most bytes in the proxy reply headers.
+  proxy: size = 8 KB from 1 KB to 1 MB
   /// How long to wait for the server to accept the connection.
   connect: duration = 15s from 1ms to 2m
   /// How long the server can stay silent before the connection is dropped.
@@ -25,6 +31,9 @@ pub effect Sockets(wss: text) {
     quiet: duration = settings.quiet,
     ping: duration = settings.ping,
     message: int = settings.message,
+    grace: duration = settings.grace,
+    handshake: int = settings.handshake,
+    proxy: int = settings.proxy,
     run: (Socket) -> T!
   ) -> T!
   /// Sends one UTF-8 text message. Fails with `.Full` if too much already waits to be sent (nothing of this message was sent).
@@ -43,7 +52,18 @@ state fake_sent: [text] = []
 state fake_error: Error? = nil
 
 test answer Sockets {
-  open(url: text) -> nil! {
+  open(
+    url: text,
+    cookies: private text,
+    headers: private [text: text],
+    connect: duration,
+    quiet: duration,
+    ping: duration,
+    message: int,
+    grace: duration,
+    handshake: int,
+    proxy: int
+  ) -> nil! {
     if let err = fake_error {
       fake_error = nil
       fail(err)

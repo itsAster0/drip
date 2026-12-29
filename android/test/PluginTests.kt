@@ -1,5 +1,6 @@
 package drip.test
 
+import android.content.Context
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
@@ -53,6 +54,8 @@ import plugin.battery_android.BatteryAnswer
 import plugin.clipboard_android.ClipboardAnswer
 import plugin.unlock_android.UnlockAnswer
 import plugin.downloads.Place
+import plugin.downloads.Limits as LoadLimits
+import plugin.pick.Limits as PickLimits
 import plugin.downloads.State
 import plugin.downloads.Why
 import plugin.downloads_android.DownloadsAnswer
@@ -204,12 +207,13 @@ private class Loading(world: World) {
         path: String, title: String = "A file", to: Place = Place.App, public: Boolean = false, fileName: String? = null,
         headers: Map<String, String> = emptyMap(), secret: Map<String, String> = emptyMap(), cookies: String = "", form: Map<String, String>? = null,
         onMobile: Boolean = true, roaming: Boolean = false, charging: Boolean = false, done: Boolean = false, query: Map<String, String> = emptyMap(), types: List<String> = emptyList(),
+        redirects: Long = 5, tries: Long = 10,
     ) = script.ask(Kinds.nil) {
         val url = "https://a.example.com$path"
         if (public) {
-            downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types)
+            downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, loadLimits.copy(redirects = redirects, tries = tries))
         } else {
-            downloads.start(it, url, path, title, to, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types)
+            downloads.start(it, url, path, title, to, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, loadLimits.copy(redirects = redirects, tries = tries))
         }
     }
 
@@ -385,6 +389,12 @@ private fun awaitReading(what: String, ready: () -> Boolean) {
 }
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
+// As the settings have them.
+private val limits = PickLimits(bytes = 20L shl 20, reserve = 2L shl 20, cache = 200L shl 20, parallel = 3, timeout = 30_000, photos = 10)
+private val loadLimits = LoadLimits(
+    connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000,
+)
+
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     "server hints count HTTP errors as replies and skip cancellation" to {
         val script = Script(this)
@@ -475,7 +485,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             awaitReading("validated Wi-Fi") { read(Mode.Fast) == "[3, false]" }
             for ((mode, script) in phones) {
                 if (mode == Mode.Accurate) script.ask(Kinds.nil) { ProbeAnswer(script.app).to(it, "https://in.example/status") }
-                readers.getValue(mode).setup(mode, 5000)
+                readers.getValue(mode).setup(mode, 5000, 1000, 2000, 4)
                 readers.getValue(mode).listening("Network.changed", true)
                 same(listOf(3L, false), script.changes.poll(5, TimeUnit.SECONDS), "initial $mode")
             }
@@ -509,7 +519,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             awaitReading("Wi-Fi after handover") {
                 script.ask(ConnectionKind) { network.read(it) } == "[3, false]"
             }
-            network.setup(Mode.Accurate, 5000)
+            network.setup(Mode.Accurate, 5000, 1000, 2000, 4)
             network.listening("Network.changed", true)
             same(listOf(3L, false), script.changes.poll(5, TimeUnit.SECONDS), "initial")
             same("[3, false]", checkNow())
@@ -634,11 +644,11 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val secure = activity.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
         same(secure.toString(), script.ask(Kinds.bool, unlock::ready))
         for (bad in listOf(" ", "a\nb", "x".repeat(201))) {
-            same("failed 4 Give a short reason on one line", script.ask(kind) { unlock.ask(it, bad) })
+            same("failed 4 Give a short reason on one line", script.ask(kind) { unlock.ask(it, bad, 120_000) })
         }
         script.app.activity = activity
         until("focus") { activity.hasWindowFocus() }
-        fun ask() = script.begin(kind) { unlock.ask(it, "Open notes") }
+        fun ask(wait: Long = 120_000) = script.begin(kind) { unlock.ask(it, "Open notes", wait) }
         // A bool? uses two slots, presence followed by the answer.
         if (!secure) {
             ask()
@@ -663,6 +673,11 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 same("true, false", script.next())
                 script.app.activity = activity
             }
+            // Nobody answers for as long as the app has said.
+            ask(1000)
+            until("the question") { !activity.hasWindowFocus() }
+            same("true, false", script.next(5000))
+            until("back after the time") { activity.hasWindowFocus() }
             val first = ask()
             ask()
             same("true, false", script.next())
@@ -678,7 +693,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = Script(this)
         val apps = AppsAnswer(script.app)
         fun ask(run: (Tries<Unit>) -> Unit) = script.ask(Kinds.nil, run)
-        same("failed 2", ask { apps.map(it, "Park") })
+        same("failed 2", ask { apps.map(it, "Park", 100) })
         val sent = mutableListOf<Intent>()
         script.app.activity = main {
             object : Activity() {
@@ -689,18 +704,18 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
         }
         for (bad in listOf("http://in.example", "intent:take", "https:opaque", "https://a@in.example", "https://in.example\\@evil.example")) {
-            same("failed 4 Check the web address", ask { apps.browser(it, bad) })
+            same("failed 4 Check the web address", ask { apps.browser(it, bad, 100) })
         }
-        same("failed 4 Check the mail address", ask { apps.mail(it, "a@in.example?bcc=b", "", "") })
-        same("failed 4 Check the mail subject", ask { apps.mail(it, "a@in.example", "a\nb", "") })
-        same("failed 4 Check the mail body", ask { apps.mail(it, "a@in.example", "", "x".repeat(16_001)) })
+        same("failed 4 Check the mail address", ask { apps.mail(it, "a@in.example?bcc=b", "", "", 100) })
+        same("failed 4 Check the mail subject", ask { apps.mail(it, "a@in.example", "a\nb", "", 100) })
+        same("failed 4 Check the mail body", ask { apps.mail(it, "a@in.example", "", "x".repeat(101), 100) })
         same("failed 4 Check the phone number", ask { apps.dial(it, "*123#") })
-        same("failed 4 Check the place", ask { apps.map(it, "a".repeat(513)) })
+        same("failed 4 Check the place", ask { apps.map(it, "a".repeat(101), 100) })
         check(sent.isEmpty())
-        same("", ask { apps.browser(it, "https://in.example/") })
-        same("", ask { apps.mail(it, "a@in.example", "Hi&bcc=x", "a + b") })
+        same("", ask { apps.browser(it, "https://in.example/", 100) })
+        same("", ask { apps.mail(it, "a@in.example", "Hi&bcc=x", "a + b", 100) })
         same("", ask { apps.dial(it, "+123") })
-        same("", ask { apps.map(it, "Park & Lake") })
+        same("", ask { apps.map(it, "Park & Lake", 100) })
         same(listOf(Intent.ACTION_VIEW, Intent.ACTION_SENDTO, Intent.ACTION_DIAL, Intent.ACTION_VIEW), sent.map { it.action })
         val selector = sent.first().selector!!
         same(Intent.ACTION_VIEW, selector.action)
@@ -712,13 +727,13 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("tel", sent[2].scheme)
         same("+123", sent[2].data!!.schemeSpecificPart)
         same("geo:0,0?q=Park%20%26%20Lake", sent[3].dataString)
-        same("failed 4 No app on this phone can do that", ask { apps.map(it, "Park") })
+        same("failed 4 No app on this phone can do that", ask { apps.map(it, "Park", 100) })
     },
     "clipboard_android reads only text with a focused screen and hides a secret preview" to {
         val script = Script(this)
         val clipboard = ClipboardAnswer(script.app)
         val manager = activity.getSystemService(ClipboardManager::class.java)
-        fun read() = script.ask(Kinds.maybe(Kinds.text), clipboard::read)
+        fun read() = script.ask(Kinds.maybe(Kinds.text)) { clipboard.read(it, 50) }
         same("failed 2", read())
         script.app.activity = activity
         until("focus") { activity.hasWindowFocus() }
@@ -728,11 +743,11 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         manager.setPrimaryClip(ClipData.newRawUri("", Uri.parse("content://in.example/file")))
         same("null", read())
-        same("failed 4 Too much text to copy", script.ask(Kinds.bool) { clipboard.copy(it, "x".repeat(100_001), false) })
-        same((Build.VERSION.SDK_INT < 33).toString(), script.ask(Kinds.bool) { clipboard.copy(it, "hi 🌙", true) })
+        same("failed 4 Too much text to copy", script.ask(Kinds.bool) { clipboard.copy(it, "x".repeat(51), false, 50) })
+        same((Build.VERSION.SDK_INT < 33).toString(), script.ask(Kinds.bool) { clipboard.copy(it, "hi 🌙", true, 50) })
         same("hi 🌙", read())
         if (Build.VERSION.SDK_INT >= 33) check(manager.primaryClipDescription!!.extras!!.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
-        manager.setPrimaryClip(ClipData.newPlainText("", "x".repeat(100_001)))
+        manager.setPrimaryClip(ClipData.newPlainText("", "x".repeat(51)))
         same("failed 4 Too much text to paste", read())
         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip()
     },
@@ -758,8 +773,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
     "pick_android keeps current choices until the oldest no longer fits" to {
         val cache = File(activity.cacheDir, "test-pick")
-        val shelf = PickShelf(4 * 4096L)
-        fun put() = shelf.begin(cache).also { shelf.end(it, 4096) }
+        val shelf = PickShelf()
+        fun put() = shelf.begin(cache, 4096, 0, 3).also { shelf.end(it, 4096, 4 * 4096L) }
         val first = put()
         val second = put()
         repeat(2) { put() }
@@ -767,7 +782,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         put()
         check(!first.exists() && second.exists())
         val next = PickShelf()
-        next.end(next.begin(cache), null)
+        next.end(next.begin(cache, 4096, 0, 3), null, 4096)
         check(!second.exists())
     },
     "pick_android checks replies and keeps only whole, bounded copies" to {
@@ -782,14 +797,15 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val pick = PickAnswer(script.app)
         val one = Kinds.maybe(ChosenKind)
         val many = Kinds.list(ChosenKind)
-        fun photo(maxSide: Long = 0, maxSize: Long = 0) = script.ask(one) { pick.photo(it, maxSide, maxSize) }
-        fun photos(limit: Long, maxSide: Long = 0, maxSize: Long = 0) = script.ask(many) { pick.photos(it, limit, maxSide, maxSize) }
+        fun photo(maxSide: Long = 0, maxSize: Long = 0) = script.ask(one) { pick.photo(it, maxSide, maxSize, limits) }
+        fun photos(limit: Long, maxSide: Long = 0, maxSize: Long = 0) = script.ask(many) { pick.photos(it, limit, maxSide, maxSize, limits) }
         check(photo()!!.startsWith("failed"))
         script.app.activity = activity
+        check(script.ask(many) { pick.photos(it, 3, 0, 0, limits.copy(bytes = 4096, reserve = 0, cache = 8192, parallel = 1, timeout = 1000, photos = 2)) }!!.contains("2 photos"))
         check(photos(11)!!.contains("10 photos"))
         check(photo(maxSide = 32)!!.contains("64 and 16384"))
         check(photo(maxSize = 100)!!.contains("4 KB and 20 MB"))
-        check(script.ask(one) { pick.file(it, listOf("bad")) }!!.contains("MIME"))
+        check(script.ask(one) { pick.file(it, listOf("bad"), limits) }!!.contains("MIME"))
         var reply = ActivityResult(Activity.RESULT_CANCELED, null)
         val requests = LinkedBlockingQueue<Intent>()
         val monitor = object : android.app.Instrumentation.ActivityMonitor() {
@@ -809,7 +825,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             if (Build.VERSION.SDK_INT >= 33) same(2, multi.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 0))
             else check(multi.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
             reply = ActivityResult(Activity.RESULT_OK, Intent().setData(android.net.Uri.parse("file:///bad")))
-            check(script.ask(one) { pick.file(it, listOf("image/png")) }!!.contains("Invalid file"))
+            check(script.ask(one) { pick.file(it, listOf("image/png"), limits) }!!.contains("Invalid file"))
             same(Intent.ACTION_OPEN_DOCUMENT, requests.remove().action)
             if (Build.VERSION.SDK_INT >= 29) {
                 val resolver = activity.contentResolver
@@ -826,7 +842,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                     check("image/png" in answer && bytes.size.toString() in answer) { answer }
                     val root = File(activity.cacheDir, "picked")
                     check(root.walk().any { it.isFile && it.readBytes().contentEquals(bytes) })
-                    check(script.ask(one) { pick.file(it, listOf("text/plain")) }!!.contains("wrong type"))
+                    check(script.ask(one) { pick.file(it, listOf("text/plain"), limits) }!!.contains("wrong type"))
                     val clip = ClipData.newRawUri("a", uri).apply { addItem(ClipData.Item(uri)) }
                     reply = ActivityResult(Activity.RESULT_OK, Intent().apply { clipData = clip })
                     check(photo()!!.contains("at most 1"))
@@ -839,7 +855,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                         repeat(21) { out.write(block) }
                     }
                     reply = ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
-                    check(photo()!!.contains("20 MiB"))
+                    check(photo()!!.contains("20971520 bytes"))
                     check(root.walk().filter { it.isFile }.all { it.length() == bytes.size.toLong() })
                 } finally {
                     resolver.delete(uri, null, null)
@@ -1249,7 +1265,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             )
             val form = linkedMapOf("note" to "Lunch", "empty" to "")
             val res = script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/receipts", parts, form, "", 15_000, 120_000, 5, 8L shl 20, mapOf("X-Req" to "7"), 20L shl 20, emptyMap())
+                http.upload(it, "https://a.example.com/receipts", parts, form, "", 15_000, 120_000, 5, 8L shl 20, mapOf("X-Req" to "7"), 20L shl 20, emptyMap(), 10)
             }!!
             check(res.startsWith("[ok ")) { res }
             val (reqLine, headers, wire) = received.single()
@@ -1279,7 +1295,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 received.clear()
                 val randomName = buildString { repeat(32) { append(alphabet[rng.nextInt(alphabet.length)]) } }
                 val r = script.ask(PageKind) {
-                    http.upload(it, "https://a.example.com/rand/$round", listOf(Part("f", randomName, "application/pdf", drip.plugin.Image(pdfFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                    http.upload(it, "https://a.example.com/rand/$round", listOf(Part("f", randomName, "application/pdf", drip.plugin.Image(pdfFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
                 }!!
                 check(r.startsWith("[ok ")) { r }
                 val bodyText = String(received.single().third, Charsets.UTF_8)
@@ -1322,26 +1338,26 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             received.clear()
             val gone = File(dir, "evicted.jpg")
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(gone))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(gone))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
             }!!.contains("no longer available"))
             check(script.ask(PageKind) {
                 http.put(it, "https://a.example.com/x", drip.plugin.Image(gone), "image/jpeg", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
             }!!.contains("no longer available"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 1024L, emptyMap())
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 1024L, emptyMap(), 10)
             }!!.contains("too large"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", emptyList(), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.upload(it, "https://a.example.com/x", emptyList(), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
             }!!.contains("1 and 10"))
             val eleven = List(11) { Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile)) }
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", eleven, emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.upload(it, "https://a.example.com/x", eleven, emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
             }!!.contains("at most 10"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg\r\nX: 1", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg\r\nX: 1", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
             }!!.contains("type isn't valid"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.upload(it, "https://a.example.com/x", listOf(Part("", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
             }!!.contains("field name"))
             same(0, received.size, "pre-flight failures must not connect")
         } finally {
@@ -1592,7 +1608,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
                 // Pick with max_side=200 and max_size=20_000 -> upright 100x200 JPEG with NO EXIF GPS.
                 reply = ActivityResult(Activity.RESULT_OK, Intent().setData(photoUri))
-                val pickedPhoto = script.ask(Kinds.maybe(ChosenKind)) { pick.photo(it, 200, 20_000) }!!
+                val pickedPhoto = script.ask(Kinds.maybe(ChosenKind)) { pick.photo(it, 200, 20_000, limits) }!!
                 check("image/jpeg" in pickedPhoto) { pickedPhoto }
                 val photoPath = pickedPhoto.substringAfterLast(", ").removeSuffix("]")
                 val resizedFile = File(photoPath)
@@ -1606,7 +1622,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
                 // Pick PDF via Pick.file.
                 reply = ActivityResult(Activity.RESULT_OK, Intent().setData(pdfUri))
-                val pickedPdf = script.ask(Kinds.maybe(ChosenKind)) { pick.file(it, listOf("application/pdf")) }!!
+                val pickedPdf = script.ask(Kinds.maybe(ChosenKind)) { pick.file(it, listOf("application/pdf"), limits) }!!
                 check("application/pdf" in pickedPdf) { pickedPdf }
                 val pdfPath = pickedPdf.substringAfterLast(", ").removeSuffix("]")
 
@@ -1631,7 +1647,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                     Part("doc", "application.pdf", "application/pdf", drip.plugin.Image(File(pdfPath))),
                 )
                 same("[done, 200, , https://a.example.com/submit]", script.ask(PageKind) {
-                    http.upload(it, "https://a.example.com/submit", parts, mapOf("kind" to "expense"), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                    http.upload(it, "https://a.example.com/submit", parts, mapOf("kind" to "expense"), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
                 })
                 val asText = String(uploaded, Charsets.ISO_8859_1)
                 check("Content-Type: image/jpeg" in asText && "Content-Type: application/pdf" in asText && "%PDF-1.7\nhello world\n" in asText) { "missing parts" }
@@ -1749,7 +1765,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 }
             }
         }
-        fun open(path: String) = script.begin(Kinds.nil, stays = true) { lines.open(it, "https://a.example.com$path", "", 60_000, 1L shl 20) }
+        fun open(path: String) = script.begin(Kinds.nil, stays = true) { lines.open(it, "https://a.example.com$path", "", 60_000, 1L shl 20, 15_000) }
         fun next(line: Long) = script.begin(Kinds.list(Kinds.text)) { lines.next(it, Line(line)) }
         open("/page")
         same("failed 4 The server sends no messages here", script.next())
@@ -1846,7 +1862,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = Script(this)
         val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
         val url = "https://a.example.com/photo.png"
-        fun load() = script.ask(Kinds.image) { PicturesAnswer(script.app).load(it, url, 20L shl 20, 64L shl 20) }!!
+        fun load() = script.ask(Kinds.image) { PicturesAnswer(script.app).load(it, url, 20L shl 20, 64L shl 20, 15000, 30000, 5, 86400000) }!!
         fun ages() = folder.listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() - 2 * 86_400_000L) }
         Web.asked.clear()
         Web.answer = { Reply(500) }
@@ -1874,7 +1890,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = Script(this)
         val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
         val size = hills().size.toLong()
-        fun load(pictures: PicturesAnswer, name: String) = File(script.ask(Kinds.image) { pictures.load(it, "https://a.example.com/$name.png", size, 2 * size) }!!)
+        fun load(pictures: PicturesAnswer, name: String) = File(script.ask(Kinds.image) { pictures.load(it, "https://a.example.com/$name.png", size, 2 * size, 15000, 30000, 5, 86400000) }!!)
         Web.answer = { Reply(200, hills()) }
         val before = PicturesAnswer(script.app)
         val old = listOf("a", "b").map { load(before, it) }
@@ -2338,6 +2354,36 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         files.loads.remove("/image")
     },
 
+    "loads: each download has its own redirect and retry limits" to {
+        val files = Loading(this)
+        files.serve { Reply(302, headers = listOf("Location: /end")) }
+        same("", files.start("/go", redirects = 0))
+        same(State.Failed, files.ends(this, "/go"))
+        same(listOf("GET /go"), files.asked.toList())
+        files.serve { Reply(503) }
+        same("", files.start("/busy", tries = 1))
+        same(State.Failed, files.ends(this, "/busy"))
+        same(listOf("GET /busy"), files.asked.toList())
+    },
+
+    "loads: what an older app has loaded stays when the app is new" to {
+        val files = Loading(this)
+        files.serve { Reply(200, byteArrayOf(1, 2, 3)) }
+        same("", files.start("/kept"))
+        same(State.Done, files.ends(this, "/kept"))
+        // A list from the time before each download had limits of its own.
+        val file = File(files.private, "list")
+        val list = org.json.JSONObject(file.readText())
+        list.getJSONArray("all").getJSONObject(0).remove("limits")!!
+        file.writeText(list.toString())
+        val again = Loads::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(files.context)
+        val kept = again.find("/kept")!!
+        same(State.Done, kept.state)
+        same(10L, kept.limits.tries)
+        same(listOf<Byte>(1, 2, 3), again.places.file(kept)!!.readBytes().toList())
+        files.loads.remove("/kept")
+    },
+
     "loads: a failed status survives on disk until the same name starts again" to {
         val files = Loading(this)
         files.serve { Reply(403) }
@@ -2453,7 +2499,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The phone ended the app after it had sent the form.
         it.asked.clear()
         it.loads.start("/sent", Secrets(emptyMap(), "", mapOf("pin" to secret))) { number ->
-            Load(number, "/sent", "Marks", "App", "Marks", "https://a.example.com/sent", emptyList(), emptyMap(), true, true, false, false, false).apply { sent = true }
+            Load(number, "/sent", "Marks", "App", "Marks", "https://a.example.com/sent", emptyList(), emptyMap(), true, true, false, false, false, loadLimits).apply { sent = true }
         }
         same(State.Failed, it.ends(this, "/sent"))
         same(emptyList<String>(), it.asked.toList(), "what the server got")
@@ -2742,30 +2788,30 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             until("no websocket threads") { wsThreads() == 0 }
 
             // Non-wss and forbidden headers are rejected without touching the server.
-            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "ws://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20) })
-            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "https://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20) })
+            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "ws://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192) })
+            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "https://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192) })
             for (bad in listOf("Host" to "b.example.com", "Sec-WebSocket-Key" to "x", "A" to "b\r\nC: d")) {
                 same("failed 4 The connection has a header that can't be sent", script.ask(Kinds.nil) {
-                    sockets.open(it, "wss://chat.example.com/room", "", mapOf(bad), 5_000, 10_000, 0, 1L shl 20)
+                    sockets.open(it, "wss://chat.example.com/room", "", mapOf(bad), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
                 })
             }
             same(0, server.accepted.get())
 
             // Certificate for another hostname fails during TLS handshake before any HTTP bytes or cookies are sent.
             same("failed 4 The connection to the server isn't safe", script.ask(Kinds.nil) {
-                sockets.open(it, "wss://wrong.example.com/room", "wrong.example.com\t/\tfalse\ttrue\t0\tsecret\t1", emptyMap(), 5_000, 10_000, 0, 1L shl 20)
+                sockets.open(it, "wss://wrong.example.com/room", "wrong.example.com\t/\tfalse\ttrue\t0\tsecret\t1", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
             })
             same(0, server.accepted.get(), "wrong hostname must fail before HTTP upgrade")
 
             // Offline server returns Error.Offline (0).
             val offlineSockets = SocketsAnswer(script.app, server.tlsConfig(offline = true))
             same("failed 0", script.ask(Kinds.nil) {
-                offlineSockets.open(it, "wss://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20)
+                offlineSockets.open(it, "wss://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
             })
 
             // Without a network a name has no address, and that is the same error.
             same("failed 0", script.ask(Kinds.nil) {
-                SocketsAnswer(script.app).open(it, "wss://nowhere.invalid/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20)
+                SocketsAnswer(script.app).open(it, "wss://nowhere.invalid/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
             })
 
             // Real connection with matching and non-matching cookies plus custom header.
@@ -2774,7 +2820,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 "other.example.com\t/\tfalse\ttrue\t0\tforeign\tno",
             ).joinToString("\n")
             val id = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/room?id=7", jar, mapOf("X-Room" to "7"), 5_000, 10_000, 0, 1L shl 20)
+                sockets.open(it, "wss://chat.example.com/room?id=7", jar, mapOf("X-Room" to "7"), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
             }
             same("", script.next())
             same(1, wsThreads())
@@ -2896,7 +2942,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val sockets = SocketsAnswer(script.app, server.tlsConfig())
             fun openAndRead(path: String, maxMsg: Long = 4096L): String {
                 val id = script.begin(Kinds.nil, stays = true) {
-                    sockets.open(it, "wss://chat.example.com$path", "", emptyMap(), 5_000, 5_000, 0, maxMsg)
+                    sockets.open(it, "wss://chat.example.com$path", "", emptyMap(), 5_000, 5_000, 0, maxMsg, 2000, 16384, 8192)
                 }
                 val opened = script.next()!!
                 if (opened.isNotEmpty()) return opened
@@ -2966,7 +3012,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // Silence longer than quiet -> Error.TimedOut (1).
             val silentId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/silent", "", emptyMap(), 5_000, 350, 0, 1L shl 20)
+                sockets.open(it, "wss://chat.example.com/silent", "", emptyMap(), 5_000, 350, 0, 1L shl 20, 2000, 16384, 8192)
             }
             same("", script.next())
             same("failed 1", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(silentId)) })
@@ -2974,7 +3020,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // Ping keepalive keeps connection alive past quiet (quiet=400ms, ping=120ms).
             val aliveId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/keepalive", "", emptyMap(), 5_000, 400, 120, 1L shl 20)
+                sockets.open(it, "wss://chat.example.com/keepalive", "", emptyMap(), 5_000, 400, 120, 1L shl 20, 2000, 16384, 8192)
             }
             same("", script.next())
             same("[still-here]", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(aliveId)) })
@@ -2983,7 +3029,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // Slow reader backpressure: server cannot push all 4.8 MB while unread cap is 256 KB.
             sentBytes.set(0)
             val floodId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/flood", "", emptyMap(), 5_000, 10_000, 0, 256 * 1024L)
+                sockets.open(it, "wss://chat.example.com/flood", "", emptyMap(), 5_000, 10_000, 0, 256 * 1024L, 2000, 16384, 8192)
             }
             same("", script.next())
             SystemClock.sleep(1000)
@@ -2999,7 +3045,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // Send size limit and outbound .Full backpressure.
             val stallId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/stall-read", "", emptyMap(), 5_000, 10_000, 0, 8192L)
+                sockets.open(it, "wss://chat.example.com/stall-read", "", emptyMap(), 5_000, 10_000, 0, 8192L, 2000, 16384, 8192)
             }
             same("", script.next())
             same("failed 4 The message is too long", script.ask(Kinds.nil) { sockets.send(it, Socket(stallId), "x".repeat(8193)) })
@@ -3084,6 +3130,9 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                                 Kinds.text.read(inputs),
                                 Kinds.text.read(inputs),
                                 Kinds.map(Kinds.text, Kinds.text).read(inputs),
+                                Kinds.int.read(inputs),
+                                Kinds.int.read(inputs),
+                                Kinds.int.read(inputs),
                                 Kinds.int.read(inputs),
                                 Kinds.int.read(inputs),
                                 Kinds.int.read(inputs),

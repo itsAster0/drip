@@ -14,16 +14,14 @@ import javax.net.ssl.SSLException
 import plugin.lines.Line
 import plugin.lines.Lines
 
-private const val CONNECT = 15_000
-
 /** What each message counts next to its letters. Without that, a server could send empty ones until the memory is full. */
-private const val EACH = 32
+private const val EACH = 32 // fixed: account for the string and its reference
 
 class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
     /** Those that are open, by their numbers. */
     private val all = ConcurrentHashMap<Long, Messages>()
 
-    override fun open(call: Tries<Unit>, url: String, cookies: String, quiet: Long, event: Long) {
+    override fun open(call: Tries<Unit>, url: String, cookies: String, quiet: Long, event: Long, connect: Long) {
         val connection = URL(url).openConnection() as HttpURLConnection
         val messages = Messages(event.toInt())
         all[call.number] = messages
@@ -34,7 +32,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         }
         call.work {
             try {
-                connection.begin(URL(url), cookies, quiet.toInt()) {
+                connection.begin(URL(url), cookies, quiet.toInt(), connect.toInt()) {
                     if (!messages.isOver) call.serverAnswered(it)
                 }
                 // It was closed before there was anything to close.
@@ -61,8 +59,8 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
     }
 
     /** Waits for the server to say that it will send, or throws [Broken]. */
-    private fun HttpURLConnection.begin(url: URL, cookies: String, quiet: Int, report: (Boolean) -> Unit) {
-        connectTimeout = CONNECT
+    private fun HttpURLConnection.begin(url: URL, cookies: String, quiet: Int, timeout: Int, report: (Boolean) -> Unit) {
+        connectTimeout = timeout
         readTimeout = quiet
         useCaches = false
         instanceFollowRedirects = false
@@ -143,7 +141,7 @@ private class Messages(private val most: Int) {
 
     /** `data: ..` is a line of the message, and an empty line ends it. An empty message counts too: a server can say with it that something is new. The rest, such as a `:` that only says that the server is there, is left out. */
     fun read(from: InputStreamReader) {
-        val piece = CharArray(8192)
+        val piece = CharArray(8192) // fixed: reader buffer only
         val line = StringBuilder()
         val message = StringBuilder()
         var any = false
@@ -173,7 +171,7 @@ private class Messages(private val most: Int) {
                 } else if (line.startsWith("data:") || line.contentEquals("data")) {
                     if (any) message.append('\n')
                     any = true
-                    message.append(line, minOf(if (line.startsWith("data: ")) 6 else 5, line.length), line.length)
+                    message.append(line, minOf(if (line.startsWith("data: ")) "data: ".length else "data:".length, line.length), line.length)
                 }
                 line.setLength(0)
             }

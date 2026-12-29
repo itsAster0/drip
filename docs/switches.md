@@ -66,7 +66,7 @@ The list signature covers it. The server, dashboard and release slips use `List:
 
 **At a look** send `GET /<app>/switches` under the server base, with `Host`, `User-Agent: drip` and `Accept-Encoding: identity`.
 No query, body, cookies, credentials, validators or other app headers. HTTP framing, connection headers and TLS depend on the transport.
-HTTPS only (loopback HTTP for tests), no redirects, 10 s connect and read timeouts. Reuse the update connection when the host keeps it open.
+HTTPS only (loopback HTTP for tests), no redirects, 10 s connect and read timeouts by default (`switches.wait`). Reuse the update connection when the host keeps it open.
 A complete 200 body is ASCII `DSW1`, a `u16` count (0–128), then these entries in strictly increasing name byte order, with nothing after them.
 
 | Entry, in order | Bytes |
@@ -89,7 +89,7 @@ Headless jobs read the same saved values and never fetch. No network or extra fi
 Run off the UI and engine threads. Allow one request at a time and discard replies for an ended engine or replaced source.
 Nothing here changes the result of an update look, marks a release good or bad, or delays its repair.
 
-Use every update look by default. `settings switches { every: 6h }` skips timed looks that come sooner, while the app stays in memory. A [new server revision](server.md#live-checks) bypasses that wait.
+Use every update look by default. `settings switches { every: 6h  wait: 15s }` skips timed looks that come sooner while the app stays in memory (`switches.every`) and changes the 10 s timeout (`switches.wait`). A [new server revision](server.md#live-checks) bypasses that wait.
 A new start and a failed look always ask again. The server is that of the releases, and without one nothing is asked. An app may pick its own native answer.
 
 Give every plugin `App.fits(key, share, rule)` using local release facts, `Rule::parse_wire` and `Rule::fits`.

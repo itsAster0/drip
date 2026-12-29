@@ -1,5 +1,40 @@
 // One player for longer sound. It goes on when the user leaves the app. `audio_android` does the work on Android.
 
+pub settings {
+  /// Most characters in the title or byline.
+  letters: int = 128 from 1 to 4096
+  /// How many tracks may wait.
+  queue: int = 100 from 0 to 1000
+  /// How long to keep a paused player.
+  paused: duration = 5m from 1ms to 24h
+  /// Time between position updates.
+  tick: duration = 1s from 1ms to 1m
+  /// Lowest speed in percent.
+  slowest: int = 50 from 1 to 100
+  /// Highest speed in percent.
+  fastest: int = 200 from 100 to 800
+  /// Bytes per web request.
+  block: size = 128 KB from 4 KB to 1 MB
+  /// Blocks to read ahead.
+  ahead: int = 3 from 1 to 16
+  /// Time before reporting a waiting decoder.
+  stall: duration = 500ms from 1ms to 1m
+  /// Time to connect to the server.
+  connect: duration = 15s from 1ms to 2m
+  /// Time to read the first block.
+  wait: duration = 30s from 1ms to 5m
+  /// Time to connect or read for later blocks.
+  later: duration = 10s from 1ms to 5m
+  /// How long to retry while the decoder waits.
+  patience: duration = 30s from 1ms to 30m
+  /// Time between retries while the decoder has enough.
+  idle_retry: duration = 10s from 1ms to 5m
+  /// First delay between retries while the decoder waits.
+  retry: duration = 500ms from 1ms to 1m
+  /// Longest delay between retries while the decoder waits.
+  max_retry: duration = 4s from 1ms to 5m
+}
+
 pub enum State {
   /// Nothing was started, or it was stopped.
   Idle
@@ -16,31 +51,60 @@ pub enum State {
 /// `index` counts from 0 since the last start. `length` is `nil` when nobody knows it.
 pub type Position { at: duration, length: duration?, speed: num, index: int, state: State }
 
+/// How the player works. A new start brings its own, and what is appended goes by it.
+pub type Playback {
+  letters: int = settings.letters
+  queue: int = settings.queue
+  paused: duration = settings.paused
+  tick: duration = settings.tick
+  slowest: int = settings.slowest
+  fastest: int = settings.fastest
+}
+
+/// How sound from the web is loaded.
+pub type Stream {
+  block: int = settings.block
+  ahead: int = settings.ahead
+  stall: duration = settings.stall
+  connect: duration = settings.connect
+  wait: duration = settings.wait
+  later: duration = settings.later
+  patience: duration = settings.patience
+  idle_retry: duration = settings.idle_retry
+  retry: duration = settings.retry
+  max_retry: duration = settings.max_retry
+}
+
 /// Plays files of this phone, and steers whatever plays. The user has the same buttons in a notification and on the lock screen.
 pub effect Audio {
   /// Plays this in place of all that was there, once it's ready. It needs the open app, or fails with `.Denied`. So does a phone call.
-  /// `title` and `by` stand in the notification, up to 128 characters each.
-  file(file: private Image, title: text = "", by: text = "") -> nil!
-  /// Plays this after all others, also when the app is closed by then. Fails with `.Full` when 100 wait.
+  /// `title` and `by` stand in the notification, up to 128 characters each by default.
+  file(file: private Image, title: text = "", by: text = "", how: Playback = Playback { }) -> nil!
+  /// Plays this after all others, also when the app is closed by then. Fails with `.Full` when the queue is full.
   append(file: private Image, title: text = "", by: text = "") -> nil!
   pause() -> nil!
   resume() -> nil!
   /// Goes to this time of the one that plays.
   seek(to: duration) -> nil!
-  /// From 0.5 to 2, for this one and those after it. A new start begins with 1.
+  /// From 0.5 to 2 by default, for this one and those after it. A new start begins with 1.
   speed(rate: num) -> nil!
   /// Ends it and forgets the others.
   stop() -> nil!
   now() -> Position
-  /// Each change, and once a second while it plays. Ask `now` after coming back to the app.
+  /// Each change, and at each tick while it plays. Ask `now` after coming back to the app.
   on changed: Position
 }
 
-/// The same player with sound of the web, over `https`. It loads while it plays, and keeps nothing. When the network goes away it waits half a
-/// minute for it.
+/// The same player with sound of the web, over `https`. It loads while it plays, and keeps nothing. When the network goes away it waits up to patience for it.
 pub effect AudioWeb(host: text) {
-  play(url: text, title: text = "", by: text = "") -> nil!
-  append(url: text, title: text = "", by: text = "") -> nil!
+  play(
+    url: text,
+    title: text = "",
+    by: text = "",
+    how: Playback = Playback { },
+    stream: Stream = Stream { }
+  ) -> nil!
+  append(url: text, title: text = "", by: text = "", stream: Stream = Stream { }) -> nil!
 }
 
 // Stand-in for `drip test` and `drip sim`: it moves with the clock of the test, and goes from one to the next.
@@ -50,6 +114,7 @@ state fake_since: time? = nil
 state fake_speed = 1.0
 state fake_index = 0
 state fake_waiting = 0
+state fake_how = Playback { }
 state fake_length: duration? = nil
 
 /// Only for tests: how long each one is. Without it they never end.
@@ -76,8 +141,9 @@ fn fake_now() -> Position {
   return Position { at: fake_at, length: fake_length, speed: fake_speed, index: fake_index, state: fake }
 }
 
-fn fake_start(title: text, by: text) -> nil! {
-  fits(title, by) else fail
+fn fake_start(title: text, by: text, how: Playback) -> nil! {
+  fits(title, by, how.letters) else fail
+  fake_how = how
   fake = .Playing
   fake_at = 0s
   fake_since = Clock.now()
@@ -87,14 +153,14 @@ fn fake_start(title: text, by: text) -> nil! {
 }
 
 fn fake_append(title: text, by: text) -> nil! {
-  fits(title, by) else fail
+  fits(title, by, fake_how.letters) else fail
   there() else fail
-  if fake_waiting >= 100 { fail(.Full) }
+  if fake_waiting >= fake_how.queue { fail(.Full) }
   fake_waiting += 1
 }
 
-fn fits(title: text, by: text) -> nil! {
-  if title.len > 128 || by.len > 128 { fail("A title has at most 128 characters") }
+fn fits(title: text, by: text, letters: int) -> nil! {
+  if title.len > letters || by.len > letters { fail("A title has at most {letters} characters") }
 }
 
 fn there() -> nil! {
@@ -103,7 +169,9 @@ fn there() -> nil! {
 }
 
 test answer Audio {
-  file(file: private Image, title: text, by: text) -> nil! { fake_start(title, by) else fail }
+  file(file: private Image, title: text, by: text, how: Playback) -> nil! {
+    fake_start(title, by, how) else fail
+  }
   append(file: private Image, title: text, by: text) -> nil! { fake_append(title, by) else fail }
   pause() -> nil! {
     there() else fail
@@ -119,8 +187,10 @@ test answer Audio {
     if let length = fake_length { fake_at = min(length, fake_at) }
   }
   speed(rate: num) -> nil! {
-    if !(rate >= 0.5 && rate <= 2) { fail("The speed is from 0.5 to 2") }
     there() else fail
+    let slowest = fake_how.slowest / 100
+    let fastest = fake_how.fastest / 100
+    if !(rate >= slowest && rate <= fastest) { fail("The speed is from {slowest} to {fastest}") }
     fake_speed = rate
   }
   stop() -> nil! {
@@ -134,6 +204,8 @@ test answer Audio {
 }
 
 test answer AudioWeb {
-  play(url: text, title: text, by: text) -> nil! { fake_start(title, by) else fail }
-  append(url: text, title: text, by: text) -> nil! { fake_append(title, by) else fail }
+  play(url: text, title: text, by: text, how: Playback, stream: Stream) -> nil! {
+    fake_start(title, by, how) else fail
+  }
+  append(url: text, title: text, by: text, stream: Stream) -> nil! { fake_append(title, by) else fail }
 }

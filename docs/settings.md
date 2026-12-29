@@ -56,6 +56,8 @@ An ordinary binding like `let settings` wins for `settings.wait`. Rename it to r
 
 ```
 pub settings {
+  /// Most files in one upload.
+  file_count: int = 10 from 1 to 100
   /// How long to open a connection.
   connect: duration = 15s from 1ms to 2m
   /// How long to wait for more data.
@@ -79,7 +81,8 @@ This gives the nearest valid value even for a computed input. Ordinary `checked 
 
 An effect input `wait: duration = settings.wait` also lets one call choose
 `Http.get(url, wait: 5s)` within the declared range. A default like 30s sets no ceiling. Only inputs declared
-this way vary per call. HTTP exposes all six, pictures only `each`, and lines both `quiet` and `event`.
+this way vary per call. HTTP exposes all seven, `pictures` all but `room`, and `lines` all three (`connect`, `quiet`, `event`).
+Plugins with many settings group per-call overrides into one record whose fields default to the settings (`audio.Playback`, `audio.Stream`, `downloads.Limits`, `pick.Limits`, `camera.Limits`, `camera.Reading`); `sensors` and `sounds` send theirs once on `App.active`.
 The generated Kotlin and Rust interfaces take checked inputs. A setting used as a ceiling (like `room`)
 can only change in `app.drip`. Changes to native input types go through the usual release check.
 `counts` and `switches` ask the server in `release/settings`. Consent still changes with `Counts.allow`.

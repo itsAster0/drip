@@ -21,7 +21,11 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
     private var listener: ConnectivityManager.NetworkCallback? = null
     private var stopServer: (() -> Unit)? = null
     private var mode: Mode = Mode.Balanced
-    private var interval = 30000L
+    // `setup` comes before the first event, with what the app has set.
+    private var interval = 0L
+    private var settle = 0L
+    private var answer = 0L
+    private var slower = 0
     private var last: Connection? = null
     private var route: Network? = null
     private var android: Connection? = null
@@ -70,7 +74,7 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
         }
         val result = value.copy(status = proof ?: value.status)
         if (!settled && last?.status == Status.Online && result.status != Status.Online) {
-            if (!timer.hasMessages(OFFLINE)) timer.sendEmptyMessageDelayed(OFFLINE, 1000)
+            if (!timer.hasMessages(OFFLINE)) timer.sendEmptyMessageDelayed(OFFLINE, settle)
         } else {
             timer.removeMessages(OFFLINE)
             publish(result)
@@ -97,10 +101,13 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
         }
     }
 
-    override fun setup(mode: Mode, interval: Long) = app.main {
+    override fun setup(mode: Mode, interval: Long, settle: Long, answer: Long, slower: Long) = app.main {
         val changed = this.mode != mode || this.interval != interval
         this.mode = mode
         this.interval = interval
+        this.settle = settle
+        this.answer = answer
+        this.slower = slower.toInt()
         if (changed && listener != null) {
             stopServer?.invoke()
             stopServer = if (mode == Mode.Fast) null else app.hearServers(::hint)
@@ -118,7 +125,7 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed()
                     override fun onLost(network: Network) = app.main {
                         // activeNetwork can still be the lost route at this point.
-                        if (listener === this && !timer.hasMessages(OFFLINE)) timer.sendEmptyMessageDelayed(OFFLINE, 1000)
+                        if (listener === this && !timer.hasMessages(OFFLINE)) timer.sendEmptyMessageDelayed(OFFLINE, settle)
                     }
                 }
                 manager.registerDefaultNetworkCallback(callback)
@@ -147,7 +154,7 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
     private val due = Runnable { probe() }
     private fun schedule() {
         timer.removeCallbacks(due)
-        timer.postAtTime(due, maxOf(next, SystemClock.uptimeMillis() + if (ProbeAnswer.target(app) == null) 1000 else 0))
+        timer.postAtTime(due, maxOf(next, SystemClock.uptimeMillis() + if (ProbeAnswer.target(app) == null) settle else 0))
     }
 
     private fun finish() {
@@ -171,15 +178,16 @@ class NetworkAnswer(private val app: App) : plugin.network.Network {
         timer.removeCallbacks(due)
         val started = revision
         running = true
+        val wait = answer.toInt()
         next = now + interval
         kotlin.concurrent.thread(name = "network check", isDaemon = true) {
-            val yes = runCatching { answered(address) }.getOrDefault(false)
+            val yes = runCatching { answered(address, wait) }.getOrDefault(false)
             app.main {
                 running = false
                 if (started == revision && manager.activeNetwork == route && listener != null) {
                     // A different server answering recently outweighs one unavailable endpoint.
                     proof = if (yes || SystemClock.uptimeMillis() < confirmedUntil) Status.Online else Status.Limited
-                    failures = if (yes) 0 else minOf(4, failures + 1)
+                    failures = if (yes) 0 else minOf(slower, failures + 1)
                     next = now + interval * (1L shl failures)
                     refresh()
                 }

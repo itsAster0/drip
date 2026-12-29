@@ -38,8 +38,9 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         headers: Map<String, String>,
         limit: Long,
         query: Map<String, String>,
+        file_count: Long,
     ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) {
-        prepareMultipart(files, form, limit)
+        prepareMultipart(files, form, limit, file_count)
     }
 
     override fun put(
@@ -95,9 +96,9 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         return BytesBody("multipart/form-data; boundary=$between", "$parts--$between--\r\n".toByteArray(Charsets.UTF_8))
     }
 
-    private fun prepareMultipart(files: List<Part>, form: Map<String, String>, limit: Long): Body {
-        if (files.isEmpty()) throw Broken(Error.Failed("Give between 1 and 10 files"))
-        if (files.size > MAX_FILES) throw Broken(Error.Failed("Send at most $MAX_FILES files at a time"))
+    private fun prepareMultipart(files: List<Part>, form: Map<String, String>, limit: Long, count: Long): Body {
+        if (files.isEmpty()) throw Broken(Error.Failed("Give between 1 and $count files"))
+        if (files.size > count) throw Broken(Error.Failed("Send at most $count files at a time"))
         val between = newBoundary()
         val textPrefix = buildString {
             for ((name, value) in form) {
@@ -170,14 +171,14 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
             for (ch in raw) {
                 val code = ch.code
                 when {
-                    ch == '"' -> append("%22")
+                    ch == '"' -> append("%22") // fixed: percent encoding of a quote
                     ch == '\r' -> append("%0D")
                     ch == '\n' -> append("%0A")
                     ch == '\\' -> append("%5C")
                     isFileName && ch == '/' -> append('_')
                     code < 0x20 || code == 0x7F -> {
                         append('%')
-                        append(HEX_UPPER[code ushr 4])
+                        append(HEX_UPPER[code ushr 4]) // fixed: high hex digit
                         append(HEX_UPPER[code and 0x0F])
                     }
                     else -> append(ch)
@@ -250,23 +251,22 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
     }
 
     private companion object {
-        const val MAX_FILES = 10
-        const val CHUNK = 65_536
+        const val CHUNK = 65_536 // fixed: streaming buffer only
         const val HEX_UPPER = "0123456789ABCDEF"
         const val HEX_LOWER = "0123456789abcdef"
         val CRLF = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte())
         val MIME = Regex("[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*")
         val RANDOM = SecureRandom()
 
-        fun validMime(value: String) = value.length <= 127 && MIME.matches(value)
+        fun validMime(value: String) = value.length <= 127 && MIME.matches(value) // fixed: no registered type is longer
 
         fun newBoundary(): String {
-            val bytes = ByteArray(24)
+            val bytes = ByteArray(24) // fixed: random multipart boundary entropy
             RANDOM.nextBytes(bytes)
             val hex = CharArray(bytes.size * 2)
             for (i in bytes.indices) {
                 val v = bytes[i].toInt() and 0xFF
-                hex[i * 2] = HEX_LOWER[v ushr 4]
+                hex[i * 2] = HEX_LOWER[v ushr 4] // fixed: high hex digit
                 hex[i * 2 + 1] = HEX_LOWER[v and 0x0F]
             }
             return "----drip${String(hex)}"
@@ -287,8 +287,8 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         }
 
         fun formatSize(bytes: Long): String = when {
-            bytes >= (1L shl 20) && bytes % (1L shl 20) == 0L -> "${bytes ushr 20} MB"
-            bytes >= (1L shl 10) && bytes % (1L shl 10) == 0L -> "${bytes ushr 10} KB"
+            bytes >= (1L shl 20) && bytes % (1L shl 20) == 0L -> "${bytes ushr 20} MB" // fixed: bytes per MiB
+            bytes >= (1L shl 10) && bytes % (1L shl 10) == 0L -> "${bytes ushr 10} KB" // fixed: bytes per KiB
             else -> "$bytes B"
         }
     }

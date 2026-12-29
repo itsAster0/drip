@@ -15,7 +15,7 @@ fn main() {
 
 | Call | Does |
 |---|---|
-| `settings counts` | Sets phone id mode (`.Off`, `.Month`, `.Always`) and whether to wait for `allow(true)` |
+| `settings counts` | Sets phone id mode (`.Off`, `.Month`, `.Always`), whether to wait for `allow(true)`, and send timing (`interval`, `retry`, `backoff`, `timeout`) |
 | `Counts.allow(yes: bool)` | Persists user consent. `false` stops recording, deletes the id and clears queued counts |
 | `Counts.allowed() -> bool` | Whether sending is allowed (`true` when `ask` is `false` unless turned off; `false` until `allow(true)` when `ask` is `true`) |
 | `CountsServer.to(url: text)` | Optional host-checked effect (`pub effect CountsServer(host: text)`) to send to another `https://` server than the release server; checked against `needs CountsServer("..")` by the build and engine |
@@ -34,7 +34,7 @@ A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer th
 
 One plain-text `POST <server>/<app>/counts` per `(build, release, channel, day)` bucket. Headers: `Content-Type: text/plain; charset=utf-8`,
 `Content-Length`, and `User-Agent: drip` (never Android's default, which holds the phone model). HTTPS only (except `http://127.0.0.1` in tests),
-no redirects, 10 s connect and read timeouts, at most 4 KB per message.
+no redirects, 10 s connect and read timeouts by default (`counts.timeout`), at most 4 KB per message.
 
 ```text
 drip counts 1
@@ -73,7 +73,7 @@ undone 8
 **Never sent:** any script or `private` value, memory contents, error or log message, IP or email address, name, phone model or OS version with the id,
 `ANDROID_ID`, IMEI, or any advertising id.
 
-**When it sends:** once every 24 h with unsent data, or sooner after a bad start (bug, crash or undone release, >= 60 s after last attempt). **Never at start or before the first screen** for a working app. With `Updates`, sends in `onSync` right after the update look (reusing radio wake and keep-alive TLS); without `Updates`, on a background thread after `onShown` / `onWell`. **Failure before first screen:** after rollback, the older release reports `undone <n>`; if nothing to go back to (`onFailed`), `Server.failed()` triggers `onSync` (or a background send runs once the failure page is up, respecting the 60 s backoff and consent). Offline batches stay in `noBackupFilesDir/counts/queue` (<= 16 KB, oldest dropped) with 60 s–1 h backoff; **HTTP 400, 413 and 422 drop the rejected batch** so later batches are not blocked, while **401, 403, 404, 429, 5xx and network errors keep it** for retry. Never blocks startup or decides if a release is good.
+**When it sends:** once every 24 h by default (`counts.interval`) with unsent data, or sooner after a bad start (bug, crash or undone release, at least 1 m after the last attempt by default via `counts.retry`). **Never at start or before the first screen** for a working app. With `Updates`, sends in `onSync` right after the update look (reusing radio wake and keep-alive TLS); without `Updates`, on a background thread after `onShown` / `onWell`. **Failure before first screen:** after rollback, the older release reports `undone <n>`; if nothing to go back to (`onFailed`), `Server.failed()` triggers `onSync` (or a background send runs once the failure page is up, respecting `counts.retry` and consent). Offline batches stay in `noBackupFilesDir/counts/queue` (<= 16 KB, oldest dropped) with backoff from `counts.retry` (1 m) to `counts.backoff` (1 h) by default; **HTTP 400, 413 and 422 drop the rejected batch** so later batches are not blocked, while **401, 403, 404, 429, 5xx and network errors keep it** for retry. Never blocks startup or decides if a release is good.
 
 ## The phone id
 

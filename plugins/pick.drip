@@ -1,3 +1,18 @@
+pub settings {
+  /// Most input bytes per call.
+  bytes: size = 20 MB from 1 KB to 512 MB
+  /// Free disk space to leave.
+  reserve: size = 2 MB from 0 KB to 512 MB
+  /// Space for completed files, oldest removed first.
+  cache: size = 200 MB from 4 KB to 2048 MB
+  /// Most calls writing files at once.
+  parallel: int = 3 from 1 to 32
+  /// How long to wait for more bytes.
+  timeout: duration = 30s from 1ms to 5m
+  /// Most photos in one selection.
+  photos: int = 10 from 1 to 1000
+}
+
 /// A private copy. Only the app can read it, until the cache makes room for newer files.
 pub type Chosen {
   name: text
@@ -6,19 +21,29 @@ pub type Chosen {
   image: private Image
 }
 
+/// How files are copied into the app.
+pub type Limits {
+  bytes: int = settings.bytes
+  reserve: int = settings.reserve
+  cache: int = settings.cache
+  parallel: int = settings.parallel
+  timeout: duration = settings.timeout
+  photos: int = settings.photos
+}
+
 pub effect Pick {
   /// Closing the picker gives nil.
   /// `max_side` scales photos so neither side exceeds it in pixels (64–16384); `max_size` lowers JPEG quality to fit within this many bytes (4 KB–20 MB).
   /// Either one re-encodes as JPEG, applies EXIF rotation and strips all EXIF metadata (including GPS).
-  photo(max_side: int = 0, max_size: int = 0) -> Chosen?!
-  /// Up to 10. Closing the picker gives an empty list.
-  photos(limit: int, max_side: int = 0, max_size: int = 0) -> [Chosen]!
+  photo(max_side: int = 0, max_size: int = 0, limits: Limits = Limits { }) -> Chosen?!
+  /// Up to 10 by default. Closing the picker gives an empty list.
+  photos(limit: int, max_side: int = 0, max_size: int = 0, limits: Limits = Limits { }) -> [Chosen]!
   /// MIME types such as ["application/pdf", "text/*"].
-  file(types: [text]) -> Chosen?!
+  file(types: [text], limits: Limits = Limits { }) -> Chosen?!
 }
 
 test answer Pick {
-  photo(max_side: int, max_size: int) -> Chosen?! { nil }
-  photos(limit: int, max_side: int, max_size: int) -> [Chosen]! { [] }
-  file(types: [text]) -> Chosen?! { nil }
+  photo(max_side: int, max_size: int, limits: Limits) -> Chosen?! { nil }
+  photos(limit: int, max_side: int, max_size: int, limits: Limits) -> [Chosen]! { [] }
+  file(types: [text], limits: Limits) -> Chosen?! { nil }
 }

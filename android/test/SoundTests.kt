@@ -3,6 +3,7 @@ package drip.test
 import android.app.NotificationManager
 import android.media.AudioManager
 import drip.plugin.App
+import plugin.sounds.Limits
 import plugin.sounds_android.SoundsAnswer
 
 val soundTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -24,6 +25,7 @@ val soundTests: List<Pair<String, World.() -> Unit>> = listOf(
             ring(AudioManager.RINGER_MODE_NORMAL)
             until("window focus") { activity.hasWindowFocus() }
             main {
+                sounds.setup(Limits(4, 250, 12, 524288, 3145728, 3000, 384000, 32, 4194304))
                 app.activity = activity
                 app.visibility(true)
                 same(0, sounds.playNow("tick"), "cold")

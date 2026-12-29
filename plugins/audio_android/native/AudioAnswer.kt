@@ -7,20 +7,19 @@ import drip.plugin.Image
 import drip.plugin.Tries
 import plugin.audio.Audio
 import plugin.audio.AudioEvents
+import plugin.audio.Playback
 import plugin.audio.Position
-
-private const val LETTERS = 128
 
 /** For each engine. The [Player] outlives it, because the user can leave the app while something plays. */
 class AudioAnswer(private val app: App) : Audio {
     private val watcher: (Position) -> Unit = AudioEvents(app)::changed
 
-    override fun file(call: Tries<Unit>, file: Image, title: String, by: String) = call.main {
-        call.item(title, by) { FileSource(file.path) }?.let { Player.start(app, it, call) }
+    override fun file(call: Tries<Unit>, file: Image, title: String, by: String, how: Playback) = call.main {
+        call.item(title, by, how.letters) { FileSource(file.path) }?.let { Player.start(app, it, call, how) }
     }
 
     override fun append(call: Tries<Unit>, file: Image, title: String, by: String) = call.main {
-        call.item(title, by) { FileSource(file.path) }?.let { call.says(Player.append(it)) }
+        call.item(title, by, Player.letters) { FileSource(file.path) }?.let { call.says(Player.append(it)) }
     }
 
     override fun pause(call: Tries<Unit>) = call.main { call.says(Player.pause()) }
@@ -44,9 +43,9 @@ class AudioAnswer(private val app: App) : Audio {
 internal fun Tries<Unit>.says(why: Error?) = if (why == null) done(Unit) else fail(why)
 
 /** Null after a failure that the script has heard of. */
-internal fun Tries<Unit>.item(title: String, by: String, source: () -> Source): Item? {
-    if (listOf(title, by).any { it.codePointCount(0, it.length) > LETTERS }) {
-        fail(Error.Failed("A title has at most $LETTERS characters"))
+internal fun Tries<Unit>.item(title: String, by: String, letters: Long, source: () -> Source): Item? {
+    if (listOf(title, by).any { it.codePointCount(0, it.length) > letters }) {
+        fail(Error.Failed("A title has at most $letters characters"))
         return null
     }
     return try {

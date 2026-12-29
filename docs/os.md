@@ -9,8 +9,10 @@ as a web view with its settings, changes over the air.
 | [2](#2-types-from-android) | Types written from Android's own classes | done |
 | [3](#3-the-plugin-web) | The plugin [`web`](web.md), all in Drip | done |
 | [4](#4-an-app-moves-over) | An app moves over, with one new base APK | |
-| [5](#5-our-own-plugins) | Our own plugins, without fixed values in Kotlin | |
+| [5](#5-our-own-plugins) | Our own plugins, without fixed values in Kotlin | done |
 | [6](#6-plugins-from-other-repositories) | Plugins from other repositories | |
+| [7](#7-a-list-for-each-plugin) | Each plugin has its own list, and the small ones move to the bridge | |
+| [8](#8-android-wakes-a-script) | What runs while the app is closed, from Drip | |
 
 ## How it works
 
@@ -190,18 +192,48 @@ look reaches the phone without a new APK. A base APK and a release for phones ne
 
 ## 5. Our own plugins
 
-- [ ] Each limit, time and number of tries in the Kotlin of a plugin becomes a setting or an input with a default, so an update can change it
-- [ ] A test finds a number that nobody can change. One that has to be fixed has a comment that says why
+- [x] Each limit, time and number of tries in the Kotlin of a plugin becomes a setting or an input with a default, so an update can change it
+- [x] A test finds a number that nobody can change. One that has to be fixed has a comment that says why
 
-**The small ones keep their Kotlin:** `share`, `clipboard`, `battery`, `network`, `apps` and `feel`. The plan was to write them on the bridge. But then each app that
-shares a text would have to allow its scripts every `Intent`, and would carry the bridge for 20 lines. With an effect of its own a script can share and
-nothing else. An app that wants more takes `os`.
+Done. An app changes one for itself in `app.drip`, and one call can bring its own:
+
+```
+settings downloads { tries: 20 }
+
+Audio.file(song, how: audio.Playback { queue: 5 })
+```
+
+- What belongs together is one record, whose fields have the settings as defaults. So a call has one input more, and not twenty.
+- A download keeps the limits that it began with, also after an update. One from before this has the ones that were fixed until now.
+- What nobody would notice stays in Kotlin with its reason, such as the size of a buffer or how long a file's name may be.
 
 ## 6. Plugins from other repositories
 
 - [ ] `drip plugin add <address of a repository>`, pinned to a commit with the hashes that `drip.plugins` has already
 - [ ] It shows the permissions, addresses and classes of Android that a plugin uses, before it's added
 - [ ] `drip plugin status` and `sync` work with them
+
+## 7. A list for each plugin
+
+Now `settings os { allow: ".." }` is for the whole app. If `share` used the bridge, each script of the app could use every `Intent`. That is why the small
+plugins still have Kotlin.
+
+- [ ] A file says which parts of Android it uses, as it says which addresses: `needs Os("android.content.Intent")`. `drip check` finds a name that isn't in the
+      `needs` of its file
+- [ ] The list in the APK is what the app allows and what its plugins need. `drip plugin add` shows it before
+- [ ] `share`, `clipboard`, `battery`, `apps`, `network` and `unlock` without Kotlin, with the same interface and the same tests on the emulator
+
+**It keeps mistakes out, and not the owner of the key:** on the phone there is one list for all scripts.
+
+## 8. Android wakes a script
+
+Android starts only what stands in the APK. So a service, a receiver and a job have to be there, but they can be ones that know nothing and ask a script.
+
+- [ ] A trial: the bridge in an app that is closed
+- [ ] One of each in the APK, which wake the app and pass on what Android says
+- [ ] `notices` and `background` on it. `audio` and `downloads` keep the part in Kotlin that moves bytes
+
+It needs a new base APK once.
 
 ## Decisions
 

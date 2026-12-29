@@ -6,6 +6,12 @@ pub settings {
   mode: Mode = .Balanced
   /// Shortest time between checks of the app's server.
   interval: duration = 30s from 5s to 1h
+  /// How long a lost network may be gone before the app hears of it, such as between Wi-Fi and mobile.
+  settle: duration = 1s from 0s to 30s
+  /// How long the app's server has for its answer.
+  answer: duration = 2s from 100ms to 30s
+  /// How often the pause between checks doubles while the server doesn't answer.
+  slower: int = 4 from 0 to 10
 }
 
 pub type Connection { status: Status, metered: bool }
@@ -15,8 +21,14 @@ pub effect Network {
   read() -> Connection
   /// Try again in the chosen mode, sharing a check already in progress.
   check(mode: Mode = settings.mode, interval: duration = settings.interval) -> Connection
-  /// Sets the mode and interval used while listening.
-  setup(mode: Mode = settings.mode, interval: duration = settings.interval)
+  /// Sets what is used while listening.
+  setup(
+    mode: Mode = settings.mode,
+    interval: duration = settings.interval,
+    settle: duration = settings.settle,
+    answer: duration = settings.answer,
+    slower: int = settings.slower
+  )
   /// The current reading when listening begins, then each change.
   on changed: Connection
 }
@@ -45,7 +57,7 @@ pub view watch() {
 test answer Network {
   read() -> Connection { latest }
   check(mode: Mode, interval: duration) -> Connection { latest }
-  setup(mode: Mode, interval: duration) { }
+  setup(mode: Mode, interval: duration, settle: duration, answer: duration, slower: int) { }
 }
 
 test answer Probe {

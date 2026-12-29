@@ -34,9 +34,14 @@ pub type Shown { name: text, title: text, body: text, link: text }
 /// The `notice` is its name, and `button` the `id`.
 pub type Press { notice: text, button: text }
 
+pub settings {
+  /// Of how many notices the phone knows which news it told, so that the same news makes a sound only once
+  remember: int = 500 from 1 to 5000
+}
+
 pub effect Notices {
   /// It fails with `.Denied` when the user wants no notices from this app or of this channel, and in a job when nobody has asked the user yet.
-  show(notice: Notice) -> nil!
+  show(notice: Notice, remember: int = settings.remember) -> nil!
   /// Nothing happens when it isn't there.
   take(name: text)
   /// Oldest first. The user may have taken some away.
@@ -50,7 +55,7 @@ saved on_phone: [Notice] = []
 saved told_news: [text: text] = [:]
 
 test answer Notices {
-  show(notice: Notice) -> nil! {
+  show(notice: Notice, remember: int) -> nil! {
     let there = on_phone.find(notice.name) != nil
     if !there && told_news[notice.name] == notice.news { return }
     told_news[notice.name] = notice.news

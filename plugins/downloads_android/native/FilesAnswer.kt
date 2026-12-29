@@ -15,6 +15,7 @@ import plugin.downloads.Download
 import plugin.downloads.Downloads
 import plugin.downloads.Files
 import plugin.downloads.FilesEvents
+import plugin.downloads.Limits
 import plugin.downloads.Place
 import plugin.downloads.State
 
@@ -22,18 +23,18 @@ class DownloadsAnswer(private val app: App) : Downloads {
     override fun start(
         call: Tries<Unit>, url: String, name: String, title: String, to: Place, file_name: String?, headers: Map<String, String>,
         secret_headers: Map<String, String>, cookies: String, form: Map<String, String>?, on_mobile: Boolean, roaming: Boolean, charging: Boolean,
-        notice_done: Boolean, query: Map<String, String>, types: List<String>,
+        notice_done: Boolean, query: Map<String, String>, types: List<String>, limits: Limits,
     ) = begin(call, Secrets(secret_headers, cookies, form, query), url, name, headers) {
         val place = if (to == Place.Private) "Private" else "App"
-        Load(it, name, title, place, file_name ?: title, url, call.hosts, headers, form != null, on_mobile, roaming, charging, notice_done, types)
+        Load(it, name, title, place, file_name ?: title, url, call.hosts, headers, form != null, on_mobile, roaming, charging, notice_done, limits, types)
     }
 
     override fun start_public(
         call: Tries<Unit>, url: String, name: String, title: String, file_name: String?, headers: Map<String, String>,
         secret_headers: Map<String, String>, cookies: String, form: Map<String, String>?, on_mobile: Boolean, roaming: Boolean, charging: Boolean,
-        notice_done: Boolean, query: Map<String, String>, types: List<String>,
+        notice_done: Boolean, query: Map<String, String>, types: List<String>, limits: Limits,
     ) = begin(call, Secrets(secret_headers, cookies, form, query), url, name, headers) {
-        Load(it, name, title, "Public", file_name ?: title, url, call.hosts, headers, form != null, on_mobile, roaming, charging, notice_done, types)
+        Load(it, name, title, "Public", file_name ?: title, url, call.hosts, headers, form != null, on_mobile, roaming, charging, notice_done, limits, types)
     }
 
     private fun begin(call: Tries<Unit>, secrets: Secrets, url: String, name: String, headers: Map<String, String>, new: (number: Int) -> Load) = call.work {
@@ -62,6 +63,10 @@ class FilesAnswer(private val app: App) : Files {
     init {
         Loads.look = ::look
     }
+
+    @Volatile private var interval: Long? = null
+
+    override fun setup(poll: Long) { interval = poll }
 
     override fun remove(call: Call<Unit>, name: String) = call.work {
         loads.remove(name)
@@ -99,7 +104,7 @@ class FilesAnswer(private val app: App) : Files {
             if (all != last) events.changed(all)
             last = all
             if (app.activity == null || all.none { it.state == State.Waiting || it.state == State.Loading }) return
-            synchronized(this) { next = looks.schedule(::tell, 500, TimeUnit.MILLISECONDS) }
+            synchronized(this) { next = looks.schedule(::tell, interval ?: return, TimeUnit.MILLISECONDS) }
         } catch (error: Exception) {
             app.trouble("the downloads can't be read: ${error.javaClass.simpleName}")
         }

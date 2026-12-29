@@ -10,16 +10,8 @@ An app that does not `use sockets` has no class, permission, or byte of it.
 use sockets
 needs Sockets("chat.example.com")
 
-pub settings {
-  /// How long to wait for the server to accept the connection.
-  connect: duration = 15s from 1ms to 2m
-  /// How long the server can stay silent before the connection is dropped.
-  quiet: duration = 60s from 1ms to 5m
-  /// How often to send a ping while connected. Set to 0ms to send none.
-  ping: duration = 30s from 0ms to 5m
-  /// Largest single message, in or out, and most unread bytes kept waiting.
-  message: size = 1 MB from 1 KB to 16 MB at most app.memory
-}
+// in app.drip (all settings and ranges are in plugins/sockets.drip)
+settings sockets { quiet: 2m  grace: 5s }
 
 pub type Socket { }
 
@@ -32,6 +24,9 @@ pub effect Sockets(wss: text) {
     quiet: duration = settings.quiet,
     ping: duration = settings.ping,
     message: int = settings.message,
+    grace: duration = settings.grace,
+    handshake: int = settings.handshake,
+    proxy: int = settings.proxy,
     run: (Socket) -> T!
   ) -> T!
   send(socket: Socket, text: text) -> nil!
@@ -79,12 +74,12 @@ Each open connection runs on one dedicated daemon thread (`"websocket"`) that ex
 
 ### RFC 6455 rules
 
-- **Handshake:** 16-byte `Sec-WebSocket-Key` from `SecureRandom`; verifies `HTTP/1.1 101`, `Upgrade: websocket`, `Connection` token `upgrade`, exact single `Sec-WebSocket-Accept` (`SHA-1(key + GUID)`), no unexpected `Sec-WebSocket-Extensions`, and no unrequested `Sec-WebSocket-Protocol`. Response headers are capped at 16 KB; any frame bytes pipelined after `\r\n\r\n` are fed directly into the frame decoder.
+- **Handshake:** 16-byte `Sec-WebSocket-Key` from `SecureRandom`; verifies `HTTP/1.1 101`, `Upgrade: websocket`, `Connection` token `upgrade`, exact single `Sec-WebSocket-Accept` (`SHA-1(key + GUID)`), no unexpected `Sec-WebSocket-Extensions`, and no unrequested `Sec-WebSocket-Protocol`. Response headers are capped at 16 KB by default (`sockets.handshake`), and proxy reply headers at 8 KB (`sockets.proxy`); any frame bytes pipelined after `\r\n\r\n` are fed directly into the frame decoder.
 - **Masking:** every client frame uses a fresh 4-byte masking key from `SecureRandom`. Masked frames from the server are refused with Close `1002`.
 - **Fragmentation and control frames:** reassembles fragmented text frames (`FIN=0` followed by `0x0` continuations); handles interleaved `Ping` (`0x9`), `Pong` (`0xA`), and `Close` (`0x8`) inside fragmented messages; rejects fragmented or oversized (`> 125` bytes) control frames, reserved bits (`RSV1..3 != 0`), unknown opcodes, unexpected continuations, and non-minimal length encodings (`1002`).
 - **Lengths before memory:** 64-bit MSB-set lengths are rejected (`1002`); single-frame and cumulative fragmented lengths are checked in 64-bit arithmetic against `message` before allocating; frame buffers grow incrementally from 8 KB instead of pre-allocating an advertised length. Oversized messages send Close `1009` and fail with `"A message is too long"`.
 - **UTF-8:** streaming strict UTF-8 decoding (`CodingErrorAction.REPORT`) across text fragments and close reasons. Invalid UTF-8 sends Close `1007` and fails with `"The server sent invalid text"`.
-- **Close codes:** validates wire codes (`1000..1003`, `1007..1014`, `3000..4999`; rejects 1-byte payloads, `1004`, `1005`, `1006`, `1015`, `1016..2999`, `< 1000`, `>= 5000`). Echoes Close on peer close and delivers all earlier unread messages before failing `next`.
+- **Close codes:** validates wire codes (`1000..1003`, `1007..1014`, `3000..4999`; rejects 1-byte payloads, `1004`, `1005`, `1006`, `1015`, `1016..2999`, `< 1000`, `>= 5000`). Echoes Close on peer close, waits up to 2 s by default (`sockets.grace`) to finish closing, and delivers all earlier unread messages before failing `next`.
 - **No compression:** `permessage-deflate` is not offered. It adds native zlib heap per open socket and decompression-bomb/CRIME risk while saving little on short mobile messages.
 
 ## Testing (`drip test` and `drip sim`)

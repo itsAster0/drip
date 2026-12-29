@@ -18,17 +18,13 @@ internal class News(context: Context) {
 
     fun last(name: String) = all[name]
 
-    fun keep(name: String, news: String) {
+    fun keep(name: String, news: String, most: Long) {
         all.remove(name)
         all[name] = news
         // An app can make up a name for each message.
-        if (all.size > MOST) all.remove(all.keys.first())
+        while (all.size > most) all.remove(all.keys.first())
         val out = file.startWrite()
         out.write(JSONObject(all as Map<*, *>).toString().encodeToByteArray())
         file.finishWrite(out)
-    }
-
-    private companion object {
-        const val MOST = 500
     }
 }

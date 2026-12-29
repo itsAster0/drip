@@ -1,3 +1,4 @@
+// fixed values: QR symbol tables
 package plugin.camera
 
 /**

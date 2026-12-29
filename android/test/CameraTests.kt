@@ -59,6 +59,8 @@ import plugin.camera.CodeScanner
 import plugin.camera.Facing
 import plugin.camera.FrameSlot
 import plugin.camera.Kind
+import plugin.camera.Limits
+import plugin.camera.Reading
 import plugin.camera.PhotoKind
 import plugin.camera.PhotoShelf
 import plugin.camera.QrReader
@@ -569,6 +571,13 @@ private fun findCameraPreview(root: View): CameraPreview? {
     return null
 }
 
+// As the settings have them.
+private val photos = Limits(bytes = 20L shl 20, reserve = 2L shl 20, cache = 200L shl 20, parallel = 3)
+private val reading = Reading(
+    interval = 67, cooldown = 2000, confirm = 1000, remember = 32, retries = 3, retry = 1000,
+    frame_width = 1280, frame_height = 720, max_width = 1920, max_height = 1080,
+)
+
 val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
     "camera_reader: QR v1-40, all EC & modes, distortions, 1D barcodes, dedup and random-byte fuzz" to {
         val reader = QrReader()
@@ -795,7 +804,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         // 7. Random bytes fuzzing: never crashes, never returns a text, stays fast.
         run {
-            val scanner = CodeScanner()
+            val scanner = CodeScanner(2000, 1000, 32)
             val allKinds = setOf(Kind.Qr, Kind.Ean13, Kind.Ean8, Kind.UpcA, Kind.Code128)
             val rng = Random(42L)
             val buf = ByteArray(640 * 480)
@@ -817,9 +826,12 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         // 8. Multi-code deduplication (A, B, A, B), 1D 2-frame consensus within 1s, thread-safe reset, and 3-buffer pool.
         run {
-            val scanner = CodeScanner(cooldownMs = 2000L, confirm1dWindowMs = 1000L)
+            val scanner = CodeScanner(cooldownMs = 2000L, confirm1dWindowMs = 1000L, maxRemembered = 32)
             val a = Code(Kind.Qr, "A")
             val b = Code(Kind.Qr, "B")
+            val fast = CodeScanner(50, 1000, 32)
+            same(a, fast.filter(a, 1000L))
+            same(a, fast.filter(a, 1050L))
             same(a, scanner.filter(a, 1000L), "emit A")
             same(null, scanner.filter(a, 1050L), "suppress A")
             // Two codes alternating A, B, A, B stay suppressed until each is out of sight for 2s.
@@ -890,7 +902,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
             val payload = "https://tickets.example/pass/84920"
             val (qGrid, qDim) = TestQrEncoder.encode(payload, 3, QrTables.EC_M)
             val allKinds = setOf(Kind.Qr, Kind.Ean13, Kind.Ean8, Kind.UpcA, Kind.Code128)
-            val benchScanner = CodeScanner()
+            val benchScanner = CodeScanner(2000, 1000, 32)
             for ((w, h) in listOf(640 to 480, 1280 to 720)) {
                 // Find smallest QR as fraction of frame height (same physical size at both resolutions),
                 // both sharp and with 1-pass lens blur.
@@ -949,41 +961,41 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         val deniedCam = CameraAnswer(deniedScript.app)
         val photoKind = Kinds.maybe(PhotoKind)
         check(deniedScript.askTries(Kinds.nil, deniedCam::allow).startsWith("true,2")) { "allow without permission must fail .Denied" }
-        check(deniedScript.askTries(photoKind) { deniedCam.photo(it, Facing.Back, 0L, 0L) }.startsWith("true,2")) { "photo without permission must fail .Denied" }
+        check(deniedScript.askTries(photoKind) { deniedCam.photo(it, Facing.Back, 0L, 0L, photos) }.startsWith("true,2")) { "photo without permission must fail .Denied" }
         // has_torch works without CAMERA permission.
         val torchAns = deniedScript.askCall(Kinds.bool) { deniedCam.has_torch(it, Facing.Back) }
         check(torchAns == "true" || torchAns == "false") { "has_torch returned $torchAns" }
 
         // Shelf bounds, eviction, and commit-failure + abort never double-decrements pending.
         val cache = File(activity.cacheDir, "test-cam-shelf")
-        val shelf = PhotoShelf(3 * 4096L)
-        val f1 = shelf.commit(cache, shelf.begin(cache), 4096L)
-        val f2 = shelf.commit(cache, shelf.begin(cache), 4096L)
-        val f3 = shelf.commit(cache, shelf.begin(cache), 4096L)
+        val shelf = PhotoShelf()
+        val f1 = shelf.commit(cache, shelf.begin(cache, 4096, 0, 3), 4096L, 3 * 4096L)
+        val f2 = shelf.commit(cache, shelf.begin(cache, 4096, 0, 3), 4096L, 3 * 4096L)
+        val f3 = shelf.commit(cache, shelf.begin(cache, 4096, 0, 3), 4096L, 3 * 4096L)
         check(f1.exists() && f2.exists() && f3.exists())
-        val f4 = shelf.commit(cache, shelf.begin(cache), 4096L)
+        val f4 = shelf.commit(cache, shelf.begin(cache, 4096, 0, 3), 4096L, 3 * 4096L)
         check(!f1.exists() && f2.exists() && f4.exists())
 
-        val p1 = shelf.begin(cache)
-        val p2 = shelf.begin(cache)
+        val p1 = shelf.begin(cache, 4096, 0, 3)
+        val p2 = shelf.begin(cache, 4096, 0, 3)
         same(2, shelf.pendingCount, "two pending photos")
         // Delete p1 so commit throws, then abort(p1) must not decrement p2's slot.
         p1.delete()
         var threw = false
         try {
-            shelf.commit(cache, p1, 4096L)
+            shelf.commit(cache, p1, 4096L, 3 * 4096L)
         } catch (_: Exception) {
             threw = true
             shelf.abort(p1)
         }
         check(threw) { "expected commit on missing file to fail" }
         same(1, shelf.pendingCount, "commit fail + abort decrements pending only once")
-        val p3 = shelf.begin(cache)
-        val p4 = shelf.begin(cache)
+        val p3 = shelf.begin(cache, 4096, 0, 3)
+        val p4 = shelf.begin(cache, 4096, 0, 3)
         same(3, shelf.pendingCount, "cap still enforces 3 concurrent photos")
         var capThrew = false
         try {
-            shelf.begin(cache)
+            shelf.begin(cache, 4096, 0, 3)
         } catch (_: Exception) {
             capThrew = true
         }
@@ -1012,7 +1024,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         runner.addMonitor(monitor)
         try {
             // 1. User cancels camera app -> nil.
-            val cancelled = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 0L) }
+            val cancelled = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 0L, photos) }
             check(cancelled.startsWith("false,") && cancelled.endsWith(",null")) { "cancel: $cancelled" }
 
             // 2. Camera app writes a valid JPEG to EXTRA_OUTPUT content URI -> Photo returned in private cache.
@@ -1025,7 +1037,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
                 }
                 ActivityResult(Activity.RESULT_OK, Intent())
             }
-            val captured = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 0L) }
+            val captured = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 0L, photos) }
             check(captured.startsWith("false,") && "image/jpeg" in captured && "photo.jpg" in captured) { "captured: $captured" }
 
             // 3. Camera app writes non-image garbage -> rejected.
@@ -1034,13 +1046,13 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
                 activity.contentResolver.openOutputStream(outUri, "wt")!!.use { it.write("not a jpeg".toByteArray()) }
                 ActivityResult(Activity.RESULT_OK, Intent())
             }
-            val bad = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 0L) }
+            val bad = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 0L, photos) }
             check(bad.startsWith("true,") && "readable photo" in bad) { "bad: $bad" }
 
             // 4. Out-of-range max_side / max_size rejected before launching camera.
-            val badSide = script.askTries(photoKind) { cam.photo(it, Facing.Back, 10L, 0L) }
+            val badSide = script.askTries(photoKind) { cam.photo(it, Facing.Back, 10L, 0L, photos) }
             check(badSide.startsWith("true,") && "max_side" in badSide) { "badSide: $badSide" }
-            val badSize = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 100L) }
+            val badSize = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 100L, photos) }
             check(badSize.startsWith("true,") && "max_size" in badSize) { "badSize: $badSize" }
 
             // 5. Resizing with max_side + max_size shrinks image and strips EXIF GPS metadata.
@@ -1060,7 +1072,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
                 tmp.delete()
                 ActivityResult(Activity.RESULT_OK, Intent())
             }
-            val shrunk = script.askTries(photoKind) { cam.photo(it, Facing.Back, 128L, 50_000L) }
+            val shrunk = script.askTries(photoKind) { cam.photo(it, Facing.Back, 128L, 50_000L, photos) }
             check(shrunk.startsWith("false,") && "image/jpeg" in shrunk && "photo.jpg" in shrunk) { "shrunk: $shrunk" }
             val photoDir = File(activity.cacheDir, "camera/photos")
             val newest = photoDir.listFiles()!!.maxByOrNull { it.lastModified() }!!
@@ -1075,7 +1087,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         // Bounded `.Busy` recovery: never loops when `onCameraAvailable` never fires or spams.
         run {
-            val retry = BusyRetry()
+            val retry = BusyRetry(3, 1000)
             // 1. Phone where `onCameraAvailable` never comes: at most 3 timed attempts (1s, 2s, 4s), then stops.
             same(1_000L, retry.onBusy(), "busy retry 1 delay")
             same(true, retry.consumeAttempt(), "busy retry 1 runs")
@@ -1307,7 +1319,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         repeat(12) { cycle ->
             main {
                 root.addView(stressPreview.view, ViewGroup.LayoutParams(240, 240))
-                stressPreview.show(Facing.Back, false, false, listOf(Kind.Qr), {}, {})
+                stressPreview.show(Facing.Back, false, false, listOf(Kind.Qr), reading, {}, {})
             }
             val pauseMs = if (cycle < 3) 0L else stressRng.nextInt(601).toLong()
             if (pauseMs > 0L) SystemClock.sleep(pauseMs)

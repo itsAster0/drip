@@ -43,7 +43,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
     }
 
     /** Before another one takes its file. */
-    fun await() = over.await(1, TimeUnit.MINUTES)
+    fun await() = over.await(1, TimeUnit.MINUTES) // fixed: guard against a stuck worker during job handover
 
     /** Gives `true` when it has to come again later. */
     fun load(): Boolean {
@@ -68,9 +68,9 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                     // The server has the form. Nobody knows what a second one would do.
                     if (load.sent) return fail(why)
                     loads.change(load) { tries = if (loaded > before) 0 else tries + 1 }
-                    if (load.tries >= MOST_TRIES) return fail(why)
-                    if (load.tries > 1) break
-                    Thread.sleep(1000)
+                    if (load.tries >= load.limits.tries) return fail(why)
+                    if (load.tries > load.limits.quick) break
+                    Thread.sleep(load.limits.retry)
                 } catch (_: Exception) {
                     return fail()
                 }
@@ -113,13 +113,13 @@ internal class Run(private val context: Context, private val loads: Loads, val l
         val jar = Cookies(secrets.cookies)
         // Until it leaves the first server. After that, even an address there could be one that somebody else has picked.
         var first = true
-        repeat(MOST_SERVERS) {
+        repeat(load.limits.redirects.toInt() + 1) {
             val request = if (it == 0) at.withQuery(secrets.query) else at
             val asks = request.openConnection() as HttpURLConnection
             connection = asks
             if (stopped) throw IOException()
-            asks.connectTimeout = 15_000
-            asks.readTimeout = 30_000
+            asks.connectTimeout = load.limits.connect.toInt()
+            asks.readTimeout = load.limits.wait.toInt()
             asks.useCaches = false
             asks.instanceFollowRedirects = false
             for ((name, value) in load.headers) asks.setRequestProperty(name, value)
@@ -133,6 +133,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                 asks.setRequestProperty("Range", "bytes=$from-")
                 asks.setRequestProperty("If-Range", load.tag)
             }
+            // fixed: forms use UTF-8
             val body = form?.entries?.joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }?.toByteArray()
             if (body != null) {
                 asks.doOutput = true
@@ -227,7 +228,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
             }
             try {
                 asks.inputStream.use { body ->
-                    val piece = ByteArray(65_536)
+                    val piece = ByteArray(65_536) // fixed: copy buffer only
                     while (true) {
                         val count = body.read(piece)
                         if (count < 0) break
@@ -237,8 +238,9 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                         at += count
                         load.shown = at
                         val now = SystemClock.elapsedRealtime()
-                        if (at - safe >= 8_000_000 || now - kept >= 5000) orRefused { keep() }
-                        if (now - shown >= 1000) {
+                        // fixed: a phone that loses its power loses at most this much
+                        if (at - safe >= 8_000_000 || now - kept >= load.limits.save) orRefused { keep() }
+                        if (now - shown >= load.limits.progress) {
                             shown = now
                             shows()
                         }
@@ -263,11 +265,5 @@ internal class Run(private val context: Context, private val loads: Loads, val l
     } catch (error: IOException) {
         if (stopped) throw error
         throw Refused(if (error.noSpace()) Why.NoSpace else Why.Other)
-    }
-
-    private companion object {
-        /** Without a byte in between. Android waits longer before each, so all of them take about two hours. */
-        const val MOST_TRIES = 10
-        const val MOST_SERVERS = 6
     }
 }

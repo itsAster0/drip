@@ -45,7 +45,12 @@ pub effect Camera {
   allow() -> nil!
   /// Takes a photo using the phone's camera app. Dismissal gives `nil`.
   /// `max_side` (64–16384 px) and `max_size` (4 KB–20 MB) re-encode as JPEG without EXIF/GPS.
-  photo(facing: Facing = .Back, max_side: int = 0, max_size: int = 0) -> Photo?!
+  photo(
+    facing: Facing = .Back,
+    max_side: int = 0,
+    max_size: int = 0,
+    limits: Limits = Limits { }
+  ) -> Photo?!
   /// Whether that lens has a flash unit usable as a torch. Needs no permission.
   has_torch(facing: Facing = .Back) -> bool
   on code: Code
@@ -53,9 +58,16 @@ pub effect Camera {
 }
 ```
 
-- **Live picture as a view:** `camera.preview(facing:, torch:, paused:, kinds:, on_code:, on_state:)` is a native view (`phone("CameraPreview", ...)`) that fills the box or `stack` the app puts it in. The app owns its size, rounded corners (`corners: 16, clip: true`), finder frame, hints, and buttons in plain Drip.
+- **Live picture as a view:** `camera.preview(facing:, torch:, paused:, kinds:, reading:, on_code:, on_state:)` is a native view (`phone("CameraPreview", ...)`) that fills the box or `stack` the app puts it in. The app owns its size, rounded corners (`corners: 16, clip: true`), finder frame, hints, and buttons in plain Drip.
+- **Settings and per-call overrides:** limits and timings are declared in `plugins/camera/camera.drip` (`pub settings`). Change them app-wide in `app.drip`, or override one preview with `reading: camera.Reading { ... }` or one photo with `limits: camera.Limits { ... }`:
+
+```drip
+// in app.drip
+settings camera { cooldown: 5s  retries: 5 }
+```
+
 - **Ready-made call on top:** `camera.scan(kinds: [.Qr], words: camera.Words { }) -> Code?!` is written in Drip on top of `Camera.allow()`, `Camera.has_torch()`, `camera.preview`, and `ask(...)`. It opens a simple scanning screen with localizable labels (`camera.Words`), guards against a second code arriving before the screen closes, returns the first matching `Code`, gives `nil` when dismissed, and fails with `.Denied` if permission is refused. Apps that only want one code call `camera.scan()`; apps that want a custom layout embed `camera.preview`.
-- **Duplicate suppression:** up to 32 recently seen `(kind, text)` codes are remembered with their last-seen monotonic timestamp, so alternating codes in view (`A`, `B`, `A`, `B`) stay suppressed until each has been out of sight for **2 seconds**, or until the preview pauses/resumes or `facing`/`kinds` changes. A newly seen code is delivered immediately.
+- **Duplicate suppression:** up to 32 recently seen `(kind, text)` codes by default (`camera.remember`) are remembered with their last-seen monotonic timestamp, so alternating codes in view (`A`, `B`, `A`, `B`) stay suppressed until each has been out of sight for **2 seconds** by default (`camera.cooldown`), or until the preview pauses/resumes or `facing`/`kinds` changes. A newly seen code is delivered immediately.
 - **Untrusted text:** a QR or barcode can contain any bytes or URL from a stranger (`javascript:`, phishing domains, huge or malformed paths, local intents). The plugin only decodes text; the app must check scheme, host, length, and format before opening a link or acting on it.
 - **The torch:** `torch: true` on `camera.preview` turns the flash on for that lens while the preview is active. `Camera.has_torch(facing)` checks `FLASH_INFO_AVAILABLE` without asking for `CAMERA` permission so a screen can hide the light button when none exists.
 
@@ -68,7 +80,7 @@ pub effect Camera {
 
 **Choice: (a), with `CAMERA` listed for `Camera.photo` in `plugin.drip`.** Most apps taking photos of receipts or broken street lamps want the phone's own camera quality and retake UI, not a bare capture screen. Because the `camera` plugin already declares `CAMERA` in the manifest for scanning, Android requires runtime `CAMERA` permission before launching `ACTION_IMAGE_CAPTURE`; listing `Camera.photo` under `CAMERA` in `plugin.drip` ensures Drip asks automatically (including any app `Reason` screen) instead of crashing with `SecurityException`.
 
-`Camera.photo(facing:, max_side:, max_size:)` returns `Photo?!` in the exact same shape as `Pick.photo()` (`name`, `mime`, `size`, `image: private Image`), stored in a bounded private cache (`cacheDir/camera/`, 20 MiB per photo, 200 MiB total, oldest evicted first, unreadable files rejected via `BitmapFactory` bounds check), so a photo cannot be logged and showing and uploading work identically. When `max_side` (64–16,384 px) or `max_size` (4 KB–20 MB) is set, `drip.plugin.Photos.shrink` re-encodes as JPEG with EXIF orientation baked in and all EXIF/GPS metadata stripped. Dismissal returns `nil`.
+`Camera.photo(facing:, max_side:, max_size:, limits:)` returns `Photo?!` in the exact same shape as `Pick.photo()` (`name`, `mime`, `size`, `image: private Image`), stored in a bounded private cache (`cacheDir/camera/`, by default 20 MB per photo via `camera.bytes`, 200 MB total via `camera.cache`, 2 MB free reserve via `camera.reserve`, and 3 parallel writes via `camera.parallel`, all overridable per call with `camera.Limits`, oldest evicted first, unreadable files rejected via `BitmapFactory` bounds check), so a photo cannot be logged and showing and uploading work identically. When `max_side` (64–16,384 px) or `max_size` (4 KB–20 MB) is set, `drip.plugin.Photos.shrink` re-encodes as JPEG with EXIF orientation baked in and all EXIF/GPS metadata stripped. Dismissal returns `nil`.
 
 ## Code reader: Kotlin vs Rust
 
@@ -86,7 +98,7 @@ The reader is pure Kotlin in `plugins/camera/native/` with no outside runtime de
 - **Zero wrong texts:**
   - QR format and version info are BCH-checked, and every Reed-Solomon block enforces ISO/IEC 18004 Table 9's exact error-correction capacity — including the smaller-version detection reserves (`1-L`: 2 errors, `1-M`: 4, `1-Q`: 6, `1-H`: 8, `2-L`: 4, `3-L`: 7) — plus a full post-correction syndrome re-check.
   - Empty strings, `Structured Append` fragments (mode 3), unknown ECI assignments, invalid byte sequences under an explicit ECI, and Code 128 `FNC2`/`FNC3`/`FNC4` symbols return nothing rather than partial or corrupted text. Supported ECIs cover ISO-8859-1..16, Windows-1250..1252 and 1256, Shift_JIS, UTF-16BE, UTF-8, US-ASCII, Big5, GB18030, and EUC-KR.
-  - 1D barcodes enforce quiet zones, guard bars, exact parity/encoding patterns, check digits, two-scanline agreement within a frame, and **two separate frames agreeing within 1 second** before delivery so a single blurred frame cannot misread.
+  - 1D barcodes enforce quiet zones, guard bars, exact parity/encoding patterns, check digits, two-scanline agreement within a frame, and **two separate frames agreeing within 1 second** by default (`camera.confirm`) before delivery so a single blurred frame cannot misread.
 - **Hardness:** adaptive local thresholding (8×8 blocks smoothed over 5×5, adapted from ZXing `HybridBinarizer`) handles uneven lighting and shadows; normal and inverted (white-on-black) passes; finder matching (adapted from ZXing `FinderPatternFinder`) with 1:1:3:1:1 horizontal/vertical/diagonal checks, alignment refinement, and 4-point projective homography handles rotation, tilt, distance, mild blur, and center logos covered by EC.
 - **Safety:** arbitrary or random byte arrays never throw, never allocate proportional to untrusted fields, and stay bounded in time via candidate and work caps.
 
@@ -95,8 +107,8 @@ The reader is pure Kotlin in `plugins/camera/native/` with no outside runtime de
 - **Preview surface:** `TextureView` inside `CameraPreview`. Unlike `SurfaceView`, `TextureView` draws inside the View `Canvas`, so Drip's `BoxPart` `clipPath` rounded corners, `stack` overlays, and screen transitions work cleanly on Android 8–16.
 - **Orientation and aspect ratio:** combines `CameraCharacteristics.SENSOR_ORIENTATION`, display rotation (`Display.rotation` / API 30+ `context.display`), and `LENS_FACING` into a center-crop `Matrix` on the `TextureView` so the picture is upright in every rotation and never stretched in any view size.
 - **Focus and exposure:** `CONTROL_MODE_AUTO`, `CONTROL_AF_MODE_CONTINUOUS_PICTURE` (when supported), `CONTROL_AE_MODE_ON`, and `FLASH_MODE_TORCH` / `FLASH_MODE_OFF` when `torch` toggles.
-- **Single-frame worker:** `ImageReader` (`YUV_420_888`, `maxImages = 2`) throttles analysis to **at most ~15 pictures per second** (67 ms minimum interval) to save battery, copies only the Y (luminance) plane into a **3-buffer newest-frame pool** (never overwriting the buffer held by the worker or queued as latest), and closes the `Image` immediately. One dedicated daemon thread decodes the latest frame and blocks without a timeout when paused or closed (0 wakeups while idle).
-- **Lifecycle and preemption:** every `camera2` callback checks its opening generation; stale devices are closed without altering newer state, a second `openCamera` is never started while an opening is in flight, and the `camera-control` handler thread stays alive until any in-flight opening finishes so a rapid attach/detach can never leak a device. Camera closes on `onDetachedFromWindow`, `paused: true`, app background (`ActivityLifecycleCallbacks` / `App.whileVisible`), engine end, or `onDisconnected`, and reopens on foreground, resume, or `onCameraAvailable`. When `.Busy` occurs, automatic recovery is capped at **at most 3 attempts** (shared between `onCameraAvailable` and fallback backoff timers of 1 s, 2 s, and 4 s), so a phone where `onCameraAvailable` never fires — or fires repeatedly while still busy — never enters a retry loop.
+- **Single-frame worker:** `ImageReader` (`YUV_420_888`, `maxImages = 2`) throttles analysis to **at most ~15 pictures per second** (67 ms minimum interval by default, `camera.interval`) to save battery, copies only the Y (luminance) plane into a **3-buffer newest-frame pool** (never overwriting the buffer held by the worker or queued as latest), and closes the `Image` immediately. One dedicated daemon thread decodes the latest frame and blocks without a timeout when paused or closed (0 wakeups while idle).
+- **Lifecycle and preemption:** every `camera2` callback checks its opening generation; stale devices are closed without altering newer state, a second `openCamera` is never started while an opening is in flight, and the `camera-control` handler thread stays alive until any in-flight opening finishes so a rapid attach/detach can never leak a device. Camera closes on `onDetachedFromWindow`, `paused: true`, app background (`ActivityLifecycleCallbacks` / `App.whileVisible`), engine end, or `onDisconnected`, and reopens on foreground, resume, or `onCameraAvailable`. When `.Busy` occurs, automatic recovery is capped at **at most 3 attempts** by default (`camera.retries`, shared between `onCameraAvailable` and fallback backoff starting at 1 s by default, `camera.retry`, doubled after each try), so a phone where `onCameraAvailable` never fires — or fires repeatedly while still busy — never enters a retry loop.
 - **States and Android 12+ camera toggle:** missing `CAMERA` permission -> `.Denied`; no matching lens -> `.Missing`; `ERROR_CAMERA_IN_USE` / `ERROR_MAX_CAMERAS_IN_USE` -> `.Busy`; `ERROR_CAMERA_DISABLED` / `CameraAccessException.CAMERA_DISABLED` (device policy) -> `.Disabled`; `ERROR_CAMERA_DEVICE` / `ERROR_CAMERA_SERVICE` -> `.Failed`. No hidden API or reflection is used. On Android 12+, when the user turns off system camera access (`cmd sensor_privacy enable 0 camera`), Android still opens `camera2` with all-black frames and shows its own `"Unblock device camera?"` prompt (`SensorUseStartedActivity`); if the user taps Unblock (or turns camera access back on later), the picture resumes automatically, while tapping Cancel returns black frames with no public API to distinguish it from a covered lens.
 
 ## Testing (`drip test` and `drip sim`)
@@ -131,7 +143,7 @@ The reader is pure Kotlin in `plugins/camera/native/` with no outside runtime de
 | `ACTION_IMAGE_CAPTURE` + tiny private `ContentProvider` for `Camera.photo()` | Gives users vendor HDR, night mode, autofocus, and retake UI in ~80 lines; returns `Photo` matching `Pick.photo`'s `Chosen` |
 | `CAMERA` permission listed for `Camera.photo` too | Android throws `SecurityException` on `ACTION_IMAGE_CAPTURE` if `CAMERA` is in the manifest and not granted |
 | Pure Kotlin QR + 1D reader (thresholding & finder search adapted from ZXing, Apache-2.0) | Zero engine/JNI changes, 0 bytes in apps without `use camera`, single DEX instead of per-ABI `.so` copies, direct `ByteBuffer` access |
-| `1280×720` analysis matching 16:9 preview, capped at <= ~15 fps | Reads smaller/farther codes (~1.5× vs `640×480`), matches what the user sees, stays well under 15 ms on emulator, and saves battery |
-| Multi-code 2-second out-of-sight cooldown + 2-frame 1D consensus within 1 s | Stops alternating codes (`A, B, A, B`) from re-firing and prevents single blurred 1D scanlines from misreading |
+| `1280×720` analysis matching 16:9 preview, capped at <= ~15 fps by default (`camera.frame_width`, `camera.frame_height`, `camera.max_width`, `camera.max_height`, `camera.interval`) | Reads smaller/farther codes (~1.5× vs `640×480`), matches what the user sees, stays well under 15 ms on emulator, and saves battery |
+| Multi-code 2-second out-of-sight cooldown + 2-frame 1D consensus within 1 s by default (`camera.cooldown`, `camera.confirm`, `camera.remember`) | Stops alternating codes (`A, B, A, B`) from re-firing and prevents single blurred 1D scanlines from misreading |
 | No hidden API reflection for Android 12+ sensor privacy | Keeps apps store-safe; Android shows its own `"Unblock device camera?"` prompt and resumes cleanly once unblocked |
 | `Camera.code` / `Camera.state` wired in `preview` for tests & `drip sim` | Lets `drip test` (`happen`) and `drip sim` drive scanner screens with no compiler or engine changes |
