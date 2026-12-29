@@ -1,5 +1,6 @@
 package drip.test
 
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -141,6 +142,47 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Ask")
         until("an answer") { renderer.view.words().any { it.endsWith(" true") } }
     },
+    "awake: a button of a notice reaches a closed app, all from Drip" to {
+        if (android.os.Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Notice")
+        val button = notice("Hello").actions.single()
+        same("Fine", button.title.toString())
+        restart {
+            button.actionIntent.send()
+            until("the press") { "broadcast awake.button Hello" in saved() }
+        }
+        shows("broadcast awake.button Hello")
+        // Next to the open app too, and as often as it's pressed.
+        button.actionIntent.send()
+        until("the second") { renderer.view.words().count { it == "broadcast awake.button Hello" } == 2 }
+        shows("problem ")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        notices.cancelAll()
+    },
+    "awake: a job that a script planned runs in a closed app, which uses Android there" to {
+        if (android.os.Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        fun planned(id: Int) = scheduler.allPendingJobs.firstOrNull { it.id == id }
+        press("Plan")
+        until("the plans") { planned(7) != null && planned(8) != null }
+        same("awake.job", planned(7)!!.extras.getString("name"))
+        restart {
+            begins(planned(7)!!)
+            until("the job") { "job awake.job" in saved() }
+            same("The app was closed", notice("From a job").extras.getCharSequence("android.text").toString())
+        }
+        until("the end of the job") { planned(7) == null }
+        // This one plans itself once more.
+        begins(planned(8)!!)
+        shows("job awake.again ")
+        until("the next one") { planned(8) != null }
+        android.os.SystemClock.sleep(1000)
+        begins(planned(8)!!)
+        until("the end") { planned(8) == null }
+        same(2, renderer.view.words().count { it == "job awake.again " })
+        shows("problem ")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        notices.cancelAll()
+    },
     "browse: what a step costs" to {
         until("the web view") { web() != null }
         val room = room()
@@ -184,7 +226,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             check("the app doesn't allow `$type`" in why) { "$type: $why" }
         }
         refused(make("android.telephony.TelephonyManager.toString()"), "android.telephony.TelephonyManager")
-        refused(make("android.content.Intent.new()"), "android.content.Intent")
+        refused(make("android.media.MediaPlayer.new()"), "android.media.MediaPlayer")
         refused(make("java.lang.Runtime.getRuntime()"), "java.lang.Runtime")
         refused(make("java.lang.System.exit(int)", Value.Whole(0)), "java.lang.System")
         refused(make("dalvik.system.DexFile.new(java.lang.String)", Value.Words("x")), "dalvik.system.DexFile")
@@ -195,6 +237,10 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         refused(call(type, "java.lang.Class.forName(java.lang.String)", Value.Words("java.lang.Runtime")), "java.lang.Class")
         val loader = make("android.webkit.WebView.getWebViewClassLoader()")
         refused(call(loader, "java.lang.ClassLoader.loadClass(java.lang.String)", Value.Words("java.lang.Runtime")), "java.lang.ClassLoader")
+        // The app's own classes work when they are on the list, and what the engine is made of never does.
+        same("drip.demo.DemoApp", (main { room.work(Value.Type("drip.demo.DemoApp")) } as Class<*>).name)
+        refused(Value.Type("drip.demo.DemoActivity"), "drip.demo.DemoActivity")
+        refused(Value.Type("drip.engine.Engine"), "drip.engine.Engine")
         // A name that isn't one doesn't get through either.
         refused(make("android.webkitx.Thing.a()"), "android.webkitx.Thing")
         refused(make(".a()"), "")
@@ -351,6 +397,8 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("says begins")
         touch("load")
         shows("file some.zip application/zip")
+        touch("pdf")
+        shows("file 19.pdf application/octet-stream")
         // Another app answers with two files, and one time with a file of this app.
         fun answers(vararg files: String) {
             val all = files.map { android.content.ClipData.Item(android.net.Uri.parse(it)) }
@@ -410,9 +458,19 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
 
 /** A finger on a part of the page. Android trusts some things only to one. */
 private fun World.touch(id: String) {
+    // The page may be on its way still, such as after a pull or when a line above it is new.
+    fun place() = IntArray(2).also(web()!!::getLocationInWindow).toList()
+    var before = main { place() }
+    var since = SystemClock.uptimeMillis()
+    until("the page to rest") {
+        val now = place()
+        if (now != before) since = SystemClock.uptimeMillis()
+        before = now
+        SystemClock.uptimeMillis() - since > 200
+    }
     val (x, y) = asks("(() => { const it = document.getElementById('$id'); it.scrollIntoView(); const at = it.getBoundingClientRect(); return (at.x + at.width / 2) + ' ' + (at.y + at.height / 2) })()")
         .trim('"').split(' ').map { it.toFloat() }
-    val at = main { IntArray(2).also(web()!!::getLocationInWindow) }
+    val at = main { place() }
     val scale = main { web()!!.resources.displayMetrics.density }
     tap((at[0] + x * scale).toInt(), (at[1] + y * scale).toInt())
 }

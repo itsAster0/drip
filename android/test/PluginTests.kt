@@ -153,7 +153,7 @@ internal val World.scheduler get() = activity.getSystemService(JobScheduler::cla
 internal fun World.planned(name: String, app: String = "wakes") = scheduler.allPendingJobs.filter { it.extras.getString("job") == "$app.$name" }
 
 /** The bytes of all that the app has saved, for a look without it. */
-private fun World.saved() = File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() }
+internal fun World.saved() = File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() }
 
 /** Lets Android begin a job now, without waiting for its time or for the network. */
 internal fun World.begins(job: JobInfo) {
@@ -164,7 +164,7 @@ internal fun World.begins(job: JobInfo) {
 
 internal const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
 
-private val World.notices get() = activity.getSystemService(NotificationManager::class.java)
+internal val World.notices get() = activity.getSystemService(NotificationManager::class.java)
 
 /** What Android has for this name now, once it's there. */
 internal fun World.notice(name: String, title: String = ""): Notification {

@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- What Android starts for a script. They do nothing until a script asks Android for them by their names. -->
+  <application>
+    <receiver android:name="plugin.os.Waking" android:exported="false" />
+    <service android:name="plugin.os.Works" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+  </application>
+</manifest>

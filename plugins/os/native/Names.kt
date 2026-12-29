@@ -1,6 +1,6 @@
 package plugin.os
 
-import android.view.View
+import android.os.BaseBundle
 import java.lang.reflect.Array as Arrays
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.ConcurrentHashMap
@@ -11,10 +11,10 @@ internal class Wrong(message: String) : Exception(message)
 /** What a name such as `android.webkit.WebView.loadUrl(java.lang.String)` stands for. */
 internal class Member(val takes: Array<Class<*>>, val use: (on: Any?, inputs: Array<Any?>) -> Any?)
 
-/** Finds classes and functions of Android by their names, each only once. */
+/** Finds classes and functions by their names, each only once. */
 internal object Names {
-    /** Android's own classes, and nothing of the app. */
-    private val android = View::class.java.classLoader
+    /** Android's own classes, and then those of the app. [Rooms.may] says which of them a script gets. */
+    private val android = Names::class.java.classLoader
     private val types = ConcurrentHashMap<String, Class<*>>()
     private val members = ConcurrentHashMap<String, Member>()
 
@@ -146,6 +146,7 @@ internal fun told(value: Any?): Value = when (value) {
     is CharSequence -> Value.Words(value.toString())
     is Enum<*> -> Value.Words(value.name)
     is Collection<*> -> Value.Many(value.map(::told))
+    is BaseBundle -> Value.Pairs(value.keySet().associateWith { @Suppress("DEPRECATION") told(value.get(it)) })
     is Map<*, *> -> Value.Pairs(value.entries.associate { (key, one) -> key.toString() to told(one) })
     else -> if (value.javaClass.isArray) Value.Many(List(Arrays.getLength(value)) { told(Arrays.get(value, it)) }) else Value.Thing
 }

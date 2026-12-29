@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import drip.plugin.App
 import drip.plugin.Error
+import drip.plugin.Home
 import drip.plugin.Tries
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -66,6 +67,10 @@ class OsAnswer(private val app: App) : Os {
         val work = { for (step in steps) rooms.events.step(step) }
         // One after the other, as the script has told them.
         if (apart) line.execute(work) else app.main(work)
+    }
+
+    override fun listening(event: String, yes: Boolean) {
+        if (yes && event == "Os.woken" && app.context.applicationContext !is Home) app.trouble("nothing can wake the app, because its `Application` isn't a `Home`")
     }
 
     override fun reply(number: Long, give: Value) = rooms.reply(number, give)

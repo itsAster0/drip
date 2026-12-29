@@ -1,0 +1,132 @@
+// What Android wakes a script for, all from Drip, for the tests in android/test/OsTests.kt.
+use os
+needs Os("android.app")
+needs Os("android.content.Intent")
+needs Os("android.content.ComponentName")
+needs Os("android.content.Context")
+needs Os("android.R")
+needs Os("android.os.BaseBundle")
+needs Os("android.os.PersistableBundle")
+
+saved heard: [text] = []
+state problem = ""
+
+// The parts that stand in the APK
+let RECEIVER = "plugin.os.Waking"
+let SERVICE = "plugin.os.Works"
+
+fn own() -> os.Value { os.call(.App, "android.content.Context.getPackageName()") }
+fn service(name: text) -> os.Value {
+  os.call(.App, "android.content.Context.getSystemService(java.lang.String)", [.Words(name)])
+}
+
+/// An `Intent` for the receiver, with this name
+fn intent(name: text, more: text) -> os.Value {
+  let made = os.make("android.content.Intent.new(java.lang.String)", [.Words(name)])
+  let mine = os.call(
+    made,
+    "android.content.Intent.setClassName(java.lang.String,java.lang.String)",
+    [own(), .Words(RECEIVER)]
+  )
+  return os.call(mine, "android.content.Intent.putExtra(java.lang.String,java.lang.String)", [.Words("more"), .Words(more)])
+}
+
+/// What a button or an alarm sends. It can't be changed on its way.
+fn sends(name: text, more: text) -> os.Value {
+  os.make(
+    "android.app.PendingIntent.getBroadcast(android.content.Context,int,android.content.Intent,int)",
+    [.App, .Whole(0), intent(name, more), .Whole(201326592)]
+  )
+}
+
+fn notice(title: text, body: text) -> [os.Value] {
+  let channel = os.make(
+    "android.app.NotificationChannel.new(java.lang.String,java.lang.CharSequence,int)",
+    [.Words("awake"), .Words("Awake"), .Whole(3)]
+  )
+  let begun = os.make("android.app.Notification$Builder.new(android.content.Context,java.lang.String)", [.App, .Words("awake")])
+  let shown = os.call(begun, "android.app.Notification$Builder.setContentTitle(java.lang.CharSequence)", [.Words(title)])
+  let said = os.call(shown, "android.app.Notification$Builder.setContentText(java.lang.CharSequence)", [.Words(body)])
+  let small = os.call(said, "android.app.Notification$Builder.setSmallIcon(int)", [os.make("android.R$drawable.ic_dialog_info")])
+  let action = os.call(
+    small,
+    "android.app.Notification$Builder.addAction(int,java.lang.CharSequence,android.app.PendingIntent)",
+    [.Whole(0), .Words("Fine"), sends("awake.button", title)]
+  )
+  return [
+    os.call(
+      service("notification"),
+      "android.app.NotificationManager.createNotificationChannel(android.app.NotificationChannel)",
+      [channel]
+    )
+    os.call(
+      service("notification"),
+      "android.app.NotificationManager.notify(java.lang.String,int,android.app.Notification)",
+      [.Words(title), .Whole(1), os.call(action, "android.app.Notification$Builder.build()")]
+    )
+  ]
+}
+
+fn does(steps: [os.Value]) {
+  problem = ""
+  let done = Os.run(steps) else err {
+    problem = err.message
+    return
+  }
+}
+
+on Os.woken { it =>
+  // As if it were sent somewhere, so the app has to stay for it.
+  wait(300ms)
+  let more = os.as_text(it.extras["more"] ?? .Nothing) ?? ""
+  let by = match it.by {
+    .Broadcast => "broadcast"
+    .Job => "job"
+    _ => "service"
+  }
+  heard.push("{by} {it.name} {more}")
+  // Nobody else knows that it has to come again.
+  if it.name == "awake.again" && heard.count(one => one.has("again")) < 2 { Os.tell([plan(8, "awake.again")]) }
+  if it.by == .Job { let done = Os.run(notice("From a job", "The app was closed")) else { return } }
+}
+
+fn plan(id: int, name: text) -> os.Value {
+  let extras = os.keep("extras {id}", os.make("android.os.PersistableBundle.new()"))
+  let part = os.make(
+    "android.content.ComponentName.new(android.content.Context,java.lang.String)",
+    [.App, .Words(SERVICE)]
+  )
+  let job = os.make("android.app.job.JobInfo$Builder.new(int,android.content.ComponentName)", [.Whole(id), part])
+  let with = os.call(job, "android.app.job.JobInfo$Builder.setExtras(android.os.PersistableBundle)", [extras])
+  // Only a test begins it.
+  let far = os.call(with, "android.app.job.JobInfo$Builder.setMinimumLatency(long)", [.Whole(3600000)])
+  return .Many([
+    os.call(extras, "android.os.BaseBundle.putString(java.lang.String,java.lang.String)", [.Words("name"), .Words(name)])
+    os.call(
+      service("jobscheduler"),
+      "android.app.job.JobScheduler.schedule(android.app.job.JobInfo)",
+      [os.call(far, "android.app.job.JobInfo$Builder.build()")]
+    )
+    os.drop("extras {id}")
+  ])
+}
+
+/// It also comes while the phone sleeps.
+fn alarm(name: text, after: duration) -> os.Value {
+  let at = (Clock.now() + after - Clock.epoch()) / 1ms
+  return os.call(
+    service("alarm"),
+    "android.app.AlarmManager.setAndAllowWhileIdle(int,long,android.app.PendingIntent)",
+    [.Whole(0), .Whole(round(at)), sends(name, "")]
+  )
+}
+
+screen Home() {
+  for it in heard { text(it) }
+  text("problem {problem}")
+  button("Notice") { does(notice("Hello", "From Drip")) }
+  button("Alarm") { does([alarm("awake.alarm", 20s)]) }
+  button("Plan") { does([plan(7, "awake.job"), plan(8, "awake.again")]) }
+}
+
+fn main() { open(Home()) }

@@ -67,6 +67,19 @@ pub type Does {
 /// What a listener heard. `number` is for `Os.reply`, and 0 when Android doesn't wait.
 pub type Heard { name: text, call: text, values: [Value], number: int }
 
+/// Who has started the app, or told the running one
+pub enum Waker {
+  /// `plugin.os.Waking`, a `BroadcastReceiver`: a `PendingIntent`, an alarm, or what the manifest lets the system tell it
+  Broadcast
+  /// `plugin.os.Works`, a `JobService`
+  Job
+  /// `plugin.os.Staying`, a `Service` whose time is over
+  Service
+}
+
+/// What Android started the app for. `name` is the action of an `Intent`, or `name` in the extras of a `JobInfo`. `data` is the address of an `Intent`.
+pub type Woken { by: Waker, name: text, data: text, extras: [text: Value] }
+
 pub settings {
   /// What all files of the app may use of Android without `needs`, such as `android.webkit, android.content.Intent`, or `all`. It's a part of the
   /// APK. So it's also for what a later update will need.
@@ -90,6 +103,9 @@ pub effect Os(part: text) {
   reply(number: int, give: Value)
   /// What a listener heard that no view has made
   on heard: Heard
+  /// Android has started a part of the app, also while it was closed. The app may take some minutes for it. When Android stops it in the middle, the
+  /// same comes again. Who wants another try later plans another job.
+  on woken: Woken
 }
 
 answer Os

@@ -12,5 +12,6 @@ android {
   never: java.lang.Class, java.lang.ClassLoader, java.lang.Runtime, java.lang.System, java.lang.Process, java.lang.ProcessBuilder, java.lang.Thread
   never: java.lang.ThreadGroup, java.lang.Package, java.lang.Module, java.lang.reflect, java.lang.invoke, java.io.ObjectInputStream
   never: java.io.ObjectOutputStream, java.net.URLClassLoader, java.util.ServiceLoader, java.util.ResourceBundle, java.beans, dalvik.system, dalvik.annotation
+  never: drip.engine, drip.plugin, drip.renderer, plugin.os
   never: android.app.Instrumentation, android.app.AppComponentFactory, android.os.Process, android.os.Debug
 }

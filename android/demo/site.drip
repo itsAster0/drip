@@ -14,7 +14,7 @@ state is_open = true
 state own: text? = nil
 
 let BUTTONS = "<button id=whole onclick='document.documentElement.requestFullscreen()'>Whole</button><input id=file type=file multiple onchange='drip.send(`files ` + [...this.files].map(f => f.name).join())'>"
-let LINKS = "<a id=on href='/second'>On</a> <a id=sub href='https://a.shop.test/x'>Sub</a> <a id=out href='https://else.test/'>Out</a> <a id=load href='/some.zip'>Load</a>"
+let LINKS = "<a id=on href='/second'>On</a> <a id=sub href='https://a.shop.test/x'>Sub</a> <a id=out href='https://else.test/'>Out</a> <a id=load href='/some.zip'>Load</a> <a id=pdf href='/get?id=19'>Notes</a>"
 let HEARS = "<script>const begin = () => \{ drip.send('begins'); drip.hear(words => drip.send('got ' + words)) }; if (window.drip) begin(); else addEventListener('drip', begin)</script>"
 let FORM = "<form id=form method=post action='https://else.test/form'></form><iframe src='https://frame.test/'></iframe>"
 
@@ -33,17 +33,21 @@ fn page_at(url: text) -> os.Value {
     return html("<title>Frame</title><script>parent.postMessage('drip', '*'); window.order = 1</script>")
   }
   if url == "{AT}/some.zip" { return answer("application/zip", "PK", 200) }
+  // A server that only says "a file", with its name beside it
+  if url == "{AT}/get?id=19" {
+    return answer("application/octet-stream", "PDF", 200, more: ["Content-Disposition": .Words("attachment; filename=\"19.pdf\"")])
+  }
   return answer("text/html", "<title>None</title>", 404)
 }
 fn html(words: text) -> os.Value { answer("text/html", words, 200) }
-fn answer(type: text, words: text, status: int) -> os.Value {
+fn answer(type: text, words: text, status: int, more: [text: os.Value] = [:]) -> os.Value {
   let bytes = os.make("java.io.ByteArrayInputStream.new(byte[])", [.Words(words)])
   return webkit.new_web_resource_response_status_code_reason_phrase_response_headers(
     type,
     "utf-8",
     status,
     "Answer",
-    .Pairs([:]),
+    .Pairs(more),
     bytes
   ).it
 }

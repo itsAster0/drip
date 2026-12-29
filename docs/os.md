@@ -118,6 +118,7 @@ For each function, the description says up to five things:
   function of Android goes to a server.
 - **A name is written out as a whole**, such as `"android.webkit.WebView.reload()"`. From `"android.webkit.{name}"` `drip check` can't read which class it
   is. The bridge still refuses what isn't allowed.
+- **Classes of the app's own and of its libraries** can be used too, when their package is in `settings os { allow: ".." }` and R8 keeps their names. Those of Drip itself never are.
 - **Kotlin and Rust stay, and whoever writes a plugin picks.** It can use the bridge, native code, or the bridge for most of its work and native code for
   the rest. Nobody who uses the plugin has to know which.
 - **No value goes into a log**, and neither does the message of an exception: only the class, the function and the kind of the failure.
@@ -236,11 +237,26 @@ With one list for the whole app, each script could use every `Intent` as soon as
 
 Android starts only what stands in the APK. So a service, a receiver and a job have to be there, but they can be ones that know nothing and ask a script.
 
-- [ ] A trial: the bridge in an app that is closed
-- [ ] One of each in the APK, which wake the app and pass on what Android says
+- [x] A trial: the bridge in an app that is closed. With the process ended, a planned job started the app and showed a notice, and an alarm did it while the
+  phone slept
+- [x] One of each in the APK, which wake the app and pass on what Android says
+- [ ] The answers of a plugin in Drip can send its events, such as `Notices.pressed`
 - [ ] `notices` and `background` on it. `audio` and `downloads` keep the part in Kotlin that moves bytes
 
 It needs a new base APK once.
+
+| Part | What Android starts it for | How a script asks |
+|---|---|---|
+| `plugin.os.Waking` | A press on a notice, an alarm, and whatever the app's manifest names it for, such as the end of a restart | An `Intent` with this class in a `PendingIntent` |
+| `plugin.os.Works` | A job, once or again and again, with the network or a charger | A `JobInfo` with this class, and `name` in its extras |
+| `plugin.os.Staying` | Work that the user sees a notice about, such as a route | An `Intent` with a `Notification` as `notice` and its `kind`. Only in the APK when the app's manifest names it, because the shop asks what for |
+
+All of them say `on Os.woken { it => }`, with who woke the app, the name and the extras. The app stays for as long as this runs, within the time that Android
+gives. `android/demo/awake.drip` has one of each of the first two.
+
+- An alarm that comes while the phone sleeps can be late, because Android decides when. In the trial, one for 20 seconds came after 33.
+- The numbers of jobs are the script's own, except `0x44724f73`, which `Waking` uses.
+- Not tried yet: `Staying`, a restart of the phone, and phones older than the one in the emulator.
 
 ## Decisions
 
