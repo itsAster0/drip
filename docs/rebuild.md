@@ -9,7 +9,7 @@ pass.
 | 1 | One graph of calls | done |
 | 2 | A small core tree | done |
 | 3 | The language, cleaned once | |
-| 4 | Values that are set once, and no limit of registers | |
+| 4 | Values that are set once, and no limit of registers | done |
 | 5 | How the compiler talks to the engine | |
 | 6 | Hot code | |
 
@@ -63,7 +63,7 @@ and can be used in any order.
 - [x] The improvements, each with the tests that it has now
 - [x] Registers, with places in the frame for what doesn't fit. The limit of 256 for a function is gone
 - [x] The interpreter and the check know these places
-- [ ] The model with its proof knows them
+- [x] The model with its proof knows them
 
 ## 5. How the compiler talks to the engine
 

@@ -34,6 +34,7 @@ inductive Op where
   | Ask | Single | Together | Undo | Quit | Forget
   | NewF | CallF
   | AddF | AddS
+  | MoveW | TakeW | LendW
   deriving DecidableEq, Repr, Inhabited
 
 /-- Each operation at its number in the module file. -/
@@ -53,7 +54,8 @@ def Op.all : Array Op := #[
   .GetS, .SetS, .KeyS, .Outer, .Current, .Open, .Close,
   .Ask, .Single, .Together, .Undo, .Quit, .Forget,
   .NewF, .CallF,
-  .AddF, .AddS]
+  .AddF, .AddS,
+  .MoveW, .TakeW, .LendW]
 
 structure Ins where
   op : Op
@@ -65,6 +67,20 @@ structure Ins where
 
 /-- `k` as a place in a list. The check refuses one below zero. -/
 @[inline] def Ins.at (i : Ins) : Nat := i.k.toNatClampNeg
+
+def registers : Nat := 4096
+
+/-- Destination and source of a move. -/
+@[inline] def Ins.moves (i : Ins) : Nat × Nat :=
+  match i.op with
+  | .MoveW | .TakeW | .LendW => (i.k.toUInt32.toNat / 65536, i.k.toUInt32.toNat % 65536)
+  | _ => (i.a.toNat, i.b.toNat)
+
+/-- First register of a row for a call or a constructor. -/
+@[inline] def Ins.row (i : Ins) : Nat :=
+  match i.op with
+  | .New | .NewF => i.b.toNat + 256 * i.c.toNat
+  | _ => i.a.toNat + 256 * i.b.toNat
 
 structure Func where
   inputs : UInt8 := 0

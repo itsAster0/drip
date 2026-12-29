@@ -207,7 +207,7 @@ def heard (m : Module) (s : State) : Option String := do
   let effect ← m.effects[i.at]?
   if !effect.tells then none
   let keeps := m.starts.any (·.name == effect.name)
-  let inputs := s.regs.extract (i.a.toNat + 1) (i.a.toNat + 1 + effect.inputs.size)
+  let inputs := s.regs.extract (i.row + 1) (i.row + 1 + effect.inputs.size)
   let shown := (effect.inputs.zip inputs).map fun (ty, v) =>
     let looks := match m.ty ty with
       | some .int | some .num | some .bool | some .text => true

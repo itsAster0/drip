@@ -69,7 +69,7 @@ theorem mem_put {vs : Array Val} (h : w ∈ vs.setIfInBounds r v) : w ∈ vs ∨
     · cases hj
   · exact .inl (Array.mem_iff_getElem?.mpr ⟨j, hj⟩)
 
-theorem put_ok {o : State} (h : o.put r v = .ok o') : o' = { o with regs := o.regs.setIfInBounds r.toNat v, pc := o.pc + 1 } := by
+theorem put_ok {o : State} (h : o.put r v = .ok o') : o' = { o with regs := o.regs.setIfInBounds r v, pc := o.pc + 1 } := by
   unfold State.put at h
   split at h <;> cases h
   rfl
@@ -301,10 +301,10 @@ theorem step_rel (h : step m o = .ok o') : Rel o o' := by
   | some i =>
   simp only [hi] at h
   cases hop : i.op <;> simp only [hop] at h
-  case Move =>
+  case Move | MoveW =>
     obtain ⟨v, hv, h⟩ := bind_ok h
     exact (rel_share (known_get hv)).trans (rel_put (known_share (known_get hv)) h)
-  case Take | Lend =>
+  case Take | TakeW | Lend | LendW =>
     obtain ⟨v, hv, h⟩ := bind_ok h
     exact rel_put (known_get hv) h
   case Some =>
