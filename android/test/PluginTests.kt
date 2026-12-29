@@ -203,13 +203,14 @@ private class Loading(world: World) {
         path: String, title: String = "A file", to: Place = Place.App, public: Boolean = false, fileName: String? = null,
         headers: Map<String, String> = emptyMap(), secret: Map<String, String> = emptyMap(), cookies: String = "", form: Map<String, String>? = null,
         onMobile: Boolean = true, roaming: Boolean = false, charging: Boolean = false, done: Boolean = false, query: Map<String, String> = emptyMap(), types: List<String> = emptyList(),
-        redirects: Long = 5, tries: Long = 10,
+        redirects: Long = 5, tries: Long = 10, retry: Long = 1000,
     ) = script.ask(Kinds.nil) {
         val url = "https://a.example.com$path"
+        val limits = loadLimits.copy(redirects = redirects, tries = tries, retry = retry)
         if (public) {
-            downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, loadLimits.copy(redirects = redirects, tries = tries))
+            downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, limits)
         } else {
-            downloads.start(it, url, path, title, to, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, loadLimits.copy(redirects = redirects, tries = tries))
+            downloads.start(it, url, path, title, to, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, limits)
         }
     }
 
@@ -2801,6 +2802,100 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         it.loads.remove("/loud")
         until("the end of the loud one") { shown("The loud one") == null }
         it.loads.remove("/quiet")
+    },
+
+    "loads: truncated 206, fast cancel in retry, corrupt entry and deleted public file" to {
+        val it = Loading(this)
+        val full = ByteArray(300_000) { (it * 13 / 5).toByte() }
+        // 1) Unknown size on first response (chunked cut), then server sends a truncated 206 range.
+        // Without end-of-range validation, this was marked Done with only 150 KB instead of 300 KB.
+        var step = 0
+        Web.raw = { _, path, headers, _, out, _ ->
+            if (path != "/chunked-resume") false else {
+                step++
+                when (step) {
+                    1 -> {
+                        out.write("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+                        val half = 100_000
+                        out.write("${half.toString(16)}\r\n".toByteArray())
+                        out.write(full, 0, half)
+                        out.write("\r\n".toByteArray())
+                        out.flush()
+                        // Cut without terminating 0-chunk.
+                        true
+                    }
+                    2 -> {
+                        val range = headers["range"] ?: ""
+                        check(range == "bytes=100000-") { "expected resume at 100000, got $range" }
+                        // Truncated 206: claims total 300000 but only returns bytes 100000-149999.
+                        val body = full.copyOfRange(100_000, 150_000)
+                        out.write("HTTP/1.1 206 Partial Content\r\nETag: \"v1\"\r\nContent-Range: bytes 100000-149999/300000\r\nContent-Length: ${body.size}\r\n\r\n".toByteArray())
+                        out.write(body)
+                        out.flush()
+                        true
+                    }
+                    else -> {
+                        out.write("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: ${full.size}\r\n\r\n".toByteArray())
+                        out.write(full)
+                        out.flush()
+                        true
+                    }
+                }
+            }
+        }
+        try {
+            same("", it.start("/chunked-resume", retry = 100))
+            same(State.Done, it.ends(this, "/chunked-resume"))
+            check(it.read("/chunked-resume").contentEquals(full)) { "truncated 206 corrupted the file" }
+            it.loads.remove("/chunked-resume")
+        } finally {
+            Web.raw = null
+        }
+
+        // 2) Cancel during retry backoff wakes immediately instead of sleeping for limits.retry (30s).
+        val first503 = java.util.concurrent.CountDownLatch(1)
+        it.serve {
+            first503.countDown()
+            Reply(503)
+        }
+        same("", it.start("/backoff", retry = 30_000))
+        check(first503.await(15, java.util.concurrent.TimeUnit.SECONDS)) { "never asked" }
+        SystemClock.sleep(200)
+        val startCancel = SystemClock.elapsedRealtime()
+        it.loads.remove("/backoff")
+        // Starting a fresh download with the same name must not be stalled by the old sleeping Run.
+        it.serve { Reply(200, byteArrayOf(7, 8, 9)) }
+        same("", it.start("/backoff", retry = 100))
+        same(State.Done, it.ends(this, "/backoff"))
+        val elapsed = SystemClock.elapsedRealtime() - startCancel
+        check(elapsed < 10_000) { "cancel took $elapsed ms during 30s retry sleep" }
+        it.loads.remove("/backoff")
+
+        // 3) One corrupt entry in the saved list does not break reading valid entries.
+        it.serve { Reply(200, byteArrayOf(4, 5, 6)) }
+        same("", it.start("/survivor"))
+        same(State.Done, it.ends(this, "/survivor"))
+        val listFile = File(it.private, "list")
+        val json = org.json.JSONObject(listFile.readText())
+        json.getJSONArray("all").put(org.json.JSONObject().put("number", 999))
+        listFile.writeText(json.toString())
+        val reloaded = Loads::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(it.context)
+        same(State.Done, reloaded.find("/survivor")!!.state)
+        same(null, reloaded.find(999))
+        it.loads.remove("/survivor")
+
+        // 4) Public download with missing/deleted MediaStore URI does not crash isGone or remove.
+        if (Build.VERSION.SDK_INT >= 29) {
+            it.serve { Reply(200, byteArrayOf(1, 2)) }
+            same("", it.start("/pubgone", public = true))
+            same(State.Done, it.ends(this, "/pubgone"))
+            val load = it.loads.find("/pubgone")!!
+            it.context.contentResolver.delete(android.net.Uri.parse(load.public!!), null, null)
+            same(true, it.loads.places.isGone(load))
+            load.public = null
+            same(true, it.loads.places.isGone(load))
+            it.loads.remove("/pubgone")
+        }
     },
 
     "places: a link of the web opens its place, and back goes to where the user was" to {

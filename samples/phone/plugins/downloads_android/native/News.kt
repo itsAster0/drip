@@ -28,8 +28,9 @@ internal class News(private val context: Context, private val load: Load) {
         val cancel = PendingIntent.getBroadcast(context, id, Intent(context, Cancel::class.java).putExtra("load", load.number), FLAGS)
         val opens = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { PendingIntent.getActivity(context, id, it, FLAGS) }
         val far = Formatter.formatShortFileSize(context, loaded) + if (size == null) "" else " / ${Formatter.formatShortFileSize(context, size)}"
+        val progress = if (size == null || size <= 0L) 0 else (loaded.toDouble() / size * 1000).toInt().coerceIn(0, 1000)
         return new(R.drawable.stat_sys_download).setOngoing(true).setContentText(if (loaded == 0L) null else far).setContentIntent(opens)
-            .setProgress(1000, if (size == null || size == 0L) 0 else (loaded * 1000 / size).toInt(), size == null)
+            .setProgress(1000, progress, size == null)
             // It goes when the phone ends the app in the middle.
             .setTimeoutAfter(load.limits.notice).setCategory(Notification.CATEGORY_PROGRESS)
             .addAction(Notification.Action.Builder(null, context.getString(R.string.cancel), cancel).build()).build()

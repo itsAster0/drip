@@ -33,11 +33,13 @@ private fun Throwable.noSpace() = generateSequence(this) { it.cause }.any {
 internal class Run(private val context: Context, private val loads: Loads, val load: Load, private val shows: () -> Unit) {
     @Volatile private var stopped = false
     @Volatile private var connection: HttpURLConnection? = null
+    private val stopSignal = CountDownLatch(1)
     private val over = CountDownLatch(1)
 
     /** From any thread. What came until now stays. */
     fun stop() {
         stopped = true
+        stopSignal.countDown()
         // Android lets nobody close a connection on the main thread.
         thread { connection?.disconnect() }
     }
@@ -70,7 +72,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                     loads.change(load) { tries = if (loaded > before) 0 else tries + 1 }
                     if (load.tries >= load.limits.tries) return fail(why)
                     if (load.tries > load.limits.quick) break
-                    Thread.sleep(load.limits.retry)
+                    stopSignal.await(load.limits.retry, TimeUnit.MILLISECONDS)
                 } catch (_: Exception) {
                     return fail()
                 }
@@ -117,48 +119,52 @@ internal class Run(private val context: Context, private val loads: Loads, val l
             val request = if (it == 0) at.withQuery(secrets.query) else at
             val asks = request.openConnection() as HttpURLConnection
             connection = asks
-            if (stopped) throw IOException()
-            asks.connectTimeout = load.limits.connect.toInt()
-            asks.readTimeout = load.limits.wait.toInt()
-            asks.useCaches = false
-            asks.instanceFollowRedirects = false
-            for ((name, value) in load.headers) asks.setRequestProperty(name, value)
-            if (first) {
-                for ((name, value) in secrets.headers) asks.setRequestProperty(name, value)
-                jar.of(at)?.let { asks.setRequestProperty("Cookie", it) }
+            try {
+                if (stopped) throw IOException()
+                asks.connectTimeout = load.limits.connect.toInt()
+                asks.readTimeout = load.limits.wait.toInt()
+                asks.useCaches = false
+                asks.instanceFollowRedirects = false
+                for ((name, value) in load.headers) asks.setRequestProperty(name, value)
+                if (first) {
+                    for ((name, value) in secrets.headers) asks.setRequestProperty(name, value)
+                    jar.of(at)?.let { asks.setRequestProperty("Cookie", it) }
+                }
+                // A packed one has another length, and no parts that fit together.
+                asks.setRequestProperty("Accept-Encoding", "identity")
+                if (from > 0) {
+                    asks.setRequestProperty("Range", "bytes=$from-")
+                    asks.setRequestProperty("If-Range", load.tag)
+                }
+                // fixed: forms use UTF-8
+                val body = form?.entries?.joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }?.toByteArray()
+                if (body != null) {
+                    asks.doOutput = true
+                    // With a known length, Android doesn't send it a second time by itself.
+                    asks.setFixedLengthStreamingMode(body.size)
+                    asks.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                }
+                asks.connect()
+                if (body != null) {
+                    if (!loads.change(load) { sent = true }) throw IOException()
+                    asks.outputStream.use { it.write(body) }
+                }
+                val status = asks.responseCode
+                if (status !in listOf(301, 302, 303, 307, 308)) return take(asks, status, from)
+                val next = sentTo(at, asks.getHeaderField("Location"))?.takeIf { it.isOn(load.hosts) } ?: throw Refused()
+                // The next page of this server gets what just came, as with `Http`. The script never sees it.
+                if (first) for ((name, values) in asks.headerFields) if (name.equals("Set-Cookie", true)) values.forEach { jar.hear(at, it) }
+                // As a browser does: only these two send the form again.
+                if (status != 307 && status != 308) form = null
+                if (!sameServer(at, next)) {
+                    if (form != null) throw Refused()
+                    first = false
+                }
+                at = next
+            } finally {
+                asks.disconnect()
+                if (connection === asks) connection = null
             }
-            // A packed one has another length, and no parts that fit together.
-            asks.setRequestProperty("Accept-Encoding", "identity")
-            if (from > 0) {
-                asks.setRequestProperty("Range", "bytes=$from-")
-                asks.setRequestProperty("If-Range", load.tag)
-            }
-            // fixed: forms use UTF-8
-            val body = form?.entries?.joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }?.toByteArray()
-            if (body != null) {
-                asks.doOutput = true
-                // With a known length, Android doesn't send it a second time by itself.
-                asks.setFixedLengthStreamingMode(body.size)
-                asks.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            }
-            asks.connect()
-            if (body != null) {
-                if (!loads.change(load) { sent = true }) throw IOException()
-                asks.outputStream.use { it.write(body) }
-            }
-            val status = asks.responseCode
-            if (status !in listOf(301, 302, 303, 307, 308)) return take(asks, status, from)
-            val next = sentTo(at, asks.getHeaderField("Location"))?.takeIf { it.isOn(load.hosts) } ?: throw Refused()
-            // The next page of this server gets what just came, as with `Http`. The script never sees it.
-            if (first) for ((name, values) in asks.headerFields) if (name.equals("Set-Cookie", true)) values.forEach { jar.hear(at, it) }
-            asks.disconnect()
-            // As a browser does: only these two send the form again.
-            if (status != 307 && status != 308) form = null
-            if (!sameServer(at, next)) {
-                if (form != null) throw Refused()
-                first = false
-            }
-            at = next
         }
         throw Refused()
     }
@@ -205,9 +211,16 @@ internal class Run(private val context: Context, private val loads: Loads, val l
 
     /** Whether the server sends the rest of the very same file. */
     private fun goesOn(asks: HttpURLConnection, from: Long): Boolean {
-        val (start, size) = Regex("bytes (\\d+)-\\d+/(\\d+|\\*)").matchEntire(asks.getHeaderField("Content-Range") ?: "")?.destructured ?: return false
-        val sameSize = size == "*" || load.size == null || size.toLongOrNull() == load.size
-        return start.toLongOrNull() == from && sameSize && asks.getHeaderField("ETag").let { it == null || it == load.tag }
+        val (startText, endText, totalText) = Regex("bytes (\\d+)-(\\d+)/(\\d+|\\*)", RegexOption.IGNORE_CASE)
+            .matchEntire(asks.getHeaderField("Content-Range")?.trim() ?: "")?.destructured ?: return false
+        val start = startText.toLongOrNull() ?: return false
+        val end = endText.toLongOrNull() ?: return false
+        val total = if (totalText == "*") null else totalText.toLongOrNull() ?: return false
+        if (start != from || end < start) return false
+        if (total != null && (end + 1 != total || load.size != null && total != load.size)) return false
+        if (asks.getHeaderField("ETag").let { it != null && it != load.tag }) return false
+        if (total != null && load.size == null) loads.change(load) { size = total }
+        return true
     }
 
     private fun receive(asks: HttpURLConnection, from: Long) {

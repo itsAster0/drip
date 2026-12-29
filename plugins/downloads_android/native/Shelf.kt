@@ -16,7 +16,7 @@ internal class Shelf : ContentProvider() {
     override fun onCreate() = true
 
     private fun find(uri: Uri): Pair<Load, File>? {
-        val loads = Loads.of(context!!)
+        val loads = Loads.of(context ?: return null)
         val load = uri.pathSegments.firstOrNull()?.toIntOrNull()?.let(loads::find)?.takeIf { it.state == State.Done } ?: return null
         return loads.places.file(load)?.let { load to it }
     }

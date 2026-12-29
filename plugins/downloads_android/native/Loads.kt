@@ -211,7 +211,7 @@ internal class Loads private constructor(private val context: Context) {
     fun plan() {
         val waiting = all.filter { (it.isOpen || !it.told) && it.number !in runs }
         if (waiting.isEmpty()) return
-        val there = jobs.allPendingJobs.mapTo(HashSet()) { it.id }
+        val there = runCatching { jobs.allPendingJobs.mapTo(HashSet()) { it.id } }.getOrElse { return }
         for (load in waiting) if (FIRST + load.number !in there) schedule(load)
     }
 
@@ -240,44 +240,47 @@ internal class Loads private constructor(private val context: Context) {
     private fun read() {
         // One that is damaged is as none: its files go too, and what the app still wants it begins again.
         val saved = runCatching { JSONObject(file.readFully().decodeToString()) }.getOrNull() ?: return
-        next = saved.getInt("next")
-        val list = saved.getJSONArray("all")
-        for (at in 0 until list.length()) all += list.getJSONObject(at).run {
-            fun number(key: String) = if (has(key)) getLong(key) else null
-            fun text(key: String) = if (has(key)) getString(key) else null
-            Load(
-                getInt("number"), getString("name"), getString("title"), getString("to"), getString("file"), optString("url"),
-                optString("hosts").split(' '), optJSONObject("headers")?.texts() ?: emptyMap(), getBoolean("post"), getBoolean("mobile"),
-                getBoolean("roaming"), getBoolean("charging"), getBoolean("notice"),
-                optJSONObject("limits")?.run {
-                    Limits(
-                        getLong("connect"), getLong("wait"), getLong("redirects"), getLong("tries"), getLong("quick"), getLong("retry"),
-                        getLong("save"), getLong("progress"), getLong("notice"),
-                    )
-                } ?: first,
-                optJSONArray("types")?.let { types -> List(types.length()) { types.getString(it) } }.orEmpty(),
-            ).also {
-                it.state = when (getString("state")) {
-                    "Done" -> State.Done
-                    "Failed" -> State.Failed
-                    else -> State.Waiting
+        next = saved.optInt("next", 1).coerceAtLeast(1)
+        val list = saved.optJSONArray("all") ?: return
+        for (at in 0 until list.length()) runCatching {
+            all += list.getJSONObject(at).run {
+                fun number(key: String) = if (has(key)) getLong(key) else null
+                fun text(key: String) = if (has(key)) getString(key) else null
+                Load(
+                    getInt("number"), getString("name"), getString("title"), getString("to"), getString("file"), optString("url"),
+                    optString("hosts").split(' '), optJSONObject("headers")?.texts() ?: emptyMap(), getBoolean("post"), getBoolean("mobile"),
+                    getBoolean("roaming"), getBoolean("charging"), getBoolean("notice"),
+                    optJSONObject("limits")?.run {
+                        Limits(
+                            getLong("connect"), getLong("wait"), getLong("redirects"), getLong("tries"), getLong("quick"), getLong("retry"),
+                            getLong("save"), getLong("progress"), getLong("notice"),
+                        )
+                    } ?: first,
+                    optJSONArray("types")?.let { types -> List(types.length()) { types.getString(it) } }.orEmpty(),
+                ).also {
+                    it.state = when (getString("state")) {
+                        "Done" -> State.Done
+                        "Failed" -> State.Failed
+                        else -> State.Waiting
+                    }
+                    if (it.state == State.Failed) it.why = when (text("why")) {
+                        "status" -> Why.Status(getLong("status"))
+                        "type" -> Why.WrongType
+                        "space" -> Why.NoSpace
+                        else -> Why.Other
+                    }
+                    it.loaded = getLong("loaded")
+                    it.size = number("size")
+                    it.tag = text("tag")
+                    it.type = text("type")
+                    it.public = text("public")
+                    it.sent = getBoolean("sent")
+                    it.tries = getInt("tries")
+                    it.told = getBoolean("told")
                 }
-                if (it.state == State.Failed) it.why = when (text("why")) {
-                    "status" -> Why.Status(getLong("status"))
-                    "type" -> Why.WrongType
-                    "space" -> Why.NoSpace
-                    else -> Why.Other
-                }
-                it.loaded = getLong("loaded")
-                it.size = number("size")
-                it.tag = text("tag")
-                it.type = text("type")
-                it.public = text("public")
-                it.sent = getBoolean("sent")
-                it.tries = getInt("tries")
-                it.told = getBoolean("told")
             }
         }
+        next = maxOf(next, all.maxOfOrNull { it.number + 1 } ?: 1)
     }
 
     private fun write() {

@@ -56,17 +56,31 @@ class FilesAnswer(private val app: App) : Files {
     /** Reads the disk, so not on the engine's thread. */
     private val loads by lazy { Loads.of(app.context) }
     private val events = FilesEvents(app)
-    private val looks = Executors.newSingleThreadScheduledExecutor { Thread(it, "downloads").apply { isDaemon = true } }
     private var next: ScheduledFuture<*>? = null
     private var last: List<Download>? = null
+    private val listener: () -> Unit = ::look
 
     init {
-        Loads.look = ::look
+        Loads.look = listener
     }
 
     @Volatile private var interval: Long? = null
 
     override fun setup(poll: Long) { interval = poll }
+
+    override fun listening(event: String, yes: Boolean) {
+        if (event != "Files.changed") return
+        if (yes) {
+            Loads.look = listener
+            look()
+        } else {
+            synchronized(this) {
+                next?.cancel(false)
+                next = null
+            }
+            if (Loads.look === listener) Loads.look = {}
+        }
+    }
 
     override fun remove(call: Call<Unit>, name: String) = call.work {
         loads.remove(name)
@@ -74,15 +88,20 @@ class FilesAnswer(private val app: App) : Files {
         call.done(Unit)
     }
 
-    override fun open(call: Tries<Unit>, name: String) = call.main {
-        val activity = app.activity ?: return@main call.fail(Error.Denied)
+    override fun open(call: Tries<Unit>, name: String) = call.work {
         val load = loads.find(name)?.takeIf { it.state == State.Done && !loads.places.isGone(it) }
-            ?: return@main call.fail(Error.Failed("This file isn't there any more"))
-        try {
-            activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(loads.places.address(load), load.type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            call.done(Unit)
-        } catch (_: ActivityNotFoundException) {
-            call.fail(Error.Failed("No app on this phone can open this file"))
+            ?: return@work call.fail(Error.Failed("This file isn't there any more"))
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(loads.places.address(load), load.type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        call.main {
+            val activity = app.activity ?: return@main call.fail(Error.Denied)
+            try {
+                activity.startActivity(intent)
+                call.done(Unit)
+            } catch (_: ActivityNotFoundException) {
+                call.fail(Error.Failed("No app on this phone can open this file"))
+            } catch (_: SecurityException) {
+                call.fail(Error.Failed("This file can't be opened"))
+            }
         }
     }
 
@@ -108,5 +127,9 @@ class FilesAnswer(private val app: App) : Files {
         } catch (error: Exception) {
             app.trouble("the downloads can't be read: ${error.javaClass.simpleName}")
         }
+    }
+
+    private companion object {
+        val looks = Executors.newSingleThreadScheduledExecutor { Thread(it, "downloads").apply { isDaemon = true } }
     }
 }

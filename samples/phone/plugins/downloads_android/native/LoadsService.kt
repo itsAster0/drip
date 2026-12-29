@@ -38,13 +38,13 @@ internal class LoadsService : JobService() {
     private fun loads(params: JobParameters, loads: Loads, load: Load): Boolean {
         val news = News(this, load)
         if (Build.VERSION.SDK_INT >= 34 && params.isUserInitiatedJob) {
-            setNotification(params, news.id, news.loading(), JOB_END_NOTIFICATION_POLICY_REMOVE)
+            runCatching { setNotification(params, news.id, news.loading(), JOB_END_NOTIFICATION_POLICY_REMOVE) }
         } else {
-            news.show()
+            runCatching { news.show() }
         }
-        val again = Run(this, loads, load, news::show).load()
-        news.gone()
-        if (load.state == State.Done && load.noticeDone) news.done(loads.places.address(load))
+        val again = Run(this, loads, load) { runCatching { news.show() } }.load()
+        runCatching { news.gone() }
+        if (load.state == State.Done && load.noticeDone) runCatching { news.done(loads.places.address(load)) }
         return again
     }
 
@@ -95,10 +95,14 @@ internal class Cancel : BroadcastReceiver() {
         val pending = goAsync()
         val number = intent.getIntExtra("load", 0)
         thread {
-            val loads = Loads.of(context)
-            loads.find(number)?.takeIf { it.isOpen }?.let { loads.remove(it.name) }
-            Loads.look()
-            pending.finish()
+            try {
+                val loads = Loads.of(context)
+                loads.find(number)?.takeIf { it.isOpen }?.let { loads.remove(it.name) }
+                Loads.look()
+            } catch (_: Exception) {
+            } finally {
+                pending?.finish()
+            }
         }
     }
 }

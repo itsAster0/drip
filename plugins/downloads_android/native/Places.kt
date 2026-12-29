@@ -69,7 +69,14 @@ internal class Places(private val context: Context, private val home: File) {
         return ParcelFileDescriptor.open(file, if (load.loaded == 0L) how or ParcelFileDescriptor.MODE_CREATE else how)
     }
 
-    fun space(load: Load) = (if (load.to == "Private") home else Environment.getExternalStorageDirectory()).usableSpace
+    fun space(load: Load): Long = runCatching {
+        val dir = when (load.to) {
+            "Private" -> home
+            "App" -> base("App")?.takeIf { it.exists() || it.mkdirs() } ?: context.getExternalFilesDir(null) ?: Environment.getExternalStorageDirectory()
+            else -> Environment.getExternalStorageDirectory()
+        }
+        dir.usableSpace
+    }.getOrDefault(0L)
 
     /** All of it is there, so the user may see it. */
     fun finish(load: Load) {
@@ -88,7 +95,10 @@ internal class Places(private val context: Context, private val home: File) {
         val start = load.fileName.dropLast(end.length)
         // `createNewFile` takes a name that nobody has, and nobody else can take it in between.
         val file = generateSequence(0) { it + 1 }.map { File(half.parentFile, if (it == 0) load.fileName else "$start ($it)$end") }.first { it.createNewFile() }
-        if (!half.renameTo(file)) throw IOException("it can't have its name")
+        if (!half.renameTo(file)) {
+            file.delete()
+            throw IOException("it can't have its name")
+        }
         load.public = file.path
         MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
     }
@@ -98,7 +108,7 @@ internal class Places(private val context: Context, private val home: File) {
         when {
             load.to != "Public" -> base(load.to)?.let { File(it, "${load.number}").deleteRecursively() }
             public == null -> {}
-            Build.VERSION.SDK_INT >= 29 -> resolver.delete(Uri.parse(public), null, null)
+            Build.VERSION.SDK_INT >= 29 -> runCatching { resolver.delete(Uri.parse(public), null, null) }
             else -> File(public).delete()
         }
         load.public = null
@@ -113,7 +123,10 @@ internal class Places(private val context: Context, private val home: File) {
             else -> file(load)
         }
         if (file != null) return !file.exists()
-        return resolver.query(Uri.parse(load.public), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count == 0 } ?: false
+        val public = load.public ?: return true
+        return runCatching {
+            resolver.query(Uri.parse(public), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count == 0 } ?: false
+        }.getOrDefault(false)
     }
 
     /** What another app gets to read. */
