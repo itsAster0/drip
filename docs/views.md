@@ -71,6 +71,11 @@ new one would change the interpreter, the model and the format.
   - **A finger holding or dragging a part** keeps its touch target when other items come, go or move around it, because the renderer moves existing
     children in place without recreating their views.
   - **A part with a `transition`** animates smoothly from its old place to its new place when its item shifts.
+- **`key(value) { .. }`** uses the same `draw.loop` / `draw.item` keying for any block of views. When `value` changes, all view `state`s, `on open`s
+  and nodes inside begin anew, and what was there leaves as when an `if` turns (exit motions included). When `value` stays the same, everything inside
+  stays as it was. `value` may be anything that can be a key (`int`, `text`, `num`, `bool`, `date`, `time`, `duration`, plain `enum`, `new` type, or a
+  record with a `key` field). It isn't a part of its own, so its children belong directly to the part around it and it takes no look. A view's `saved`
+  inside stays keyed by that view's own `key` inputs as before.
 - **A row and a loop have no `state` themselves**, and the check says to move it into a view. That view has a name, so its state is found again after
   the list or the source changed. State directly in a loop would have no name of its own across updates.
 - A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.

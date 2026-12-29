@@ -8072,3 +8072,244 @@ fn main() { open(Home()) }
     rests(&mut phone, "Panel", 1);
     assert!(phone.has("ended 72"));
 }
+
+#[test]
+fn key_resets_state_on_open_and_drops_old_while_unchanged_keeps_it() {
+    let mut phone = Phone::new(
+        r#"
+type UserId = new int
+enum Tab { First, Second }
+type Item { key id: int, label: text }
+
+state opens = 0
+state ticks = 0
+state noise = 0
+state current = UserId(1)
+state tab = Tab.First
+state nested_inner = "a"
+
+view Counter(tag: text) {
+  state n = 0
+  on open { opens += 1 }
+  on every(10s) { ticks += 1 }
+  row {
+    text("{tag}:{n}")
+    button("Inc {tag}") { n += 1 }
+  }
+}
+
+screen Home() {
+  let item = Item { id: current.raw, label: "item" }
+  column {
+    text("meta {opens} {ticks} {noise}")
+    button("Noise") { noise += 1 }
+    button("SwitchUser") { current = UserId(2) }
+    button("SwitchTab") { tab = .Second }
+    button("SwitchInner") { nested_inner = "b" }
+    key(current) {
+      Counter("one")
+      Counter("two")
+    }
+    key(tab) {
+      key(nested_inner) {
+        Counter("nest")
+      }
+    }
+    key(item) {
+      text("rec {item.id}")
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    let text_node = |phone: &Phone, label: &str| {
+        phone
+            .window
+            .parts()
+            .into_iter()
+            .find_map(|part| {
+                part.text
+                    .filter(|(_, words)| words == label)
+                    .map(|(id, _)| id)
+            })
+            .unwrap_or_else(|| panic!("missing text {label}"))
+    };
+
+    // Layout transparency: `rec 1` sits directly under the `column`, with no extra wrapper box for `key`.
+    let meta_parent = phone.window.screen.nodes[&text_node(&phone, "meta 3 0 0")].parent;
+    let rec_parent = phone.window.screen.nodes[&text_node(&phone, "rec 1")].parent;
+    assert_eq!(meta_parent, rec_parent);
+
+    // Three Counter instances opened once each (`one`, `two`, `nest`).
+    assert!(phone.has("one:0") && phone.has("two:0") && phone.has("nest:0"));
+    assert!(phone.has("meta 3 0 0"));
+
+    // Bump states inside keyed views.
+    phone.press("Inc one", "");
+    phone.press("Inc two", "");
+    phone.press("Inc nest", "");
+    assert!(phone.has("one:1") && phone.has("two:1") && phone.has("nest:1"));
+
+    // Unrelated redraw with unchanged keys preserves state, node identity, and does not re-fire `on open`.
+    let one_node_before = text_node(&phone, "one:1");
+    phone.press("Noise", "");
+    assert!(phone.has("meta 3 0 1"));
+    assert!(phone.has("one:1") && phone.has("two:1") && phone.has("nest:1"));
+    assert_eq!(text_node(&phone, "one:1"), one_node_before);
+
+    // Changing `current` resets BOTH `one` and `two` (new states, new nodes, two new `on open`s), leaves `nest` untouched,
+    // and drops old `on every(10s)` handlers so only 3 live counters tick (not 5!).
+    phone.press("SwitchUser", "");
+    assert!(phone.has("one:0") && phone.has("two:0") && phone.has("nest:1"));
+    assert!(phone.has("rec 2"));
+    assert!(phone.has("meta 5 0 1"), "{}", phone.window.screen);
+    assert_ne!(text_node(&phone, "one:0"), one_node_before);
+
+    phone.tick(11_000);
+    assert!(phone.has("meta 5 3 1"), "{}", phone.window.screen);
+
+    // Changing inner nested key resets `nest` alone.
+    phone.press("SwitchInner", "");
+    assert!(phone.has("nest:0"));
+    assert!(phone.has("meta 6 3 1"), "{}", phone.window.screen);
+
+    // Changing outer nested enum key resets `nest` again.
+    phone.press("Inc nest", "");
+    assert!(phone.has("nest:1"));
+    phone.press("SwitchTab", "");
+    assert!(phone.has("nest:0"));
+    assert!(phone.has("meta 7 3 1"), "{}", phone.window.screen);
+}
+
+#[test]
+fn key_inside_for_resets_only_that_row() {
+    let mut phone = Phone::new(
+        r#"
+type RowItem { key id: int, name: text, rev: int }
+state items = [
+  RowItem { id: 1, name: "A", rev: 0 }
+  RowItem { id: 2, name: "B", rev: 0 }
+]
+
+view RowBox(name: text) {
+  state taps = 0
+  row {
+    text("{name}={taps}")
+    button("Tap {name}") { taps += 1 }
+  }
+}
+
+screen Home() {
+  column {
+    button("Reset B") { items[1].rev += 1 }
+    for item in items {
+      key(item.rev) {
+        RowBox(item.name)
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    phone.press("Tap A", "");
+    phone.press("Tap B", "");
+    assert!(phone.has("A=1") && phone.has("B=1"));
+
+    // Bumping `rev` on row B resets only row B; row A keeps its state.
+    phone.press("Reset B", "");
+    assert!(
+        phone.has("A=1") && phone.has("B=0"),
+        "{}",
+        phone.window.screen
+    );
+}
+
+#[test]
+fn key_plays_exit_motion_and_keeps_saved_as_before() {
+    // 1. Exit motion on key change, just like `if`.
+    let mut phone = Phone::moving(
+        r#"
+state phase = 1
+
+screen Home() {
+  column {
+    button("Next") { phase += 1 }
+    key(phase) {
+      box(exit: .Fade, transition: 300ms) {
+        text("phase {phase}")
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.window.shows("phase 1"));
+    phone.press("Next", "");
+    // While exiting, both old and new are present until the exit motion finishes.
+    assert!(
+        phone.window.shows("phase 1") && phone.window.shows("phase 2"),
+        "{}",
+        phone.window.screen
+    );
+    assert!(phone.live.next_tick().is_some());
+    phone.tick(1_300);
+    assert!(
+        !phone.window.shows("phase 1") && phone.window.shows("phase 2"),
+        "{}",
+        phone.window.screen
+    );
+
+    // 2. `saved` inside a keyed view stays keyed by the view's own `key` input, while transient `state` resets.
+    let mut phone = Phone::new(
+        r#"
+state round = 0
+state doc = "alpha"
+
+view Editor(key id: text) {
+  state local = 0
+  saved kept = 0
+  column {
+    text("{id}:{local}:{kept}")
+    button("Bump") {
+      local += 1
+      kept += 1
+    }
+  }
+}
+
+screen Home() {
+  column {
+    button("NewRound") { round += 1 }
+    button("Beta") { doc = "beta" }
+    button("Alpha") { doc = "alpha" }
+    key(round) {
+      Editor(doc)
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.has("alpha:0:0"));
+    phone.press("Bump", "");
+    assert!(phone.has("alpha:1:1"));
+
+    // Changing `round` resets transient `local`, while `saved kept` for `"alpha"` stays 1!
+    phone.press("NewRound", "");
+    assert!(phone.has("alpha:0:1"), "{}", phone.window.screen);
+
+    // Switching `doc` to `"beta"` starts `"beta"`'s saved state at 0, and switching back restores `"alpha"`'s saved 1.
+    phone.press("Beta", "");
+    assert!(phone.has("beta:0:0"), "{}", phone.window.screen);
+    phone.press("Alpha", "");
+    assert!(phone.has("alpha:0:1"), "{}", phone.window.screen);
+}

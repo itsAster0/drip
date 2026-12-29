@@ -1331,3 +1331,66 @@ test answer Wire { send(n: int, tag: text) -> text { "{n} {tag}" } }
         "{out:?}"
     );
 }
+
+#[test]
+fn sim_runs_key_view_without_faults() {
+    let path = temp_app(
+        "key_view",
+        r#"
+type Row { key id: int, rev: int }
+state opens = 0
+state phase = 0
+state rows = [Row { id: 1, rev: 0 }, Row { id: 2, rev: 0 }]
+
+view Card(tag: text) {
+  state count = 0
+  on open { opens += 1 }
+  row {
+    text("{tag}:{count}")
+    button("Bump {tag}") { count += 1 }
+  }
+}
+
+screen Home() {
+  column {
+    button("Switch") { phase += 1 }
+    button("ResetRow") { rows[0].rev += 1 }
+    key(phase) {
+      Card("main")
+    }
+    for r in rows {
+      key(r.rev) {
+        Card("r{r.id}")
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+
+always "opens matches resets" { check(opens >= 3) }
+
+test "key resets under sim" {
+  open(Home())
+  check(shows("main:0") && shows("r1:0") && shows("r2:0"))
+  press("Bump main")
+  press("Bump r1")
+  press("Bump r2")
+  check(shows("main:1") && shows("r1:1") && shows("r2:1"))
+  press("Switch")
+  check(shows("main:0") && shows("r1:1") && shows("r2:1"))
+  press("ResetRow")
+  check(shows("main:0") && shows("r1:0") && shows("r2:1"))
+}
+"#,
+    );
+    let out = run_sim(&path, &["--seed", "7", "--runs", "15"]);
+    assert!(
+        out.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("no faults"), "{text}");
+}

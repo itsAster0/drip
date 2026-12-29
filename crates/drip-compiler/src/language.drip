@@ -1864,6 +1864,9 @@ pub fn with(
   return Theme(words)
 }
 pub view themed(theme: Theme, body: view) { }
+/// Begins the views, states, `on open` and parts inside anew whenever `value` changes. What was there leaves as when an `if` turns.
+/// It isn't a part of its own, so it changes nothing about the layout.
+pub view key<K>(value: K, body: view) { }
 
 theme Plain {
   colors {

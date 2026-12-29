@@ -851,6 +851,9 @@ and no clock. What goes there and comes back is a copy, and has to be `Save`. A 
 - `input(value: name) { new => name = new }` shows a text field. `focus` runs when it gets the focus, `leave` when the user goes on to something else, and `about` is what a screen reader calls
   it. When `autofocus` becomes `true`, also later, the field gets the focus.
 - A view can take other views: `view Card(title: text, body: view) { text(title)  body() }`.
+- `key(value) { .. }` begins all views, states, `on open`s and parts inside anew when `value` changes, and lets the old ones leave as when an `if` turns.
+  It adds no layout part of its own. `value` can be an `int`, `text`, `num`, `bool`, `date`, `time`, `duration`, plain `enum`, `new` type, or a record
+  with a `key` field.
 
 ## Built-in parts
 

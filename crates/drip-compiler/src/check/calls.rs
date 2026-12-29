@@ -1731,6 +1731,31 @@ impl<'a> Checker<'a> {
                 "leave out `rest`, or use `.Across` or `.Down`",
             );
         }
+        if good
+            && let Of::Decl(id) = sig.of
+            && self.decls[id].file == self.language
+            && self.decls[id].name == "key"
+        {
+            if !looks.is_empty() || look.is_some() {
+                self.error(
+                    "E020",
+                    span,
+                    "`key` isn't a part of its own, so it takes no look",
+                    "put a `box` inside `key(..) { }` and give it the look",
+                );
+            }
+            if let Some(Some(value)) = given.first()
+                && !self.can_be_view_key(&value.ty)
+            {
+                let got = self.show(&self.known(&value.ty));
+                self.error(
+                    "E019",
+                    value.span,
+                    format!("{} can't be a `key`", capital(&a(&got))),
+                    "use an `int`, `text`, `num`, `bool`, `date`, `time`, `duration`, plain `enum`, `new` type, or a record with a `key` field",
+                );
+            }
+        }
         let (names, more): (Vec<_>, Vec<_>) = more.into_iter().unzip();
         given.extend(more.into_iter().map(Some));
         Given {
@@ -1877,6 +1902,28 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some(expr)
+    }
+
+    fn can_be_view_key(&self, ty: &Type) -> bool {
+        let ty = self.known(ty);
+        let (inner, _) = ty.open();
+        match inner {
+            Type::Wrong
+            | Type::Never
+            | Type::Open(_)
+            | Type::Int
+            | Type::Num
+            | Type::Text
+            | Type::Bool
+            | Type::Date
+            | Type::Time
+            | Type::Duration => true,
+            Type::Named(id, _) if matches!(self.nodes[*id], Node::New(_)) => self
+                .inside
+                .get(id)
+                .is_none_or(|of| self.can_be_view_key(of)),
+            _ => self.has_ability(inner, Ability::Key) || self.key_of(inner).is_some(),
+        }
     }
 
     fn check_key_expr(&mut self, what: &str, expr: &Expr) -> bool {

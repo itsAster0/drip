@@ -532,3 +532,84 @@ screen Home() { box { A()  B()  text(\"x\") } }
     let msg = mistakes(clash);
     assert!(msg.contains("E072"), "{msg}");
 }
+
+#[test]
+fn key_view_checks_types_looks_and_contextual_key_word() {
+    let valid = "\
+type UserId = new int
+type User { key id: UserId, name: text }
+type Pair { key: text, val: int }
+enum Tab { Home, Settings }
+
+view Row(key id: int, label: text) {
+  saved note = \"\"
+  text(\"{label} {note}\")
+}
+view Named(key: text) { text(key) }
+view Boxed<K: Key>(k: K, body: view) { key(k) { body() } }
+
+screen Home(user: User, tab: Tab) {
+  let key_val = 1
+  column {
+    key(key_val) { text(\"int\") }
+    key(\"abc\") { text(\"text\") }
+    key(tab) { text(\"enum\") }
+    key(user.id) { text(\"new\") }
+    key(user) { text(\"record\") }
+    key(true) { text(\"bool\") }
+    key(1.5) { text(\"num\") }
+    Boxed(tab) { Row(1, \"r\") }
+    Named(key: Pair { key: \"k\", val: 1 }.key)
+  }
+}
+
+fn plain() -> int {
+  let key = 42
+  return key
+}
+
+fn main() { go(Home(User { id: UserId(1), name: \"A\" }, .Home)) }
+";
+    let errors: Vec<_> = check(&sources(valid))
+        .errors
+        .into_iter()
+        .filter(|it| !it.warning)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // Unkeyed record, list, enum with payload, and optional are refused.
+    for (label, code) in [
+        (
+            "list",
+            "screen S() { key([1, 2]) { text(\"x\") } }\nfn main() { go(S()) }\n",
+        ),
+        (
+            "unkeyed record",
+            "type Plain { a: int }\nscreen S(p: Plain) { key(p) { text(\"x\") } }\nfn main() { go(S(Plain { a: 1 })) }\n",
+        ),
+        (
+            "payload enum",
+            "enum Kind { One(n: int) }\nscreen S(k: Kind) { key(k) { text(\"x\") } }\nfn main() { go(S(.One(1))) }\n",
+        ),
+        (
+            "maybe",
+            "screen S(n: int?) { key(n) { text(\"x\") } }\nfn main() { go(S(nil)) }\n",
+        ),
+    ] {
+        let msg = mistakes(code);
+        assert!(msg.contains("can't be a `key`"), "{label}: {msg}");
+    }
+
+    // `key` takes no look, `shared`, or `mark`.
+    let with_look = "screen S() { key(1, pad: 8) { text(\"x\") } }\nfn main() { go(S()) }\n";
+    let msg = mistakes(with_look);
+    assert!(
+        msg.contains("`key` isn't a part of its own, so it takes no look"),
+        "{msg}"
+    );
+    let with_mark = "screen S() { key(1, mark: \"a\") { text(\"x\") } }\nfn main() { go(S()) }\n";
+    assert!(mistakes(with_mark).contains("`mark` works on a part or view, not on `key`"));
+    let with_shared =
+        "screen S() { key(1, shared: \"a\") { text(\"x\") } }\nfn main() { go(S()) }\n";
+    assert!(mistakes(with_shared).contains("`shared` works on a box or view, not on `key`"));
+}
