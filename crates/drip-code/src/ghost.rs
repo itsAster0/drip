@@ -520,6 +520,8 @@ impl Ghost<'_> {
                 return self.answer(t, &[self.open.unwrap()]);
             }
             Op::Forget => self.open = None,
+            // The engine reads them, and nothing in the task changes.
+            Op::Tell => {}
             Op::Close => {
                 if self.open == Some(get(self, a)) {
                     self.open = None;

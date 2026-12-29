@@ -125,7 +125,8 @@ fn damaged(part: u64) {
     // Those that ask the engine have their own test.
     let asks = |m: &Module| {
         m.funcs.iter().flat_map(|f| &f.code).any(|ins| {
-            ins.op == Op::AddS || (Op::GetS as u8..=Op::Forget as u8).contains(&(ins.op as u8))
+            matches!(ins.op, Op::AddS | Op::Tell)
+                || (Op::GetS as u8..=Op::Forget as u8).contains(&(ins.op as u8))
         })
     };
 

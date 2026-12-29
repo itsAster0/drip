@@ -9,7 +9,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the container format (`FORMAT`) as `u32`, now 18 |
+| Start | `DRIP`, then the container format (`FORMAT`) as `u32`, now 19 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8, `Func` 9), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name. No script changes those, so two are the same when their fields are |
 | `values` | A list of the types of functions that are values. Each is its `name`, `inputs` as a list of `u16`, `lent` as a list of `u8`, `results` as a list of `u16`, and `cases` as a list. Each of those is its `func` as `u32`, and `takes` as 0 or as 1 and the record as `u16` |
@@ -17,6 +17,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as 0 or as 1 and a `u16`, `private` as `u8`, `place` as `u8` (`Files` 0, `Device` 1, `Cache` 2), and `first` as `u32` |
 | `shapes` | A list. Each is its `slots` as a list of `u16`, the number of its case as `u8`, and then the parts below |
 | `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), `tells` as `u8`, then `inputs` and `results` as lists of `u16` |
+| `tells` | A list of the ways to tell an effect something. Each is its `effect` as `u32`, and `given` as a list: the place of an input as `u16`, then what it always is, as a `u8` and more. That is zero 0, `false` 1, `true` 2, a whole number 3 and `i32`, a larger one 4 and `i64`, a decimal 5 and its 64 bits, or a text 6 and its place as `u32` |
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` and `every` as `u8`. **The first one is the `main` of the app**, so the phone has to know no name |
 | `sources` | A list. Each is `fetch`, `value`, `updated`, `old`, `loading` and `error` as `u32`, then `fresh` and `keep` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
 | `groups` | A list of lists of `u32` |
@@ -104,6 +105,7 @@ effect. [The Rust loader](embed.md) also checks which other effects and instruct
 | Functions that are values | `NewF` 96, `CallF` 97, |
 | Adding to what others can see | `AddF` 98, `AddS` 99, |
 | Registers from 256 on | `MoveW` 100, `TakeW` 101, `LendW` 102, |
+| Telling the engine | `Tell` 103, |
 
 ## Rules of the check
 
@@ -125,7 +127,7 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | Line | When |
 |---|---|
 | `refused` | The bytes or the check |
-| `asks` | The check takes it, and some function has an instruction from 83 to 95. It isn't run, because only an engine can do that. This comes before the look at function 0 |
+| `asks` | The check takes it, and some function has an instruction from 83 to 95, `AddS` or `Tell`. It isn't run, because only an engine can do that. This comes before the look at function 0 |
 | `bug Overflow`, `bug Stop 3` | A bug, by its name in `Bug` |
 | `none` | It ended without results |
 | `12 true` | The results, with a space between them |

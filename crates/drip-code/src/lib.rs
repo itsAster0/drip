@@ -77,7 +77,7 @@
 //!
 //! | Instruction | Steps |
 //! |---|---|
-//! | `Back`, `Loop`, `Each`, `Call`, `CallF`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
+//! | `Back`, `Loop`, `Each`, `Call`, `CallF`, `Ask`, `Tell`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `SortL` | With n items: n · log₂(n), rounded down before and after that, / 64, rounded down. For texts, their bytes · log₂(n) / 512 more, the same way |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
@@ -121,7 +121,7 @@
 //!
 //! | Needs | Instructions |
 //! |---|---|
-//! | `pauses` | `Ask` of an effect that doesn't [tell](Effect::tells), `Single`, `Together` |
+//! | `pauses` | `Ask`, `Single`, `Together` |
 //! | `sets` | `SetF`, `SetS`, `AddF`, `AddS`, `Open` of a kind without [`Scope::many`], `Close`, `Forget`, `Undo`, `Quit` |
 //!
 //! # Functions that are values
@@ -135,7 +135,7 @@
 //!
 //! # Asking the engine
 //!
-//! `Ask`, `Single`, `Together`, `Open` and `Forget` have their results and inputs in a row like `Call`, by [`Module::row`], and leave the
+//! `Ask`, `Tell`, `Single`, `Together`, `Open` and `Forget` have their results and inputs in a row like `Call`, by [`Module::row`], and leave the
 //! same registers set. An input can also be lent. While such an instruction waits, the task stands at it with its inputs in their
 //! row, so [`Checked::states`] there tells what cleanup starts from. [`Checked::waiting`] is only for the functions that called
 //! this one. A list that another task gets from here, as an input or as a result of `Single`, has the mark from then on.
@@ -143,8 +143,9 @@
 //! What an `Ask` gives to the outside is copied, also what is shared here. Each item and each record counts as a copy, and so do 8 bytes
 //! of a text. More lists, maps and records inside each other than [`border::Value::DEEPEST`] are [`Bug::Depth`].
 //!
-//! An `Ask` of an effect that [tells](Effect::tells) goes on right away, and its inputs stay in the interpreter.
-//! See [`views::Hears::tells`].
+//! A `Tell` is for an effect that [tells](Effect::tells). It goes on right away, and its inputs stay in the interpreter: see
+//! [`views::Hears::tells`]. What is the same each time isn't in a register but in [`Module::tells`], so most of them only have a few inputs
+//! or none.
 
 #![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
 
@@ -241,9 +242,14 @@ impl Ins {
     /// The first register of its row, for one that has a row like a `Call`, a `New` or a `NewF`.
     pub fn row(self) -> Option<usize> {
         let (low, high) = match self.op {
-            Op::Call | Op::CallF | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
-                (self.a, self.b)
-            }
+            Op::Call
+            | Op::CallF
+            | Op::Ask
+            | Op::Tell
+            | Op::Single
+            | Op::Together
+            | Op::Open
+            | Op::Forget => (self.a, self.b),
             Op::New | Op::NewF => (self.b, self.c),
             _ => return None,
         };
@@ -471,7 +477,7 @@ pub enum Op {
     Close,
 
     // Asking the engine. See "Asking the engine" above
-    /// Effect k. The task goes on with its results
+    /// Effect k, which gives an answer. The task goes on with its results
     Ask,
     /// The `single fn` starts[k], as a task of its own. The task goes on with its results
     Single,
@@ -504,10 +510,13 @@ pub enum Op {
     MoveW,
     TakeW,
     LendW,
+
+    /// Tells an effect something: tells[k], with the inputs that this doesn't have from a + 1 on. See "Asking the engine" above
+    Tell,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::LendW as u8 + 1;
+    pub const COUNT: u8 = Op::Tell as u8 + 1;
 }
 
 /// A function has at most this many registers. The stack of a task has room for the largest one.
@@ -740,6 +749,27 @@ pub struct Effect {
     pub results: Vec<u16>,
 }
 
+/// One way to tell an effect something. The inputs that are the same each time are in here, and the others in registers.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Tell {
+    /// Index in [`Module::effects`]. It [tells](Effect::tells).
+    pub effect: u32,
+    /// The places of these inputs among all of the effect, in their order.
+    pub given: Vec<(u16, Given)>,
+}
+
+/// An input that is the same each time.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Given {
+    /// All bits are zero, which is a value of any type.
+    Zero,
+    Int(i64),
+    Num(f64),
+    Bool(bool),
+    /// Index in [`Module::texts`].
+    Text(u32),
+}
+
 /// A function that the engine can start as a task: an event, a fetch or a `single fn`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Start {
@@ -827,6 +857,7 @@ pub struct Module {
     pub states: Vec<ScopeState>,
     pub shapes: Vec<Shape>,
     pub effects: Vec<Effect>,
+    pub tells: Vec<Tell>,
     pub starts: Vec<Start>,
     pub sources: Vec<Source>,
     /// The functions of each `Together`. At least one, and the first result of each is a `Bool` that says whether it failed.
@@ -838,7 +869,7 @@ pub struct Module {
     pub funcs: Vec<Func>,
 }
 
-/// The registers of a `Call`, `CallF`, `Ask`, `Single`, `Together`, `Open` or `Forget`, from its `a` on.
+/// The registers of a `Call`, `CallF`, `Ask`, `Tell`, `Single`, `Together`, `Open` or `Forget`, from its `a` on.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row {
     pub results: Vec<Type>,
@@ -880,6 +911,17 @@ impl Module {
                     inputs: types(&effect.inputs),
                 }
             }
+            Op::Tell => {
+                let tell = self.tells.get(k)?;
+                let mut given = tell.given.iter().map(|it| usize::from(it.0)).peekable();
+                let inputs = types(&self.effects.get(tell.effect as usize)?.inputs);
+                let inputs = inputs.into_iter().enumerate();
+                let own = inputs.filter(|(at, _)| given.next_if_eq(at).is_none());
+                Row {
+                    results: Vec::new(),
+                    inputs: own.map(|it| it.1).collect(),
+                }
+            }
             Op::Together => {
                 let parts = self.groups.get(k)?.iter();
                 let parts: Vec<Row> = parts.map(|&f| of(&self.funcs[f as usize])).collect();
@@ -903,6 +945,16 @@ impl Module {
             }
             _ => return None,
         })
+    }
+
+    /// Which effect an `Ask` or a `Tell` is for. Nothing for another instruction.
+    pub fn asks(&self, ins: Ins) -> Option<usize> {
+        let k = usize::try_from(ins.k).ok()?;
+        match ins.op {
+            Op::Ask => Some(k),
+            Op::Tell => Some(self.tells.get(k)?.effect as usize),
+            _ => None,
+        }
     }
 
     /// Nothing for the app, which is kind 0, and for a kind that isn't there.

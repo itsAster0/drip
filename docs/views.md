@@ -24,11 +24,14 @@ for memory, each time because of a cleanup. `drip-vm/tests/redraw.rs` checks thi
 
 ## A part is told, not returned
 
-A part is an effect with the new mark `tells`. An `Ask` of such an effect gives nothing, is no pause and doesn't stop the run. So a
-view that only draws needs neither `pauses` nor `sets`, and the check refuses a part with results. **No new instruction**, and the
-format grows by one byte for each effect.
+A part is an effect with the mark `tells`, and the instruction `Tell` is for it. It gives nothing, is no pause and doesn't stop the run.
+So a view that only draws needs neither `pauses` nor `sets`, and the check refuses a part with results.
 
-| Source | Asks |
+**What is the same each time is in a table,** `tells`: the effect, and the inputs that are known when the app is built, such as the site, the
+look and most of the numbers. Only the others lie in registers. In a large app that was 3 of 4 inputs, and more than half of all parts have
+no other. The interpreter keeps them ready, so drawing such a part again sets no registers.
+
+| Source | Tells |
 |---|---|
 | `text(course.name, .title)` | `draw.text`: the site, the look, the text |
 | `column(gap: 8) { .. }` | `draw.column`: the site, the look, the gap. Then what is inside, then `draw.end` |

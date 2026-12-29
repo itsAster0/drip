@@ -310,7 +310,7 @@ impl Tables {
                 all
             }
             Op::Single => vec![self.starts[at].func],
-            Op::Ask => self.effects[at].starts.clone(),
+            Op::Ask | Op::Tell => self.effects[at].starts.clone(),
             Op::Together => self.groups[at].clone(),
             _ => vec![],
         }

@@ -80,15 +80,40 @@ pub struct Version {
     pub scopes: Vec<u16>,
     pub states: Vec<StateAt>,
     pub effects: Vec<u32>,
-    /// Whether a start has the name of the effect.
-    pub starts_too: Vec<bool>,
-    /// Which effects only tell a plugin something.
-    pub outside: Vec<bool>,
+    /// What each `Tell` tells.
+    pub tells: Vec<TellAt>,
+    /// The inputs of all of them, one after the other.
+    pub told: Vec<ToldAt>,
     pub starts: Vec<u32>,
     /// The places of its texts.
     pub texts: Vec<u64>,
     pub text_bytes: usize,
     pub known: Known,
+}
+
+/// One of `Module::tells`.
+#[derive(Clone, Copy)]
+pub struct TellAt {
+    /// The name of its effect.
+    pub effect: u32,
+    /// Its inputs in `Version::told`, up to those of the next one.
+    pub first: u32,
+    pub count: u16,
+    /// How many of them are in registers.
+    pub regs: u16,
+    /// A start has the name of the effect.
+    pub starts: bool,
+    /// Only a plugin hears it.
+    pub outside: bool,
+}
+
+/// An input of a `Tell`.
+#[derive(Clone, Copy)]
+pub struct ToldAt {
+    /// Its type in every version.
+    pub ty: u16,
+    /// What it is each time. Without it, it's in the next register.
+    pub given: Option<u64>,
 }
 
 impl Version {

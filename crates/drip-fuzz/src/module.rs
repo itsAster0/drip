@@ -1,6 +1,6 @@
 use drip_code::{
-    Effect, Func, FuncCase, Ins, Module, Op, Place, Record, Scope, ScopeState, Source, Start,
-    State, Type, Values,
+    Effect, Func, FuncCase, Given, Ins, Module, Op, Place, Record, Scope, ScopeState, Source,
+    Start, State, Tell, Type, Values,
 };
 
 use crate::Rng;
@@ -156,6 +156,29 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             inputs,
             results: if tells { vec![] } else { results },
         });
+    }
+    // Each has one or two ways to tell it something.
+    for (at, effect) in m.effects.iter().enumerate().filter(|it| it.1.tells) {
+        for _ in 0..1 + rng.below(2) {
+            let mut given = vec![];
+            for (place, &ty) in (0u16..).zip(&effect.inputs) {
+                if rng.percent(50) {
+                    continue;
+                }
+                let value = match m.types[usize::from(ty)] {
+                    Type::Int => Given::Int(rng.below(9) as i64 - 4),
+                    Type::Num => Given::Num(rng.below(9) as f64 / 2.0),
+                    Type::Bool => Given::Bool(rng.percent(50)),
+                    Type::Text => Given::Text(rng.below(m.texts.len()) as u32),
+                    _ => Given::Zero,
+                };
+                given.push((place, value));
+            }
+            m.tells.push(Tell {
+                effect: at as u32,
+                given,
+            });
+        }
     }
     m.starts = (0..tasks)
         .map(|func| Start {
@@ -756,7 +779,14 @@ impl<'a> Body<'a> {
                 };
                 self.set(a, state);
             }
-            Op::Call | Op::CallF | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
+            Op::Call
+            | Op::CallF
+            | Op::Ask
+            | Op::Tell
+            | Op::Single
+            | Op::Together
+            | Op::Open
+            | Op::Forget => {
                 let results = self.results(op, k as usize).len() as u8;
                 for r in a..=255 {
                     self.set(r, State::Unset);
@@ -1522,7 +1552,7 @@ impl<'a> Body<'a> {
                     .flat_map(|&f| self.sigs[f as usize].results.clone())
                     .collect()
             }
-            Op::Forget => Vec::new(),
+            Op::Tell | Op::Forget => Vec::new(),
             _ => vec![self.scope_type(k as u16)],
         }
     }
@@ -1540,6 +1570,14 @@ impl<'a> Body<'a> {
             }
             Op::Call => return (self.sigs[k].inputs.clone(), self.sigs[k].lent.clone()),
             Op::Ask => self.m.effects[k].inputs.clone(),
+            Op::Tell => {
+                let tell = &self.m.tells[k];
+                let inputs = self.m.effects[tell.effect as usize].inputs.iter();
+                let own = (0u16..).zip(inputs);
+                own.filter(|(at, _)| tell.given.iter().all(|it| it.0 != *at))
+                    .map(|it| *it.1)
+                    .collect()
+            }
             Op::Single => self.sigs[self.m.starts[k].func as usize].inputs.clone(),
             Op::Together => {
                 let parts = self.m.groups[k].iter();
@@ -1676,8 +1714,11 @@ impl<'a> Body<'a> {
         }
         // What only tells may be in a first value too.
         if first && self.rng.percent(10) {
-            let tells = self.m.effects.iter().position(|effect| effect.tells);
-            return tells.into_iter().for_each(|k| self.ask(Op::Ask, k));
+            if !self.m.tells.is_empty() {
+                let k = self.rng.below(self.m.tells.len());
+                self.ask(Op::Tell, k);
+            }
+            return;
         }
         match self.rng.below(if first { 40 } else { 100 }) {
             0..22 => {
@@ -1737,7 +1778,13 @@ impl<'a> Body<'a> {
             }
             77..86 => {
                 let k = self.rng.below(self.m.effects.len());
-                self.ask(Op::Ask, k);
+                if !self.m.effects[k].tells {
+                    self.ask(Op::Ask, k);
+                } else {
+                    let of = |tell: &Tell| tell.effect as usize == k;
+                    let k = self.m.tells.iter().position(of);
+                    self.ask(Op::Tell, k.expect("each has one"));
+                }
             }
             86..92 if self.me + 1 < tasks => {
                 let k = self.me + 1 + self.rng.below(tasks - self.me - 1);

@@ -37,6 +37,11 @@ pub enum K {
     Made(FuncId),
     /// The type of the value that it calls, by its place in `Types::functions`.
     Values(usize),
+    /// The way to tell this effect something, by its place in `Consts`.
+    Tell {
+        at: i32,
+        effect: usize,
+    },
 }
 
 pub struct Selected {
@@ -78,7 +83,14 @@ impl Low {
     pub fn is_call(&self) -> bool {
         matches!(
             self.op,
-            Op::Call | Op::CallF | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget
+            Op::Call
+                | Op::CallF
+                | Op::Ask
+                | Op::Tell
+                | Op::Single
+                | Op::Together
+                | Op::Open
+                | Op::Forget
         )
     }
 
@@ -506,17 +518,33 @@ impl Select<'_> {
                 ..Low::new(Op::Close, place)
             },
             What::Undo => Low::new(Op::Undo, place),
+            What::Tell(effect) => {
+                // What is known goes into the table and needs no register.
+                let (mut given, mut row) = (vec![], vec![]);
+                for (place, &v) in (0u16..).zip(&from) {
+                    match self.func.as_const(v) {
+                        Some(of) => given.push((place, of)),
+                        None => row.push(v),
+                    }
+                }
+                let at = self.consts.tell(effect, given, self.texts);
+                let effect = effect as usize;
+                Low {
+                    k: K::Tell { at, effect },
+                    row,
+                    ..Low::new(Op::Tell, place)
+                }
+            }
             What::Open(_)
             | What::Place(_)
             | What::Forget(_)
             | What::Ask(_)
-            | What::Tell(_)
             | What::Single(_)
             | What::Together(_) => {
                 let (op, k) = match step.what {
                     What::Open(kind) | What::Place(kind) => (Op::Open, i32::from(kind)),
                     What::Forget(kind) => (Op::Forget, i32::from(kind)),
-                    What::Ask(at) | What::Tell(at) => (Op::Ask, at as i32),
+                    What::Ask(at) => (Op::Ask, at as i32),
                     What::Single(at) => (Op::Single, at as i32),
                     What::Together(at) => (Op::Together, at as i32),
                     _ => unreachable!("only these are here"),

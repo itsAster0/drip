@@ -222,8 +222,8 @@ pub fn build_exports<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<E
     for (func_idx, func) in built.module.funcs.iter().enumerate() {
         for (ins_idx, ins) in func.code.iter().enumerate() {
             match ins.op {
-                Op::Ask => {
-                    let effect_idx = ins.k as usize;
+                Op::Ask | Op::Tell => {
+                    let effect_idx = built.module.asks(*ins).expect("it was checked");
                     let raw = &built.module.effects[effect_idx].name;
                     let clean = without_hosts(raw).0;
                     if matches!(clean, WORKER_GAVE | "log" | "span.begins" | "span.ends") {
@@ -969,8 +969,8 @@ impl<'t> Built<'t> {
         let mut asks = vec![];
         for (func, places) in self.module.funcs.iter().zip(&self.places) {
             for (ins, &place) in func.code.iter().zip(places) {
-                if ins.op == Op::Ask {
-                    let name = &self.module.effects[ins.k as usize].name;
+                if let Some(effect) = self.module.asks(*ins) {
+                    let name = &self.module.effects[effect].name;
                     // A view of the app and an answer in Drip are in the module itself.
                     if name.starts_with("view ") || name.starts_with(ANSWER) || name == WORKER_GAVE
                     {
@@ -1152,7 +1152,8 @@ impl<'t> Built<'t> {
         let mut all = vec![];
         for (func, places) in self.module.funcs.iter().zip(&self.places) {
             for (ins, place) in func.code.iter().zip(places) {
-                if ins.op == Op::Ask && self.module.effects[ins.k as usize].name == name {
+                let asks = self.module.asks(*ins);
+                if asks.is_some_and(|at| self.module.effects[at].name == name) {
                     all.push((place.file, place.span));
                 }
             }

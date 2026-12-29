@@ -3,7 +3,8 @@
 use drip_code::border::{self, Cell, Engine, Interpreter, More, Rest};
 use drip_code::views::{Draws, Hears, Held, Told};
 use drip_code::{
-    Effect, Func, FuncCase, Ins, Module, Op, Place, Record, ScopeState, Start, Type, Values, check,
+    Effect, Func, FuncCase, Ins, Module, Op, Place, Record, ScopeState, Start, Tell, Type, Values,
+    check,
 };
 use drip_vm::{Limits, Vm};
 
@@ -28,6 +29,13 @@ fn func(inputs: u8, results: &[u16], regs: &[u16], code: &[Ins]) -> Func {
         pauses: false,
         sets: false,
         inside: false,
+    }
+}
+
+fn all_in_registers(effect: u32) -> Tell {
+    Tell {
+        effect,
+        given: vec![],
     }
 }
 
@@ -97,6 +105,7 @@ fn module() -> Module {
             effect("list", &[COURSES]),
             effect("names", &[NAMES]),
         ],
+        tells: (0..4).map(all_in_registers).collect(),
         starts: vec![
             start("list", 1),
             start("row", 2),
@@ -129,7 +138,7 @@ fn module() -> Module {
                 &[INT, COURSES],
                 &[
                     i(Op::GetS, 1, 0, 0, 0),
-                    i(Op::Ask, 0, 0, 0, 2),
+                    i(Op::Tell, 0, 0, 0, 2),
                     i(Op::Ret, 0, 0, 0, 0),
                 ],
             ),
@@ -143,11 +152,11 @@ fn module() -> Module {
                     i(Op::GetF, 3, 0, 0, 0),
                     i(Op::Text, 4, 0, 0, 2),
                     i(Op::Join, 3, 3, 4, 0),
-                    i(Op::Ask, 1, 0, 0, 0),
+                    i(Op::Tell, 1, 0, 0, 0),
                     i(Op::Int, 7, 0, 0, 9),
                     i(Op::Move, 8, 0, 0, 0),
                     i(Op::NewF, 6, 7, 0, 0),
-                    i(Op::Ask, 5, 0, 0, 1),
+                    i(Op::Tell, 5, 0, 0, 1),
                     i(Op::Ret, 0, 0, 0, 0),
                 ],
             ),
@@ -162,7 +171,7 @@ fn module() -> Module {
                     i(Op::Text, 3, 0, 0, 2),
                     i(Op::Join, 2, 2, 3, 0),
                     i(Op::Push, 1, 2, 0, 0),
-                    i(Op::Ask, 0, 0, 0, 3),
+                    i(Op::Tell, 0, 0, 0, 3),
                     i(Op::Ret, 0, 0, 0, 0),
                 ],
             ),
@@ -177,9 +186,9 @@ fn module() -> Module {
                     i(Op::Int, 3, 0, 0, 9),
                     i(Op::Move, 4, 0, 0, 0),
                     i(Op::NewF, 2, 3, 0, 2),
-                    i(Op::Ask, 1, 0, 0, 1),
+                    i(Op::Tell, 1, 0, 0, 1),
                     i(Op::NewF, 2, 0, 0, 1),
-                    i(Op::Ask, 1, 0, 0, 1),
+                    i(Op::Tell, 1, 0, 0, 1),
                     i(Op::Ret, 0, 0, 0, 0),
                 ],
             ),
@@ -352,6 +361,7 @@ fn a_row_that_leads_to_itself_has_a_number() {
         inputs: vec![NODES],
         results: vec![],
     }];
+    module.tells.truncate(1);
     module.starts.truncate(1);
     module.starts[0].func = 0;
     let node = |n| {
@@ -363,7 +373,7 @@ fn a_row_that_leads_to_itself_has_a_number() {
             i(Op::Push, 1, 4, 0, 0),
         ]
     };
-    let ask = [i(Op::Ask, 0, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)];
+    let ask = [i(Op::Tell, 0, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)];
     let code = [&[i(Op::NewL, 1, 0, 0, 0)][..], &node(1), &node(2), &ask].concat();
     let tells = func(0, &[], &[INT, NODES, INT, NODE, NODE], &code);
     module.funcs = vec![Func {

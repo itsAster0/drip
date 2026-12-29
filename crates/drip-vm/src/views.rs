@@ -4,70 +4,73 @@ use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO, func_parts};
 use crate::place;
 use crate::value::Records;
-use crate::world::{Spot, World, frames};
+use crate::world::{Spot, ToldAt, World, frames};
 use drip_code::border::{APP, Cell, Engine, Value};
 use drip_code::fits;
 use drip_code::views::{Draws, Held, Told};
 use drip_code::{Bug, Type};
 
-/// Gives the engine the inputs of an effect that tells. What it may keep moves out of the arena first. Without memory for that it
-/// has heard nothing, and this can run again.
+/// Gives the engine the inputs of a `Tell`. What it may keep moves out of the arena first. Without memory for that it has heard nothing,
+/// and this can run again.
 ///
 /// # Safety
-/// The registers from `row` on hold good values of the types of the inputs, and nothing uses them after this. `spot` is as for `frames`.
+/// The registers from `row` on hold good values of the types of the inputs that the `Tell` doesn't have itself, and nothing uses them after
+/// this. `spot` is as for `frames`.
 #[inline(never)]
 pub unsafe fn tell(
     heap: &mut Heap,
     world: &World,
     engine: &mut impl Engine,
     spot: Spot,
-    effect: usize,
+    tell: usize,
     row: *mut u64,
 ) -> Result<(), Bug> {
     let of = &world.versions[spot.version];
-    if of.outside[effect] {
-        let types = &of.module.effects[effect].inputs;
-        // SAFETY: the caller promises that these are there.
-        let row = unsafe { std::slice::from_raw_parts(row, types.len()) };
-        let row = || {
-            row.iter()
-                .zip(types)
-                .map(|(&value, &ty)| (value, of.types[usize::from(ty)]))
-        };
+    let tell = of.tells[tell];
+    let inputs = &of.told[tell.first as usize..][..tell.count.into()];
+    // SAFETY: the caller promises that these are there, and `load` counted them.
+    let row = unsafe { std::slice::from_raw_parts_mut(row, tell.regs.into()) };
+    if tell.outside {
         let mut left = heap.copies;
-        for (value, ty) in row() {
+        for (value, ty) in all(inputs, row) {
             heap.measure(value, ty, Records::Copied, 0, &mut left)?;
         }
         heap.copies = left;
-        let copied = row().map(|(value, ty)| heap.value(value, ty, Records::Copied));
+        let copied = all(inputs, row).map(|(value, ty)| heap.value(value, ty, Records::Copied));
         // SAFETY: the caller promises the same.
         let mut frames = unsafe { frames(spot) };
         let scoped = frames.find(|&(_, at, _)| of.module.funcs[of.place(at).func].inside);
         // SAFETY: the first register of a function inside a scope holds that scope.
         let scope = scoped.map_or(APP, |(base, ..)| unsafe { *spot.stack.add(base) });
-        engine.tells_plugin(of.effects[effect], scope, copied.collect());
+        engine.tells_plugin(tell.effect, scope, copied.collect());
         return Ok(());
     }
-    let (starts, types) = (of.starts_too[effect], &of.module.effects[effect].inputs);
-    // SAFETY: the caller promises that these are there.
-    let row = unsafe { std::slice::from_raw_parts_mut(row, types.len()) };
-    for (value, &ty) in row.iter_mut().zip(types) {
-        let ty = of.types[usize::from(ty)];
-        if starts || is_kept(heap, ty) {
+    // What is the same each time is never in the arena.
+    let own = inputs.iter().filter(|it| it.given.is_none());
+    for (value, &ToldAt { ty, .. }) in row.iter_mut().zip(own) {
+        if tell.starts || is_kept(heap, ty) {
             *value = heap.store(heap.kinds[usize::from(ty)], *value)?;
         }
     }
     let heap = &*heap;
-    let mut inputs = row.iter().zip(types).map(|(&value, &ty)| {
-        let ty = of.types[usize::from(ty)];
-        if starts {
+    let mut told = all(inputs, row).map(|(value, ty)| {
+        if tell.starts {
             Told::Held(Held { ty, value })
         } else {
             told(heap, ty, value)
         }
     });
-    engine.tells(of.effects[effect], &mut inputs);
+    engine.tells(tell.effect, &mut told);
     Ok(())
+}
+
+/// Every input with its type: what the `Tell` has itself, and between that the registers of the row.
+fn all<'r>(inputs: &'r [ToldAt], row: &'r [u64]) -> impl Iterator<Item = (u64, u16)> + 'r {
+    let mut row = row.iter();
+    inputs.iter().map(move |input| {
+        let value = input.given.or_else(|| row.next().copied());
+        (value.expect("the row has all others"), input.ty)
+    })
 }
 
 /// Whether the engine can only keep a value of this type, and not look at it.
@@ -311,7 +314,7 @@ mod tests {
     use crate::Limits;
     use drip_code::border::{Interpreter, Kept, More, Rest, Row};
     use drip_code::views::Hears;
-    use drip_code::{Effect, Func, Ins, Module, Op, Scope, Start, check};
+    use drip_code::{Effect, Func, Given, Ins, Module, Op, Scope, Start, Tell, check};
 
     const INT: u16 = 0;
     const TEXT: u16 = 1;
@@ -359,7 +362,7 @@ mod tests {
     fn module() -> Module {
         let i = |op, a, b, c, k| Ins { op, a, b, c, k };
         // The inputs come right after this register.
-        let ask = |row, effect| i(Op::Ask, row, 0, 0, effect);
+        let ask = |row, tell| i(Op::Tell, row, 0, 0, tell);
         let effect = |name: &str, inputs: &[u16]| Effect {
             name: name.into(),
             tells: true,
@@ -389,6 +392,12 @@ mod tests {
             i(Op::Join, 1, 3, 4, 0),
             i(Op::Nil, 2, 0, 0, 0),
             ask(0, 0),
+            // The same with what is always so: only the first input, only the second one, and none.
+            i(Op::Text, 1, 0, 0, 0),
+            ask(0, 4),
+            i(Op::Nil, 1, 0, 0, 0),
+            ask(0, 5),
+            ask(0, 6),
             i(Op::Text, 3, 0, 0, 0),
             i(Op::Text, 4, 0, 0, 1),
             i(Op::Join, 3, 3, 4, 0),
@@ -422,7 +431,18 @@ mod tests {
                 effect("list", &[TEXTS]),
                 effect("more", &[TEXTS]),
                 effect(&format!("{}Log.say", drip_code::needs::TELL), &[TEXTS]),
+                effect("draw.link", &[TEXT, MAYBE]),
             ],
+            tells: [0, 1, 2, 3]
+                .map(|effect| (effect, vec![]))
+                .into_iter()
+                .chain([
+                    (4, vec![(1, Given::Zero)]),
+                    (4, vec![(0, Given::Text(1))]),
+                    (4, vec![(0, Given::Text(0)), (1, Given::Zero)]),
+                ])
+                .map(|(effect, given)| Tell { effect, given })
+                .collect(),
             starts: vec![start("page", 0), start("more", 2)],
             texts: vec!["a longer text, ".into(), "and its end".into()],
             funcs: vec![
@@ -463,8 +483,16 @@ mod tests {
             let text = "a longer text, and its end";
             assert_eq!(screen.told[0], format!("Text({text:?})"));
             assert_eq!(screen.told[1], "Nil");
-            assert_eq!(screen.told[2], format!("in 9: [List([Text({text:?})])]"));
-            assert_eq!((screen.told.len(), screen.kept.len()), (9, 6));
+            let begin = "a longer text, ";
+            assert_eq!(screen.told[2], format!("Text({begin:?})"));
+            assert_eq!(screen.told[3], "Nil");
+            assert_eq!(screen.told[4..6], ["Text(\"and its end\")", "Nil"]);
+            assert_eq!(
+                screen.told[6..8],
+                [format!("Text({begin:?})"), "Nil".into()]
+            );
+            assert_eq!(screen.told[8], format!("in 9: [List([Text({text:?})])]"));
+            assert_eq!((screen.told.len(), screen.kept.len()), (27, 6));
             // All of them are still good, and those that say the same are alike.
             let more = vm.name("more");
             for held in screen.kept.clone() {

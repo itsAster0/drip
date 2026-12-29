@@ -1,7 +1,7 @@
 use crate::states::{Flow, State, give_away};
 use crate::{
-    Effect, Exported, Func, Ins, Is, Module, Of, Op, REGISTERS, Scope, ScopeState, Shape, Source,
-    Start, Type, Values, Was,
+    Effect, Exported, Func, Given, Ins, Is, Module, Of, Op, REGISTERS, Scope, ScopeState, Shape,
+    Source, Start, Tell, Type, Values, Was,
 };
 use std::collections::HashSet;
 
@@ -153,6 +153,9 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     for (at, effect) in module.effects.iter().enumerate() {
         asked(&module, effect).map_err(refused(0, at))?;
     }
+    for (at, it) in module.tells.iter().enumerate() {
+        tell(&module, it).map_err(refused(0, at))?;
+    }
     names.clear();
     for (at, it) in module.starts.iter().enumerate() {
         start(&module, it).map_err(refused(0, at))?;
@@ -277,6 +280,28 @@ fn kind(m: &Module, at: usize, scope: &Scope) -> Rule {
         scope.key.iter().all(plain),
         "a scope's key isn't Int, Bool or Text",
     )
+}
+
+fn tell(m: &Module, tell: &Tell) -> Rule {
+    let effect = m.effects.get(tell.effect as usize);
+    let effect = effect.ok_or("it tells an unknown effect something")?;
+    need(effect.tells, "it tells something to an effect that answers")?;
+    let places = tell.given.windows(2).all(|two| two[0].0 < two[1].0);
+    need(places, "what is told isn't in order")?;
+    tell.given.iter().try_for_each(|&(at, given)| {
+        let ty = effect.inputs.get(usize::from(at));
+        let ty = m.types[usize::from(*ty.ok_or("an effect has no such input")?)];
+        need(
+            match given {
+                Given::Zero => true,
+                Given::Int(_) => ty == Type::Int,
+                Given::Num(_) => ty == Type::Num,
+                Given::Bool(_) => ty == Type::Bool,
+                Given::Text(text) => ty == Type::Text && (text as usize) < m.texts.len(),
+            },
+            "an input that is the same each time has another type",
+        )
+    })
 }
 
 fn func(m: &Module, k: u32) -> Rule<&Func> {
@@ -898,17 +923,15 @@ impl Place<'_> {
                 self.holds(a, self.opt(b)?)
             }
 
-            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
+            Op::Call | Op::Ask | Op::Tell | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let row = m.row(ins).ok_or(OUTSIDE)?;
                 self.ty(first)?;
                 self.all_of(first, &row.results)?;
                 self.all_of(first + row.before_inputs(), &row.inputs)?;
                 let k = k as usize;
-                let pauses = match op {
-                    Op::Call | Op::Open | Op::Forget => false,
-                    Op::Ask => !m.effects[k].tells,
-                    _ => true,
-                };
+                let pauses = !matches!(op, Op::Call | Op::Tell | Op::Open | Op::Forget);
+                let answers = op != Op::Ask || !m.effects[k].tells;
+                need(answers, "it waits for an effect that only tells")?;
                 // Opening one of many closes nothing and changes no state, so what draws may do it.
                 let opens = op == Op::Open && !m.scopes[k - 1].many;
                 self.may(pauses, opens || op == Op::Forget)?;
@@ -1165,6 +1188,8 @@ mod tests {
     const FN: u8 = 33;
     /// The result of a call of one, a Num. Then the function and its input, an Int.
     const CALLF: u8 = 34;
+    /// Any register, then the Text and the list for `tells[0]`.
+    const TELL: u8 = CALL + 1;
     const FROM: u8 = 37;
     /// The last one, an Int like `FROM`.
     const TO: u8 = 38;
@@ -1274,11 +1299,24 @@ mod tests {
             // A Text and a Num of the account, and an Int of the app
             states: vec![state(1, "login", 4), state(0, "count", 5)],
             shapes: vec![],
-            effects: vec![Effect {
-                name: "http.get".into(),
-                tells: false,
-                inputs: vec![3],
-                results: vec![2, 3],
+            effects: vec![
+                Effect {
+                    name: "http.get".into(),
+                    tells: false,
+                    inputs: vec![3],
+                    results: vec![2, 3],
+                },
+                Effect {
+                    name: "draw.text".into(),
+                    tells: true,
+                    inputs: vec![0, 3, 2, 4],
+                    results: vec![],
+                },
+            ],
+            // Only the Text and the list are in registers.
+            tells: vec![Tell {
+                effect: 1,
+                given: vec![(0, Given::Int(7)), (2, Given::Bool(true))],
             }],
             starts: vec![Start {
                 name: "sign_in".into(),
@@ -1470,6 +1508,7 @@ mod tests {
             (ins(Op::CallF, CALLF, 0, 0, 0), "a"),
             (ins(Op::AddF, REC, INT, 1, 0), "ab"),
             (ins(Op::AddS, INT, 0, 0, 1), "a"),
+            (ins(Op::Tell, TELL, 0, 0, 0), "a"),
         ]
     }
 
@@ -1623,7 +1662,8 @@ mod tests {
             (Op::Current, FOUND, ACCOUNT, [-1, 1 << 16 | 2]),
             (Op::Open, OPENED, 0, [0, 3]),
             (Op::Open, OPENED, 0, [-1, 1 << 16 | 2]),
-            (Op::Ask, ASKED, 0, [-1, 1]),
+            (Op::Ask, ASKED, 0, [-1, 2]),
+            (Op::Tell, TELL, 0, [-1, 1]),
             (Op::Single, CALL, 0, [-1, 1]),
             (Op::Together, BOTH, 0, [-1, 1]),
         ] {
@@ -2429,14 +2469,49 @@ mod tests {
 
     #[test]
     fn an_effect_that_tells_is_no_pause() {
-        let ask = Op::Ask;
-        let mut m = with(good().into_iter().find(|(one, _)| one.op == ask).unwrap().0);
+        let mut m = with(ins(Op::Tell, TELL, 0, 0, 0));
         m.funcs[0].pauses = false;
-        m.effects[0].tells = true;
-        let why = check(m.clone()).err().map(|refused| refused.why);
-        assert_eq!(why, Some("an effect that only tells has results"));
-        m.effects[0].results.clear();
-        assert!(check(m).is_ok());
+        assert!(check(m.clone()).is_ok());
+        m.effects[1].results = vec![0];
+        assert_eq!(why(m), "an effect that only tells has results");
+        let m = with(ins(Op::Ask, TELL, 0, 0, 1));
+        assert_eq!(why(m), "it waits for an effect that only tells");
+    }
+
+    #[test]
+    fn what_is_told_each_time_fits_the_effect() {
+        let given = |given: &[(u16, Given)]| {
+            let mut m = with(ins(Op::Jump, 0, 0, 0, NEXT));
+            m.tells[0].given = given.to_vec();
+            check(m).err().map(|refused| refused.why)
+        };
+        assert_eq!(given(&[]), None);
+        assert_eq!(given(&[(1, Given::Text(0)), (3, Given::Zero)]), None);
+        assert_eq!(given(&[0, 1, 2, 3].map(|at| (at, Given::Zero))), None);
+        let order = Some("what is told isn't in order");
+        assert_eq!(given(&[(1, Given::Zero), (1, Given::Zero)]), order);
+        assert_eq!(given(&[(1, Given::Zero), (0, Given::Zero)]), order);
+        let none = Some("an effect has no such input");
+        assert_eq!(given(&[(4, Given::Zero)]), none);
+        let other = Some("an input that is the same each time has another type");
+        for bad in [
+            (0, Given::Num(1.0)),
+            (0, Given::Bool(true)),
+            (0, Given::Text(0)),
+            (1, Given::Int(1)),
+            (1, Given::Text(1)),
+            (2, Given::Int(1)),
+            (3, Given::Text(0)),
+        ] {
+            assert_eq!(given(&[bad]), other, "{bad:?}");
+        }
+        let of = |effect| {
+            let mut m = with(ins(Op::Jump, 0, 0, 0, NEXT));
+            m.tells[0].effect = effect;
+            why(m)
+        };
+        assert_eq!(of(0), "it tells something to an effect that answers");
+        assert_eq!(of(2), "it tells an unknown effect something");
     }
 
     #[test]

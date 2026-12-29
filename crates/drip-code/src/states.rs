@@ -299,7 +299,7 @@ impl<'a> Flow<'a> {
                 give_inputs(regs, row, of.before_inputs() + 1, &of.lent)?;
                 self.after_row(regs, row, of.results.len())?;
             }
-            Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
+            Op::Ask | Op::Tell | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let of = self.m.row(ins).expect("k is right");
                 read_row(regs, row + of.before_inputs(), of.inputs.len())?;
                 self.after_row(regs, row, of.results.len())?;

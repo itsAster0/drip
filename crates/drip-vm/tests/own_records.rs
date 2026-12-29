@@ -85,6 +85,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
         }],
         shapes: vec![],
         effects: vec![],
+        tells: vec![],
         starts: vec![Start {
             name: "event".into(),
             func: 1,

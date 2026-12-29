@@ -486,7 +486,7 @@ op_defs! {
     83 => GetS, 84 => SetS, 85 => KeyS, 86 => Outer, 87 => Current, 88 => Open, 89 => Close,
     90 => Ask, 91 => Single, 92 => Together, 93 => Undo, 94 => Quit, 95 => Forget,
     96 => NewF, 97 => CallF, 98 => AddF, 99 => AddS,
-    100 => MoveW, 101 => TakeW, 102 => LendW,
+    100 => MoveW, 101 => TakeW, 102 => LendW, 103 => Tell,
 }
 
 /// String/list mini-protocols whose grammar isn't visible in Drip types. Raise on any grammar change.

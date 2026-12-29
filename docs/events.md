@@ -27,7 +27,8 @@ interpreter, the engine and the compiler still have to be built, by this page.
 | `KeyS` `Outer` `Current` | A part of the key of a scope, the scope around it, the one that is open inside it |
 | `Open` `Close` | Open or close a scope. No pause |
 | `Forget` | Removes all that is saved for one key of a scope, which may be closed. No pause |
-| `Ask` | An effect. Pauses |
+| `Ask` | An effect that answers. Pauses |
+| `Tell` | An effect that only [tells](views.md#a-part-is-told-not-returned), such as a part of a view. No pause |
 | `NewF` `CallF` | Make a function value, call one |
 | `Single` `Together` | A `single fn`, or several functions at once. Pauses |
 | `Undo` | Everything this task changed goes back, and it goes on |

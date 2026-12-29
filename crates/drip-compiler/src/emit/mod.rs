@@ -13,7 +13,7 @@ use crate::ir::{self, FuncId, Place};
 use crate::lower::Tables;
 use crate::lower::types::{BOOL, INT, Types};
 use crate::ssa::{self, B, Texts, V};
-use drip_code::{Ins, Module, Of, Op, Turn, Type as Raw, Was};
+use drip_code::{Given, Ins, Module, Of, Op, Tell, Turn, Type as Raw, Was};
 use far::{Apart, FAR};
 use live::{Inputs, Live, can_lend};
 use registers::Registers;
@@ -29,6 +29,9 @@ pub struct Consts {
     int_at: HashMap<i64, i32>,
     num_at: HashMap<u64, i32>,
     text_at: HashMap<String, i32>,
+    /// Each names its effect by the place in [`Tables`], until [`used_entries`].
+    tells: Vec<Tell>,
+    tell_at: HashMap<(u32, Vec<(u16, ssa::Const)>), i32>,
 }
 
 impl Consts {
@@ -53,6 +56,29 @@ impl Consts {
         self.texts.push(text.to_string());
         let at = self.texts.len() as i32 - 1;
         self.text_at.insert(text.to_string(), at);
+        at
+    }
+
+    /// The way to tell this effect something with these inputs the same each time.
+    fn tell(&mut self, effect: u32, known: Vec<(u16, ssa::Const)>, texts: &Texts) -> i32 {
+        let key = (effect, known);
+        if let Some(&at) = self.tell_at.get(&key) {
+            return at;
+        }
+        let given = |&(place, of): &(u16, ssa::Const)| {
+            let given = match of {
+                ssa::Const::Zero => Given::Zero,
+                ssa::Const::Int(value) => Given::Int(value),
+                ssa::Const::Num(bits) => Given::Num(f64::from_bits(bits)),
+                ssa::Const::Bool(is) => Given::Bool(is),
+                ssa::Const::Text(at) => Given::Text(self.text(texts.get(at)) as u32),
+            };
+            (place, given)
+        };
+        let given = key.1.iter().map(given).collect();
+        self.tells.push(Tell { effect, given });
+        let at = self.tells.len() as i32 - 1;
+        self.tell_at.insert(key, at);
         at
     }
 }
@@ -85,6 +111,7 @@ pub fn module(
         states: vec![],
         shapes: vec![],
         effects: vec![],
+        tells: consts.tells,
         starts: vec![],
         sources: vec![],
         groups: vec![],
@@ -195,6 +222,7 @@ impl Chosen {
         self.code.lows.iter().flat_map(|low| match low.k {
             K::Func(id) | K::Made(id) => vec![id],
             K::Number(at) => tables.funcs(low.op, at as usize),
+            K::Tell { effect, .. } => tables.funcs(low.op, effect),
             // It calls none that nothing makes a value of.
             K::Values(_) | K::Block(_) => vec![],
         })
@@ -361,7 +389,7 @@ impl Body<'_> {
             }
             match low.k {
                 K::Number(_) if ins.moves().is_some() => {}
-                K::Number(k) => ins.k = k,
+                K::Number(k) | K::Tell { at: k, .. } => ins.k = k,
                 K::Func(id) | K::Made(id) | K::Values(id) => ins.k = i32::try_from(id).ok()?,
                 K::Block(block) => jumps.push((code.len(), block)),
             }
@@ -540,7 +568,11 @@ fn used_entries(
     states.sort_unstable();
     states.dedup();
     let states = after_needs(&states, |at| reads(tables.states[at].first));
-    let effects = used(&[Op::Ask]);
+    let tells = used(&[Op::Tell]);
+    let mut effects = used(&[Op::Ask]);
+    effects.extend(tells.iter().map(|&at| module.tells[at].effect as usize));
+    effects.sort_unstable();
+    effects.dedup();
     let groups = used(&[Op::Together]);
     // What starts a state again comes after that of the states that it reads. Everything else that runs after an event sees
     // all of them.
@@ -624,6 +656,15 @@ fn used_entries(
             results: effect.results.clone(),
         })
         .collect();
+    module.tells = tells
+        .iter()
+        .map(|&at| {
+            let mut tell = module.tells[at].clone();
+            let new = effects.binary_search(&(tell.effect as usize));
+            tell.effect = new.expect("each that is told something is there") as u32;
+            tell
+        })
+        .collect();
     module.starts = starts
         .iter()
         .map(|&at| &tables.starts[at])
@@ -665,6 +706,7 @@ fn used_entries(
         let all = match ins.op {
             Op::GetS | Op::SetS | Op::AddS => &states,
             Op::Ask => &effects,
+            Op::Tell => &tells,
             Op::Single => &starts,
             Op::Together => &groups,
             _ => continue,

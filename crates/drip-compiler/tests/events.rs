@@ -169,7 +169,10 @@ fn text(module: &Module) -> String {
                 Op::GetS | Op::SetS | Op::AddS => {
                     format!(" {:?} {}", ins.op, module.states[k].name)
                 }
-                Op::Ask => format!(" Ask {}", module.effects[k].name),
+                Op::Ask | Op::Tell => {
+                    let effect = module.asks(*ins).unwrap();
+                    format!(" {:?} {}", ins.op, module.effects[effect].name)
+                }
                 Op::Single => format!(" Single {}", module.starts[k].name),
                 Op::Open | Op::Forget | Op::Current => {
                     format!(" {:?} {}", ins.op, kind(ins.k as u16))

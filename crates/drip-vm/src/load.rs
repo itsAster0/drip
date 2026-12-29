@@ -2,12 +2,12 @@ use crate::heap::{Heap, Kind};
 use crate::many::many;
 use crate::run::END;
 use crate::task::FIRST;
-use crate::world::{Known, ScopeKind, StateAt, ValueAt, Version, World};
+use crate::world::{Known, ScopeKind, StateAt, TellAt, ToldAt, ValueAt, Version, World};
 use crate::{Limits, Slot, Vm};
 use drip_code::border::{self, Code};
 use drip_code::fits;
 use drip_code::needs::is_for_a_plugin;
-use drip_code::{Checked, Func as Accepted, Ins, Op, Type};
+use drip_code::{Checked, Func as Accepted, Given, Ins, Op, Type};
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -42,8 +42,6 @@ macro_rules! steps {
             LoopMany,
             /// `AddIK`, and then the `Call` after it.
             AddCall,
-            /// `Ask` of an effect that tells.
-            Tell,
             /// After the first function.
             End,
         }
@@ -67,7 +65,7 @@ steps! {
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
     FindT CutT SplitT CharT CodesT ReadN GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
-    Forget NewF CallF AddF AddS MoveW TakeW LendW
+    Forget NewF CallF AddF AddS MoveW TakeW LendW Tell
 }
 
 /// An instruction, with what `run` would have to look up in the types.
@@ -364,11 +362,35 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
     let starts: Vec<u32> = (module.starts.iter())
         .map(|start| names.name(&start.name))
         .collect();
-    let outside = module.effects.iter();
-    let outside = outside.map(|it| it.tells && is_for_a_plugin(&it.name));
-    let outside = outside.collect();
-    let starts_too = effects.iter().map(|name| starts.contains(name)).collect();
-    let told = Code {
+    let mut told = vec![];
+    let mut tells = Vec::with_capacity(module.tells.len());
+    for tell in &module.tells {
+        let effect = &module.effects[tell.effect as usize];
+        let first = told.len();
+        told.extend(effect.inputs.iter().map(|&ty| ToldAt {
+            ty: types[usize::from(ty)],
+            given: None,
+        }));
+        for &(at, given) in &tell.given {
+            told[first + usize::from(at)].given = Some(match given {
+                Given::Zero => 0,
+                Given::Int(n) => n.cast_unsigned(),
+                Given::Num(n) => n.to_bits(),
+                Given::Bool(is) => is.into(),
+                Given::Text(at) => texts[at as usize],
+            });
+        }
+        let name = effects[tell.effect as usize];
+        tells.push(TellAt {
+            effect: name,
+            first: fits!(first, u32),
+            count: fits!(effect.inputs.len(), u16),
+            regs: fits!(effect.inputs.len() - tell.given.len(), u16),
+            starts: starts.contains(&name),
+            outside: is_for_a_plugin(&effect.name),
+        });
+    }
+    let code = Code {
         kinds: (scopes[1..].iter().zip(&module.scopes))
             .map(|(&kind, scope)| border::Kind {
                 kind: kind.into(),
@@ -440,8 +462,8 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         scopes,
         states,
         effects,
-        starts_too,
-        outside,
+        tells,
+        told,
         starts,
         texts,
         text_bytes,
@@ -451,7 +473,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
     rewrite_all(&mut version, heap, vm.limits);
     heap.loaded();
     world.versions.push(version);
-    told
+    code
 }
 
 /// The number of each kind of scope in every version. The first one is the app.
@@ -716,10 +738,7 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
             ins.c |= u8::from(version.states[ins.k as usize].kind == 0) << 2;
         }
         // The same, for the inputs. It has no results, so one register is kept free for them.
-        Op::Ask if module.effects[ins.k as usize].tells => {
-            op = Do::Tell;
-            set_row(&mut ins, 1);
-        }
+        Op::Tell => set_row(&mut ins, 1),
         Op::MoveW => ins.c = share_at(ins.moves().expect("it moves something").1),
         Op::Current => {
             ins.c = u8::from(module.scopes[ins.k as usize - 1].parent == 0);

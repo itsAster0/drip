@@ -2,14 +2,15 @@
 
 use crate::settings::Settings;
 use crate::{
-    Case, Effect, Exported, Field, Func, FuncCase, Ins, Is, Module, ModuleNeeds, Of, Op, Part,
-    Place, Record, Refused, Scope, ScopeState, Shape, Source, Start, Turn, Type, Values, Was,
+    Case, Effect, Exported, Field, Func, FuncCase, Given, Ins, Is, Module, ModuleNeeds, Of, Op,
+    Part, Place, Record, Refused, Scope, ScopeState, Shape, Source, Start, Tell, Turn, Type,
+    Values, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
 /// Module container format version. Bumped only when the container framing itself changes,
 /// not when an instruction, look field, setting, or engine effect is added.
-pub const FORMAT: u32 = 18;
+pub const FORMAT: u32 = 19;
 /// Trailing tagged section carrying engine capability needs.
 const TAG_NEEDS: u8 = 1;
 /// Trailing tagged section carrying exported pure functions for external callers.
@@ -120,6 +121,7 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::MoveW,
     Op::TakeW,
     Op::LendW,
+    Op::Tell,
 ];
 
 const _: () = {
@@ -229,6 +231,34 @@ pub fn encode(module: &Module) -> Vec<u8> {
         out.push(effect.tells.into());
         list(out, &effect.inputs, u16_out);
         list(out, &effect.results, u16_out);
+    });
+    list(&mut out, &module.tells, |out, tell| {
+        u32_out(out, &tell.effect);
+        list(out, &tell.given, |out, (at, given)| {
+            u16_out(out, at);
+            match given {
+                Given::Zero => out.push(0),
+                Given::Bool(is) => out.push(1 + u8::from(*is)),
+                Given::Int(n) => match i32::try_from(*n) {
+                    Ok(n) => {
+                        out.push(3);
+                        out.extend(n.to_le_bytes());
+                    }
+                    Err(_) => {
+                        out.push(4);
+                        out.extend(n.to_le_bytes());
+                    }
+                },
+                Given::Num(n) => {
+                    out.push(5);
+                    out.extend(n.to_bits().to_le_bytes());
+                }
+                Given::Text(at) => {
+                    out.push(6);
+                    u32_out(out, at);
+                }
+            }
+        });
     });
     list(&mut out, &module.starts, |out, start| {
         text(out, &start.name);
@@ -411,6 +441,12 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 tells: r.bool()?,
                 inputs: r.list(2, Reader::u16)?,
                 results: r.list(2, Reader::u16)?,
+            })
+        })?,
+        tells: r.list(8, |r| {
+            Ok(Tell {
+                effect: r.u32()?,
+                given: r.list(3, |r| Ok((r.u16()?, r.given()?)))?,
             })
         })?,
         starts: r.list(10, |r| {
@@ -630,6 +666,26 @@ impl Reader<'_> {
         })
     }
 
+    fn given(&mut self) -> Result<Given, Refused> {
+        let [kind] = self.take()?;
+        Ok(match kind {
+            0 => Given::Zero,
+            1 | 2 => Given::Bool(kind == 2),
+            3 => Given::Int(i32::from_le_bytes(self.take()?).into()),
+            4 => {
+                let n = i64::from_le_bytes(self.take()?);
+                // Each value has one form, so that the same module has the same bytes.
+                if i32::try_from(n).is_ok() {
+                    return Err(self.refused("a small number is written as a large one"));
+                }
+                Given::Int(n)
+            }
+            5 => Given::Num(f64::from_bits(u64::from_le_bytes(self.take()?))),
+            6 => Given::Text(self.u32()?),
+            _ => return Err(self.refused("an input is of an unknown kind")),
+        })
+    }
+
     fn is(&mut self) -> Result<Is, Refused> {
         Ok(match self.take()? {
             [0] => Is::Plain(self.text()?),
@@ -766,6 +822,24 @@ mod tests {
                 inputs: vec![3],
                 results: vec![2, 3],
             }],
+            tells: vec![
+                Tell {
+                    effect: 0x0102_0304,
+                    given: vec![
+                        (0, Given::Zero),
+                        (1, Given::Int(-5)),
+                        (2, Given::Int(i64::MIN)),
+                        (0x0102, Given::Num(-0.5)),
+                        (0x0103, Given::Bool(false)),
+                        (0x0104, Given::Bool(true)),
+                        (0x0105, Given::Text(0x0102_0304)),
+                    ],
+                },
+                Tell {
+                    effect: 0,
+                    given: vec![],
+                },
+            ],
             starts: vec![
                 Start {
                     name: "tap".into(),
@@ -890,7 +964,7 @@ mod tests {
         ]
     }
 
-    /// An empty module: the start and thirteen empty lists.
+    /// An empty module: the start and its empty lists.
     fn empty() -> Vec<u8> {
         encode(&Module::default())
     }
@@ -960,6 +1034,14 @@ mod tests {
                 inputs: vec![1],
                 results: vec![2],
             }],
+            tells: vec![Tell {
+                effect: 7,
+                given: vec![
+                    (1, Given::Bool(true)),
+                    (2, Given::Int(-2)),
+                    (3, Given::Text(1)),
+                ],
+            }],
             starts: vec![Start {
                 name: "t".into(),
                 func: 4,
@@ -1011,7 +1093,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x12\0\0\0",
+            b"DRIP\x13\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0f\x01\0\0\0\x02\x01\x01\0\0\0\x01\x01\0\0\0\x03\0",
@@ -1029,6 +1111,8 @@ mod tests {
             b"\0\0\0\0\x05\x01\0\0\0E\x01\x01\0\0\0",
             b"\x01\0\0\0C\x01\0\0\0\x05\0\x02\0\0\0\x02\x03",
             b"\x01\0\0\0\x01\0\0\0e\0\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
+            b"\x01\0\0\0\x07\0\0\0\x03\0\0\0",
+            b"\x01\0\x02\x02\0\x03\xfe\xff\xff\xff\x03\0\x06\x01\0\0\0",
             b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01\0",
             b"\x01\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05\0\0\0",
             b"\x07\0\0\0",
@@ -1157,7 +1241,7 @@ mod tests {
             assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
-        assert_eq!(why(&set(60, &text)), "a text isn't UTF-8");
+        assert_eq!(why(&set(64, &text)), "a text isn't UTF-8");
         // pauses, sets, inside and the first of `lent`
         for wrong in [1, 2, 3, 8] {
             let mut func = [0; 21];
@@ -1165,7 +1249,7 @@ mod tests {
             func[4] = 1;
             func[wrong] = 2;
             let one = [&[1, 0, 0, 0][..], &func].concat();
-            assert_eq!(why(&set(64, &one)), "a yes or no isn't 1 or 0", "{wrong}");
+            assert_eq!(why(&set(68, &one)), "a yes or no isn't 1 or 0", "{wrong}");
         }
         let mut code = encode(&Module {
             funcs: vec![Func {
@@ -1198,15 +1282,15 @@ mod tests {
             }],
             ..Module::default()
         });
-        let scope_at = 8 + 10 * 4 + 4 + 1;
+        let scope_at = 8 + 11 * 4 + 4 + 1;
         was[scope_at..scope_at + 4].copy_from_slice(&65536u32.to_le_bytes());
         assert_eq!(why(&was), "there is no such kind of scope");
     }
 
-    /// Each of the fourteen lists says it has four billion items. Reserving that would end the test.
+    /// Each of the lists says it has four billion items. Reserving that would end the test.
     #[test]
     fn a_wrong_length_reserves_nothing() {
-        for list in 0..14 {
+        for list in 0..15 {
             let mut bytes = empty();
             let at = 8 + list * 4;
             bytes[at..at + 4].fill(0xff);
