@@ -523,6 +523,9 @@ pub struct Plain<'a> {
     pub font: &'a str,
     pub size: f32,
     pub weight: u16,
+    pub slanted: bool,
+    pub line_height: f32,
+    pub spacing: f32,
     pub color: Color,
     pub behind: Color,
     pub align: TextAlign,
@@ -537,11 +540,21 @@ impl Plain<'_> {
                 &*style.font,
                 style.size,
                 style.weight,
+                style.slanted,
+                style.line_height,
+                style.spacing,
                 style.color,
                 style.behind,
-            ) == (self.font, self.size, self.weight, self.color, self.behind)
-                && (style.slanted, style.line_height, style.spacing, style.lines)
-                    == (rest.slanted, rest.line_height, rest.spacing, rest.lines)
+            ) == (
+                self.font,
+                self.size,
+                self.weight,
+                self.slanted,
+                self.line_height,
+                self.spacing,
+                self.color,
+                self.behind,
+            ) && style.lines == rest.lines
         };
         let [piece] = &*old.pieces else { return false };
         (old.align, old.lines, &*piece.text) == (self.align, self.lines, self.text)
@@ -558,6 +571,9 @@ impl Plain<'_> {
                 font,
                 size: self.size,
                 weight: self.weight,
+                slanted: self.slanted,
+                line_height: self.line_height,
+                spacing: self.spacing,
                 color: self.color,
                 behind: self.behind,
                 ..Style::default()

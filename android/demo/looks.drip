@@ -1,0 +1,20 @@
+theme Press {
+  fonts {
+    body: font("Sans", 16)
+    headline: font("Sans", 20, bold: true)
+    note: font("Sans", 16, weight: 600, line_height: 40, letter_spacing: 4, slanted: true)
+  }
+}
+
+screen Home() {
+  state reply = ""
+
+  column(pad: 16, gap: 12) {
+    text("Plain")
+    text("Bold", font: .headline)
+    text("Styled", font: .note)
+    input(reply, hint: "Field", font: .note) { next => reply = next }
+  }
+}
+
+fn main() { open(Home()) }

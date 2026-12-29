@@ -237,9 +237,20 @@ impl Paper for Letters {
 
 /// How wide a letter of a text is, and how tall a line.
 fn letter_of(paragraph: &Paragraph) -> (i32, i32) {
-    let sizes = paragraph.pieces.iter().map(|it| it.style.size);
-    let size = sizes.fold(paragraph.style.size, f32::max);
-    ((size * LETTER).ceil() as i32, (size * LINE).ceil() as i32)
+    let styles =
+        std::iter::once(&paragraph.style).chain(paragraph.pieces.iter().map(|it| &it.style));
+    let mut wide = 0.0f32;
+    let mut tall = 0.0f32;
+    for style in styles {
+        wide = wide.max((style.size * LETTER + style.spacing).max(1.0));
+        let line = if style.line_height > 0.0 {
+            style.line_height
+        } else {
+            style.size * LINE
+        };
+        tall = tall.max(line);
+    }
+    (wide.ceil() as i32, tall.ceil() as i32)
 }
 
 /// The lines of all of a text, and how many letters the longest has. Less than 0 is no limit for the width.

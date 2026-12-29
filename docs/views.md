@@ -656,6 +656,7 @@ palette, `dark` or `pressed`.
   own come first. `ink` and `font` go down to the parts inside.
 - **New colours** send only the table of colours, because parts have places in that table. New spaces and fonts work out looks again,
   and then the layout, for the nodes that exist.
+- **`font(family, size, bold: false, weight: 0, line_height: 0, letter_spacing: 0, slanted: false)`** sets a font in a theme or look. `weight` takes `1..1000` (`0` uses `700` when `bold: true` and `400` otherwise). `size`, `line_height` and `letter_spacing` are in units and scale with the phone's letter size (and with `Theme.with(font_scale:)` for named theme fonts) on both `text` and `input`.
 - `themed(Paper) { .. }` is a holder that says which theme counts inside. It begins with the plain `ink` and `font` of that theme: the ink
   from outside may not be readable on it.
 - **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it

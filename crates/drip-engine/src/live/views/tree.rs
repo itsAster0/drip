@@ -563,8 +563,8 @@ impl Views {
         let usual = match part.means {
             Means::List | Means::Above => Size::Fill(1.0),
             Means::Icon => {
-                let (_, size, _) = looks.font_of(worn.theme, inside.font);
-                Size::Fixed(size * ICON * font_scale)
+                let font = looks.font_of(worn.theme, inside.font);
+                Size::Fixed(font.size * ICON * font_scale)
             }
             // The engine can't measure it.
             Means::Phone | Means::Canvas | Means::Labels => Size::Fill(1.0),
@@ -683,7 +683,7 @@ impl Views {
         if part.means == Means::Counting {
             let mut own = style(looks, tree.unit() * font_scale, inside);
             if tale.is_true(line, COUNT_BOLD) {
-                own.weight = 700;
+                own.weight = own.weight.max(700);
             }
             own.behind = looks.color(worn.theme, &set, "fill");
             own.lines = Style::SAME_WIDTH;
@@ -745,7 +745,7 @@ impl Views {
                     // Not everyone sees the colour.
                     style.lines = Style::UNDERLINE;
                 } else if tale.is_true(line, BOLD) {
-                    style.weight = 700;
+                    style.weight = style.weight.max(700);
                 }
                 pieces.push(Piece {
                     text: tale.text(line, WORDS).to_owned(),
@@ -2321,11 +2321,14 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Foll
 
 fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {
     let color = looks.color_of(worn.theme, worn.ink);
-    let (font, size, heavy) = looks.font_of(worn.theme, worn.font);
+    let font = looks.font_of(worn.theme, worn.font);
     Style {
-        font: font.to_owned(),
-        size: size * unit,
-        weight: if heavy { 700 } else { 400 },
+        font: font.family.to_owned(),
+        size: font.size * unit,
+        weight: font.weight,
+        slanted: font.slanted,
+        line_height: font.line_height * unit,
+        spacing: font.letter_spacing * unit,
         color,
         ..Style::default()
     }
@@ -2345,12 +2348,20 @@ fn text_lines(set: &Set) -> u16 {
 
 fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, words: &Words) {
     let color = looks.color_of(words.worn.theme, words.worn.ink);
-    let (font, size, heavy) = looks.font_of(words.worn.theme, words.worn.font);
+    let font = looks.font_of(words.worn.theme, words.worn.font);
+    let scale = tree.unit() * font_scale;
     let plain = Plain {
         text: words.text,
-        font,
-        size: size * tree.unit() * font_scale,
-        weight: if words.bold || heavy { 700 } else { 400 },
+        font: font.family,
+        size: font.size * scale,
+        weight: if words.bold {
+            font.weight.max(700)
+        } else {
+            font.weight
+        },
+        slanted: font.slanted,
+        line_height: font.line_height * scale,
+        spacing: font.letter_spacing * scale,
         color,
         behind: words.behind,
         align: text_align(words.set),

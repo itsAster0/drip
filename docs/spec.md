@@ -937,6 +937,8 @@ look button.main {
 }
 ```
 
+`font` also takes `weight` (`1..1000`), `line_height`, `letter_spacing` and `slanted: true`; its sizes grow with the phone's letter setting on both `text` and `input`.
+
 Another theme starts from one that exists and changes what it wants:
 
 ```

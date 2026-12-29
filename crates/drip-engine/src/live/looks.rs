@@ -47,6 +47,21 @@ fn blend_over(fg: u32, bg: u32) -> u32 {
     0xff00_0000 | (r << 16) | (g << 8) | b
 }
 
+/// A font as a look says it. All of it stands in the `Got`, so that a size which changes all the time leaves nothing behind.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct FontSpec {
+    /// The place of the name in `Looks::families`.
+    family: u32,
+    size: f32,
+    line_height: f32,
+    letter_spacing: f32,
+    weight: u16,
+    slanted: bool,
+}
+
+// Every field of every look has one of these.
+const _: () = assert!(size_of::<Got>() == 24);
+
 /// The value of one field. A name of the theme is still a negative number in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Got {
@@ -55,8 +70,9 @@ pub enum Got {
     Bool(bool),
     /// Which case of an `enum`, and the number in it.
     Case(i64, f64),
-    /// The place of the name in `Looks::families`, the size, and whether it's bold. Of a name in the theme, only the size counts.
-    Font(u32, f64, bool),
+    Font(FontSpec),
+    /// A theme font name (`named(...)`), resolved against the active theme.
+    NamedFont(i64),
     /// The place of a track in `Looks::tracks`.
     Track(u32),
     /// A spring transition: stiffness and damping ratio.
@@ -352,6 +368,17 @@ struct Place {
     name: i64,
 }
 
+/// Resolved font values in units (before `unit * font_scale`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct FontOut<'a> {
+    pub family: &'a str,
+    pub size: f32,
+    pub weight: u16,
+    pub slanted: bool,
+    pub line_height: f32,
+    pub letter_spacing: f32,
+}
+
 #[derive(Default)]
 pub struct Looks {
     looks: Vec<Look>,
@@ -587,16 +614,59 @@ impl Looks {
     }
 
     fn font<'t>(&mut self, inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
-        let (family, size, bold) = (inputs.next()?, inputs.next()?, inputs.next()?);
-        let (Told::Text(family), Told::Num(size), Told::Bool(bold)) = (family, size, bold) else {
+        let (family, size, bold, weight, line_height, letter_spacing, slanted) = (
+            inputs.next()?,
+            inputs.next()?,
+            inputs.next()?,
+            inputs.next()?,
+            inputs.next()?,
+            inputs.next()?,
+            inputs.next()?,
+        );
+        let (
+            Told::Text(family),
+            Told::Num(size),
+            Told::Bool(bold),
+            Told::Int(weight),
+            Told::Num(line_height),
+            Told::Num(letter_spacing),
+            Told::Bool(slanted),
+        ) = (
+            family,
+            size,
+            bold,
+            weight,
+            line_height,
+            letter_spacing,
+            slanted,
+        )
+        else {
             return None;
         };
+        if size < 0.0 && family.is_empty() {
+            return Some(Got::NamedFont(size as i64));
+        }
         let place = self.families.iter().position(|it| it == family);
         let place = place.unwrap_or_else(|| {
             self.families.push(family.to_owned());
             self.families.len() - 1
         });
-        Some(Got::Font(place as u32, size, bold))
+        let clean = |v: f64| if v.is_finite() { v as f32 } else { 0.0 };
+        let weight = if weight > 0 {
+            weight.clamp(1, 1000) as u16
+        } else if bold {
+            700
+        } else {
+            400
+        };
+        Some(Got::Font(FontSpec {
+            family: place as u32,
+            size: clean(size),
+            line_height: clean(line_height).max(0.0),
+            letter_spacing: clean(letter_spacing),
+            weight,
+            slanted,
+        }))
     }
 
     /// Reads fields with their values, until something doesn't fit. Gives `(shared, mark)` keys when present.
@@ -874,28 +944,44 @@ impl Looks {
         red * 299 + green * 587 + blue * 114 > 128_000
     }
 
-    /// The name, the size and whether it's bold.
-    pub fn font_of(&self, theme: i64, font: Option<Got>) -> (&str, f32, bool) {
-        let mut font = font.unwrap_or(Got::Font(0, named("body") as f64, false));
-        if let Got::Font(_, size, _) = font
-            && size < 0.0
-        {
+    /// The resolved font fields in units.
+    pub fn font_of(&self, theme: i64, font: Option<Got>) -> FontOut<'_> {
+        let fallback = FontOut {
+            family: "",
+            size: 16.0,
+            weight: 400,
+            slanted: false,
+            line_height: 0.0,
+            letter_spacing: 0.0,
+        };
+        let mut got = font.unwrap_or(Got::NamedFont(named("body")));
+        let mut scale = 1.0;
+        if let Got::NamedFont(name) = got {
             let mut themes = self.chain(theme).chain(self.others());
             let found = themes.find_map(|theme| {
-                let found = theme.fonts.iter().find(|it| it.0 as f64 == size);
+                let found = theme.fonts.iter().find(|it| it.0 == name);
                 found.map(|it| it.1)
             });
-            font = found.unwrap_or(Got::Font(u32::MAX, 16.0, false));
-            let scales = self.chain(theme).next().and_then(|it| it.scales);
-            if let (Got::Font(_, size, _), Some([_, _, scale])) = (&mut font, scales) {
-                *size *= scale;
+            let Some(found) = found else {
+                return fallback;
+            };
+            got = found;
+            if let Some([_, _, font_scale]) = self.chain(theme).next().and_then(|it| it.scales) {
+                scale = font_scale;
             }
         }
-        let Got::Font(family, size, bold) = font else {
-            unreachable!("only a font is set there");
+        let Got::Font(spec) = got else {
+            return fallback;
         };
-        let family = self.families.get(family as usize);
-        (family.map_or("", String::as_str), size as f32, bold)
+        let family = self.families.get(spec.family as usize);
+        FontOut {
+            family: family.map_or("", String::as_str),
+            size: (f64::from(spec.size) * scale) as f32,
+            weight: spec.weight,
+            slanted: spec.slanted,
+            line_height: (f64::from(spec.line_height) * scale) as f32,
+            letter_spacing: (f64::from(spec.letter_spacing) * scale) as f32,
+        }
     }
 }
 

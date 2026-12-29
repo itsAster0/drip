@@ -1014,9 +1014,17 @@ impl<'t> Lower<'t> {
             ("fonts", Type::Named(id, of)) => {
                 let row = self.types.row(*id, of);
                 self.report_type();
-                let slots = vec![self.text_of(""), self.num(number as f64), self.bool(false)];
+                let slots = vec![
+                    self.text_of(""),
+                    self.num(number as f64),
+                    self.bool(false),
+                    self.int(0),
+                    self.num(0.0),
+                    self.num(0.0),
+                    self.bool(false),
+                ];
                 let raw = self.raw(Raw::Record(row.record));
-                vec![self.fresh(What::New(vec![0, 1, 2]), raw, slots)]
+                vec![self.fresh(What::New(vec![0, 1, 2, 3, 4, 5, 6]), raw, slots)]
             }
             _ => vec![self.num(number as f64)],
         }
@@ -1263,8 +1271,12 @@ impl<'t> Lower<'t> {
             }
             ("fonts", Type::Named(kind, of)) => {
                 let row = self.types.row(*kind, of);
-                let types = self.types.records[usize::from(row.record)].clone();
-                from.extend(self.fields(slots[0], &[0, 1, 2], &types));
+                let all: Vec<u16> = row.fields.iter().flat_map(|it| it.1.clone()).collect();
+                let types: Vec<u16> = all
+                    .iter()
+                    .map(|&at| self.types.records[usize::from(row.record)][usize::from(at)])
+                    .collect();
+                from.extend(self.fields(slots[0], &all, &types));
                 self.tell("theme.font", from, vec![]);
             }
             (group, ty) => {

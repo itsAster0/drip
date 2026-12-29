@@ -62,11 +62,11 @@ impl Looks {
     fn found_font(&self, name: i64) -> Option<Found> {
         let says = |it: &&Theme| it.fonts.iter().any(|it| it.0 == name);
         let theme = self.chain(0).chain(self.others()).find(says)?.number;
-        let (family, size, bold) = self.font_of(0, Some(Got::Font(u32::MAX, name as f64, false)));
+        let font = self.font_of(0, Some(Got::NamedFont(name)));
         Some(Found {
             theme,
-            value: f64::from(size),
-            font: Some((family.to_string(), bold)),
+            value: f64::from(font.size),
+            font: Some((font.family.to_string(), font.weight >= 700)),
         })
     }
 }

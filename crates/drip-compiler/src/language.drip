@@ -1708,8 +1708,28 @@ pub fn blend(a: Color, b: Color, by: num) -> Color {
 
 pub type Space = new num
 pub type Corner = new num
-pub type Font { family: text, size: num, bold: bool = false }
-pub fn font(family: text, size: num, bold: bool = false) -> Font { Font { family, size, bold } }
+pub type Font {
+  family: text
+  size: num
+  bold: bool = false
+  weight: int = 0
+  line_height: num = 0
+  letter_spacing: num = 0
+  slanted: bool = false
+}
+/// A font for a look or theme. `weight` is 1..1000 (0 uses 700 with `bold: true`, else 400).
+/// `size`, `line_height` and `letter_spacing` are in units and grow with the phone's letter size.
+pub fn font(
+  family: text
+  size: num
+  bold: bool = false
+  weight: int = 0
+  line_height: num = 0
+  letter_spacing: num = 0
+  slanted: bool = false
+) -> Font {
+  Font { family, size, bold, weight, line_height, letter_spacing, slanted }
+}
 
 // A number stands for the case that holds one.
 /// `Part(0.5)` is half of what is around it.
