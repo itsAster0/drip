@@ -2127,10 +2127,10 @@ pub enum Purpose { Any, UserName, Password, NewPassword, Code }
 /// What the enter key says. `.Auto` and `.Next` go to the next field when there is one, unless the field has a `submit`.
 pub enum Enter { Auto, Next, Done, Go, Search, Send }
 fn nothing() { return }
-/// A field to type into. `submit` runs when the enter key is pressed, and without it that key closes the keyboard. `leave` runs when the user
-/// goes on to something else. With `autofocus` the keyboard is there right away, and also when that becomes true later. `about` is for screen
-/// readers, which say the `hint` without it. When the block of the field is over, it shows `value` again. `secret` hides what is typed, and can change while
-/// someone types. No more letters than `most` fit.
+/// A field to type into. `submit` runs when the enter key is pressed, and without it that key closes the keyboard. `focus` runs when the
+/// field gets the focus, and `leave` when the user goes on to something else. With `autofocus` the keyboard is there right away, and also
+/// when that becomes true later. `about` is for screen readers, which say the `hint` without it. When the block of the field is over, it
+/// shows `value` again. `secret` hides what is typed, and can change while someone types. No more letters than `most` fit.
 pub view input(
   value: private text
   keyboard: Keyboard = .Text
@@ -2146,6 +2146,7 @@ pub view input(
   about: text = ""
   submit: () -> nil = nothing
   leave: () -> nil = nothing
+  focus: () -> nil = nothing
   set: (text) -> nil
 ) { }
 /// Can be moved when what is inside has no room.

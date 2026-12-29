@@ -1130,7 +1130,7 @@ fn main() {
         (
             "draw.input",
             &[
-                "tell(int,int,text,int,text,bool,int,int,bool,bool,int,bool,bool,text,fn()->(),fn()->(),fn(text)->(),bool,bool)->()",
+                "tell(int,int,text,int,text,bool,int,int,bool,bool,int,bool,bool,text,fn()->(),fn()->(),fn()->(),fn(text)->(),bool,bool,bool)->()",
             ],
         ),
         ("draw.item", &["tell(text)->()"]),

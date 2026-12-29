@@ -96,6 +96,19 @@ impl Phone {
         self.window.apply(&bytes).unwrap();
     }
 
+    fn send(&mut self, bytes: &[u8]) {
+        self.live.deliver(&mut self.said, bytes).unwrap();
+        self.draw();
+    }
+
+    fn write(&mut self, what: &str, by: &str) {
+        let parent = |node| self.live.views.parent(node);
+        let events = self.window.write(what, by, parent).expect(by);
+        for event in events {
+            self.send(&event);
+        }
+    }
+
     fn text_node(&self, words: &str) -> (Style, [i32; 4]) {
         self.window
             .screen
@@ -335,4 +348,69 @@ fn main() { open(Sheet()) }
 
     let scaled = box_of("Scaled min");
     assert_eq!((scaled[2], scaled[3]), (140, 96));
+}
+
+#[test]
+fn input_focus_fires_when_gained_and_leave_when_lost() {
+    let app = r#"
+screen Form() {
+  state first = ""
+  state second = ""
+  state third = ""
+  state events = ""
+
+  column(pad: 8, gap: 8) {
+    text("Log: {events}")
+    text("Values: {first}/{second}/{third}")
+    input(
+      first,
+      hint: "First",
+      about: "First",
+      focus: () => { events = "{events}f1," },
+      leave: () => { events = "{events}l1," },
+      submit: () => { events = "{events}s1," }
+    ) { next => first = next }
+    input(
+      second,
+      hint: "Second",
+      focus: () => { events = "{events}f2," },
+      leave: () => { events = "{events}l2," }
+    ) { next => second = next }
+    input(third, hint: "Plain") { next => third = next }
+  }
+}
+
+fn main() { open(Form()) }
+"#;
+    let mut phone = Phone::open(app, &window_event(400, 800, 1.0, 1.0));
+    assert!(phone.window.shows("Log: "));
+
+    phone.write("hi", "First");
+    assert!(phone.window.shows("Log: f1,"));
+    assert!(phone.window.shows("Values: hi//"));
+
+    // Typing again into the already-focused field does not re-fire `focus`.
+    phone.write("hi!", "First");
+    assert!(phone.window.shows("Log: f1,"));
+    assert!(phone.window.shows("Values: hi!//"));
+
+    // Submitting First still fires `submit`.
+    let first_id = phone
+        .window
+        .field("First", |node| phone.live.views.parent(node))
+        .unwrap();
+    let mut submit_ev = vec![6];
+    submit_ev.extend(first_id.to_le_bytes());
+    phone.send(&submit_ev);
+    assert!(phone.window.shows("Log: f1,s1,"));
+
+    // Moving to Second fires `leave` on First and `focus` on Second.
+    phone.write("yo", "Second");
+    assert!(phone.window.shows("Log: f1,s1,l1,f2,"));
+    assert!(phone.window.shows("Values: hi!/yo/"));
+
+    // Moving to Plain (no `focus`/`leave`) fires `leave` on Second cleanly.
+    phone.write("ok", "Plain");
+    assert!(phone.window.shows("Log: f1,s1,l1,f2,l2,"));
+    assert!(phone.window.shows("Values: hi!/yo/ok"));
 }

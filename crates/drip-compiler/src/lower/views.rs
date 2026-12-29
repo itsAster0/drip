@@ -719,7 +719,7 @@ impl<'t> Lower<'t> {
         }
         if name == "input" {
             // The engine can't see that `nothing` does nothing.
-            for name in ["submit", "leave"] {
+            for name in ["submit", "leave", "focus"] {
                 let at = function.inputs.iter().position(|it| it.name == name);
                 let has = at.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
                 from.push(self.bool(has));

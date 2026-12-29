@@ -104,4 +104,16 @@ internal val lookTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(abs(maxBox.height - Math.round(52 * unit)) <= 3) { "maxBox height=${maxBox.height}" }
         }
     },
+
+    "looks: input focus fires when focused and leave when blurred" to {
+        press("Focus")
+        until("fields") { showing("First field") != null && showing("Second field") != null }
+        shows("Events: ")
+        press("First field")
+        until("f1") { showing("Events: f1,") != null }
+        press("Second field")
+        until("f1 l1 f2") { showing("Events: f1,l1,f2,") != null }
+        press("First field")
+        until("f1 l1 f2 l2 f1") { showing("Events: f1,l1,f2,l2,f1,") != null }
+    },
 )

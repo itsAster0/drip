@@ -49,6 +49,28 @@ screen Bounds() {
   }
 }
 
+screen Focus() {
+  state one = ""
+  state two = ""
+  state log = ""
+
+  column(pad: 16, gap: 12) {
+    text("Events: {log}")
+    input(
+      one,
+      hint: "First field",
+      focus: () => { log = "{log}f1," },
+      leave: () => { log = "{log}l1," }
+    ) { next => one = next }
+    input(
+      two,
+      hint: "Second field",
+      focus: () => { log = "{log}f2," },
+      leave: () => { log = "{log}l2," }
+    ) { next => two = next }
+  }
+}
+
 screen Home() {
   state reply = ""
 
@@ -59,6 +81,7 @@ screen Home() {
     input(reply, hint: "Field", font: .note) { next => reply = next }
     button("Pictures") { go(Pictures()) }
     button("Bounds") { go(Bounds()) }
+    button("Focus") { go(Focus()) }
   }
 }
 

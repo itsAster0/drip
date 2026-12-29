@@ -848,7 +848,7 @@ and no clock. What goes there and comes back is a copy, and has to be `Save`. A 
 - `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
 - `tap { }` makes the part around it react to a tap.
 - `list(items) { item => .. }` builds only the rows that can be seen.
-- `input(value: name) { new => name = new }` shows a text field. `leave` is a function for when the user goes on to something else, and `about` what a screen reader calls
+- `input(value: name) { new => name = new }` shows a text field. `focus` runs when it gets the focus, `leave` when the user goes on to something else, and `about` is what a screen reader calls
   it. When `autofocus` becomes `true`, also later, the field gets the focus.
 - A view can take other views: `view Card(title: text, body: view) { text(title)  body() }`.
 

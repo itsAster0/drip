@@ -671,7 +671,7 @@ palette, `dark` or `pressed`.
   theme are what apps use, a new palette changes them like any colour, and the build can warn about text on both. For more there is an `image`.
 - **`focused` counts for the part that has the focus and what is around it**, up to the next part that takes taps itself. So the row around a
   field and its label gets the border, as people expect, but not a card with a button in it, where nobody would know which of them a key
-  presses. The part is a field with the keyboard, or anything that takes taps and that the Tab key of a keyboard reached. A finger gives a button no focus.
+  presses. The part is a field with the keyboard, or anything that takes taps and that the Tab key of a keyboard reached. A finger gives a button no focus. An `input` also runs `focus` when it gets the focus and `leave` when it loses it.
 - **A `view` in a theme is a view of its own for the build**, with the path `home.Paper.TabBar`. The theme tells its name, and a view for any type
   has one for each. When a view is reached and the theme there builds another one than before, the engine drops it with its state and begins the
   other. All else keeps its nodes and its state, also when another theme comes from the same one. Without such a view in the app, nothing is looked up.

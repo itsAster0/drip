@@ -2,7 +2,7 @@
 
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::list::Seek;
-use super::tree::{LEAVES, SUBMITS};
+use super::tree::{FOCUSES, LEAVES, SUBMITS};
 use super::*;
 use crate::layout::{
     Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, LabelAnchor, Look,
@@ -15,10 +15,11 @@ use drip_code::views::{Draws, Hears, Told, named};
 use std::borrow::Cow;
 use std::cell::RefCell;
 
-/// Which of its functions a field has for the enter key, which for when the user goes on, and which for each change.
+/// Which of its functions a field has for the enter key, for leaving, for gaining focus, and for each change.
 const SUBMIT: usize = 0;
 const LEAVE: usize = 1;
-const TYPE: usize = 2;
+const FOCUS: usize = 2;
+const TYPE: usize = 3;
 
 /// From how many units across a window is wide.
 const WIDE_FROM: f32 = 600.0;
@@ -789,11 +790,16 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         self.views.tree = Some(tree);
         let heard = self.views.heard_by(node);
-        let Some((v, line, _)) = heard.filter(|it| !on && it.2 == Means::Input) else {
+        let Some((v, line, _)) = heard.filter(|it| it.2 == Means::Input) else {
             return;
         };
-        if self.views.view(v).tale.is_true(line as usize, LEAVES) {
-            self.call_at(out, (v, line), LEAVE, CALL, Vec::new(), false);
+        let (flag, which) = if on {
+            (FOCUSES, FOCUS)
+        } else {
+            (LEAVES, LEAVE)
+        };
+        if self.views.view(v).tale.is_true(line as usize, flag) {
+            self.call_at(out, (v, line), which, CALL, Vec::new(), false);
             self.settle(out);
         }
     }

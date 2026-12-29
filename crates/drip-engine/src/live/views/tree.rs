@@ -22,9 +22,10 @@ const VALUE: usize = 2;
 const KEYBOARD: usize = 3;
 const HINT: usize = 4;
 const SECRET: usize = 5;
-/// Whether the app gave it a `submit` and a `leave`. Both are true or not, after all other inputs.
-pub(super) const SUBMITS: usize = 17;
-pub(super) const LEAVES: usize = 18;
+/// Whether the app gave it a `submit`, a `leave` and a `focus`. Each is true or not, after all other inputs.
+pub(super) const SUBMITS: usize = 18;
+pub(super) const LEAVES: usize = 19;
+pub(super) const FOCUSES: usize = 20;
 const PURPOSE: usize = 6;
 const MOST: usize = 7;
 const CORRECTS: usize = 8;
@@ -180,7 +181,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Labels => ANCHORS + 1,
         Means::Button => 6,
         Means::List => LIST_KEY_SLOT + 1,
-        Means::Input => LEAVES + 1,
+        Means::Input => FOCUSES + 1,
         _ => 2,
     }
 }
