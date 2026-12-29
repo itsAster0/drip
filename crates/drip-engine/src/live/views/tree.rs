@@ -167,7 +167,8 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Phone | Means::PhoneHolder => {
             STARTS + 1 + tale.text(line, STARTS).matches('\n').count()
         }
-        Means::Text | Means::Link | Means::Icon | Means::Image => 4,
+        Means::Text | Means::Link | Means::Icon => 4,
+        Means::Image => 5,
         Means::Counting => COUNT_WORDS + 1,
         Means::Zoom | Means::Space | Means::Tap | Means::Hold | Means::Themed | Means::Dressed => 3,
         Means::Above => SHADE_ALPHA + 1,
@@ -829,10 +830,15 @@ impl Views {
                     corners,
                 }
             } else {
+                let fit = match tale.int(line, 4) {
+                    1 => Fit::Fit,
+                    2 => Fit::Stretch,
+                    _ => Fit::Fill,
+                };
                 Content::Image {
                     source: name.to_owned(),
                     // The same as `Fit` while it has its own shape.
-                    fit: Fit::Fill,
+                    fit,
                     tint: Color::None,
                     corners,
                 }

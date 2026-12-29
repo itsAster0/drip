@@ -861,7 +861,7 @@ over the air, and a theme can restyle or rebuild it.
 |---|---|---|---|
 | `box` | Fill, border, corners, shadow, taps, drags | Our own view | `UIView` |
 | `text` | Text with styled pieces | Our own view, `StaticLayout` | `UILabel` |
-| `image` | Pictures | Our own view | `UIImageView` |
+| `image` | Pictures (`fit: .Fill`, `.Fit` or `.Stretch` when both sides are set) | Our own view | `UIImageView` |
 | `canvas` | Lines and shapes | Our own view, `Canvas` | `CALayer` |
 | `input` | Typing | `EditText` | `UITextField`, `UITextView` |
 | `scroll` | Scrolling | Our own view | `UIScrollView` |

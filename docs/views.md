@@ -332,7 +332,7 @@ view Gauge(value: num) {
 |---|---|
 | `says(.Switch, on: value)` | What the part around it is to a screen reader. With `on` or `disabled`, the looks for `selected` and `disabled` count for that part and all inside. A disabled one takes no taps |
 | `above(close)` | Lies over the whole screen, wherever it was told. A tap next to its body and the phone's back call `close`. A toast is still on top |
-| `image(photo, about: "Ada")` | A picture that a [plugin](native.md#pictures) keeps, or `picture("logo.png")` for the file `pictures/logo.png` of the app. It keeps its shape. When its look sets both sides, what doesn't fit is cut off |
+| `image(photo, about: "Ada", fit: .Fit)` | A picture that a [plugin](native.md#pictures) keeps, or `picture("logo.png")` for the file `pictures/logo.png` of the app. It keeps its shape. When its look sets both sides, `fit` defaults to `.Fill` (cuts off what doesn't fit); `.Fit` shows the whole picture inside its place, and `.Stretch` stretches it to both sides |
 | `icon("bell")` | The picture `icons/bell.png` of the app in the colour of the text, 1.25 times as large as its letters |
 
 - **What a screen reader needs is a part of each control.** `slider(n, about: "Volume")` and `progress(n, "Loaded")` have no words of their own, so

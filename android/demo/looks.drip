@@ -6,6 +6,38 @@ theme Press {
   }
 }
 
+view Banner() {
+  row(width: 200, height: 100) {
+    box(width: 30, height: 100, fill: #0000FF) { }
+    box(width: 140, height: 100, fill: #FF0000) { }
+    box(width: 30, height: 100, fill: #0000FF) { }
+  }
+}
+
+screen Pictures() {
+  state photo: Image? = nil
+  on open {
+    let drawn = still(Banner(), width: 200, height: 100) else { return }
+    photo = drawn.image
+  }
+  column(pad: 16, gap: 12) {
+    if let pic = photo {
+      text("Ready")
+      row(gap: 12) {
+        box(width: 120, height: 120, fill: #00FF00) {
+          image(pic, about: "Fill", width: 120, height: 120)
+        }
+        box(width: 120, height: 120, fill: #00FF00) {
+          image(pic, about: "Fit", fit: .Fit, width: 120, height: 120)
+        }
+      }
+      box(width: 120, height: 120, fill: #00FF00) {
+        image(pic, about: "Stretch", fit: .Stretch, width: 120, height: 120)
+      }
+    }
+  }
+}
+
 screen Home() {
   state reply = ""
 
@@ -14,6 +46,7 @@ screen Home() {
     text("Bold", font: .headline)
     text("Styled", font: .note)
     input(reply, hint: "Field", font: .note) { next => reply = next }
+    button("Pictures") { go(Pictures()) }
   }
 }
 

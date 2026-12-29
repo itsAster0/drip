@@ -2,6 +2,7 @@ package drip.test
 
 import android.os.Build
 import android.widget.EditText
+import drip.renderer.ImagePart
 import drip.renderer.TextPart
 import kotlin.math.abs
 
@@ -55,5 +56,37 @@ internal val lookTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(abs(field.textSize - 32f * unit) < 1f) { "input textSize=${field.textSize}" }
             check(abs(field.height - Math.round(80 * unit)) <= 4) { "field height=${field.height}" }
         }
+    },
+
+    "looks: image fit shows the whole picture while default cuts the sides" to {
+        press("Pictures")
+        until("ready") { showing("Ready") != null }
+        until("images") {
+            val all = renderer.view.parts().filterIsInstance<ImagePart>()
+            all.size == 3 && all.all { it.isPictured && it.width > 0 }
+        }
+        val shot = pixels()
+        fun boxOf(label: String): IntArray = main {
+            val part = renderer.view.parts().filterIsInstance<ImagePart>().single { it.contentDescription == label }
+            val at = IntArray(2).also(part::getLocationInWindow)
+            intArrayOf(at[0], at[1], part.width, part.height)
+        }
+        fun channel(color: Int) = Triple((color shr 16) and 0xFF, (color shr 8) and 0xFF, color and 0xFF)
+        fun isRed(color: Int) = channel(color).let { (r, g, b) -> r > 200 && g < 50 && b < 50 }
+        fun isGreen(color: Int) = channel(color).let { (r, g, b) -> g > 200 && r < 50 && b < 50 }
+        fun isBlue(color: Int) = channel(color).let { (r, g, b) -> b > 200 && r < 50 && g < 50 }
+
+        val fill = boxOf("Fill")
+        check(isRed(shot.getPixel(fill[0] + fill[2] / 2, fill[1] + fill[3] / 10))) { "fill top should be red" }
+        check(isRed(shot.getPixel(fill[0] + fill[2] / 12, fill[1] + fill[3] / 2))) { "fill left should cut blue off" }
+
+        val fit = boxOf("Fit")
+        check(isGreen(shot.getPixel(fit[0] + fit[2] / 2, fit[1] + fit[3] / 10))) { "fit top should show green background" }
+        check(isBlue(shot.getPixel(fit[0] + fit[2] / 12, fit[1] + fit[3] / 2))) { "fit left should show blue strip" }
+        check(isRed(shot.getPixel(fit[0] + fit[2] / 2, fit[1] + fit[3] / 2))) { "fit center should be red" }
+
+        val stretch = boxOf("Stretch")
+        check(isRed(shot.getPixel(stretch[0] + stretch[2] / 2, stretch[1] + stretch[3] / 10))) { "stretch top should be red" }
+        check(isBlue(shot.getPixel(stretch[0] + stretch[2] / 12, stretch[1] + stretch[3] / 2))) { "stretch left should show blue strip" }
     },
 )

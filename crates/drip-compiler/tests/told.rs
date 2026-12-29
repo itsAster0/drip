@@ -1126,7 +1126,7 @@ fn main() {
         ("draw.hold", &["tell(int,int,fn()->())->()"]),
         ("draw.holder", &["tell(int,int,text,text,text)->()"]),
         ("draw.icon", &["tell(int,int,text,text)->()"]),
-        ("draw.image", &["tell(int,int,text,text)->()"]),
+        ("draw.image", &["tell(int,int,text,text,int)->()"]),
         (
             "draw.input",
             &[

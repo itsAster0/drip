@@ -2,7 +2,7 @@
 
 use drip_code::border::{APP, Interpreter};
 use drip_compiler::{Source, build_to_run, check};
-use drip_engine::layout::{Content, Style};
+use drip_engine::layout::{Content, Fit, Style};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -129,6 +129,18 @@ impl Phone {
             })
             .unwrap_or_else(|| panic!("no input with hint {hint:?} on screen"))
     }
+
+    fn image_fit(&self, about: &str) -> Fit {
+        self.window
+            .screen
+            .nodes
+            .values()
+            .find_map(|node| match &node.content {
+                Some(Content::Image { fit, .. }) if node.says.label == about => Some(*fit),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no image with about {about:?} on screen"))
+    }
 }
 
 #[test]
@@ -231,4 +243,23 @@ fn main() { open(Home()) }
     assert!((sym.size - 12.0).abs() < 1e-4);
     assert!((sym.line_height - 20.0).abs() < 1e-4);
     assert!((sym.spacing - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn image_fit_defaults_to_fill_and_supports_fit_and_stretch() {
+    let app = r#"
+screen Gallery() {
+  column(pad: 8, gap: 8) {
+    image(picture("wide.png"), about: "Default", width: 120, height: 120)
+    image(picture("wide.png"), about: "Whole", fit: .Fit, width: 120, height: 120)
+    image(picture("wide.png"), about: "Stretched", fit: .Stretch, width: 120, height: 120)
+  }
+}
+
+fn main() { open(Gallery()) }
+"#;
+    let phone = Phone::open(app, &window_event(400, 800, 1.0, 1.0));
+    assert_eq!(phone.image_fit("Default"), Fit::Fill);
+    assert_eq!(phone.image_fit("Whole"), Fit::Fit);
+    assert_eq!(phone.image_fit("Stretched"), Fit::Stretch);
 }
