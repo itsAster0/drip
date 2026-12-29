@@ -23,6 +23,8 @@ pub struct Head {
     /// The first byte that is wanted.
     pub from: usize,
     pub length: usize,
+    /// It takes a file packed with `gzip`.
+    pub unpacks: bool,
     pub cookie: Option<String>,
     /// The address of the page that sent a form.
     pub origin: Option<String>,
@@ -38,6 +40,8 @@ pub struct Answer {
     pub body: Vec<u8>,
     /// For a file whose name says what is in it, so that every copy stays right.
     pub forever: bool,
+    /// The body is packed with `gzip`.
+    pub packed: bool,
     pub from: usize,
     /// For what a browser shows: its headers, with what kind of file it is and how long it may be kept.
     pub headers: Option<String>,
@@ -49,6 +53,7 @@ impl Answer {
             status,
             body: body.into(),
             forever: false,
+            packed: false,
             from: 0,
             headers: None,
         }
@@ -79,6 +84,7 @@ fn parse(head: &[u8]) -> Option<Head> {
         permission: None,
         from: 0,
         length: 0,
+        unpacks: false,
         cookie: None,
         origin: None,
         site: None,
@@ -109,6 +115,10 @@ fn parse(head: &[u8]) -> Option<Head> {
             "cookie" => &mut head.cookie,
             "origin" => &mut head.origin,
             "sec-fetch-site" => &mut head.site,
+            "accept-encoding" => {
+                head.unpacks |= unpacks(value);
+                continue;
+            }
             "expect" if value.eq_ignore_ascii_case("100-continue") => {
                 head.waits = true;
                 continue;
@@ -146,6 +156,21 @@ fn parse(head: &[u8]) -> Option<Head> {
         head.watch = None;
     }
     Some(head)
+}
+
+/// Whether `gzip` is among what an `Accept-Encoding` takes. With `q=0` it's what somebody doesn't want.
+fn unpacks(value: &str) -> bool {
+    value.split(',').any(|one| {
+        let mut parts = one.split(';').map(str::trim);
+        let is_gzip = parts
+            .next()
+            .is_some_and(|it| it.eq_ignore_ascii_case("gzip"));
+        let none = |it: &str| {
+            let q = it.strip_prefix("q=").or(it.strip_prefix("Q="));
+            q.is_some_and(|q| q.trim().parse().is_ok_and(|q: f32| q <= 0.0))
+        };
+        is_gzip && !parts.any(none)
+    })
 }
 
 /// One connection, with an end for each part of it. So whoever sends a byte every now and then holds it no longer than anybody else.
@@ -262,12 +287,15 @@ impl Connection {
             416 => format!("Content-Range: bytes */{all}\r\n"),
             _ => String::new(),
         };
+        if answer.packed {
+            head += "Content-Encoding: gzip\r\n";
+        }
         if let Some(headers) = &answer.headers {
             head += headers;
         } else {
             head += match (status, answer.forever) {
                 (200 | 206, true) => {
-                    "Cache-Control: public, max-age=31536000, immutable\r\nAccept-Ranges: bytes\r\n"
+                    "Cache-Control: public, max-age=31536000, immutable\r\nAccept-Ranges: bytes\r\nVary: Accept-Encoding\r\n"
                 }
                 _ => "Cache-Control: no-cache\r\n",
             };
@@ -379,6 +407,36 @@ mod tests {
             assert_eq!(path(bad), None, "{bad}");
         }
         assert_eq!(path(&format!("/{}", "a/".repeat(400) + "a")), None);
+    }
+
+    #[test]
+    fn a_file_is_only_packed_for_who_says_gzip() {
+        let takes = |value: &str| {
+            let head = format!("GET /files/ab HTTP/1.1\r\nHost: a\r\nAccept-Encoding: {value}");
+            parse(head.as_bytes()).unwrap().unpacks
+        };
+        for good in [
+            "gzip",
+            "GZIP",
+            "br, gzip",
+            "gzip;q=0.5",
+            "gzip ; q=1",
+            "identity\r\nAccept-Encoding: gzip",
+        ] {
+            assert!(takes(good), "{good}");
+        }
+        for bad in [
+            "identity",
+            "",
+            "*",
+            "br",
+            "x-gzip",
+            "gzip;q=0",
+            "gzip; q=0.000",
+            "gzipped",
+        ] {
+            assert!(!takes(bad), "{bad}");
+        }
     }
 
     #[test]

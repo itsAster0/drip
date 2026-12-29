@@ -14,6 +14,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import java.util.zip.GZIPInputStream
 import kotlin.concurrent.withLock
 
 /**
@@ -364,8 +365,10 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             connection.useCaches = false
             // The page of a hotel's network, or another server than the one that the app was built for.
             connection.instanceFollowRedirects = false
-            // Otherwise Android unpacks what comes, and the places in it are others than those that were asked for.
-            connection.setRequestProperty("Accept-Encoding", "identity")
+            // A whole file may come packed, and is unpacked here. The places in a packed one are others, so the rest of a file that broke off comes
+            // plain. Without this line Android would unpack on its own, and nobody could tell.
+            val packs = want.from == 0L && want.path.startsWith("files/")
+            connection.setRequestProperty("Accept-Encoding", if (packs) "gzip" else "identity")
             // Android's own would tell the phone's model.
             connection.setRequestProperty("User-Agent", "drip")
             if (want.from > 0) connection.setRequestProperty("Range", "bytes=${want.from}-")
@@ -381,9 +384,14 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                 }
                 else -> throw IOException("the server said $code")
             }
+            val packed = when (val how = connection.contentEncoding?.lowercase()) {
+                null, "identity" -> false
+                "gzip" -> packs || throw IOException("the server packed what was asked for plain")
+                else -> throw IOException("the server packed it as $how")
+            }
             val end = want.from + want.most
             val bytes = ByteArray(1 shl 16)
-            connection.inputStream.use {
+            connection.inputStream.let { if (packed) GZIPInputStream(it, 1 shl 15) else it }.use {
                 while (at < end) {
                     val count = it.read(bytes, 0, minOf(bytes.size.toLong(), end - at).toInt())
                     if (count < 0) break

@@ -1141,6 +1141,13 @@ impl Phone {
                     let range = format!("Range: bytes={half}-\r\n");
                     let (status, rest) = real.ask(&path, &range, b"");
                     assert_eq!((status, &rest[..]), (206, &all[half..]));
+                    let gzip = "Accept-Encoding: gzip\r\n";
+                    let (status, packed) = real.ask(&path, gzip, b"");
+                    assert_eq!((status, unpacked(&packed)), (200, all.clone()));
+                    assert!(packed.len() < all.len());
+                    // The rest of a file is never packed, whatever somebody takes.
+                    let (status, rest) = real.ask(&path, &format!("{gzip}{range}"), b"");
+                    assert_eq!((status, &rest[..]), (206, &all[half..]));
                     download.piece(releases, half as u64, &rest).unwrap();
                 } else {
                     download.piece(releases, 0, &all).unwrap();
@@ -1153,6 +1160,19 @@ impl Phone {
             }
         }
     }
+}
+
+fn unpacked(packed: &[u8]) -> Vec<u8> {
+    let mut child = std::process::Command::new("gzip")
+        .args(["-d", "-c"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(packed).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    out.stdout
 }
 
 /// With the address of the server and its channel, as `docs/server.md` says.

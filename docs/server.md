@@ -120,6 +120,7 @@ none", and the program doesn't start. Several programs may use one bucket at onc
 | Decision | Reason |
 |---|---|
 | `curl` makes the requests and the signature | It needs no crate, and `drip` uses it already. It was tried with `curl` 8.5, and needs 7.75 or later |
+| `gzip` packs the files for phones that ask for it, and the last 8 stay packed in memory | It needs no crate either. A module of 2.8 MB takes a second, once, and gets to 0.8 MB. Without the program they go out plain. Neither does a [bucket that phones read](#phones-without-the-program) pack anything |
 | The key is in `bucket.key`, and only its owner may read it. Otherwise the program doesn't start | It goes to `curl` over its input, never as an argument, because everybody on a computer can read those. No message has it |
 | A call is tried again once, but never the one that makes a new file | Its answer may be lost after it was done. Then the second try would find its own file, and say that somebody else was faster. The next `drip release` finds out. It's tried again only when nothing was sent, or the bucket says that it did nothing |
 | The program remembers the last state of each app, and asks the log each time whether it still counts | Otherwise each request would fetch `state` again. The last change proves it, so a wrong copy can't be used |

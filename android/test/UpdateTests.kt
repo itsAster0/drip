@@ -86,6 +86,9 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     var cut = Int.MAX_VALUE
     var knowsRange = true
 
+    /** Sends a whole file packed, as `drip-server` does. */
+    var isPacking = false
+
     init {
         Thread {
             while (true) {
@@ -116,7 +119,9 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val list = has?.let { path.split("/") }?.takeIf { it.size == 4 }
         list?.let { same("drip.demo", it[0], "the app in $path") }
         val name = list?.let { it[1] + it[3].removePrefix("0") }
-        same("drip identity", "${said["user-agent"]} ${said["accept-encoding"]}", "what the server hears of the phone")
+        // Only a whole file may come packed.
+        val packs = path.startsWith("files/") && from == 0
+        same("drip ${if (packs) "gzip" else "identity"}", "${said["user-agent"]} ${said["accept-encoding"]}", "what the server hears of the phone")
         val out = one.getOutputStream()
         fun say(text: String) = out.write(text.toByteArray())
         if (path == "drip.demo/switches") return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
@@ -133,6 +138,11 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
             }
         } catch (_: FileNotFoundException) {
             return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+        }
+        if (packs && isPacking) {
+            val packed = java.io.ByteArrayOutputStream().also { to -> java.util.zip.GZIPOutputStream(to).use { it.write(all) } }.toByteArray()
+            say("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${packed.size}\r\n\r\n")
+            return out.write(packed, 0, minOf(cut, packed.size))
         }
         val start = if (knowsRange) from else 0
         say(if (start > 0) "HTTP/1.1 206 Part\r\nContent-Range: bytes $start-${all.size - 1}/${all.size}\r\n" else "HTTP/1.1 200 OK\r\n")
@@ -296,6 +306,38 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restart()
             same("an update is here for the next start", looks(4))
             same(listOf("file", "list", "file 5000"), server.asked.takeLast(3))
+            restart()
+            good("Five 0", 5)
+        }
+    },
+
+    "updates: a file comes packed, and one that was cut off goes on plain" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            // Nobody asked for this kind.
+            server.says = { path -> "200 OK\r\nContent-Encoding: br".takeIf { path.startsWith("files/") } }
+            restart()
+            same("no update: the server packed it as br", looks(0))
+            server.says = { null }
+            server.isPacking = true
+            server.cut = 1500
+            restart()
+            check(looks(1).startsWith("no update: ")) { looks(1) }
+            server.cut = Int.MAX_VALUE
+            restart()
+            same("an update is here for the next start", looks(2))
+            same(listOf("list", "file", "list", "file", "list"), server.asked.take(5))
+            // More came out of the packed bytes than were sent, and none of it is asked for again.
+            val from = server.asked[5].removePrefix("file ").toInt()
+            check(from > 1500) { "it goes on at $from" }
+            restart()
+            good("Two 0", 2)
+            // All of it at once
+            server.number = 5
+            val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
+            restart { note.delete() }
+            same("an update is here for the next start", looks(3))
+            same(listOf("list", "file"), server.asked.takeLast(2))
             restart()
             good("Five 0", 5)
         }

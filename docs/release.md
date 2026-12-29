@@ -206,6 +206,7 @@ The turn is in the name, so that a plain server still has the release with a new
 | The first look waits for the first screen, for up to 3 seconds. Not after a crash | What the app itself fetches first comes first |
 | Only 200 and 206 are good. 404 for the list means that there is nothing new, and for a file it's an error | A list that names a file which isn't there was copied to the server too early |
 | Another address in an answer is never followed | The network of a hotel answers like that, and the app should only ask the server that it was built for |
+| A whole file under `files/` may come packed with `gzip`, and is unpacked while it comes. Lists, and the rest of a file that broke off, always come plain | A module gets to about a third. What is on the disk is plain, so the rest is asked for by its place there, and the hash is that of the plain file |
 | It stops at `most` bytes, and 15 seconds without a byte end it | A bad server can't fill the phone, or keep a look open for ever by saying nothing |
 | Only `https`, except on the phone itself, for tests | The signature protects the release. This keeps others from seeing which app a phone has and which release it gets |
 | The server hears `drip` as the name of the client | Android's own name for it has the phone's model in it |

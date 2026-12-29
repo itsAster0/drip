@@ -8,6 +8,7 @@ mod dashboard;
 mod guard;
 mod http;
 mod keeper;
+mod pack;
 mod settings;
 mod state;
 mod store;
@@ -90,6 +91,7 @@ struct Server {
     watches: watch::Watches,
     counts: counts::Counts,
     keeper: Keeper,
+    packed: pack::Packed,
     logins: Logins,
     settings: Settings,
     /// How many requests are here.
@@ -152,6 +154,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
         watches: watch::Watches::default(),
         counts: counts::Counts::default(),
         keeper,
+        packed: pack::Packed::default(),
         logins,
         settings,
         busy: AtomicUsize::new(0),
@@ -464,17 +467,27 @@ impl Server {
     fn file(&self, head: &Head, name: &str) -> Result<Answer, Stop> {
         let name = Name::read(name).ok_or(404)?;
         // No app has to be named, because a module is under its own hash.
-        let body = self
-            .keeper
-            .part("", Part::File(name))
-            .map_err(|why| match why {
+        let read = || {
+            let file = self.keeper.part("", Part::File(name));
+            file.map_err(|why| match why {
                 Trouble::Missing(_) => Stop::from(404),
                 other => other.into(),
-            })?;
+            })
+        };
+        // The places in a packed file are others, so the rest of one always comes plain.
+        let file = if head.unpacks && head.from == 0 {
+            let hex = head.path.last().map_or("", String::as_str);
+            self.packed.get(hex, read, |why| self.say(why))?
+        } else {
+            Err(read()?)
+        };
+        let packed = file.is_ok();
+        let (Ok(body) | Err(body)) = file;
         Ok(Answer {
             status: 200,
             body,
             forever: true,
+            packed,
             from: head.from,
             headers: None,
         })
