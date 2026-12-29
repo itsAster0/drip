@@ -80,6 +80,7 @@ import plugin.sockets.Socket
 import plugin.sockets_android.FrameDecoder
 import plugin.sockets_android.FrameEvent
 import plugin.sockets_android.SocketsAnswer
+import plugin.sockets_android.TlsConfig
 import plugin.stand_in.Vtop
 import plugin.table.Ask
 import plugin.table.Cell
@@ -3308,6 +3309,47 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             stallRelease.countDown()
             script.app.ended()
             until("all websocket threads stopped") { wsThreads() == 0 }
+        }
+    },
+
+    "sockets_android rejects invalid DNS labels, maps SecurityException and pauses pings under backpressure" to {
+        val pingsWhilePaused = AtomicInteger(0)
+        val server = WsServer { req ->
+            WsServer.sendUpgrade(req.output, req.key)
+            // Fill client inbox (cap 4 KB) immediately, then count any client pings received while paused.
+            repeat(4) { WsServer.sendServerFrame(req.output, 0x1, "x".repeat(2048).toByteArray()) }
+            while (true) {
+                val f = try {
+                    WsServer.readClientFrame(req.input)
+                } catch (_: java.io.IOException) {
+                    null
+                } ?: break
+                if (f.opcode == 0x9) pingsWhilePaused.incrementAndGet()
+            }
+        }
+        server.use {
+            val script = Script(this)
+            val sockets = SocketsAnswer(script.app, server.tlsConfig())
+            // 1) Invalid DNS labels (trailing dot, empty label, leading hyphen) fail cleanly with Denied instead of SNIHostName crash.
+            for (bad in listOf("wss://chat.example.com./x", "wss://a..b.com/x", "wss://-bad.example.com/x", "wss://bad-.example.com/x")) {
+                same("failed 2", script.ask(Kinds.nil) { sockets.open(it, bad, "", emptyMap(), 5_000, 5_000, 0, 4096, 2000, 16384, 8192) }, bad)
+            }
+
+            // 2) SecurityException from DNS resolver maps to Error.Denied (failed 2).
+            val deniedSockets = SocketsAnswer(
+                script.app,
+                TlsConfig(resolve = { _, _ -> throw SecurityException("blocked") }, useProxy = false),
+            )
+            same("failed 2", script.ask(Kinds.nil) { deniedSockets.open(it, "wss://chat.example.com/x", "", emptyMap(), 5_000, 5_000, 0, 4096, 2000, 16384, 8192) })
+
+            // 3) While backpressured (inbox full), client does not flood the peer with pings every 50 ms.
+            val id = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/bp", "", emptyMap(), 5_000, 10_000, 50, 4096, 2000, 16384, 8192)
+            }
+            same("", script.next())
+            SystemClock.sleep(500)
+            check(pingsWhilePaused.get() <= 1) { "expected <=1 ping while paused, saw ${pingsWhilePaused.get()}" }
+            script.app.cancelled(id)
         }
     },
 

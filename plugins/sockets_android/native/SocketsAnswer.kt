@@ -139,6 +139,7 @@ internal fun parseWssUrl(url: String): WssTarget? {
         port = portStr.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null // fixed: decimal TCP port
     }
     if (host.isEmpty() || host.length > 253 || host.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' && it != '.' }) return null // fixed: DNS host syntax
+    if (host.split('.').any { it.isEmpty() || it.length > 63 || it.startsWith('-') || it.endsWith('-') }) return null // fixed: RFC 1035 DNS label bounds
     return WssTarget(host, port, pathAndQuery)
 }
 
@@ -149,6 +150,7 @@ private class Outbound(
     val call: Tries<Unit>?,
     val isClose: Boolean = false,
     val isPong: Boolean = false,
+    val isPing: Boolean = false,
 ) {
     var offset = 0
     var started = false
@@ -320,6 +322,13 @@ private class Connection(
     private fun run() {
         val selector = Selector.open()
         selectorRef = selector
+        if (cancelled) {
+            runCatching { selector.close() }
+            selectorRef = null
+            openCall.fail(Error.Offline)
+            finishAll(Error.Offline)
+            return
+        }
         var channel: SocketChannel? = null
         var engine: SSLEngine? = null
         try {
@@ -335,7 +344,7 @@ private class Connection(
                 val params = sslParameters
                 params.endpointIdentificationAlgorithm = "HTTPS"
                 if (!isIpLiteral(target.host)) {
-                    params.serverNames = listOf(SNIHostName(target.host))
+                    runCatching { SNIHostName(target.host) }.getOrNull()?.let { params.serverNames = listOf(it) }
                 }
                 sslParameters = params
             }
@@ -396,6 +405,8 @@ private class Connection(
         else InetAddress.getAllByName(proxy.hostString).map { InetSocketAddress(it, proxy.port) }
     } catch (_: UnknownHostException) {
         throw Broken(Error.Offline)
+    } catch (_: SecurityException) {
+        throw Broken(Error.Denied)
     }
 
     /** A host can have several addresses, and not each works in every network. One that is silent leaves time for the next. */
@@ -775,8 +786,12 @@ private class Connection(
                 finishAll(endReason ?: Error.Offline)
                 return
             }
-            if (!closeSent && pingMs > 0L && now >= nextPingAt) {
-                enqueueControl(FrameEncoder.encodeControl(OP_PING, ByteArray(0)))
+            if (!closeSent && !paused && pingMs > 0L && now >= nextPingAt) {
+                synchronized(lock) {
+                    if (controlOut.none { it.isPing }) {
+                        controlOut.addLast(Outbound(FrameEncoder.encodeControl(OP_PING, ByteArray(0)), null, isPing = true))
+                    }
+                }
                 nextPingAt = now + pingMs
                 continue
             }
@@ -801,7 +816,7 @@ private class Connection(
 
             var nextDeadline = Long.MAX_VALUE
             if (closeSent) nextDeadline = minOf(nextDeadline, closeDeadline)
-            if (!closeSent && pingMs > 0L) nextDeadline = minOf(nextDeadline, nextPingAt)
+            if (!closeSent && !paused && pingMs > 0L) nextDeadline = minOf(nextDeadline, nextPingAt)
             if (!closeSent && !paused) nextDeadline = minOf(nextDeadline, lastActivity + quietMs)
             val waitMs = if (nextDeadline == Long.MAX_VALUE) 0L else maxOf(1L, nextDeadline - nowMs())
 

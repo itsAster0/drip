@@ -91,13 +91,13 @@ Audit of the ten Kotlin plugins against Android behaviour changes (API 26–36) 
 
 ## 8. sockets
 
-| Known problem | Reference | In ours? | Plan |
+| Known problem | Reference | In ours? | Done |
 |---|---|---|---|
-| `SNIHostName(target.host)` throws uncaught `IllegalArgumentException` on trailing dot or bad DNS labels | [OkHttp](https://square.github.io/okhttp/changelogs/changelog/) | Yes (`sockets_android/native/SocketsAnswer.kt:129,375`) | Reject empty/trailing-dot/invalid DNS labels in `parseWssUrl` and guard `SNIHostName` |
-| Pings keep queuing into `controlOut` unbounded while reading is paused for backpressure | [OkHttp WebSocket](https://square.github.io/okhttp/changelogs/changelog/) | Yes (`sockets_android/native/SocketsAnswer.kt:780-783`) | Skip sending new pings while paused or if a ping is already queued |
-| `cancel()` before `Selector.open()` still runs blocking DNS lookup | [OkHttp](https://square.github.io/okhttp/changelogs/changelog/) | Yes (`sockets_android/native/SocketsAnswer.kt:355-360`) | Check `cancelled` right after `selectorRef = selector` and before `addresses()`/`connectTcp()` |
-| `addresses()` does not catch `SecurityException` (missing/revoked network permission) | [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`sockets_android/native/SocketsAnswer.kt:457-462`) | Catch `SecurityException` and throw `Broken(Error.Denied)` |
-| `FrameDecoder` rejects oversized frames, masked server frames, invalid UTF-8 and bad close codes | [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) | No (`sockets_android/native/Frames.kt`) — already strict and fuzzed | Keep as is |
+| `SNIHostName(target.host)` throws uncaught `IllegalArgumentException` on trailing dot or bad DNS labels | [OkHttp](https://square.github.io/okhttp/changelogs/changelog/) | Yes (`sockets_android/native/SocketsAnswer.kt:129,375`) | Fixed: reject empty/invalid DNS labels in `parseWssUrl` and guard `SNIHostName`; tested |
+| Pings keep queuing into `controlOut` unbounded while reading is paused for backpressure | [OkHttp WebSocket](https://square.github.io/okhttp/changelogs/changelog/) | Yes (`sockets_android/native/SocketsAnswer.kt:780-783`) | Fixed: skip pings while paused and avoid duplicate queued pings; tested |
+| `cancel()` before `Selector.open()` still runs blocking DNS lookup | [OkHttp](https://square.github.io/okhttp/changelogs/changelog/) | Yes (`sockets_android/native/SocketsAnswer.kt:355-360`) | Fixed: check `cancelled` immediately after assigning `selectorRef` |
+| `addresses()` does not catch `SecurityException` (missing/revoked network permission) | [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`sockets_android/native/SocketsAnswer.kt:457-462`) | Fixed: catch `SecurityException` and map to `Error.Denied`; tested |
+| `FrameDecoder` rejects oversized frames, masked server frames, invalid UTF-8 and bad close codes | [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) | No (`sockets_android/native/Frames.kt`) — already strict and fuzzed | No change needed |
 
 ## 9. pick
 
