@@ -2,9 +2,9 @@
 //! place where it's written is. `docs/views.md` says what the engine does with them.
 
 use super::*;
-use drip_code::caps::when_bit;
 use drip_code::told::{
     SITE, drag, on_change, on_drag, on_every, on_open, on_past, on_sent, on_turned, wears,
+    when as when_bit,
 };
 use drip_code::views::number_of;
 
@@ -32,7 +32,6 @@ impl<'t> Lower<'t> {
                 }
                 Entry::When(name, entries) => {
                     let bit = when_bit(name).expect("the checker knows the same names");
-                    self.note_when(bit, self.f.place.span);
                     self.wears(entries, when | 1 << bit);
                 }
             }

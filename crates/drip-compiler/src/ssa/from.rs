@@ -54,8 +54,6 @@ pub fn from(draft: ir::Func, types: &Types, texts: &mut Texts) -> Func {
         tells,
         results,
         slots,
-        looks,
-        whens,
         with: _,
         mut blocks,
     } = draft;
@@ -81,8 +79,6 @@ pub fn from(draft: ir::Func, types: &Types, texts: &mut Texts) -> Func {
         sets,
         tells,
         results,
-        looks,
-        whens,
         values: vec![],
         steps: vec![],
         blocks: vec![],

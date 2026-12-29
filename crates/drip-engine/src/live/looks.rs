@@ -3,8 +3,9 @@
 
 use super::told::Tale;
 use crate::layout::{Align, Color, Justify, Size};
-use drip_code::caps::WHENS_BITS;
-use drip_code::told::{self, FILL_CASE, FILL_COLOR, FILL_SHADER, LOOKS, SLOTS, field, look_of};
+use drip_code::told::{
+    self, FILL_CASE, FILL_COLOR, FILL_SHADER, LOOKS, SLOTS, WHENS, field, look_of,
+};
 use drip_code::views::{Told, named, number_of, unpack_named_color};
 use std::rc::Rc;
 
@@ -15,7 +16,7 @@ const _: () = assert!(FIELDS + 2 == told::FIELDS.len());
 /// What was told for one field, with `Nil` where nothing was.
 type Slots<'t> = [Told<'t>; SLOTS as usize];
 
-/// The bits of `WHENS_BITS`.
+/// The bits of `WHENS`.
 pub const PRESSED: i64 = 1;
 pub const FOCUSED: i64 = 1 << 1;
 pub const SELECTED: i64 = 1 << 2;
@@ -23,7 +24,7 @@ pub const DISABLED: i64 = 1 << 3;
 pub const DARK: i64 = 1 << 4;
 pub const WIDE: i64 = 1 << 5;
 pub const LESS_MOTION: i64 = 1 << 6;
-const _: () = assert!(WHENS_BITS.len() == 7);
+const _: () = assert!(WHENS.len() == 7);
 
 /// A colour of a script has no opacity, and the renderer wants one in front.
 /// Decodes a Drip `Color` integer (inverted alpha in bits 24..31: `0` = opaque, `255` = clear)
@@ -983,15 +984,12 @@ mod look;
 pub use look::{Found, Placed};
 
 #[cfg(test)]
-mod mini_protocol_tests {
+mod word_tests {
     use super::*;
-    use drip_code::caps::mini_protocol_version;
 
-    /// Fixed-example grammar checks for string/list mini-protocols.
-    /// Raise the matching tag in `drip_code::caps::MINI_PROTOCOLS` whenever any grammar changes.
+    /// Whoever changes one of these gives it a new number in `told`.
     #[test]
-    fn mini_protocol_grammars_match_their_version_tags() {
-        assert_eq!(mini_protocol_version("shader_spec"), Some(1));
+    fn what_is_told_as_a_text_keeps_its_form() {
         let spec = ShaderSpec::read("2\n-99\nf:1.5\ni:7\nc:255\nt:0 3 1 0 0 100 1").unwrap();
         assert_eq!(spec.program, 2);
         assert_eq!(spec.fallback, -99);
@@ -1005,7 +1003,6 @@ mod mini_protocol_tests {
         ));
         assert!(ShaderSpec::read("2\n0\nx:1").is_none());
 
-        assert_eq!(mini_protocol_version("track"), Some(1));
         let scroll_track = Track::read("5 0 0 0 0 200 1").unwrap();
         assert_eq!(scroll_track.along, Trail::List(5));
         assert_eq!(scroll_track.points, [[0.0, 0.0], [200.0, 1.0]]);
@@ -1021,7 +1018,6 @@ mod mini_protocol_tests {
         assert_eq!(finger_track.along, Trail::Finger(2, 1));
         assert!(finger_track.again);
 
-        assert_eq!(mini_protocol_version("theme_words"), Some(1));
         let mut looks = Looks::default();
         looks.themes.push(Theme {
             number: number_of("main.Plain"),
@@ -1038,14 +1034,12 @@ mod mini_protocol_tests {
             Some(16_711_680.0)
         );
 
-        assert_eq!(mini_protocol_version("stays_words"), Some(1));
         let stays: Vec<usize> = " 0 3 9"
             .split_whitespace()
             .filter_map(|it| it.parse().ok())
             .collect();
         assert_eq!(stays, [0, 3, 9]);
 
-        assert_eq!(mini_protocol_version("rests_words"), Some(1));
         let rests: Vec<f64> = "0 120.5 300"
             .split(' ')
             .filter_map(|it| it.parse().ok())

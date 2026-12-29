@@ -548,221 +548,65 @@ fn main() { Mail.send(Mail.read("one", copy: "two"), copy: "three") }"#,
     assert_eq!(app.said(), ["tell mail.See.name read one"]);
 }
 
-/// Existing permanent IDs never shift or get reused, and every `Look`, `Whens`, `Settings` and `Op` item is registered.
-/// Append new entries at the end of `drip_code::caps` with the next unused number.
-/// Raise a capability's `meaning` version (from 1 to 2, ...) whenever an existing look, setting, mini-protocol or engine
-/// effect keeps the same shape but changes its unit, default, order, grammar or behaviour.
+/// What a look and the settings have in the file of the language is what the engine knows, in that order. Their places are their numbers.
 #[test]
-fn frozen_ids_and_per_capability_shapes_are_guarded() {
-    use drip_code::caps::{
-        ENGINE_EFFECT_DEPS, LOOK_IDS, MINI_PROTOCOLS, OP_DEFS, SETTING_IDS, WHENS_BITS, look_id,
-        mini_protocol_version, parse_language_caps, setting_by_name, when_bit,
-    };
-    use drip_code::settings::{MB, Settings};
-    use drip_engine::live::own_effects;
-
+fn the_engine_knows_each_look_and_setting() {
+    use drip_code::told::{FIELDS, WHENS, field};
     let language = include_str!("../src/language.drip");
-    let caps = parse_language_caps(language);
-    assert!(
-        caps.fns
-            .get("wait")
-            .is_some_and(|sig| sig.contains("time: duration")),
-        "`wait` must have its real signature from language.drip, got {:?}",
-        caps.fns.get("wait")
-    );
-    assert!(
-        caps.fns
-            .get("lock_take")
-            .is_some_and(|sig| sig.contains("name: text")),
-        "`lock_take` must have its real signature from language.drip, got {:?}",
-        caps.fns.get("lock_take")
-    );
+    let fields = |name: &str| -> Vec<&str> {
+        let from = language
+            .find(&format!("type {name} {{"))
+            .unwrap_or_else(|| panic!("no {name}"));
+        let body = language[from..]
+            .split_once('{')
+            .unwrap()
+            .1
+            .split("\n}")
+            .next()
+            .unwrap();
+        let lines = body.lines().map(|it| it.split("//").next().unwrap());
+        let names = lines
+            .flat_map(|it| it.split(", "))
+            .filter_map(|it| it.split_once(':'));
+        names
+            .map(|it| it.0.trim())
+            .filter(|it| it.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+            .collect()
+    };
+    let own = &FIELDS[..usize::from(field::SHARED)];
+    let mut want: Vec<&str> = own.iter().map(|it| it.name).collect();
+    let mut look = fields("Look");
+    want.sort_unstable();
+    look.sort_unstable();
+    assert_eq!(look, want);
+    assert_eq!(fields("Whens"), WHENS);
+}
 
-    // 1. Every `Look` field in `language.drip` has a permanent ID in `LOOK_IDS`.
-    for (field, _) in &caps.look_fields {
-        assert!(
-            look_id(field).is_some(),
-            "Look field `{field}` is missing from `drip_code::caps::LOOK_IDS`. Append it at the end with the next unused ID — never insert or reuse an ID."
-        );
-    }
-    // 2. Every `Whens` condition in `language.drip` has a permanent bit in `WHENS_BITS`.
-    for field in &caps.when_fields {
-        assert!(
-            when_bit(field).is_some(),
-            "Whens condition `{field}` is missing from `drip_code::caps::WHENS_BITS`. Append it at the end with the next unused bit."
-        );
-    }
-    // 3. Every `Settings` field has a permanent ID in `SETTING_IDS`.
-    for (name, _, _, _) in Settings::default().fields() {
-        assert!(
-            setting_by_name(name).is_some(),
-            "Setting `{name}` is missing from `drip_code::caps::SETTING_IDS`. Append it at the end with the next unused ID."
-        );
-    }
-    // 4. Every engine-handled `own_effects()` entry has a binding in `ENGINE_EFFECT_DEPS`.
-    for name in own_effects() {
-        assert!(
-            ENGINE_EFFECT_DEPS.iter().any(|it| it.0 == name),
-            "Engine effect `{name}` is missing from `drip_code::caps::ENGINE_EFFECT_DEPS`. Add its binding there; if an existing effect changes meaning while keeping its shape, raise its number in `EFFECT_MEANINGS`."
-        );
-        assert!(
-            caps.digests.contains_key(name),
-            "Engine effect `{name}` produced no shape digest"
-        );
-    }
-    // 5. Frozen prefix check: existing IDs/codes/bits must never shift or be reused.
-    let op_prefix: Vec<(u8, &str)> = OP_DEFS[..101].iter().map(|it| (it.code, it.name)).collect();
-    assert_eq!(
-        drip_code::caps::digest64(
-            &op_prefix
-                .iter()
-                .map(|(c, n)| format!("{c}:{n}"))
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        drip_code::caps::digest64(
-            "0:Int,1:IntK,2:Num,3:Bool,4:Text,5:Move,6:Take,7:Lend,8:AddI,9:SubI,10:MulI,11:DivI,12:RemI,13:AddIK,14:MulIK,15:RemIK,16:AddN,17:SubN,18:MulN,19:DivN,20:RemN,21:ToNum,22:Floor,23:ScaleN,24:MulAddN,25:EqI,26:LtI,27:LeI,28:EqN,29:LtN,30:LeN,31:EqT,32:LtT,33:EqR,34:Not,35:Jump,36:Back,37:JumpIf,38:JumpNot,39:JumpLtI,40:JumpLeI,41:JumpLtIK,42:Loop,43:Some,44:Nil,45:JumpNil,46:Call,47:Ret,48:Stop,49:New,50:NoRow,51:GetF,52:SetF,53:NewL,54:LenL,55:GetL,56:TryL,57:GetLF,58:Each,59:SumF,60:SetL,61:Push,62:Insert,63:Append,64:RemoveL,65:SortL,66:NewM,67:LenM,68:TryM,69:SetM,70:RemoveM,71:KeyM,72:Join,73:JoinL,74:LenT,75:IntT,76:NumT,77:FindT,78:CutT,79:SplitT,80:CharT,81:CodesT,82:ReadN,83:GetS,84:SetS,85:KeyS,86:Outer,87:Current,88:Open,89:Close,90:Ask,91:Single,92:Together,93:Undo,94:Quit,95:Forget,96:NewF,97:CallF,98:AddF,99:AddS,100:Now"
-        ),
-        "Existing opcode numbers in `OP_DEFS` changed. Opcodes are permanent: append new ones at the end and never change an existing opcode's meaning."
-    );
-    let look_prefix: Vec<(u16, &str)> = LOOK_IDS[..45].iter().map(|it| (it.id, it.name)).collect();
-    assert_eq!(
-        look_prefix,
-        [
-            (0, "pad"),
-            (1, "pad_x"),
-            (2, "pad_y"),
-            (3, "pad_start"),
-            (4, "pad_end"),
-            (5, "pad_top"),
-            (6, "pad_bottom"),
-            (7, "gap"),
-            (8, "width"),
-            (9, "height"),
-            (10, "align"),
-            (11, "justify"),
-            (12, "fill"),
-            (13, "gradient"),
-            (14, "gradient_angle"),
-            (15, "opacity"),
-            (16, "blur"),
-            (17, "corners"),
-            (18, "corners_top"),
-            (19, "corners_bottom"),
-            (20, "corners_start"),
-            (21, "corners_end"),
-            (22, "corners_top_start"),
-            (23, "corners_top_end"),
-            (24, "corners_bottom_start"),
-            (25, "corners_bottom_end"),
-            (26, "border"),
-            (27, "border_dash"),
-            (28, "shadow"),
-            (29, "clip"),
-            (30, "ink"),
-            (31, "font"),
-            (32, "text_align"),
-            (33, "lines"),
-            (34, "enter"),
-            (35, "exit"),
-            (36, "transition"),
-            (37, "scale"),
-            (38, "move_x"),
-            (39, "move_y"),
-            (40, "rotate"),
-            (41, "shared"),
-            (42, "mark"),
-            (43, "shader_fill"),
-            (44, "dynamic_fill"),
-        ],
-        "Existing IDs in `LOOK_IDS` changed. IDs are permanent; append new fields at the end."
-    );
-    let when_prefix: Vec<(u8, &str)> = WHENS_BITS[..7].iter().map(|it| (it.bit, it.name)).collect();
-    assert_eq!(
-        when_prefix,
-        [
-            (0, "pressed"),
-            (1, "focused"),
-            (2, "selected"),
-            (3, "disabled"),
-            (4, "dark"),
-            (5, "wide"),
-            (6, "less_motion"),
-        ],
-        "Existing bits in `WHENS_BITS` changed. Bits are permanent; append new conditions at the end."
-    );
-    let setting_prefix: Vec<(u16, &str)> = SETTING_IDS[..13]
+/// A module leaves out a setting that is as usual, so an app in the field takes its own. Another usual value needs another setting.
+#[test]
+fn settings_keep_what_is_usual() {
+    use drip_code::settings::{MB, Settings};
+    let usual: Vec<(&str, u32)> = Settings::default()
+        .fields()
         .iter()
-        .map(|it| (it.id, it.name))
+        .map(|it| (it.0, it.1))
         .collect();
-    assert_eq!(
-        setting_prefix,
-        [
-            (0, "memory"),
-            (1, "memory warn at"),
-            (2, "memory lower"),
-            (3, "saved"),
-            (4, "saved each"),
-            (5, "saved warn at"),
-            (6, "workers"),
-            (7, "workers memory"),
-            (8, "workers waiting"),
-            (9, "script steps"),
-            (10, "source kept"),
-            (11, "display width"),
-            (12, "display limit"),
-        ],
-        "Existing IDs in `SETTING_IDS` changed. IDs are permanent; append new settings at the end."
-    );
-    let setting_defaults: Vec<(u16, &str, u32)> = SETTING_IDS[..13]
-        .iter()
-        .zip(Settings::default().fields())
-        .map(|(def, (name, value, _, _))| {
-            assert_eq!(def.name, name);
-            (def.id, def.name, value)
-        })
-        .collect();
-    assert_eq!(
-        setting_defaults,
-        [
-            (0, "memory", 128 * MB),
-            (1, "memory warn at", 75),
-            (2, "memory lower", 1),
-            (3, "saved", 32 * MB),
-            (4, "saved each", MB),
-            (5, "saved warn at", 28 * MB),
-            (6, "workers", 0),
-            (7, "workers memory", 64 * MB),
-            (8, "workers waiting", 64),
-            (9, "script steps", 100_000_000),
-            (10, "source kept", 32),
-            (11, "display width", 0),
-            (12, "display limit", 15),
-        ],
-        "A default in `Settings::default()` changed. Because default settings are omitted from module bytes, an older engine would use its own old default: raise `drip_code::FORMAT` or always send that setting in `Settings::custom_pairs()`."
-    );
-
-    // 6. Fixed-example check for `Phone.language` 59-slot table mini-protocol.
-    assert_eq!(mini_protocol_version("phone_table"), Some(1));
-    assert!(!MINI_PROTOCOLS.is_empty());
-    let default_table = language
-        .lines()
-        .find(|line| line.trim_start().starts_with("state phone_table = \""))
-        .expect("default phone_table in language.drip");
-    let raw = default_table.split('"').nth(1).expect("quoted phone_table");
-    let slots: Vec<&str> = raw.split('|').collect();
-    assert_eq!(
-        slots.len(),
-        59,
-        "`phone_table` slot count changed; raise `phone_table` in `MINI_PROTOCOLS`"
-    );
-    assert_eq!(
-        (
-            slots[0], slots[1], slots[12], slots[13], slots[37], slots[44], slots[52]
-        ),
-        ("en", "0123456789", "1", "Jan", "Monday", "MMMM y", "Mon"),
-        "`phone_table` slot meaning changed; raise `phone_table` in `MINI_PROTOCOLS`"
-    );
+    let want = [
+        ("memory", 128 * MB),
+        ("memory warn at", 75),
+        ("memory lower", 1),
+        ("saved", 32 * MB),
+        ("saved each", MB),
+        ("saved warn at", 28 * MB),
+        ("workers", 0),
+        ("workers memory", 64 * MB),
+        ("workers waiting", 64),
+        ("script steps", 100_000_000),
+        ("source kept", 32),
+        ("display width", 0),
+        ("display limit", 15),
+    ];
+    assert_eq!(usual, want);
 }
 
 fn describe_module_type(module: &drip_code::Checked, id: u16, depth: usize) -> String {
@@ -834,7 +678,7 @@ fn describe_effect_wire(module: &drip_code::Checked, eff: &drip_code::Effect) ->
 #[test]
 fn everything_is_told_as_the_engine_reads_it() {
     use drip_code::needs::{WORKER, WORKER_GAVE, without_hosts};
-    use drip_code::told::{THINGS, unknown};
+    use drip_code::told::{THINGS, misfit};
     use drip_engine::live::own_effects;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -1053,8 +897,7 @@ fn main() {
             .or_default()
             .insert(describe_effect_wire(&built.module, eff));
     }
-    let nothing: BTreeSet<String> = BTreeSet::new();
-    assert_eq!(unknown(&built.module), nothing);
+    assert_eq!(misfit(&built.module), None);
     let things: BTreeSet<String> = THINGS.iter().map(|it| it.name.to_string()).collect();
     assert_eq!(told, things);
 
@@ -1101,10 +944,17 @@ fn the_engine_knows_every_case() {
         let body = &language[from..];
         let body = &body[body.find('{').unwrap() + 1..body.find("\n}").unwrap_or(body.len())];
         let body = body.split_once('}').map_or(body, |it| it.0);
-        body.lines()
-            .flat_map(|it| it.split("//").next().unwrap().split(','))
-            .filter(|it| !it.trim().is_empty())
-            .count()
+        let mut depth = 0;
+        let mut names = body
+            .lines()
+            .map(|it| it.split("//").next().unwrap())
+            .collect::<Vec<_>>()
+            .join(",");
+        names.retain(|it| {
+            depth += i32::from(it == '(') - i32::from(it == ')');
+            depth == 0
+        });
+        names.split(',').filter(|it| !it.trim().is_empty()).count()
     };
     for (part, input, name) in [
         ("draw.input", "keyboard", "Keyboard"),

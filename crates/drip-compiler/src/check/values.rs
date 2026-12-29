@@ -7,6 +7,7 @@ use super::{Checker, Node, all_of, closest};
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
 use crate::typed::*;
+use drip_code::told::{field as told_field, field_named};
 use std::fmt;
 
 /// What takes a value, for the message when it doesn't fit.
@@ -2492,7 +2493,7 @@ impl<'a> Checker<'a> {
             ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),
             ["look", field] => {
-                if drip_code::caps::look_by_name(field).is_some_and(|def| def.slot.is_some()) {
+                if field_named(field).is_some_and(|it| it.id < told_field::SHARED) {
                     Some(Ok(format!("look.{field}")))
                 } else if let Some(new) = super::renamed::look_field(field) {
                     self.error(

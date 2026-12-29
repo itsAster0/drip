@@ -1,12 +1,10 @@
-//! Older-engine compatibility sweep: simulates an older build by removing capabilities from both
-//! the build `List` and `EngineCaps`, verifying that compatible scripts ship over the air,
-//! incompatible scripts are refused at both `List` (`lacks`/`accept`) and module load (`check_module`),
-//! and `has` fallbacks strip dead branches cleanly.
+//! An app with an older Drip inside, made by taking away what its engine can do. A release that uses none of that goes to it over the air. One
+//! that does is refused by the tool, by the list on the phone and once more when the module is loaded, and `if has` keeps it out of the module.
 
-use drip_code::caps::{LOOK_SHADER_FILL, look_id, parse_language_caps, when_bit};
-use drip_code::{Module, Op, check, decode};
-use drip_engine::capabilities::EngineCaps;
+use drip_code::can::Can;
+use drip_code::{Checked, check, decode};
 use drip_engine::release::{Feature, Kind, Lack, List, Look, Signer, accept, lacks};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -74,8 +72,44 @@ impl Sweep {
     }
 }
 
+/// Takes these away from the engine in a build, each with all of its inputs, and gives what is left.
+fn without(list: &mut List, names: &[&str]) -> BTreeSet<Can> {
+    let is = |key: &str, name: &str| {
+        key.strip_prefix(name)
+            .is_some_and(|it| it.is_empty() || it.starts_with(' '))
+    };
+    for name in names {
+        let before = list.features.len();
+        list.features
+            .retain(|it, _| it.kind != Kind::Engine || !is(&it.name, name));
+        assert!(list.features.len() < before, "{name}");
+    }
+    let left = Can::all()
+        .iter()
+        .filter(|it| !names.iter().any(|name| is(&it.key(), name)));
+    left.cloned().collect()
+}
+
+fn module(bytes: &[u8]) -> Checked {
+    check(decode(bytes).unwrap()).unwrap()
+}
+
+/// As if an older Drip were inside: one with another form of the modules.
+fn older_format(list: &mut List) {
+    list.features
+        .retain(|it, _| !matches!(it.kind, Kind::Code | Kind::Engine));
+    let kind = Kind::Code;
+    list.features.insert(
+        Feature {
+            kind,
+            name: "17".into(),
+        },
+        Look::empty(),
+    );
+}
+
 fn strip_file_locs(line: &str) -> String {
-    // Strip `(file.drip:12:5)` so we can assert no raw IDs, opcodes, or digests appear in the sentence.
+    // Strip `(file.drip:12:5)` so that no other number is in the sentence.
     let mut out = String::new();
     let mut rest = line;
     while let Some(open) = rest.find(" (") {
@@ -101,58 +135,22 @@ fn compatible_apps_ship_over_the_air_to_older_engine() {
 
     // Simulate an older engine build missing several newer capabilities + older engine native hash.
     let mut old_list = s.build_list(1);
-    let mut old_caps = EngineCaps::current();
-    for feat in [
-        Feature {
-            kind: Kind::Op,
-            name: "SortL".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "blur".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "least_width".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "when.less_motion".into(),
-        },
-        Feature {
-            kind: Kind::Setting,
-            name: "display width".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.canvas".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.shapes".into(),
-        },
-    ] {
-        old_list.features.remove(&feat);
-    }
+    let old_caps = without(
+        &mut old_list,
+        &[
+            "run SortL",
+            "look blur",
+            "when less_motion",
+            "set display width",
+            "draw.canvas",
+            "draw.shapes",
+        ],
+    );
     s.write_build_list(1, &old_list);
     s.write(
         "release/builds/1.native",
         &format!("engine {}\n", "0".repeat(64)),
     );
-
-    old_caps.ops[Op::SortL as usize] = false;
-    old_caps.looks.remove(&look_id("blur").unwrap());
-    old_caps.whens &= !(1u64 << when_bit("less_motion").unwrap());
-    old_caps.settings.remove(&11);
-    for cap in [
-        "look:blur",
-        "when:less_motion",
-        "setting:display width",
-        "draw.canvas",
-        "draw.shapes",
-    ] {
-        old_caps.caps.remove(cap);
-    }
 
     // Update the app without using any of those removed capabilities.
     s.write(
@@ -183,8 +181,7 @@ fn compatible_apps_ship_over_the_air_to_older_engine() {
         Ok(())
     );
     let bytes = s.read(&format!("release/server/files/{}", sent.files[0].name));
-    let checked = check(decode(&bytes).unwrap()).unwrap();
-    assert!(old_caps.check_module(&checked).is_ok());
+    assert_eq!(Can::lacks(&old_caps, &module(&bytes)), Ok(()));
 }
 
 #[test]
@@ -195,8 +192,7 @@ fn incompatible_scripts_refused_by_list_and_by_module_load() {
         main_drip: &'static str,
         expect_reason: &'static str,
         expect_loc: bool,
-        mutate_list: fn(&mut List),
-        mutate_caps: fn(&mut EngineCaps),
+        gone: &'static str,
     }
 
     let cases = [
@@ -206,120 +202,55 @@ fn incompatible_scripts_refused_by_list_and_by_module_load() {
             main_drip: "screen Home() {\n  let items = [3, 1, 2].sort()\n  text(\"{items.len}\")\n}\nfn main() { open(Home()) }\n",
             expect_reason: "the instruction SortL is missing",
             expect_loc: true,
-            mutate_list: |l| {
-                l.features.remove(&Feature {
-                    kind: Kind::Op,
-                    name: "SortL".into(),
-                });
-            },
-            mutate_caps: |c| {
-                c.ops[Op::SortL as usize] = false;
-            },
+            gone: "run SortL",
         },
         Case {
             name: "missing-look",
             app_drip: None,
             main_drip: "screen Home() {\n  box(blur: 8) { text(\"v2\") }\n}\nfn main() { open(Home()) }\n",
-            expect_reason: "the look blur is missing",
+            expect_reason: "the look `blur` is missing",
             expect_loc: true,
-            mutate_list: |l| {
-                l.features.remove(&Feature {
-                    kind: Kind::Look,
-                    name: "blur".into(),
-                });
-            },
-            mutate_caps: |c| {
-                c.looks.remove(&look_id("blur").unwrap());
-                c.caps.remove("look:blur");
-            },
+            gone: "look blur",
         },
         Case {
             name: "missing-when",
             app_drip: None,
             main_drip: "look box {\n  less_motion { opacity: 0.5 }\n}\nscreen Home() { box { text(\"v2\") } }\nfn main() { open(Home()) }\n",
-            expect_reason: "the look when.less_motion is missing",
+            expect_reason: "the look for `less_motion` is missing",
             expect_loc: true,
-            mutate_list: |l| {
-                l.features.remove(&Feature {
-                    kind: Kind::Look,
-                    name: "when.less_motion".into(),
-                });
-            },
-            mutate_caps: |c| {
-                c.whens &= !(1u64 << when_bit("less_motion").unwrap());
-                c.caps.remove("when:less_motion");
-            },
+            gone: "when less_motion",
         },
         Case {
             name: "missing-setting",
             app_drip: Some("display width 412\n"),
             main_drip: "screen Home() { text(\"v2\") }\nfn main() { open(Home()) }\n",
-            expect_reason: "the setting display width is missing",
+            expect_reason: "the setting `display width` is missing",
             expect_loc: false,
-            mutate_list: |l| {
-                l.features.remove(&Feature {
-                    kind: Kind::Setting,
-                    name: "display width".into(),
-                });
-            },
-            mutate_caps: |c| {
-                c.settings.remove(&11);
-                c.caps.remove("setting:display width");
-            },
+            gone: "set display width",
         },
         Case {
             name: "missing-effect",
             app_drip: None,
             main_drip: "screen Home() {\n  canvas(\"Dot\", width: 40, height: 40) { w, h => [circle(w / 2, h / 2, 10, fill: #2563EB)] }\n}\nfn main() { open(Home()) }\n",
-            expect_reason: "the effect draw.canvas is missing",
+            expect_reason: "`canvas` is missing",
             expect_loc: true,
-            mutate_list: |l| {
-                l.features.remove(&Feature {
-                    kind: Kind::Effect,
-                    name: "draw.canvas".into(),
-                });
-            },
-            mutate_caps: |c| {
-                c.caps.remove("draw.canvas");
-            },
+            gone: "draw.canvas",
         },
         Case {
-            name: "bumped-meaning",
+            name: "missing-input",
             app_drip: None,
-            main_drip: "screen Home() {\n  box(pad: 12) { text(\"v2\") }\n}\nfn main() { open(Home()) }\n",
-            expect_reason: "the look pad works differently",
+            main_drip: "screen Home() {\n  text(\"v2\", bold: true)\n}\nfn main() { open(Home()) }\n",
+            expect_reason: "`bold` of `text` is missing",
             expect_loc: true,
-            mutate_list: |l| {
-                l.features
-                    .get_mut(&Feature {
-                        kind: Kind::Look,
-                        name: "pad".into(),
-                    })
-                    .unwrap()
-                    .digest ^= 1;
-            },
-            mutate_caps: |c| {
-                *c.caps.get_mut("look:pad").unwrap() ^= 1;
-            },
+            gone: "draw.text 3",
         },
         Case {
-            name: "changed-record-shape",
+            name: "missing-choice",
             app_drip: None,
-            main_drip: "screen Home() {\n  box(font: font(\"Sans\", 16)) { text(\"v2\") }\n}\nfn main() { open(Home()) }\n",
-            expect_reason: "the look font works differently",
+            main_drip: "screen Home() {\n  box(align: .Baseline) { text(\"v2\") }\n}\nfn main() { open(Home()) }\n",
+            expect_reason: "a newer form of the look `align` is missing",
             expect_loc: true,
-            mutate_list: |l| {
-                l.features
-                    .get_mut(&Feature {
-                        kind: Kind::Look,
-                        name: "font".into(),
-                    })
-                    .unwrap()
-                    .digest ^= 1;
-            },
-            mutate_caps: |c| {
-                *c.caps.get_mut("look:font").unwrap() ^= 1;
-            },
+            gone: "look align 0 4",
         },
     ];
 
@@ -327,7 +258,7 @@ fn incompatible_scripts_refused_by_list_and_by_module_load() {
         let s = Sweep::new(case.name);
         s.release();
         let mut old_list = s.build_list(1);
-        (case.mutate_list)(&mut old_list);
+        let old_caps = without(&mut old_list, &[case.gone]);
         s.write_build_list(1, &old_list);
 
         if let Some(app_drip) = case.app_drip {
@@ -357,7 +288,7 @@ fn incompatible_scripts_refused_by_list_and_by_module_load() {
         let cleaned = strip_file_locs(reason_line);
         assert!(
             !cleaned.chars().any(|c| c.is_ascii_digit()),
-            "{}: error must not contain raw numbers or digests: {reason_line}",
+            "{}: error must not contain a number: {reason_line}",
             case.name
         );
 
@@ -388,17 +319,17 @@ fn incompatible_scripts_refused_by_list_and_by_module_load() {
             case.name
         );
 
-        // Even bypassing `List`, module load (`check_module`) refuses the new module on the older engine.
-        let mod_bytes = s.read(&format!("release/app/files/{}", new_rel.files[0].name));
-        let checked = check(decode(&mod_bytes).unwrap()).unwrap();
-        let mut old_caps = EngineCaps::current();
-        (case.mutate_caps)(&mut old_caps);
-        let err = old_caps
-            .check_module(&checked)
-            .expect_err(&format!("{}: check_module must refuse", case.name));
+        // Whatever the list says, the engine looks at the module too.
+        let bytes = s.read(&format!("release/app/files/{}", new_rel.files[0].name));
+        let why = Can::lacks(&old_caps, &module(&bytes)).expect_err(case.name);
         assert!(
-            !err.chars().any(|c| c.is_ascii_digit()),
-            "{}: load error must contain no numbers/digests: {err}",
+            why.starts_with("this app is too old for "),
+            "{}: {why}",
+            case.name
+        );
+        assert!(
+            !why.contains(|it: char| it.is_ascii_digit()),
+            "{}: {why}",
             case.name
         );
     }
@@ -409,112 +340,31 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
     let s = Sweep::new("has-all");
     s.release();
 
-    // Remove all 8 `has`-guardable engine capabilities from build 1 and `EngineCaps`.
     let mut old_list = s.build_list(1);
-    let mut old_caps = EngineCaps::current();
-    for feat in [
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.canvas".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.shapes".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.labels".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.anchors".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.arranged".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.placed".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "shader.def".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "shader_fill".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "blur".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "least_width".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "display.size".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "on.past".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.hold".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "on.back".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "on.turned".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.slip".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "slip.show".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "scroll.show".into(),
-        },
-    ] {
-        old_list.features.remove(&feat);
-    }
+    let old_caps = without(
+        &mut old_list,
+        &[
+            "draw.canvas",
+            "draw.shapes",
+            "draw.labels",
+            "draw.anchors",
+            "draw.arranged",
+            "draw.placed",
+            "shader.def",
+            "look fill 1",
+            "look blur",
+            "look least_width",
+            "display.size",
+            "on.past",
+            "draw.hold",
+            "on.back",
+            "on.turned",
+            "draw.slip",
+            "slip.show",
+            "scroll.show",
+        ],
+    );
     s.write_build_list(1, &old_list);
-
-    old_caps.looks.remove(&look_id("blur").unwrap());
-    old_caps.looks.remove(&look_id("least_width").unwrap());
-    old_caps.looks.remove(&LOOK_SHADER_FILL);
-    for cap in [
-        "draw.canvas",
-        "draw.shapes",
-        "draw.labels",
-        "draw.anchors",
-        "draw.arranged",
-        "draw.placed",
-        "shader.def",
-        "look:shader_fill",
-        "look:blur",
-        "look:least_width",
-        "display.size",
-        "on.past",
-        "draw.hold",
-        "on.back",
-        "on.turned",
-        "draw.slip",
-        "slip.show",
-        "scroll.show",
-    ] {
-        old_caps.caps.remove(cap);
-    }
 
     let script = "\
 fn tint(u: num, v: num, base: Color) -> Color { base }
@@ -621,8 +471,8 @@ fn main() { open(Home()) }
     let sent = List::decode(&s.read(&format!("release/sent/2-{short}.list"))).unwrap();
     assert!(lacks(&old_list, &sent).is_empty());
     let mod_bytes = s.read(&format!("release/server/files/{}", sent.files[0].name));
-    let checked = check(decode(&mod_bytes).unwrap()).unwrap();
-    assert!(old_caps.check_module(&checked).is_ok());
+    let checked = module(&mod_bytes);
+    assert_eq!(Can::lacks(&old_caps, &checked), Ok(()));
     // Every `else` text must be in the module, and none of the guarded capabilities.
     assert!(checked.texts.iter().any(|t| t == "fallback canvas"));
     assert!(checked.texts.iter().any(|t| t == "fallback blur"));
@@ -634,184 +484,33 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback slip"));
 }
 
-/// One source for every engine capability's shape: changing a default value in `language.drip`
-/// changes the single digest used by both `List` and `needs`, and for every capability in
-/// `ENGINE_CAPS`, flipping its digest causes `List` (`lacks`/`accept`) to refuse if and only if
-/// module load (`EngineCaps::check_module`) refuses.
+/// An app that lacks anything at all refuses a release that uses it, and only that.
 #[test]
-fn every_capability_digest_refuses_list_iff_load_refuses() {
-    // 1. Concrete example: changing a built-in view's default input value changes its digest.
-    let lang = include_str!("../../drip-compiler/src/language.drip");
-    let base_caps = parse_language_caps(lang);
-    let mutated_lang = lang.replacen(
-        "pub view text(value: private text, bold: bool = false) { }",
-        "pub view text(value: private text, bold: bool = true) { }",
-        1,
-    );
-    assert_ne!(
-        lang, mutated_lang,
-        "expected view text signature in language.drip"
-    );
-    let mutated_caps = parse_language_caps(&mutated_lang);
-    assert_ne!(
-        base_caps.digests["draw.text"], mutated_caps.digests["draw.text"],
-        "changing a built-in view default must change its digest"
-    );
-
-    // 2. Exhaustive check over every capability in EngineCaps::current().
-    let s = Sweep::new("digest-iff");
+fn each_thing_that_an_engine_can_do_counts_alone() {
+    let s = Sweep::new("each-alone");
     s.release();
-    let build_list = s.build_list(1);
-    let current_caps = EngineCaps::current();
-    assert!(!current_caps.caps.is_empty());
-
-    // Build a clean map from `ENGINE_CAPS` key -> `List` Feature, asserting exact digest equality.
-    let mut mapped_features = std::collections::BTreeSet::new();
-    for (cap_key, &digest) in &current_caps.caps {
-        assert_ne!(
-            digest, 0,
-            "engine capability `{cap_key}` digest must be non-zero"
-        );
-        let feature = if let Some(look) = cap_key.strip_prefix("look:") {
-            Feature {
-                kind: Kind::Look,
-                name: look.into(),
-            }
-        } else if let Some(when) = cap_key.strip_prefix("when:") {
-            Feature {
-                kind: Kind::Look,
-                name: format!("when.{when}"),
-            }
-        } else if let Some(setting) = cap_key.strip_prefix("setting:") {
-            Feature {
-                kind: Kind::Setting,
-                name: setting.into(),
-            }
-        } else {
-            let matches: Vec<&Feature> = build_list
-                .features
-                .keys()
-                .filter(|f| {
-                    f.name == *cap_key && matches!(f.kind, Kind::Effect | Kind::Tell | Kind::Event)
-                })
-                .collect();
-            assert_eq!(
-                matches.len(),
-                1,
-                "expected exactly one List feature for `{cap_key}`, got {matches:?}"
-            );
-            matches[0].clone()
+    let build = s.build_list(1);
+    for can in Can::all() {
+        let feature = Feature {
+            kind: Kind::Engine,
+            name: can.key(),
         };
-        let list_look = build_list
-            .features
-            .get(&feature)
-            .unwrap_or_else(|| panic!("build List missing feature {feature:?} for `{cap_key}`"));
-        assert_eq!(
-            list_look.digest, digest,
-            "build List digest disagrees with ENGINE_CAPS for `{cap_key}`"
-        );
-        mapped_features.insert(feature.clone());
-
-        // Construct an older build + EngineCaps with a changed digest for this capability.
-        let mut old_list = build_list.clone();
-        old_list.features.get_mut(&feature).unwrap().digest = digest ^ 1;
-        old_list.made_for = old_list.short_name();
-        let mut old_caps = current_caps.clone();
-        *old_caps.caps.get_mut(cap_key).unwrap() = digest ^ 1;
-
-        // Case A: release & module USE this capability -> both refuse on old, both accept on current.
-        let mut rel_used = List {
-            app: build_list.app.clone(),
-            number: 2,
-            made_for: old_list.made_for.clone(),
-            key: build_list.key.clone(),
-            ..List::default()
-        };
-        rel_used
-            .features
-            .insert(feature.clone(), Look::with_digest(digest));
-        let mut mod_used = Module::default();
-        mod_used.needs.caps.push((cap_key.clone(), digest));
-        let checked_used = check(mod_used).unwrap();
-
-        let list_refuses_old = !lacks(&old_list, &rel_used).is_empty()
-            || accept(
-                &old_list,
-                &old_list,
-                &old_list.key,
-                Signer::First,
-                &rel_used,
-            )
-            .is_err();
-        let load_refuses_old = old_caps.check_module(&checked_used).is_err();
-        assert!(
-            list_refuses_old && load_refuses_old,
-            "`{cap_key}` used with changed digest: list_refuses={list_refuses_old}, load_refuses={load_refuses_old}"
-        );
-
-        let mut rel_used_cur = rel_used.clone();
-        rel_used_cur.made_for = build_list.short_name();
-        let mut cur_build = build_list.clone();
-        cur_build.made_for = cur_build.short_name();
-        let list_refuses_cur = !lacks(&cur_build, &rel_used_cur).is_empty()
-            || accept(
-                &cur_build,
-                &cur_build,
-                &cur_build.key,
-                Signer::First,
-                &rel_used_cur,
-            )
-            .is_err();
-        let load_refuses_cur = current_caps.check_module(&checked_used).is_err();
-        assert!(
-            !list_refuses_cur && !load_refuses_cur,
-            "`{cap_key}` used with matching digest: list_refuses={list_refuses_cur}, load_refuses={load_refuses_cur}"
-        );
-
-        // Case B: release & module DO NOT use this capability -> neither refuses even with changed digest.
-        let rel_unused = List {
-            app: build_list.app.clone(),
-            number: 2,
-            made_for: old_list.made_for.clone(),
-            key: build_list.key.clone(),
-            ..List::default()
-        };
-        let checked_unused = check(Module::default()).unwrap();
-        let list_refuses_unused = !lacks(&old_list, &rel_unused).is_empty()
-            || accept(
-                &old_list,
-                &old_list,
-                &old_list.key,
-                Signer::First,
-                &rel_unused,
-            )
-            .is_err();
-        let load_refuses_unused = old_caps.check_module(&checked_unused).is_err();
-        assert!(
-            !list_refuses_unused && !load_refuses_unused,
-            "`{cap_key}` unused with changed digest: list_refuses={list_refuses_unused}, load_refuses={load_refuses_unused}"
-        );
+        let mut old = build.clone();
+        assert!(old.features.remove(&feature).is_some(), "{feature:?}");
+        let mut release = List::default();
+        assert_eq!(lacks(&old, &release), []);
+        release.features.insert(feature.clone(), Look::empty());
+        assert_eq!(lacks(&old, &release), [Lack::Missing(feature)]);
+        assert_eq!(lacks(&build, &release), []);
     }
-
-    // Reverse check: every digested feature in build_list was covered by ENGINE_CAPS.
-    let digested_in_list: std::collections::BTreeSet<Feature> = build_list
-        .features
-        .iter()
-        .filter(|(_, look)| look.digest != 0)
-        .map(|(f, _)| f.clone())
-        .collect();
-    assert_eq!(
-        digested_in_list, mapped_features,
-        "build List and ENGINE_CAPS disagree on the set of digested engine capabilities"
-    );
+    let engine = build.features.keys().filter(|it| it.kind == Kind::Engine);
+    assert_eq!(engine.count(), Can::all().len());
 }
 
-/// A project whose `release/` folder was written in `DREL` v1 (module format 17) continues
-/// cleanly across `drip built`, `drip release` (old build listed as store-only in one plain
-/// sentence, build numbers advance 1 -> 2, saved-value checks still apply, follow-up OTA works),
-/// and `drip rollback`.
+/// A build with an older form of the modules needs an app from the store, once and in one sentence. The rest goes on as always: the numbers, what
+/// is saved, updates for the next build, and `drip rollback`.
 #[test]
-fn project_with_drel_v1_releases_continues_cleanly() {
+fn a_project_goes_on_after_a_new_format() {
     let s = Sweep::new("drel-v1-compat");
     s.write(
         "main.drip",
@@ -819,62 +518,27 @@ fn project_with_drel_v1_releases_continues_cleanly() {
     );
     s.release();
 
-    // Rewrite release 1 and build 1 into authentic DREL v1 bytes (Kind::Code("17"), no digests,
-    // no Kind::Op/Look/Setting entries) as written by the version before.
-    let v2_b1 = s.build_list(1);
-    let old_v2_short = v2_b1.short_name();
-    let mut v1_b1 = v2_b1.clone();
-    v1_b1
-        .features
-        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
-    for look in v1_b1.features.values_mut() {
-        look.digest = 0;
-    }
-    v1_b1.features.insert(
-        Feature {
-            kind: Kind::Code,
-            name: "17".into(),
-        },
-        Look::empty(),
-    );
-    let v1_short = v1_b1.short_name();
-    v1_b1.made_for = v1_short.clone();
-    let v1_b1_bytes = v1_b1.encode_v1().unwrap();
-    assert_eq!(&v1_b1_bytes[..8], b"DREL\x01\0\0\0");
+    let mut old = s.build_list(1);
+    let now_short = old.short_name();
+    older_format(&mut old);
+    let old_short = old.short_name();
+    old.made_for = old_short.clone();
+    let old_bytes = old.encode().unwrap();
+    let mut sent = List::decode(&s.read(&format!("release/sent/1-{now_short}.list"))).unwrap();
+    older_format(&mut sent);
+    sent.made_for = old_short.clone();
+    let sent = sent.encode().unwrap();
 
-    let mut v1_sent1 =
-        List::decode(&s.read(&format!("release/sent/1-{old_v2_short}.list"))).unwrap();
-    v1_sent1
-        .features
-        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
-    for look in v1_sent1.features.values_mut() {
-        look.digest = 0;
-    }
-    v1_sent1.features.insert(
-        Feature {
-            kind: Kind::Code,
-            name: "17".into(),
-        },
-        Look::empty(),
-    );
-    v1_sent1.made_for = v1_short.clone();
-    let v1_sent1_bytes = v1_sent1.encode_v1().unwrap();
-    assert_eq!(&v1_sent1_bytes[..8], b"DREL\x01\0\0\0");
-
-    let _ = std::fs::remove_file(s.0.join(format!("release/sent/1-{old_v2_short}.list")));
-    std::fs::write(s.0.join("release/builds/1.list"), &v1_b1_bytes).unwrap();
-    std::fs::write(s.0.join("release/app/release.list"), &v1_b1_bytes).unwrap();
-    std::fs::write(
-        s.0.join(format!("release/sent/1-{v1_short}.list")),
-        &v1_sent1_bytes,
-    )
-    .unwrap();
+    let _ = std::fs::remove_file(s.0.join(format!("release/sent/1-{now_short}.list")));
+    std::fs::write(s.0.join("release/builds/1.list"), &old_bytes).unwrap();
+    std::fs::write(s.0.join("release/app/release.list"), &old_bytes).unwrap();
+    std::fs::write(s.0.join(format!("release/sent/1-{old_short}.list")), &sent).unwrap();
     let old_native = format!("engine {}\n", "0".repeat(64));
     s.write("release/builds/1.native", &old_native);
 
-    // 1. `drip built` reads the DREL v1 folder cleanly and succeeds.
+    // 1. `drip built` reads the old folder cleanly and succeeds.
     let v1_app = drip_release::App {
-        list: v1_b1.clone(),
+        list: old.clone(),
         native: std::collections::BTreeMap::from([(
             "engine".into(),
             drip_engine::release::Name::read(&"0".repeat(64)).unwrap(),
@@ -890,9 +554,9 @@ fn project_with_drel_v1_releases_continues_cleanly() {
         "fake/libdrip.so",
         "fake/classes.dex",
     ]);
-    assert!(ok, "drip built failed on DREL v1 folder: {built_out}");
+    assert!(ok, "drip built failed on old folder: {built_out}");
 
-    // 2. Saved-value compatibility is still checked against the DREL v1 list.
+    // 2. Saved-value compatibility is still checked against the old list.
     s.write(
         "main.drip",
         "saved count = \"oops\"\nscreen Home() { text(count) }\nfn main() { open(Home()) }\n",
@@ -900,10 +564,10 @@ fn project_with_drel_v1_releases_continues_cleanly() {
     let (ok, bad_out) = s.drip(&["release", "main.drip", "AndroidManifest.xml", "--yes"]);
     assert!(
         !ok && bad_out.contains("saved main.count"),
-        "expected saved type refusal against v1 list: {bad_out}"
+        "expected saved type refusal against old list: {bad_out}"
     );
 
-    // 3. Compatible release lists old v1 build 1 as store-only in one plain sentence and advances to build 2.
+    // 3. Compatible release lists the old build 1 as store-only in one plain sentence and advances to build 2.
     s.write(
         "main.drip",
         "saved count = 1\nscreen Home() { text(\"v2 {count}\") }\nfn main() { open(Home()) }\n",
@@ -915,9 +579,7 @@ fn project_with_drel_v1_releases_continues_cleanly() {
             && out2.contains("The store needs build 2:\n  an older Drip is inside, so only a new app from the store helps\n"),
         "unexpected release 2 output:\n{out2}"
     );
-    // Build 1's v1 file on disk stays untouched, and build 2 is written as DREL v2.
-    assert_eq!(&s.read("release/builds/1.list")[..8], b"DREL\x01\0\0\0");
-    assert_eq!(&s.read("release/builds/2.list")[..8], b"DREL\x02\0\0\0");
+    assert_eq!(s.read("release/builds/1.list"), old_bytes);
 
     // 4. Follow-up release ships OTA to build 2 (2.1) while keeping build 1 store-only (one plain sentence).
     s.write(
@@ -933,7 +595,7 @@ fn project_with_drel_v1_releases_continues_cleanly() {
         "unexpected release 3 output:\n{out3}"
     );
 
-    // 5. `drip rollback` succeeds cleanly while v1 build 1 is still in `release/builds/`.
+    // 5. `drip rollback` succeeds cleanly while the old build 1 is still in `release/builds/`.
     let (ok, back_out) = s.drip(&[
         "rollback",
         "main.drip",
@@ -944,6 +606,6 @@ fn project_with_drel_v1_releases_continues_cleanly() {
     ]);
     assert!(
         ok && back_out.contains("Over the air to build 2:"),
-        "rollback failed with v1 build 1 present:\n{back_out}"
+        "rollback failed with the old build 1 present:\n{back_out}"
     );
 }

@@ -2,19 +2,19 @@
 
 use crate::settings::Settings;
 use crate::{
-    Case, Effect, Exported, Field, Func, FuncCase, Given, Input, Ins, Is, Module, ModuleNeeds, Of,
-    Op, Part, Place, Record, Refused, Scope, ScopeState, Shape, Source, Start, Tell, To, Turn,
-    Type, Values, Was,
+    Case, Effect, Exported, Field, Func, FuncCase, Given, Input, Ins, Is, Module, Of, Op, Part,
+    Place, Record, Refused, Scope, ScopeState, Shape, Source, Start, Tell, To, Turn, Type, Values,
+    Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
 /// Module container format version. Bumped only when the container framing itself changes,
 /// not when an instruction, look field, setting, or engine effect is added.
 pub const FORMAT: u32 = 19;
-/// Trailing tagged section carrying engine capability needs.
-const TAG_NEEDS: u8 = 1;
-/// Trailing tagged section carrying exported pure functions for external callers.
-const TAG_EXPORTS: u8 = 2;
+/// The section with the functions for callers from outside.
+const EXPORTS: u8 = 1;
+/// A section from this number on says something that the module also runs without. Whoever doesn't know it skips it.
+const CAN_SKIP: u8 = 128;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -327,18 +327,6 @@ pub fn encode(module: &Module) -> Vec<u8> {
         u16_out(out, id);
         u32_out(out, value);
     });
-    if !module.needs.is_empty() {
-        let mut body = Vec::new();
-        body.extend(module.needs.whens.to_le_bytes());
-        list(&mut body, &module.needs.looks, u16_out);
-        list(&mut body, &module.needs.caps, |out, (name, digest)| {
-            text(out, name);
-            out.extend(digest.to_le_bytes());
-        });
-        out.push(TAG_NEEDS);
-        out.extend(fits!(body.len(), u32).to_le_bytes());
-        out.extend(body);
-    }
     if !module.exports.is_empty() {
         let mut body = Vec::new();
         list(&mut body, &module.exports, |out, exp| {
@@ -351,7 +339,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
             maybe(out, exp.result.as_ref(), u16_out);
             maybe(out, exp.error.as_ref(), u16_out);
         });
-        out.push(TAG_EXPORTS);
+        out.push(EXPORTS);
         out.extend(fits!(body.len(), u32).to_le_bytes());
         out.extend(body);
     }
@@ -525,11 +513,9 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
             }
             settings
         },
-        needs: ModuleNeeds::default(),
         exports: Vec::new(),
     };
     let mut module = module;
-    let mut seen_needs = false;
     let mut seen_exports = false;
     while r.at < bytes.len() {
         let [tag] = r.take()?;
@@ -543,26 +529,7 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
         };
         r.at += len;
         match tag {
-            TAG_NEEDS => {
-                if seen_needs {
-                    return Err(r.refused("a section is there twice"));
-                }
-                seen_needs = true;
-                let whens = u64::from_le_bytes(sub.take()?);
-                let looks = sub.list(2, Reader::u16)?;
-                if !looks.windows(2).all(|w| w[0] < w[1]) {
-                    return Err(sub.refused("looks aren't in order"));
-                }
-                let caps = sub.list(12, |r| Ok((r.text()?, u64::from_le_bytes(r.take()?))))?;
-                if !caps.windows(2).all(|w| w[0].0 < w[1].0) {
-                    return Err(sub.refused("capabilities aren't in order"));
-                }
-                if sub.at != len {
-                    return Err(sub.refused("something follows a section"));
-                }
-                module.needs = ModuleNeeds { whens, looks, caps };
-            }
-            TAG_EXPORTS => {
+            EXPORTS => {
                 if seen_exports {
                     return Err(r.refused("a section is there twice"));
                 }
@@ -584,6 +551,7 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 }
                 module.exports = exports;
             }
+            CAN_SKIP.. => {}
             _ => return Err(r.refused("a section is unknown")),
         }
     }
@@ -790,7 +758,6 @@ mod tests {
     fn sample() -> Module {
         Module {
             settings: Settings::default(),
-            needs: ModuleNeeds::default(),
             exports: Vec::new(),
             types: vec![
                 Type::Int,
@@ -1029,7 +996,6 @@ mod tests {
     fn has_the_bytes_of_the_document() {
         let module = Module {
             settings: Settings::default(),
-            needs: ModuleNeeds::default(),
             exports: Vec::new(),
             types: vec![Type::Map(3, 0x0102)],
             records: vec![Record {
@@ -1201,67 +1167,39 @@ mod tests {
 
     #[test]
     fn refuses_bytes_that_are_cut_or_go_on() {
-        let mut with_needs = sample();
-        with_needs.settings.memory = 256 * crate::settings::MB;
-        with_needs.needs = ModuleNeeds {
-            whens: 0b101,
-            looks: vec![0, 12, 41],
-            caps: vec![
-                ("draw.text".into(), 0x0102_0304_0506_0708),
-                ("look.pad".into(), 0x1122_3344_5566_7788),
-            ],
+        let exported = |name: &str| Exported {
+            name: name.into(),
+            start: 0,
+            inputs: vec![("x".into(), 0)],
+            result: Some(0),
+            error: None,
         };
-        assert_eq!(decode(&encode(&with_needs)), Ok(with_needs.clone()));
-        let section_start = encode(&Module {
-            needs: ModuleNeeds::default(),
-            ..with_needs.clone()
-        })
-        .len();
-        for bytes in [encode(&sample()), encode(&with_needs)] {
-            for end in 0..bytes.len() {
-                if bytes.len() > section_start && end == section_start {
-                    let without_needs = decode(&bytes[..end]).unwrap();
-                    assert!(without_needs.needs.is_empty());
-                } else {
-                    assert!(decode(&bytes[..end]).is_err(), "{end}");
-                }
-            }
-            let more = [&bytes[..], &[0]].concat();
-            assert_eq!(why(&more), "the bytes end too early");
-            let unknown_tag = [&bytes[..], &[99, 0, 0, 0, 0]].concat();
-            assert_eq!(why(&unknown_tag), "a section is unknown");
+        let mut module = sample();
+        module.settings.memory = 256 * crate::settings::MB;
+        let plain = encode(&module);
+        module.exports = vec![exported("a"), exported("b")];
+        let bytes = encode(&module);
+        assert_eq!(decode(&bytes), Ok(module.clone()));
+        for end in 0..bytes.len() {
+            assert_eq!(decode(&bytes[..end]).is_ok(), end == plain.len(), "{end}");
         }
-        // Duplicate `needs` section is refused.
-        let mut dup = encode(&with_needs);
-        let section = dup[section_start..].to_vec();
-        dup.extend_from_slice(&section);
-        assert_eq!(why(&dup), "a section is there twice");
-        // Trailing byte inside `needs` section is refused.
-        let mut extra = encode(&with_needs);
-        let len_at = section_start + 1;
-        let len = u32::from_le_bytes(extra[len_at..len_at + 4].try_into().unwrap());
-        extra[len_at..len_at + 4].copy_from_slice(&(len + 1).to_le_bytes());
-        extra.push(0);
-        assert_eq!(why(&extra), "something follows a section");
-        // Out-of-order looks and caps in `needs` are refused.
-        let bad_looks = Module {
-            needs: ModuleNeeds {
-                whens: 0,
-                looks: vec![12, 5],
-                caps: vec![],
-            },
-            ..Module::default()
-        };
-        assert_eq!(why(&encode(&bad_looks)), "looks aren't in order");
-        let bad_caps = Module {
-            needs: ModuleNeeds {
-                whens: 0,
-                looks: vec![],
-                caps: vec![("b".into(), 1), ("a".into(), 2)],
-            },
-            ..Module::default()
-        };
-        assert_eq!(why(&encode(&bad_caps)), "capabilities aren't in order");
+        assert_eq!(why(&[&bytes[..], &[0]].concat()), "the bytes end too early");
+        let section = &bytes[plain.len()..];
+        assert_eq!(
+            why(&[&bytes[..], section].concat()),
+            "a section is there twice"
+        );
+        // One that isn't known has to say that nobody needs it.
+        let new = |tag: u8| [&bytes[..], &[tag, 2, 0, 0, 0, 7, 7]].concat();
+        assert_eq!(why(&new(99)), "a section is unknown");
+        assert_eq!(decode(&new(200)), Ok(module.clone()));
+        let mut longer = bytes.clone();
+        let len_at = plain.len() + 1;
+        longer[len_at] += 1;
+        longer.push(0);
+        assert_eq!(why(&longer), "something follows a section");
+        module.exports.reverse();
+        assert_eq!(why(&encode(&module)), "exports aren't in order");
     }
 
     #[test]

@@ -890,7 +890,6 @@ mod tests {
     /// independent of `drip_code::FORMAT`, so a `FORMAT = 18` module reads them without loss.
     #[test]
     fn saved_values_from_v17_survive_update_to_format_18() {
-        use crate::capabilities::EngineCaps;
         use crate::saved::pretend::Pretend;
         use crate::saved::{Changes, Saved, ToyVault, Value as SavedValue};
         use drip_code::{Func, Ins, Op, Place, decode, encode};
@@ -1039,7 +1038,6 @@ mod tests {
             drip_code::FORMAT
         );
         let v18_module = check(decode(&v18_bytes).unwrap()).unwrap();
-        assert!(EngineCaps::current().check_module(&v18_module).is_ok());
 
         let reopened = Saved::in_memory(&disk, ToyVault::default()).unwrap();
         let mut entries: Entries = reopened

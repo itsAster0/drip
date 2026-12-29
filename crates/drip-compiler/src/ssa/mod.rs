@@ -130,10 +130,6 @@ pub struct Func {
     pub tells: bool,
     /// The types of what it gives, at most 8.
     pub results: Vec<u16>,
-    /// Permanent `Look` IDs emitted by this function, with the first source place.
-    pub looks: Vec<(u16, Place)>,
-    /// `Whens` bits emitted by this function, with the first source place.
-    pub whens: Vec<(u8, Place)>,
 
     pub values: Vec<Value>,
     /// Those that no block has any more stay here.

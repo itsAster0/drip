@@ -6,13 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use drip_code::can::Can;
+
 use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
 
 const START: &[u8; 4] = b"DREL";
-/// Version written by earlier builds before per-capability digests; tools and the server still read it.
-const LEGACY_VERSION: u32 = 1;
 /// Goes up only when older apps must not follow a list any more.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+/// The one before, which still said of each feature how it looked as a hash. No app and no release follows it, but the tools compare what
+/// it saved, so that nobody loses that with a new app.
+const BEFORE: u32 = 2;
 /// The signature was right, so it isn't damaged.
 const NEWER: &str = "it's for a newer app, which only the store has";
 /// How many types may be inside each other. Reading them uses the stack.
@@ -100,12 +103,15 @@ pub enum Kind {
     Tell,
     /// A bundled file in the APK: `fonts/<name>.ttf`, `pictures/<name>` or `icons/<name>.png`.
     Asset,
-    /// A VM instruction, by permanent name.
-    Op,
-    /// A `Look` field or `Whens` condition, by permanent name.
-    Look,
-    /// An app `Settings` entry, by permanent name.
-    Setting,
+    /// Something that the engine itself does, by the [key](drip_code::can::Can::key) of that.
+    Engine,
+}
+
+impl Kind {
+    /// Whether it can look different and still have the same name.
+    fn has_look(self) -> bool {
+        matches!(self, Kind::Effect | Kind::Part | Kind::Event | Kind::Tell)
+    }
 }
 
 /// What a feature looks like from the script.
@@ -113,29 +119,15 @@ pub enum Kind {
 pub struct Look {
     pub inputs: Vec<(String, Type)>,
     pub result: Type,
-    /// Shape digest for engine capabilities (from `parse_language_caps`), or 0 for plugins/assets/ops/code.
-    pub digest: u64,
 }
 
 impl Look {
     pub fn plain(inputs: Vec<(String, Type)>, result: Type) -> Self {
-        Self {
-            inputs,
-            result,
-            digest: 0,
-        }
+        Self { inputs, result }
     }
 
     pub fn empty() -> Self {
         Self::plain(vec![], Type::Nil)
-    }
-
-    pub fn with_digest(digest: u64) -> Self {
-        Self {
-            inputs: vec![],
-            result: Type::Nil,
-            digest,
-        }
     }
 }
 
@@ -184,9 +176,10 @@ impl fmt::Display for Feature {
             Kind::Part => write!(f, "the part {}", self.name),
             Kind::Event => write!(f, "the event {}", self.name),
             Kind::Asset => write!(f, "the file {}", self.name),
-            Kind::Op => write!(f, "the instruction {}", self.name),
-            Kind::Look => write!(f, "the look {}", self.name),
-            Kind::Setting => write!(f, "the setting {}", self.name),
+            Kind::Engine => match Can::all().iter().find(|it| it.key() == self.name) {
+                Some(can) => write!(f, "{can}"),
+                None => write!(f, "something newer in the engine"),
+            },
         }
     }
 }
@@ -228,18 +221,7 @@ impl List {
 
     /// Follows every rule that `decode` checks, or says which one is broken.
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
-        let mut out = self.write_version(VERSION);
-        out.bytes.extend(drip_code::exports::encode(&self.exports)?);
-        if out.bad_text {
-            return Err("a text or the key is empty or longer than 255 bytes");
-        }
-        List::decode(&out.bytes)?;
-        Ok(out.bytes)
-    }
-
-    /// Encodes in the earlier `DREL` v1 format (without per-feature shape digests).
-    pub fn encode_v1(&self) -> Result<Vec<u8>, &'static str> {
-        let mut out = self.write_version(LEGACY_VERSION);
+        let mut out = self.write();
         out.bytes.extend(drip_code::exports::encode(&self.exports)?);
         if out.bad_text {
             return Err("a text or the key is empty or longer than 255 bytes");
@@ -256,20 +238,8 @@ impl List {
         let types = self.types.iter().filter(|(name, _)| names.contains(*name));
         let mut can = Writer::default();
         can.types(types.collect::<Vec<_>>());
-        can.features_shape(&self.features);
+        can.features(&self.features);
         can.list(&self.permissions, |out, name| out.text(name));
-        let digests: Vec<_> = self
-            .features
-            .iter()
-            .filter(|(_, look)| look.digest != 0)
-            .collect();
-        if !digests.is_empty() {
-            can.list(&digests, |out, (feature, look)| {
-                out.bytes.push(feature.kind as u8);
-                out.text(&feature.name);
-                out.bytes.extend(look.digest.to_le_bytes());
-            });
-        }
         super::sha256(&can.bytes).to_string()[..16].into()
     }
 
@@ -295,10 +265,10 @@ impl List {
         names
     }
 
-    fn write_version(&self, version: u32) -> Writer {
+    fn write(&self) -> Writer {
         let mut out = Writer::default();
         out.bytes.extend(START);
-        out.bytes.extend(version.to_le_bytes());
+        out.bytes.extend(VERSION.to_le_bytes());
         out.text(&self.app);
         out.bytes.extend(self.number.to_le_bytes());
         out.text(&self.made_for);
@@ -306,11 +276,7 @@ impl List {
         out.bytes.extend(self.key.turn.to_le_bytes());
         out.short(&self.key.public);
         out.types(&self.types);
-        if version == VERSION {
-            out.features(&self.features);
-        } else {
-            out.features_shape(&self.features);
-        }
+        out.features(&self.features);
         out.list(&self.saved, |out, (name, ty)| {
             out.text(name);
             out.ty(ty);
@@ -349,11 +315,12 @@ impl List {
         if r.take()? != *START {
             return Err("this isn't a list");
         }
-        let has_digest = match u32::from_le_bytes(r.take()?) {
-            VERSION => true,
-            LEGACY_VERSION if tools => false,
+        let mut older = false;
+        match u32::from_le_bytes(r.take()?) {
+            VERSION => {}
+            BEFORE if tools => older = true,
             _ => return Err(NEWER),
-        };
+        }
         // The fields are read in the order in which they are written here.
         let list = List {
             app: r.text()?,
@@ -365,7 +332,13 @@ impl List {
                 public: r.short()?.into(),
             },
             types: r.sorted(|r| Ok((r.text()?, r.shape()?)))?,
-            features: r.sorted(|r| r.feature(has_digest))?,
+            features: r.sorted(|r| {
+                if older {
+                    r.older_feature()
+                } else {
+                    r.feature()
+                }
+            })?,
             saved: r.sorted(|r| Ok((r.text()?, r.ty(DEPTH)?)))?,
             gone: r.sorted(|r| Ok((r.text()?, ())))?.into_keys().collect(),
             hosts: r.sorted(|r| Ok((r.host()?, ())))?.into_keys().collect(),
@@ -448,28 +421,17 @@ impl Writer {
         });
     }
 
-    fn features_shape(&mut self, features: &BTreeMap<Feature, Look>) {
-        self.list(features, |out, (feature, look)| {
-            out.bytes.push(feature.kind as u8);
-            out.text(&feature.name);
-            out.list(&look.inputs, |out, (name, ty)| {
-                out.text(name);
-                out.ty(ty);
-            });
-            out.ty(&look.result);
-        });
-    }
-
     fn features(&mut self, features: &BTreeMap<Feature, Look>) {
         self.list(features, |out, (feature, look)| {
             out.bytes.push(feature.kind as u8);
             out.text(&feature.name);
-            out.list(&look.inputs, |out, (name, ty)| {
-                out.text(name);
-                out.ty(ty);
-            });
-            out.ty(&look.result);
-            out.bytes.extend(look.digest.to_le_bytes());
+            if feature.kind.has_look() {
+                out.list(&look.inputs, |out, (name, ty)| {
+                    out.text(name);
+                    out.ty(ty);
+                });
+                out.ty(&look.result);
+            }
         });
     }
 
@@ -609,7 +571,7 @@ impl<'a> Reader<'a> {
         Ok(items.into_iter().collect())
     }
 
-    fn feature(&mut self, has_digest: bool) -> Read<(Feature, Look)> {
+    fn kind_and_name(&mut self) -> Read<(Kind, String)> {
         let kind = match self.take()? {
             [0] => Kind::Code,
             [1] => Kind::Effect,
@@ -617,27 +579,44 @@ impl<'a> Reader<'a> {
             [3] => Kind::Event,
             [4] => Kind::Tell,
             [5] => Kind::Asset,
-            [6] => Kind::Op,
-            [7] => Kind::Look,
-            [8] => Kind::Setting,
+            [6] => Kind::Engine,
             _ => return Err(NEWER),
         };
-        let name = self.text()?;
+        Ok((kind, self.text()?))
+    }
+
+    fn look(&mut self) -> Read<Look> {
         let inputs = self.list(|r| Ok((r.text()?, r.ty(DEPTH)?)))?;
-        let result = self.ty(DEPTH)?;
-        let digest = if has_digest {
-            u64::from_le_bytes(self.take()?)
+        Ok(Look::plain(inputs, self.ty(DEPTH)?))
+    }
+
+    fn feature(&mut self) -> Read<(Feature, Look)> {
+        let (kind, name) = self.kind_and_name()?;
+        let look = if kind.has_look() {
+            self.look()?
         } else {
-            0
+            Look::empty()
         };
-        Ok((
-            Feature { kind, name },
-            Look {
-                inputs,
-                result,
-                digest,
-            },
-        ))
+        Ok((Feature { kind, name }, look))
+    }
+
+    fn older_feature(&mut self) -> Read<(Feature, Look)> {
+        let [kind] = *self.0.first_chunk().ok_or("it ends too early")?;
+        let own = (6..=8).contains(&kind);
+        let feature = if own {
+            self.0 = &self.0[1..];
+            let name = format!("{kind} {}", self.text()?);
+            Feature {
+                kind: Kind::Engine,
+                name,
+            }
+        } else {
+            let (kind, name) = self.kind_and_name()?;
+            Feature { kind, name }
+        };
+        let look = self.look()?;
+        self.take::<8>()?;
+        Ok((feature, look))
     }
 
     fn file(&mut self) -> Read<File> {
@@ -769,7 +748,6 @@ mod tests {
             Look {
                 inputs: vec![],
                 result: Type::Nil,
-                digest: 0,
             },
         );
         let bytes = with_font.encode().unwrap();
@@ -820,7 +798,6 @@ mod tests {
                 Look {
                     inputs: vec![("u".into(), Type::Opt(Type::Bool.into()))],
                     result: Type::Func(vec![Type::Num], Type::Nil.into()),
-                    digest: 0,
                 },
             )]),
             saved: BTreeMap::from([("s".into(), named("R"))]),
@@ -837,12 +814,12 @@ mod tests {
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[
-            b"DREL\x02\0\0\0",
+            b"DREL\x03\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
             b"\x01R\x02\x01\0\0\0\x01x\x0e\x02Id\x01",
-            b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0",
+            b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0",
             b"\x01\0\0\0\x01s\x0e\x01R",
             b"\x01\0\0\0\x01g",
             b"\x01\0\0\0\x04h.io",
@@ -868,12 +845,7 @@ mod tests {
                 let mut bad = bytes.clone();
                 bad[at] = other;
                 if let Ok(list) = List::decode(&bad) {
-                    let round = if bad.get(4..8) == Some(&LEGACY_VERSION.to_le_bytes()) {
-                        list.encode_v1().unwrap()
-                    } else {
-                        list.encode().unwrap()
-                    };
-                    assert_eq!(round, bad);
+                    assert_eq!(list.encode().unwrap(), bad);
                     read += 1;
                 }
             }
@@ -912,7 +884,7 @@ mod tests {
             ..sample()
         };
         assert_eq!(other.short_name(), name);
-        assert_eq!(name, "4f574d9d5db2548e");
+        assert_eq!(name, "3ad4eca956def9c3");
     }
 
     #[test]
@@ -1037,51 +1009,59 @@ mod tests {
     }
 
     #[test]
-    fn engine_feature_kinds_and_digests_round_trip() {
+    fn what_the_engine_does_has_only_a_name() {
         let mut build = sample();
-        let op = Feature {
-            kind: Kind::Op,
-            name: "AddI".into(),
+        let feature = |name: &str| Feature {
+            kind: Kind::Engine,
+            name: name.into(),
         };
-        let look = Feature {
-            kind: Kind::Look,
-            name: "pad".into(),
-        };
-        let setting = Feature {
-            kind: Kind::Setting,
-            name: "memory".into(),
-        };
-        build.features.insert(op.clone(), Look::empty());
-        build
-            .features
-            .insert(look.clone(), Look::with_digest(0x1234_5678_9abc_def0));
-        build
-            .features
-            .insert(setting.clone(), Look::with_digest(0x0fed_cba9_8765_4321));
+        let all = Can::all().iter().map(|it| feature(&it.key()));
+        build.features.extend(all.map(|it| (it, Look::empty())));
         let bytes = build.encode().unwrap();
         assert_eq!(List::decode(&bytes), Ok(build.clone()));
-        assert_eq!(op.to_string(), "the instruction AddI");
-        assert_eq!(look.to_string(), "the look pad");
-        assert_eq!(setting.to_string(), "the setting memory");
-
-        // Changing a digest changes short_name and causes Lack::Changed.
-        let mut changed = build.clone();
-        changed.features.get_mut(&look).unwrap().digest ^= 1;
-        assert_ne!(changed.short_name(), build.short_name());
-        assert_eq!(
-            crate::release::lacks(&build, &changed),
-            [crate::release::Lack::Changed(look.clone())]
-        );
+        let words = ["run SortL", "look blur", "when dark", "draw.wheel 3"]
+            .map(|it| feature(it).to_string());
+        let want = [
+            "the instruction SortL",
+            "the look `blur`",
+            "the look for `dark`",
+            "something newer in the engine",
+        ];
+        assert_eq!(words, want);
+        let mut older = build.clone();
+        older.features.remove(&feature("look blur"));
+        assert_ne!(older.short_name(), build.short_name());
+        let lacks = crate::release::lacks(&older, &build);
+        assert_eq!(lacks, [crate::release::Lack::Missing(feature("look blur"))]);
     }
 
     #[test]
-    fn version_1_lists_decode_for_tools_and_are_refused_by_phones() {
-        let list = sample();
-        let v1 = list.encode_v1().unwrap();
-        assert_eq!(&v1[..8], b"DREL\x01\0\0\0");
-        let decoded = List::decode(&v1).unwrap();
-        assert_eq!(decoded, list);
-        assert_eq!(decoded.short_name(), "4f574d9d5db2548e");
-        assert_eq!(List::for_phone(&v1), Err(NEWER));
+    fn the_tools_still_read_what_an_older_app_saved() {
+        let mut list = sample();
+        list.features.retain(|it, _| it.kind != Kind::Asset);
+        let mut old = list.encode().unwrap();
+        let mut types = Writer::default();
+        types.types(&list.types);
+        let found = old
+            .windows(types.bytes.len())
+            .position(|it| it == types.bytes);
+        let from = found.unwrap() + types.bytes.len();
+        let mut now = Writer::default();
+        now.features(&list.features);
+        let mut before = Writer::default();
+        before.list(&list.features, |out, (feature, look)| {
+            out.bytes.push(feature.kind as u8);
+            out.text(&feature.name);
+            out.list(&look.inputs, |out, (name, ty)| {
+                out.text(name);
+                out.ty(ty);
+            });
+            out.ty(&look.result);
+            out.bytes.extend([7; 8]);
+        });
+        old.splice(from..from + now.bytes.len(), before.bytes);
+        old[4] = 2;
+        assert_eq!(List::decode(&old), Ok(list));
+        assert_eq!(List::for_phone(&old), Err(NEWER));
     }
 }

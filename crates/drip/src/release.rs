@@ -5,8 +5,8 @@ use crate::app;
 use crate::assets;
 use crate::cli::{self, Rollout};
 use crate::lists::{
-    add_engine_effect, add_look_def, add_op, add_own, add_part, add_phone, add_prefix, add_saved,
-    add_setting_def, add_when_def, all_names, all_sources, at_default, phone_name, saved_names,
+    add_can, add_own, add_part, add_phone, add_prefix, add_saved, all_names, all_sources,
+    at_default, phone_name, saved_names,
 };
 use crate::load;
 use crate::native;
@@ -18,13 +18,14 @@ use crate::run::main_of;
 use crate::send::{self, make_waiting};
 use crate::server::Server;
 use crate::targets;
+use drip_code::can::Can;
+use drip_code::told::{FIELDS, field};
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::core_tree::Call;
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id, opens};
 use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
-use drip_engine::live::own_effects;
 use drip_engine::release::{
     Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
 };
@@ -528,6 +529,34 @@ fn refresh_inside(
     ))
 }
 
+/// What the engine has to do for `if has canvas` and the like, by the [name](Can::key) of that. Behind `has look.` is the name of a look.
+const GUARDS: [(&str, &[&str]); 11] = [
+    ("canvas", &["draw.canvas", "draw.shapes"]),
+    ("labels", &["draw.labels", "draw.anchors"]),
+    ("arranged", &["draw.arranged", "draw.placed"]),
+    ("shader", &["shader.def", "look fill 1"]),
+    ("hold", &["draw.hold"]),
+    ("slip", &["draw.slip", "slip.show"]),
+    ("Display.use", &["display.size"]),
+    ("on.back", &["on.back"]),
+    ("scroll.past", &["on.past"]),
+    ("scroll.turned", &["on.turned"]),
+    ("scroll.show", &["scroll.show"]),
+];
+
+/// What to write behind `if has` for an engine without this.
+fn guard_of(it: &Can) -> Option<String> {
+    let key = it.key();
+    let named = GUARDS.iter().find(|(_, needs)| needs.contains(&&*key));
+    match *it {
+        _ if named.is_some() => named.map(|it| it.0.into()),
+        Can::Look(id, 0, None) if id < field::SHARED => {
+            Some(format!("look.{}", FIELDS[usize::from(id)].name))
+        }
+        _ => None,
+    }
+}
+
 /// The app with what its plugins need.
 struct Scripts<'a> {
     app: &'a app::App,
@@ -665,21 +694,7 @@ impl<'a> Scripts<'a> {
             ..List::default()
         };
         add_own(&mut list, Kind::Code, drip_code::FORMAT.to_string());
-        for def in drip_code::caps::OP_DEFS {
-            add_op(&mut list, def.name);
-        }
-        for def in drip_code::caps::LOOK_IDS {
-            add_look_def(&mut list, def);
-        }
-        for def in drip_code::caps::WHENS_BITS {
-            add_when_def(&mut list, def);
-        }
-        for def in drip_code::caps::SETTING_IDS {
-            add_setting_def(&mut list, def);
-        }
-        for name in own_effects() {
-            add_engine_effect(&mut list, name);
-        }
+        Can::all().iter().for_each(|can| add_can(&mut list, can));
         let views = phones(self.typed).0.into_iter();
         for view in views.filter(|it| self.views.contains_key(&phone_name(self.typed, it))) {
             add_phone(&mut list, self.typed, &view);
@@ -793,47 +808,16 @@ impl<'a> Scripts<'a> {
             })
         };
         let has_cap = |cap: &str| {
-            let mut one = List::default();
-            match cap {
-                "canvas" => {
-                    add_engine_effect(&mut one, "draw.canvas");
-                    add_engine_effect(&mut one, "draw.shapes");
-                }
-                "labels" => {
-                    add_engine_effect(&mut one, "draw.labels");
-                    add_engine_effect(&mut one, "draw.anchors");
-                }
-                "arranged" => {
-                    add_engine_effect(&mut one, "draw.arranged");
-                    add_engine_effect(&mut one, "draw.placed");
-                }
-                "shader" => {
-                    add_engine_effect(&mut one, "shader.def");
-                    if let Some(def) = drip_code::caps::look_by_name("shader_fill") {
-                        add_look_def(&mut one, def);
-                    }
-                }
-                "hold" => add_engine_effect(&mut one, "draw.hold"),
-                "slip" => {
-                    add_engine_effect(&mut one, "draw.slip");
-                    add_engine_effect(&mut one, "slip.show");
-                }
-                "Display.use" => add_engine_effect(&mut one, "display.size"),
-                "on.back" => add_engine_effect(&mut one, "on.back"),
-                "scroll.past" => add_engine_effect(&mut one, "on.past"),
-                "scroll.turned" => add_engine_effect(&mut one, "on.turned"),
-                "scroll.show" => add_engine_effect(&mut one, "scroll.show"),
-                other => {
-                    if let Some(field) = other.strip_prefix("look.")
-                        && let Some(def) = drip_code::caps::look_by_name(field)
-                    {
-                        add_look_def(&mut one, def);
-                    } else {
-                        return false;
-                    }
-                }
+            let has = |name: &str| {
+                can.features.contains_key(&Feature {
+                    kind: Kind::Engine,
+                    name: name.into(),
+                })
+            };
+            match GUARDS.iter().find(|it| it.0 == cap) {
+                Some((_, needs)) => needs.iter().all(|it| has(it)),
+                None => cap.starts_with("look.") && has(&cap.replacen('.', " ", 1)),
             }
-            lacks(can, &one).is_empty()
         };
         let shown = self.app.shown();
         let errors = |errors: &[drip_compiler::Error]| {
@@ -887,130 +871,24 @@ impl<'a> Scripts<'a> {
             },
             "a newer module format is missing; ship a new app for the store to use it".into(),
         );
-        for (op, spot) in built.op_places() {
-            let name = drip_code::caps::op_name(op);
-            add_op(&mut list, name);
-            lack_notes
-                .entry(Feature {
-                    kind: Kind::Op,
-                    name: name.into(),
-                })
-                .or_insert_with(|| {
-                    format!(
-                        "the instruction {name} is missing{}; ship a new app for the store to use it",
-                        spot_at(spot)
-                    )
-                });
-        }
-        for (&id, &spot) in built.look_places() {
-            if let Some(def) = drip_code::caps::look_by_id(id) {
-                add_look_def(&mut list, def);
-                let fix = if def.slot.is_some() {
-                    format!(
-                        "wrap it in `if has look.{} {{ .. }} else {{ .. }}` or ship a new app for the store",
-                        def.name
-                    )
-                } else if def.name == "shader_fill" {
-                    "wrap it in `if has shader { .. } else { .. }` or ship a new app for the store"
-                        .into()
-                } else {
-                    "ship a new app for the store to use it".into()
-                };
-                lack_notes
-                    .entry(Feature {
-                        kind: Kind::Look,
-                        name: def.name.into(),
-                    })
-                    .or_insert_with(|| {
-                        format!("the look {} is missing{}; {fix}", def.name, spot_at(spot))
-                    });
-            }
-        }
-        for (&bit, &spot) in built.when_places() {
-            if let Some(def) = drip_code::caps::when_by_bit(bit) {
-                add_when_def(&mut list, def);
-                let name = format!("when.{}", def.name);
-                lack_notes
-                    .entry(Feature {
-                        kind: Kind::Look,
-                        name: name.clone(),
-                    })
-                    .or_insert_with(|| {
-                        format!(
-                            "the look {name} is missing{}; ship a new app for the store to use it",
-                            spot_at(spot)
-                        )
-                    });
-            }
-        }
-        for name in built.module.settings.custom_names() {
-            if let Some(def) = drip_code::caps::setting_by_name(name) {
-                add_setting_def(&mut list, def);
-                lack_notes
-                    .entry(Feature {
-                        kind: Kind::Setting,
-                        name: def.name.into(),
-                    })
-                    .or_insert_with(|| {
-                        format!(
-                            "the setting {} is missing; ship a new app for the store to use it",
-                            def.name
-                        )
-                    });
-            }
+        for (it, spot) in built.engine_needs() {
+            add_can(&mut list, &it);
+            let fix = match guard_of(&it) {
+                Some(guard) => format!(
+                    "wrap it in `if has {guard} {{ .. }} else {{ .. }}` or ship a new app for the store"
+                ),
+                None => "ship a new app for the store to use it".into(),
+            };
+            let feature = Feature {
+                kind: Kind::Engine,
+                name: it.key(),
+            };
+            let spot = spot.map_or(String::new(), spot_at);
+            lack_notes.insert(feature, format!("{it} is missing{spot}; {fix}"));
         }
         let (mut uses, mut lost) = (vec![], vec![]);
         for ask in built.asks() {
             let Some(part) = ask.of else {
-                add_engine_effect(&mut list, &ask.name);
-                let fix = match ask.name.as_str() {
-                    "draw.canvas" | "draw.shapes" => {
-                        "wrap it in `if has canvas { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "draw.labels" | "draw.anchors" => {
-                        "wrap it in `if has labels { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "draw.arranged" | "draw.placed" => {
-                        "wrap it in `if has arranged { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "shader.def" => {
-                        "wrap it in `if has shader { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "draw.hold" => {
-                        "wrap it in `if has hold { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "draw.slip" | "slip.show" => {
-                        "wrap it in `if has slip { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "display.size" => {
-                        "wrap it in `if has Display.use { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "on.back" => {
-                        "wrap it in `if has on.back { .. }` or ship a new app for the store"
-                    }
-                    "on.past" => {
-                        "wrap it in `if has scroll.past { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "on.turned" => {
-                        "wrap it in `if has scroll.turned { .. } else { .. }` or ship a new app for the store"
-                    }
-                    "scroll.show" => {
-                        "wrap it in `if has scroll.show { .. } else { .. }` or ship a new app for the store"
-                    }
-                    _ => "ship a new app for the store to use it",
-                };
-                lack_notes
-                    .entry(Feature {
-                        kind: Kind::Effect,
-                        name: ask.name.clone(),
-                    })
-                    .or_insert_with(|| {
-                        format!(
-                            "the effect {} is missing{}; {fix}",
-                            ask.name,
-                            spot_at(ask.place)
-                        )
-                    });
                 continue;
             };
             if let Some((input, place)) = blocked.borrow().get(&part) {

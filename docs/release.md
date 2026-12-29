@@ -16,14 +16,14 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 2 (tools and the server also still read version 1 from earlier builds and releases) |
+| Start | `DREL`, then the version as `u32`, 3. The tools also read version 2, only to see what an app saved |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
 | Date | When it was made, in seconds since 1970, as `u64` |
 | First key | How often it was replaced (its turn) as `u32`, then the length of the public key as one byte, and the key |
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
-| Features | A list: kind (module format 0, effect 1, part 2, event 3, effect that is only told 4, bundled file 5, instruction 6, look or `when` 7, setting 8), name, a list of inputs (name, type), the type of the result, and a shape digest as `u64` (non-zero for engine capabilities; 0 for plugins, assets, instructions and module format) |
+| Features | A list: kind (module format 0, effect 1, part 2, event 3, effect that is only told 4, bundled file 5, [something that the engine does](shapes.md) 6), name, a list of inputs (name, type), and the type of the result |
 | Saved values | A list: name, type |
 | Gone | A list of names of saved values that may leave the phone. One that is among those above too is a name from before |
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
@@ -246,8 +246,8 @@ release says, and `check` runs after every edit and stays quick.
 - **Without `else`, everything stops** and the message names the build and the line. An `on Push.opened` for an effect that a build lacks
   is left out in silence, because it can never happen there, and nobody could write `has` around it.
 - **An app starts at its `fn main()`**, which opens the first screen.
-- **What the engine itself does is in the lists too**, such as `every` and each part that can be drawn. So a build with an older engine never
-  gets a screen that it can't draw.
+- **What the engine itself does is in the lists too**, such as `every` and each part with its inputs. So a build with an older engine never
+  gets [a screen that it can't draw](shapes.md).
 - **An effect has no version number.** What it looks like is compared, as for [`has`](design.md#when-a-plugin-adds-native-code).
 - When a build has an effect but not a permission that it needs by now, the build gets no release, and the message says so.
 
@@ -258,7 +258,7 @@ Bundled files in `fonts/*.ttf`, `pictures/*` and `icons/*.png` live inside the A
 | Way | Gains | Costs |
 |---|---|---|
 | **Carry them over the air** in the release | Adding a font, picture or icon needs no store build | Breaks the rule that over-the-air updates carry only small bytecode modules (27–124 kB) and so need no Wi-Fi-only switch; slows every cold start because `Releases::start` hashes every release file; adds asset-path mapping in `List` and Android's `Texts.kt`/`ImagePart.kt`; keeps old media in `release/server/files` for rollback; dynamic names still cannot tell which files to ship |
-| **Keep them in the APK** and list them as capabilities (`Kind::Asset`) | Over-the-air updates stay tiny and cold starts stay fast; uses the existing build-capability check, `short_name`, phone-side `lacks` and `has`; no runtime asset loader changes | Adding, removing or replacing a bundled file needs a store build (media that changes often already comes over HTTP via plugins) |
+| **Keep them in the APK** and list them as features (`Kind::Asset`) | Over-the-air updates stay tiny and cold starts stay fast; uses the check of a build that is there, `short_name`, phone-side `lacks` and `has`; no runtime asset loader changes | Adding, removing or replacing a bundled file needs a store build (media that changes often already comes over HTTP via plugins) |
 
 **Choice: keep them in the APK and put each bundled file in the build's list.**
 

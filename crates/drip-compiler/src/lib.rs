@@ -41,7 +41,7 @@ pub use assets::{AssetUse, named_assets};
 pub use at::{Choice, Fit, Place, at, choices};
 pub use build::{
     Ask, Built, Run, SavedType, build, build_exports, build_for, build_for_assets, build_for_caps,
-    build_for_prefixes, build_to_run, cannot_run, language_caps, saved,
+    build_for_prefixes, build_to_run, cannot_run, saved,
 };
 pub use check::{Checked, Source, Written, check, closest};
 pub use docs::{Docs, Offer, built_in, docs};

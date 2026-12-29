@@ -575,12 +575,15 @@ pub(crate) fn code_of(list: &List) -> Option<&str> {
         .map(|f| f.name.as_str())
 }
 
-/// Whether a feature belongs to the Drip engine rather than an app plugin or bundled file.
+/// Whether a feature comes with Drip and not with a plugin or a file of the app. The effects of the language have no file in front.
 fn is_engine_feature(feature: &Feature) -> bool {
-    matches!(
-        feature.kind,
-        Kind::Code | Kind::Op | Kind::Look | Kind::Setting
-    ) || drip_engine::capabilities::is_engine_cap(&feature.name)
+    match feature.kind {
+        Kind::Code | Kind::Engine => true,
+        Kind::Effect | Kind::Part | Kind::Event | Kind::Tell => {
+            feature.name.starts_with(|it: char| it.is_ascii_uppercase())
+        }
+        Kind::Asset => false,
+    }
 }
 
 /// Why `new` has to go to the store when `old` is there. Engine-only changes do not force a store

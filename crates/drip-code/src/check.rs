@@ -76,16 +76,6 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     let refused = |func, at| move |why| Refused { func, at, why };
     need(module.settings.valid(), "invalid app limits").map_err(refused(0, 0))?;
     need(
-        module.needs.looks.windows(2).all(|w| w[0] < w[1]),
-        "looks aren't in order",
-    )
-    .map_err(refused(0, 0))?;
-    need(
-        module.needs.caps.windows(2).all(|w| w[0].0 < w[1].0),
-        "capabilities aren't in order",
-    )
-    .map_err(refused(0, 0))?;
-    need(
         module.exports.windows(2).all(|w| w[0].name < w[1].name),
         "exports aren't in order",
     )
@@ -1289,7 +1279,6 @@ mod tests {
         code.extend([one, ins(Op::Stop, 0, 0, 0, 0)]);
         Module {
             settings: Default::default(),
-            needs: Default::default(),
             exports: Vec::new(),
             types: vec![
                 Type::Int,

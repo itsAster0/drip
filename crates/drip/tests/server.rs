@@ -1164,60 +1164,52 @@ sys.exit(proc.wait())
 }
 
 #[test]
-fn drel_v1_releases_send_and_sync_between_developers() {
-    let place = Place::new("drel-v1-sync");
+fn releases_of_an_older_format_sync_between_developers() {
+    let place = Place::new("older-format-sync");
     let ann = place.with_login("Ann");
     ann.good("release app.drip AndroidManifest.xml --yes");
 
-    // Rewrite build 1 and sent 1 into authentic DREL v1 bytes (Kind::Code("17"), no digests).
-    let v2_b1 = List::decode(&ann.read("release/builds/1.list")).unwrap();
-    let old_short = v2_b1.short_name();
-    let mut v1_b1 = v2_b1.clone();
-    v1_b1
-        .features
-        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
-    for look in v1_b1.features.values_mut() {
-        look.digest = 0;
-    }
-    v1_b1.features.insert(
+    // As if build 1 came from an older Drip.
+    let now = List::decode(&ann.read("release/builds/1.list")).unwrap();
+    let old_short = now.short_name();
+    let mut old = now.clone();
+    old.features
+        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Engine));
+    old.features.insert(
         Feature {
             kind: Kind::Code,
             name: "17".into(),
         },
         Look::empty(),
     );
-    let v1_short = v1_b1.short_name();
-    v1_b1.made_for = v1_short.clone();
-    let v1_b1_bytes = v1_b1.encode_v1().unwrap();
-    assert_eq!(&v1_b1_bytes[..8], b"DREL\x01\0\0\0");
+    let short = old.short_name();
+    old.made_for = short.clone();
+    let old_bytes = old.encode().unwrap();
 
-    let mut v1_sent1 =
+    let mut old_sent =
         List::decode(&ann.read(&format!("release/sent/1-{old_short}.list"))).unwrap();
-    v1_sent1
+    old_sent
         .features
-        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
-    for look in v1_sent1.features.values_mut() {
-        look.digest = 0;
-    }
-    v1_sent1.features.insert(
+        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Engine));
+    old_sent.features.insert(
         Feature {
             kind: Kind::Code,
             name: "17".into(),
         },
         Look::empty(),
     );
-    v1_sent1.made_for = v1_short.clone();
-    let v1_sent1_bytes = v1_sent1.encode_v1().unwrap();
+    old_sent.made_for = short.clone();
+    let sent_bytes = old_sent.encode().unwrap();
     let _ = std::fs::remove_file(ann.0.join(format!("release/sent/1-{old_short}.list")));
-    std::fs::write(ann.0.join("release/builds/1.list"), &v1_b1_bytes).unwrap();
-    std::fs::write(ann.0.join("release/app/release.list"), &v1_b1_bytes).unwrap();
+    std::fs::write(ann.0.join("release/builds/1.list"), &old_bytes).unwrap();
+    std::fs::write(ann.0.join("release/app/release.list"), &old_bytes).unwrap();
     std::fs::write(
-        ann.0.join(format!("release/sent/1-{v1_short}.list")),
-        &v1_sent1_bytes,
+        ann.0.join(format!("release/sent/1-{short}.list")),
+        &sent_bytes,
     )
     .unwrap();
 
-    // Ann sends release 1 (v1) and creates + sends release 2 (v2 build 2).
+    // Ann sends release 1  and creates + sends release 2 for build 2.
     ann.write("app.drip", &script(2));
     let sent = ann.good(SEND);
     assert!(
@@ -1227,7 +1219,7 @@ fn drel_v1_releases_send_and_sync_between_developers() {
         "{sent}"
     );
 
-    // Ben (fresh checkout with same keys) syncs both releases and keeps v1 bytes verbatim.
+    // Ben (fresh checkout with same keys) syncs both releases and keeps the very bytes.
     let ben = place.with_login("Ben");
     std::fs::copy(
         ann.0.join(".keys/release.pem"),
@@ -1245,14 +1237,13 @@ fn drel_v1_releases_send_and_sync_between_developers() {
             && synced.contains("Gets release 2, version 2.0"),
         "{synced}"
     );
-    assert_eq!(ben.read("release/builds/1.list"), v1_b1_bytes);
+    assert_eq!(ben.read("release/builds/1.list"), old_bytes);
     assert_eq!(
-        ben.read(&format!("release/sent/1-{v1_short}.list")),
-        v1_sent1_bytes
+        ben.read(&format!("release/sent/1-{short}.list")),
+        sent_bytes
     );
-    assert_eq!(&ben.read("release/builds/2.list")[..8], b"DREL\x02\0\0\0");
 
-    // A second `drip sync` sees identical SHA-256 hashes for both v1 and v2 lists.
+    // A second `drip sync` sees identical SHA-256 hashes for both.
     let again = ben.good(SYNC);
     assert!(again.contains("Everything is here and there"), "{again}");
 }

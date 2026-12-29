@@ -1,19 +1,12 @@
 //! From the tree with types to what the list of a release says about it.
 
-use drip_code::caps::{LookDef, SettingDef, WhenDef};
+use drip_code::can::Can;
 use drip_compiler::SavedType;
 use drip_compiler::core_tree::{Expr, ExprKind, Piece};
 use drip_compiler::native::Phone;
-use drip_compiler::typed::{self, App, DeclKind, EffectKind, From, Id, Input, opens};
+use drip_compiler::typed::{self, App, DeclKind, EffectKind, Id, Input, opens};
 use drip_engine::release::{Feature, Field, Kind, List, Look, Shape, Type};
 use std::iter;
-
-fn cap_digest(key: &str) -> u64 {
-    *drip_compiler::language_caps()
-        .digests
-        .get(key)
-        .unwrap_or_else(|| panic!("engine capability `{key}` has no digest in language_caps()"))
-}
 
 /// Adds a part of an effect with what it looks like.
 pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
@@ -25,21 +18,6 @@ pub fn add_prefix(list: &mut List, app: &App, effect: Id, part: usize, count: us
         return;
     };
     let name = app.effect_name(effect, part);
-    if app.files[app.decls[effect].file].from == From::Language {
-        let kind = match &calls[part].kind {
-            EffectKind::Call { told: true, .. } => Kind::Tell,
-            EffectKind::Call { told: false, .. } => Kind::Effect,
-            EffectKind::Event(_) => Kind::Event,
-        };
-        list.features.insert(
-            Feature {
-                kind,
-                name: name.clone(),
-            },
-            Look::with_digest(cap_digest(&name)),
-        );
-        return;
-    }
     let (kind, look) = match &calls[part].kind {
         EffectKind::Call {
             inputs,
@@ -94,63 +72,9 @@ pub fn add_own(list: &mut List, kind: Kind, name: String) {
     list.features.insert(Feature { kind, name }, look);
 }
 
-/// Records one VM instruction by permanent name.
-pub fn add_op(list: &mut List, name: &str) {
-    list.features.insert(
-        Feature {
-            kind: Kind::Op,
-            name: name.into(),
-        },
-        Look::empty(),
-    );
-}
-
-/// Records one permanent `Look` field or special look entry with its canonical shape digest.
-pub fn add_look_def(list: &mut List, def: &LookDef) {
-    let digest = cap_digest(&format!("look:{}", def.name));
-    list.features.insert(
-        Feature {
-            kind: Kind::Look,
-            name: def.name.into(),
-        },
-        Look::with_digest(digest),
-    );
-}
-
-/// Records one `Whens` bit by permanent name with its canonical shape digest.
-pub fn add_when_def(list: &mut List, def: &WhenDef) {
-    let digest = cap_digest(&format!("when:{}", def.name));
-    list.features.insert(
-        Feature {
-            kind: Kind::Look,
-            name: format!("when.{}", def.name),
-        },
-        Look::with_digest(digest),
-    );
-}
-
-/// Records one `Settings` field by permanent name with its canonical shape digest.
-pub fn add_setting_def(list: &mut List, def: &SettingDef) {
-    let digest = cap_digest(&format!("setting:{}", def.name));
-    list.features.insert(
-        Feature {
-            kind: Kind::Setting,
-            name: def.name.into(),
-        },
-        Look::with_digest(digest),
-    );
-}
-
-/// Records an internal engine effect/part with its canonical shape digest.
-pub fn add_engine_effect(list: &mut List, name: &str) {
-    let digest = cap_digest(name);
-    list.features.insert(
-        Feature {
-            kind: Kind::Effect,
-            name: name.into(),
-        },
-        Look::with_digest(digest),
-    );
+/// Something that the engine itself does.
+pub fn add_can(list: &mut List, can: &Can) {
+    add_own(list, Kind::Engine, can.key());
 }
 
 /// Adds these `saved` with their types. Their names have all that the phone finds a value by. A name from before is there with the type

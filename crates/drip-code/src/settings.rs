@@ -76,29 +76,14 @@ impl Settings {
 
     /// Non-default settings as `(id, value)` pairs in strictly increasing ID order.
     pub fn custom_pairs(self) -> Vec<(u16, u32)> {
-        let default = Self::default().fields();
-        let mut out = Vec::new();
-        for (idx, &(_, value, _, _)) in self.fields().iter().enumerate() {
-            if value != default[idx].1 {
-                let id = crate::caps::SETTING_IDS[idx].id;
-                out.push((id, value));
-            }
-        }
-        out
-    }
-
-    /// Names of settings that differ from the defaults, in ID order.
-    pub fn custom_names(self) -> Vec<&'static str> {
-        let default = Self::default().fields();
-        self.fields()
-            .iter()
-            .enumerate()
-            .filter(|&(idx, &(_, value, _, _))| value != default[idx].1)
-            .map(|(idx, _)| crate::caps::SETTING_IDS[idx].name)
+        let usual = Self::default().fields();
+        let own = (0..).zip(self.fields().into_iter().zip(usual));
+        own.filter(|(_, (own, usual))| own.1 != usual.1)
+            .map(|(id, (own, _))| (id, own.1))
             .collect()
     }
 
-    /// Sets one field by its permanent ID in `caps::SETTING_IDS`.
+    /// Sets one field by its place in [`fields`](Self::fields).
     pub fn set_by_id(&mut self, id: u16, value: u32) -> Result<(), &'static str> {
         match id {
             0 => self.memory = value,

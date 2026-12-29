@@ -3,9 +3,6 @@
 use super::sources::Own;
 use super::*;
 use crate::native::{content, named_inputs};
-use drip_code::caps::{
-    LOOK_DYNAMIC_FILL, LOOK_MARK, LOOK_SHADER_FILL, LOOK_SHARED, look_id, when_bit,
-};
 use drip_code::told::{
     self, EACH_VALUE, FILL_CASE, FILL_COLOR, FILL_SHADER, NAMED, SITE, VALUES, field,
 };
@@ -558,14 +555,10 @@ impl<'t> Lower<'t> {
         for (field, value) in &call.looks {
             inputs.extend(self.look_value(*field, value));
         }
-        let keys = [
-            (&call.shared, field::SHARED, LOOK_SHARED),
-            (&call.mark, field::MARK, LOOK_MARK),
-        ];
-        for (value, field, noted) in keys {
+        let keys = [(&call.shared, field::SHARED), (&call.mark, field::MARK)];
+        for (value, field) in keys {
             if let Some(value) = value {
                 let ty = self.types.stored(&value.ty);
-                self.note_look(noted, value.span);
                 let slots = self.expr_as(value, &ty);
                 inputs.extend(look_slots(field, slots));
             }
@@ -970,8 +963,6 @@ impl<'t> Lower<'t> {
             unreachable!("the language says what a look can set");
         };
         let field_name = &*fields[field].name;
-        let id =
-            look_id(field_name).expect("every `Look` field has a permanent ID in `caps::LOOK_IDS`");
         let at = told::field_named(field_name).expect("the engine knows each field");
         let at = told::slot(at.id, 0);
         if field_name == "fill" {
@@ -979,16 +970,13 @@ impl<'t> Lower<'t> {
             if let ExprKind::Case { case: 0, values } = &value.kind
                 && values.len() == 1
             {
-                self.note_look(id, value.span);
                 let color = self.expr_as(&values[0], &Type::Int)[0];
                 return vec![(at + FILL_COLOR, Say::Slot(color))];
             }
             if let ExprKind::Shader(shader) = &value.kind {
-                self.note_look(LOOK_SHADER_FILL, value.span);
                 let spec = self.lower_shader_spec(shader);
                 return vec![(at + FILL_SHADER, Say::Slot(spec))];
             }
-            self.note_look(LOOK_DYNAMIC_FILL, value.span);
             let ty = self.types.stored(&fields[field].ty);
             let Type::Named(id, of) = &ty else {
                 unreachable!("Look.fill is Brush");
@@ -1005,7 +993,6 @@ impl<'t> Lower<'t> {
                 (at + FILL_CASE, Say::Slot(open[0])),
             ];
         }
-        self.note_look(id, value.span);
         let ty = self.types.stored(&fields[field].ty);
         let own = match self.with_finger(value, &ty) {
             Some(own) => own,
@@ -1346,8 +1333,7 @@ impl<'t> Lower<'t> {
                     self.tell_at("look.set", inputs, vec![]);
                 }
                 Entry::When(name, entries) => {
-                    let bit = when_bit(name).expect("the checker knows the same names");
-                    self.note_when(bit, self.f.place.span);
+                    let bit = told::when(name).expect("the checker knows the same names");
                     self.entries(entries, when | 1 << bit);
                 }
             }

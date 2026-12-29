@@ -27,9 +27,9 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `texts` | A list of texts |
 | `funcs` | A list. Each has the parts below |
 | `settings` | A list of non-default `(id: u16, value: u32)` pairs in strictly increasing `id` order |
-| Trailing sections | Zero or more tagged sections: `tag` as `u8`, byte length as `u32`, then payload. Tag `1` (`needs`) carries `whens` as `u64`, sorted `looks` as a list of `u16`, and sorted `caps` as a list of `(name, digest: u64)`. Tag `2` (`exports`) carries a sorted list of exported pure functions for [embedding](embed.md): `name`, `start` as `u32`, `inputs` as a list of `(name, shape: u16)`, `result` as 0 or 1 + `u16`, and `error` as 0 or 1 + `u16`. Unknown or duplicate tags are refused |
+| Sections | Any number of them, each as `tag` as `u8`, its length in bytes as `u32`, and that. Tag 1 are the functions for [callers from outside](embed.md), as a list by name: `name`, `start` as `u32`, `inputs` as a list of `(name, shape: u16)`, `result` as 0 or 1 + `u16`, and `error` as 0 or 1 + `u16`. **A tag from 128 on says something that the module also runs without**, so whoever doesn't know it skips it. Any other one that isn't known is refused |
 
-[Limits](settings.md) have permanent IDs in `drip-code/src/caps.rs` (`memory` 0 through `display limit` 12). The reader checks bounds and relationships.
+[Limits](settings.md) have permanent numbers in `drip-code/src/settings.rs` (`memory` 0 through `display limit` 12). The reader checks bounds and relationships.
 Values belong to the release and never enter the short name of a build.
 
 | Case of a shape | Bytes |

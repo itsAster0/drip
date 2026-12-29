@@ -68,8 +68,8 @@ and can be used in any order.
 ## 5. How the compiler talks to the engine
 
 - [ ] Fixed numbers and types instead of long rows of inputs, and no text that is taken apart again while drawing
-- [ ] The engine says itself what it can do
-- [ ] A part of a module that an engine doesn't know and doesn't need is skipped
+- [x] The engine says itself [what it can do](shapes.md)
+- [x] A part of a module that an engine doesn't know and doesn't need is skipped
 - [ ] Fewer instructions in the module. The interpreter joins the ones that often follow each other when it loads them
 - [ ] `unsafe` only in small files of its own. Each one says why it's safe, and has tests for its edges
 

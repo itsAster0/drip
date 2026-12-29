@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::list::{Feature, Field, List, Shape, Type};
+use super::list::{Feature, Field, Kind, List, Shape, Type};
 
 /// Something that a release uses and a build doesn't have.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -27,16 +27,29 @@ impl fmt::Display for Lack {
 /// Everything that `release` uses and `build` can't do.
 pub fn lacks(build: &List, release: &List) -> Vec<Lack> {
     let mut out = Vec::new();
+    // Without a part of the engine, an input of it is missing too, and says nothing more. In the list it comes after it.
+    let mut part = None;
     for (feature, wanted) in &release.features {
         let Some(look) = build.features.get(feature) else {
+            if feature.kind == Kind::Engine {
+                let of_part = |it: &&str| {
+                    feature
+                        .name
+                        .strip_prefix(*it)
+                        .is_some_and(|it| it.starts_with(' '))
+                };
+                if part.as_ref().is_some_and(of_part) {
+                    continue;
+                }
+                part = Some(&*feature.name);
+            }
             out.push(Lack::Missing(feature.clone()));
             continue;
         };
         let mut compare = Compare::new(build, release, false);
         let names = |inputs: &[(String, Type)]| inputs.iter().map(|i| i.0.clone()).collect();
         let (old, new): (Vec<_>, Vec<_>) = (names(&look.inputs), names(&wanted.inputs));
-        let same = look.digest == wanted.digest
-            && old == new
+        let same = old == new
             && look
                 .inputs
                 .iter()
@@ -217,8 +230,6 @@ mod tests {
             changed(&|l| look(l, &|g| g.inputs[0].0 = "to".into())),
             different
         );
-        // Same shape, changed digest -> counts as changed.
-        assert_eq!(changed(&|l| look(l, &|g| g.digest = 2)), different);
         // `Page` is what both give back, and `Link` is inside that.
         let post = Lack::Changed(feature(Kind::Effect, "Http.post"));
         let both = [different[0].clone(), post];
@@ -231,7 +242,6 @@ mod tests {
         let nothing = Look {
             inputs: vec![],
             result: Type::Nil,
-            digest: 0,
         };
         assert_eq!(
             changed(&|l| _ = l.features.insert(scan.clone(), nothing.clone())),

@@ -48,7 +48,6 @@ fn gives(result: Type) -> Look {
     Look {
         inputs: vec![],
         result,
-        digest: 0,
     }
 }
 
@@ -97,7 +96,7 @@ fn http(number: u64) -> App {
             app: "in.vitap.mate".into(),
             number,
             key: key(0, b"first"),
-            features: BTreeMap::from([(effect("Http.get"), gives(Type::Text))]),
+            features: BTreeMap::from([(effect("http.Http.get"), gives(Type::Text))]),
             saved: BTreeMap::from([("app.dark".into(), Type::Bool)]),
             hosts: BTreeSet::from(["vtop.vitap.ac.in".into()]),
             permissions: BTreeSet::from(["INTERNET".into()]),
@@ -114,7 +113,7 @@ fn http(number: u64) -> App {
 fn with_camera(mut app: App) -> App {
     app.list
         .features
-        .insert(effect("Camera.scan"), gives(Type::Text));
+        .insert(effect("camera.Camera.scan"), gives(Type::Text));
     app.list.permissions.insert("CAMERA".into());
     app.native.insert("camera".into(), sha256(b"camera"));
     app
@@ -124,13 +123,13 @@ fn build(number: u32, app: App) -> Build {
     Build { number, app }
 }
 
-/// Stands for the compiler: `if has Camera.scan { .. } else { .. }` in the second of three modules.
+/// Stands for the compiler: `if has camera.Camera.scan { .. } else { .. }` in the second of three modules.
 fn scanner(can: &List) -> Result<Made, String> {
     let mut list = http(0).list;
-    let has = can.features.contains_key(&effect("Camera.scan"));
+    let has = can.features.contains_key(&effect("camera.Camera.scan"));
     if has {
         list.features
-            .insert(effect("Camera.scan"), gives(Type::Text));
+            .insert(effect("camera.Camera.scan"), gives(Type::Text));
         list.permissions.insert("CAMERA".into());
     }
     Ok(Made {
@@ -274,10 +273,10 @@ fn the_store_is_only_for_what_needs_it() {
     let mut newer_engine = http(0);
     newer_engine.list.features.insert(
         Feature {
-            kind: Kind::Look,
-            name: "blur".into(),
+            kind: Kind::Engine,
+            name: "look blur".into(),
         },
-        Look::with_digest(1),
+        Look::empty(),
     );
     let unused = plan(&builds, &newer_engine, &[], scanner).unwrap();
     assert!(unused.store.is_none());
@@ -286,17 +285,17 @@ fn the_store_is_only_for_what_needs_it() {
         let mut made = scanner(can)?;
         made.list.features.insert(
             Feature {
-                kind: Kind::Look,
-                name: "blur".into(),
+                kind: Kind::Engine,
+                name: "look blur".into(),
             },
-            Look::with_digest(1),
+            Look::empty(),
         );
         Ok(made)
     };
     let used = plan(&builds, &newer_engine, &[], uses_blur).unwrap();
     assert!(used.store.is_some());
     assert!(!used.newer_engine);
-    assert!(used.to_string().contains("the look blur is missing"));
+    assert!(used.to_string().contains("the look `blur` is missing"));
     // Both at once.
     assert_eq!(
         message(&with_camera(http(0)), scanner),
@@ -305,7 +304,7 @@ fn the_store_is_only_for_what_needs_it() {
          Over the air to builds 40, 41: 3 files, {three} bytes\n\
          The store needs build 42:\n  \
            the native half of camera is new\n  \
-           the effect Camera.scan is new\n  \
+           the effect camera.Camera.scan is new\n  \
            the permission CAMERA is new\n\
          No new web addresses\n",
             three = weigh(3)
@@ -316,11 +315,11 @@ fn the_store_is_only_for_what_needs_it() {
     changed
         .list
         .features
-        .insert(effect("Http.get"), gives(Type::Int));
+        .insert(effect("http.Http.get"), gives(Type::Int));
     changed.list.permissions.clear();
     let why = differences(&http(0), &changed, &BTreeMap::new());
     let gone = "the permission INTERNET is gone";
-    assert_eq!(why, ["the effect Http.get looks different", gone]);
+    assert_eq!(why, ["the effect http.Http.get looks different", gone]);
     // The first build of all.
     let first = plan(&[], &http(0), &[], unchanged).unwrap();
     assert_eq!(
@@ -493,7 +492,12 @@ fn random_list(rng: &mut Rng) -> List {
         vec![("Safe".into(), vec![Type::Num])]
     };
     list.types.insert("Standing".into(), Shape::Enum(cases));
-    for name in ["Http.get", "Http.post", "Camera.scan", "Clock.wait"] {
+    for name in [
+        "http.Http.get",
+        "http.Http.post",
+        "camera.Camera.scan",
+        "Clock.wait",
+    ] {
         if rng.percent(60) {
             let result = if odd(rng) { Type::Nil } else { named("Page") };
             list.features.insert(effect(name), gives(result));
@@ -1046,7 +1050,7 @@ fn going_back_is_a_new_release_with_the_old_code() {
         done.to_string(),
         format!(
             "Over the air to build 1: 1 file, {one} bytes\n  \
-           again with the effect Http.get\n  \
+           again with the effect http.Http.get\n  \
            again with the web address vtop.vitap.ac.in\n  \
            without the web address b.com\n\
          What people have saved:\n  \
@@ -1106,11 +1110,11 @@ fn a_build_that_cannot_run_the_old_code_says_why() {
     );
     // One without the web.
     let mut without = with_camera(http(3));
-    without.list.features.remove(&effect("Http.get"));
+    without.list.features.remove(&effect("http.Http.get"));
     let done = go_back(&[build(2, without)], &past, &all, 2).unwrap();
     assert_eq!(
         done.to_string(),
-        "Not for build 2, which can't run it and keeps what it has:\n  the effect Http.get is missing\n"
+        "Not for build 2, which can't run it and keeps what it has:\n  the effect http.Http.get is missing\n"
     );
 }
 

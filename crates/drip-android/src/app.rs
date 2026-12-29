@@ -9,6 +9,7 @@ use crate::replay::{Recorder, Replays};
 use crate::slow::SlowWatch;
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
+use drip_code::can::Can;
 use drip_code::host::{Host, Rolled};
 #[cfg(any(test, feature = "edits"))]
 use drip_code::needs::WORKER;
@@ -271,9 +272,7 @@ fn denied(module: &Checked, results: &[u16]) -> Option<Vec<Value>> {
 pub fn load(module: &[u8]) -> Result<Checked, String> {
     let refused = |it: Refused| format!("the module is refused: {}", it.why);
     let checked = drip_code::check(drip_code::decode(module).map_err(refused)?).map_err(refused)?;
-    drip_engine::capabilities::EngineCaps::current()
-        .check_module(&checked)
-        .map_err(|why| format!("the module is refused: {why}"))?;
+    Can::lacks(Can::all(), &checked)?;
     Ok(checked)
 }
 

@@ -2627,7 +2627,7 @@ fn release_refuses_screen_over_for_an_engine_without_it() {
     // Simulate an older shipped build whose engine did not have `screen.over`.
     let mut old = p.build(1);
     old.features.retain(|it, _| {
-        !(it.kind == drip_engine::release::Kind::Effect && it.name == "screen.over")
+        !(it.kind == drip_engine::release::Kind::Engine && it.name.starts_with("screen.over"))
     });
     std::fs::write(p.0.join("release/builds/1.list"), old.encode().unwrap()).unwrap();
 
@@ -2637,7 +2637,7 @@ fn release_refuses_screen_over_for_an_engine_without_it() {
     let out = decided(&p.release());
     assert!(
         out.contains("Only with an app from the store for build 1:")
-            && out.contains("the effect screen.over is missing")
+            && out.contains("`screen.over` is missing")
             && out.contains("The store needs build 2:"),
         "{out}"
     );
@@ -2648,7 +2648,7 @@ fn release_refuses_screen_over_for_an_engine_without_it() {
         lacks.iter().any(|it| matches!(
             it,
             drip_engine::release::Lack::Missing(f)
-                if f.kind == drip_engine::release::Kind::Effect && f.name == "screen.over"
+                if f.kind == drip_engine::release::Kind::Engine && f.name == "screen.over"
         )),
         "{lacks:?}"
     );
@@ -3092,8 +3092,8 @@ fn fonts_pictures_and_icons_are_part_of_what_a_build_can_do() {
 
 #[test]
 fn has_engine_capabilities_strips_dead_branches_and_ships_ota() {
-    use drip_engine::capabilities::EngineCaps;
-    use drip_engine::release::{Feature, Kind};
+    use drip_code::can::Can;
+    use drip_engine::release::Kind;
 
     let p = Project::new("has-engine-caps");
     let v1 = "screen Home() { text(\"v1\") }\nfn main() { open(Home()) }\n";
@@ -3102,34 +3102,23 @@ fn has_engine_capabilities_strips_dead_branches_and_ships_ota() {
 
     // Simulate an older shipped build 1 whose engine lacks `canvas`, `blur`, `shader`, `Display.use`.
     let mut old_list = p.build(1);
-    for feat in [
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.canvas".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "draw.shapes".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "blur".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "shader.def".into(),
-        },
-        Feature {
-            kind: Kind::Look,
-            name: "shader_fill".into(),
-        },
-        Feature {
-            kind: Kind::Effect,
-            name: "display.size".into(),
-        },
-    ] {
-        old_list.features.remove(&feat);
-    }
+    let gone = [
+        "draw.canvas",
+        "draw.shapes",
+        "look blur",
+        "shader.def",
+        "look fill 1",
+        "display.size",
+    ];
+    let is_gone = |key: &str| {
+        gone.iter().any(|it| {
+            key.strip_prefix(it)
+                .is_some_and(|it| it.is_empty() || it.starts_with(' '))
+        })
+    };
+    old_list
+        .features
+        .retain(|it, _| it.kind != Kind::Engine || !is_gone(&it.name));
     std::fs::write(
         p.0.join("release/builds/1.list"),
         old_list.encode().unwrap(),
@@ -3145,7 +3134,7 @@ fn has_engine_capabilities_strips_dead_branches_and_ships_ota() {
         tried
             .1
             .contains("Only with an app from the store for build 1:")
-            && tried.1.contains("the look blur is missing (app.drip:")
+            && tried.1.contains("the look `blur` is missing (app.drip:")
             && tried.1.contains("if has look.blur { .. } else { .. }"),
         "{}",
         tried.1
@@ -3188,28 +3177,18 @@ fn main() { open(Home()) }
     );
 
     // Verify the module shipped for build 1 contains zero trace of `blur`, `canvas`, `shader`, or `display.size`,
-    // and is accepted by a reduced `EngineCaps` that lacks all of them!
+    // and is accepted by an engine that lacks all of them.
     let short = old_list.short_name();
     let sent = List::decode(&p.read(&format!("release/sent/2-{short}.list"))).unwrap();
     assert!(drip_engine::release::lacks(&old_list, &sent).is_empty());
     let mod_bytes = p.read(&format!("release/server/files/{}", sent.files[0].name));
     let checked = drip_code::check(drip_code::decode(&mod_bytes).unwrap()).unwrap();
-    let mut reduced = EngineCaps::current();
-    reduced
-        .looks
-        .remove(&drip_code::caps::look_id("blur").unwrap());
-    reduced.looks.remove(&drip_code::caps::LOOK_SHADER_FILL);
-    for cap in [
-        "draw.canvas",
-        "draw.shapes",
-        "shader.def",
-        "display.size",
-        "look:blur",
-        "look:shader_fill",
-    ] {
-        reduced.caps.remove(cap);
-    }
-    assert!(reduced.check_module(&checked).is_ok());
+    let reduced = Can::all()
+        .iter()
+        .filter(|it| !is_gone(&it.key()))
+        .cloned()
+        .collect();
+    assert_eq!(Can::lacks(&reduced, &checked), Ok(()));
 
     // Invalid `has look.<bogus>` is rejected at compile time.
     p.write(

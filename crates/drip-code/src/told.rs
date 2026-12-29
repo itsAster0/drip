@@ -4,9 +4,7 @@
 //! A number never means anything else later, and a new input gets a new one. An input that isn't told is 0, `false`, an empty text or
 //! nothing, and has to mean the same as before there was such an input. So an app only needs a newer engine when it uses something new.
 
-use crate::needs::is_for_a_plugin;
 use crate::{Given, Module, To, Type};
-use std::collections::BTreeSet;
 
 /// What an input is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,6 +15,8 @@ pub enum Kind {
     Text,
     /// Which case of an `enum` with so many.
     Case(u8),
+    /// When a look counts: a bit for each of [`WHENS`].
+    Whens,
     /// A function, a list or a record. The engine keeps it and doesn't look inside.
     Kept,
     /// The start that calls a function: [`Given::Start`](crate::Given::Start).
@@ -185,7 +185,7 @@ things! {
         ON 5, "on" Bool; DISABLED 6, "disabled" Bool; LIVE 7, "live" Bool;
     }
     /// A look for it.
-    wears "draw.wears" dressed true { SITE 0, "site" Int; WHEN 1, "" Int; }
+    wears "draw.wears" dressed true { SITE 0, "site" Int; WHEN 1, "" Whens; }
     drag "draw.drag" {
         SITE 0, "site" Int; NUMBER 1, "" Int; WAY 2, "way" Case(3); REST 3, "rest" Text;
         PLACED 4, "place" Bool; PLACE 5, "" Num; TICK 6, "tick" Bool;
@@ -231,7 +231,7 @@ things! {
 
     // Looks and themes.
     look "look" { THEME 0, "" Int; NUMBER 1, "" Int; }
-    look_set "look.set" dressed true { WHEN 0, "" Int; }
+    look_set "look.set" dressed true { WHEN 0, "" Whens; }
     theme "theme" { NUMBER 0, "" Int; FROM 1, "" Int; }
     theme_color "theme.color" { NAME 0, "" Int; VALUE 1, "" Int; DARK 2, "" Bool; }
     theme_space "theme.space" { NAME 0, "" Int; VALUE 1, "" Num; }
@@ -269,6 +269,17 @@ things! {
     word "word" { WORD 0, "" Text; NAME 1, "" Text; START 2, "" Start; }
     word_field "word.field" { NAME 0, "" Text; VALUE 1, "" Any; }
 }
+
+/// When a part of a look counts, by the number of its bit.
+pub const WHENS: [&str; 7] = [
+    "pressed",
+    "focused",
+    "selected",
+    "disabled",
+    "dark",
+    "wide",
+    "less_motion",
+];
 
 /// What each field of a look is, in slots.
 pub mod slots {
@@ -385,6 +396,10 @@ pub fn field_named(name: &str) -> Option<&'static Field> {
     FIELDS.iter().find(|it| it.name == name)
 }
 
+pub fn when(name: &str) -> Option<usize> {
+    WHENS.iter().position(|it| *it == name)
+}
+
 pub fn thing(name: &str) -> Option<&'static Thing> {
     THINGS.iter().find(|it| it.name == name)
 }
@@ -422,51 +437,37 @@ impl Thing {
     }
 }
 
-/// What this engine doesn't understand of what a module tells it, in words. Nothing when it understands everything.
-pub fn unknown(module: &Module) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
-    for tell in &module.tells {
-        let To::Effect(at) = tell.to else { continue };
-        let Some(effect) = module.effects.get(at as usize) else {
-            continue;
-        };
-        let name = effect.name.as_str();
-        if is_for_a_plugin(name) {
-            continue;
-        }
-        let Some(thing) = thing(name) else {
-            all.insert(format!("`{name}`"));
-            continue;
-        };
-        for input in &tell.inputs {
-            if !(thing.kind(input.at)).is_some_and(|kind| kind.fits(module, input)) {
-                all.insert(match look_of(input.at).filter(|_| thing.dressed) {
-                    Some((field, _)) => format!("the look `{}`", field.name),
-                    None => format!("input {} of `{name}`", input.at),
-                });
-            }
-        }
-    }
-    all
+/// The first value that a module tells the engine as something else than the engine reads there. Only a mistake in the compiler does that,
+/// and it says nothing about what an engine [can do](crate::can::Can).
+pub fn misfit(module: &Module) -> Option<String> {
+    let told = module.tells.iter().filter_map(|tell| match tell.to {
+        To::Effect(at) => Some((thing(&module.effects.get(at as usize)?.name)?, tell)),
+        To::Start(_) => None,
+    });
+    let mut inputs = told.flat_map(|(thing, tell)| tell.inputs.iter().map(move |it| (thing, it)));
+    let wrong =
+        inputs.find(|(thing, it)| thing.kind(it.at).is_none_or(|kind| !kind.fits(module, it)));
+    wrong.map(|(thing, it)| format!("input {} of {}", it.at, thing.name))
 }
 
 impl Kind {
-    /// Whether what is told is of this kind. A case that only the script knows can still be one that the engine doesn't have.
     fn fits(self, module: &Module, input: &crate::Input) -> bool {
         let ty = module.types.get(usize::from(input.ty));
-        match (self, input.given) {
-            (Kind::Any, _) | (Kind::Start, Some(Given::Start(_))) => true,
-            (Kind::Start, _) | (_, Some(Given::Start(_))) => false,
-            (Kind::Case(all), Some(Given::Int(case))) => (0..i64::from(all)).contains(&case),
-            (Kind::Int | Kind::Case(_), _) => ty == Some(&Type::Int),
-            (Kind::Num, _) => ty == Some(&Type::Num),
-            (Kind::Bool, _) => ty == Some(&Type::Bool),
-            (Kind::Text, _) => ty == Some(&Type::Text),
-            (Kind::Kept, _) => !matches!(
-                ty,
-                None | Some(Type::Int | Type::Num | Type::Bool | Type::Text)
-            ),
-        }
+        let plain = match self {
+            Kind::Any => return true,
+            Kind::Start => return matches!(input.given, Some(Given::Start(_))),
+            Kind::Kept => {
+                return !matches!(
+                    ty,
+                    None | Some(Type::Int | Type::Num | Type::Bool | Type::Text)
+                );
+            }
+            Kind::Int | Kind::Case(_) | Kind::Whens => Type::Int,
+            Kind::Num => Type::Num,
+            Kind::Bool => Type::Bool,
+            Kind::Text => Type::Text,
+        };
+        ty == Some(&plain) && !matches!(input.given, Some(Given::Start(_)))
     }
 }
 

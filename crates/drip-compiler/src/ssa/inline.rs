@@ -252,16 +252,6 @@ impl Small {
             call: moved(site.call),
             ..*site
         }));
-        for &(id, place) in &self.func.looks {
-            if !into.looks.iter().any(|&(k, _)| k == id) {
-                into.looks.push((id, place));
-            }
-        }
-        for &(bit, place) in &self.func.whens {
-            if !into.whens.iter().any(|&(b, _)| b == bit) {
-                into.whens.push((bit, place));
-            }
-        }
 
         let mut values = vec![V(u32::MAX); self.func.values.len()];
         for (at, v) in values.iter_mut().take(self.func.inputs).enumerate() {

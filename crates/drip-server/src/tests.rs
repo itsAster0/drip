@@ -79,7 +79,6 @@ fn can(key: &Key) -> List {
     let look = Look {
         inputs: vec![],
         result: Type::Text,
-        digest: 0,
     };
     let mut list = List {
         app: APP.into(),
@@ -617,7 +616,6 @@ fn only_what_a_phone_would_take_is_taken() {
     let look = Look {
         inputs: vec![],
         result: Type::Text,
-        digest: 0,
     };
     let camera = |it: &mut List| {
         it.features.insert(feature("Camera.scan"), look.clone());
@@ -2244,16 +2242,16 @@ fn an_app_made_with_an_older_drip_still_gets_releases() {
 }
 
 #[test]
-fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phones() {
-    let temp = Temp::new("drel-v1-v2");
+fn the_server_keeps_the_list_for_each_drip() {
+    let temp = Temp::new("each-drip");
     let keeper = keeper(&temp.0);
     let dev = quick_dev("Ann");
     keeper
         .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
         .unwrap();
 
-    // 1. Build 1 + release 2 written in DREL v1 with module format 17.
-    let v1_mod = |n: i64| {
+    // 1. Build 1 + release 2 of a Drip with module format 17.
+    let old_mod = |n: i64| {
         let mut bytes = module(n);
         bytes[4..8].copy_from_slice(&17u32.to_le_bytes());
         bytes
@@ -2281,16 +2279,15 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         ]),
         ..List::default()
     };
-    let v1_short = b1_list.short_name();
-    b1_list.made_for = v1_short.clone();
-    let m1 = v1_mod(1);
+    let old_short = b1_list.short_name();
+    b1_list.made_for = old_short.clone();
+    let m1 = old_mod(1);
     let f1 = File {
         name: sha256(&m1),
         size: m1.len() as u32,
     };
     b1_list.files = vec![f1];
-    let b1_bytes = b1_list.encode_v1().unwrap();
-    assert_eq!(&b1_bytes[..8], b"DREL\x01\0\0\0");
+    let b1_bytes = b1_list.encode().unwrap();
     let b1_name = sha256(&b1_bytes);
     let nat1 =
         b"engine 0000000000000000000000000000000000000000000000000000000000000000\n".to_vec();
@@ -2315,8 +2312,8 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         .take(APP, &(dev.sign)(slip1.encode().as_bytes()))
         .unwrap();
 
-    // Release 2: OTA for v1 build 1, also encoded in DREL v1.
-    let m2 = v1_mod(2);
+    // Release 2: over the air to build 1.
+    let m2 = old_mod(2);
     let f2 = File {
         name: sha256(&m2),
         size: m2.len() as u32,
@@ -2324,8 +2321,7 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
     let mut r2_list = b1_list.clone();
     r2_list.number = 2;
     r2_list.files = vec![f2];
-    let r2_bytes = r2_list.encode_v1().unwrap();
-    assert_eq!(&r2_bytes[..8], b"DREL\x01\0\0\0");
+    let r2_bytes = r2_list.encode().unwrap();
     let r2_signed = (dev.sign)(&r2_bytes);
     let r2_name = sha256(&r2_bytes);
     let r2_signed_name = sha256(&r2_signed);
@@ -2351,7 +2347,7 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         .take(APP, &(dev.sign)(slip2.encode().as_bytes()))
         .unwrap();
 
-    // 2. Build 2 + release 4 written in DREL v2 with module format 18 and engine digests.
+    // 2. Build 2 + release 4 of today's Drip.
     let m3 = module(3);
     let f3 = File {
         name: sha256(&m3),
@@ -2372,10 +2368,10 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
             ),
             (
                 Feature {
-                    kind: Kind::Look,
-                    name: "pad".into(),
+                    kind: Kind::Engine,
+                    name: "look pad".into(),
                 },
-                Look::with_digest(0x1234_5678_9abc_def0),
+                Look::empty(),
             ),
             (
                 Feature {
@@ -2388,11 +2384,10 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         files: vec![f3],
         ..List::default()
     };
-    let v2_short = b2_list.short_name();
-    assert_ne!(v1_short, v2_short);
-    b2_list.made_for = v2_short.clone();
+    let new_short = b2_list.short_name();
+    assert_ne!(old_short, new_short);
+    b2_list.made_for = new_short.clone();
     let b2_bytes = b2_list.encode().unwrap();
-    assert_eq!(&b2_bytes[..8], b"DREL\x02\0\0\0");
     let b2_name = sha256(&b2_bytes);
     let nat2 =
         b"engine 1111111111111111111111111111111111111111111111111111111111111111\n".to_vec();
@@ -2419,7 +2414,7 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         .take(APP, &(dev.sign)(slip3.encode().as_bytes()))
         .unwrap();
 
-    // Release 4: OTA for v2 build 2.
+    // Release 4: over the air to build 2.
     let m4 = module(4);
     let f4 = File {
         name: sha256(&m4),
@@ -2454,22 +2449,20 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         .take(APP, &(dev.sign)(slip4.encode().as_bytes()))
         .unwrap();
 
-    // 3. Old v1 phones still get the exact original signed DREL v1 bytes; new v2 phones get DREL v2.
-    let v1_served = keeper
+    // 3. Each gets its own.
+    let old_served = keeper
         .store
-        .read(&format!("{APP}/main/{v1_short}/0.list"))
+        .read(&format!("{APP}/main/{old_short}/0.list"))
         .unwrap()
-        .expect("v1 list still served to old phones");
-    assert_eq!(v1_served, r2_signed);
-    assert_eq!(&v1_served[4 + 3..4 + 3 + 8], b"DREL\x01\0\0\0");
-    assert_eq!(List::decode(&v1_served[4 + 3..]).unwrap().number, 2);
+        .expect("the older one still has its list");
+    assert_eq!(old_served, r2_signed);
+    assert_eq!(List::decode(&old_served[4 + 3..]).unwrap().number, 2);
 
-    let v2_served = keeper
+    let new_served = keeper
         .store
-        .read(&format!("{APP}/main/{v2_short}/0.list"))
+        .read(&format!("{APP}/main/{new_short}/0.list"))
         .unwrap()
-        .expect("v2 list served to new phones");
-    assert_eq!(v2_served, r4_signed);
-    assert_eq!(&v2_served[4 + 3..4 + 3 + 8], b"DREL\x02\0\0\0");
-    assert_eq!(List::for_phone(&v2_served[4 + 3..]).unwrap().number, 4);
+        .expect("the newer one has its list");
+    assert_eq!(new_served, r4_signed);
+    assert_eq!(List::for_phone(&new_served[4 + 3..]).unwrap().number, 4);
 }

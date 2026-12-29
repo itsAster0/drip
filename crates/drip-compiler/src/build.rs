@@ -13,17 +13,11 @@ use crate::lower::{
 use crate::ssa::inline::inline;
 use crate::ssa::{self, End, What};
 use crate::typed::{App, Call, Decl, DeclKind, Event, ExprKind, Id, On, Target, Type};
+use drip_code::can::Can;
 use drip_code::host::Now;
-use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, heard, is_for_a_plugin, without_hosts};
-use drip_code::{Checked, Ins, ModuleNeeds, Op, To};
+use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, is_for_a_plugin, without_hosts};
+use drip_code::{Checked, Ins, Op, To};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::OnceLock;
-
-/// Cached per-capability digests parsed from `language.drip`.
-pub fn language_caps() -> &'static drip_code::caps::LanguageCaps {
-    static CAPS: OnceLock<drip_code::caps::LanguageCaps> = OnceLock::new();
-    CAPS.get_or_init(|| drip_code::caps::parse_language_caps(include_str!("language.drip")))
-}
 
 pub struct Built<'t> {
     pub module: Checked,
@@ -39,10 +33,6 @@ pub struct Built<'t> {
     owners: Vec<Option<Id>>,
     /// Functions reachable from the entry points before inlining.
     reached: HashSet<FuncId>,
-    /// First source place for each used permanent `Look` ID.
-    look_places: BTreeMap<u16, Place>,
-    /// First source place for each used `Whens` bit.
-    when_places: BTreeMap<u8, Place>,
     pub(crate) made: Made<'t>,
     pub(crate) app: &'t App,
 }
@@ -723,13 +713,12 @@ fn build_all<'t>(
     }
     let mut module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
     module.settings = app.settings;
-    let language = app.files.len().saturating_sub(1);
-    let (needs, look_places, when_places) =
-        collect_needs(app, &module, &numbers, &chosen, language)?;
-    module.needs = needs;
     if cfg!(debug_assertions) {
-        let unknown = drip_code::told::unknown(&module);
-        assert!(unknown.is_empty(), "the engine doesn't know {unknown:?}");
+        assert_eq!(drip_code::told::misfit(&module), None);
+        let told = |it: &&Can| !matches!(it, Can::Hear(_));
+        let used = Can::used(&module);
+        let newer = used.difference(Can::all()).find(told);
+        assert_eq!(newer, None, "the engine doesn't know it");
     }
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
@@ -772,8 +761,6 @@ fn build_all<'t>(
         sites,
         owners,
         reached,
-        look_places,
-        when_places,
         made,
         app,
     })
@@ -1032,9 +1019,9 @@ impl<'t> Built<'t> {
         asks
     }
 
-    /// Every VM instruction present in the emitted module, with its first source place
-    /// (resolved out of `language.drip` to the user call site when inlined or called from user code).
-    pub fn op_places(&self) -> Vec<(Op, Place)> {
+    /// What the module uses of the engine, each with the first place where it does. Something from the file of the language is where the app
+    /// calls it, and a setting is nowhere.
+    pub fn engine_needs(&self) -> Vec<(Can, Option<Place>)> {
         let language = self.app.files.len().saturating_sub(1);
         let unwind = |func_idx: usize, mut place: Place| -> Place {
             let sites = &self.sites[func_idx];
@@ -1073,7 +1060,10 @@ impl<'t> Built<'t> {
                 }
             }
         }
-        let mut first: BTreeMap<u8, (Op, Place)> = BTreeMap::new();
+        let mut first: BTreeMap<Can, Option<Place>> = Can::used(&self.module)
+            .into_iter()
+            .map(|it| (it, None))
+            .collect();
         for (func_idx, (func, places)) in self.module.funcs.iter().zip(&self.places).enumerate() {
             for (ins, &place) in func.code.iter().zip(places) {
                 let mut resolved = unwind(func_idx, place);
@@ -1082,23 +1072,15 @@ impl<'t> Built<'t> {
                 {
                     resolved = call_place;
                 }
-                let entry = first.entry(ins.op as u8).or_insert((ins.op, resolved));
-                if entry.1.file == language && resolved.file != language {
-                    entry.1 = resolved;
-                }
+                Can::of(&self.module, ins.op, ins.k, &mut |it| {
+                    let at = first.entry(it).or_default();
+                    if at.is_none_or(|it| it.file == language && resolved.file != language) {
+                        *at = Some(resolved);
+                    }
+                });
             }
         }
-        first.into_values().collect()
-    }
-
-    /// Permanent `Look` IDs used by the emitted module, with their first source places.
-    pub fn look_places(&self) -> &BTreeMap<u16, Place> {
-        &self.look_places
-    }
-
-    /// `Whens` bits used by the emitted module, with their first source places.
-    pub fn when_places(&self) -> &BTreeMap<u8, Place> {
-        &self.when_places
+        first.into_iter().collect()
     }
 
     /// The events that something in the module waits for: each effect with its part, and where the `on` is.
@@ -1288,194 +1270,4 @@ impl Made<'_> {
 /// What this instruction reads from the phone without a pause.
 fn reads(ins: &Ins) -> Option<Now> {
     (ins.op == Op::Now).then(|| Now::of(ins.k)).flatten()
-}
-
-/// Whether an effect name is an internal/test-runner synthetic hook rather than an engine capability.
-fn is_synthetic_effect(raw_without_tell: &str) -> bool {
-    raw_without_tell.starts_with("view ")
-        || raw_without_tell.starts_with(ANSWER)
-        || raw_without_tell == crate::GAVE
-        || raw_without_tell == crate::EVENT
-        || raw_without_tell == "test.wait"
-        || raw_without_tell == "test.wake"
-        || matches!(
-            raw_without_tell,
-            "screen.drawn"
-                | "screen.resize"
-                | "screen.press"
-                | "screen.press_long"
-                | "screen.press_back"
-                | "screen.write"
-                | "screen.visible"
-                | "screen.shows"
-        )
-        || raw_without_tell.starts_with(crate::ANSWERED)
-        || raw_without_tell.starts_with(crate::READS)
-        || raw_without_tell.starts_with(crate::SIM_MISSING)
-        || raw_without_tell.starts_with(crate::SIM_ERROR)
-        || raw_without_tell.starts_with(crate::SIM_EVENT)
-        || raw_without_tell.starts_with(crate::CAME)
-        || raw_without_tell.starts_with(crate::HAPPEN)
-        || raw_without_tell.starts_with(crate::OLDER)
-}
-
-type CollectedNeeds = (ModuleNeeds, BTreeMap<u16, Place>, BTreeMap<u8, Place>);
-
-/// Collects the engine capabilities, look IDs, and `Whens` bits referenced by the final emitted module.
-/// Returns a compiler error if any engine capability used by the module has no shape digest.
-fn collect_needs(
-    app: &App,
-    module: &drip_code::Module,
-    numbers: &HashMap<FuncId, usize>,
-    chosen: &HashMap<FuncId, emit::Chosen>,
-    language: usize,
-) -> Result<CollectedNeeds, Vec<Error>> {
-    let mut whens = 0u64;
-    let mut look_places: BTreeMap<u16, Place> = BTreeMap::new();
-    let mut when_places: BTreeMap<u8, Place> = BTreeMap::new();
-    let mut ordered_ids: Vec<(usize, FuncId)> = numbers.iter().map(|(&id, &at)| (at, id)).collect();
-    ordered_ids.sort_unstable();
-    for (_, id) in ordered_ids {
-        let func = &chosen[&id];
-        for &(look_id, place) in func.looks() {
-            let entry = look_places.entry(look_id).or_insert(place);
-            if entry.file == language && place.file != language {
-                *entry = place;
-            }
-        }
-        for &(bit, place) in func.whens() {
-            whens |= 1u64 << bit;
-            let entry = when_places.entry(bit).or_insert(place);
-            if entry.file == language && place.file != language {
-                *entry = place;
-            }
-        }
-    }
-    let looks: Vec<u16> = look_places.keys().copied().collect();
-
-    let mut user_effects: HashSet<String> = HashSet::new();
-    for (id, decl) in app.decls.iter().enumerate() {
-        if decl.file != language
-            && let DeclKind::Effect { calls, .. } = &decl.kind
-        {
-            for part in 0..calls.len() {
-                user_effects.insert(app.effect_name(id, part));
-            }
-        }
-    }
-
-    let digests = &language_caps().digests;
-    let mut caps = BTreeMap::new();
-    let mut errors = Vec::new();
-    let mut require_cap = |name: &str, errors: &mut Vec<Error>| {
-        if let Some(&digest) = digests.get(name) {
-            caps.insert(name.to_string(), digest);
-        } else {
-            errors.push(Error {
-                code: OWN_MISTAKE.into(),
-                message: format!("Engine capability `{name}` has no shape digest"),
-                ..Error::default()
-            });
-        }
-    };
-
-    for effect in &module.effects {
-        let stripped = effect
-            .name
-            .strip_prefix(drip_code::needs::TELL)
-            .unwrap_or(&effect.name);
-        if is_synthetic_effect(stripped) {
-            continue;
-        }
-        let (raw, _) = without_hosts(&effect.name);
-        if raw.starts_with(WORKER) || raw == WORKER_GAVE {
-            require_cap("worker", &mut errors);
-        } else if !user_effects.contains(raw) {
-            require_cap(raw, &mut errors);
-        }
-    }
-    for start in &module.starts {
-        if let Some(event) = heard(&start.name)
-            && !matches!(event, "change" | "changes" | "changed")
-            && !user_effects.contains(event)
-        {
-            require_cap(event, &mut errors);
-        }
-    }
-    for &id in &looks {
-        match drip_code::caps::look_by_id(id) {
-            Some(def) => require_cap(&format!("look:{}", def.name), &mut errors),
-            None => errors.push(Error {
-                code: OWN_MISTAKE.into(),
-                message: format!("Unknown look ID `{id}` has no shape digest"),
-                ..Error::default()
-            }),
-        }
-    }
-    for bit in 0..64u8 {
-        if (whens & (1u64 << bit)) != 0 {
-            match drip_code::caps::when_by_bit(bit) {
-                Some(def) => require_cap(&format!("when:{}", def.name), &mut errors),
-                None => errors.push(Error {
-                    code: OWN_MISTAKE.into(),
-                    message: format!("Unknown when bit `{bit}` has no shape digest"),
-                    ..Error::default()
-                }),
-            }
-        }
-    }
-    for name in module.settings.custom_names() {
-        require_cap(&format!("setting:{name}"), &mut errors);
-    }
-
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-
-    Ok((
-        ModuleNeeds {
-            whens,
-            looks,
-            caps: caps.into_iter().collect(),
-        },
-        look_places,
-        when_places,
-    ))
-}
-
-#[cfg(test)]
-mod needs_tests {
-    use super::*;
-    use drip_code::{Effect, Module};
-
-    #[test]
-    fn missing_engine_effect_digest_is_a_compiler_error() {
-        let mut module = Module::default();
-        module.effects.push(Effect {
-            name: "draw.unknown_future_part".into(),
-            tells: true,
-            inputs: vec![],
-            results: vec![],
-        });
-        let app = crate::check(&[crate::Source {
-            name: "main",
-            text: "fn main() { }",
-            plugin: false,
-        }])
-        .app
-        .unwrap();
-        let err = collect_needs(
-            &app,
-            &module,
-            &HashMap::new(),
-            &HashMap::new(),
-            app.files.len() - 1,
-        )
-        .unwrap_err();
-        assert!(
-            err.iter()
-                .any(|e| e.message.contains("draw.unknown_future_part")),
-            "{err:?}"
-        );
-    }
 }

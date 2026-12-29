@@ -439,7 +439,6 @@ mod tests {
         let look = Look {
             inputs: vec![],
             result: Type::Text,
-            digest: 0,
         };
         let scan = feature(Kind::Effect, "camera.Camera.scan");
         let camera = "android.permission.CAMERA".to_string();
@@ -767,7 +766,6 @@ mod tests {
         let look = Look {
             inputs: vec![],
             result: Type::Text,
-            digest: 0,
         };
         lacks.list.features.insert(scan, look);
         let good = signed(&five.list);
