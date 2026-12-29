@@ -4065,3 +4065,85 @@ fn a_count_arrives_and_a_bad_one_is_refused() {
     assert!(refuses(&|it| it.motion = 99));
     assert!(refuses(&|it| it.digits = "01234".into()));
 }
+
+#[test]
+fn own_layout_gets_definite_room_even_when_it_equals_wants() {
+    struct EqualRoom {
+        ruler: Ruler,
+        calls: Vec<(bool, Option<f64>)>,
+    }
+    impl Measure for EqualRoom {
+        fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+            self.ruler.measure(questions)
+        }
+        fn place(
+            &mut self,
+            _: Id,
+            down: bool,
+            area: super::own::Area,
+        ) -> Option<super::own::Placed> {
+            self.calls.push((down, area.room));
+            let Some(room) = area.room else {
+                return Some(super::own::Placed {
+                    parts: vec![[0.0, 0.0]; area.parts.len()],
+                    size: 200.0,
+                });
+            };
+            let n = area.parts.len().max(1) as f64;
+            let each = room / n;
+            let parts = (0..area.parts.len())
+                .map(|i| [i as f64 * each, each])
+                .collect();
+            Some(super::own::Placed { parts, size: room })
+        }
+    }
+
+    for unit in [1.0, 2.0] {
+        for holder in [Kind::Column, Kind::Row] {
+            let mut tree = Tree::new();
+            tree.set_window((400.0 * unit) as i32, (400.0 * unit) as i32, unit, false);
+            let parent = put(&mut tree, WINDOW, holder, Values::default());
+            let own = put(&mut tree, parent, Kind::Own, Values::default());
+            let first = put(&mut tree, own, Kind::Box, Values::default());
+            let second = put(&mut tree, own, Kind::Box, Values::default());
+
+            let mut probe = EqualRoom {
+                ruler: Ruler::default(),
+                calls: Vec::new(),
+            };
+            tree.layout(&mut probe).unwrap();
+            let half = (100.0 * unit) as i32;
+            let expected = if holder == Kind::Row {
+                [half, half]
+            } else {
+                [(200.0 * unit) as i32, half]
+            };
+            assert_eq!(
+                tree.size(first).unwrap(),
+                expected,
+                "{holder:?} unit {unit}"
+            );
+            assert_eq!(
+                tree.size(second).unwrap(),
+                expected,
+                "{holder:?} unit {unit}"
+            );
+            let expected_x = if holder == Kind::Row { 200.0 } else { 400.0 };
+            assert!(
+                probe.calls.contains(&(false, Some(expected_x))),
+                "{:?}",
+                probe.calls
+            );
+            assert!(
+                probe.calls.contains(&(true, Some(200.0))),
+                "{:?}",
+                probe.calls
+            );
+
+            // Caching still avoids redundant calls when nothing changes.
+            let before = probe.calls.len();
+            tree.layout(&mut probe).unwrap();
+            assert_eq!(probe.calls.len(), before);
+        }
+    }
+}

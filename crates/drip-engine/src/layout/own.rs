@@ -285,20 +285,8 @@ impl Tree {
     ) -> Option<()> {
         self.look_at_parts(n, kids, axis, with);
         let unit = f64::from(self.unit);
-        let known = &self.paint[n].own.as_ref()?.ways[axis];
-        let shares = known.parts.iter().any(|it| it.fills || it.part > 0.0);
-        // It said already where everything goes when it gets what it wants.
-        let as_wanted = known
-            .wants
-            .as_ref()
-            .is_some_and(|it| !shares && (it.length() * unit - inner).abs() < 1e-6);
-        let asks = if as_wanted {
-            Asks::Wants
-        } else {
-            Asks::Room(inner)
-        };
         let mut spots = std::mem::take(&mut self.room.spots);
-        let placed = self.own_answer(n, axis, asks, with);
+        let placed = self.own_answer(n, axis, Asks::Room(inner), with);
         let good = placed.map(|placed| {
             spots.extend(
                 placed

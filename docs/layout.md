@@ -83,8 +83,8 @@ fn in_columns(area: Area, columns: int) -> Placed {
 
 - **A `Placed` has one `Place { at, size }` for each part, in their order.** `at` counts from where reading begins, or from the top. All are units.
 - The layout is as large as its parts reach, or `size` when that is more.
-- There are up to three questions for each direction: how much it wants, how much it needs, for which `room` is 0 and each part wants its least, and where everything goes in the room that it
-  got. When it got what it wanted, the first answer counts again.
+- There are up to three questions for each direction: how much it wants (`room` is `nil`), how much it needs (`room` is 0 and each part wants its least), and where everything goes in the room that it
+  got. Final placement always passes a definite `room`, even when it equals what was wanted.
 - **An answer is kept until something about it changes:** a size of a part, the room, the gap, the function with what it took along, or a state or field that it read.
 - After a bug the parts are below each other. It's asked again once something in it has changed, and after three bugs only when the function is another one.
 - An `arranged` without parts isn't asked.

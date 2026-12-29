@@ -197,10 +197,10 @@ fn it_is_asked_only_when_something_about_it_changed() {
     assert_eq!(phone.press("Other words"), 0);
     // Only how tall it is has changed, so the widths are known.
     let c = phone.place("c")[1];
-    assert_eq!(phone.press("Taller"), 1);
+    assert_eq!(phone.press("Taller"), 2);
     assert_eq!(phone.place("c")[1], c + 20);
     // Another function, so everything.
-    assert!(phone.press("Three") > 1);
+    assert!(phone.press("Three") > 2);
     assert_eq!(phone.place("d")[0], 0);
     assert_eq!(phone.bugs(), [""; 0]);
 }
