@@ -1045,6 +1045,14 @@ fn f() -> text { API_SECRET }
 --- right
 env API_HOST: text = "in.example"
 fn f() -> text { API_HOST }
+=== W11 This part ignores a field of its look
+Only boxes draw corners, borders, shadows, gradients and transforms. Put the part into a `row` or `box` with that look, or leave the field out.
+--- wrong
+look text.chip { corners: 8 }
+view V() { text("Hi", .chip) }
+--- right
+look row.chip { corners: 8 }
+view V() { row(.chip) { text("Hi") } }
 === E103 An `always` that isn't right in a function
 It runs when its function ends, so it belongs to that and not to an `if` or a loop inside of it. Put it before those, or give that part a function of its own.
 --- wrong

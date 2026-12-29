@@ -77,7 +77,11 @@ fn random_part(rng: &mut Rng, depth: usize, left: &mut usize, ours: &mut String,
     let aligns = ["start", "center", "end", "stretch", "baseline"];
     let align = rng.pick(if kind == 1 { &aligns } else { &aligns[..4] });
     let justify = rng.pick(&["start", "center", "end", "between"]);
-    let mut looks = format!("gap: {gap}, pad: {pad}, justify: .{justify}");
+    let mut looks = if kind == 2 {
+        format!("pad: {pad}, justify: .{justify}")
+    } else {
+        format!("gap: {gap}, pad: {pad}, justify: .{justify}")
+    };
     let mut inputs = format!(
         "gap: {gap}, pad: {pad}, justify: .{}{}",
         justify[..1].to_uppercase(),

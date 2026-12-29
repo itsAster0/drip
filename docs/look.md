@@ -45,6 +45,7 @@ fetched for the first picture.
 | `cut after 2 lines` | The text needs more than its `lines` |
 
 Then it says which views were drawn again in each step, and why, such as ``StoryRow of app.drip:123, 25 times: a `bookmarked` that it reads changed``.
+Look fields that a built-in part ignores altogether (such as `corners` on a `text` or `fill` on a `scroll`) are caught before running by `drip check` as `W11`.
 
 ## The theme
 

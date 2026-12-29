@@ -54,16 +54,19 @@ fn main() {{ go(Home()) }}
 "
             );
             // The build knows most of it.
-            if let Err(why) = on_phone::checked(&app, &[]) {
-                let known = [
-                    "doesn't go into a `paragraph`",
-                    "does nothing in a `scroll`",
-                ];
-                assert!(known.iter().any(|it| why.contains(it)), "{why}");
-                refused += 1;
-                continue;
-            }
-            let mut phone = phone(&app);
+            let built = match on_phone::built(&app, &[]) {
+                Ok(app) => app,
+                Err(why) => {
+                    let known = [
+                        "doesn't go into a `paragraph`",
+                        "does nothing in a `scroll`",
+                    ];
+                    assert!(known.iter().any(|it| why.contains(it)), "{why}");
+                    refused += 1;
+                    continue;
+                }
+            };
+            let mut phone = Phone::from_app(built, &window(400, false));
             phone.press("in");
             assert!(phone.window.shows("tapped 1"), "{screen}");
             assert!(phone.bugs().is_empty(), "{screen}");

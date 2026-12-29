@@ -54,9 +54,33 @@ pub fn checked(text: &str, plugins: &[(&str, &str)]) -> Result<drip_compiler::ty
     }
 }
 
+/// What stopped this app from building, or the app (ignoring warnings).
+pub fn built(text: &str, plugins: &[(&str, &str)]) -> Result<drip_compiler::typed::App, String> {
+    let source = |name, text, plugin| Source { name, text, plugin };
+    let mut sources = vec![source("main", text, false)];
+    sources.extend(plugins.iter().map(|it| source(it.0, it.1, true)));
+    let checked = check(&sources);
+    let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
+    let shown: String = checked
+        .errors
+        .iter()
+        .filter(|it| !it.warning)
+        .map(|it| it.show_in(&files))
+        .collect();
+    if shown.is_empty() {
+        Ok(checked.app.unwrap())
+    } else {
+        Err(shown)
+    }
+}
+
 impl Phone {
     pub fn new(text: &str, plugins: &[(&str, &str)], window: &[u8]) -> Phone {
         Phone::with(text, plugins, window, |module| module)
+    }
+
+    pub fn from_app(app: drip_compiler::typed::App, window: &[u8]) -> Phone {
+        Phone::from_app_with(app, window, |module| module)
     }
 
     /// With a module that isn't what the compiler made of the app.
@@ -67,6 +91,14 @@ impl Phone {
         other: impl FnOnce(Checked) -> Checked,
     ) -> Phone {
         let app = checked(text, plugins).unwrap_or_else(|errors| panic!("{errors}\n{text}"));
+        Phone::from_app_with(app, window, other)
+    }
+
+    fn from_app_with(
+        app: drip_compiler::typed::App,
+        window: &[u8],
+        other: impl FnOnce(Checked) -> Checked,
+    ) -> Phone {
         let main = app.decls.iter().position(|decl| decl.name == "main");
         let built = build_to_run(&app, &[main.unwrap()]);
         let built = built.unwrap_or_else(|errors| panic!("{errors:?}"));

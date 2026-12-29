@@ -14,6 +14,7 @@ pub(crate) mod marks;
 mod names;
 mod old;
 mod open;
+mod part_looks;
 mod signs;
 mod statements;
 mod texts;
@@ -705,6 +706,7 @@ impl<'a> Checker<'a> {
         self.who_answers();
         self.unused_looks();
         self.hard_to_read();
+        self.ignored_looks();
         self.what_it_does();
         self.check_shaders();
         self.answer_circles();

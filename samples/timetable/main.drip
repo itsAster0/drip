@@ -33,7 +33,7 @@ screen Main() {
   let where = scrolled()
   on where.past(120) { up => folded = up }
 
-  scroll(width: .fill, height: .fill, fill: #FBF9F9, scroll: where) {
+  scroll(width: .fill, height: .fill, scroll: where) {
     column(width: .fill, pad: 16, gap: 12) {
       text("Timetable", font: font("Sans", 22, bold: true))
       row(gap: 8) {
