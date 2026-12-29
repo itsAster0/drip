@@ -45,8 +45,8 @@ const GROUPS: [(&str, &[&str]); 6] = [
     (
         "Release",
         &[
-            "build", "native", "keys", "release", "built", "rollback", "sync", "channel", "switch",
-            "counts",
+            "build", "native", "android", "keys", "release", "built", "rollback", "sync",
+            "channel", "switch", "counts",
         ],
     ),
     ("More", &["at", "lsp", "completions", "help"]),
@@ -324,6 +324,30 @@ pub enum Command {
         /// The app's own AndroidManifest.xml
         #[arg(add = manifests())]
         manifest: Option<String>,
+    },
+
+    /// Writes classes of Android as files in Drip, for the plugin `os`
+    ///
+    /// Each function of a class is one in Drip, with its types, so a wrong name is a mistake in `drip check`. Classes that name each other go into one
+    /// file. It reads the Android SDK in ANDROID_HOME, and needs `javap` of a JDK.
+    #[command(after_help = "Example:
+  drip android android.webkit.WebView android.webkit.WebSettings --to plugins")]
+    Android {
+        /// The whole name of a class, such as `android.webkit.WebView`
+        #[arg(value_name = "class", required = true)]
+        classes: Vec<String>,
+        /// The folder for the files
+        #[arg(long, value_name = "folder", value_hint = ValueHint::DirPath)]
+        to: String,
+        /// One file with this name for all of them, such as for a plugin
+        #[arg(long, value_name = "name", conflicts_with = "extend")]
+        file: Option<String>,
+        /// The folder of the Android SDK. Without it that's ANDROID_HOME
+        #[arg(long, value_name = "folder", value_hint = ValueHint::DirPath)]
+        sdk: Option<String>,
+        /// Write the Kotlin classes that let scripts fill these in, for `plugins/os/native`
+        #[arg(long)]
+        extend: bool,
     },
 
     /// Makes the keys that sign releases

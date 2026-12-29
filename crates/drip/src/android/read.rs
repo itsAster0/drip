@@ -1,0 +1,510 @@
+//! Reads what `javap -v` says about classes, and since when Android has them.
+
+use super::OLDEST;
+
+#[derive(Clone, Debug, Default)]
+pub struct Class {
+    /// `android.webkit.WebMessagePort$WebMessageCallback`
+    pub name: String,
+    pub is_interface: bool,
+    pub is_final: bool,
+    pub is_abstract: bool,
+    /// What it extends and implements.
+    pub above: Vec<String>,
+    pub constants: Vec<Constant>,
+    pub fields: Vec<Field>,
+    pub methods: Vec<Method>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Constant {
+    pub name: String,
+    /// As it's written in Drip.
+    pub value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub name: String,
+    pub ty: Ty,
+    pub is_static: bool,
+    pub is_final: bool,
+    pub since: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Method {
+    /// `new` for a constructor.
+    pub name: String,
+    pub inputs: Vec<Input>,
+    pub result: Ty,
+    /// Android says that it always gives something.
+    pub is_sure: bool,
+    /// The types as Java writes them, with `<..>`, for Kotlin: the inputs and the result.
+    pub written: (Vec<String>, String),
+    pub is_static: bool,
+    pub is_abstract: bool,
+    pub is_final: bool,
+    pub is_protected: bool,
+    pub since: Option<u32>,
+    descriptor: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Input {
+    pub name: String,
+    pub ty: Ty,
+    pub is_nullable: bool,
+    pub is_sure: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ty {
+    Void,
+    Bool,
+    /// `int`, `long`, `short`, `byte` or `char`
+    Whole(&'static str),
+    /// `float` or `double`
+    Part(&'static str),
+    /// `java.lang.String` and `java.lang.CharSequence`
+    Text,
+    Sequence,
+    Array(Box<Ty>),
+    Class(String),
+}
+
+impl Ty {
+    /// As the bridge finds it.
+    pub fn java(&self) -> String {
+        match self {
+            Ty::Void => "void".into(),
+            Ty::Bool => "boolean".into(),
+            Ty::Whole(name) | Ty::Part(name) => (*name).into(),
+            Ty::Text => "java.lang.String".into(),
+            Ty::Sequence => "java.lang.CharSequence".into(),
+            Ty::Array(of) => of.java() + "[]",
+            Ty::Class(name) => name.clone(),
+        }
+    }
+
+    /// For a comment.
+    pub fn shown(&self) -> String {
+        match self {
+            Ty::Bool => "a `bool`".into(),
+            Ty::Whole(_) => "an `int`".into(),
+            Ty::Part(_) => "a `num`".into(),
+            Ty::Text | Ty::Sequence => "a `text`".into(),
+            Ty::Void => "nothing".into(),
+            _ => format!("a `{}`", self.java()),
+        }
+    }
+
+    /// From a descriptor such as `(ILjava/lang/String;)V`.
+    fn read(text: &str) -> Option<(Ty, &str)> {
+        let rest = &text[1..];
+        Some(match text.as_bytes().first()? {
+            b'V' => (Ty::Void, rest),
+            b'Z' => (Ty::Bool, rest),
+            b'I' => (Ty::Whole("int"), rest),
+            b'J' => (Ty::Whole("long"), rest),
+            b'S' => (Ty::Whole("short"), rest),
+            b'B' => (Ty::Whole("byte"), rest),
+            b'C' => (Ty::Whole("char"), rest),
+            b'F' => (Ty::Part("float"), rest),
+            b'D' => (Ty::Part("double"), rest),
+            b'[' => {
+                let (of, rest) = Ty::read(rest)?;
+                (Ty::Array(of.into()), rest)
+            }
+            b'L' => {
+                let (name, rest) = rest.split_once(';')?;
+                let ty = match name {
+                    "java/lang/String" => Ty::Text,
+                    "java/lang/CharSequence" => Ty::Sequence,
+                    name => Ty::Class(name.replace('/', ".")),
+                };
+                (ty, rest)
+            }
+            _ => return None,
+        })
+    }
+}
+
+impl Method {
+    pub fn is_made(&self) -> bool {
+        self.name == "new"
+    }
+
+    /// `loadUrl(java.lang.String)`
+    pub fn key(&self) -> String {
+        let types: Vec<String> = self.inputs.iter().map(|it| it.ty.java()).collect();
+        format!("{}({})", self.name, types.join(","))
+    }
+}
+
+impl Class {
+    /// Whether a script can fill it in: an interface, or a class that the name says is made for that.
+    pub fn can_extend(&self) -> bool {
+        const MADE_FOR: [&str; 7] = [
+            "Client",
+            "Callback",
+            "Callback2",
+            "Listener",
+            "Observer",
+            "Receiver",
+            "Adapter",
+        ];
+        self.is_interface || !self.is_final && MADE_FOR.iter().any(|it| self.name.ends_with(it))
+    }
+
+    /// The classes in its functions.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let methods = self.methods.iter();
+        let methods = methods.flat_map(|it| it.inputs.iter().map(|it| &it.ty).chain([&it.result]));
+        let all = methods.chain(self.fields.iter().map(|it| &it.ty));
+        all.filter_map(|it| match it {
+            Ty::Class(name) => Some(&**name),
+            _ => None,
+        })
+    }
+}
+
+/// Each class of an output of `javap -v -protected`.
+pub fn classes(text: &str) -> Vec<Class> {
+    let mut all = vec![];
+    let mut class: Option<Class> = None;
+    let mut lines = text.lines().peekable();
+    let mut inside = false;
+    while let Some(line) = lines.next() {
+        if line.starts_with("Classfile ") {
+            all.extend(class.take());
+            inside = false;
+        } else if line == "{" {
+            inside = true;
+        } else if line.starts_with('}') {
+            inside = false;
+        } else if !inside {
+            if let Some(name) = line.trim().strip_prefix("this_class:") {
+                let name = name
+                    .split("// ")
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .replace('/', ".");
+                class = Some(Class {
+                    name,
+                    ..std::mem::take(&mut class).unwrap_or_default()
+                });
+            } else if let Some(flags) = line.strip_prefix("  flags:") {
+                let class = class.get_or_insert_with(Class::default);
+                class.is_interface = flags.contains("ACC_INTERFACE");
+                class.is_final = flags.contains("ACC_FINAL");
+                class.is_abstract = flags.contains("ACC_ABSTRACT");
+            } else if line.contains("class ") && line.starts_with(|it: char| it.is_lowercase())
+                || line.contains("interface ")
+            {
+                class.get_or_insert_with(Class::default).above = above(line);
+            }
+        } else if line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(';') {
+            let mut body = vec![];
+            while let Some(next) = lines.peek() {
+                if !next.starts_with("    ") {
+                    break;
+                }
+                body.push(lines.next().unwrap_or(""));
+            }
+            if let Some(class) = &mut class {
+                member(class, line.trim(), &body);
+            }
+        }
+    }
+    all.extend(class);
+    all
+}
+
+/// From `public class android.a.B<T> extends android.a.C<T> implements android.a.D, android.a.E`.
+fn above(head: &str) -> Vec<String> {
+    let mut depth = 0;
+    let plain = head.chars().filter(|&it| {
+        depth += i32::from(it == '<');
+        let is_in = depth == 0;
+        depth -= i32::from(it == '>');
+        is_in
+    });
+    let plain: String = plain.map(|it| if it == ',' { ' ' } else { it }).collect();
+    let words = plain
+        .split_whitespace()
+        .skip_while(|it| !matches!(*it, "extends" | "implements"));
+    let names = words.filter(|it| !matches!(*it, "extends" | "implements"));
+    names.map(str::to_string).collect()
+}
+
+/// A function is as sure about its inputs and its result as the one above that it takes the place of.
+pub fn inherit(class: &mut Class, all: &[Class]) {
+    let mut above = class.above.clone();
+    while let Some(name) = above.pop() {
+        let Some(other) = all.iter().find(|it| it.name == name) else {
+            continue;
+        };
+        for method in &mut class.methods {
+            let same = |it: &&Method| it.name == method.name && it.descriptor == method.descriptor;
+            let Some(first) = other.methods.iter().find(same) else {
+                continue;
+            };
+            method.is_sure |= first.is_sure;
+            for (input, first) in method.inputs.iter_mut().zip(&first.inputs) {
+                input.is_sure |= first.is_sure && !input.is_nullable;
+                input.is_nullable |= first.is_nullable && !input.is_sure;
+            }
+        }
+        above.extend(other.above.iter().cloned());
+    }
+}
+
+fn member(class: &mut Class, head: &str, body: &[&str]) {
+    let find = |key: &str| body.iter().find_map(|it| it.trim().strip_prefix(key));
+    let (Some(descriptor), Some(flags)) = (find("descriptor: "), find("flags: ")) else {
+        return;
+    };
+    let has = |flag: &str| flags.contains(flag);
+    let (is_static, is_final) = (has("ACC_STATIC"), has("ACC_FINAL"));
+    if has("ACC_SYNTHETIC") {
+        return;
+    }
+    let Some(inputs) = descriptor.strip_prefix('(') else {
+        let name = head.trim_end_matches(';').rsplit(' ').next().unwrap_or("");
+        let Some((ty, _)) = Ty::read(descriptor) else {
+            return;
+        };
+        if let Some(value) = find("ConstantValue: ").and_then(constant) {
+            class.constants.push(Constant {
+                name: name.into(),
+                value,
+            });
+        } else if !has("ACC_PROTECTED") {
+            class.fields.push(Field {
+                name: name.into(),
+                ty,
+                is_static,
+                is_final,
+                since: None,
+            });
+        }
+        return;
+    };
+    let Some((mut inputs, result)) = inputs.split_once(')') else {
+        return;
+    };
+    let mut types = vec![];
+    while let Some((ty, rest)) = (!inputs.is_empty()).then(|| Ty::read(inputs)).flatten() {
+        types.push(ty);
+        inputs = rest;
+    }
+    let Some((result, _)) = Ty::read(result) else {
+        return;
+    };
+    let names = names(body, is_static);
+    let notes = notes(body);
+    let written = written(head);
+    // The name stands right before the inputs.
+    let before = head.split('(').next().unwrap_or("");
+    let name = before.rsplit(' ').next().unwrap_or("");
+    let name = if name == class.name { "new" } else { name };
+    let count = types.len();
+    let mut used: Vec<String> = vec![];
+    let inputs = types.into_iter().enumerate().map(|(at, ty)| {
+        let mut own = names
+            .get(at)
+            .cloned()
+            .flatten()
+            .unwrap_or_else(|| guess(name, count, &ty));
+        let first = own.clone();
+        let mut number = 2;
+        while used.contains(&own) {
+            own = format!("{first}{number}");
+            number += 1;
+        }
+        used.push(own.clone());
+        let note = |it: &str| {
+            notes
+                .iter()
+                .any(|(place, note)| *place == Some(at) && note.ends_with(it))
+        };
+        Input {
+            name: own,
+            is_nullable: note(".Nullable"),
+            is_sure: note(".NonNull"),
+            ty,
+        }
+    });
+    let inputs = inputs.collect();
+    class.methods.push(Method {
+        name: name.into(),
+        inputs,
+        result,
+        is_sure: notes
+            .iter()
+            .any(|(place, note)| place.is_none() && note.ends_with(".NonNull")),
+        written,
+        is_static,
+        is_abstract: has("ACC_ABSTRACT"),
+        is_final,
+        is_protected: has("ACC_PROTECTED"),
+        since: None,
+        descriptor: descriptor.into(),
+    });
+}
+
+/// `int 1`, `String text/plain` and `boolean true`
+fn constant(text: &str) -> Option<String> {
+    let (kind, value) = text.split_once(' ')?;
+    let value = value.trim();
+    Some(match kind {
+        "int" | "long" | "short" | "byte" => value.trim_end_matches('l').to_string(),
+        "float" | "double" => {
+            let value = value.trim_end_matches(['f', 'd']);
+            value.parse::<f64>().ok().filter(|it| it.is_finite())?;
+            if value.contains(['E', 'e']) {
+                return None;
+            }
+            value.into()
+        }
+        "String" => {
+            // `javap` writes what isn't plain in its own way.
+            if value.contains('\\') || !value.is_ascii() {
+                return None;
+            }
+            format!("\"{}\"", value.replace('"', "\\\"").replace('{', "\\{"))
+        }
+        _ => return None,
+    })
+}
+
+/// The names of the inputs, where Android has kept them.
+fn names(body: &[&str], is_static: bool) -> Vec<Option<String>> {
+    let table = body
+        .iter()
+        .position(|it| it.trim() == "LocalVariableTable:");
+    let Some(table) = table else {
+        return vec![];
+    };
+    let rows = body[table + 2..]
+        .iter()
+        .map(|it| it.split_whitespace().collect::<Vec<_>>());
+    let rows = rows.take_while(|it| it.len() == 5 && it[0].parse::<u32>().is_ok());
+    let rows = rows.map(|it| it[3].to_string());
+    rows.skip(usize::from(!is_static)).map(Some).collect()
+}
+
+/// For a function without code nobody knows the names.
+fn guess(method: &str, count: usize, ty: &Ty) -> String {
+    if count == 1 && method.starts_with("set") {
+        return "to".into();
+    }
+    match ty {
+        Ty::Bool => "yes".into(),
+        Ty::Whole(_) => "number".into(),
+        Ty::Part(_) => "amount".into(),
+        Ty::Text | Ty::Sequence => "words".into(),
+        Ty::Array(_) => "all".into(),
+        Ty::Class(name) => {
+            let short = super::short(name);
+            let mut all = short.chars();
+            all.next().map_or("value".into(), |it| {
+                it.to_ascii_lowercase().to_string() + all.as_str()
+            })
+        }
+        Ty::Void => "value".into(),
+    }
+}
+
+/// The annotations: of an input by its number, or of the function.
+fn notes(body: &[&str]) -> Vec<(Option<usize>, String)> {
+    let mut place = None;
+    let mut all = vec![];
+    for line in body {
+        let line = line.trim();
+        if line.ends_with("ParameterAnnotations:") {
+            place = Some(0);
+        } else if line.ends_with("Annotations:") {
+            place = None;
+        } else if let Some(number) = line
+            .strip_prefix("parameter ")
+            .and_then(|it| it.strip_suffix(':'))
+        {
+            place = number.parse().ok();
+        } else if line.starts_with("android.annotation.") {
+            all.push((place, line.trim_end_matches('(').to_string()));
+        }
+    }
+    all
+}
+
+/// The types of the inputs and of the result, as Java writes them.
+fn written(head: &str) -> (Vec<String>, String) {
+    let open = head.find('(').unwrap_or(head.len());
+    let close = head.rfind(')').unwrap_or(head.len());
+    let mut all = vec![];
+    let (mut depth, mut from) = (0, open + 1);
+    let inside = head.get(open + 1..close).unwrap_or("");
+    for (at, it) in inside.char_indices() {
+        match it {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => {
+                all.push(head[from..open + 1 + at].trim().to_string());
+                from = open + 2 + at;
+            }
+            _ => {}
+        }
+    }
+    if !inside.trim().is_empty() {
+        all.push(head[from..close].trim().to_string());
+    }
+    // The result is the last word before the name, where a space inside `<..>` doesn't count.
+    let (mut depth, mut from) = (0, 0);
+    let before = head[..open].trim_end();
+    let before = before.rsplit_once(' ').map_or("", |it| it.0);
+    for (at, it) in before.char_indices() {
+        match it {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ' ' if depth == 0 => from = at + 1,
+            _ => {}
+        }
+    }
+    (all, before[from..].to_string())
+}
+
+/// Writes down since when each function is there, when some phones are older.
+pub fn since(class: &mut Class, versions: &str) {
+    let name = class.name.replace('.', "/");
+    let Some(from) = versions.find(&format!("<class name=\"{name}\"")) else {
+        return;
+    };
+    let text = &versions[from..];
+    let text = &text[..text.find("</class>").unwrap_or(text.len())];
+    let level = |line: &str| -> Option<u32> {
+        let value = line.split("since=\"").nth(1)?;
+        value.split(['"', '.']).next()?.parse().ok()
+    };
+    let whole = text.lines().next().and_then(level).unwrap_or(1);
+    let find = |kind: &str, name: &str| {
+        let name = name.replace('<', "&lt;").replace('>', "&gt;");
+        let start = format!("<{kind} name=\"{name}\"");
+        let line = text.lines().find(|it| it.trim_start().starts_with(&start));
+        let since = line.and_then(level).unwrap_or(whole).max(whole);
+        (since > OLDEST).then_some(since)
+    };
+    for method in &mut class.methods {
+        let name = if method.name == "new" {
+            "<init>"
+        } else {
+            &method.name
+        };
+        method.since = find("method", &format!("{name}{}", method.descriptor));
+    }
+    for field in &mut class.fields {
+        field.since = find("field", &field.name);
+    }
+}

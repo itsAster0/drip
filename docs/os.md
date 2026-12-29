@@ -6,7 +6,7 @@ as a web view with its settings, changes over the air.
 | Step | What | State |
 |---|---|---|
 | [1](#1-the-trial) | The bridge, tried with a web view | done |
-| [2](#2-types-from-android) | Types written from Android's own classes | |
+| [2](#2-types-from-android) | Types written from Android's own classes | done |
 | [3](#3-the-plugin-web) | The plugin `web`, all in Drip | |
 | [4](#4-an-app-moves-over) | An app moves over, with one new base APK | |
 | [5](#5-our-own-plugins) | Our own plugins, without fixed values in Kotlin | |
@@ -18,18 +18,18 @@ A script doesn't hold Android's objects. **It describes what to do as a value, a
 while drawing, compared, kept and looked at in a test. The language needs nothing new for it.
 
 ```
-let page = os_web.web_view("vtop")
+let page = web_view.new_web_view(.Here).keep_web_view("vtop")
 
 os.place(page.it, steps: [
-  page.settings().text_zoom(zoom),
-  page.settings().scripts(true),
+  page.get_settings().set_text_zoom(zoom),
+  page.get_settings().set_java_script_enabled(true),
 ])
 
 Os.tell([page.reload()])
-let title = Os.run([page.title()]) else { return }
+let title = Os.run([page.get_title()]) else { return }
 ```
 
-`page.settings().text_zoom(zoom)` is a tree: on what `getSettings()` of `vtop` gives, call `setTextZoom(int)` with `zoom`.
+`page.get_settings().set_text_zoom(zoom)` is a tree: on what `getSettings()` of `vtop` gives, call `setTextZoom(int)` with `zoom`.
 
 | A value | Is |
 |---|---|
@@ -48,13 +48,31 @@ let title = Os.run([page.title()]) else { return }
 - **A view does only what changed.** Its steps run in order when it's made. After that, a step that is the same as before isn't done again.
 - **What a view keeps goes with it.** What an event keeps stays until `drop` or until the engine ends.
 
+### The types
+
+**Nobody writes the names of Android by hand.** `drip android` reads them from the SDK on the developer's computer and writes files in Drip:
+
+```sh
+drip android android.webkit.WebView android.webkit.WebSettings --to plugins
+drip android android.webkit.WebView android.webkit.WebSettings --to plugins --file webkit
+```
+
+- Each class is a type, and each function of it one in Drip, with its types. So a wrong name or a wrong input is a mistake in `drip check`.
+- `loadUrl` is `load_url`. A second one with the same name says what it has more, such as `load_url_additional_http_headers`.
+- Without `--file` each class has its file, and only those that name each other share one. With it a name that two classes have gets the class before it.
+- The files go into the repository, so nobody else needs the SDK. **A function that nobody uses isn't in the app.**
+- A function that is newer than the oldest phones says so, and has `@33` at the end of its name for Android API 33. **On an older phone it does nothing and
+  gives nothing**, and so does what is called on that.
+
 ### When Android calls
 
 ```
-.Hears(os.Listener { type: "android.webkit.WebViewClient", calls: [
-  os.Reply { to: "onPageFinished(android.webkit.WebView,java.lang.String)", hear: [.Input(1)] }
-  os.Reply { to: "shouldOverrideUrlLoading(..)", give: os.isnt(os.among(hosts, os_web.host_of(.Input(1)))) }
-] })
+web_view.web_view_client_with("page", [
+  web_view.when_on_page_finished((it, url) => os.Does { hear: [url] })
+  web_view.when_should_override_url_loading_view_request((it, request) => os.Does {
+    give: os.isnt(os.among(hosts, request.get_url().get_host()))
+  })
+])
 ```
 
 For each function, the description says four things:
@@ -68,8 +86,8 @@ For each function, the description says four things:
 
 - **Prefer `give` to `ask`:** Android waits on the main thread for most of them, and then nothing on the screen moves.
 - What isn't named does what Android does without us. One that only has `hear` does that as well.
-- For an interface nothing has to be written. **A class needs a real one in the APK**, so step 2 writes them for the classes that Android's own
-  functions ask for.
+- For an interface nothing has to be written. **A class needs a real one in the APK.** The plugin has those that apps need most, such as `WebViewClient`,
+  `BroadcastReceiver`, `NetworkCallback` and `BluetoothGattCallback`. [tools/os](../tools/os) has the list and writes the Kotlin.
 
 ## Rules
 
@@ -133,15 +151,18 @@ Done, on an emulator with a debug build:
 
 ## 2. Types from Android
 
-- [ ] `drip os android.webkit.WebSettings` reads Android's own list on the developer's computer and writes a file in Drip: a type, its functions
-      and constants, with what can be `nil`
-- [ ] It says from which version of Android a function is there. `drip check` warns when the app also runs on older ones and doesn't ask first
-- [ ] The Kotlin for classes that Android asks an app to extend
+- [x] `drip android` reads Android's own list on the developer's computer and writes files in Drip: a type, its functions and constants, with
+      what can be `nil`
+- [x] It says from which version of Android a function is there. On an older phone it does nothing, so nobody has to ask first
+- [x] The Kotlin for classes that Android asks an app to extend: 20 so far
 - [x] The list of allowed parts, in the APK and in `drip release`
-- [ ] `drip plugin add` shows which parts a plugin uses
+- [x] `drip plugin add` shows which parts a plugin uses
 
 The files are part of the plugin, so nobody needs Android's tools to use it. **Done when** the trial runs with written files only, a wrong name
 or type is a mistake in `drip check`, and tests that try to get around the list are refused.
+
+Done. `tools/apk` writes the files for the demo from the SDK each time and builds with them, so a change in the tool or in Android shows there. Ten
+classes of `android.webkit` take 1.7 s and are 1,173 lines. An app gets only the functions that it uses.
 
 ## 3. The plugin `web`
 
@@ -184,3 +205,4 @@ look reaches the phone without a new APK. A base APK and a release for phones ne
 | Whoever has the key for updates can use all that is on the list | The owner takes that risk. A release is signed, and the app can keep its list short |
 | A plugin, and nothing in the engine | The public interface is enough for it |
 | Written types, and not only names in texts | A mistake shows on the computer and not on the phone |
+| What an older phone doesn't have does nothing there | A setting that is missing is no reason to stop, and nobody has to write the question. Who has to know asks `android.os.Build$VERSION.SDK_INT` |

@@ -218,6 +218,14 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         val rect = Value.Kept(Keep("rect", make("android.graphics.Rect.new()"), false))
         work(call(rect, "android.graphics.Rect.left=", Value.Whole(7)))
         same(7, work(call(rect, "android.graphics.Rect.left")))
+        // Only from a version of Android on that no phone has yet, so it does nothing and gives nothing, and neither does what is called on it.
+        val later = make("java.lang.Math.no(int)@9999", Value.Whole(1))
+        same("TooNew", work(later)!!.javaClass.simpleName)
+        same("TooNew", work(call(later, "java.lang.Object.toString()@9999"))!!.javaClass.simpleName)
+        same(4, work(make("java.lang.Math.abs(int)@26", Value.Whole(-4))))
+        for (type in listOf("WebViewClient", "WebChromeClient", "ServiceWorkerClient", "WebMessagePort\$WebMessageCallback")) {
+            same("android.webkit.$type", work(Value.Hears(Listener("android.webkit.$type", "", emptyList())))!!.javaClass.superclass!!.name)
+        }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )

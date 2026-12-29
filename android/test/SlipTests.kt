@@ -154,7 +154,8 @@ internal val slipTests: List<Pair<String, World.() -> Unit>> = listOf(
         DemoActivity.watch = { what, bytes -> came += "$what ${bytes.duplicate().get(0)}" }
         fling(page, down = true)
         rests(74f, "a fling down")
-        until("the end of the fling") { !page.flies }
+        // It says so a frame after the page stands still, and a finger in between would keep it from that.
+        until("the end of the fling") { !page.flies && came.isNotEmpty() }
         check(main { page.scrollY } > 100 * unit()) { "no fling" }
         fling(page, down = false)
         rests(0f, "a fling up")

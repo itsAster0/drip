@@ -1,6 +1,13 @@
-// A web view that only Drip controls: its settings, its look, its scripts, the pages that it gets and where it may go.
+// A web view that only Drip controls: its settings, its look, its scripts, the pages that it gets and where it may go. `tools/apk` writes the files
+// that it uses with `drip android`.
 use os
-use os_web
+use uri
+use web_message
+use web_message_port
+use web_resource_request
+use web_resource_response
+use web_settings
+use web_view
 
 let ZOOM = 120
 let CSS = "h1 \{ color: rgb(1, 2, 3) }"
@@ -9,15 +16,16 @@ let SCRIPT = "document.title = 'One'"
 let HOST = "drip.test"
 let FIRST = "<h1 id='it'>First</h1><p>Text</p><a href='https://drip.test/second'>On</a><a href='https://else.test/'>Out</a>"
 
-let page = os_web.web_view("page")
+let page = web_view.new_web_view(.Here).keep_web_view("page")
 
 state open_page = true
 state said: [text] = []
 state answered = ""
 state problems = ""
 
-/// The end of the line that the app holds, and the one that goes into the page
+/// The two ends of a line: the one that the app holds, and the one that goes into the page
 let ports = os.kept("ports")
+let ours = web_message_port.WebMessagePort { it: os.item(ports, 0) }
 
 fn dressed(css: text) -> text {
   return "(() => \{ const s = document.createElement('style'); s.textContent = `{css}`; document.head.append(s) })()"
@@ -25,56 +33,49 @@ fn dressed(css: text) -> text {
 
 let LINE = "addEventListener('message', e => \{ if (e.data === 'line') \{ e.ports[0].postMessage('hello from ' + location.pathname); e.ports[0].onmessage = m => e.ports[0].postMessage('got ' + m.data) } }, \{ once: true })"
 
-fn client() -> os.Value {
-  let request = os.Value.Input(1)
-  return .Hears(
-    os.Listener {
-      type: "android.webkit.WebViewClient"
-      name: "page"
-      calls: [
-        os.Reply {
-          to: "onPageFinished(android.webkit.WebView,java.lang.String)"
-          then: [
-            page.run_script(dressed(CSS))
-            page.run_script(SCRIPT)
-            page.run_script(LINE)
-            os.renew("ports", page.message_ports())
-            os.call(
-              os.item(ports, 0),
-              "android.webkit.WebMessagePort.setWebMessageCallback(android.webkit.WebMessagePort$WebMessageCallback)",
-              [
-                .Hears(
-                  os.Listener {
-                    type: "android.webkit.WebMessagePort$WebMessageCallback"
-                    name: "line"
-                    calls: [
-                      os.Reply {
-                        to: "onMessage(android.webkit.WebMessagePort,android.webkit.WebMessage)"
-                        hear: [os.call(.Input(1), "android.webkit.WebMessage.getData()")]
-                      }
-                    ]
-                  }
-                )
-              ]
-            )
-            page.post_port("line", os.item(ports, 1))
-          ]
-          hear: [.Input(1)]
-        }
-        os.Reply {
-          to: "shouldOverrideUrlLoading(android.webkit.WebView,android.webkit.WebResourceRequest)"
-          give: os.isnt(os.same(os_web.host_of(request), .Words(HOST)))
-          hear: [os_web.url_of(request)]
-        }
-        // The pages come from here too, so nothing goes to a network. The second one is asked of the script.
-        os.Reply {
-          to: "shouldInterceptRequest(android.webkit.WebView,android.webkit.WebResourceRequest)"
-          give: os_web.page_of(FIRST)
-          hear: [os_web.url_of(request)]
-          ask: 2s
-        }
-      ]
-    }
+fn run(script: text) -> os.Value { page.evaluate_javascript(script, .Nothing) }
+
+fn page_of(html: text) -> os.Value {
+  let bytes = os.make("java.io.ByteArrayInputStream.new(byte[])", [.Words(html)])
+  return web_resource_response.new_web_resource_response("text/html", "UTF-8", bytes).it
+}
+
+fn line() -> web_message_port.WebMessageCallback {
+  return web_message_port.web_message_callback_with(
+    "line",
+    [web_message_port.when_on_message((port, message) => os.Does { hear: [message.get_data()] })]
+  )
+}
+
+fn client() -> web_view.WebViewClient {
+  return web_view.web_view_client_with(
+    "page",
+    [
+      web_view.when_on_page_finished((it, url) => os.Does {
+        then: [
+          run(dressed(CSS))
+          run(SCRIPT)
+          run(LINE)
+          os.renew("ports", page.create_web_message_channel())
+          ours.set_web_message_callback(line())
+          page.post_web_message(
+            web_message.new_web_message_ports("line", .Many([os.item(ports, 1)])),
+            uri.parse("*")
+          )
+        ]
+        hear: [url]
+      })
+      web_view.when_should_override_url_loading_view_request((it, request) => os.Does {
+        give: os.isnt(os.same(request.get_url().get_host(), .Words(HOST)))
+        hear: [request.get_url().to_string()]
+      })
+      // The pages come from here too, so nothing goes to a network. The second one is asked of the script.
+      web_view.when_should_intercept_request_view_request((it, request) => os.Does {
+        give: page_of(FIRST)
+        hear: [request.get_url().to_string()]
+        ask: 2s
+      })
+    ]
   )
 }
 
@@ -82,7 +83,7 @@ fn heard(it: os.Heard) {
   let words = it.values.map(one => os.as_text(one) ?? "?").join(" ")
   if it.number > 0 {
     if words.has("/second") {
-      Os.reply(it.number, os_web.page_of("<h1 id='it'>Second</h1>"))
+      Os.reply(it.number, page_of("<h1 id='it'>Second</h1>"))
     } else {
       Os.reply(it.number, .Nothing)
     }
@@ -92,17 +93,17 @@ fn heard(it: os.Heard) {
 }
 
 view Page() {
-  let s = page.settings()
+  let s = page.get_settings()
   os.place(
     page.it,
     steps: [
-      s.scripts(true),
-      s.storage(true),
-      s.files(false),
-      s.text_zoom(ZOOM),
-      s.agent("Drip"),
-      s.mixed_content(1),
-      page.set_client(client()),
+      s.set_java_script_enabled(true),
+      s.set_dom_storage_enabled(true),
+      s.set_allow_file_access(false),
+      s.set_text_zoom(ZOOM),
+      s.set_user_agent_string("Drip"),
+      s.set_mixed_content_mode(web_settings.MIXED_CONTENT_NEVER_ALLOW),
+      page.set_web_view_client(client()),
       page.load_url("https://drip.test/first")
     ],
     gone: [page.destroy()],
@@ -116,7 +117,7 @@ screen Home() {
       button("Toggle") { open_page = !open_page }
       button("Ask") {
         let got = Os.run([
-          page.title(),
+          page.get_title(),
           page.can_go_back(),
           os.make("android.os.Build$VERSION.SDK_INT")
         ]) else err {
@@ -126,14 +127,7 @@ screen Home() {
         answered = "{os.as_text(got[0]) ?? "none"} {os.as_bool(got[1]) ?? false} {(os.as_int(got[2]) ?? 0) > 25}"
       }
       button("Back") { Os.tell([page.go_back()]) }
-      button("Send") {
-        let message = os.make("android.webkit.WebMessage.new(java.lang.String)", [.Words("ping")])
-        Os.tell([os.call(
-          os.item(ports, 0),
-          "android.webkit.WebMessagePort.postMessage(android.webkit.WebMessage)",
-          [message]
-        )])
-      }
+      button("Send") { Os.tell([ours.post_message(web_message.new_web_message("ping"))]) }
       button("Wrong") {
         problems = ""
         for step in wrong {

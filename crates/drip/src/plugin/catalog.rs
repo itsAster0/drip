@@ -4,7 +4,9 @@ use crate::plugin::record::sha256_hex;
 use crate::plugin::safety::validate_name;
 use drip_compiler::read_once;
 use drip_compiler::tree::ItemKind;
-use drip_release::{Manifest, Permission, Plugin as NativeMeta, asks_user, line_for};
+use drip_release::{
+    Manifest, Permission, Plugin as NativeMeta, asks_user, class_in, holds, line_for,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every file under root `plugins/` embedded at build time: `(rel_path, bytes)`.
@@ -450,6 +452,8 @@ pub struct Requirements {
     pub own_permissions: Vec<PermReq>,
     /// Permissions and components already in `native/AndroidManifest.xml` (merged by `drip native`).
     pub manifest_merged: Vec<String>,
+    /// Classes of Android that its files name for the plugin `os`, without those that are always there.
+    pub android: BTreeSet<String>,
     /// Extra setup notes (e.g. Application : Home, release/settings, libraries).
     pub notes: Vec<String>,
     /// Whether the plugin has native code and thus needs a new APK.
@@ -495,6 +499,15 @@ pub fn requirements(plugin: &PluginInfo) -> Requirements {
         }
     }
 
+    for (rel, bytes) in &plugin.files {
+        if rel.ends_with(".drip")
+            && !rel.ends_with("/plugin.drip")
+            && let Ok(text) = std::str::from_utf8(bytes)
+        {
+            req.android.extend(android(text));
+        }
+    }
+
     // Read native/AndroidManifest.xml (if any) to see what `drip native` merges automatically.
     let mut manifest = Manifest::default();
     for (rel, bytes) in &plugin.files {
@@ -525,6 +538,22 @@ pub fn requirements(plugin: &PluginInfo) -> Requirements {
     }
 
     req
+}
+
+/// The classes in the texts of a file, each with those that are inside of it.
+fn android(text: &str) -> BTreeSet<String> {
+    let os = EMBEDDED.iter().find(|it| it.0 == "os/plugin.drip");
+    let os = os.and_then(|it| std::str::from_utf8(it.1).ok());
+    let os = os.and_then(|it| NativeMeta::read(it).ok()?.names);
+    let always = os.map(|it| it.always).unwrap_or_default();
+    // Every second part stands between two `"`.
+    let lines = text.lines().filter(|it| !it.trim_start().starts_with("//"));
+    let texts = lines.flat_map(|it| it.split('"').skip(1).step_by(2));
+    texts
+        .filter_map(class_in)
+        .filter(|class| !always.iter().any(|it| holds(it, class)))
+        .map(|it| it.split('$').next().unwrap_or(it).to_string())
+        .collect()
 }
 
 fn add_permission(req: &mut Requirements, perm: &Permission, merged: &Manifest) {
@@ -653,5 +682,20 @@ mod tests {
 
         let place = requirements(catalog.get("place").unwrap());
         assert!(place.own_permissions.iter().any(|p| p.asks_user));
+    }
+
+    #[test]
+    fn what_a_plugin_uses_of_android_is_told() {
+        let text = r#"
+// A comment names "android.app.Activity.finish()".
+fn a() { os.make("android.webkit.WebView.new(android.content.Context)") }
+fn b() { os.make("android.webkit.WebSettings$Other.of(int)") }
+fn c() { os.make("android.net.Uri.parse(java.lang.String)") + "java.lang.String" }
+"#;
+        let all = Vec::from_iter(android(text));
+        assert_eq!(
+            all,
+            ["android.webkit.WebSettings", "android.webkit.WebView"]
+        );
     }
 }

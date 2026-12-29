@@ -1,5 +1,6 @@
 //! The `drip` command.
 
+mod android;
 mod app;
 mod assets;
 mod built;
@@ -123,6 +124,20 @@ fn run(command: Command) -> ExitCode {
             }
         }
         Command::Native { app, to, manifest } => native::write(&app.file, &to, manifest.as_ref()),
+        Command::Android {
+            classes,
+            to,
+            file,
+            sdk,
+            extend,
+        } => {
+            let out = match (extend, &file) {
+                (true, _) => android::Out::Kotlin,
+                (false, Some(name)) => android::Out::File(name),
+                (false, None) => android::Out::Files,
+            };
+            android::command(&classes, &to, sdk.as_deref(), out)
+        }
         Command::Keys(app) => release::keys(&app.file),
         Command::Release(it) => release::command(it),
         Command::Built { app, files } => built::built(&app.app.file, &app.manifest, &files),

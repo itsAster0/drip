@@ -27,7 +27,8 @@ pub enum Value {
 }
 
 /// A call. `name` has the class and the types of the inputs, as in `android.webkit.WebView.loadUrl(java.lang.String)`. A constructor is called
-/// `new`. Without `( )` it's a field, and with `=` at its end that field is set. A `static` one is called on `.Nothing`.
+/// `new`. Without `( )` it's a field, and with `=` at its end that field is set. A `static` one is called on `.Nothing`. With `@33` at its end it's
+/// only done on Android API 33 and newer. On an older phone it does nothing and gives nothing.
 pub type Do { on: Value, name: text, inputs: [Value] = [] }
 
 /// Made the first time, and the same one under this name after that. With `anew` it's made each time and takes the place of the last.
@@ -49,6 +50,9 @@ pub type Reply {
   /// So long Android waits for `Os.reply` before it gets `give`. On the main thread nothing on the screen moves meanwhile, so keep it short.
   ask: duration = 0ms
 }
+
+/// What a `Reply` does, without the function that it's for. The files that `drip android` writes take one.
+pub type Does { then: [Value] = [], hear: [Value]? = nil, give: Value? = nil, ask: duration = 0ms }
 
 /// What a listener heard. `number` is for `Os.reply`, and 0 when Android doesn't wait.
 pub type Heard { name: text, call: text, values: [Value], number: int }
@@ -91,6 +95,13 @@ pub fn call(on: Value, name: text, inputs: [Value] = []) -> Value { .Call(Do { o
 /// A constructor or a `static` function
 pub fn make(name: text, inputs: [Value] = []) -> Value { .Call(Do { on: .Nothing, name, inputs }) }
 pub fn words(all: [text]) -> Value { .Many(all.map(it => Value.Words(it))) }
+
+/// A text that may be missing
+pub fn maybe(it: text?) -> Value {
+  if let words = it { return .Words(words) }
+  return .Nothing
+}
+pub fn reply_to(to: text, does: Does) -> Reply { Reply { to, then: does.then, hear: does.hear, give: does.give, ask: does.ask } }
 
 /// One of two, worked out by the bridge. Only the one that is picked is looked at.
 pub fn pick(test: Value, yes: Value, no: Value) -> Value { own("pick", [test, yes, no]) }

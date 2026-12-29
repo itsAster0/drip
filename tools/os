@@ -1,0 +1,36 @@
+#!/bin/sh
+# Writes the Kotlin of the plugin `os` for the classes that Android asks an app to extend. Needs the Android SDK, a JDK and Rust.
+#   tools/os            plugins/os/native/Extended.kt
+#   tools/os --check    says whether that file is what it would write
+set -eu
+cd "$(dirname "$0")/.."
+drip="${CARGO_TARGET_DIR:-target}/debug/drip"
+[ -x "$drip" ] || cargo build --quiet -p drip
+to=plugins/os/native
+[ "${1:-}" != --check ] || to=out/os
+# A script fills in an interface without a line here. This is only for classes.
+"$drip" android --extend --to "$to" \
+  android.animation.AnimatorListenerAdapter \
+  android.bluetooth.BluetoothGattCallback \
+  android.bluetooth.le.ScanCallback \
+  android.content.BroadcastReceiver \
+  android.database.ContentObserver \
+  'android.hardware.biometrics.BiometricPrompt$AuthenticationCallback' \
+  'android.hardware.camera2.CameraDevice$StateCallback' \
+  android.media.AudioDeviceCallback \
+  'android.media.projection.MediaProjection$Callback' \
+  'android.media.session.MediaSession$Callback' \
+  'android.net.ConnectivityManager$NetworkCallback' \
+  android.print.PrintDocumentAdapter \
+  android.speech.tts.UtteranceProgressListener \
+  'android.view.GestureDetector$SimpleOnGestureListener' \
+  android.view.ViewOutlineProvider \
+  android.webkit.ServiceWorkerClient \
+  android.webkit.WebChromeClient \
+  'android.webkit.WebMessagePort$WebMessageCallback' \
+  android.webkit.WebViewClient \
+  android.webkit.WebViewRenderProcessClient > /dev/null
+[ "$to" != out/os ] || cmp out/os/Extended.kt plugins/os/native/Extended.kt || {
+  echo "plugins/os/native/Extended.kt isn't what this Android SDK gives. Fix: tools/os"
+  exit 1
+}

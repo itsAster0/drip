@@ -76,7 +76,7 @@ internal object Names {
 
 /** Makes a value of a script fit an input of Android. */
 internal fun fit(value: Any?, type: Class<*>): Any? = when {
-    value == null -> if (type.isPrimitive && type != Void.TYPE) throw Wrong("nothing, for a `${type.name}`") else null
+    value == null || value === TooNew -> if (type.isPrimitive && type != Void.TYPE) throw Wrong("nothing, for a `${type.name}`") else null
     value is Hidden -> fit(value.value, type)
     value is Long -> when (type) {
         Long::class.java, java.lang.Long::class.java -> value
@@ -133,7 +133,7 @@ internal fun plain(value: Any?): Any? = when (value) {
 
 /** What Android gave, for the script. An object of Android stays here. */
 internal fun told(value: Any?): Value = when (value) {
-    null, Unit -> Value.Nothing
+    null, Unit, TooNew -> Value.Nothing
     is Hidden -> when (val it = told(value.value)) {
         is Value.Words -> Value.Secret(it.value)
         is Value.Nothing, is Value.Secret -> it

@@ -1,6 +1,7 @@
 package plugin.os
 
 import android.content.Context
+import android.os.Build
 import drip.plugin.App
 import java.lang.reflect.Array as Arrays
 import java.util.WeakHashMap
@@ -96,6 +97,7 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
             if (it.make == Value.Nothing || context == null) rooms.names[it.name]?.kept?.get(it.name)?.let { return it }
         }
         val made = work(it.make, inputs) ?: return null
+        if (made === TooNew) return made
         kept[it.name] = made
         rooms.names[it.name] = this
         return made
@@ -115,12 +117,15 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
 
     private fun call(it: Do, inputs: Array<Any?>?): Any? {
         if ('.' !in it.name) return own(it, inputs)
+        val name = it.name.substringBefore('@')
+        if (name.length < it.name.length && Build.VERSION.SDK_INT < it.name.substring(name.length + 1).toInt()) return TooNew
         // First everything inside, so that a failure there keeps its own name.
         val on = work(it.on, inputs)
+        if (on === TooNew) return on
         val given = Array(it.inputs.size) { at -> work(it.inputs[at], inputs) }
         try {
-            rooms.may(Names.owner(it.name))
-            val member = Names.member(it.name)
+            rooms.may(Names.owner(name))
+            val member = Names.member(name)
             if (given.size != member.takes.size) throw Wrong("it takes ${member.takes.size} inputs, and got ${given.size}")
             for (at in given.indices) given[at] = fit(given[at], member.takes[at])
             // Reflection says this with an exception that looks like one of Android.
@@ -159,6 +164,9 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
         }
     }
 }
+
+/** What this phone is too old for. Nothing is done with it either. */
+internal object TooNew
 
 /** Which call went wrong. */
 internal class Step(val name: String, val why: Throwable) : Exception(why)

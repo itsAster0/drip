@@ -466,6 +466,7 @@ fn print_requirements(plugins: &[&PluginInfo]) {
     let mut merged = BTreeSet::new();
     let mut settings = Vec::new();
     let mut notes = BTreeSet::new();
+    let mut android = BTreeSet::new();
     let mut has_native = false;
 
     for p in plugins {
@@ -488,6 +489,7 @@ fn print_requirements(plugins: &[&PluginInfo]) {
         for note in req.notes {
             notes.insert(note);
         }
+        android.extend(req.android);
     }
 
     if hosts.is_empty()
@@ -495,6 +497,7 @@ fn print_requirements(plugins: &[&PluginInfo]) {
         && merged.is_empty()
         && settings.is_empty()
         && notes.is_empty()
+        && android.is_empty()
         && !has_native
     {
         return;
@@ -522,6 +525,13 @@ fn print_requirements(plugins: &[&PluginInfo]) {
         println!(
             "  Settings ({plugin}): optional `settings {plugin} {{ {} }}` in app.drip",
             fields.join(", ")
+        );
+    }
+    if !android.is_empty() {
+        let all: Vec<&str> = android.iter().map(String::as_str).collect();
+        println!(
+            "  Android: what you use of it has to be in `settings os {{ allow: \"{}\" }}` in app.drip",
+            all.join(", ")
         );
     }
     for note in &notes {

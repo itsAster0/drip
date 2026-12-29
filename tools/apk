@@ -74,6 +74,13 @@ if [ "$kind" != release ]; then
 fi
 cargo build --quiet -p drip
 drip="${CARGO_TARGET_DIR:-target}/debug/drip"
+if [ "$kind" != release ]; then
+  tools/os --check
+  # `browse` uses Android's own web view, through files that are written from the SDK each time.
+  "$drip" android --to out/apps/plugins android.net.Uri android.webkit.WebView android.webkit.WebSettings android.webkit.WebViewClient \
+    android.webkit.WebResourceRequest android.webkit.WebResourceResponse android.webkit.WebMessage android.webkit.WebMessagePort \
+    'android.webkit.WebMessagePort$WebMessageCallback' > /dev/null
+fi
 for app in $wanted; do "$drip" build out/apps/$app.drip out/modules/${app#*/}; done
 cp -r android/demo/assets/* "out/$kind-assets"
 for app in $wanted; do
@@ -201,7 +208,7 @@ else
   sed 's/^state rows = made()/&\nstate more = "and more"/; s/"10,000 rows"/"Rows {more}"/' android/demo/demo.drip > out/edits/demo.drip
   "$drip" build out/edits/demo.drip out/test-assets/again
   # The web view of `os` after an edit of what is in it.
-  mkdir -p out/edits/web/plugins && cp -r plugins/os android/demo/plugins/os_web.drip out/edits/web/plugins
+  mkdir -p out/edits/web/plugins && cp -r plugins/os out/apps/plugins/uri.drip out/apps/plugins/web_*.drip out/edits/web/plugins
   sed -e 's/^let ZOOM = 120/let ZOOM = 150/' -e 's/rgb(1, 2, 3)/rgb(4, 5, 6)/' -e "s/document.title = 'One'/document.title = 'Two'/" out/apps/browse.drip > out/edits/web/browse.drip
   "$drip" build out/edits/web/browse.drip out/test-assets/browse2
   # Damaged blocks, and what the renderer for tests in Rust says about each.

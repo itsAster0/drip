@@ -14,7 +14,8 @@
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks and themes | `pub look` `pub theme` | `Theme.use(Paper)` |
 
-Only [native views and most effects](../native.md) need native code, in Rust or Kotlin. `drip native main.drip out` writes the interfaces for it.
+What only calls Android needs no native code: the plugin `os` does it [from Drip](../os.md), and `drip android <class>` writes the types.
+Only other [native views and most effects](../native.md) need native code, in Rust or Kotlin. `drip native main.drip out` writes the interfaces for it.
 
 ```
 pub effect Torch {

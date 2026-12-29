@@ -44,7 +44,7 @@ pub fn holds(entry: &str, class: &str) -> bool {
 /// The class in a text that names something of Android, as `android.webkit.WebView.reload()` does.
 pub fn class_in(text: &str) -> Option<&str> {
     let path = text.split('(').next().unwrap_or("");
-    let good = |it: char| it.is_ascii_alphanumeric() || matches!(it, '.' | '_' | '$' | '=');
+    let good = |it: char| it.is_ascii_alphanumeric() || matches!(it, '.' | '_' | '$' | '=' | '@');
     if !ROOTS.iter().any(|root| path.starts_with(root)) || !path.chars().all(good) {
         return None;
     }
