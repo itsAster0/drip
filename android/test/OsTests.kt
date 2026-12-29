@@ -216,6 +216,24 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         work(Value.Kept(Keep("list", list, false)))
         work(make("java.util.Collections.sort(java.util.List,java.util.Comparator)", Value.Kept(Keep("list", Value.Nothing, false)), sorted))
         same(listOf("c", "b", "a"), work(Value.Kept(Keep("list", Value.Nothing, false))))
+        // What the script doesn't name does what the interface does by itself.
+        val both = listOf(Value.Words("a"), Value.Words("b"))
+        val turned = call(sorted, "java.util.Comparator.reversed()")
+        same(listOf(1, -1), listOf(sorted, turned).map { work(call(it, "java.util.Comparator.compare(java.lang.Object,java.lang.Object)", *both.toTypedArray())) })
+        val kept = Value.Kept(Keep("sorts", sorted, false))
+        same(true, work(call(kept, "java.util.Comparator.equals(java.lang.Object)", kept)))
+        same(false, work(call(kept, "java.util.Comparator.equals(java.lang.Object)", sorted)))
+        work(make("drop", Value.Words("sorts")))
+        // Android gives a list to new phones' listeners, and the interface goes through it.
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val heard = java.util.concurrent.atomic.AtomicInteger()
+            val one = "onLocationChanged(android.location.Location)"
+            val listener = Room(room.rooms, null, activity) { heard.incrementAndGet() }.let {
+                main { it.work(Value.Hears(Listener("android.location.LocationListener", "", listOf(Reply(one, emptyList(), emptyList(), null, 0, null))))) }
+            } as android.location.LocationListener
+            main { listener.onLocationChanged(listOf(android.location.Location("a"), android.location.Location("b"))) }
+            same(2, heard.get(), "locations")
+        }
         // Nobody answers, so after a while Android gets what is written there.
         val waits = Value.Hears(Listener("java.util.Comparator", "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), emptyList(), Value.Whole(1), 50, null))))
         val began = android.os.SystemClock.uptimeMillis()

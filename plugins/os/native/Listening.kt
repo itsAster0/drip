@@ -1,5 +1,8 @@
 package plugin.os
 
+import android.os.Build
+import java.lang.invoke.MethodHandles
+import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
 /** Something of Android that the app fills in: what Android calls, and what a script wants done then. */
@@ -13,12 +16,23 @@ internal class Listening(private val room: Room, private val listener: Listener)
 
     private fun through(type: Class<*>) = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(type)) { self, method, inputs ->
         val all: Array<Any?> = inputs ?: emptyArray()
-        when {
-            method.declaringClass != Any::class.java -> called(Names.of(method.name, method.parameterTypes), all, method.returnType) { zero(method.returnType) }
-            method.name == "equals" -> self === all[0]
-            method.name == "hashCode" -> System.identityHashCode(self)
-            else -> "a listener of `os` for ${type.name}"
+        // An interface can name these three again, as `Comparator` does.
+        when (val name = Names.of(method.name, method.parameterTypes)) {
+            "equals(java.lang.Object)" -> self === all[0]
+            "hashCode()" -> System.identityHashCode(self)
+            "toString()" -> "a listener of `os` for ${type.name}"
+            else -> called(name, all, method.returnType) { if (method.isDefault) own(method, self, all) else zero(method.returnType) }
         }
+    }
+
+    /** What the interface itself does. A plain call would come back here. */
+    private fun own(method: Method, self: Any, inputs: Array<Any?>): Any? {
+        val at = method.declaringClass
+        val lookup = if (Build.VERSION.SDK_INT >= 33) MethodHandles.privateLookupIn(at, MethodHandles.lookup()) else {
+            // Before that, Android has no public way.
+            MethodHandles.Lookup::class.java.getDeclaredConstructor(Class::class.java, Int::class.java).apply { isAccessible = true }.newInstance(at, -1)
+        }
+        return lookup.unreflectSpecial(method, at).bindTo(self).invokeWithArguments(*inputs)
     }
 
     /** Android calls a function. [above] does what Android does without us. */
