@@ -11,11 +11,10 @@ use crate::improve::{Improvement, is_on};
 type Asked = (Op, V, Option<V>);
 
 /// Says whether there was one.
-pub fn twice(func: &mut Func) -> bool {
+pub fn twice(func: &mut Func, flow: &Flow) -> bool {
     if !is_on(Improvement::Fold) {
         return false;
     }
-    let flow = Flow::new(func);
     let mut same = Same::new(func);
     let mut any = false;
     // Where each answer is made.

@@ -32,8 +32,7 @@ enum Answer {
 }
 
 /// Says whether it found something.
-pub fn known(func: &mut Func) -> bool {
-    let flow = Flow::new(func);
+pub fn known(func: &mut Func, flow: &Flow) -> bool {
     // The blocks that read what another one takes.
     let mut readers: Vec<Vec<B>> = vec![vec![]; func.blocks.len()];
     for &block in &flow.order {

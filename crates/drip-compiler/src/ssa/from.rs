@@ -126,7 +126,8 @@ pub fn from(draft: ir::Func, types: &Types, texts: &mut Texts) -> Func {
         make.edges(at, end, &to);
     }
     let mut func = make.func;
-    super::simplify::drop_params(&mut func);
+    let flow = Flow::new(&func);
+    super::simplify::drop_params(&mut func, &flow);
     func
 }
 

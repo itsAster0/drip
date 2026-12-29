@@ -11,27 +11,39 @@ use drip_code::Op;
 const ROUNDS: usize = 32;
 
 pub fn simplify(func: &mut Func, texts: &mut Texts) {
+    // Only made again after something that lets a block go elsewhere.
+    let mut flow = Flow::new(func);
     for _ in 0..ROUNDS {
-        let mut again = is_on(Improvement::Fold) && fold(func, texts);
-        again |= super::twice::twice(func);
-        if is_on(Improvement::Branch) {
-            again |= shorten(func);
-            again |= super::known::known(func);
+        let mut again = false;
+        if is_on(Improvement::Fold) {
+            let (any, moved) = fold(func, &flow, texts);
+            again |= any;
+            if moved {
+                flow = Flow::new(func);
+            }
         }
-        again |= drop_params(func);
-        again |= drop_unread(func);
+        again |= super::twice::twice(func, &flow);
+        if is_on(Improvement::Branch) {
+            for part in [shorten, join, super::known::known] {
+                if part(func, &flow) {
+                    again = true;
+                    flow = Flow::new(func);
+                }
+            }
+        }
+        again |= drop_params(func, &flow);
+        again |= drop_unread(func, &flow);
         if !again {
             break;
         }
     }
 }
 
-/// Works out what can be worked out now.
-fn fold(func: &mut Func, texts: &mut Texts) -> bool {
-    let flow = Flow::new(func);
+/// Works out what can be worked out now. Says whether there was something, and whether a block goes elsewhere now.
+fn fold(func: &mut Func, flow: &Flow, texts: &mut Texts) -> (bool, bool) {
     let mut same = Same::new(func);
-    let apart = apart(func, &flow);
-    let mut any = false;
+    let apart = apart(func, flow);
+    let (mut any, mut moved) = (false, false);
     for &block in &flow.order {
         for at in 0..func.blocks[block.at()].steps.len() {
             let id = func.blocks[block.at()].steps[at];
@@ -48,15 +60,15 @@ fn fold(func: &mut Func, texts: &mut Texts) -> bool {
         let mut end = func.blocks[block.at()].end;
         end.reads().for_each(|v| *v = same.find(*v));
         if is_on(Improvement::Branch)
-            && let Some(new) = known_end(func, &flow, block, end)
+            && let Some(new) = known_end(func, flow, block, end)
         {
             end = new;
-            any = true;
+            (any, moved) = (true, true);
         }
         func.blocks[block.at()].end = end;
     }
     func.rename(&mut same);
-    any
+    (any, moved)
 }
 
 /// The records that are made here and only looked into. So nobody else can change one.
@@ -213,8 +225,7 @@ fn asked(func: &Func, flow: &Flow, block: B, test: V) -> Option<bool> {
 }
 
 /// Lets nothing go to a block that only goes on, and puts blocks together that always follow each other.
-fn shorten(func: &mut Func) -> bool {
-    let flow = Flow::new(func);
+fn shorten(func: &mut Func, flow: &Flow) -> bool {
     // Whether the values that a block takes are read anywhere else.
     let mut own = vec![true; func.blocks.len()];
     for &block in &flow.order {
@@ -298,12 +309,11 @@ fn shorten(func: &mut Func) -> bool {
             any = true;
         }
     }
-    any | join(func)
+    any
 }
 
 /// Puts a block at the end of the only one that goes there.
-fn join(func: &mut Func) -> bool {
-    let flow = Flow::new(func);
+fn join(func: &mut Func, flow: &Flow) -> bool {
     let mut same = Same::new(func);
     let mut any = false;
     let mut gone = vec![false; func.blocks.len()];
@@ -337,10 +347,9 @@ fn join(func: &mut Func) -> bool {
 }
 
 /// Takes away what blocks take, where that is the same value on every way, or where nobody reads it.
-pub(super) fn drop_params(func: &mut Func) -> bool {
-    let flow = Flow::new(func);
+pub(super) fn drop_params(func: &mut Func, flow: &Flow) -> bool {
     let mut same = Same::new(func);
-    let read = read(func, &flow);
+    let read = read(func, flow);
     // By the block and the place among its values.
     let mut gone: Vec<Vec<bool>> = func
         .blocks
@@ -451,9 +460,8 @@ fn read(func: &Func, flow: &Flow) -> Vec<bool> {
 }
 
 /// Takes out the steps whose value nobody needs.
-fn drop_unread(func: &mut Func) -> bool {
-    let flow = Flow::new(func);
-    let read = read(func, &flow);
+fn drop_unread(func: &mut Func, flow: &Flow) -> bool {
+    let read = read(func, flow);
     let mut any = false;
     for at in 0..func.blocks.len() {
         if !flow.is_reached(B(at as u32)) {

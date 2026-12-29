@@ -122,7 +122,9 @@ struct Reads<'t> {
 
 /// The effects that native code does in this app, with the plugin's file.
 pub fn answered(app: &App) -> Vec<(Id, usize)> {
-    let doers = (0..app.decls.len()).filter_map(|id| Some((id, app.doer(id)?)));
+    let effects = app.decls.iter().enumerate();
+    let effects = effects.filter(|(_, decl)| matches!(decl.kind, DeclKind::Effect { .. }));
+    let doers = effects.filter_map(|(id, _)| Some((id, app.doer(id)?)));
     let native = doers.filter(|(_, doer)| doer.parts.is_empty());
     native.map(|(id, doer)| (id, doer.file)).collect()
 }
