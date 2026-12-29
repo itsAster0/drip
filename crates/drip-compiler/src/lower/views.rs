@@ -443,8 +443,12 @@ impl<'t> Lower<'t> {
             let path = self.types.path(owner);
             let file = self.app.decls[owner].file;
             let mut parts = vec![];
-            let body = drawn(self.app, owner).and_then(|it| it.body.as_ref());
-            if let Some(body) = body {
+            // Also those in the defaults of its inputs, which come last, so that a new one changes no other.
+            let function = drawn(self.app, owner);
+            let body = function.and_then(|it| it.body.as_ref());
+            let inputs = function.iter().flat_map(|it| &*it.inputs);
+            let defaults = inputs.filter_map(|it| it.default.get());
+            for body in body.into_iter().chain(defaults) {
                 each_expr(Part::Block(&body.core(self.app).block), &mut |value| {
                     if value.ty != Type::View {
                         return;

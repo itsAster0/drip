@@ -3215,6 +3215,16 @@ app:1:24: E082: `name` is worked out here, but nothing uses it
   1 | view Row(name: text) { name }
     |                        ^^^^
   Fix: write `text(name)` to show it
+=== Screens: a view that was given is drawn by a call
+--- good
+view Section(body: view) { body() }
+--- bad
+view Section(body: view) { body }
+--- says
+app:1:28: E082: `body` alone draws nothing
+  1 | view Section(body: view) { body }
+    |                            ^^^^
+  Fix: write `body()`
 === Parts: a block is the last input
 --- good
 fn save() { }

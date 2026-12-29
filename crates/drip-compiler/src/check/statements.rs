@@ -214,6 +214,7 @@ impl<'a> Checker<'a> {
     ) -> Body {
         self.alone(id, |c| {
             let value = match &want {
+                Some(Type::View) => c.view_given(tree, role),
                 Some(want) => c.value(tree, want, role),
                 None => c.plain(tree, None),
             };
@@ -1766,6 +1767,16 @@ impl<'a> Checker<'a> {
                     format!("`{name}` draws something, and nothing is drawn here"),
                     "put it in a `view` or a `screen`. To show it after a tap, set a `state` and ask for it there with `if`",
                 );
+            } else if !matches!(value.kind, ExprKind::Call(_)) {
+                // It's a function, as every view that a view gets.
+                let call = format!("{source}()");
+                self.error(
+                    "E082",
+                    value.span,
+                    format!("`{source}` alone draws nothing"),
+                    format!("write `{call}`"),
+                )
+                .edit(value.span, call);
             }
             return;
         }

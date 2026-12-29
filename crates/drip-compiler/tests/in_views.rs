@@ -897,10 +897,10 @@ view Pick<T>(key name: text, item: T) {
   button("Flip {name}") { open = !open }
 }
 view Frame(body: view = Pick("def", 1)) {
-  body
+  body()
 }
 view Wrap(body: view = Pick("wrap", "hi")) {
-  body
+  body()
 }
 screen Home() {
   Frame()
