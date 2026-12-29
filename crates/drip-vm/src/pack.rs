@@ -27,9 +27,18 @@ impl Vm {
     /// Validates `packed` against `types` without modifying the heap, then unpacks it in bulk.
     /// Returns `None` (leaving the heap unchanged) if `packed` is damaged or doesn't fit `types`.
     pub(crate) fn unpack_values(&mut self, packed: &Packed, types: &[u16]) -> Option<Vec<u64>> {
-        let plan = self.validate_packed(packed, types)?;
+        self.unpack_inputs(packed, types).ok()
+    }
+
+    /// On allocation failure a bounded worker discards the VM, including any incomplete rows.
+    pub(crate) fn unpack_inputs(
+        &mut self,
+        packed: &Packed,
+        types: &[u16],
+    ) -> Result<Vec<u64>, Bug> {
+        let plan = self.validate_packed(packed, types).ok_or(Bug::Stop(0))?;
         self.heap.epoch = 0;
-        self.unpack_plan(packed, &plan).ok()
+        self.unpack_plan(packed, &plan)
     }
 }
 
@@ -99,7 +108,10 @@ impl<'a> Packer<'a> {
     }
 
     /// Registers `vm_ty` (and any nested types/records) in `self.types` and returns its local index.
-    fn register_type(&mut self, vm_ty: u16) -> Result<u16, Bug> {
+    fn register_type(&mut self, vm_ty: u16, depth: usize) -> Result<u16, Bug> {
+        if depth > Value::DEEPEST + 16 {
+            return Err(Bug::Depth);
+        }
         let mapped = self.type_map[usize::from(vm_ty)];
         if mapped != UNMAPPED {
             return Ok(mapped);
@@ -116,16 +128,19 @@ impl<'a> Packer<'a> {
             Type::Text => PackedType::Text,
             Type::Scope(_) => PackedType::Scope,
             Type::Func(_) => PackedType::Func,
-            Type::Opt(inner) => PackedType::Opt(self.register_type(inner)?),
-            Type::List(item) => PackedType::List(self.register_type(item)?),
-            Type::Map(k, v) => PackedType::Map(self.register_type(k)?, self.register_type(v)?),
-            Type::Record(rec) => PackedType::Record(self.register_record(rec)?),
+            Type::Opt(inner) => PackedType::Opt(self.register_type(inner, depth + 1)?),
+            Type::List(item) => PackedType::List(self.register_type(item, depth + 1)?),
+            Type::Map(k, v) => PackedType::Map(
+                self.register_type(k, depth + 1)?,
+                self.register_type(v, depth + 1)?,
+            ),
+            Type::Record(rec) => PackedType::Record(self.register_record(rec, depth)?),
         };
         self.types[usize::from(local)] = pty;
         Ok(local)
     }
 
-    fn register_record(&mut self, vm_rec: u16) -> Result<u16, Bug> {
+    fn register_record(&mut self, vm_rec: u16, depth: usize) -> Result<u16, Bug> {
         let mapped = self.rec_map[usize::from(vm_rec)];
         if mapped != UNMAPPED {
             return Ok(mapped);
@@ -144,7 +159,7 @@ impl<'a> Packer<'a> {
         self.field_types.resize(ft_start + width, 0);
         for f in 0..width {
             let fty = self.heap.field_types[table.first + f];
-            let local_fty = self.register_type(fty)?;
+            let local_fty = self.register_type(fty, depth + 1)?;
             self.field_types[ft_start + f] = local_fty;
         }
         Ok(local)
@@ -174,7 +189,7 @@ impl<'a> Packer<'a> {
         self.charge(values.len() * (size_of::<u64>() + size_of::<u16>()))?;
         self.roots.reserve(types.len());
         for &ty in types {
-            let local = self.register_type(ty)?;
+            let local = self.register_type(ty, 0)?;
             self.roots.push(local);
         }
         // Reserve root slots at the start of `words`.
@@ -970,7 +985,7 @@ impl Vm {
         // 1. Bulk-allocate all texts.
         let text_map = self
             .heap
-            .unlimited(|heap| heap.alloc_texts(&packed.texts, &packed.text_ends))?;
+            .incoming(|heap| heap.alloc_texts(&packed.texts, &packed.text_ends))?;
 
         // 2. Bulk-allocate all rows for every used record table (before filling columns, so cyclic/nested references resolve cleanly).
         let mut row_maps: Vec<Option<HandleMap>> = Vec::with_capacity(packed.tables.len());
@@ -980,7 +995,7 @@ impl Vm {
             {
                 let map = self
                     .heap
-                    .unlimited(|heap| heap.alloc_rows(usize::from(v_rec), span.rows as usize))?;
+                    .incoming(|heap| heap.alloc_rows(usize::from(v_rec), span.rows as usize))?;
                 row_maps.push(Some(map));
             } else {
                 row_maps.push(None);
@@ -1270,11 +1285,11 @@ impl Vm {
         let handle = match item_kind {
             Kind::Plain | Kind::Func => self
                 .heap
-                .unlimited(|heap| heap.alloc_list_raw(v_ty, src, shared))?,
+                .incoming(|heap| heap.alloc_list_raw(v_ty, src, shared))?,
             Kind::Text => {
                 let mapped: Vec<u64> = src.iter().map(|&h| text_map.map(h)).collect();
                 self.heap
-                    .unlimited(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
+                    .incoming(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
             }
             Kind::Row(rec) => {
                 let child_t = plan.rec_to_table[usize::from(rec)].expect("matched");
@@ -1299,7 +1314,7 @@ impl Vm {
                         .collect(),
                 };
                 self.heap
-                    .unlimited(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
+                    .incoming(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
             }
             Kind::List => {
                 let mut mapped = Vec::with_capacity(src.len());
@@ -1323,7 +1338,7 @@ impl Vm {
                     }
                 }
                 self.heap
-                    .unlimited(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
+                    .incoming(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
             }
             Kind::Map => {
                 let mut mapped = Vec::with_capacity(src.len());
@@ -1347,7 +1362,7 @@ impl Vm {
                     }
                 }
                 self.heap
-                    .unlimited(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
+                    .incoming(|heap| heap.alloc_list_raw(v_ty, &mapped, shared))?
             }
         };
         list_handles[l_idx] = handle;
@@ -1440,7 +1455,7 @@ impl Vm {
         let shared = plan.map_shared[m_idx];
         let handle = self
             .heap
-            .unlimited(|heap| heap.alloc_map_raw(v_ty, &keys, &values, shared))?;
+            .incoming(|heap| heap.alloc_map_raw(v_ty, &keys, &values, shared))?;
         map_handles[m_idx] = handle;
         Ok(handle)
     }

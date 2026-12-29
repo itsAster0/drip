@@ -36,8 +36,7 @@ use std::sync::Arc;
 
 pub use order::{of_int, of_num};
 
-/// `Some` of a value that is zero, because zero is `nil`.
-pub const SOME_ZERO: u64 = u64::MAX;
+pub use drip_code::pack::SOME_ZERO;
 
 /// What a value points to. The same for `T` and `Opt(T)`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -127,6 +126,8 @@ pub struct Table {
 pub type Kept<'a> = &'a dyn Fn(&mut dyn FnMut(Kind, u64));
 
 pub struct Heap {
+    /// A bounded worker can fail the call and discard the heap if an input does not fit.
+    pub(crate) bounded: bool,
     pub texts: Vec<Block<u8>>,
     pub lists: Vec<List>,
     pub maps: Vec<Map>,
@@ -865,6 +866,7 @@ impl Heap {
         maps[0].shared = true;
         budget.plan_next();
         let mut heap = Self {
+            bounded: false,
             lists,
             maps,
             marks,
@@ -1017,9 +1019,12 @@ impl Heap {
         self.budget.limit = bytes.saturating_add(self.budget.modules);
     }
 
-    pub fn set_event_limit(&mut self, bytes: usize) {
-        if let Space::Event(arena) = &*self.budget.event {
-            arena.set_limit(bytes);
+    /// The phone can go over its limit until the next cleanup. A bounded worker must stop here.
+    pub(crate) fn incoming<T>(&mut self, make: impl FnOnce(&mut Self) -> T) -> T {
+        if self.bounded {
+            make(self)
+        } else {
+            self.unlimited(make)
         }
     }
 

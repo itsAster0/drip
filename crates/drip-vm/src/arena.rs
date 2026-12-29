@@ -18,7 +18,7 @@ pub struct Arena {
     end: Cell<*mut u8>,
     chunks: RefCell<Vec<(NonNull<u8>, Layout)>>,
     held: Cell<usize>,
-    limit: Cell<usize>,
+    limit: usize,
 }
 
 impl Arena {
@@ -29,13 +29,8 @@ impl Arena {
             end: Cell::new(ptr::dangling_mut()),
             chunks: RefCell::new(Vec::new()),
             held: Cell::new(0),
-            limit: Cell::new(limit),
+            limit,
         }
-    }
-
-    /// Updates the maximum bytes this arena may hold. Takes effect on subsequent chunks and resets.
-    pub fn set_limit(&self, limit: usize) {
-        self.limit.set(limit);
     }
 
     /// Bytes taken from the system.
@@ -55,9 +50,8 @@ impl Arena {
     /// No block that was made before is used or given back after this.
     pub(crate) unsafe fn clear(&self) {
         let mut chunks = self.chunks.borrow_mut();
-        let cap = LARGEST.min(self.limit.get());
-        chunks.sort_unstable_by_key(|(_, layout)| (layout.size() <= cap, layout.size()));
-        let kept = chunks.pop_if(|(_, layout)| layout.size() <= cap);
+        chunks.sort_unstable_by_key(|(_, layout)| (layout.size() <= LARGEST, layout.size()));
+        let kept = chunks.pop_if(|(_, layout)| layout.size() <= LARGEST);
         free(&mut chunks);
         self.empty();
         if let Some((base, layout)) = kept {
@@ -132,7 +126,7 @@ impl Arena {
         let double = chunks
             .last()
             .map_or(FIRST, |(_, last)| last.size().saturating_mul(2));
-        let left = self.limit.get().saturating_sub(self.held.get());
+        let left = self.limit - self.held.get();
         if needed > left {
             return Err(AllocError);
         }

@@ -163,6 +163,7 @@ pub struct Done {
     pub left_out: usize,
     /// For the result, until the app has it.
     _room: Option<Room>,
+    _logs: Option<Room>,
 }
 
 impl Done {
@@ -173,6 +174,7 @@ impl Done {
             lines: Vec::new(),
             left_out: 0,
             _room: None,
+            _logs: None,
         }
     }
 
@@ -267,7 +269,13 @@ impl Workers {
         }
         let room = Room::new(&inner.shared, bytes).map_err(|_| StartError::Memory)?;
         let mut state = inner.lock();
-        if state.queue.len() >= inner.config.waiting {
+        // With no waiting slots, only admit calls that can go straight to a thread.
+        let waiting = if inner.config.waiting == 0 {
+            inner.config.threads.saturating_sub(state.running.len())
+        } else {
+            inner.config.waiting
+        };
+        if state.queue.len() >= waiting || inner.config.threads == 0 {
             return Err(StartError::QueueFull);
         }
         state.queue.push_back((call, room));
@@ -363,14 +371,28 @@ fn work(inner: &Inner) {
     while let Some((call, room)) = inner.next(&mut ready) {
         let number = call.call;
         // The old one goes before the new one comes.
-        ready = ready.filter(|it| it.version == call.version);
+        let size = |lim: Limits| (lim.bytes, lim.event, lim.depth);
+        ready = ready.filter(|it| {
+            it.version == call.version && it.limits.map(size) == call.limits.map(size)
+        });
         // A mistake in the interpreter ends only this call too.
         let done = catch_unwind(AssertUnwindSafe(|| {
             #[cfg(test)]
             assert!(!call.start.ends_with(tests::PANICS), "as a test wants it");
             let shared = &inner.shared;
-            let mut own =
-                (ready.take()).unwrap_or_else(|| Ready::new(&call, inner.config, shared.clone()));
+            let mut own = match ready.take() {
+                Some(mut own) => {
+                    if let Some(limits) = call.limits {
+                        own.vm.limits.steps = limits.steps;
+                        own.vm.limits.copies = limits.copies;
+                    }
+                    own
+                }
+                None => match Ready::new(&call, inner.config, shared.clone()) {
+                    Ok(own) => own,
+                    Err(failure) => return Some(Done::failed(number, failure)),
+                },
+            };
             let done = own.run(call, room, &mut || inner.is_wanted(number));
             let held = own.vm.heap.held();
             ready = (!own.changed && held <= own.fresh + SPARE).then_some(own);
@@ -398,7 +420,10 @@ fn work(inner: &Inner) {
 
 /// Does a call here and now, for a replay.
 pub fn run(call: Call, config: Config) -> Done {
-    let mut ready = Ready::new(&call, config, Shared::new(config.limits.bytes));
+    let mut ready = match Ready::new(&call, config, Shared::new(config.limits.bytes)) {
+        Ok(ready) => ready,
+        Err(failure) => return Done::failed(call.call, failure),
+    };
     let room = Room(ready.shared.clone(), 0);
     let done = ready.run(call, room, &mut || true);
     done.expect("nobody cancels it")
@@ -406,6 +431,8 @@ pub fn run(call: Call, config: Config) -> Done {
 
 /// An interpreter with a version of the app.
 struct Ready {
+    limits: Option<Limits>,
+    _arena: Option<Room>,
     version: u64,
     vm: Vm,
     shared: Arc<Shared>,
@@ -417,115 +444,142 @@ struct Ready {
 }
 
 impl Ready {
-    fn new(call: &Call, config: Config, shared: Arc<Shared>) -> Self {
-        let mut vm = Vm::sharing(config.limits, Some(shared.clone()));
-        vm.load(call.version, (*call.module).clone());
-        // Each `let` of a file gets its value here. One with a bug stays zero, as in the app, which has told of it.
-        if !vm.open(APP, 0, 0, 0, &mut Log::default()) {
-            vm.fill(&mut Log::default());
+    fn new(call: &Call, config: Config, shared: Arc<Shared>) -> Result<Self, Failure> {
+        // The stack is sized at load time. Reuse it only with the same limits.
+        let mut limits = config.limits;
+        let mut arena = None;
+        if let Some(request) = call.limits {
+            let bytes = request.bytes.min(limits.bytes);
+            let event = request.event.min(limits.event).min(bytes / 8);
+            arena = Some(Room::new(&shared, event).map_err(without_place)?);
+            limits = Limits {
+                depth: request.depth.min(limits.depth),
+                event,
+                bytes: bytes - event,
+                ..request
+            };
         }
-        vm.failures();
-        let mut ready = Self {
+        let mut vm = Vm::sharing(limits, Some(shared.clone()));
+        vm.load(call.version, (*call.module).clone());
+        vm.heap.bounded = call.limits.is_some();
+        // A phone has already reported a bad initial value. An embedded initializer
+        // runs below, while its input block counts against the same budget.
+        let initialize = vm.heap.bounded && !call.module.states.is_empty();
+        if !initialize && !vm.open(APP, 0, 0, 0, &mut Log::default()) {
+            vm.fill(&mut Log::default());
+            vm.failures();
+        }
+        let fresh = vm.heap.held();
+        Ok(Self {
             version: call.version,
+            limits: call.limits,
+            _arena: arena,
             vm,
             shared,
-            fresh: 0,
-            changed: false,
-            piece: config.piece,
-        };
-        ready.fresh = ready.vm.heap.held();
-        ready
+            fresh,
+            // Evaluate file-level values under each caller's limits, even after a successful call.
+            changed: initialize,
+            piece: config.piece.max(1),
+        })
     }
 
     /// Nothing when nobody waits for it any more.
     fn run(&mut self, call: Call, room: Room, is_wanted: &mut dyn FnMut() -> bool) -> Option<Done> {
         const TASK: u64 = 1;
         let vm = &mut self.vm;
-        let mut log = Log {
-            names: ["log", "span.begins", "span.ends"].map(|name| vm.name(name)),
-            ..Log::default()
-        };
-        let (start, gave) = (vm.name(&call.start), vm.name(WORKER_GAVE));
-        // The copy in the interpreter counts from now on.
-        drop(room);
         let inputs = match call.inputs {
             Ok(inputs) => inputs,
             Err(bug) => return Some(Done::failed(call.call, without_place(bug))),
         };
-        let saved_limits = vm.limits;
-        let effective = call.limits.map(|lim| Limits {
-            steps: lim.steps,
-            depth: lim.depth.min(saved_limits.depth),
-            copies: lim.copies,
-            bytes: lim.bytes.min(saved_limits.bytes),
-            event: lim.event.min(lim.bytes).min(saved_limits.event),
-        });
-        if let Some(lim) = effective {
-            if inputs.bytes() > lim.bytes {
+        let (start, gave) = (vm.name(&call.start), vm.name(WORKER_GAVE));
+        let mut log = Log {
+            names: ["log", "span.begins", "span.ends"].map(|name| vm.name(name)),
+            left: (vm.limits.bytes / 8).min(1 << 20),
+            ..Log::default()
+        };
+        let mut logs = None;
+        let input_room = vm.heap.bounded.then_some(room);
+        if vm.heap.bounded {
+            // Count both representations while the inputs are unpacked.
+            let Some(left) = vm.limits.bytes.checked_sub(inputs.bytes()) else {
+                return Some(Done::failed(call.call, without_place(Bug::Memory)));
+            };
+            vm.heap.set_limit(left);
+            if !call.module.states.is_empty() && !vm.open(APP, 0, 0, 0, &mut Log::default()) {
+                return Some(Done::failed(call.call, last_failure(vm)));
+            }
+            if vm.heap.is_over() {
+                self.changed = true;
                 return Some(Done::failed(call.call, without_place(Bug::Memory)));
             }
-            vm.limits = lim;
-            vm.heap.set_limit(lim.bytes);
-            vm.heap.set_event_limit(lim.event);
-            if lim.event < saved_limits.event {
-                vm.clean(usize::MAX);
+        }
+        if let Err(bug) = vm.begin_packed(TASK, call.version, start, &inputs) {
+            // An allocation failure may have interrupted a table before every column was filled.
+            self.changed = true;
+            return Some(Done::failed(call.call, without_place(bug)));
+        }
+        drop(inputs);
+        drop(input_room);
+        if vm.heap.bounded {
+            if call.module.effects.iter().any(|e| e.tells) {
+                log.left = log
+                    .left
+                    .min(self.shared.left())
+                    .min(vm.limits.bytes.saturating_sub(vm.used()));
+                logs = Room::new(&self.shared, log.left).ok();
+            }
+            vm.heap
+                .set_limit(vm.limits.bytes - logs.as_ref().map_or(0, |room| room.1));
+            if logs.is_none() {
+                log.left = 0;
             }
         }
-        let out_limit = effective.map_or(self.shared.limit, |lim| lim.bytes.min(self.shared.limit));
-        let result = if vm.begin_packed(TASK, call.version, start, &inputs) {
-            drop(inputs);
-            let result = if effective.is_some_and(|lim| vm.used() > lim.bytes) {
-                Some(Err(without_place(Bug::Memory)))
-            } else {
-                let mut used = 0;
-                let rest = loop {
-                    if !is_wanted() {
-                        break None;
-                    }
-                    if let Some(rest) = vm.run_some(TASK, self.piece, &mut used, &mut log) {
-                        break Some(rest);
-                    }
-                };
-                match rest {
-                    Some(Rest::Ask { effect }) if effect == gave => {
-                        // Records that are shared inside are many outside; `asked_packed` stops at `out_limit`.
-                        Some(
-                            vm.asked_packed(TASK, out_limit)
-                                .map(Box::new)
-                                .map_err(without_place),
-                        )
-                    }
-                    Some(_) => Some(Err(match vm.failures().pop() {
-                        Some((_, failure)) => failure,
-                        None => without_place(Bug::Stop(0)),
-                    })),
-                    None => None,
-                }
+        let mut used = 0;
+        let result = loop {
+            if !is_wanted() {
+                break None;
+            }
+            let Some(rest) = vm.run_some(TASK, self.piece, &mut used, &mut log) else {
+                continue;
             };
-            vm.free(TASK);
-            if effective.is_some() {
-                vm.limits = saved_limits;
-                vm.heap.set_limit(saved_limits.bytes);
-                vm.heap.set_event_limit(saved_limits.event);
+            if !matches!(rest, Rest::Ask { effect } if effect == gave) {
+                break Some(Err(last_failure(vm)));
             }
-            // Also what is left of the event goes.
-            vm.clean(usize::MAX);
-            self.changed |= log.changed;
-            result?
-        } else {
-            if effective.is_some() {
-                vm.limits = saved_limits;
-                vm.heap.set_limit(saved_limits.bytes);
-                vm.heap.set_event_limit(saved_limits.event);
-            }
-            Err(without_place(Bug::Stop(0)))
+            let out_limit = if vm.heap.bounded {
+                vm.limits
+                    .bytes
+                    .saturating_sub(vm.used())
+                    .saturating_sub(logs.as_ref().map_or(0, |room| room.1))
+                    .min(self.shared.left())
+            } else {
+                self.shared.limit
+            };
+            break Some(
+                vm.asked_packed(TASK, out_limit)
+                    .map(Box::new)
+                    .map_err(without_place),
+            );
         };
+        vm.free(TASK);
+        if vm.heap.bounded {
+            vm.heap.set_limit(vm.limits.bytes);
+            vm.start_clean();
+        }
+        vm.clean(usize::MAX);
+        self.changed |= log.changed;
         Some(Done {
             lines: log.lines,
             left_out: log.left_out,
-            ..Done::new(call.call, result)
+            _logs: logs,
+            ..Done::new(call.call, result?)
         })
     }
+}
+
+fn last_failure(vm: &mut Vm) -> Failure {
+    vm.failures()
+        .pop()
+        .map_or_else(|| without_place(Bug::Stop(0)), |(_, failure)| failure)
 }
 
 fn without_place(bug: Bug) -> Failure {
@@ -541,31 +595,44 @@ struct Log {
     lines: Vec<Line>,
     left_out: usize,
     spans: Vec<(String, Instant)>,
+    skipped: usize,
+    left: usize,
     changed: bool,
 }
 
 impl Hears for Log {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        let mut text = || match inputs.next() {
-            Some(Told::Text(text)) => text.to_owned(),
-            _ => String::new(),
-        };
         let [log, begins, ends] = self.names;
-        let line = if effect == log {
-            Some(Line::Log(text()))
-        } else if effect == begins {
-            self.spans.push((text(), Instant::now()));
-            None
-        } else if effect == ends {
-            let ended = self.spans.pop();
-            ended.map(|(name, began)| Line::Took(name, began.elapsed()))
-        } else {
-            None
+        if effect == ends {
+            if self.skipped > 0 {
+                self.skipped -= 1;
+                self.left_out += 1;
+            } else if let Some((name, began)) = self.spans.pop() {
+                self.lines.push(Line::Took(name, began.elapsed()));
+            }
+            return;
+        }
+        if effect != log && effect != begins {
+            return;
+        }
+        let text = match inputs.next() {
+            Some(Told::Text(text)) => text,
+            _ => "",
         };
-        if self.lines.len() < MOST_LINES {
-            self.lines.extend(line);
+        let cost = size_of::<Line>() + text.len();
+        if cost > self.left
+            || self.lines.len() + self.spans.len() >= MOST_LINES
+            || (effect == begins && self.skipped != 0)
+        {
+            self.skipped += usize::from(effect == begins);
+            self.left_out += usize::from(effect == log);
+            return;
+        }
+        self.left -= cost;
+        if effect == begins {
+            self.spans.push((text.to_owned(), Instant::now()));
         } else {
-            self.left_out += usize::from(line.is_some());
+            self.lines.push(Line::Log(text.to_owned()));
         }
     }
 }

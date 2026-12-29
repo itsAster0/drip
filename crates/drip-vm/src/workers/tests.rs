@@ -326,7 +326,7 @@ fn two_tasks_take_turns_in_pieces() {
     let mut waits = Vec::new();
     for call in [first, second] {
         let inputs = call.inputs.unwrap();
-        assert!(vm.begin_packed(call.call, 0, start, &inputs));
+        vm.begin_packed(call.call, 0, start, &inputs).unwrap();
         waits.push((call.call, 0));
     }
     while !waits.is_empty() {
@@ -354,7 +354,7 @@ fn a_long_instruction_doesnt_hold_up_a_cancel() {
     let texts = vec!["x".repeat(1 << 10); 64];
     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
     let call = call(1, "sorts", &texts);
-    let mut ready = Ready::new(&call, config, Shared::new(LIMITS.bytes));
+    let mut ready = Ready::new(&call, config, Shared::new(LIMITS.bytes)).unwrap();
     let room = Room(ready.shared.clone(), 0);
     let done = ready.run(call, room, &mut || {
         asked += 1;
@@ -508,6 +508,8 @@ fn try_start_reports_queue_full_and_memory_distinctly() {
     let (workers, hears) = workers(|it| {
         it.threads = 1;
         it.waiting = 1;
+        endless(it);
+        it.piece = 500;
         it.limits.bytes = 1 << 20;
     });
     // Inputs exceeding per-call memory limit fail immediately with StartError::Memory.
@@ -520,8 +522,9 @@ fn try_start_reports_queue_full_and_memory_distinctly() {
 
     // Fill thread + 1 waiting slot with `loop`, next call gets QueueFull.
     assert!(workers.try_start(call(2, "loop", &[])).is_ok());
-    // Wait briefly so worker picks up call 2.
-    thread::sleep(Duration::from_millis(10));
+    while workers.0.lock().running.is_empty() {
+        thread::yield_now();
+    }
     assert!(workers.try_start(call(3, "loop", &[])).is_ok());
     assert_eq!(
         workers.try_start(call(4, "same", &[])),
@@ -530,4 +533,32 @@ fn try_start_reports_queue_full_and_memory_distinctly() {
     workers.cancel(2);
     workers.cancel(3);
     end(workers, hears);
+}
+
+#[test]
+fn bounded_inputs_and_logs_do_not_grow_past_the_call() {
+    let (workers, hears) = workers(|it| it.threads = 1);
+    let mut request = call(1, "same", &[&"x".repeat(2500)]);
+    request.limits = Some(Limits {
+        bytes: 4096,
+        ..LIMITS
+    });
+    workers.try_start(request).unwrap();
+    assert_eq!(bug(&hears.recv().unwrap()), Bug::Memory);
+    workers.try_start(call(2, "same", &["ok"])).unwrap();
+    assert!(hears.recv().unwrap().result.is_ok());
+    end(workers, hears);
+
+    let mut log = Log {
+        names: [1, 2, 3],
+        left: 256,
+        ..Log::default()
+    };
+    log.tells(2, &mut [Told::Text("outer")].into_iter());
+    log.tells(2, &mut [Told::Text(&"x".repeat(512))].into_iter());
+    log.tells(3, &mut std::iter::empty());
+    log.tells(3, &mut std::iter::empty());
+    log.tells(1, &mut [Told::Text(&"x".repeat(512))].into_iter());
+    assert!(matches!(&log.lines[..], [Line::Took(name, _)] if name == "outer"));
+    assert_eq!(log.left_out, 2);
 }

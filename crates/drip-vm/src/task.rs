@@ -536,13 +536,30 @@ impl Vm {
                     continue;
                 }
                 let (task, good) = self.run_alone(version, state.func, &[scope], engine);
+                if self.heap.bounded {
+                    // Each initializer and the export draw from the same call budget.
+                    self.limits.steps = task.steps;
+                    self.limits.copies = task.copies;
+                }
                 if good {
                     let count = usize::from(state.count);
                     let open = self.world.open_mut(scope).expect("nothing closed it");
                     let values = &mut open.values[slot..][..count];
                     for (to, &value) in values.iter_mut().zip(&task.stack[FIRST - count..]) {
-                        let stored = self.heap.unlimited(|heap| heap.store(to.kind, value));
-                        // Only when the phone has no memory at all. Then it stays zero.
+                        let stored = self.heap.incoming(|heap| heap.store(to.kind, value));
+                        if let Err(bug) = stored
+                            && self.heap.bounded
+                        {
+                            self.failed(
+                                task.version,
+                                Failure {
+                                    bug,
+                                    places: Vec::new(),
+                                },
+                            );
+                            return 1;
+                        }
+                        // On the phone a failed first value stays zero.
                         to.value = stored.unwrap_or(0);
                     }
                 }
@@ -1050,16 +1067,16 @@ impl Vm {
         version: u64,
         start: u32,
         inputs: &drip_code::pack::Packed,
-    ) -> bool {
+    ) -> Result<(), Bug> {
         let at = self.world.version(version);
         let of = &self.world.versions[at];
         let Some(k) = of.starts.iter().position(|&name| name == start) else {
-            return false;
+            return Err(Bug::Stop(0));
         };
         let func = of.module.starts[k].func as usize;
         let code = &of.module.funcs[func];
         if code.inside {
-            return false;
+            return Err(Bug::Stop(0));
         }
         let types = code.regs[..usize::from(code.inputs)].iter();
         let types = types.map(|&ty| of.types[usize::from(ty)]);
@@ -1067,16 +1084,13 @@ impl Vm {
         room.clear();
         room.extend(types);
         let types = room;
-        let Some(values) = self.unpack_values(inputs, &types) else {
-            self.types = types;
-            return false;
-        };
+        let values = self.unpack_inputs(inputs, &types)?;
         let mut task = self.new_task(number, at, func);
         task.stack[FIRST..][..values.len()].copy_from_slice(&values);
         self.keep_inputs(&mut task, &types);
         self.types = types;
         self.ready(task);
-        true
+        Ok(())
     }
 
     /// [`Interpreter::run`] for about `most` steps. It gives nothing when the task isn't over by then, and can go on.
