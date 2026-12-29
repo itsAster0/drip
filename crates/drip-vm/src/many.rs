@@ -278,6 +278,8 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
     let sets = |part: Part| part != Part::Stop && part != Part::Jump;
     let before = loop {
         let before = set_before(body, &parts, first);
+        // Each way through the body comes to a stop, and the rounds after this one only make more of them. So it is for most bodies.
+        before[body.len()]?;
         let there = |at: &usize| before[*at].is_some() && parts[*at] != Part::Stop;
         let all: Vec<usize> = (0..body.len()).filter(there).collect();
         // A register that a row reads before it sets it has something of the row before.
@@ -319,8 +321,6 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
     if (there.iter()).any(|&at| body[at].op == Do::Push && parts[at] != Part::Push) {
         return None;
     }
-    // Each way through the body comes to a stop.
-    before[body.len()]?;
     let set = |reg: u8| {
         let by_row = |&&at: &&usize| sets(parts[at]) && body[at].a == reg;
         there.iter().filter(by_row).count()

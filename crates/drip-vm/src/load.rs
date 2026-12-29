@@ -9,8 +9,8 @@ use drip_code::fits;
 use drip_code::needs::is_for_a_plugin;
 use drip_code::told::reads_nums;
 use drip_code::{Checked, Func as Accepted, Given, Ins, Op, To, Type};
-use std::collections::HashMap;
-use std::hash::Hash;
+use std::collections;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 
 macro_rules! steps {
     ($($op:ident)*) => {
@@ -115,6 +115,46 @@ pub struct CaseAt {
     pub does: bool,
 }
 
+type HashMap<K, V> = collections::HashMap<K, V, BuildHasherDefault<Mixer>>;
+
+/// For names and types of a module, eight bytes at a time. Whoever makes an app can only make its own start slow with these.
+#[derive(Default)]
+struct Mixer(u64);
+
+impl Mixer {
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+impl Hasher for Mixer {
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks();
+        for word in words {
+            self.mix(u64::from_le_bytes(*word));
+        }
+        let mut last = [0; 8];
+        last[..rest.len()].copy_from_slice(rest);
+        self.mix(u64::from_le_bytes(last));
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.mix(n.into());
+    }
+    fn write_u16(&mut self, n: u16) {
+        self.mix(n.into());
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.mix(n.into());
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.mix(n as u64);
+    }
+    fn finish(&self) -> u64 {
+        // The map takes the last bits and the first 7, and the last ones of a product are mixed the least.
+        self.0 ^ self.0 >> 32
+    }
+}
+
 /// What all versions know under the same number.
 #[derive(Default)]
 pub struct Names {
@@ -178,7 +218,7 @@ fn same_types(names: &mut Names, heap: &mut Heap, module: &Checked, scopes: &[u1
     looks.extend(module.values.iter().map(|of| names.name(&of.name)));
     let mut count = 0;
     loop {
-        let mut made: HashMap<Made, u32> = HashMap::new();
+        let mut made: HashMap<Made, u32> = HashMap::default();
         // Where the records and the types of functions of these types start in `looks`.
         let mut round = |types: &[Type], starts: [usize; 2], scope: &dyn Fn(u16) -> u16| {
             let mut all: Vec<u32> = Vec::new();
@@ -234,7 +274,7 @@ fn same_types(names: &mut Names, heap: &mut Heap, module: &Checked, scopes: &[u1
             let mut cases = of.cases.iter().map(|case| case.takes);
             parts.push(values(&new, [&of.inputs, &of.results], known, &mut cases));
         }
-        let mut seen = HashMap::new();
+        let mut seen = HashMap::default();
         looks = (looks.iter().copied().zip(parts))
             .map(|all| number(&mut seen, all))
             .collect();
