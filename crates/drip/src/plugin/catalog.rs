@@ -44,7 +44,7 @@ const SPECS: &[Spec] = &[
     Spec {
         name: "battery",
         about: "Battery level, charging and power saving",
-        deps: &[],
+        deps: &["os"],
         extras: &[],
         notes: &[],
     },

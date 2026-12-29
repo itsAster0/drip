@@ -68,13 +68,13 @@ on App.active { Probe.to("/status") }
 ```
 
 `battery.now()` gives percent, charging and power saving without permissions. Jobs use `Battery.read()`.
-Both plugins refresh on return. `Network.changed` and `Battery.changed` send the current reading when listening begins, then each change.
+Both plugins refresh on return. `Network.changed` sends the current reading when listening begins, then each change; `battery.now()` updates in Drip over `os` while the app is active (use `on change` of it to react).
 For changes alone, keep the first reading as a starting point and act only when the next reading differs.
 Android 14 and later can [delay broadcasts](https://developer.android.com/develop/background-work/background-tasks/broadcasts)
 for cached apps. We stop listening in the background on every version.
 
 Tests use `happen(Network.changed, network.Connection { status: .Online, metered: false })`
-or `happen(Battery.changed, battery.Charge { percent: 10, charging: false, saving: true })`.
+or `battery.becomes(battery.Charge { percent: 10, charging: false, saving: true })`.
 | [`unlock`](#screen-lock) | Works |
 | [`sockets`](sockets.md) | Works |
 

@@ -1,17 +1,206 @@
+use os
+needs Os("android.content.BroadcastReceiver")
+needs Os("android.content.Context")
+needs Os("android.content.Intent")
+needs Os("android.content.IntentFilter")
+needs Os("android.os.BatteryManager")
+needs Os("android.os.PowerManager")
+
 pub type Charge { percent: int, charging: bool, saving: bool }
 
 pub effect Battery {
   /// A fresh reading, also in a job.
   read() -> Charge
-  /// The current reading when listening begins, then each change.
-  on changed: Charge
 }
 
 state latest = Charge { percent: 100, charging: false, saving: false }
-on Battery.changed { value => latest = value }
+state listening = false
+
+fn same_charge(a: Charge, b: Charge) -> bool {
+  a.percent == b.percent && a.charging == b.charging && a.saving == b.saving
+}
+
+fn update(value: Charge) {
+  if !same_charge(value, latest) { latest = value }
+}
+
+fn manager() -> os.Value {
+  os.keep(
+    "battery.manager",
+    os.call(
+      .App,
+      "android.content.Context.getSystemService(java.lang.Class)",
+      [.Type("android.os.BatteryManager")]
+    )
+  )
+}
+
+fn power() -> os.Value {
+  os.keep(
+    "battery.power",
+    os.call(
+      .App,
+      "android.content.Context.getSystemService(java.lang.Class)",
+      [.Type("android.os.PowerManager")]
+    )
+  )
+}
+
+fn sticky_filter() -> os.Value {
+  os.keep(
+    "battery.sticky",
+    os.make(
+      "android.content.IntentFilter.new(java.lang.String)",
+      [.Words("android.intent.action.BATTERY_CHANGED")]
+    )
+  )
+}
+
+fn sticky_intent() -> os.Value {
+  os.call(
+    .App,
+    "android.content.Context.registerReceiver(android.content.BroadcastReceiver,android.content.IntentFilter)",
+    [.Nothing, sticky_filter()]
+  )
+}
+
+fn level_of(info: os.Value) -> os.Value {
+  os.pick(
+    os.same(info, .Nothing),
+    .Whole(-1),
+    os.call(info, "android.content.Intent.getIntExtra(java.lang.String,int)", [.Words("level"), .Whole(-1)])
+  )
+}
+
+fn scale_of(info: os.Value) -> os.Value {
+  os.pick(
+    os.same(info, .Nothing),
+    .Whole(0),
+    os.call(info, "android.content.Intent.getIntExtra(java.lang.String,int)", [.Words("scale"), .Whole(0)])
+  )
+}
+
+fn capacity() -> os.Value {
+  os.call(manager(), "android.os.BatteryManager.getIntProperty(int)", [.Whole(4)])
+}
+
+fn charging() -> os.Value {
+  os.call(manager(), "android.os.BatteryManager.isCharging()")
+}
+
+fn saving() -> os.Value {
+  os.call(power(), "android.os.PowerManager.isPowerSaveMode()")
+}
+
+fn receiver() -> os.Value {
+  let info = os.kept("battery.info")
+  let level = level_of(info)
+  let scale = scale_of(info)
+  let fallback = os.pick(os.same(scale, .Whole(0)), capacity(), .Whole(0))
+  return .Hears(os.Listener {
+    type: "android.content.BroadcastReceiver"
+    name: "battery"
+    calls: [
+      os.Reply {
+        to: "onReceive(android.content.Context,android.content.Intent)"
+        then: [os.drop("battery.info"), os.renew("battery.info", sticky_intent())]
+        hear: [level, scale, fallback, charging(), saving(), os.drop("battery.info")]
+      }
+    ]
+  })
+}
+
+answer Battery {
+  read() -> Charge {
+    let info = os.kept("battery.info")
+    let got = Os.run([
+      os.drop("battery.info"),
+      os.same(os.renew("battery.info", sticky_intent()), .Nothing),
+      level_of(info),
+      scale_of(info),
+      charging(),
+      saving(),
+      os.drop("battery.info")
+    ]) else { return latest }
+    let level = os.as_int(got[2]) ?? -1
+    let scale = os.as_int(got[3]) ?? 0
+    let is_charging = os.as_bool(got[4]) ?? false
+    let is_saving = os.as_bool(got[5]) ?? false
+    var percent = 0
+    if scale > 0 && level >= 0 && level <= scale {
+      percent = div(level * 100, scale)
+    } else {
+      let cap = Os.run([capacity()]) else { return latest }
+      percent = min(max(os.as_int(cap[0]) ?? 0, 0), 100)
+    }
+    return Charge { percent, charging: is_charging, saving: is_saving }
+  }
+}
+
+on App.active {
+  if !listening {
+    listening = true
+    let filter = os.kept("battery.filter")
+    Os.tell([
+      os.renew(
+        "battery.filter",
+        os.make(
+          "android.content.IntentFilter.new(java.lang.String)",
+          [.Words("android.intent.action.BATTERY_CHANGED")]
+        )
+      ),
+      os.call(
+        filter,
+        "android.content.IntentFilter.addAction(java.lang.String)",
+        [.Words("android.os.action.POWER_SAVE_MODE_CHANGED")]
+      ),
+      os.renew("battery.receiver", receiver()),
+      os.call(
+        .App,
+        "android.content.Context.registerReceiver(android.content.BroadcastReceiver,android.content.IntentFilter)",
+        [os.kept("battery.receiver"), filter]
+      ),
+      os.drop("battery.filter")
+    ])
+  }
+  update(Battery.read())
+}
+
+on App.background {
+  if !listening { return }
+  listening = false
+  let kept = os.kept("battery.receiver")
+  Os.tell([
+    os.pick(
+      os.same(kept, .Nothing),
+      .Nothing,
+      os.call(.App, "android.content.Context.unregisterReceiver(android.content.BroadcastReceiver)", [kept])
+    ),
+    os.drop("battery.receiver")
+  ])
+}
+
+on Os.heard { it =>
+  if listening && it.name == "battery" {
+    let level = os.as_int(it.values.get(0) ?? .Nothing) ?? -1
+    let scale = os.as_int(it.values.get(1) ?? .Nothing) ?? 0
+    let fallback = os.as_int(it.values.get(2) ?? .Nothing) ?? 0
+    let is_charging = os.as_bool(it.values.get(3) ?? .Nothing) ?? false
+    let is_saving = os.as_bool(it.values.get(4) ?? .Nothing) ?? false
+    let percent = if scale > 0 && level >= 0 && level <= scale {
+      div(level * 100, scale)
+    } else {
+      min(max(fallback, 0), 100)
+    }
+    update(Charge { percent, charging: is_charging, saving: is_saving })
+  }
+}
 
 /// For a view. The phone decides when it saves power.
 pub fn now() -> Charge { latest }
+
+/// Only for tests: what the battery became meanwhile.
+pub fn becomes(value: Charge) { update(value) }
 
 test answer Battery {
   read() -> Charge { latest }

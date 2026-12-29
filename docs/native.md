@@ -453,7 +453,7 @@ The language has two effects that no script calls. An app says who answers them,
 ### Observing an app
 
 An effect with `on` events gets an optional `listening(event, yes)` hook on its generated interface (Kotlin) and trait (Rust).
-`event` is the qualified name, such as `"Sensors.light"` or `"Battery.changed"`. The engine calls it on the engine's thread,
+`event` is the qualified name, such as `"Sensors.light"` or `"Network.changed"`. The engine calls it on the engine's thread,
 outside drawing, once when the first visible top-level or mounted-view `on` starts listening (`true`), and once when the last
 one leaves, the app goes to the background or leaves, a live reload drops it, or the engine shuts down (`false`).
 Redraws and covering a screen with `go` do not toggle it. Without an `on` handler, nothing is called and nothing is allocated.

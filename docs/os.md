@@ -229,7 +229,8 @@ With one list for the whole app, each script could use every `Intent` as soon as
 - [x] A file says which parts of Android it uses, as it says which addresses: `needs Os("android.content.Intent")`. `drip check` finds a name that isn't in the
       `needs` of its file
 - [x] The list in the APK is what the app allows and what its files need. `drip plugin add` shows it before
-- [ ] `share`, `clipboard`, `battery`, `apps`, `network` and `unlock` without Kotlin, with the same interface and the same tests on the emulator
+- [x] `share`, `clipboard`, `battery` and `apps` without Kotlin, with the same interface (without `on Battery.changed`) and the same tests on the emulator
+- [ ] `network` and `unlock` without Kotlin (`network` hooks into HTTP server hints; `unlock` needs manifest permissions and synchronous cancel and screen checks in `os`)
 
 **It keeps mistakes out, and not the owner of the key:** on the phone there is one list for all scripts.
 

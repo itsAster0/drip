@@ -48,8 +48,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import plugin.background_android.Plans
-import plugin.battery.ChargeKind
-import plugin.battery_android.BatteryAnswer
 import plugin.unlock_android.UnlockAnswer
 import plugin.downloads.Place
 import plugin.downloads.Limits as LoadLimits
@@ -107,7 +105,7 @@ private class Script(world: World, private val effect: String = "test") : Outlet
 
     val changes = LinkedBlockingQueue<List<Any?>>()
     override fun happened(event: String, inputs: List<Any?>) {
-        if (event == "battery.Battery.changed" || event == "network.Network.changed") changes.add((inputs.single() as Record).fields)
+        if (event == "network.Network.changed") changes.add((inputs.single() as Record).fields)
     }
     override fun trouble(why: String) = answers.put("trouble: $why")
 
@@ -427,33 +425,49 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "battery_android reads without a screen, skips duplicates and catches up once" to {
-        val script = Script(this)
-        val battery = BatteryAnswer(script.app)
-        fun read() = script.ask(ChargeKind) { battery.read(it) }!!
+    "small: battery reads without a screen, skips duplicates and catches up once" to {
+        val app = activity.engine.plugins!!.app
+        val blocks = AtomicInteger()
+        DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
         try {
             shell("dumpsys battery set level 70")
-            awaitReading("70 percent without a screen") { read().startsWith("[70,") }
-            battery.listening("Battery.changed", true)
-            same(70L, script.changes.poll(10, TimeUnit.SECONDS)?.first())
+            until("initial 70 percent") { renderer.view.words().any { it.startsWith("bat 70 ") } }
+            main { app.activity = null }
+            try {
+                press("Bat read")
+                until("read 70 without a screen") { renderer.view.words().any { it.startsWith("bat read 70 ") } }
+            } finally {
+                main { app.activity = activity }
+            }
             shell("dumpsys battery set level 10")
-            same(10L, script.changes.poll(10, TimeUnit.SECONDS)?.first())
+            until("10 percent live") { renderer.view.words().any { it.startsWith("bat 10 ") } }
+            settle()
+            val before = blocks.get()
             shell("dumpsys battery set level 10")
-            same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
-            battery.listening("Battery.changed", false)
-            main { Unit }
+            SystemClock.sleep(500)
+            same(before, blocks.get(), "equal battery value must not trigger redraw or change")
+
+            main { activity.engine.background() }
+            SystemClock.sleep(300)
             shell("dumpsys battery set level 60")
-            awaitReading("60 percent in the background") { read().startsWith("[60,") }
-            same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
-            battery.listening("Battery.changed", true)
-            same(60L, script.changes.poll(5, TimeUnit.SECONDS)?.first())
-            battery.listening("Battery.changed", false)
-            main { Unit }
+            SystemClock.sleep(500)
+            // Unregistered in background: latest stays 10, while Battery.read() reads 60 fresh.
+            check(renderer.view.words().any { it.startsWith("bat 10 ") }) { "updated while in background: ${renderer.view.words()}" }
+            press("Bat read")
+            until("read 60 in background") { renderer.view.words().any { it.startsWith("bat read 60 ") } }
+
+            main { activity.engine.active() }
+            until("catches up to 60 on return") { renderer.view.words().any { it.startsWith("bat 60 ") } }
+
+            main { activity.engine.background() }
+            SystemClock.sleep(300)
             shell("dumpsys battery set level 40")
-            same(null, script.changes.poll(500, TimeUnit.MILLISECONDS))
+            SystemClock.sleep(500)
+            check(renderer.view.words().any { it.startsWith("bat 60 ") }) { "updated after second background: ${renderer.view.words()}" }
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
         } finally {
-            battery.listening("Battery.changed", false)
-            script.app.ended()
+            DemoActivity.watch = null
+            main { app.activity = activity }
             shell("dumpsys battery reset")
         }
     },
@@ -557,7 +571,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val outside = object : drip.plugin.Plugins(app) {
             override val made = drip.app.Plugins(app).made
             override val views = emptyMap<String, (App, drip.plugin.Caller) -> drip.plugin.Shown>()
-            override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) = effect == "network.Network.setup"
+            override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) =
+                effect == "network.Network.setup" || effect == "os.Os.tell" || effect == "os.Os.run"
             override fun listening(event: String, yes: Boolean) {
                 events.add(event to yes)
             }
@@ -591,17 +606,17 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(null, events.poll(200, TimeUnit.MILLISECONDS), "before active")
             main { engine.active() }
             val start = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("battery.Battery.changed" to true, "network.Network.changed" to true), start)
+            same(setOf("os.Os.heard" to true, "network.Network.changed" to true), start)
             same(null, events.poll(200, TimeUnit.MILLISECONDS), "no view listener yet")
             main { engine.background() }
             val bg = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("battery.Battery.changed" to false, "network.Network.changed" to false), bg)
+            same(setOf("os.Os.heard" to false, "network.Network.changed" to false), bg)
             main { engine.active() }
             val back = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("battery.Battery.changed" to true, "network.Network.changed" to true), back)
+            same(setOf("os.Os.heard" to true, "network.Network.changed" to true), back)
             engine.close()
             val end = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("battery.Battery.changed" to false, "network.Network.changed" to false), end)
+            same(setOf("os.Os.heard" to false, "network.Network.changed" to false), end)
         } finally {
             engine.close()
         }

@@ -1069,9 +1069,9 @@ fn network_and_battery_change_in_views_and_answer_jobs() {
     let manifest = || fs::read_to_string(dir.join("out/AndroidManifest.xml")).unwrap();
     let none = native(home);
     assert!(!manifest().contains("uses-permission"));
-    assert!(!none.contains("BatteryAnswer") && !none.contains("NetworkAnswer"));
+    assert!(!none.contains("OsAnswer") && !none.contains("NetworkAnswer"));
     let battery = native(&format!("use battery\n{home}"));
-    assert!(battery.contains("BatteryAnswer") && !battery.contains("NetworkAnswer"));
+    assert!(battery.contains("OsAnswer") && !battery.contains("NetworkAnswer"));
     assert!(!manifest().contains("uses-permission"));
     let both = native(
         r#"use network
@@ -1097,14 +1097,14 @@ test "go offline and come back" {
   check(down.status == .None && shows("No connection"))
   happen(Network.changed, network.Connection { status: .Online, metered: false })
   check(network.now().status == .Online && !network.now().metered && !shows("No connection"))
-  happen(Battery.changed, battery.Charge { percent: 10, charging: false, saving: true })
+  battery.becomes(battery.Charge { percent: 10, charging: false, saving: true })
   let low = Battery.read()
   check(low.percent == 10 && !low.charging && battery.now().saving && shows("Saving"))
 }"#,
     );
     assert_eq!(manifest().matches("uses-permission").count(), 1);
     assert!(manifest().contains("android.permission.ACCESS_NETWORK_STATE"));
-    assert!(both.contains("NetworkAnswer") && both.contains("BatteryAnswer"));
+    assert!(both.contains("NetworkAnswer") && both.contains("OsAnswer"));
     good(&dir, &["test", "main.drip"]);
     fs::write(
         dir.join("app.drip"),

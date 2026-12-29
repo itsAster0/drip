@@ -1,5 +1,6 @@
 // Small plugins running in Drip over the bridge `os`, for emulator tests.
 use apps
+use battery
 use clipboard
 use share
 
@@ -16,9 +17,15 @@ fn try_apps(run: () -> nil!) -> text {
 }
 
 screen Home() {
+  on change(battery.now()) { log("bat-changed {battery.now().percent}") }
   scroll(height: .fill) {
     column {
       text(out)
+      text("bat {battery.now().percent} {battery.now().charging} {battery.now().saving}")
+      button("Bat read") {
+        let got = Battery.read()
+        out = "bat read {got.percent} {got.charging} {got.saving}"
+      }
       button("Share plain") {
         Share.send("Hello world") else err {
           out = "share plain {kind(err)}"
