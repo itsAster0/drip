@@ -2101,9 +2101,12 @@ fn apply_injection(
                 });
             }
             sim.live.away(&mut sim.said, true);
-            for &start in &sim.hears_background.clone() {
-                sim.live.on(&mut sim.said, APP, start, vec![]);
-            }
+            (sim.live).happened(
+                &mut sim.said,
+                "App.background",
+                &sim.hears_background,
+                vec![],
+            );
             sync_saved(&mut sim.live);
             *last_sync = sim.now;
             if *wait_ms > 0 {
@@ -2129,9 +2132,7 @@ fn apply_injection(
                 sim.window = Window::default();
             }
             sim.live.away(&mut sim.said, false);
-            for &start in &sim.hears_active.clone() {
-                sim.live.on(&mut sim.said, APP, start, vec![]);
-            }
+            (sim.live).happened(&mut sim.said, "App.active", &sim.hears_active, vec![]);
             if let Some(log) = rlog.as_deref_mut() {
                 log.events.push(ReplayEvent::Active {
                     ms: sim.now.as_millis() as u64,

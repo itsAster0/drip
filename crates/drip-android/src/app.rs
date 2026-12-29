@@ -621,13 +621,15 @@ impl App {
                 self.visible = true;
                 reconcile = true;
                 self.live.away(&mut self.said, false);
-                self.begin(&self.hears.active.clone());
+                let starts = &self.hears.active;
+                (self.live).happened(&mut self.said, "App.active", starts, vec![]);
             }
             News::Background => {
                 self.visible = false;
                 reconcile = true;
                 self.live.away(&mut self.said, true);
-                self.begin(&self.hears.background.clone());
+                let starts = &self.hears.background;
+                (self.live).happened(&mut self.said, "App.background", starts, vec![]);
             }
             News::Online => self.live.online(&mut self.said),
             News::Happened { event, inputs } => self.happened(&event, inputs),
@@ -778,12 +780,6 @@ impl App {
     fn happened(&mut self, event: &str, inputs: Vec<Value>) {
         let starts = self.hears.events.get(event).map_or(&[][..], |it| it);
         self.live.happened(&mut self.said, event, starts, inputs);
-    }
-
-    fn begin(&mut self, starts: &[u32]) {
-        for &start in starts {
-            self.live.on(&mut self.said, APP, start, Vec::new());
-        }
     }
 
     /// Everything that was said goes to whoever does it. An answer can lead to more.
@@ -1870,6 +1866,41 @@ pub mod tests {
             results: vec![],
         });
         while runs.app.clean(&mut runs.phone) {}
+    }
+
+    #[test]
+    fn a_view_hears_when_the_app_comes_and_goes() {
+        let mut runs = Runs::new(
+            r#"
+            state shown = true
+            view Part() {
+              state seen = 0
+              state left = 0
+              on App.active { wait(100ms)  seen += 1 }
+              on App.background { left += 1 }
+              text("seen {seen}, left {left}")
+            }
+            screen Home() {
+              button("Other") { shown = !shown }
+              if shown { Part() }
+            }
+            fn main() { open(Home()) }
+            "#,
+        );
+        for n in 1..3 {
+            runs.hear(News::Active);
+            runs.wait(100);
+            runs.hear(News::Background);
+            let now = format!("seen {n}, left {n}");
+            assert!(runs.shows(&now), "{}", runs.phone.window.screen);
+        }
+        // One that isn't there doesn't hear of it later.
+        runs.press("Other");
+        runs.hear(News::Active);
+        runs.press("Other");
+        runs.wait(100);
+        assert!(runs.shows("seen 0, left 0"));
+        assert_eq!(runs.phone.troubles, [""; 0]);
     }
 
     /// As when Android makes the activity anew: the engine and all it has stay.
