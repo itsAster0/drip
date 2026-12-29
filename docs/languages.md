@@ -93,7 +93,8 @@ take 4,022 bytes, and 21,733 in an app with `fill`. With one translation these a
 
 ## Numbers, dates and times
 
-`"{n}"` stays the same in every language, because it also goes into addresses and to servers. Writing for people is asked for:
+`"{n}"` stays the same in every language, because it also goes into addresses and to servers. `n.fixed(2)` does the same with a fixed number of
+digits after `.`, and works everywhere including in a `worker fn`. Writing for people is asked for:
 
 | Example | Gives, for English in India |
 |---|---|

@@ -1232,8 +1232,24 @@ impl Checker<'_> {
                     message: format!("`{name}` may call the function that this is in"),
                 });
             }
-            self.error_in(file, code, span, message, place.fix(act))
-                .notes = notes;
+            let number_show = to.is_some_and(|id| {
+                let decl = &self.decls[id];
+                decl.file == self.language
+                    && decl.name == "show"
+                    && matches!(
+                        &decl.kind,
+                        DeclKind::Fn(f) if matches!(
+                            f.inputs.first().map(|it| &it.ty),
+                            Some(Type::Int | Type::Num)
+                        )
+                    )
+            });
+            let fix = if code == "E055" && number_show {
+                "write `.fixed(..)` instead, because `show` follows the phone's language"
+            } else {
+                place.fix(act)
+            };
+            self.error_in(file, code, span, message, fix).notes = notes;
         }
     }
 

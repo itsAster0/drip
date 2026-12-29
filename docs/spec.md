@@ -166,6 +166,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
   number is compared faster than a text.
 - `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()`, `day.show()` and
   `t.show()` [write as the user's language does](languages.md#numbers-dates-and-times).
+- `n.fixed(digits)` writes an `int` or `num` with `digits` places after `.` (0 to 15), always using `0-9`, `-` and `.` with no groups,
+  rounding half away from zero and never writing `-0.00`. It works everywhere, also in a `worker fn`, a file `let` and a `rule`.
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps
