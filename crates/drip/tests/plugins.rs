@@ -28,7 +28,7 @@ fn the_app_and_its_plugins_pass_their_own_tests() {
     assert!(good(&["test", "once.drip"]).ends_with("3 tests: 3 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "17 files checked, no mistakes\n"
+        "16 files checked, no mistakes\n"
     );
 }
 
@@ -38,13 +38,12 @@ fn every_effect_has_its_code_and_its_permission() {
     let _ = fs::remove_dir_all(&out);
     let to = out.to_str().unwrap();
     let said = good(&["native", "main.drip", to, "AndroidManifest.xml"]);
-    assert!(said.ends_with("9 effects, 1 native view\n"), "{said}");
+    assert!(said.ends_with("8 effects, 1 native view\n"), "{said}");
     let plugins = fs::read_to_string(out.join("kotlin/Plugins.kt")).unwrap();
     for class in [
         "http_android.HttpAnswer",
         "http_android.LinesAnswer",
         "http_android.PicturesAnswer",
-        "os.OsAnswer",
         "background_android.JobsAnswer",
         "os.OsAnswer",
         "links_android.LinksAnswer",

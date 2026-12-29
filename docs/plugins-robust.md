@@ -42,17 +42,17 @@ Audit of the ten Kotlin plugins against Android behaviour changes (API 26–36) 
 | `open_exact_settings()` crashes with `ActivityNotFoundException` on devices rejecting `package:` URI | [Android 12 exact alarms](https://developer.android.com/about/versions/12/behavior-changes-12) | Yes (`background_android/native/JobsAnswer.kt:33-38`) | Fall back to `Intent(ACTION_REQUEST_SCHEDULE_EXACT_ALARM)` without data URI and guard in `runCatching` |
 | Reboot, app update, clock and timezone changes wipe alarms | [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | No (`background_android/native/AndroidManifest.xml:9-16`) — all five broadcasts registered | Keep as is |
 
-## 4. notices (research only — Kotlin unchanged for now)
+## 4. notices
 
-| Known problem | Reference | In ours? | Plan |
+Written in Drip over the [bridge](os.md) since then, so what was wrong in Kotlin is looked at in the bridge.
+
+| Known problem | Reference | In the bridge? | Done |
 |---|---|---|---|
-| `JobParameters.dequeueWork()` / `completeWork()` throws `SecurityException` on Android 8–9 / stop race; null `intent.data` crashes receiver | [Android b/63622293](https://issuetracker.google.com/issues/63622293) | Yes (`notices_android/native/PressService.kt:23,46-52`) | Guard `dequeueWork`, `completeWork`, `jobs.enqueue`, and check `pathSegments.size >= 2` |
-| Notification button job uses `setOverrideDeadline(0)` which can be deferred in Doze on Android 12+ | [Android 12 expedited jobs](https://developer.android.com/about/versions/12/behavior-changes-12) | Yes (`notices_android/native/PressService.kt:25`) | Try `setExpedited(true)` on API 31+ with fallback to `setOverrideDeadline(0)` |
-| `News.keep()` skips `AtomicFile.failWrite(out)` on `IOException`; `News` init unguarded per entry | [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications/blob/master/flutter_local_notifications/CHANGELOG.md) | Yes (`notices_android/native/News.kt:15,25-27`) | Call `failWrite(out)` on error; guard JSON entry loop |
-| Lock-screen `publicVersion` without explicit `VISIBILITY_PRIVATE` can leak `secret` if channel defaults to public | [Notifee](https://notifee.app/react-native/docs/android/behaviour) | Yes (`notices_android/native/NoticesAnswer.kt:75-77`) | Set `Notification.VISIBILITY_PRIVATE` alongside `setPublicVersion` |
-| `NotificationChannelGroup.isBlocked` (API 28+) ignored; `manager.notify`/`activeNotifications` unguarded against `SecurityException`/`DeadSystemException`; `take()` does IPC on engine thread | [Android 13 notifications](https://developer.android.com/about/versions/13/behavior-changes-13) | Yes (`notices_android/native/NoticesAnswer.kt:36,41,48,52`) | Check channel group `isBlocked` on API 28+, map `SecurityException` to `Error.Denied`, guard binder calls, move `take()` off engine thread |
-| Empty implicit `Intent()` fallback in `opens()`; zero-size bitmap in `ownIcon()` | [Android 14 PendingIntent](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`notices_android/native/NoticesAnswer.kt:92,106`) | Omit content intent if launch intent is null; coerce icon size to `>= 1` |
-| Missing `FLAG_IMMUTABLE` on `PendingIntent` (API 31+) | [Android 12](https://developer.android.com/about/versions/12/behavior-changes-12) | No (`notices_android/native/NoticesAnswer.kt:93,98`) — already uses `FLAG_IMMUTABLE` | Keep as is |
+| `JobParameters.dequeueWork()` / `completeWork()` throws `SecurityException` when Android has just stopped the job | [Android b/63622293](https://issuetracker.google.com/issues/63622293) | Yes (`os/native/Waking.kt`) | Fixed: what is left comes again with the next job |
+| A button's job with `setOverrideDeadline(0)` waits while the phone sleeps on Android 12+ | [Android 12 expedited jobs](https://developer.android.com/about/versions/12/behavior-changes-12) | No — `Waking` asks for one that hurries first | No change needed |
+| `AtomicFile` without `failWrite`, and one damaged entry that loses all | [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications/blob/master/flutter_local_notifications/CHANGELOG.md) | No — the news that were told are a `saved` | No change needed |
+| The lock screen shows `secret` | [Notifee](https://notifee.app/react-native/docs/android/behaviour) | No — a notice is `VISIBILITY_PRIVATE` unless somebody says something else, and gets a public version or is hidden | No change needed |
+| Android's own calls throw, or run on the thread of the engine | [Android 13 notifications](https://developer.android.com/about/versions/13/behavior-changes-13) | No — each step of the bridge catches it, and `apart` takes another thread | No change needed |
 
 ## 5. camera
 

@@ -533,8 +533,9 @@ pub effect Wires {
     fn every_name_is_known() {
         let mut plugins = read("crates/drip-compiler/tests/plugins");
         // `tests/plugins/background.drip` is a stub without `Jobs`, so skip `outbox` here (it uses the real `background`).
-        // `web` and `webkit` need `os`, and have a test of their own.
-        for (name, text) in read("plugins") {
+        // `web` and `webkit` have a test of their own.
+        let bridge = read("plugins/os").into_iter().filter(|it| it.0 == "os");
+        for (name, text) in read("plugins").into_iter().chain(bridge) {
             if !["outbox", "web", "webkit"].contains(&&*name)
                 && !plugins.iter().any(|it| it.0 == name)
             {
