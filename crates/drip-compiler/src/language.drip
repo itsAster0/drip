@@ -1657,6 +1657,9 @@ pub fn test_wake(name: text) { Engine.wait() }
 // Looks and themes.
 
 pub type Color = new int
+/// A concrete colour with known red, green, blue and opacity, from `#RRGGBB`, `rgb(..)` or `rgba(..)`.
+/// Fits wherever a `Color` is wanted.
+pub type Rgb = new int
 
 fn color_byte(x: num) -> int {
   if x != x || x <= 0 { return 0 }
@@ -1665,38 +1668,52 @@ fn color_byte(x: num) -> int {
 }
 
 /// A colour from red, green, blue and opacity in `0..1`.
-pub fn rgba(r: num, g: num, b: num, a: num = 1) -> Color {
+pub fn rgba(r: num, g: num, b: num, a: num = 1) -> Rgb {
   let rb = color_byte(r)
   let gb = color_byte(g)
   let bb = color_byte(b)
   let ab = color_byte(a)
-  return Color((255 - ab) * 16777216 + rb * 65536 + gb * 256 + bb)
+  return Rgb((255 - ab) * 16777216 + rb * 65536 + gb * 256 + bb)
 }
 
 /// An opaque colour from red, green and blue in `0..1`.
-pub fn rgb(r: num, g: num, b: num) -> Color { rgba(r, g, b, 1) }
+pub fn rgb(r: num, g: num, b: num) -> Rgb { rgba(r, g, b, 1) }
 
 /// Red channel of a colour, in `0..1`.
-pub fn red(color: Color) -> num { (div(color.raw, 65536) % 256) / 255.0 }
+pub fn red(color: Rgb) -> num { (div(color.raw, 65536) % 256) / 255.0 }
 
 /// Green channel of a colour, in `0..1`.
-pub fn green(color: Color) -> num { (div(color.raw, 256) % 256) / 255.0 }
+pub fn green(color: Rgb) -> num { (div(color.raw, 256) % 256) / 255.0 }
 
 /// Blue channel of a colour, in `0..1`.
-pub fn blue(color: Color) -> num { (color.raw % 256) / 255.0 }
+pub fn blue(color: Rgb) -> num { (color.raw % 256) / 255.0 }
 
 /// Opacity of a colour, in `0..1`.
-pub fn alpha(color: Color) -> num { (255 - (div(color.raw, 16777216) % 256)) / 255.0 }
+pub fn alpha(color: Rgb) -> num { (255 - (div(color.raw, 16777216) % 256)) / 255.0 }
 
 /// The same colour with opacity `a` in `0..1`.
 pub fn with_alpha(color: Color, a: num) -> Color {
   let ab = color_byte(a)
+  if color.raw < 0 {
+    let base = color.raw % 4503599627370496 - 4503599627370496
+    return Color(base - (255 - ab) * 4503599627370496)
+  }
   let rgb_part = color.raw % 16777216
   return Color((255 - ab) * 16777216 + rgb_part)
 }
 
+/// The same colour with opacity `a` in `0..1`.
+pub fn with_alpha(self: Color, a: num) -> Color { with_alpha(self, a) }
+
+/// The same colour with opacity `a` in `0..1`.
+pub fn with_alpha(self: Rgb, a: num) -> Rgb {
+  let ab = color_byte(a)
+  let rgb_part = self.raw % 16777216
+  return Rgb((255 - ab) * 16777216 + rgb_part)
+}
+
 /// Mixes two colours by `by` in `0..1`.
-pub fn blend(a: Color, b: Color, by: num) -> Color {
+pub fn blend(a: Rgb, b: Rgb, by: num) -> Rgb {
   let t = clamp(by, 0.0, 1.0)
   return rgba(
     mix(red(a), red(b), t),
@@ -1837,8 +1854,8 @@ pub fn use(self: Theme) { touched += 1 }
 /// The same theme with other colours, or with larger or smaller spaces, corners and letters. Only what has a name in the theme changes.
 pub fn with(
   self: Theme
-  colors: [text: Color] = [:]
-  dark: [text: Color] = [:]
+  colors: [text: Rgb] = [:]
+  dark: [text: Rgb] = [:]
   space_scale: num = 1
   corner_scale: num = 1
   font_scale: num = 1

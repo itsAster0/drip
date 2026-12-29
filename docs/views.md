@@ -925,12 +925,12 @@ view Card() {
 
 ### Shaders
 
-An ordinary pure function that returns a `Color` can paint a box or a `canvas` figure on the graphics chip. The compiler translates it
+An ordinary pure function that returns an `Rgb` or `Color` can paint a box or a `canvas` figure on the graphics chip. The compiler translates it
 from its typed tree to AGSL on the developer's computer, so no compiler ships on the phone and no source text of the app ever enters a
 shader.
 
 ```
-fn shimmer(u: num, v: num, t: num, base: Color, glow: Color) -> Color {
+fn shimmer(u: num, v: num, t: num, base: Rgb, glow: Rgb) -> Rgb {
   let wave = smoothstep(0.0, 0.25, 0.25 - abs(u - (t * 1.6 - 0.3)))
   return blend(base, glow, wave * 0.65)
 }
@@ -953,15 +953,15 @@ view Ring() {
 - **Where it may stand:** `fill` of a box (in a view, a `look`, or a `theme`'s `look`) and `fill` or `line` (and `line`'s `color`) of a
   `canvas` figure. All of these share the single `Brush` type, and any `Color` or theme colour (`.card`, `.accent`) fits as a `Brush`
   automatically. `fill` of a look takes a colour or a shader (box gradients keep using `gradient:` and `gradient_angle:`); `canvas`
-  figures accept colours, gradients, or shaders. `ink`, `gradient`, `theme { colors }`, and `Theme.with` stay plain `Color`, so a
+  figures accept colours, gradients, or shaders. `ink` and `gradient` stay `Color`, and `theme { colors }` and `Theme.with` take `Rgb`, so a
   user-made theme can never bring code.
 - **Inputs:** coordinate and size parameters are filled in per pixel by the renderer and are not passed to `shader(...)`:
   `x`, `y` (place in units from top-start), `u`, `v` (place as parts of the size, `0..1`), and `width`, `height` (size in units of the
   box or the canvas figure's bounds). All mirror horizontally in right-to-left layouts. Any other parameter is passed by name at
   `shader(...)` (or uses its default): `num` (accepting a number or any [track](#tracks) from `over`, `steps`, `scroll.follow` or
-  `drag`), `int`, `bool`, or `Color` (including symbolic theme colours like `.card` and `.accent` that stay in the colour table and
-  update with dark mode or a new palette without running any script). `else: Color` is always required.
-- **What the function may use:** `num`, `int`, `bool`, `Color`, `let`, `var`, arithmetic and comparisons, `if`/`else`, `return`,
+  `drag`), `int`, `bool`, or `Rgb` / `Color` (at `shader(...)` any `Color` fits, including symbolic theme colours like `.card` and
+  `with_alpha(.accent, 0.5)` that stay in the colour table and update with dark mode or a new palette without running any script). `else: Color` is always required.
+- **What the function may use:** `num`, `int`, `bool`, `Rgb`, `Color`, `let`, `var`, arithmetic and comparisons, `if`/`else`, `return`,
   calls to other pure functions (no recursion), fixed-count loops (`for i in a..b` where `a` and `b` are constant integers with
   `0 <= b - a <= 64`), and pure math and colour helpers (`min`, `max`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `clamp`, `mix`,
   `smoothstep`, `fract`, `sin`, `cos`, `atan2`, `rgba`, `rgb`, `blend`, `with_alpha`, `red`, `green`, `blue`, `alpha`). The build

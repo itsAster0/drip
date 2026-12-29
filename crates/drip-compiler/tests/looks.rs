@@ -414,3 +414,267 @@ fn main() { open(Form()) }
     assert!(phone.window.shows("Log: f1,s1,l1,f2,l2,"));
     assert!(phone.window.shows("Values: hi!/yo/ok"));
 }
+
+fn window_event_dark(width: i32, height: i32, unit: f32, font_scale: f32, dark: bool) -> Vec<u8> {
+    let mut bytes = vec![9];
+    for number in [width, height] {
+        bytes.extend(number.to_le_bytes());
+    }
+    for number in [unit, font_scale] {
+        bytes.extend(number.to_bits().to_le_bytes());
+    }
+    bytes.extend([0; 5 * 4]);
+    bytes.extend([u8::from(dark), 1, 0]);
+    bytes.extend(0i32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn rgb_color_conversions_common_types_and_theme_errors() {
+    // Rgb converts to Color and Brush; common type of Rgb and Color is Color; with_alpha preserves Rgb vs Color.
+    let good = r#"
+enum Kind { A, B }
+
+theme Palette {
+  colors {
+    accent: #112233
+    soft: with_alpha(#112233, 0.5)
+    mixed: blend(#112233, #FFFFFF, 0.5)
+  }
+}
+
+fn takes_color(c: Color) -> Color { with_alpha(c, 0.5) }
+fn takes_colors(cs: [Color]) -> int { cs.len }
+fn takes_rgb(r: Rgb) -> num { red(r) + green(r) + blue(r) + alpha(r) }
+
+fn checks(flag: bool, kind: Kind, theme_col: Color) -> Color {
+  let r: Rgb = #3355FF
+  let r2: Rgb = with_alpha(r, 0.4)
+  let r3: Rgb = r.with_alpha(0.4)
+  let r4: Rgb = blend(r2, r3, 0.5)
+  let ch = takes_rgb(r4)
+  let c1: Color = #3355FF
+  let c2: Color = rgb(0.2, 0.4, 0.6)
+  let c3: Color = takes_color(#3355FF)
+  // Unannotated common types (`join`): Rgb + Color => Color in `if`, `match`, and list literals.
+  let c4 = if flag { #3355FF } else { theme_col }
+  let c5 = if flag { theme_col } else { #3355FF }
+  let c6 = match kind { .A => #3355FF, .B => theme_col }
+  let c7 = match kind { .A => theme_col, .B => #3355FF }
+  let list1 = [#3355FF, theme_col]
+  let list2 = [theme_col, #3355FF]
+  let opt: Color? = if flag { r } else { nil }
+  let eq = c1 == r
+  if eq && ch >= 0 && takes_colors(list1) + takes_colors(list2) > 0 && opt != nil {
+    if flag { return takes_color(c4) }
+    if kind == .A { return takes_color(c5) }
+    return takes_color(if flag { c6 } else { c7 })
+  }
+  if c2 == c3 { return c2 }
+  return theme_col.with_alpha(0.2)
+}
+
+look box.soft { fill: with_alpha(.accent, 0.2) }
+screen Home() {
+  box(.soft, width: 100, height: 100) {
+    box(fill: #3355FF, width: 50, height: 50) { }
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let err = errors(good);
+    assert!(err.is_empty(), "expected no errors, got:\n{err}");
+
+    // blend(.accent, ..) gives a plain message explaining theme colours aren't known here.
+    let bad_dot = r#"
+fn bad() -> Rgb { blend(.accent, #FFFFFF, 0.5) }
+"#;
+    let err = errors(bad_dot);
+    assert!(err.contains("E010"), "expected E010:\n{err}");
+    assert!(
+        err.contains("colour of the theme") && err.contains("with_alpha"),
+        "expected plain theme-colour message:\n{err}"
+    );
+
+    // Passing a Color variable to blend/red gives the same helpful message.
+    let bad_var = r#"
+fn bad(c: Color) -> num { red(c) }
+"#;
+    let err = errors(bad_var);
+    assert!(err.contains("E010"), "expected E010:\n{err}");
+    assert!(
+        err.contains("colour of the theme") && err.contains("with_alpha"),
+        "expected plain theme-colour message:\n{err}"
+    );
+
+    // Themes take Rgb, not theme colours.
+    let bad_theme = r#"
+theme Bad { colors { accent: .card } }
+"#;
+    let err = errors(bad_theme);
+    assert!(err.contains("E010"), "expected E010:\n{err}");
+    assert!(
+        err.contains("colour of the theme"),
+        "expected theme-colour message:\n{err}"
+    );
+
+    // Theme.with also takes Rgb, not theme colours.
+    let bad_with = r#"
+theme Base { colors { accent: #112233 } }
+fn bad() -> Theme { Base.with(colors: ["accent": .card]) }
+"#;
+    let err = errors(bad_with);
+    assert!(err.contains("E010"), "expected E010:\n{err}");
+    assert!(
+        err.contains("colour of the theme"),
+        "expected theme-colour message:\n{err}"
+    );
+}
+
+#[test]
+fn theme_color_with_alpha_resolves_in_light_dark_nested_canvas_and_shader() {
+    use drip_engine::layout::{Color as WireColor, ShaderUniform};
+
+    let app = r#"
+theme Base {
+  colors {
+    page: #FFFFFF
+    card: #F0F0F0
+    ink: #101010
+    accent: #204080
+    tint: rgba(1.0, 0.0, 0.0, 0.5)
+  }
+  dark {
+    page: #000000
+    card: #202020
+    ink: #EEEEEE
+    accent: #80A0FF
+    tint: rgba(0.0, 1.0, 0.0, 0.5)
+  }
+}
+
+theme Inner from Base {
+  colors { accent: #108030 }
+  dark { accent: #40E070 }
+}
+
+fn pulse(u: num, glow: Rgb) -> Rgb { blend(glow, #FFFFFF, u * 0.5) }
+
+look box.soft { fill: with_alpha(.accent, 0.2) }
+look box.replaced { fill: with_alpha(with_alpha(.accent, 0.2), 0.5) }
+look box.multiplied { fill: with_alpha(.tint, 0.5) }
+look box.shaded { fill: shader(pulse, glow: with_alpha(.accent, 0.5), else: with_alpha(.accent, 0.25)) }
+
+screen Home() {
+  column(width: .fill, height: .fill) {
+    box(.soft, width: 40, height: 20) { text("soft") }
+    box(.replaced, width: 40, height: 20) { text("replaced") }
+    box(.multiplied, width: 40, height: 20) { text("multiplied") }
+    box(.shaded, width: 40, height: 20) { text("shaded") }
+    themed(Inner) {
+      box(.soft, width: 40, height: 20) { text("nested") }
+    }
+    canvas("c", width: 40, height: 20) { w, h =>
+      [rect(0, 0, w, h, fill: with_alpha(.accent, 0.5))]
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#;
+    let resolve = |phone: &Phone, c: WireColor| -> u32 {
+        match c {
+            WireColor::Is(argb) => argb,
+            WireColor::Named(at) => phone.window.screen.colors[at as usize],
+            other => panic!("unexpected color {other:?}"),
+        }
+    };
+    let box_fill_for = |phone: &Phone, label: &str| -> WireColor {
+        let text_id = *phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(id, node)| match &node.content {
+                Some(Content::Text(p))
+                    if p.pieces
+                        .iter()
+                        .map(|it| it.text.as_str())
+                        .collect::<String>()
+                        == label =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing text {label}"));
+        let parent_id = phone.live.views.parent(text_id).expect("box parent");
+        phone.window.screen.nodes[&parent_id].look.fill
+    };
+    let canvas_fill = |phone: &Phone| -> WireColor {
+        phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .find_map(|n| match &n.content {
+                Some(Content::Canvas(shapes)) => Some(shapes[0].fill),
+                _ => None,
+            })
+            .expect("canvas")
+    };
+
+    let mut phone = Phone::open(app, &window_event_dark(400, 800, 1.0, 1.0, false));
+
+    // Light mode:
+    // .soft: with_alpha(#204080, 0.2) -> round(0.2 * 255) = 51 = 0x33
+    assert_eq!(resolve(&phone, box_fill_for(&phone, "soft")), 0x3320_4080);
+    // .replaced: with_alpha(with_alpha(#204080, 0.2), 0.5) -> replaces 0.2 with 0.5 (128 = 0x80)
+    assert_eq!(
+        resolve(&phone, box_fill_for(&phone, "replaced")),
+        0x8020_4080
+    );
+    // .multiplied: theme tint is 0.5 (128), with_alpha 0.5 (128) -> (128*128 + 127)/255 = 64 = 0x40
+    assert_eq!(
+        resolve(&phone, box_fill_for(&phone, "multiplied")),
+        0x40FF_0000
+    );
+    // Nested theme Inner: accent is #108030, alpha 0.2 (0x33)
+    assert_eq!(resolve(&phone, box_fill_for(&phone, "nested")), 0x3310_8030);
+    // Canvas rect fill: with_alpha(#204080, 0.5) -> 0x8020_4080
+    assert_eq!(resolve(&phone, canvas_fill(&phone)), 0x8020_4080);
+    // Shader fill uniform + fallback stay symbolic Color::Named and resolve with alpha.
+    let WireColor::Shader(paint_idx) = box_fill_for(&phone, "shaded") else {
+        panic!("expected shader fill");
+    };
+    let paint = &phone.window.screen.paints[paint_idx as usize];
+    assert!(matches!(paint.fallback, WireColor::Named(_)));
+    assert_eq!(resolve(&phone, paint.fallback), 0x4020_4080);
+    let ShaderUniform::Color(ucol) = paint.uniforms[0] else {
+        panic!("expected color uniform");
+    };
+    assert!(matches!(ucol, WireColor::Named(_)));
+    assert_eq!(resolve(&phone, ucol), 0x8020_4080);
+
+    // Switch to dark mode: no views re-run, and all resolved colours switch to dark with opacity preserved.
+    let drawn_before = phone.live.views.drawn;
+    phone.send(&window_event_dark(400, 800, 1.0, 1.0, true));
+    assert_eq!(phone.live.views.drawn, drawn_before);
+    assert_eq!(resolve(&phone, box_fill_for(&phone, "soft")), 0x3380_A0FF);
+    assert_eq!(
+        resolve(&phone, box_fill_for(&phone, "replaced")),
+        0x8080_A0FF
+    );
+    assert_eq!(
+        resolve(&phone, box_fill_for(&phone, "multiplied")),
+        0x4000_FF00
+    );
+    assert_eq!(resolve(&phone, box_fill_for(&phone, "nested")), 0x3340_E070);
+    assert_eq!(resolve(&phone, canvas_fill(&phone)), 0x8080_A0FF);
+    let paint = &phone.window.screen.paints[paint_idx as usize];
+    assert_eq!(resolve(&phone, paint.fallback), 0x4080_A0FF);
+    let ShaderUniform::Color(ucol) = paint.uniforms[0] else {
+        panic!("expected color uniform");
+    };
+    assert_eq!(resolve(&phone, ucol), 0x8080_A0FF);
+}

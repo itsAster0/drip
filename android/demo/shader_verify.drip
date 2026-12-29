@@ -1,6 +1,6 @@
 // Verification app for Android emulator pixel accuracy (interpreter vs RuntimeShader) and odd numbers.
 
-fn grad_uv(u: num, v: num, a: Color, b: Color) -> Color {
+fn grad_uv(u: num, v: num, a: Rgb, b: Rgb) -> Rgb {
   let w = smoothstep(0.05, 0.95, u * 0.65 + v * 0.35)
   let c = blend(a, b, w)
   return rgba(red(c), clamp(green(c) + fract(u * 3.0) * 0.15, 0.0, 1.0), blue(c), 1.0)
@@ -14,7 +14,7 @@ fn helper_order(a: num, b: num) -> num {
   return a * 0.6 + b * 0.4
 }
 
-fn math_ops(x: num, y: num, u: num, v: num, width: num, height: num, k: int) -> Color {
+fn math_ops(x: num, y: num, u: num, v: num, width: num, height: num, k: int) -> Rgb {
   var acc = 0.0
   for i in 0..4 {
     acc = acc + helper_wave(x + i * 7.0, y - i * 5.0) * 0.25
@@ -34,13 +34,13 @@ fn math_ops(x: num, y: num, u: num, v: num, width: num, height: num, k: int) -> 
   return rgb(r, g, b)
 }
 
-fn alpha_mix(u: num, v: num, c1: Color, c2: Color) -> Color {
+fn alpha_mix(u: num, v: num, c1: Rgb, c2: Rgb) -> Rgb {
   let a = clamp(0.25 + 0.65 * u, 0.0, 1.0)
   let fg = with_alpha(blend(c1, c2, v), a)
   return fg
 }
 
-fn odd_numbers(u: num, v: num) -> Color {
+fn odd_numbers(u: num, v: num) -> Rgb {
   let inf = 1.0 / 0.0
   let nan = 0.0 / 0.0
   let huge = 10000000000000000000.0 * 10000000000000000000.0
@@ -57,14 +57,14 @@ fn odd_numbers(u: num, v: num) -> Color {
   )
 }
 
-fn rgb_hex(c: Color) -> text {
+fn rgb_hex(c: Rgb) -> text {
   let r = round(red(c) * 255.0)
   let g = round(green(c) * 255.0)
   let b = round(blue(c) * 255.0)
   return "{r},{g},{b}"
 }
 
-fn over_white(fg: Color) -> Color {
+fn over_white(fg: Rgb) -> Rgb {
   let a = alpha(fg)
   return rgb(
     red(fg) * a + 1.0 - a,

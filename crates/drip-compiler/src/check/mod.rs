@@ -148,6 +148,8 @@ pub(crate) struct Known {
     pub event: Id,
     pub screen: Id,
     pub color: Id,
+    pub rgb: Id,
+    pub with_alpha: Id,
     pub brush: Id,
     pub moving: Id,
     pub space: Id,
@@ -793,6 +795,7 @@ impl<'a> Checker<'a> {
             &self.decls,
             self.language,
             self.known.color,
+            self.known.rgb,
             &self.shader_uses,
         );
         self.shaders = shaders;

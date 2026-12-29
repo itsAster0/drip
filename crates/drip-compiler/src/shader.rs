@@ -126,6 +126,7 @@ struct Translator<'a> {
     decls: &'a [Decl],
     language: usize,
     color_id: Id,
+    rgb_id: Id,
     errors: Vec<Error>,
     /// Currently active recursion stack during compilation.
     visiting: Vec<Id>,
@@ -140,6 +141,7 @@ pub(crate) fn compile_all(
     decls: &[Decl],
     language: usize,
     color_id: Id,
+    rgb_id: Id,
     uses: &[(Id, usize, Span)],
 ) -> (HashMap<Id, String>, Vec<Error>) {
     let mut shaders = HashMap::new();
@@ -154,6 +156,7 @@ pub(crate) fn compile_all(
             decls,
             language,
             color_id,
+            rgb_id,
             errors: Vec::new(),
             visiting: Vec::new(),
             compiled: HashMap::new(),
@@ -191,7 +194,11 @@ impl<'a> Translator<'a> {
             Type::Num => Some(STy::Num),
             Type::Int => Some(STy::Int),
             Type::Bool => Some(STy::Bool),
-            Type::Named(id, of) if *id == self.color_id && of.is_empty() => Some(STy::Color),
+            Type::Named(id, of)
+                if (*id == self.color_id || *id == self.rgb_id) && of.is_empty() =>
+            {
+                Some(STy::Color)
+            }
             _ => None,
         }
     }
@@ -1220,7 +1227,7 @@ impl<'a> FnCtx<'a, '_> {
                 self.err(
                     expr.span,
                     format!("A shader function can't read theme colour `.{name}` directly"),
-                    "add a `Color` input to the function and pass `.name` at `shader(...)`",
+                    "add an `Rgb` input to the function and pass `.name` at `shader(...)`",
                 );
                 ("float4(0.0)".into(), 0)
             }

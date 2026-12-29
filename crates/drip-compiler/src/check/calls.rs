@@ -263,6 +263,54 @@ impl<'a> Checker<'a> {
                     inputs: function.inputs.clone(),
                     result,
                 };
+                if id == self.known.with_alpha && me.is_none() && block.is_none() && args.len() == 2
+                {
+                    let split = match (
+                        args[0].name.as_ref().map(|n| n.text.as_str()),
+                        args[1].name.as_ref().map(|n| n.text.as_str()),
+                    ) {
+                        (None | Some("color"), Some("a") | None) => Some((&args[0], &args[1..])),
+                        (Some("a"), Some("color")) => Some((&args[1], &args[..1])),
+                        _ => None,
+                    };
+                    if let Some((color_arg, rest)) = split {
+                        let color_ty = Type::named(self.known.color, &[]);
+                        let rgb_ty = Type::named(self.known.rgb, &[]);
+                        let before = self.errors.len();
+                        let first = self.infer(&color_arg.value, Some(&color_ty));
+                        let first = Expr {
+                            ty: self.known(&first.ty),
+                            ..first
+                        };
+                        if first.ty == rgb_ty
+                            && let Some(rgb_id) = self.methods.get("with_alpha").and_then(|ids| {
+                                ids.iter().copied().find(|&m| match &self.decls[m].kind {
+                                    DeclKind::Fn(f) => {
+                                        f.inputs.first().is_some_and(|i| i.ty == rgb_ty)
+                                    }
+                                    _ => false,
+                                })
+                            })
+                        {
+                            return self.call_decl(
+                                rgb_id,
+                                scope,
+                                Some(first),
+                                rest,
+                                None,
+                                hint,
+                                span,
+                                name,
+                            );
+                        }
+                        let fitted = self.fit(first, &color_ty, Role::Input("color", "with_alpha"));
+                        if let Some(arg_name) = &color_arg.name {
+                            self.repair_both(before, arg_name, &color_arg.value);
+                        }
+                        let given = self.apply(&sig, Some(fitted), rest, None, hint, span);
+                        return call(Target::Decl(id), given, scope, span);
+                    }
+                }
                 let given = self.apply(&sig, me, args, block, hint, span);
                 if id == self.known.list_view {
                     self.rows_need_keys(&given);
@@ -1312,7 +1360,9 @@ impl<'a> Checker<'a> {
             _ => want,
         };
         it.kind != tree::FnKind::Word
-            && (matches!((want, got), (Type::Num, Type::Int)) || alike(id, want, got))
+            && (matches!((want, got), (Type::Num, Type::Int))
+                || self.is_rgb_to_color(got, want)
+                || alike(id, want, got))
     }
 
     /// Where a field is that can be called. Nothing when it only holds a value.
@@ -3091,6 +3141,7 @@ impl<'a> Checker<'a> {
         self.mark(first.value.span, || Means::Decl(fn_id));
 
         let color_ty = Type::named(self.known.color, &[]);
+        let rgb_ty = Type::named(self.known.rgb, &[]);
         let brush_ty = Type::named(self.known.brush, &[]);
         let moving_ty = Type::named(self.known.moving, &[]);
 
@@ -3130,13 +3181,15 @@ impl<'a> Checker<'a> {
             self.look_at(&args[1..], None);
             return wrong(span);
         }
-        if result != color_ty {
+        if result != color_ty && result != rgb_ty {
             let got = self.show(&result);
             self.error(
                 "E092",
                 first.value.span,
-                format!("Shader `{shown}` returns `{got}`, but a shader must return `Color`"),
-                "change its return type to `-> Color`",
+                format!(
+                    "Shader `{shown}` returns `{got}`, but a shader must return `Rgb` or `Color`"
+                ),
+                "change its return type to `-> Rgb` or `-> Color`",
             );
         }
 
@@ -3161,7 +3214,9 @@ impl<'a> Checker<'a> {
                 Type::Num => Some(ShaderUniformKind::Num),
                 Type::Int => Some(ShaderUniformKind::Int),
                 Type::Bool => Some(ShaderUniformKind::Bool),
-                Type::Named(id, of) if *id == self.known.color && of.is_empty() => {
+                Type::Named(id, of)
+                    if (*id == self.known.color || *id == self.known.rgb) && of.is_empty() =>
+                {
                     Some(ShaderUniformKind::Color)
                 }
                 _ => None,

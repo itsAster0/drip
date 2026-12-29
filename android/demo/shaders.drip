@@ -32,7 +32,7 @@ theme ShadersTheme {
   }
 }
 
-fn soft_backdrop(u: num, v: num, t: num, base: Color, glow_a: Color, glow_b: Color) -> Color {
+fn soft_backdrop(u: num, v: num, t: num, base: Rgb, glow_a: Rgb, glow_b: Rgb) -> Rgb {
   let angle = t * 6.2831853
   let ax = 0.25 + 0.14 * cos(angle)
   let ay = 0.22 + 0.10 * sin(angle)
@@ -46,14 +46,14 @@ fn soft_backdrop(u: num, v: num, t: num, base: Color, glow_a: Color, glow_b: Col
   return blend(mid, glow_b, wb)
 }
 
-fn shimmer(u: num, v: num, t: num, base: Color, sheen: Color) -> Color {
+fn shimmer(u: num, v: num, t: num, base: Rgb, sheen: Rgb) -> Rgb {
   let sweep = t * 1.8 - 0.4
   let diag = u * 0.85 + v * 0.15
   let band = 1.0 - smoothstep(0.0, 0.26, abs(diag - sweep))
   return blend(base, sheen, band * 0.78)
 }
 
-fn glow_ring(u: num, v: num, t: num, core: Color, tip: Color) -> Color {
+fn glow_ring(u: num, v: num, t: num, core: Rgb, tip: Rgb) -> Rgb {
   let dx = u - 0.5
   let dy = v - 0.5
   let ang = atan2(dy, dx) / 6.2831853 + 0.5
