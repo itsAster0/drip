@@ -66,6 +66,8 @@ import plugin.pick_android.Shelf as PickShelf
 import plugin.pick_android.PickAnswer
 import plugin.pick_android.displayName
 import plugin.pick_android.resolveMime
+import plugin.place.PlaceKind
+import plugin.place_android.LocationAnswer
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http.Part
@@ -3375,6 +3377,46 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             SystemClock.sleep(500)
             check(pingsWhilePaused.get() <= 1) { "expected <=1 ping while paused, saw ${pingsWhilePaused.get()}" }
             script.app.cancelled(id)
+        }
+    },
+
+    "place_android respects permission, uses GPS fallback and cancels active requests" to {
+        val perm = android.Manifest.permission.ACCESS_COARSE_LOCATION
+        fun shell(cmd: String) =
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(cmd)).use { it.readBytes().decodeToString() }
+
+        val script = Script(this)
+        val location = LocationAnswer(script.app)
+        shell("cmd location set-location-enabled true")
+        try {
+            // 1) Without ACCESS_COARSE_LOCATION (revoked by tools/android-test), fails with Error.Denied (failed 2).
+            if (activity.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                same("failed 2", script.ask(PlaceKind) { location.here(it, 60_000, 3_000, 2) })
+                runner.uiAutomation.grantRuntimePermission("drip.demo", perm)
+            }
+
+            // 2) Test immediate cancellation (listener removed long before 30s wait).
+            val id = script.begin(PlaceKind) { location.here(it, 0, 30_000, 2) }
+            SystemClock.sleep(300)
+            val beforeCancel = SystemClock.elapsedRealtime()
+            script.app.cancelled(id)
+            until("location listener removed promptly", seconds = 5) {
+                "drip.demo" !in shell("dumpsys location").substringAfter("Location Listeners:", "").substringBefore("Historical Locations:")
+            }
+            check(SystemClock.elapsedRealtime() - beforeCancel < 5_000) { "cancel did not release listener quickly" }
+
+            // 3) Inject a location via GPS test provider and verify rounded coordinates come back.
+            shell("appops set com.android.shell android:mock_location allow")
+            shell("cmd location providers add-test-provider gps --requiresSatellite")
+            shell("cmd location providers set-test-provider-enabled gps true")
+            shell("cmd location providers set-test-provider-location gps --location 41.1579,-8.6291")
+            val got = script.ask(PlaceKind) { location.here(it, 60_000, 2_000, 2) }!!
+            val parts = got.removeSurrounding("[", "]").split(", ")
+            val lat = parts[1].toDouble()
+            val lon = parts[2].toDouble()
+            check(lat in 41.0..41.3 && lon in -8.8..-8.4) { "unexpected place: $got" }
+        } finally {
+            runCatching { shell("cmd location providers remove-test-provider gps") }
         }
     },
 

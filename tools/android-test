@@ -17,6 +17,7 @@ $adb shell setprop debug.checkjni 1
 # Some tests answer Android's own questions, so the app begins without what it got the last time.
 sdk=$($adb shell getprop ro.build.version.sdk | tr -d '\r')
 $adb shell pm revoke drip.demo android.permission.CAMERA
+$adb shell pm revoke drip.demo android.permission.ACCESS_COARSE_LOCATION || true
 if [ "$sdk" -lt 29 ]; then
   $adb shell pm revoke drip.demo android.permission.WRITE_EXTERNAL_STORAGE || true
   $adb shell pm revoke drip.demo android.permission.READ_EXTERNAL_STORAGE || true
