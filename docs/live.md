@@ -207,6 +207,7 @@ what is typed stay, and tasks that wait are stopped.
 - First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
 - What is on a page besides its buttons and the sources of the app that it shows: toasts, fields, lists, and views inside others.
 - That a page under another one fetches nothing. The random apps test it.
+- Sources whose fetch stays connected, and what an app in the background does with them.
 - Merging lists by `key`, `saved`, `on x.changed`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
 - How long an `every` waits. In the model it asks for something first, and the answer comes at any time. [Time](events.md#time) has the rules.

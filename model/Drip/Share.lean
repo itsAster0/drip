@@ -4,7 +4,8 @@ import Drip.Run
 place.
 
 [ShareGood](ShareGood.lean) proves that nobody can see that. This interpreter has all instructions that one task runs by
-itself. At one for states, scopes, other tasks or what comes from the phone it ends with `leftOut`, and nothing is said about what comes after.
+itself. At one for states, scopes, other tasks, what it tells or what comes from the phone it ends with `leftOut`, and nothing is said about what
+comes after.
 [Others](Others.lean) has the rule for those. -/
 
 namespace Drip.Share
