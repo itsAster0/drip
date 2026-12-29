@@ -57,7 +57,7 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 11 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 18 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.values (fun of => text of.name ++ ids of.inputs ++ many of.lent flag ++ ids of.results
       ++ many of.cases fun c => number 4 c.func.toNat ++ given c.takes (number 2 ·.toNat))
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
@@ -74,7 +74,12 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
     ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.was (fun w => w.of.bytes ++ text w.name ++ given w.turn fun t => number 2 t.shape.toNat ++ number 4 t.func.toNat)
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
-    ++ many m.texts text ++ many m.funcs Func.bytes ++ flag false
+    ++ many m.texts text ++ many m.funcs Func.bytes ++ number 4 0 ++
+    if m.exports.isEmpty then .empty else
+      let body := many m.exports fun e =>
+        text e.name ++ number 4 e.start.toNat ++ many e.inputs (fun p => text p.1 ++ number 2 p.2.toNat) ++
+        given e.result (number 2 ·.toNat) ++ given e.error (number 2 ·.toNat)
+      number 1 2 ++ number 4 body.size ++ body
 
 /-! ## The modules -/
 
@@ -248,7 +253,22 @@ def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
   text.size.fold (fun j _ bytes => bytes.set! (68 + j) text[j]!) bytes
 
+def exported : Module := { base with
+  shapes := #[{ slots := #[0], is := .plain "int" }]
+  effects := #[{ name := "worker.gave", inputs := #[0] }]
+  starts := #[{ name := "export:m.echo" }]
+  funcs := #[{ inputs := 1, lent := #[false], regs := #[0, 0], pauses := true, code := #[i .Move 1 0, i .Ask 0, ret] }]
+  exports := #[{ name := "m.echo", inputs := #[("x", 0)], result := some 0 }] }
+
 def tests : Array (String × ByteArray) := #[
+  ("asks", exported.bytes),
+  ("refused", { exported with exports := exported.exports ++ exported.exports }.bytes),
+  ("refused", { exported with exports := exported.exports.modify 0 ({ · with result := none }) }.bytes),
+  ("refused", { exported with exports := exported.exports.modify 0 ({ · with start := 1 }) }.bytes),
+  ("refused", { exported with shapes := #[{ slots := #[0], is := .plain "text" }] }.bytes),
+  ("refused", { exported with effects := exported.effects.modify 0 ({ · with tells := true }) }.bytes),
+  ("none", good.bytes ++ number 1 1 ++ number 4 16 ++ number 16 0),
+  ("refused", good.bytes ++ number 1 1 ++ number 4 15 ++ number 16 0),
   -- Whole numbers
   ("7", whole .AddI 3 4),
   ("-1", whole .SubI 3 4),

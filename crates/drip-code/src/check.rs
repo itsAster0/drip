@@ -353,7 +353,17 @@ fn saved(m: &Module, shape: &Shape) -> Rule {
         _ => None,
     };
     let fits = match (&shape.is, only) {
-        (Is::Plain(_), Some(Type::Int | Type::Num | Type::Bool | Type::Text)) => true,
+        (Is::Plain(name), Some(slot @ (Type::Int | Type::Num | Type::Bool | Type::Text))) => {
+            // Rust uses the name to choose how to read a primitive. New types use their slot.
+            m.exports.is_empty()
+                || match name.as_str() {
+                    "int" | "date" | "time" | "duration" => slot == Type::Int,
+                    "num" => slot == Type::Num,
+                    "bool" => slot == Type::Bool,
+                    "text" => slot == Type::Text,
+                    _ => true,
+                }
+        }
         (Is::List(of), Some(Type::List(item))) => m.is_item(item, m.shape(*of)?),
         (Is::Map(key, value), Some(Type::Map(k, v))) => {
             m.same(&[k], m.shape(*key)?) && m.is_item(v, m.shape(*value)?)
@@ -376,6 +386,10 @@ fn saved(m: &Module, shape: &Shape) -> Rule {
             for field in fields {
                 need(names.insert(&*field.name), TWICE)?;
                 let of = m.shape(field.shape)?;
+                need(
+                    slots.len() + of.len() <= m.records[usize::from(r)].fields.len(),
+                    "a shape has other slots than its parts",
+                )?;
                 slots.extend(of);
                 if let Some(default) = field.default {
                     let f = func(m, default)?;
@@ -461,7 +475,12 @@ fn exported(m: &Module, exp: &Exported) -> Rule {
     for (name, shape) in &exp.inputs {
         need(!name.is_empty(), "an export input has no name")?;
         need(param_names.insert(name.as_str()), TWICE)?;
-        input_slots.extend(m.shape(*shape)?);
+        let slots = m.shape(*shape)?;
+        need(
+            input_slots.len() + slots.len() <= usize::from(f.inputs),
+            OTHER_SLOTS,
+        )?;
+        input_slots.extend(slots);
     }
     need(
         m.same(&f.regs[..usize::from(f.inputs)], &input_slots),
@@ -478,8 +497,8 @@ fn exported(m: &Module, exp: &Exported) -> Rule {
                 .get(usize::from(shape))
                 .ok_or("a shape names an unknown shape")?;
             need(
-                matches!(entry.is, Is::Enum { .. }),
-                "an export's error shape isn't an enum",
+                matches!(entry.is, Is::Enum { error: true, .. }),
+                "an export's error shape isn't an error enum",
             )?;
             Some(entry.slots.as_slice())
         }
@@ -498,8 +517,8 @@ fn exported(m: &Module, exp: &Exported) -> Rule {
         }
         gave += 1;
         need(
-            effect.results.is_empty(),
-            "an export's worker.gave has results",
+            !effect.tells && effect.results.is_empty(),
+            "an export must wait for worker.gave without results",
         )?;
         match err_slots {
             Some(err) => {
@@ -2800,6 +2819,15 @@ mod tests {
         // Result shape mismatch refused.
         let mut bad = ok_module();
         bad.exports[0].result = None;
+        assert!(check(bad).is_err());
+
+        // A primitive name must describe the slot Rust will actually read.
+        let mut bad = ok_module();
+        bad.shapes[0].is = Is::Plain("text".into());
+        assert!(check(bad).is_err());
+
+        let mut bad = ok_module();
+        bad.effects[0].tells = true;
         assert!(check(bad).is_err());
 
         // Non-enum error shape refused.

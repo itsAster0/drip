@@ -115,7 +115,7 @@ def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 11 then failure
+  if (← u32) ≠ 18 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (return { name := ← text, fields := ← list u16 })
@@ -138,26 +138,46 @@ def module : Read Module := do
     nums := ← list (return Float.ofBits (← u64))
     texts := ← list text
     funcs := ← list func }
-  -- Limits are checked here. The comparison supplies its own fixed run budget.
-  if ← flag then
-    let mb := 1048576
-    let bounded (lo hi : Nat) : Read Nat := do
-      let x := (← u32).toNat
-      if x < lo || x > hi then failure
-      return x
-    let memory ← bounded (32 * mb) (512 * mb)
-    let _ ← bounded 1 99
-    let _ ← bounded 0 1
-    let saved ← bounded mb (min memory (256 * mb))
-    let _ ← bounded 1024 (min saved (16 * mb))
-    let _ ← bounded 1024 (saved - 1024)
-    let _ ← bounded 0 4
-    let _ ← bounded mb (min memory (256 * mb))
-    let _ ← bounded 1 1024
-    let _ ← bounded 10000000 500000000
-    let _ ← bounded 0 1024
+  -- Settings have permanent IDs. Check the limits after applying all changes.
+  let mb := 1048576
+  let mut limits := #[128 * mb, 75, 1, 32 * mb, mb, 28 * mb, 0, 64 * mb, 64, 100000000, 32, 0, 15]
+  let mut next := 0
+  for (key, value) in ← list (return ((← u16).toNat, (← u32).toNat)) do
+    if key < next || key ≥ limits.size then failure
+    limits := limits.set! key value
+    next := key + 1
+  let memory := limits[0]!
+  let saved := limits[3]!
+  let bounds := #[(32 * mb, 512 * mb), (1, 99), (0, 1), (mb, min memory (256 * mb)),
+    (1024, min saved (16 * mb)), (1024, saved - 1024), (0, 4), (mb, min memory (256 * mb)),
+    (1, 1024), (10000000, 500000000), (0, 1024), (if limits[11]! == 0 then 0 else 320, 520), (0, 25)]
+  for x in limits, (lo, hi) in bounds do
+    if x < lo || x > hi then failure
+  let mut needs := false
+  let mut exports : Option (Array Exported) := none
+  for _ in [:2] do
+    if (← get) == (← read).size then break
+    let tag ← u8
+    let len := (← u32).toNat
+    let stop := (← get) + len
+    if stop > (← read).size then failure
+    match tag with
+    | 1 =>
+      if needs then failure
+      needs := true
+      let _ ← u64
+      let looks ← list u16
+      let caps ← list (return (← text, ← u64))
+      if !ordered looks || !ordered (caps.map Prod.fst) then failure
+    | 2 =>
+      if exports.isSome then failure
+      exports := some (← list (return {
+        name := ← text, start := ← u32, inputs := ← list (return (← text, ← u16))
+        result := ← maybe u16, error := ← maybe u16 }))
+    | _ => failure
+    if (← get) != stop then failure
   if (← get) ≠ (← read).size then failure
-  return m
+  return { m with exports := exports.getD #[] }
 
 end Read
 

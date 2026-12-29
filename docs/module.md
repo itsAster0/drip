@@ -75,6 +75,14 @@ damaged module the call is `Bug::NoRecord`. The app goes on and reports it like 
 A module has no version for an effect. What the effect looks like is its version, and that is in the
 [list of the release](release.md#the-list), which the phone compares with what the app build has.
 
+**Exports.** Paths are nonempty and strictly increasing. Each names a start outside scopes that never runs
+by itself and has no direct results. Its named inputs are unique and fill the start's input registers in order.
+The slots of a built-in primitive must match its name. A new type uses its underlying slot.
+
+The start waits for `worker.gave` with no reply values. Its inputs are the result slots, preceded for a fallible
+function by a failure flag and the slots of an error enum. A start without a return instruction may omit this
+effect. [The Rust loader](embed.md) also checks which other effects and instructions the module uses.
+
 ## Numbers of the instructions
 
 | Group | Numbers |

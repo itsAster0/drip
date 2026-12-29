@@ -532,6 +532,48 @@ def Module.checkNames (m : Module) : Bool :=
   apart (m.scopes.map (fun s => (true, s.parent, s.name)) ++ m.states.map (fun s => (false, s.scope, s.name)) ++
     m.was.filterMap m.before)
 
+/-- The names of built-in values tell Rust how to read their slots. -/
+def Module.checkPlain (m : Module) (shape : Shape) : Bool :=
+  let slot := shape.slots[0]?.bind m.ty
+  match shape.is with
+  | .plain "int" | .plain "date" | .plain "time" | .plain "duration" => slot == some .int
+  | .plain "num" => slot == some .num
+  | .plain "bool" => slot == some .bool
+  | .plain "text" => slot == some .text
+  | _ => true
+
+def Module.checkExport (m : Module) (e : Exported) : Bool := Id.run do
+  let some start := m.starts[e.start.toNat]? | return false
+  let some f := m.funcs[start.func.toNat]? | return false
+  if e.name.isEmpty || start.after || start.every || f.inside || !f.results.isEmpty then return false
+  if !apart (e.inputs.map Prod.fst) then return false
+  let mut inputs := #[]
+  for (name, shape) in e.inputs do
+    let some slots := m.slotsOf shape | return false
+    if name.isEmpty || inputs.size + slots.size > f.inputs.toNat then return false
+    inputs := inputs ++ slots
+  if inputs.map m.ty != f.takes m then return false
+  let mut output := #[]
+  if let some k := e.error then
+    let some shape := m.shapes[k.toNat]? | return false
+    let .enum _ true _ := shape.is | return false
+    output := #[some Ty.bool] ++ shape.slots.map m.ty
+  if let some k := e.result then
+    let some slots := m.slotsOf k | return false
+    output := output ++ slots.map m.ty
+  let mut gave := false
+  for i in f.code do
+    if i.op != .Ask then continue
+    let some effect := m.effects[i.k.toUInt32.toNat]? | return false
+    if effect.name != "worker.gave" then continue
+    if effect.tells || !effect.results.isEmpty || effect.inputs.map m.ty != output then return false
+    gave := true
+  return gave || !f.code.any (·.op == .Ret)
+
+def Module.checkExports (m : Module) : Bool :=
+  m.exports.isEmpty || (ordered (m.exports.map (·.name)) &&
+    m.shapes.all m.checkPlain && m.exports.all m.checkExport)
+
 def Module.checkTables (m : Module) : Bool :=
   Nat.all m.scopes.size (fun place _ => m.scopes[place].parent.toNat ≤ place &&
     m.scopes[place].key.all fun t => (m.ty t).any Ty.isKey) &&
@@ -543,8 +585,10 @@ def Module.checkTables (m : Module) : Bool :=
     !(s.after && s.every) && (!(s.after || s.every) || f.inputs.toNat == f.inside.toNat && f.results.size == 0)) &&
   (apart (m.starts.map (·.name)) && m.sources.all m.checkSource && apart (m.sources.map (·.fetch)) &&
     m.shapes.all m.checkSaved) &&
-  m.groups.all (fun parts => parts.size != 0 && parts.all fun k =>
-    (m.funcs[k.toNat]?).any fun f => (f.results[0]?.bind m.ty) == some .bool)
+  (m.checkExports && m.types.size ≤ 65535 && m.records.size ≤ 65535 && m.values.size ≤ 65535 &&
+    m.scopes.size ≤ 65535 && m.shapes.size ≤ 65535 &&
+    m.groups.all (fun parts => parts.size != 0 && parts.all fun k =>
+      (m.funcs[k.toNat]?).any fun f => (f.results[0]?.bind m.ty) == some .bool))
 
 def Module.check (m : Module) : Bool :=
   Nat.all m.types.size (fun place _ => m.checkType place m.types[place]) &&

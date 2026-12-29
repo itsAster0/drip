@@ -225,7 +225,21 @@ structure Was where
   turn : Option Turn := none
   deriving Inhabited
 
+/-- Names and IDs in tagged sections are in strictly increasing order. -/
+def ordered [LT α] [DecidableLT α] (xs : Array α) : Bool :=
+  Nat.all (xs.size - 1) fun i _ => decide (xs[i]'(by omega) < xs[i + 1]'(by omega))
+
+/-- A start called from Rust, and the shapes on either side of the call. -/
+structure Exported where
+  name : String := ""
+  start : UInt32 := 0
+  inputs : Array (String × UInt16) := #[]
+  result : Option UInt16 := none
+  error : Option UInt16 := none
+  deriving Inhabited
+
 structure Module where
+  exports : Array Exported := #[]
   types : Array Ty := #[]
   records : Array Record := #[]
   /-- The types of functions that are values -/
