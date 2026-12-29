@@ -260,6 +260,15 @@ def exported : Module := { base with
   funcs := #[{ inputs := 1, lent := #[false], regs := #[0, 0], pauses := true, code := #[i .Move 1 0, i .Ask 0, ret] }]
   exports := #[{ name := "m.echo", inputs := #[("x", 0)], result := some 0 }] }
 
+def wide (op : Op) (dst src : Nat) : Ins :=
+  i op (k := (dst * 65536 + src).toInt32)
+
+def farCall : ByteArray :=
+  { base with funcs := #[
+    { results := #[0], regs := .replicate 303 0, code := #[
+      i .Int 0 (k := 41), wide .MoveW 302 0, i .Call 45 1 (k := 1), wide .MoveW 0 301, ret] },
+    { inputs := 1, lent := #[false], results := #[0], regs := #[0], code := #[i .AddIK 0 0 (k := 1), ret] }] }.bytes
+
 def tests : Array (String × ByteArray) := #[
   ("asks", exported.bytes),
   ("refused", { exported with exports := exported.exports ++ exported.exports }.bytes),
@@ -588,7 +597,20 @@ def tests : Array (String × ByteArray) := #[
   ("refused", one #[] #[99] #[ret]),
   ("refused", one #[99] #[] #[i .Stop]),
   ("none", one #[] (.replicate 256 0) #[i .Int 255, ret]),
-  ("refused", one #[] (.replicate 257 0) #[ret]),
+  ("none", bare #[] (.replicate 4096 0) #[i .Int 0, wide .MoveW 4095 0, ret]),
+  ("refused", bare #[] (.replicate 4097 0) #[ret]),
+  ("42", farCall),
+  ("(7 \"61\")", bare #[6] (#[6, 0, 3] ++ .replicate 253 0 ++ #[0, 3]) #[
+    i .Int 1 (k := 7), i .Text 2 (k := 1), wide .MoveW 256 1, wide .MoveW 257 2, i .New 0 0 1, ret]),
+  ("refused", bare #[] (.replicate 257 0) #[i .Call 1 1, ret]),
+  ("refused", bare #[] (.replicate 257 0) #[i .Int 0, wide .MoveW 257 0, ret]),
+  ("refused", bare #[] (#[0] ++ .replicate 256 4) #[i .Int 0, wide .MoveW 256 0, ret]),
+  ("refused", bare #[] (.replicate 257 4) #[i .NewL 0, wide .LendW 256 0, wide .TakeW 1 256, ret]),
+  ("[] [7]", bare #[4, 4] (#[4, 4, 0] ++ .replicate 254 4) #[
+    i .NewL 1, wide .TakeW 256 1, wide .LendW 1 256, wide .MoveW 0 1, wide .TakeW 1 256,
+    i .Int 2 (k := 7), i .Push 1 2, ret]),
+  (quoted "a", bare #[3] (#[3] ++ .replicate 256 0) #[
+    i .Text 0 (k := 1), i .Int 255, i .Int 1 (k := 1), wide .MoveW 256 1, i .CutT 0 0 255, ret]),
   ("0", one #[0] #[0] #[ret]),
   ("none", one #[] #[0] #[ret 255]),
   ("refused", one #[0] #[2] #[ret 0]),
@@ -933,6 +955,8 @@ def asking : List (String × ByteArray) := [
   ("refused", does #[i .Bool 2, i .AddS 2]),
   ("refused", does #[i .Int 0, i .AddS 0] (sets := false)),
   -- Asking takes its inputs, gives its results, and unsets what is after them
+  ("asks", { app with funcs := app.funcs.modify 0 fun f => { f with
+    regs := .replicate 258 0, code := #[i .Int 0, wide .MoveW 257 0, i .Ask 0 1, wide .MoveW 0 256, ret] } }.bytes),
   ("asks", does #[i .Int 1, i .Ask 0, i .Move 1 0]),
   ("refused", does #[i .Ask 0]),
   ("refused", does #[i .Int 1, i .Ask 0, i .Move 0 1]),

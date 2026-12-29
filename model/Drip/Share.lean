@@ -82,37 +82,37 @@ def share (cells : Cells) : Val → Cells
 namespace State
 
 /-- The bits of a register, whether it's set or not -/
-def get (s : State) (r : UInt8) : Run Val :=
-  match s.regs[r.toNat]? with | some v => .ok v | none => .error .wrong
+def get (s : State) (r : Nat) : Run Val :=
+  match s.regs[r]? with | some v => .ok v | none => .error .wrong
 
 /-- The plain value in a register, as `f` reads it -/
-def plain (s : State) (r : UInt8) (f : Value → Option α) : Run α :=
-  match s.regs[r.toNat]? with
+def plain (s : State) (r : Nat) (f : Value → Option α) : Run α :=
+  match s.regs[r]? with
   | some (.plain x) => match f x with | some a => .ok a | none => .error .wrong
   | _ => .error .wrong
 
-def int (s : State) (r : UInt8) : Run Int64 := s.plain r fun | .int n => some n | _ => none
-def num (s : State) (r : UInt8) : Run Float := s.plain r fun | .num x => some x | _ => none
-def bool (s : State) (r : UInt8) : Run Bool := s.plain r fun | .bool b => some b | _ => none
-def text (s : State) (r : UInt8) : Run String := s.plain r fun | .text t => some t | _ => none
-def record (s : State) (r : UInt8) : Run Nat := s.plain r fun | .record n => some n | _ => none
-def key (s : State) (r : UInt8) : Run Key := s.plain r Value.key?
+def int (s : State) (r : Nat) : Run Int64 := s.plain r fun | .int n => some n | _ => none
+def num (s : State) (r : Nat) : Run Float := s.plain r fun | .num x => some x | _ => none
+def bool (s : State) (r : Nat) : Run Bool := s.plain r fun | .bool b => some b | _ => none
+def text (s : State) (r : Nat) : Run String := s.plain r fun | .text t => some t | _ => none
+def record (s : State) (r : Nat) : Run Nat := s.plain r fun | .record n => some n | _ => none
+def key (s : State) (r : Nat) : Run Key := s.plain r Value.key?
 
-def pair (s : State) (b c : UInt8) : Run (Int64 × Int64) :=
-  match s.regs[b.toNat]?, s.regs[c.toNat]? with
+def pair (s : State) (b c : Nat) : Run (Int64 × Int64) :=
+  match s.regs[b]?, s.regs[c]? with
   | some (.plain (.int x)), some (.plain (.int y)) => .ok (x, y)
   | some (.plain (.bool x)), some (.plain (.bool y)) => .ok (x.toInt64, y.toInt64)
   | some (.plain (.scope x)), some (.plain (.scope y)) => .ok (0, if x = y then 0 else 1)
   | _, _ => .error .wrong
 
 /-- The place of a list and what is there -/
-def list (s : State) (r : UInt8) : Run (Nat × Cell) :=
-  match s.regs[r.toNat]? with
+def list (s : State) (r : Nat) : Run (Nat × Cell) :=
+  match s.regs[r]? with
   | some (.ref p) => match s.cells[p]? with | some c => .ok (p, c) | none => .error .wrong
   | _ => .error .wrong
 
 /-- The place of a map, what is there, and its keys -/
-def map (s : State) (r : UInt8) : Run (Nat × Cell × Array Key) := do
+def map (s : State) (r : Nat) : Run (Nat × Cell × Array Key) := do
   let (p, c) ← s.list r
   match c.keys with | some keys => .ok (p, c, keys) | none => .error .wrong
 
@@ -124,17 +124,17 @@ def next (s : State) : Run State := .ok { s with pc := s.pc + 1 }
 
 def jump (s : State) (i : Ins) : Run State := .ok { s with pc := i.at }
 
-def put (s : State) (r : UInt8) (v : Val) : Run State :=
-  if r.toNat < s.regs.size then .ok { s with regs := s.regs.setIfInBounds r.toNat v, pc := s.pc + 1 } else .error .wrong
+def put (s : State) (r : Nat) (v : Val) : Run State :=
+  if r < s.regs.size then .ok { s with regs := s.regs.setIfInBounds r v, pc := s.pc + 1 } else .error .wrong
 
 /-- Sets a register to a number, a text or something else that never changes. -/
-def set (s : State) (r : UInt8) (x : Value) : Run State := s.put r (.plain x)
+def set (s : State) (r : Nat) (x : Value) : Run State := s.put r (.plain x)
 
 def useSteps (s : State) (count : Nat) : Run State :=
   if count ≤ s.steps then .ok { s with steps := s.steps - count } else .error (.bug .Time)
 
 /-- The list or map at `p`, which register `r` holds, gets these items: in place, or in a copy when it has the mark. -/
-def change (s : State) (r : UInt8) (p : Nat) (items : Array Val) (keys : Option (Array Key) := none) : Run State :=
+def change (s : State) (r : Nat) (p : Nat) (items : Array Val) (keys : Option (Array Key) := none) : Run State :=
   match s.cells[p]? with
   | none => .error .wrong
   | some c =>
@@ -178,78 +178,78 @@ def step (m : Module) (s : State) : Run State :=
   match s.func.code[s.pc]? with
   | none => .error .wrong
   | some i => match i.op with
-    | .Int => s.set i.a (.int i.k.toInt64)
-    | .IntK => do s.set i.a (.int (← lift (need m.ints[i.at]?)))
-    | .Num => do s.set i.a (.num (← lift (need m.nums[i.at]?)))
-    | .Bool => s.set i.a (.bool (i.k != 0))
-    | .Text => do s.set i.a (.text (← lift (need m.texts[i.at]?)))
-    | .Move => do
-      let v ← s.get i.b
-      { s with cells := share s.cells v }.put i.a v
+    | .Int => s.set i.a.toNat (.int i.k.toInt64)
+    | .IntK => do s.set i.a.toNat (.int (← lift (need m.ints[i.at]?)))
+    | .Num => do s.set i.a.toNat (.num (← lift (need m.nums[i.at]?)))
+    | .Bool => s.set i.a.toNat (.bool (i.k != 0))
+    | .Text => do s.set i.a.toNat (.text (← lift (need m.texts[i.at]?)))
+    | .Move | .MoveW => do
+      let v ← s.get i.moves.2
+      { s with cells := share s.cells v }.put i.moves.1 v
     -- `Take` doesn't empty b: the check has to make sure that nobody reads it.
-    | .Take | .Lend => do s.put i.a (← s.get i.b)
+    | .Take | .TakeW | .Lend | .LendW => do s.put i.moves.1 (← s.get i.moves.2)
 
-    | .AddI => do s.set i.a (.int (← lift (whole ((← s.int i.b).toInt + (← s.int i.c).toInt))))
-    | .SubI => do s.set i.a (.int (← lift (whole ((← s.int i.b).toInt - (← s.int i.c).toInt))))
-    | .MulI => do s.set i.a (.int (← lift (whole ((← s.int i.b).toInt * (← s.int i.c).toInt))))
+    | .AddI => do s.set i.a.toNat (.int (← lift (whole ((← s.int i.b.toNat).toInt + (← s.int i.c.toNat).toInt))))
+    | .SubI => do s.set i.a.toNat (.int (← lift (whole ((← s.int i.b.toNat).toInt - (← s.int i.c.toNat).toInt))))
+    | .MulI => do s.set i.a.toNat (.int (← lift (whole ((← s.int i.b.toNat).toInt * (← s.int i.c.toNat).toInt))))
     | .DivI => do
-      let x ← s.int i.b
-      let y ← s.int i.c
-      if y = 0 then .error (.bug .DivZero) else s.set i.a (.int (← lift (whole (x.toInt.fdiv y.toInt))))
+      let x ← s.int i.b.toNat
+      let y ← s.int i.c.toNat
+      if y = 0 then .error (.bug .DivZero) else s.set i.a.toNat (.int (← lift (whole (x.toInt.fdiv y.toInt))))
     | .RemI => do
-      let x ← s.int i.b
-      let y ← s.int i.c
-      if y = 0 then .error (.bug .DivZero) else s.set i.a (.int (← lift (whole (x.toInt.fmod y.toInt))))
-    | .AddIK => do s.set i.a (.int (← lift (whole ((← s.int i.b).toInt + i.k.toInt))))
-    | .MulIK => do s.set i.a (.int (← lift (whole ((← s.int i.b).toInt * i.k.toInt))))
-    | .RemIK => do s.set i.a (.int (← lift (whole ((← s.int i.b).toInt.fmod i.k.toInt))))
-    | .AddN => do s.set i.a (.num ((← s.num i.b) + (← s.num i.c)))
-    | .SubN => do s.set i.a (.num ((← s.num i.b) - (← s.num i.c)))
-    | .MulN => do s.set i.a (.num ((← s.num i.b) * (← s.num i.c)))
-    | .DivN => do s.set i.a (.num ((← s.num i.b) / (← s.num i.c)))
-    | .RemN => do s.set i.a (.num (remNum (← s.num i.b) (← s.num i.c)))
-    | .ToNum => do s.set i.a (.num (← s.int i.b).toFloat)
-    | .Floor => do s.set i.a (.int (← lift (floor (← s.num i.b))))
-    | .ScaleN => do s.set i.a (.num ((← s.int i.b).toFloat * (← s.num i.c)))
+      let x ← s.int i.b.toNat
+      let y ← s.int i.c.toNat
+      if y = 0 then .error (.bug .DivZero) else s.set i.a.toNat (.int (← lift (whole (x.toInt.fmod y.toInt))))
+    | .AddIK => do s.set i.a.toNat (.int (← lift (whole ((← s.int i.b.toNat).toInt + i.k.toInt))))
+    | .MulIK => do s.set i.a.toNat (.int (← lift (whole ((← s.int i.b.toNat).toInt * i.k.toInt))))
+    | .RemIK => do s.set i.a.toNat (.int (← lift (whole ((← s.int i.b.toNat).toInt.fmod i.k.toInt))))
+    | .AddN => do s.set i.a.toNat (.num ((← s.num i.b.toNat) + (← s.num i.c.toNat)))
+    | .SubN => do s.set i.a.toNat (.num ((← s.num i.b.toNat) - (← s.num i.c.toNat)))
+    | .MulN => do s.set i.a.toNat (.num ((← s.num i.b.toNat) * (← s.num i.c.toNat)))
+    | .DivN => do s.set i.a.toNat (.num ((← s.num i.b.toNat) / (← s.num i.c.toNat)))
+    | .RemN => do s.set i.a.toNat (.num (remNum (← s.num i.b.toNat) (← s.num i.c.toNat)))
+    | .ToNum => do s.set i.a.toNat (.num (← s.int i.b.toNat).toFloat)
+    | .Floor => do s.set i.a.toNat (.int (← lift (floor (← s.num i.b.toNat))))
+    | .ScaleN => do s.set i.a.toNat (.num ((← s.int i.b.toNat).toFloat * (← s.num i.c.toNat)))
     | .MulAddN => do
-      let product := (← s.num i.a) * (← s.num i.b)
-      s.set i.a (.num (product + (← s.num i.c)))
-    | .EqI => do let (x, y) ← s.pair i.b i.c; s.set i.a (.bool (x == y))
-    | .LtI => do s.set i.a (.bool ((← s.int i.b) < (← s.int i.c)))
-    | .LeI => do s.set i.a (.bool ((← s.int i.b) ≤ (← s.int i.c)))
-    | .EqN => do s.set i.a (.bool ((← s.num i.b) == (← s.num i.c)))
-    | .LtN => do s.set i.a (.bool ((← s.num i.b) < (← s.num i.c)))
-    | .LeN => do s.set i.a (.bool ((← s.num i.b) ≤ (← s.num i.c)))
-    | .EqT => do s.set i.a (.bool ((← s.text i.b) == (← s.text i.c)))
+      let product := (← s.num i.a.toNat) * (← s.num i.b.toNat)
+      s.set i.a.toNat (.num (product + (← s.num i.c.toNat)))
+    | .EqI => do let (x, y) ← s.pair i.b.toNat i.c.toNat; s.set i.a.toNat (.bool (x == y))
+    | .LtI => do s.set i.a.toNat (.bool ((← s.int i.b.toNat) < (← s.int i.c.toNat)))
+    | .LeI => do s.set i.a.toNat (.bool ((← s.int i.b.toNat) ≤ (← s.int i.c.toNat)))
+    | .EqN => do s.set i.a.toNat (.bool ((← s.num i.b.toNat) == (← s.num i.c.toNat)))
+    | .LtN => do s.set i.a.toNat (.bool ((← s.num i.b.toNat) < (← s.num i.c.toNat)))
+    | .LeN => do s.set i.a.toNat (.bool ((← s.num i.b.toNat) ≤ (← s.num i.c.toNat)))
+    | .EqT => do s.set i.a.toNat (.bool ((← s.text i.b.toNat) == (← s.text i.c.toNat)))
     | .LtT => do
-      let x ← s.text i.b
-      let y ← s.text i.c
+      let x ← s.text i.b.toNat
+      let y ← s.text i.c.toNat
       let s ← s.useSteps (min x.utf8ByteSize y.utf8ByteSize / 512)
-      s.set i.a (.bool (x < y))
-    | .EqR => do s.set i.a (.bool ((← s.record i.b) == (← s.record i.c)))
-    | .Not => do s.set i.a (.bool !(← s.bool i.b))
+      s.set i.a.toNat (.bool (x < y))
+    | .EqR => do s.set i.a.toNat (.bool ((← s.record i.b.toNat) == (← s.record i.c.toNat)))
+    | .Not => do s.set i.a.toNat (.bool !(← s.bool i.b.toNat))
 
     | .Jump => s.jump i
     | .Back => do (← s.useSteps 1).jump i
-    | .JumpIf => do if ← s.bool i.a then s.jump i else s.next
-    | .JumpNot => do if ← s.bool i.a then s.next else s.jump i
-    | .JumpLtI => do if (← s.int i.a) < (← s.int i.b) then s.jump i else s.next
-    | .JumpLeI => do if (← s.int i.a) ≤ (← s.int i.b) then s.jump i else s.next
-    | .JumpLtIK => do if (← s.int i.a).toInt < i.c.toNat then s.jump i else s.next
+    | .JumpIf => do if ← s.bool i.a.toNat then s.jump i else s.next
+    | .JumpNot => do if ← s.bool i.a.toNat then s.next else s.jump i
+    | .JumpLtI => do if (← s.int i.a.toNat) < (← s.int i.b.toNat) then s.jump i else s.next
+    | .JumpLeI => do if (← s.int i.a.toNat) ≤ (← s.int i.b.toNat) then s.jump i else s.next
+    | .JumpLtIK => do if (← s.int i.a.toNat).toInt < i.c.toNat then s.jump i else s.next
     | .Loop => do
       let s ← s.useSteps 1
-      let n ← lift (whole ((← s.int i.a).toInt + 1))
-      let s ← s.set i.a (.int n)
-      if n < (← s.int i.b) then s.jump i else .ok s
+      let n ← lift (whole ((← s.int i.a.toNat).toInt + 1))
+      let s ← s.set i.a.toNat (.int n)
+      if n < (← s.int i.b.toNat) then s.jump i else .ok s
 
     | .Some => do
-      let v ← s.get i.b
-      { s with cells := share s.cells v }.put i.a (.some v)
-    | .Nil => s.set i.a .nil
+      let v ← s.get i.b.toNat
+      { s with cells := share s.cells v }.put i.a.toNat (.some v)
+    | .Nil => s.set i.a.toNat .nil
     | .JumpNil => do
-      (match ← s.get i.b with
+      (match ← s.get i.b.toNat with
       | .plain .nil => s.jump i
-      | .some v => s.put i.a v
+      | .some v => s.put i.a.toNat v
       | _ => .error .wrong)
 
     | .Call => do
@@ -258,15 +258,15 @@ def step (m : Module) (s : State) : Run State :=
       else match m.funcs[i.at]? with
         | none => .error .wrong
         | some g => do
-          let inputs ← s.span (i.a.toNat + g.beforeInputs) g.inputs.toNat
-          .ok (s.enter i.a.toNat g inputs)
+          let inputs ← s.span (i.row + g.beforeInputs) g.inputs.toNat
+          .ok (s.enter i.row g inputs)
     | .NewF => do
       let (_, types) ← lift (need (m.caseOf (m.reg s.func i.a.toNat) i.at))
-      let along ← s.span i.b.toNat types.size
-      { s with cells := (along.foldl share s.cells).push { marked := true, items := along } }.put i.a (.func i.at s.cells.size)
+      let along ← s.span i.row types.size
+      { s with cells := (along.foldl share s.cells).push { marked := true, items := along } }.put i.a.toNat (.func i.at s.cells.size)
     | .CallF => do
       let of ← lift (need m.values[i.at]?)
-      (match s.regs[i.a.toNat + of.beforeInputs]? with
+      (match s.regs[i.row + of.beforeInputs]? with
       | some (.plain .noFunc) => .error (.bug .NoRecord)
       | some (.func k p) => do
         let g ← lift (need (of.cases[k]?.bind (m.funcs[·.func.toNat]?)))
@@ -274,28 +274,28 @@ def step (m : Module) (s : State) : Run State :=
         let s ← s.useSteps 1
         if maxDepth ≤ s.depth then .error (.bug .Depth)
         else
-          let inputs ← s.span (i.a.toNat + of.beforeInputs + 1) of.inputs.size
-          .ok (s.enter i.a.toNat g (c.items ++ inputs))
+          let inputs ← s.span (i.row + of.beforeInputs + 1) of.inputs.size
+          .ok (s.enter i.row g (c.items ++ inputs))
       | _ => .error .wrong)
     | .Ret => do s.leave (← s.span i.a.toNat s.func.results.size)
     | .Stop => .error (.bug (.Stop i.k))
 
     | .New => do
       let (_, types) ← lift (need (m.recordOf (m.reg s.func i.a.toNat)))
-      let fields ← s.span i.b.toNat types.size
+      let fields ← s.span i.row types.size
       let s := { s with cells := fields.foldl share s.cells, rows := s.rows.push fields }
-      s.set i.a (.record s.rows.size)
+      s.set i.a.toNat (.record s.rows.size)
     | .NoRow => match m.reg s.func i.a.toNat with
-      | some (.scope _) => s.set i.a (.scope 0)
-      | some (.func _) => s.set i.a .noFunc
-      | _ => s.set i.a (.record 0)
+      | some (.scope _) => s.set i.a.toNat (.scope 0)
+      | some (.func _) => s.set i.a.toNat .noFunc
+      | _ => s.set i.a.toNat (.record 0)
     | .GetF => do
       let (_, types) ← lift (need (m.recordOf (m.reg s.func i.b.toNat)))
-      let (s, v) ← s.field m types i.at (← s.get i.b)
-      s.put i.a v
+      let (s, v) ← s.field m types i.at (← s.get i.b.toNat)
+      s.put i.a.toNat v
     | .SetF => do
-      let v ← s.get i.b
-      (match ← s.record i.a with
+      let v ← s.get i.b.toNat
+      (match ← s.record i.a.toNat with
       | 0 => .error (.bug .NoRecord)
       | n + 1 =>
         match s.rows[n]?.bind (·[i.at]?) with
@@ -303,8 +303,8 @@ def step (m : Module) (s : State) : Run State :=
         | some _ => State.next
           { s with cells := share s.cells v, rows := s.rows.modify n (·.setIfInBounds i.at v) })
     | .AddF => do
-      let v ← s.get i.b
-      (match ← s.record i.a with
+      let v ← s.get i.b.toNat
+      (match ← s.record i.a.toNat with
       | 0 => .error (.bug .NoRecord)
       | n + 1 =>
         match s.rows[n]?.bind (·[i.at]?) with
@@ -313,37 +313,37 @@ def step (m : Module) (s : State) : Run State :=
           let new ← sum old v (i.c == 1)
           State.next { s with rows := s.rows.modify n (·.setIfInBounds i.at new) })
 
-    | .NewL => { s with cells := s.cells.push { marked := false, items := #[] } }.put i.a (.ref s.cells.size)
+    | .NewL => { s with cells := s.cells.push { marked := false, items := #[] } }.put i.a.toNat (.ref s.cells.size)
     | .GetL => do
-      let (_, c) ← s.list i.b
-      (match inside (← s.int i.c) c.items.size with
-      | some n => { s with cells := share s.cells (c.items.getD n .junk) }.put i.a (c.items.getD n .junk)
+      let (_, c) ← s.list i.b.toNat
+      (match inside (← s.int i.c.toNat) c.items.size with
+      | some n => { s with cells := share s.cells (c.items.getD n .junk) }.put i.a.toNat (c.items.getD n .junk)
       | none => .error (.bug .Range))
-    | .LenL => do s.set i.a (.int (← lift (whole (← s.list i.b).2.items.size)))
+    | .LenL => do s.set i.a.toNat (.int (← lift (whole (← s.list i.b.toNat).2.items.size)))
     | .TryL => do
-      let (_, c) ← s.list i.b
-      (match inside (← s.int i.c) c.items.size with
-      | some n => s.put i.a (c.items.getD n .junk)
+      let (_, c) ← s.list i.b.toNat
+      (match inside (← s.int i.c.toNat) c.items.size with
+      | some n => s.put i.a.toNat (c.items.getD n .junk)
       | none => s.jump i)
     | .GetLF => do
       let (_, types) ← lift (need (m.recordOf (m.itemOf (m.reg s.func i.b.toNat))))
-      let (_, c) ← s.list i.b
-      (match inside (← s.int i.c) c.items.size with
+      let (_, c) ← s.list i.b.toNat
+      (match inside (← s.int i.c.toNat) c.items.size with
       | some n => do
         let (s, v) ← s.field m types i.at (c.items.getD n .junk)
-        s.put i.a v
+        s.put i.a.toNat v
       | none => .error (.bug .Range))
     | .Each => do
       let s ← s.useSteps 1
-      let (_, c) ← s.list i.b
-      let n ← lift (whole ((← s.int i.c).toInt + 1))
-      let s ← s.set i.c (.int n)
+      let (_, c) ← s.list i.b.toNat
+      let n ← lift (whole ((← s.int i.c.toNat).toInt + 1))
+      let s ← s.set i.c.toNat (.int n)
       (match inside n c.items.size with
-      | some n => do (← s.put i.a (c.items.getD n .junk)).jump i
+      | some n => do (← s.put i.a.toNat (c.items.getD n .junk)).jump i
       | none => .ok s)
     | .SumF => do
       let (_, types) ← lift (need (m.recordOf (m.itemOf (m.reg s.func i.b.toNat))))
-      let (_, c) ← s.list i.b
+      let (_, c) ← s.list i.b.toNat
       let s ← s.useSteps (c.items.size / 64)
       (match m.reg s.func i.a.toNat with
       | some .int => do
@@ -351,122 +351,122 @@ def step (m : Module) (s : State) : Run State :=
           match ← s.field m types i.at v with
           | (_, .plain (.int n)) => lift (whole (sum.toInt + n.toInt))
           | _ => .error .wrong) (0 : Int64)
-        s.set i.a (.int sum)
+        s.set i.a.toNat (.int sum)
       | some .num => do
         let sum ← c.items.toList.foldlM (fun sum v => do
           match ← s.field m types i.at v with
           | (_, .plain (.num n)) => .ok (sum + n)
           | _ => .error .wrong) (0 : Float)
-        s.set i.a (.num sum)
+        s.set i.a.toNat (.num sum)
       | _ => .error .wrong)
     | .SortL => do
-      let keys := (← s.list i.b).2.items.map Val.sortKey
+      let keys := (← s.list i.b.toNat).2.items.map Val.sortKey
       let s ← s.useSteps (sortSteps keys)
       { s with cells := s.cells.push { marked := false, items := (inOrder keys).map fun n => .plain (.int (Int64.ofNat n)) } }.put
-        i.a (.ref s.cells.size)
+        i.a.toNat (.ref s.cells.size)
     | .SetL => do
-      let n ← s.int i.b
-      let v ← s.get i.c
-      let (p, c) ← s.list i.a
+      let n ← s.int i.b.toNat
+      let v ← s.get i.c.toNat
+      let (p, c) ← s.list i.a.toNat
       (match inside n c.items.size with
-      | some n => { s with cells := share s.cells v }.change i.a p (c.items.setIfInBounds n v)
+      | some n => { s with cells := share s.cells v }.change i.a.toNat p (c.items.setIfInBounds n v)
       | none => .error (.bug .Range))
     | .Push => do
-      let v ← s.get i.b
-      let (p, c) ← s.list i.a
-      { s with cells := share s.cells v }.change i.a p (c.items.push v)
+      let v ← s.get i.b.toNat
+      let (p, c) ← s.list i.a.toNat
+      { s with cells := share s.cells v }.change i.a.toNat p (c.items.push v)
     | .Insert => do
-      let n ← s.int i.b
-      let v ← s.get i.c
-      let (p, c) ← s.list i.a
+      let n ← s.int i.b.toNat
+      let v ← s.get i.c.toNat
+      let (p, c) ← s.list i.a.toNat
       let s ← s.useSteps (c.items.size / 64)
       (match inside n (c.items.size + 1) with
-      | some n => { s with cells := share s.cells v }.change i.a p (c.items.insertIdxIfInBounds n v)
+      | some n => { s with cells := share s.cells v }.change i.a.toNat p (c.items.insertIdxIfInBounds n v)
       | none => .error (.bug .Range))
     -- The items of the other list have the mark already.
     | .Append => do
-      let (_, d) ← s.list i.b
-      let (p, c) ← s.list i.a
+      let (_, d) ← s.list i.b.toNat
+      let (p, c) ← s.list i.a.toNat
       let s ← s.useSteps (d.items.size / 64)
-      s.change i.a p (c.items ++ d.items)
+      s.change i.a.toNat p (c.items ++ d.items)
     | .RemoveL => do
-      let n ← s.int i.b
-      let (p, c) ← s.list i.a
+      let n ← s.int i.b.toNat
+      let (p, c) ← s.list i.a.toNat
       let s ← s.useSteps (c.items.size / 64)
       (match inside n c.items.size with
-      | some n => s.change i.a p (c.items.eraseIdxIfInBounds n)
+      | some n => s.change i.a.toNat p (c.items.eraseIdxIfInBounds n)
       | none => .error (.bug .Range))
 
-    | .NewM => { s with cells := s.cells.push { marked := false, keys := some #[], items := #[] } }.put i.a (.ref s.cells.size)
-    | .LenM => do s.set i.a (.int (← lift (whole (← s.map i.b).2.1.items.size)))
+    | .NewM => { s with cells := s.cells.push { marked := false, keys := some #[], items := #[] } }.put i.a.toNat (.ref s.cells.size)
+    | .LenM => do s.set i.a.toNat (.int (← lift (whole (← s.map i.b.toNat).2.1.items.size)))
     | .TryM => do
-      let k ← s.key i.c
-      let (_, c, keys) ← s.map i.b
+      let k ← s.key i.c.toNat
+      let (_, c, keys) ← s.map i.b.toNat
       (match keys.findIdx? (· = k) with
-      | some n => s.put i.a (c.items.getD n .junk)
+      | some n => s.put i.a.toNat (c.items.getD n .junk)
       | none => s.jump i)
     | .SetM => do
-      let k ← s.key i.b
-      let v ← s.get i.c
-      let (p, c, keys) ← s.map i.a
+      let k ← s.key i.b.toNat
+      let v ← s.get i.c.toNat
+      let (p, c, keys) ← s.map i.a.toNat
       let s := { s with cells := share s.cells v }
       (match keys.findIdx? (· = k) with
-      | some n => s.change i.a p (c.items.setIfInBounds n v) keys
-      | none => s.change i.a p (c.items.push v) (keys.push k))
+      | some n => s.change i.a.toNat p (c.items.setIfInBounds n v) keys
+      | none => s.change i.a.toNat p (c.items.push v) (keys.push k))
     | .RemoveM => do
-      let k ← s.key i.b
-      let (p, c, keys) ← s.map i.a
+      let k ← s.key i.b.toNat
+      let (p, c, keys) ← s.map i.a.toNat
       let s ← s.useSteps (c.items.size / 64)
       (match keys.findIdx? (· = k) with
-      | some n => s.change i.a p (c.items.eraseIdxIfInBounds n) (keys.eraseIdxIfInBounds n)
-      | none => s.put i.a (.ref p))
+      | some n => s.change i.a.toNat p (c.items.eraseIdxIfInBounds n) (keys.eraseIdxIfInBounds n)
+      | none => s.put i.a.toNat (.ref p))
     | .KeyM => do
-      let (_, c, keys) ← s.map i.b
-      (match inside (← s.int i.c) c.items.size with
-      | some n => do s.set i.a (← lift (need keys[n]?)).value
+      let (_, c, keys) ← s.map i.b.toNat
+      (match inside (← s.int i.c.toNat) c.items.size with
+      | some n => do s.set i.a.toNat (← lift (need keys[n]?)).value
       | none => .error (.bug .Range))
 
-    | .Join => do s.set i.a (.text ((← s.text i.b) ++ (← s.text i.c)))
+    | .Join => do s.set i.a.toNat (.text ((← s.text i.b.toNat) ++ (← s.text i.c.toNat)))
     | .JoinL => do
-      let (_, c) ← s.list i.b
-      let between ← s.text i.c
+      let (_, c) ← s.list i.b.toNat
+      let between ← s.text i.c.toNat
       let s ← s.useSteps (c.items.size / 64)
-      s.set i.a (.text (between.intercalate (← textsIn c.items)))
-    | .LenT => do s.set i.a (.int (← lift (whole (← s.text i.b).length)))
-    | .IntT => do s.set i.a (.text (toString (← s.int i.b).toInt))
-    | .NumT => do s.set i.a (.text (numText (← s.num i.b)))
+      s.set i.a.toNat (.text (between.intercalate (← textsIn c.items)))
+    | .LenT => do s.set i.a.toNat (.int (← lift (whole (← s.text i.b.toNat).length)))
+    | .IntT => do s.set i.a.toNat (.text (toString (← s.int i.b.toNat).toInt))
+    | .NumT => do s.set i.a.toNat (.text (numText (← s.num i.b.toNat)))
     | .FindT => do
-      let text ← s.text i.b
-      let part ← s.text i.c
+      let text ← s.text i.b.toNat
+      let part ← s.text i.c.toNat
       let s ← s.useSteps (text.utf8ByteSize / 512)
-      s.set i.a (.int (← lift (whole ((findText part.toList 0 text.toList).elim (-1) Int.ofNat))))
+      s.set i.a.toNat (.int (← lift (whole ((findText part.toList 0 text.toList).elim (-1) Int.ofNat))))
     | .CutT => do
-      let text ← s.text i.b
-      let x ← s.int i.c
-      let y ← s.int (i.c + 1)
+      let text ← s.text i.b.toNat
+      let x ← s.int i.c.toNat
+      let y ← s.int (i.c.toNat + 1)
       let s ← s.useSteps (text.utf8ByteSize / 512)
       if 0 ≤ x ∧ x ≤ y ∧ y.toNatClampNeg ≤ text.length then
-        s.set i.a (.text (cutText text x.toNatClampNeg y.toNatClampNeg))
+        s.set i.a.toNat (.text (cutText text x.toNatClampNeg y.toNatClampNeg))
       else .error (.bug .Range)
     | .SplitT => do
-      let text ← s.text i.b
-      let part ← s.text i.c
+      let text ← s.text i.b.toNat
+      let part ← s.text i.c.toNat
       let s ← s.useSteps (text.utf8ByteSize / 512)
-      { s with cells := s.cells.push { marked := false, items := (splitText text part).map (.plain ∘ .text) } }.put i.a
+      { s with cells := s.cells.push { marked := false, items := (splitText text part).map (.plain ∘ .text) } }.put i.a.toNat
         (.ref s.cells.size)
     | .CharT => do
-      (match charText (← s.int i.b) with
-      | some text => s.set i.a (.text text)
+      (match charText (← s.int i.b.toNat) with
+      | some text => s.set i.a.toNat (.text text)
       | none => .error (.bug .Range))
     | .CodesT => do
-      let text ← s.text i.b
+      let text ← s.text i.b.toNat
       let s ← s.useSteps (text.utf8ByteSize / 512)
-      { s with cells := s.cells.push { marked := false, items := (codesOf text).map (.plain ∘ .int) } }.put i.a
+      { s with cells := s.cells.push { marked := false, items := (codesOf text).map (.plain ∘ .int) } }.put i.a.toNat
         (.ref s.cells.size)
     | .ReadN => do
-      let text ← s.text i.b
+      let text ← s.text i.b.toNat
       let s ← s.useSteps (text.utf8ByteSize / 512)
-      s.set i.a (.num (readNum text))
+      s.set i.a.toNat (.num (readNum text))
     | _ => .error .leftOut
 
 def start (f : Func) (steps : Nat) : State := { func := f, regs := fill #[] f.regs.size, steps }
