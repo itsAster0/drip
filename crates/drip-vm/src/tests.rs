@@ -2620,7 +2620,7 @@ fn quoted(text: &str) -> String {
 }
 
 #[test]
-fn parts_of_texts() {
+fn finds_a_text() {
     let find = |text, part| with_texts([text, part], [0; 2], &[], Op::FindT, INT).unwrap();
     assert_eq!(find("né€😀né", "€"), "2");
     assert_eq!(find("né€😀né", "né"), "0");
@@ -2631,7 +2631,10 @@ fn parts_of_texts() {
         ("-1".into(), "-1".into())
     );
     assert_eq!((find("ab", ""), find("", "")), ("0".into(), "0".into()));
+}
 
+#[test]
+fn cuts_a_text() {
     let text = "né€😀";
     let cut = |from, to| with_texts([text, ""], [from, to], &[], Op::CutT, TEXT);
     let chars: Vec<char> = text.chars().collect();
@@ -2652,7 +2655,11 @@ fn parts_of_texts() {
     ] {
         assert_eq!(cut(from, to), Err(Bug::Range), "{from} {to}");
     }
+}
 
+#[test]
+fn splits_a_text() {
+    let text = "né€😀";
     let split = |text, by| with_texts([text, by], [0; 2], &[], Op::SplitT, TEXTS).unwrap();
     let list = |parts: &[&str]| {
         let parts: Vec<_> = parts.iter().map(|part| quoted(part)).collect();
@@ -2665,7 +2672,10 @@ fn parts_of_texts() {
     assert_eq!(split("", "x"), list(&[""]));
     assert_eq!(split(text, ""), list(&["n", "é", "€", "😀"]));
     assert_eq!(split("", ""), "[]");
+}
 
+#[test]
+fn makes_a_text_of_a_number() {
     let character = |code| with_texts([""; 2], [code, 0], &[], Op::CharT, TEXT);
     for c in [
         '\0',
@@ -2697,11 +2707,19 @@ fn parts_of_texts() {
     ] {
         assert_eq!(character(code), Err(Bug::Range), "{code}");
     }
+}
+
+#[test]
+fn numbers_of_a_text() {
+    let text = "né€😀";
     let codes = |text| with_texts([text, ""], [0; 2], &[], Op::CodesT, INTS).unwrap();
     assert_eq!(codes("a\r~"), "[97 13 126]");
     assert_eq!(codes(text), "[110 233 8364 128512]");
     assert_eq!(codes(""), "[]");
+}
 
+#[test]
+fn reads_a_number_in_a_text() {
     let read = |text| with_texts([text, ""], [0; 2], &[], Op::ReadN, NUM).unwrap();
     for (text, want) in [
         ("0", 0.0),
@@ -2732,20 +2750,31 @@ fn parts_of_texts() {
     ] {
         assert_eq!(read(text), format!("0x{:016x}", want.to_bits()), "{text}");
     }
+}
+
+#[test]
+fn reads_no_number_in_other_texts() {
+    let read = |text| with_texts([text, ""], [0; 2], &[], Op::ReadN, NUM).unwrap();
     for text in [
         "", " ", "-", "+", ".", "e5", "1e", "1e+", "1 ", " 1", "1,5", "--1", "1.2.3", "1e2.5",
         "0x10", "१", "inf", "-INF", "Infinity", "nan", "NaN", "1_000", "1f",
     ] {
         assert_eq!(read(text), "nan", "{text}");
     }
+}
 
+#[test]
+fn joins_texts() {
     let join = |list: &[&str], by| with_texts([by, ""], [0; 2], list, Op::JoinL, TEXT).unwrap();
     assert_eq!(join(&[], ", "), quoted(""));
     assert_eq!(join(&["a"], ", "), quoted("a"));
     assert_eq!(join(&["a", "", "é"], ", "), quoted("a, , é"));
     assert_eq!(join(&["a", "b"], ""), quoted("ab"));
     assert_eq!(join(&["", ""], ""), quoted(""));
+}
 
+#[test]
+fn which_text_comes_first() {
     let before = |a, b| with_texts([a, b], [0; 2], &[], Op::LtT, BOOL).unwrap() == "true";
     // In UTF-16 the last one would come before the one ahead of it.
     let sorted = ["", "a", "ab", "b", "é", "\u{ffff}", "😀"];

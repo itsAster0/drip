@@ -1787,7 +1787,7 @@ app:3:28: E050: `bus?.call` may pause, so it can't be used while drawing
   app:2:29: `call` pauses here, at `wait`
   2 | fn call(bus: Bus) -> text { wait(1s)  return bus.name }
     |                             ^^^^^^^^
-  Fix: keep the answer in a `source` or a `state`, and show that
+  Fix: call it in an event, such as `on open { }`. To show what it gives, keep that in a `source` or a `state`
 === Nothing: a call after `?.` changes state like any other
 --- good
 type Bus { name: text }
@@ -2964,7 +2964,7 @@ app:7:25: E050: `seats` may pause, so it can't be used while drawing
   bus:15:14: `fetch_seats` pauses here, at `Http.get`
   15 |   let page = Http.get("/seats/{id}") else fail
      |              ^^^^^^^^^^^^^^^^^^^^^^^
-  Fix: keep the answer in a `source` or a `state`, and show that
+  Fix: call it in an event, such as `on open { }`. To show what it gives, keep that in a `source` or a `state`
 === Functions as values: one that gives a value can't pause when it's kept
 --- good
 type Column { title: text, value: (int) -> text }
@@ -3016,7 +3016,7 @@ view Pick(choice: Choice) {
 app:3:3: E050: `choice.run` may pause, so it can't be used while drawing
   3 |   choice.run()
     |   ^^^^^^^^^^
-  Fix: keep the answer in a `source` or a `state`, and show that
+  Fix: call it in an event, such as `on open { }`. To show what it gives, keep that in a `source` or a `state`
 === Functions as values: nor by a function that drawing calls
 --- good
 type Choice { name: text, run: () -> nil }
@@ -3036,7 +3036,7 @@ app:6:35: E050: `run` may pause, so it can't be used while drawing
   app:3:23: `run` pauses here, at `choice.run`
   3 |   for choice in all { choice.run() }
     |                       ^^^^^^^^^^
-  Fix: keep the answer in a `source` or a `state`, and show that
+  Fix: call it in an event, such as `on open { }`. To show what it gives, keep that in a `source` or a `state`
 === Functions as values: nor in the first value of a state
 --- good
 type Choice { name: text, run: () -> nil }
@@ -3290,7 +3290,7 @@ app:7:22: E050: `label` may pause, so it can't be used while drawing
   bus:10:14: `fetch_stops` pauses here, at `Http.get`
   10 |   let page = Http.get("/stops") else fail
      |              ^^^^^^^^^^^^^^^^^^
-  Fix: keep the answer in a `source` or a `state`, and show that
+  Fix: call it in an event, such as `on open { }`. To show what it gives, keep that in a `source` or a `state`
 === Screens: `back` gives what the screen answers with
 --- good
 screen Sure() -> bool { button("Yes") { back(true) } }

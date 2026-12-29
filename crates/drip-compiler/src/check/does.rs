@@ -131,7 +131,7 @@ impl Place {
     fn fix(self, act: Act) -> &'static str {
         match (self, act) {
             (Place::Draw, Act::Pause) => {
-                "keep the answer in a `source` or a `state`, and show that"
+                "call it in an event, such as `on open { }`. To show what it gives, keep that in a `source` or a `state`"
             }
             (Place::Draw, Act::Now) => {
                 "keep it in a `state`, which can start with it, and set that again in an event or `on every(..)`"

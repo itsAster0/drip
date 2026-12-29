@@ -417,7 +417,7 @@ app:2:24: E050: `slow.wait_for` may pause, so it can't be used while drawing
   slow.wait_for<int>:2:3: `wait_for` pauses here, at `wait`
   2 |   wait(1s)
     |   ^^^^^^^^
-  Fix: keep the answer in a `source` or a `state`, and show that
+  Fix: call it in an event, such as `on open { }`. To show what it gives, keep that in a `source` or a `state`
 
 === Needs: only what the plugin's file says
 use bad
