@@ -1226,6 +1226,19 @@ impl<'a> Checker<'a> {
                     .position(|case| from_outside && plain && snake(&case.name) == name.text)
             });
         let Some(at) = found else {
+            if self.decls[id].file == self.language
+                && self.decls[id].name == "Way"
+                && let Some(new) = super::renamed::way_case(&name.text)
+            {
+                self.error(
+                    "E006",
+                    name.span,
+                    format!("`{shown}` has no case `{}` (it is now `{new}`)", name.text),
+                    format!("write `.{new}`"),
+                )
+                .edit(name.span, new);
+                return wrong(span);
+            }
             let names: Vec<String> = cases.iter().map(|case| case.name.clone()).collect();
             let close = closest(&name.text, names.iter().map(String::as_str)).map(str::to_string);
             let fix = match &close {
@@ -2347,6 +2360,15 @@ impl<'a> Checker<'a> {
             ["look", field] => {
                 if drip_code::caps::look_by_name(field).is_some_and(|def| def.slot.is_some()) {
                     Some(Ok(format!("look.{field}")))
+                } else if let Some(new) = super::renamed::look_field(field) {
+                    self.error(
+                        "E080",
+                        path.names[1].span,
+                        format!("`Look` has no field `{field}` (it is now `{new}`)"),
+                        format!("write `has look.{new}`"),
+                    )
+                    .edit(path.names[1].span, new);
+                    Some(Err(()))
                 } else {
                     self.error(
                         "E080",

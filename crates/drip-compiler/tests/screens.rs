@@ -1705,7 +1705,7 @@ screen Home() {
   let where = scrolled()
   box(opacity: where.follow([0: 1, 120: 0]), rotate: 15) { text("Title") }
   box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: count)) { text("{count}") }
-  box(rotate: over(600ms, lean, repeat: true), move: 8) { text("Bell") }
+  box(rotate: over(600ms, lean, repeat: true), move_x: 8) { text("Bell") }
   button("More") { count += 1 }
   button("Open") { asks = true }
   Inside(where)
@@ -1790,7 +1790,7 @@ fn a_tick_travels_with_the_places() {
     assert_eq!(pager.rest.unwrap().1, 1);
 
     assert!(!around(&Phone::new(PULLS), "One").tick);
-    for args in ["tick: true", "at: 1, tick: true"] {
+    for args in ["tick: true", "place: 320, tick: true"] {
         let source = PULLS.replace("640])", &format!("640], {args})"));
         assert!(around(&Phone::new(&source), "One").tick);
     }
@@ -2129,13 +2129,13 @@ fn a_finger_pulls_a_sheet_away() {
 const PULLS: &str = r#"
 state said = ""
 behavior Pull(name: text) {
-  let drag = drag(.Upright, rest: [0, 320, 640])
-  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
+  let drag = drag(.Down, rest: [0, 320, 640])
+  look { move_y: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
   on drag.end { place => said = "{name} at {place} and {drag.y}" }
 }
 behavior Swipe() {
-  let drag = drag(.Sideways)
-  look { move: drag.x  rotate: drag.x }
+  let drag = drag(.Across)
+  look { move_x: drag.x  rotate: drag.x }
   on drag.end { by => said = "went {by}" }
 }
 screen Home() {
@@ -2924,7 +2924,7 @@ type Saw { opened: int = 0, ticks: int = 0, told: text = "", taps: text = "", en
 state saw = Saw { }
 
 behavior Swipe(away: () -> nil) {
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   state far = false
   look { fill: if far { #00AA00 } else { #112233 }  corners: 7 }
   on drag.moved { far = abs(drag.x) > 120 }
@@ -2934,7 +2934,7 @@ behavior Swipe(away: () -> nil) {
   }
 }
 behavior Lift(called: text) {
-  let drag = drag(.Upright)
+  let drag = drag(.Down)
   tap { saw.taps = "{saw.taps}{called}" }
   on drag.end { by => saw.ended = by }
   look { border: 3 }
@@ -3624,7 +3624,7 @@ state said = "nothing"
 state items = ["Milk", "Bread"]
 state off = false
 behavior Swipe(name: text, away: () -> nil) {
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   action(name) { away() }
   on drag.end { far => if abs(far) > 120 { away() } }
 }
@@ -3866,9 +3866,9 @@ const GESTURES: &str = r#"
 state said = ""
 state stars = 0
 behavior Swipe() {
-  let drag = drag(.Sideways, rest: [0, 100])
+  let drag = drag(.Across, rest: [0, 100])
   action("Aside") { said = "aside" }
-  look { move: drag.x }
+  look { move_x: drag.x }
   on drag.end { place => said = "{said}goes to {place} " }
   on drag.rested { place => said = "{said}is at {place} " }
 }
@@ -4129,9 +4129,9 @@ fn custom_panel_with_own_shade_place_size_look_motion_finger_and_dialog_look_ove
         }
         state answer = "none"
         behavior PullDown(close: () -> nil) {
-          let drag = drag(.Upright, rest: [0, 260])
+          let drag = drag(.Down, rest: [0, 260])
           action("Close") { close() }
-          look { move_down: drag.y }
+          look { move_y: drag.y }
           on drag.end { at => if at > 0 { close() } }
         }
         look CustomPanel.box {
@@ -4966,7 +4966,7 @@ fn clip_cuts_off_children_in_look_state_roller_and_width_transition() {
 
           // 1. Digit roller: fixed-size clipped box around a shifting column.
           box(width: 40, height: 52, clip: true) {
-            column(move_down: -52 * digit, transition: 400ms) {
+            column(move_y: -52 * digit, transition: 400ms) {
               for n in 0..10 {
                 box(height: 52) { text("d{n}") }
               }
@@ -5097,8 +5097,8 @@ screen Home() {
     box(
       opacity: if dim { 0.6 } else { 1 },
       scale: if dim { 0.9 } else { 1 },
-      move: if dim { -12 } else { 0 },
-      move_down: custom ?? if dim { 8.5 } else { 0 },
+      move_x: if dim { -12 } else { 0 },
+      move_y: custom ?? if dim { 8.5 } else { 0 },
       rotate: match pose { .Flat => 0, .Tilted => 45.5, .Spin => steps(200ms, [0: 0, 100: 90]) },
     ) {
       text("target")
@@ -7897,4 +7897,419 @@ fn main() { open(Home()) }
         .cloned()
         .collect();
     assert!(canvases.iter().any(|c| (c.look.opacity - 0.3).abs() < 1e-6));
+}
+
+#[test]
+fn drag_axes_mask_inactive_axis_and_both_gives_distance() {
+    let mut phone = Phone::new(
+        r#"
+state log = ""
+
+behavior Across() {
+  let d = drag(.Across)
+  action("A") { }
+  look { move_x: d.x }
+  on d.moved { log = "a:{round(d.x)},{round(d.y)}" }
+  on d.end { far => log = "ae:{round(d.x)},{round(d.y)},{round(far)}" }
+}
+
+behavior Down() {
+  let d = drag(.Down)
+  action("D") { }
+  look { move_y: d.y }
+  on d.moved { log = "d:{round(d.x)},{round(d.y)}" }
+  on d.end { far => log = "de:{round(d.x)},{round(d.y)},{round(far)}" }
+}
+
+behavior Free() {
+  let d = drag(.Both)
+  action("F") { }
+  look { move_x: d.x  move_y: d.y }
+  on d.moved { log = "b:{round(d.x)},{round(d.y)}" }
+  on d.end { dist => log = "be:{round(d.x)},{round(d.y)},{round(dist)}" }
+}
+
+behavior DynamicBoth(way: Way) {
+  let d = drag(way, rest: [0, 100])
+  action("Dyn") { }
+  look { move_x: d.x  move_y: d.y }
+  on d.end { dist => log = "dy:{round(d.x)},{round(d.y)},{round(dist)}" }
+}
+
+screen Home() {
+  column {
+    text(log)
+    card { Across()  text("AcrossCard") }
+    card { Down()  text("DownCard") }
+    card { Free()  text("FreeCard") }
+    card { DynamicBoth(.Both)  text("DynCard") }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    let of = |phone: &Phone, label: &str| {
+        let mut at = phone
+            .window
+            .parts()
+            .into_iter()
+            .find_map(|part| {
+                part.text
+                    .filter(|(_, words)| words == label)
+                    .map(|(id, _)| id)
+            })
+            .expect(label);
+        while phone.window.screen.nodes[&at].follows.is_empty() {
+            at = phone.window.screen.nodes[&at].parent.unwrap();
+        }
+        at
+    };
+    let across = of(&phone, "AcrossCard");
+    let down = of(&phone, "DownCard");
+    let free = of(&phone, "FreeCard");
+    let dyn_both = of(&phone, "DynCard");
+
+    assert_eq!(phone.window.screen.nodes[&across].hears, hears::DRAG_ACROSS);
+    assert_eq!(phone.window.screen.nodes[&down].hears, hears::DRAG_DOWN);
+    assert_eq!(
+        phone.window.screen.nodes[&free].hears,
+        hears::DRAG_ACROSS | hears::DRAG_DOWN
+    );
+    // Dynamic `.Both` with `rest` safely ignores `rest` (no AFTER_SCROLLS, no rest places).
+    assert_eq!(
+        phone.window.screen.nodes[&dyn_both].hears,
+        hears::DRAG_ACROSS | hears::DRAG_DOWN
+    );
+    assert!(phone.window.screen.nodes[&dyn_both].rest.is_none());
+
+    // `.Across` zeroes `y` even on a diagonal event.
+    phone.drag(across, 0, [0.0, 0.0]);
+    phone.drag(across, 1, [40.0, 25.0]);
+    assert!(phone.has("a:40,0"), "{}", phone.window.screen);
+    phone.drag(across, 2, [40.0, 25.0]);
+    assert!(phone.has("ae:40,0,40"), "{}", phone.window.screen);
+
+    // `.Down` zeroes `x` even on a diagonal event.
+    phone.drag(down, 0, [0.0, 0.0]);
+    phone.drag(down, 1, [18.0, 50.0]);
+    assert!(phone.has("d:0,50"), "{}", phone.window.screen);
+    phone.drag(down, 2, [18.0, 50.0]);
+    assert!(phone.has("de:0,50,50"), "{}", phone.window.screen);
+
+    // `.Both` keeps both `x` and `y` and gives Euclidean distance (3-4-5 triangle -> 50) in `end`.
+    phone.drag(free, 0, [0.0, 0.0]);
+    phone.drag(free, 1, [30.0, 40.0]);
+    assert!(phone.has("b:30,40"), "{}", phone.window.screen);
+    phone.drag(free, 2, [30.0, 40.0]);
+    assert!(phone.has("be:30,40,50"), "{}", phone.window.screen);
+
+    // TakenAway on `.Both` resets to 0, 0, distance 0.
+    phone.drag(free, 0, [0.0, 0.0]);
+    phone.drag(free, 1, [15.0, 20.0]);
+    phone.drag(free, 3, [15.0, 20.0]);
+    assert!(phone.has("be:0,0,0"), "{}", phone.window.screen);
+
+    // Dynamic `.Both` also delivers both axes and distance.
+    phone.drag(dyn_both, 0, [0.0, 0.0]);
+    phone.drag(dyn_both, 2, [60.0, 80.0]);
+    assert!(phone.has("dy:60,80,100"), "{}", phone.window.screen);
+}
+
+#[test]
+fn drag_place_picks_exact_or_closest_rest_and_defaults_to_first() {
+    let mut phone = Phone::new(
+        r#"
+state wanted: num? = nil
+state ended = -1
+
+behavior Sheet(p: num?) {
+  let d = drag(.Down, rest: [10, 72, 200], place: p)
+  action("Sheet") { }
+  look { move_y: d.y }
+  on d.end { at => ended = round(at) }
+}
+
+screen Home() {
+  column {
+    text("ended {ended}")
+    button("Exact72") { wanted = 72 }
+    button("Near200") { wanted = 160 }
+    button("Tie") { wanted = 41 }
+    button("Nil") { wanted = nil }
+    card { Sheet(wanted)  text("Panel") }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    let panel_at = |phone: &Phone| around(phone, "Panel").rest.as_ref().unwrap().1;
+    // Default `place: nil` starts at the first rest place (index 0 -> 10).
+    assert_eq!(panel_at(&phone), 0);
+
+    // Exact match `72` -> index 1.
+    phone.press("Exact72", "");
+    assert_eq!(panel_at(&phone), 1);
+
+    // Closest match `160` -> closer to 200 (gap 40) than 72 (gap 88) -> index 2.
+    phone.press("Near200", "");
+    assert_eq!(panel_at(&phone), 2);
+
+    // Exact tie `41` between 10 (gap 31) and 72 (gap 31) -> first one (index 0).
+    phone.press("Tie", "");
+    assert_eq!(panel_at(&phone), 0);
+
+    // Finger moves to index 2 (200), script keeps `wanted = 41` (index 0), so after `on drag.end` it settles back to 0.
+    rests(&mut phone, "Panel", 2);
+    assert!(phone.has("ended 200"));
+    assert_eq!(panel_at(&phone), 0);
+
+    // Clearing `place` back to `nil` lets the finger move it without snapping back.
+    phone.press("Nil", "");
+    rests(&mut phone, "Panel", 1);
+    assert!(phone.has("ended 72"));
+}
+
+#[test]
+fn key_resets_state_on_open_and_drops_old_while_unchanged_keeps_it() {
+    let mut phone = Phone::new(
+        r#"
+type UserId = new int
+enum Tab { First, Second }
+type Item { key id: int, label: text }
+
+state opens = 0
+state ticks = 0
+state noise = 0
+state current = UserId(1)
+state tab = Tab.First
+state nested_inner = "a"
+
+view Counter(tag: text) {
+  state n = 0
+  on open { opens += 1 }
+  on every(10s) { ticks += 1 }
+  row {
+    text("{tag}:{n}")
+    button("Inc {tag}") { n += 1 }
+  }
+}
+
+screen Home() {
+  let item = Item { id: current.raw, label: "item" }
+  column {
+    text("meta {opens} {ticks} {noise}")
+    button("Noise") { noise += 1 }
+    button("SwitchUser") { current = UserId(2) }
+    button("SwitchTab") { tab = .Second }
+    button("SwitchInner") { nested_inner = "b" }
+    key(current) {
+      Counter("one")
+      Counter("two")
+    }
+    key(tab) {
+      key(nested_inner) {
+        Counter("nest")
+      }
+    }
+    key(item) {
+      text("rec {item.id}")
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    let text_node = |phone: &Phone, label: &str| {
+        phone
+            .window
+            .parts()
+            .into_iter()
+            .find_map(|part| {
+                part.text
+                    .filter(|(_, words)| words == label)
+                    .map(|(id, _)| id)
+            })
+            .unwrap_or_else(|| panic!("missing text {label}"))
+    };
+
+    // Layout transparency: `rec 1` sits directly under the `column`, with no extra wrapper box for `key`.
+    let meta_parent = phone.window.screen.nodes[&text_node(&phone, "meta 3 0 0")].parent;
+    let rec_parent = phone.window.screen.nodes[&text_node(&phone, "rec 1")].parent;
+    assert_eq!(meta_parent, rec_parent);
+
+    // Three Counter instances opened once each (`one`, `two`, `nest`).
+    assert!(phone.has("one:0") && phone.has("two:0") && phone.has("nest:0"));
+    assert!(phone.has("meta 3 0 0"));
+
+    // Bump states inside keyed views.
+    phone.press("Inc one", "");
+    phone.press("Inc two", "");
+    phone.press("Inc nest", "");
+    assert!(phone.has("one:1") && phone.has("two:1") && phone.has("nest:1"));
+
+    // Unrelated redraw with unchanged keys preserves state, node identity, and does not re-fire `on open`.
+    let one_node_before = text_node(&phone, "one:1");
+    phone.press("Noise", "");
+    assert!(phone.has("meta 3 0 1"));
+    assert!(phone.has("one:1") && phone.has("two:1") && phone.has("nest:1"));
+    assert_eq!(text_node(&phone, "one:1"), one_node_before);
+
+    // Changing `current` resets BOTH `one` and `two` (new states, new nodes, two new `on open`s), leaves `nest` untouched,
+    // and drops old `on every(10s)` handlers so only 3 live counters tick (not 5!).
+    phone.press("SwitchUser", "");
+    assert!(phone.has("one:0") && phone.has("two:0") && phone.has("nest:1"));
+    assert!(phone.has("rec 2"));
+    assert!(phone.has("meta 5 0 1"), "{}", phone.window.screen);
+    assert_ne!(text_node(&phone, "one:0"), one_node_before);
+
+    phone.tick(11_000);
+    assert!(phone.has("meta 5 3 1"), "{}", phone.window.screen);
+
+    // Changing inner nested key resets `nest` alone.
+    phone.press("SwitchInner", "");
+    assert!(phone.has("nest:0"));
+    assert!(phone.has("meta 6 3 1"), "{}", phone.window.screen);
+
+    // Changing outer nested enum key resets `nest` again.
+    phone.press("Inc nest", "");
+    assert!(phone.has("nest:1"));
+    phone.press("SwitchTab", "");
+    assert!(phone.has("nest:0"));
+    assert!(phone.has("meta 7 3 1"), "{}", phone.window.screen);
+}
+
+#[test]
+fn key_inside_for_resets_only_that_row() {
+    let mut phone = Phone::new(
+        r#"
+type RowItem { key id: int, name: text, rev: int }
+state items = [
+  RowItem { id: 1, name: "A", rev: 0 }
+  RowItem { id: 2, name: "B", rev: 0 }
+]
+
+view RowBox(name: text) {
+  state taps = 0
+  row {
+    text("{name}={taps}")
+    button("Tap {name}") { taps += 1 }
+  }
+}
+
+screen Home() {
+  column {
+    button("Reset B") { items[1].rev += 1 }
+    for item in items {
+      key(item.rev) {
+        RowBox(item.name)
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+
+    phone.press("Tap A", "");
+    phone.press("Tap B", "");
+    assert!(phone.has("A=1") && phone.has("B=1"));
+
+    // Bumping `rev` on row B resets only row B; row A keeps its state.
+    phone.press("Reset B", "");
+    assert!(
+        phone.has("A=1") && phone.has("B=0"),
+        "{}",
+        phone.window.screen
+    );
+}
+
+#[test]
+fn key_plays_exit_motion_and_keeps_saved_as_before() {
+    // 1. Exit motion on key change, just like `if`.
+    let mut phone = Phone::moving(
+        r#"
+state phase = 1
+
+screen Home() {
+  column {
+    button("Next") { phase += 1 }
+    key(phase) {
+      box(exit: .Fade, transition: 300ms) {
+        text("phase {phase}")
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.window.shows("phase 1"));
+    phone.press("Next", "");
+    // While exiting, both old and new are present until the exit motion finishes.
+    assert!(
+        phone.window.shows("phase 1") && phone.window.shows("phase 2"),
+        "{}",
+        phone.window.screen
+    );
+    assert!(phone.live.next_tick().is_some());
+    phone.tick(1_300);
+    assert!(
+        !phone.window.shows("phase 1") && phone.window.shows("phase 2"),
+        "{}",
+        phone.window.screen
+    );
+
+    // 2. `saved` inside a keyed view stays keyed by the view's own `key` input, while transient `state` resets.
+    let mut phone = Phone::new(
+        r#"
+state round = 0
+state doc = "alpha"
+
+view Editor(key id: text) {
+  state local = 0
+  saved kept = 0
+  column {
+    text("{id}:{local}:{kept}")
+    button("Bump") {
+      local += 1
+      kept += 1
+    }
+  }
+}
+
+screen Home() {
+  column {
+    button("NewRound") { round += 1 }
+    button("Beta") { doc = "beta" }
+    button("Alpha") { doc = "alpha" }
+    key(round) {
+      Editor(doc)
+    }
+  }
+}
+
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.has("alpha:0:0"));
+    phone.press("Bump", "");
+    assert!(phone.has("alpha:1:1"));
+
+    // Changing `round` resets transient `local`, while `saved kept` for `"alpha"` stays 1!
+    phone.press("NewRound", "");
+    assert!(phone.has("alpha:0:1"), "{}", phone.window.screen);
+
+    // Switching `doc` to `"beta"` starts `"beta"`'s saved state at 0, and switching back restores `"alpha"`'s saved 1.
+    phone.press("Beta", "");
+    assert!(phone.has("beta:0:0"), "{}", phone.window.screen);
+    phone.press("Alpha", "");
+    assert!(phone.has("alpha:0:1"), "{}", phone.window.screen);
 }

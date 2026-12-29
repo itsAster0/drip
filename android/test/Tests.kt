@@ -1535,7 +1535,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "pager inside sideways drag gets the finger until its end" to {
         fun dragCount(node: Int) = events.count { it.startsWith("drag $node ") }
-        // 1. Pager inside plain drag(.Sideways) without rest.
+        // 1. Pager inside plain drag(.Across) without rest.
         show {
             box(0, 1, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(1, 4)
             make(2, Writer.SCROLL).put(1, 2, 0).place(2, 100, 100, 800, 600).scroll(2, true, 2400, 600)
@@ -1560,7 +1560,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         until("pager at page 2") { find(2)!!.scrollX == 1600 }
         same(0, dragCount(1), "outer drag stayed quiet on fast swipe left from page 1")
 
-        // At page 2 (end), swiping left goes to outer drag(.Sideways).
+        // At page 2 (end), swiping left goes to outer drag(.Across).
         events.clear()
         drag(750, 600, 250, 600)
         check(dragCount(1) > 0) { "outer drag did not get swipe left at pager end" }
@@ -1582,13 +1582,13 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         until("pager back at page 0") { find(2)!!.scrollX == 0 }
         same(0, dragCount(1), "outer drag stayed quiet on fast swipe right from page 1")
 
-        // At page 0 (start), swiping right goes to outer drag(.Sideways).
+        // At page 0 (start), swiping right goes to outer drag(.Across).
         events.clear()
         drag(250, 600, 750, 600)
         check(dragCount(1) > 0) { "outer drag did not get swipe right at pager start" }
         same(0, main { find(2)!!.scrollX }, "pager stayed at page 0")
 
-        // 2. Pager inside drag(.Sideways, rest: [-400, 0, 400]) (hears DRAG_ACROSS | AFTER_SCROLLS = 36).
+        // 2. Pager inside drag(.Across, rest: [-400, 0, 400]) (hears DRAG_ACROSS | AFTER_SCROLLS = 36).
         show {
             hears(1, 36)
             rest(1, listOf(-400f, 0f, 400f), 1)
@@ -1603,7 +1603,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         drag(250, 600, 750, 600)
         check(dragCount(1) > 0) { "outer rest drag did not take swipe right at pager start" }
 
-        // 3. Plain sideways scroll inside drag(.Sideways).
+        // 3. Plain sideways scroll inside drag(.Across).
         show {
             drop(1)
             box(0, 10, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(10, 4)
@@ -1722,7 +1722,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         until("pager turned at 20 deg") { find(1)!!.scrollX == 1000 }
         same(0, main { find(2)!!.scrollY }, "pager: 20deg scrolled list")
 
-        // 2. Upright scroll inside a part with drag(.Sideways).
+        // 2. Upright scroll inside a part with drag(.Across).
         show {
             drop(1)
             box(0, 10, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(10, 4)
@@ -1736,7 +1736,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
             check(main { find(11)!!.scrollY } > 100) { "drag: ${deg}deg (${ms}ms) did not scroll list" }
             same(0, events.count { it.startsWith("drag 10 ") }, "drag: ${deg}deg (${ms}ms) stole swipe from list")
         }
-        // Clear sideways swipe (20 deg) still goes to outer drag(.Sideways).
+        // Clear sideways swipe (20 deg) still goes to outer drag(.Across).
         show { scrollTo(11, 0, 0, false) }
         events.clear()
         swipeAngle(20.0, steps = 12, durationMs = 120L)

@@ -390,7 +390,7 @@ screen Side() {
 }
 screen Drawer() {
   stack(height: .fill) {
-    box(move: 0 - 300, height: 900) { text(\"Menu\") }
+    box(move_x: 0 - 300, height: 900) { text(\"Menu\") }
   }
 }
 fn main() { open(Home()) }
@@ -3080,4 +3080,57 @@ fn check_test_and_build_find_the_same_mistakes() {
         assert_eq!(found, run(&["test", "a.drip"]), "{fault}");
         assert_eq!(found, run(&["build", "a.drip", "m"]), "{fault}");
     }
+}
+
+#[test]
+fn drip_test_runs_key_view_reset_and_saved() {
+    let app = r#"
+state opens = 0
+state user = "ada"
+state round = 0
+state noise = 0
+
+view Profile(key id: text) {
+  state draft = 0
+  saved stars = 0
+  on open { opens += 1 }
+  column {
+    text("{id}:{draft}:{stars}:{opens}")
+    button("Edit") {
+      draft += 1
+      stars += 1
+    }
+  }
+}
+
+screen Home() {
+  column {
+    button("Noise") { noise += 1 }
+    button("Round") { round += 1 }
+    button("Bob") { user = "bob" }
+    key(round) {
+      key(user) {
+        Profile(user)
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "key resets state and on open, keeps unchanged, preserves saved" {
+  open(Home())
+  check(shows("ada:0:0:1"))
+  press("Edit")
+  check(shows("ada:1:1:1"))
+  press("Noise")
+  check(shows("ada:1:1:1"))
+  press("Round")
+  check(shows("ada:0:1:2"))
+  press("Bob")
+  check(shows("bob:0:0:3"))
+}
+"#;
+    let (_, code, shown) = drip("key_view", &[("a.drip", app)], &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
 }

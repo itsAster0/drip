@@ -851,6 +851,9 @@ and no clock. What goes there and comes back is a copy, and has to be `Save`. A 
 - `input(value: name) { new => name = new }` shows a text field. `focus` runs when it gets the focus, `leave` when the user goes on to something else, and `about` is what a screen reader calls
   it. When `autofocus` becomes `true`, also later, the field gets the focus.
 - A view can take other views: `view Card(title: text, body: view) { text(title)  body() }`.
+- `key(value) { .. }` begins all views, states, `on open`s and parts inside anew when `value` changes, and lets the old ones leave as when an `if` turns.
+  It adds no layout part of its own. `value` can be an `int`, `text`, `num`, `bool`, `date`, `time`, `duration`, plain `enum`, `new` type, or a record
+  with a `key` field.
 
 ## Built-in parts
 
@@ -885,7 +888,7 @@ What a `look` can set:
 | Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
 | Edge | `corners` `corners_top` `corners_bottom` `corners_start` `corners_end` `corners_top_start` `corners_top_end` `corners_bottom_start` `corners_bottom_end` `border` `shadow` `clip` |
 | Text | `ink` `font` `text_align` `lines` |
-| Motion | `enter` `exit` `transition` `scale` `move` `move_down` `rotate` |
+| Motion | `enter` `exit` `transition` `scale` `move_x` `move_y` `rotate` |
 
 - Anything else is a `view` made from these, with its own looks.
 - A part made of smaller ones names them, so a theme can reach each: `look toggle.track` and `look toggle.knob`.
@@ -1249,9 +1252,9 @@ A behaviour adds something to the part around it, as `tap { }` does. It draws no
 
 ```
 pub behavior Swipe(away: () -> nil) {
-  let drag = drag(.sideways)
+  let drag = drag(.Across)
   action("Remove") { away() }
-  look { move: drag.x }
+  look { move_x: drag.x }
   on drag.end { if abs(drag.x) > 120 { away() } }
 }
 
@@ -1262,9 +1265,10 @@ card {
 ```
 
 - It can use `state`, `on`, `tap` and `drag`, and set what a `look` can set for that part. Something that draws doesn't build.
-- `on drag.began`, `on drag.moved` and `on drag.end` say what the finger does, and `drag.width` and `drag.height` how large
-  the part is.
-- **A value that follows a finger, such as `move: drag.x`, is moved by the renderer.** The script hears of the end.
+- `on drag.began`, `on drag.moved` and `on drag.end` say how far the part is from its own place (`drag.x`, `drag.y`) and how large
+  the part is (`drag.width`, `drag.height`). `.Across` changes only `x`, `.Down` only `y`, and `.Both` both (with `end` giving the distance
+  from 0). `rest` takes a list of places for `.Across` or `.Down`, and `place` names the place from `rest` (or the closest one).
+- **A value that follows a finger, such as `move_x: drag.x`, is moved by the renderer.** The script hears of the end.
 - Several on one part work in the order they are written. Two that want the same drag don't build.
 
 ## Private values

@@ -6,6 +6,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sign
 
 /** A finger that moves over a box which hears drags on [axes], and where the box comes to rest after that. */
@@ -48,8 +49,8 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private var places = FloatArray(0)
     private var at = 0
 
-    /** A drag inside hears the same way. The innermost goes first, as with scrolls. */
-    private var leaves = false
+    /** Axes claimed by a drag inside. The innermost goes first on each axis, as with scrolls. */
+    private var leavesAxes = 0
 
     /** A sideways pager or scroll inside gets the finger while it can still move that way. */
     private var sidewaysScroll: ScrollPart? = null
@@ -59,9 +60,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
 
     /** Something inside asks before a finger moves, after this one has seen it. */
     fun asked(axes: Int) {
-        val own = (if (this.axes and DRAG_ACROSS != 0) View.SCROLL_AXIS_HORIZONTAL else 0) or
-            (if (this.axes and DRAG_DOWN != 0) View.SCROLL_AXIS_VERTICAL else 0)
-        if (axes and own != 0) leaves = true
+        leavesAxes = leavesAxes or axes
     }
 
     fun askedScroll(scroll: ScrollPart, axes: Int) {
@@ -147,7 +146,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 start(event)
                 speed?.recycle()
                 speed = VelocityTracker.obtain()
-                leaves = false
+                leavesAxes = 0
                 sidewaysScroll = null
                 uprightScroll = null
                 backX.hold()
@@ -175,15 +174,26 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
             MotionEvent.ACTION_MOVE -> if (on) {
                 carry(event)
                 tell(1, event)
-            } else if (!leaves && canIntercept(event)) {
+            } else if (canIntercept(event)) {
                 backX.stop()
                 backY.stop()
                 on = true
                 // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
-                val x = event.screenX(finger) - startX
-                val y = event.screenY(finger) - startY
+                val dx = event.screenX(finger) - startX
+                val dy = event.screenY(finger) - startY
                 start(event)
-                if (abs(x) >= abs(y)) startX -= x - slop * sign(x) else startY -= y - slop * sign(y)
+                if (axes == (DRAG_ACROSS or DRAG_DOWN)) {
+                    val dist = hypot(dx, dy)
+                    if (dist > slop) {
+                        val keep = (dist - slop) / dist
+                        startX -= dx * keep
+                        startY -= dy * keep
+                    }
+                } else if (abs(dx) >= abs(dy)) {
+                    startX -= dx - slop * sign(dx)
+                } else {
+                    startY -= dy - slop * sign(dy)
+                }
                 box.parent?.requestDisallowInterceptTouchEvent(true)
                 carry(event)
                 tell(0, event)
@@ -210,20 +220,24 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         if (!passed(event)) return false
         val dx = event.screenX(finger) - startX
         val dy = event.screenY(finger) - startY
-        val horizontal = axes and DRAG_ACROSS != 0 && abs(dx) > slop && abs(dx) >= abs(dy) * slant()
+        val horizontal = axes and DRAG_ACROSS != 0 &&
+            (axes == DRAG_ACROSS || abs(dx) >= abs(dy))
         if (horizontal) {
+            if (leavesAxes and View.SCROLL_AXIS_HORIZONTAL != 0) return false
             val scroll = sidewaysScroll
             if (scroll != null) return !scroll.canMoveSideways(dx)
             return (box.nestedScrollAxes and View.SCROLL_AXIS_HORIZONTAL) == 0
         }
+        if (leavesAxes and View.SCROLL_AXIS_VERTICAL != 0) return false
         return (box.nestedScrollAxes and View.SCROLL_AXIS_VERTICAL) == 0
     }
 
     private fun passed(event: MotionEvent): Boolean {
         val x = abs(event.screenX(finger) - startX)
         val y = abs(event.screenY(finger) - startY)
-        return (axes and DRAG_ACROSS != 0 && x > slop && (x >= y * slant() || axes and DRAG_DOWN != 0)) ||
-            (axes and DRAG_DOWN != 0 && y > slop && (y >= x || axes and DRAG_ACROSS != 0))
+        if (axes == (DRAG_ACROSS or DRAG_DOWN)) return x * x + y * y > slop * slop
+        return (axes and DRAG_ACROSS != 0 && x > slop && x >= y * slant()) ||
+            (axes and DRAG_DOWN != 0 && y > slop && y >= x)
     }
 
     private fun end(state: Int, event: MotionEvent) {
@@ -232,6 +246,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         sidewaysScroll = null
         uprightScroll = null
         if (was) {
+            if (state == 2) carry(event)
             tell(state, event)
             if (state == 3) settle(0f, 0f, released = false) else settle(speedX(), speedY())
         } else {
@@ -261,8 +276,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private fun tell(state: Int, event: MotionEvent) {
         val node = box.node ?: return
         speed?.computeCurrentVelocity(1000, screen.fastest)
-        if (places.isNotEmpty()) return screen.events.drag(node, state, x, y, speedX(), speedY())
-        screen.events.drag(node, state, event.screenX(finger) - startX, event.screenY(finger) - startY, speedX(), speedY())
+        screen.events.drag(node, state, x, y, speedX(), speedY())
     }
 
     // A scroll inside

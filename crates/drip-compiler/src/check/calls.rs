@@ -1522,6 +1522,40 @@ impl<'a> Checker<'a> {
                             looks.push((at, value));
                         }
                     }
+                    None if sig.view.is_some()
+                        && super::renamed::look_field(&name.text).is_some() =>
+                    {
+                        good = false;
+                        let new = super::renamed::look_field(&name.text).expect("checked above");
+                        let error = self.error(
+                            "E020",
+                            name.span,
+                            format!("`{shown}` has no input `{}` (it is now `{new}`)", name.text),
+                            format!("write `{new}`"),
+                        );
+                        if !name.is_all(&arg.value) {
+                            error.edit(name.span, new);
+                        }
+                    }
+                    None if matches!(sig.of, Of::Decl(id) if id == self.known.drag)
+                        && name.text == "at" =>
+                    {
+                        good = false;
+                        let literal = (!name.is_all(&arg.value))
+                            .then(|| super::renamed::drag_at_literal(args, &arg.value))
+                            .flatten()
+                            .map(|span| self.source(span).to_string());
+                        let error = self.error(
+                            "E020",
+                            name.span,
+                            "`drag` has no input `at` (`place` takes the place itself, not its number in `rest`)",
+                            "write `place:` with the value from `rest`, such as `rest: [0, 72], place: 72`",
+                        );
+                        if let Some(value) = literal {
+                            error.edit(name.span, "place");
+                            error.edit(arg.value.span, value);
+                        }
+                    }
                     None if of_phone => {
                         if more.iter().any(|it| it.0 == name.text) {
                             good = false;
@@ -1683,6 +1717,45 @@ impl<'a> Checker<'a> {
         {
             self.check_key_expr("show", key_arg);
         }
+        if good
+            && matches!(sig.of, Of::Decl(id) if id == self.known.drag)
+            && let Some(Some(way)) = given.first()
+            && matches!(way.kind, ExprKind::Case { case: 2, .. })
+            && let Some(Some(rest)) = given.get(1)
+            && !matches!(&rest.kind, ExprKind::List(items) if items.is_empty())
+        {
+            self.error(
+                "E020",
+                rest.span,
+                "`rest` can't be used with `Way.Both`",
+                "leave out `rest`, or use `.Across` or `.Down`",
+            );
+        }
+        if good
+            && let Of::Decl(id) = sig.of
+            && self.decls[id].file == self.language
+            && self.decls[id].name == "key"
+        {
+            if !looks.is_empty() || look.is_some() {
+                self.error(
+                    "E020",
+                    span,
+                    "`key` isn't a part of its own, so it takes no look",
+                    "put a `box` inside `key(..) { }` and give it the look",
+                );
+            }
+            if let Some(Some(value)) = given.first()
+                && !self.can_be_view_key(&value.ty)
+            {
+                let got = self.show(&self.known(&value.ty));
+                self.error(
+                    "E019",
+                    value.span,
+                    format!("{} can't be a `key`", capital(&a(&got))),
+                    "use an `int`, `text`, `num`, `bool`, `date`, `time`, `duration`, plain `enum`, `new` type, or a record with a `key` field",
+                );
+            }
+        }
         let (names, more): (Vec<_>, Vec<_>) = more.into_iter().unzip();
         given.extend(more.into_iter().map(Some));
         Given {
@@ -1829,6 +1902,28 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some(expr)
+    }
+
+    fn can_be_view_key(&self, ty: &Type) -> bool {
+        let ty = self.known(ty);
+        let (inner, _) = ty.open();
+        match inner {
+            Type::Wrong
+            | Type::Never
+            | Type::Open(_)
+            | Type::Int
+            | Type::Num
+            | Type::Text
+            | Type::Bool
+            | Type::Date
+            | Type::Time
+            | Type::Duration => true,
+            Type::Named(id, _) if matches!(self.nodes[*id], Node::New(_)) => self
+                .inside
+                .get(id)
+                .is_none_or(|of| self.can_be_view_key(of)),
+            _ => self.has_ability(inner, Ability::Key) || self.key_of(inner).is_some(),
+        }
     }
 
     fn check_key_expr(&mut self, what: &str, expr: &Expr) -> bool {

@@ -18,7 +18,7 @@ let boot = Sensors.total_steps()        // -> StepTotal?, nil without sensor or 
 on Sensors.light { lux => brightness = lux }
 on Sensors.roll { degrees => angle = degrees }
 on Sensors.pitch { degrees => up = degrees }
-box(move: Sensors.roll.follow([-20: -12, 20: 12])) { text("Card") }  // moves with the phone, without a script
+box(move_x: Sensors.roll.follow([-20: -12, 20: 12])) { text("Card") }  // moves with the phone, without a script
 on Sensors.shaken { roll_dice() }
 on Sensors.heading { degrees => bearing = degrees }
 on Sensors.near { near => covered = near }

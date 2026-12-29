@@ -13,7 +13,7 @@ pub fn retry(times: int, run: () -> nil!) -> nil! {
 }
 
 pub behavior Swipe(away: () -> nil) {
-  let drag = drag(.sideways)
-  look { move: drag.x }
+  let drag = drag(.Across)
+  look { move_x: drag.x }
   on drag.end { if abs(drag.x) > 120 { away() } }
 }

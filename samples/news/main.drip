@@ -93,9 +93,9 @@ fn toggle_bookmark(story: Story) { story.bookmarked = !story.bookmarked }
 fn mark_read(story: Story) { story.read = true }
 
 behavior PullToRefresh(on_refresh: () -> nil) {
-  let drag = drag(.Upright, rest: [0, 88])
+  let drag = drag(.Down, rest: [0, 88])
   action("Pull to refresh") { on_refresh() }
-  look { move_down: drag.y }
+  look { move_y: drag.y }
   on drag.end {
     if drag.y >= 60 { on_refresh() }
   }

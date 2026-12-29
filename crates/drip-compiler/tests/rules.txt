@@ -3236,7 +3236,7 @@ look card { padding: 12 }
 app:1:13: E070: A look has nothing to set called `padding`
   1 | look card { padding: 12 }
     |             ^^^^^^^
-  Fix: it can have `pad`, `pad_x`, `pad_y`, `pad_start`, `pad_end`, `pad_top`, `pad_bottom`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `gradient_angle`, `opacity`, `blur`, `corners`, `corners_top`, `corners_bottom`, `corners_start`, `corners_end`, `corners_top_start`, `corners_top_end`, `corners_bottom_start`, `corners_bottom_end`, `border`, `border_dash`, `shadow`, `clip`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale`, `move`, `move_down`, `rotate`, `least_width`, `least_height`, `most_width` and `most_height`
+  Fix: it can have `pad`, `pad_x`, `pad_y`, `pad_start`, `pad_end`, `pad_top`, `pad_bottom`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `gradient_angle`, `opacity`, `blur`, `corners`, `corners_top`, `corners_bottom`, `corners_start`, `corners_end`, `corners_top_start`, `corners_top_end`, `corners_bottom_start`, `corners_bottom_end`, `border`, `border_dash`, `shadow`, `clip`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale`, `move_x`, `move_y`, `rotate`, `least_width`, `least_height`, `most_width` and `most_height`
 === Looks: a name in a view needs a look
 --- good
 look text.soon { ink: .bad }
@@ -5039,8 +5039,8 @@ screen Main(big: bool, pose: Pose, custom: Moving?) {
     pad: if big { 12 } else { 6 },
     opacity: if big { 0.6 } else { 1 },
     scale: if big { 0.9 } else { 1 },
-    move: if big { -12 } else { 0 },
-    move_down: custom ?? 0,
+    move_x: if big { -12 } else { 0 },
+    move_y: custom ?? 0,
     rotate: match pose { .Flat => 0, .Tilted => 45.5, .Spin => steps(200ms, [0: 0, 100: 90]) },
   ) {
     text("Hi")
@@ -5261,18 +5261,18 @@ effect Pulse {
   on count: int
 }
 screen Home() {
-  box(move: Pulse.beat.follow([-20: -12, 20: 12]), opacity: Pulse.count.follow([0: 0, 9: 1])) { text("Card") }
+  box(move_x: Pulse.beat.follow([-20: -12, 20: 12]), opacity: Pulse.count.follow([0: 0, 9: 1])) { text("Card") }
 }
 --- bad
 type Lean { roll: num }
 effect Pulse { on lean: Lean }
 screen Home() {
-  box(move: Pulse.lean.follow([0: 0, 9: 1])) { text("Card") }
+  box(move_x: Pulse.lean.follow([0: 0, 9: 1])) { text("Card") }
 }
 --- says
-app:4:13: E075: `Pulse.lean` gives no number, so nothing can follow it
-  4 |   box(move: Pulse.lean.follow([0: 0, 9: 1])) { text("Card") }
-    |             ^^^^^^^^^^
+app:4:15: E075: `Pulse.lean` gives no number, so nothing can follow it
+  4 |   box(move_x: Pulse.lean.follow([0: 0, 9: 1])) { text("Card") }
+    |               ^^^^^^^^^^
   Fix: do something with it in a block: `on Pulse.lean { }`
 === Events: an `always` stands right in a function
 --- good

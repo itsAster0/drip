@@ -206,9 +206,9 @@ let all_presets = [
 ]
 
 behavior PullPanel(close: () -> nil) {
-  let d = drag(.Upright, rest: [0, 240])
+  let d = drag(.Down, rest: [0, 240])
   action("Close") { close() }
-  look { move_down: d.y  opacity: d.follow([0: 1, 240: 0.7]) }
+  look { move_y: d.y  opacity: d.follow([0: 1, 240: 0.7]) }
   on d.end { at => if at == 240 { close() } }
 }
 

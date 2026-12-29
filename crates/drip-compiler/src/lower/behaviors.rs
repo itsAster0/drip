@@ -53,7 +53,7 @@ impl<'t> Lower<'t> {
         is.then_some(call)
     }
 
-    /// `let drag = drag(.Sideways)`. Only the renderer knows where the finger is, so there is no value while drawing.
+    /// `let drag = drag(.Across)`. Only the renderer knows where the finger is, so there is no value while drawing.
     pub(super) fn drag(&mut self, local: LocalId, call: &'t Call, span: Span) {
         if !self.f.view {
             return self.cannot(
@@ -72,15 +72,13 @@ impl<'t> Lower<'t> {
         if let Some(Some(rest)) = call.inputs.get(1) {
             let places = self.expr_as(rest, &Type::List(Type::Num.into()));
             from.extend(self.call_language("rest_words", &[], places, &Type::Text));
-        }
-        if let Some(Some(at)) = call.inputs.get(2) {
-            if from.len() == 3 {
-                from.push(self.text_of(""));
+            match call.inputs.get(2) {
+                Some(Some(place)) => from.extend(self.expr_as(place, &Type::maybe(Type::Num))),
+                _ => {
+                    from.push(self.bool(false));
+                    from.push(self.num(0.0));
+                }
             }
-            from.extend(self.expr_as(at, &Type::Int));
-        }
-        // A trailing bool is distinct from an optional integer place.
-        if let Some(Some(_)) = call.inputs.get(1) {
             match call.inputs.get(3) {
                 Some(Some(tick)) => from.extend(self.expr_as(tick, &Type::Bool)),
                 _ => from.push(self.bool(false)),

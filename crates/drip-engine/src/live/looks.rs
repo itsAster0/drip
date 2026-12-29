@@ -754,7 +754,7 @@ impl Looks {
                 "font" => self.font(inputs),
                 "width" | "height" | "shadow" => case(inputs),
                 "transition" => transition(inputs),
-                "opacity" | "scale" | "move" | "move_down" | "rotate" => {
+                "opacity" | "scale" | "move_x" | "move_y" | "rotate" => {
                     let is = case(inputs);
                     match (is, inputs.next()) {
                         (Some(Got::Case(1, _)), Some(Told::Text(words))) => {

@@ -2058,6 +2058,8 @@ impl<I: Interpreter + Draws> Live<I> {
                         Some(told) => told.1 = wants,
                         None => views.paged.push((node, wants)),
                     }
+                } else if wants.is_none() {
+                    views.paged.retain(|it| it.0 != node);
                 }
                 let at = at.min(places.len().saturating_sub(1));
                 let same = same

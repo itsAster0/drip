@@ -989,15 +989,15 @@ view Save(run: () -> nil) { button(tr("Save")) { run() } }
 Some people can't swipe, and a screen reader takes the finger for itself. An `action` gives the same a name, which a long press and a screen reader offer.
 --- wrong
 behavior Away(away: () -> nil) {
-  let drag = drag(.Sideways)
-  look { move: drag.x }
+  let drag = drag(.Across)
+  look { move_x: drag.x }
   on drag.end { far => if abs(far) > 120 { away() } }
 }
 --- right
 behavior Away(away: () -> nil) {
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   action("Remove") { away() }
-  look { move: drag.x }
+  look { move_x: drag.x }
   on drag.end { far => if abs(far) > 120 { away() } }
 }
 === W08 A loop copies a list again and again

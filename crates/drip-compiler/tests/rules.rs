@@ -301,3 +301,315 @@ fn read(a: bool) -> int! {
         mistakes("fn f(a: bool) -> int! { fail(if a { \"one\" } else { .Offline }, \"extra\") }");
     assert!(wrong.contains("E010") && wrong.contains("Error"), "{wrong}");
 }
+
+#[test]
+fn fix_renames_old_direction_and_move_words() {
+    let before = "\
+look card.shifted {
+  move: 4
+  move_down: 8
+  pressed { move: 6  move_down: 10 }
+  dark { move_down: 12 }
+}
+
+fn label(w: Way) -> text {
+  match w {
+    .Sideways => \"across\"
+    .Upright => \"down\"
+    _ => \"other\"
+  }
+}
+
+behavior SlideA() {
+  let a = drag(.Sideways)
+  action(\"A\") { }
+  look {
+    move: a.x
+    pressed { move: a.x }
+  }
+}
+
+behavior SlideB() {
+  let b = drag(.sideways)
+  action(\"B\") { }
+  look { move: b.x }
+}
+
+behavior SlideC() {
+  let c = drag(.Upright)
+  action(\"C\") { }
+  look {
+    move_down: c.y
+    pressed { move_down: c.y }
+  }
+}
+
+behavior SlideD() {
+  let d = drag(.upright)
+  action(\"D\") { }
+  look { move_down: d.y }
+}
+
+screen Home() {
+  let w1 = Way.Sideways
+  let w2 = Way.Upright
+  let ok = has look.move && has look.move_down
+  let where = scrolled()
+  column {
+    text(\"{label(w1)} {label(w2)} {ok}\")
+    box(move: 10, move_down: where.follow([0: 0, 100: -20])) {
+      SlideA()
+      SlideC()
+      text(\"Card\")
+    }
+    box {
+      SlideB()
+      SlideD()
+      text(\"More\")
+    }
+    card(.shifted, move: over(300ms, at => at * 12), move_down: 5) { text(\"Moved\") }
+  }
+}
+
+fn main() { go(Home()) }
+";
+    let expected = "\
+look card.shifted {
+  move_x: 4
+  move_y: 8
+  pressed { move_x: 6  move_y: 10 }
+  dark { move_y: 12 }
+}
+
+fn label(w: Way) -> text {
+  match w {
+    .Across => \"across\"
+    .Down => \"down\"
+    _ => \"other\"
+  }
+}
+
+behavior SlideA() {
+  let a = drag(.Across)
+  action(\"A\") { }
+  look {
+    move_x: a.x
+    pressed { move_x: a.x }
+  }
+}
+
+behavior SlideB() {
+  let b = drag(.Across)
+  action(\"B\") { }
+  look { move_x: b.x }
+}
+
+behavior SlideC() {
+  let c = drag(.Down)
+  action(\"C\") { }
+  look {
+    move_y: c.y
+    pressed { move_y: c.y }
+  }
+}
+
+behavior SlideD() {
+  let d = drag(.Down)
+  action(\"D\") { }
+  look { move_y: d.y }
+}
+
+screen Home() {
+  let w1 = Way.Across
+  let w2 = Way.Down
+  let ok = has look.move_x && has look.move_y
+  let where = scrolled()
+  column {
+    text(\"{label(w1)} {label(w2)} {ok}\")
+    box(move_x: 10, move_y: where.follow([0: 0, 100: -20])) {
+      SlideA()
+      SlideC()
+      text(\"Card\")
+    }
+    box {
+      SlideB()
+      SlideD()
+      text(\"More\")
+    }
+    card(.shifted, move_x: over(300ms, at => at * 12), move_y: 5) { text(\"Moved\") }
+  }
+}
+
+fn main() { go(Home()) }
+";
+    let after = fix(&sources(before));
+    assert_eq!(after[0], expected);
+    let errors: Vec<_> = check(&sources(&after[0]))
+        .errors
+        .into_iter()
+        .filter(|it| !it.warning)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn drag_at_and_both_rest_checks_and_fix() {
+    // Literal `rest` and `at` are rewritten by `drip fix`, even together with old `Way` names.
+    let before = "\
+behavior PullA() {
+  let d = drag(.Upright, rest: [0, 72], at: 1)
+  action(\"Pull\") { }
+  look { move_down: d.y }
+}
+behavior PullB() {
+  let d = drag(.Across, rest: [-100, 0, 100], at: 0)
+  action(\"Slide\") { }
+  look { move_x: d.x }
+}
+screen Home() {
+  box { PullA()  text(\"A\") }
+  box { PullB()  text(\"B\") }
+}
+fn main() { go(Home()) }
+";
+    let expected = "\
+behavior PullA() {
+  let d = drag(.Down, rest: [0, 72], place: 72)
+  action(\"Pull\") { }
+  look { move_y: d.y }
+}
+behavior PullB() {
+  let d = drag(.Across, rest: [-100, 0, 100], place: -100)
+  action(\"Slide\") { }
+  look { move_x: d.x }
+}
+screen Home() {
+  box { PullA()  text(\"A\") }
+  box { PullB()  text(\"B\") }
+}
+fn main() { go(Home()) }
+";
+    let after = fix(&sources(before));
+    assert_eq!(after[0], expected);
+    let errors: Vec<_> = check(&sources(&after[0]))
+        .errors
+        .into_iter()
+        .filter(|it| !it.warning)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // Non-literal `at:` explains `place:` and is not rewritten blindly.
+    let dynamic_at = "\
+behavior Pull(works: bool) {
+  let d = drag(.Down, rest: [0, 72], at: if works { 1 } else { 0 })
+  action(\"Pull\") { }
+}
+";
+    let msg = mistakes(dynamic_at);
+    assert!(msg.contains("place:"), "{msg}");
+    assert!(msg.contains("rest: [0, 72], place: 72"), "{msg}");
+    assert_eq!(fix(&sources(dynamic_at))[0], dynamic_at);
+
+    // `rest` with `.Both` is a compile-time mistake.
+    let both_rest = "\
+behavior Free() {
+  let d = drag(.Both, rest: [0, 100])
+  action(\"Move\") { }
+}
+";
+    let msg = mistakes(both_rest);
+    assert!(
+        msg.contains("`rest` can't be used with `Way.Both`"),
+        "{msg}"
+    );
+
+    // `.Both` clashes with `.Across` or `.Down` on the same part.
+    let clash = "\
+behavior A() { let d = drag(.Both)  action(\"A\") { } }
+behavior B() { let d = drag(.Across)  action(\"B\") { } }
+screen Home() { box { A()  B()  text(\"x\") } }
+";
+    let msg = mistakes(clash);
+    assert!(msg.contains("E072"), "{msg}");
+}
+
+#[test]
+fn key_view_checks_types_looks_and_contextual_key_word() {
+    let valid = "\
+type UserId = new int
+type User { key id: UserId, name: text }
+type Pair { key: text, val: int }
+enum Tab { Home, Settings }
+
+view Row(key id: int, label: text) {
+  saved note = \"\"
+  text(\"{label} {note}\")
+}
+view Named(key: text) { text(key) }
+view Boxed<K: Key>(k: K, body: view) { key(k) { body() } }
+
+screen Home(user: User, tab: Tab) {
+  let key_val = 1
+  column {
+    key(key_val) { text(\"int\") }
+    key(\"abc\") { text(\"text\") }
+    key(tab) { text(\"enum\") }
+    key(user.id) { text(\"new\") }
+    key(user) { text(\"record\") }
+    key(true) { text(\"bool\") }
+    key(1.5) { text(\"num\") }
+    Boxed(tab) { Row(1, \"r\") }
+    Named(key: Pair { key: \"k\", val: 1 }.key)
+  }
+}
+
+fn plain() -> int {
+  let key = 42
+  return key
+}
+
+fn main() { go(Home(User { id: UserId(1), name: \"A\" }, .Home)) }
+";
+    let errors: Vec<_> = check(&sources(valid))
+        .errors
+        .into_iter()
+        .filter(|it| !it.warning)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // Unkeyed record, list, enum with payload, and optional are refused.
+    for (label, code) in [
+        (
+            "list",
+            "screen S() { key([1, 2]) { text(\"x\") } }\nfn main() { go(S()) }\n",
+        ),
+        (
+            "unkeyed record",
+            "type Plain { a: int }\nscreen S(p: Plain) { key(p) { text(\"x\") } }\nfn main() { go(S(Plain { a: 1 })) }\n",
+        ),
+        (
+            "payload enum",
+            "enum Kind { One(n: int) }\nscreen S(k: Kind) { key(k) { text(\"x\") } }\nfn main() { go(S(.One(1))) }\n",
+        ),
+        (
+            "maybe",
+            "screen S(n: int?) { key(n) { text(\"x\") } }\nfn main() { go(S(nil)) }\n",
+        ),
+    ] {
+        let msg = mistakes(code);
+        assert!(msg.contains("can't be a `key`"), "{label}: {msg}");
+    }
+
+    // `key` takes no look, `shared`, or `mark`.
+    let with_look = "screen S() { key(1, pad: 8) { text(\"x\") } }\nfn main() { go(S()) }\n";
+    let msg = mistakes(with_look);
+    assert!(
+        msg.contains("`key` isn't a part of its own, so it takes no look"),
+        "{msg}"
+    );
+    let with_mark = "screen S() { key(1, mark: \"a\") { text(\"x\") } }\nfn main() { go(S()) }\n";
+    assert!(mistakes(with_mark).contains("`mark` works on a part or view, not on `key`"));
+    let with_shared =
+        "screen S() { key(1, shared: \"a\") { text(\"x\") } }\nfn main() { go(S()) }\n";
+    assert!(mistakes(with_shared).contains("`shared` works on a box or view, not on `key`"));
+}

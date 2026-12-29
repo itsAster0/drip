@@ -169,7 +169,7 @@ view Ticker() {
 
 behavior Scrub() {
   state began = 0.0
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   action("Play the day") { play() }
   on drag.began { began = sky.minute }
   on drag.moved {
@@ -311,8 +311,8 @@ view InTheSky() {
     align: .center,
     justify: .center,
     // At noon it is beside the tall house, so the house doesn't cover it.
-    move: 300 * along - 105,
-    move_down: 97 - 112 * abs(up)
+    move_x: 300 * along - 105,
+    move_y: 97 - 112 * abs(up)
   ) {
     says(.None)
     // Clear rounds on top of each other, and each is a little stronger than the one around it.
@@ -369,11 +369,11 @@ view Stars() {
 
 /// `x` counts from the middle of the town. `from` says how cloudy it has to be for this one.
 view Cloud(x: num, y: num, size: num, time: duration, from: num) {
-  box(width: .fill, align: .center, move: x, move_down: y) {
+  box(width: .fill, align: .center, move_x: x, move_y: y) {
     says(.None)
     box(
       opacity: sky.soft(sky.cloud, from, from + 0.12),
-      move: over(time, at => 26 * sky.wave(at), repeat: true)
+      move_x: over(time, at => 26 * sky.wave(at), repeat: true)
     ) {
       canvas(width: 110 * size, height: 60 * size) { w, h =>
         let shade = sky.painted(sky.mix(#D3DEEE, #A9B4C4, sky.cloud), sky.light.above)
@@ -430,15 +430,15 @@ view Falling(air: forecast.Air) {
       box(
         width: .fill
         height: .fill
-        move: over(620ms, at => 0 - 24 * at, repeat: true)
-        move_down: over(620ms, at => 240 * at - 240, repeat: true)
+        move_x: over(620ms, at => 0 - 24 * at, repeat: true)
+        move_y: over(620ms, at => 240 * at - 240, repeat: true)
       ) { canvas(width: .fill, height: .part(1.5)) { w, h => drops(w) } }
     }
   }
   if air.snow > 0.02 {
     box(width: .fill, height: .fill, opacity: 0.9 * air.snow) {
       says(.None)
-      box(width: .fill, height: .fill, move_down: over(6s, at => 240 * at - 240, repeat: true)) {
+      box(width: .fill, height: .fill, move_y: over(6s, at => 240 * at - 240, repeat: true)) {
         canvas(width: .fill, height: .part(1.5)) { w, h => flakes(w) }
       }
     }
@@ -448,8 +448,8 @@ view Falling(air: forecast.Air) {
       box(
         width: .fill
         opacity: 0.34 * air.fog
-        move_down: 330 + i * 62
-        move: over(17s + i * 5s, at => 30 * sky.wave(at + i / 4), repeat: true)
+        move_y: 330 + i * 62
+        move_x: over(17s + i * 5s, at => 30 * sky.wave(at + i / 4), repeat: true)
       ) {
         says(.None)
         canvas(width: .fill, height: 44) { w, h =>
@@ -547,7 +547,7 @@ screen Weather() {
     if sky.light.night > 0 { Stars() }
     // The town is in the middle of what the header and the controls leave. Neither of them can push it.
     column(width: .fill, height: .fill, justify: .center) {
-      stack(width: .fill, height: town.HIGH, move_down: 0 - 90) {
+      stack(width: .fill, height: town.HIGH, move_y: 0 - 90) {
         box(width: .fill, align: .center) { InTheSky() }
         town.Town()
         Cloud(0 - 115, 105, 0.95, 38s, 0.6)

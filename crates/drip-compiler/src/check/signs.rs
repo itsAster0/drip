@@ -1048,6 +1048,20 @@ impl<'a> Checker<'a> {
     ) -> Option<(usize, Vec<Type>)> {
         let cases = self.cases(*id);
         let Some(at) = cases.iter().position(|case| case.name == name.text) else {
+            if self.decls[*id].file == self.language
+                && self.decls[*id].name == "Way"
+                && let Some(new) = super::renamed::way_case(&name.text)
+            {
+                let shown = self.path_of(*id);
+                self.error(
+                    "E006",
+                    name.span,
+                    format!("`{shown}` has no case `{}` (it is now `{new}`)", name.text),
+                    format!("write `.{new}`"),
+                )
+                .edit(name.span, new);
+                return None;
+            }
             let names: Vec<String> = cases
                 .iter()
                 .enumerate()

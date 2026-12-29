@@ -264,13 +264,13 @@ pub const LOOK_IDS: &[LookDef] = &[
     },
     LookDef {
         id: 38,
-        name: "move",
+        name: "move_x",
         meaning: 1,
         slot: Some(38),
     },
     LookDef {
         id: 39,
-        name: "move_down",
+        name: "move_y",
         meaning: 1,
         slot: Some(39),
     },

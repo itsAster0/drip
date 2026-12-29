@@ -1811,8 +1811,8 @@ type Look {
   exit: Motion
   transition: Transition
   scale: Moving
-  move: Moving
-  move_down: Moving
+  move_x: Moving
+  move_y: Moving
   rotate: Moving
   least_width: Space
   least_height: Space
@@ -1864,6 +1864,9 @@ pub fn with(
   return Theme(words)
 }
 pub view themed(theme: Theme, body: view) { }
+/// Begins the views, states, `on open` and parts inside anew whenever `value` changes. What was there leaves as when an `if` turns.
+/// It isn't a part of its own, so it changes nothing about the layout.
+pub view key<K>(value: K, body: view) { }
 
 theme Plain {
   colors {
@@ -2224,7 +2227,7 @@ view tip(about: text) { }
 // changes nothing.
 behavior Slide(value: num, from: num, to: num, set: (num) -> nil) {
   state began = 0.0
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   on drag.began { began = value }
   on drag.moved { set(max(from, min(to, began + drag.x / drag.width * (to - from)))) }
 }
@@ -2642,8 +2645,8 @@ pub view pull_to_refresh(loading: bool, run: () -> nil, body: view) {
   }
 }
 behavior Pull(works: bool, run: () -> nil) {
-  let drag = drag(.Upright, rest: [0, 72], at: if works { 1 } else { 0 })
-  look { move_down: drag.y }
+  let drag = drag(.Down, rest: [0, 72], place: if works { 72 } else { 0 })
+  look { move_y: drag.y }
   on drag.end { place => if place > 0 { run() } }
 }
 
@@ -2672,17 +2675,18 @@ pub view hold(run: () -> nil) { }
 /// Another way to what a finger does to the part around it, such as `action("Remove") { away() }` next to a swipe. A screen reader and a
 /// long press offer all of them by their names.
 pub view action(name: text, run: () -> nil) { }
-pub enum Way { Sideways, Upright }
-/// How far the finger went since it began, and how large the part is that it moves.
+pub enum Way { Across, Down, Both }
+/// How far the part is from its own place, and how large it is. With `.Across` only `x` changes (`y` is 0); with `.Down` only `y`; with `.Both` both follow the finger.
 pub type Drag { x: num, y: num, width: num, height: num }
-/// A finger on the part around it, which moves with `look { move: drag.x }`. When it lets go, the part comes to rest at one of the places in
-/// `rest`, or goes back. It begins at the first one, and what scrolls inside goes first. With `at` the script says at which of them it is: another
-/// number goes there, and when the block of `on drag.end` is over, it is there again.
-pub fn drag(way: Way, rest: [num] = [], at: int = 0, tick: bool = false, settle: Transition? = nil) -> Drag { }
+/// A finger on the part around it, which moves with `look { move_x: drag.x }`. When it lets go, the part comes to rest at one of the places in
+/// `rest`, or goes back to 0. It begins at the first one, and what scrolls inside goes first. `rest` isn't used with `.Both`. With `place` the
+/// script says at which place in `rest` it is (taking the closest one when none is equal): another place goes there, and when the block of
+/// `on drag.end` is over, it is there again.
+pub fn drag(way: Way, rest: [num] = [], place: num? = nil, tick: bool = false, settle: Transition? = nil) -> Drag { }
 pub fn began(self: Drag) -> Event<nil> { }
 /// Each time the finger moved. Something else can take it away, and then it's back where it began.
 pub fn moved(self: Drag) -> Event<nil> { }
-/// Where it came to rest, or how far it was when there are no such places.
+/// Where it came to rest, or how far it was when there are no such places (for `.Both`, the distance from 0).
 pub fn end(self: Drag) -> Event<num> { }
 /// The part has moved all the way to where `end` said that it comes to rest.
 pub fn rested(self: Drag) -> Event<num> { }
@@ -2711,7 +2715,7 @@ pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(scroll_numbe
 pub fn past(self: Scrolled, at: num) -> Event<bool> { }
 /// Fires once each time the user scrolls the other way for a little while: `true` when it goes up, `false` when it goes down. At the top it goes up.
 pub fn turned(self: Scrolled) -> Event<bool> { }
-/// How far a bar has gone away with a scroll. `y` is that number, for a look such as `move_down: away.y`.
+/// How far a bar has gone away with a scroll. `y` is that number, for a look such as `move_y: away.y`.
 pub type Slip { y: Moving, number: int }
 /// Lets a bar go away while the user reads on, and brings it back with the finger: `let away = slip(74)`. Each upright `scroll` and `list` in the
 /// part around it takes it along, from 0 up to `height`. When nothing moves any more, it goes to the end that's closer. At the top of a page it's there.

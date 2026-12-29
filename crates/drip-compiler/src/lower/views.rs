@@ -570,6 +570,9 @@ impl<'t> Lower<'t> {
         if name == "page" {
             return self.page(call, span);
         }
+        if name == "key" {
+            return self.keyed_view(call, span);
+        }
         if !PARTS.contains(&name) {
             return self.cannot(span, format!("`{name}` can't run yet"), "");
         }
@@ -763,6 +766,46 @@ impl<'t> Lower<'t> {
             }
             _ => {}
         }
+        self.tell("draw.end", vec![], vec![]);
+    }
+
+    /// `key(value) { .. }`: wraps its children in `draw.loop` / `draw.item` so changing `value` starts them anew.
+    fn keyed_view(&mut self, call: &'t Call, span: Span) {
+        let site = self.site(span);
+        let Some(Some(value)) = call.inputs.first() else {
+            return;
+        };
+        let ty = self.ty(&value.ty);
+        let slots = self.expr(value);
+        let has_record_key = matches!(
+            &ty,
+            Type::Named(id, _) if matches!(self.app.decls[*id].kind, DeclKind::Record { key: Some(_), .. })
+        );
+        let key = if has_record_key {
+            self.key_of(slots[0], &ty)
+        } else {
+            slots
+        };
+        self.tell("draw.loop", vec![site], vec![]);
+        self.tell("draw.item", key, vec![]);
+        match call.inputs.get(1) {
+            Some(Some(Expr {
+                kind: ExprKind::Small { body, .. },
+                ..
+            })) => {
+                self.statements(body);
+                if let Some(value) = &body.value {
+                    self.expr(value);
+                }
+            }
+            Some(Some(body)) => {
+                let from = self.expr(body);
+                let at = self.types.function(&Type::Fn([].into(), Type::Nil.into()));
+                self.call_value_of(at, from, &Type::Nil);
+            }
+            _ => {}
+        }
+        self.tell("draw.end", vec![], vec![]);
         self.tell("draw.end", vec![], vec![]);
     }
 

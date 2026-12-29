@@ -40,10 +40,10 @@ view Notice(title: text, late: bool) {
   `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around. `least_width`, `least_height`, `most_width` and `most_height` clamp any of those (and when smallest and largest disagree, smallest wins).
 - `enter` and `exit` are `.fade`, `.grow` or `.slide`. `transition` takes a time such as `200ms` or a `spring()`, also for `enter` and `exit`: `spring(300, damping: 0.8)` sets how hard it pulls and how much it swings (`1` settles without swinging past). A `text` can only slide, unless it's in a `box`. With `box(shared: item.id, transition: 400ms) { }`, a part that moves elsewhere on the screen — or between two screens on `go` and `back` — flies from its old place.
 - For whole screens, write `look screen { enter: .Slide  transition: 250ms }` at the top of a file or inside a `theme`, and `look Detail { enter: .Fade }` to override one screen. `enter` is `.None`, `.Fade`, `.Slide` (from the reading end) or `.Grow`, and `back()` plays it in reverse. `open()` switches tabs at once, and when a `shared` part flies the old page fades out over `transition`.
-- `move` `move_down` `rotate` `scale` and `opacity` also take something that moves: `box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1]))` in percent
+- `move_x` `move_y` `rotate` `scale` and `opacity` also take something that moves: `box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1]))` in percent
   of the time, or `box(rotate: over(600ms, lean))` with a function that gets 0 to 1. `repeat: true` never ends, and `again: count` runs it once more.
-- For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { name => text(name) }` and `box(opacity: where.follow([0: 1, 120: 0]))`. To react once when it crosses a place: `on where.past(120) { up => folded = up }`, and each time the user turns: `on where.turned { up => shown = up }`. A bar that goes away with the finger and comes back: `let away = slip(74)` in the view around the pages and the bar, then `box(move_down: away.y) { }`, and `away.show()` in an event. To scroll to a marked part or list row from an event: `where.show(key, at: .Center)`.
-- For what follows a finger: `let drag = drag(.Upright, rest: [0, 320])` in a behaviour, then its `look` has `move_down: drag.y`, or the `opacity` is `drag.follow([0: 1, 320: 0])`. Also add `action("Refresh") { refresh() }` in the behaviour for everyone who can't swipe.
+- For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { name => text(name) }` and `box(opacity: where.follow([0: 1, 120: 0]))`. To react once when it crosses a place: `on where.past(120) { up => folded = up }`, and each time the user turns: `on where.turned { up => shown = up }`. A bar that goes away with the finger and comes back: `let away = slip(74)` in the view around the pages and the bar, then `box(move_y: away.y) { }`, and `away.show()` in an event. To scroll to a marked part or list row from an event: `where.show(key, at: .Center)`.
+- For what follows a finger: `let drag = drag(.Down, rest: [0, 320])` in a behaviour, then its `look` has `move_y: drag.y`, or the `opacity` is `drag.follow([0: 1, 320: 0])`. Also add `action("Refresh") { refresh() }` in the behaviour for everyone who can't swipe.
 
 | Group | What a look can set |
 |---|---|
@@ -51,7 +51,7 @@ view Notice(title: text, late: bool) {
 | Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
 | Edge | `corners` `corners_top` `corners_bottom` `corners_start` `corners_end` `corners_top_start` `corners_top_end` `corners_bottom_start` `corners_bottom_end` `border` `border_dash` `shadow` `clip` |
 | Text | `ink` `font` `text_align` `lines` |
-| Motion | `enter` `exit` `transition` `scale` `move` `move_down` `rotate` |
+| Motion | `enter` `exit` `transition` `scale` `move_x` `move_y` `rotate` |
 
 ## Another theme
 

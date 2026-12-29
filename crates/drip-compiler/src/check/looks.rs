@@ -874,6 +874,22 @@ impl<'a> Checker<'a> {
                 }
                 value => {
                     let group = matches!(value, EntryValue::Group(_));
+                    if !group
+                        && !screen
+                        && let Some(new) = super::renamed::look_field(&name.text)
+                    {
+                        self.error(
+                            "E070",
+                            name.span,
+                            format!(
+                                "A look has nothing to set called `{}` (it is now `{new}`)",
+                                name.text
+                            ),
+                            format!("write `{new}`"),
+                        )
+                        .edit(name.span, new);
+                        continue;
+                    }
                     let names: Vec<String> = if screen {
                         if group {
                             SCREEN_WHENS.iter().map(|it| (*it).to_string()).collect()

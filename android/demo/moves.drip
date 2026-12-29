@@ -15,8 +15,8 @@ state use_spring = true
 look card.spring_note { enter: .Fade  exit: .Grow  transition: spring(300, damping: 0.7) }
 
 behavior Pull() {
-  let drag = drag(.Sideways, rest: [0, 100])
-  look { move: drag.x  opacity: drag.follow([0: 1, 100: 0.5]) }
+  let drag = drag(.Across, rest: [0, 100])
+  look { move_x: drag.x  opacity: drag.follow([0: 1, 100: 0.5]) }
   on drag.end { place => rests = round(place) }
 }
 
@@ -44,8 +44,8 @@ view Timetable() {
           corners: 6
           width: if week { 54 } else { 140 }
           height: if week { 40 } else { 14 }
-          move: x
-          move_down: y
+          move_x: x
+          move_y: y
           transition: motion
         ) { says(.None) }
       }
@@ -60,7 +60,7 @@ screen Moves() {
       Timetable()
     } else {
       row(gap: .medium) {
-        box(opacity: where.follow([0: 1, 200: 0]), move_down: where.follow([0: 0, 200: -20])) { text("Fades", .title) }
+        box(opacity: where.follow([0: 1, 200: 0]), move_y: where.follow([0: 0, 200: -20])) { text("Fades", .title) }
         box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: runs)) { badge("{runs}") }
         box(rotate: over(600ms, lean, repeat: true)) { icon("bell", about: "Bell") }
         button("Again") { runs += 1 }
