@@ -333,6 +333,11 @@ impl<I: Interpreter + Draws> Live<I> {
             self.leave_scope(out, scope);
             self.views.left = true;
         }
+        if self.views.spare.len() < SPARE {
+            let mut tale = view.tale;
+            tale.clear();
+            self.views.spare.push(tale);
+        }
     }
 
     fn drop_inside(&mut self, out: &mut impl Outside, part: Part) {

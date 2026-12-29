@@ -1,7 +1,7 @@
 //! The rows of a `list`: which view belongs to which item. Only those near what can be seen are in the tree.
 
 use super::*;
-use crate::layout::{List, Refused, longest_rising};
+use crate::layout::{List, Refused, only_longest_rising};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -240,28 +240,28 @@ fn places(
     is_made: impl Fn(usize) -> bool,
     changes: &mut Vec<Change>,
 ) -> (Vec<Was>, Vec<usize>) {
-    // Where each key was, the last one first. The same one twice counts by order.
-    let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+    // Where each key was first, and for each row the next one with the same key. The same one twice counts by order.
+    let mut first: HashMap<u64, u32> = HashMap::with_capacity(old.len());
+    let mut then = vec![NONE; old.len()];
     for (at, &key) in old.iter().enumerate().rev() {
-        places.entry(key).or_default().push(at);
+        then[at] = first.insert(key, at as u32).unwrap_or(NONE);
     }
+    let mut left = vec![true; old.len()];
     let was = new.iter().map(|key| {
-        let was = places.get_mut(key).and_then(Vec::pop);
-        was.map(|was| was as u32)
+        let first = first.get_mut(key).filter(|it| **it != NONE)?;
+        let was = std::mem::replace(first, then[*first as usize]);
+        left[was as usize] = false;
+        Some(was)
     });
     let was: Vec<Option<u32>> = was.collect();
-    // Mostly rows only come or go, and then all others stay.
+    let mut stays = was.clone();
     let falls = was.windows(2).filter(|it| it[0] > it[1] && it[1].is_some());
-    let stays = match falls.count() {
-        0 if was.iter().flatten().is_sorted() => None,
-        falls if was.len() > LONG && falls * 8 > was.len() => {
-            let made = was
-                .iter()
-                .map(|was| was.filter(|&was| is_made(was as usize)));
-            Some(longest_rising(&made.collect::<Vec<_>>()))
+    if was.len() > LONG && falls.count() * 8 > was.len() {
+        for stays in &mut stays {
+            *stays = stays.filter(|&was| is_made(was as usize));
         }
-        _ => Some(longest_rising(&was)),
-    };
+    }
+    only_longest_rising(&mut stays);
     let mut next = 0;
     let mut rows = Vec::with_capacity(new.len());
     for (at, was) in was.into_iter().enumerate() {
@@ -271,7 +271,7 @@ fn places(
             rows.push(Was::New);
             continue;
         };
-        if stays.as_ref().is_some_and(|stays| !stays[at]) {
+        if stays[at].is_none() {
             put_in(changes, place);
             rows.push(Was::Moves(was));
             continue;
@@ -284,7 +284,8 @@ fn places(
     }
     let end = front + new.len();
     changes.push(Change::Remove(end..end + old.len() - next));
-    (rows, places.into_values().flatten().collect())
+    let left = (0..old.len()).filter(|&was| left[was]).collect();
+    (rows, left)
 }
 
 /// Each change moves all rows after it, and a new order puts in nearly all of them.

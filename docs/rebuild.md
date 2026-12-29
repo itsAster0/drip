@@ -84,12 +84,19 @@ After the new instructions, because those change what is hot.
 - [x] Measure first where the time goes. In Mate, searching texts, HTML, sums and layout hardly show. The start does, and so did finding the look
       of each part among hundreds
 - [x] A function is only made ready at its first call, so most of an app costs a start nothing
-- [ ] SIMD for ARM64 and x86-64 where it wins, each in a file of its own. The plain version stays, and tests compare the two
+- [x] SIMD for ARM64 and x86-64 where it wins, each in a file of its own. The plain version stays, and tests compare the two
       at every length, at places that aren't aligned, and at the edges
-- [ ] A drawing that changes little takes almost no new memory: what a frame needs lives in buffers that the next one uses
+- [x] A drawing that changes little takes almost no new memory: what a frame needs lives in buffers that the next one uses
       again, in the engine, the interpreter and `drip-embed`
 - [x] One buffer for each frame goes to Android, without a copy, and writes of saved data that come together are one write. Both were so already
-- [ ] What doesn't win in a measurement goes out again
+- [x] What doesn't win in a measurement goes out again
+
+A tap that changes one row asks the system for no memory. A part that comes or goes takes the room of the last one that went: typing into a
+search field that changes which of 111 rows are there asks 168 times instead of 643, and takes about a tenth less time. A call from
+`drip-embed` only makes the answer that it gives away.
+
+SIMD is there for finding a text in another one, counting characters and finding the place of one. On x86-64 each takes a half to a quarter of the time
+of the plain version from 100 characters on, and the same for a name. Two more were used nowhere, and went out.
 
 ## Numbers
 

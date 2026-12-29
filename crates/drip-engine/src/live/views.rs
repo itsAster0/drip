@@ -122,6 +122,9 @@ const AWAY: Rest = Rest {
 /// No node, no view.
 const NONE: u32 = u32::MAX;
 
+/// For how many views that are gone the room is kept: more than a screen has rows.
+const SPARE: usize = 64;
+
 /// How many milliseconds a toast stays.
 const TOAST: i64 = 4_000;
 
@@ -617,6 +620,8 @@ pub struct Views {
     pub(super) hidden: bool,
     all: Vec<Option<View>>,
     free: Vec<u32>,
+    /// What views that are gone told, only for its room.
+    spare: Vec<Tale>,
     /// How many lines all views told together, and how many the one that is drawn may tell.
     lines: usize,
     pub(super) room: usize,
@@ -784,6 +789,7 @@ impl Views {
             set: None,
             all: Vec::new(),
             free: Vec::new(),
+            spare: Vec::new(),
             lines: 0,
             room: MOST_LINES,
             lists: Vec::new(),
@@ -1232,7 +1238,7 @@ impl Views {
             depth,
             root,
             scope: None,
-            tale: Tale::default(),
+            tale: self.spare.pop().unwrap_or_default(),
             parts: Vec::new(),
             reads: Vec::new(),
             kept: Vec::new(),

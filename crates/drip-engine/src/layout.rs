@@ -27,7 +27,7 @@ pub use wire::{
     Mistake, Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack,
     ShaderUniform, Shape, Step, Stop, Style, TextAlign, Window,
 };
-pub(crate) use write::longest_rising;
+pub(crate) use write::only_longest_rising;
 
 use solve::{Span, X, Y};
 use std::collections::HashMap;
@@ -209,24 +209,31 @@ impl Content {
                 reach,
             } => Some(counting::widest(words, count, reach)),
             Content::Input(input) => {
-                let one_line = input.lines == 1 || input.is_hidden();
-                let text = if one_line || input.value.is_empty() {
-                    &input.hint
-                } else {
-                    &input.value
-                };
+                let (text, lines) = input.measured();
                 Some(Paragraph {
                     style: input.style.clone(),
                     align: TextAlign::Start,
-                    lines: if one_line { 1 } else { input.lines },
+                    lines,
                     pieces: vec![Piece {
-                        text: text.clone(),
+                        text: text.to_owned(),
                         style: input.style.clone(),
                         link: 0,
                     }],
                 })
             }
             _ => None,
+        }
+    }
+
+    /// Whether a text in it is as large as in the other one, which is of the same sort. It can say no when it is.
+    fn same_size(&self, other: &Content) -> bool {
+        match (self, other) {
+            (Content::Text(_), _) => false,
+            // Typing in one line changes its value, but not its size.
+            (Content::Input(old), Content::Input(new)) => {
+                old.measured() == new.measured() && old.style == new.style
+            }
+            (old, new) => old.measured() == new.measured(),
         }
     }
 
@@ -254,6 +261,18 @@ pub enum Refused {
     InsideItself,
     /// A node can't turn into another part of docs/screen.md. That needs a new node.
     OtherPart,
+}
+
+impl Input {
+    /// The text that decides how large it is, and in how many lines.
+    fn measured(&self) -> (&str, u16) {
+        let one_line = self.lines == 1 || self.is_hidden();
+        if one_line || self.value.is_empty() {
+            (&self.hint, if one_line { 1 } else { self.lines })
+        } else {
+            (&self.value, self.lines)
+        }
+    }
 }
 
 /// Something that is sent when it differs from what the renderer has.
@@ -505,6 +524,13 @@ struct Room {
     spots: Vec<(f64, f64)>,
     lengths: Vec<f64>,
     line: solve::Line,
+    /// The children of a node as the renderer should have them, and where each one is now.
+    wanted: Vec<Id>,
+    slots: Vec<Option<u32>>,
+    /// Of parts that are gone, only for their room.
+    texts: Vec<Content>,
+    #[expect(clippy::vec_box, reason = "the box is the room")]
+    looks: Vec<Box<Look>>,
     pieces: Vec<own::Piece>,
 }
 
@@ -676,13 +702,32 @@ impl Tree {
         let old = self.free.pop();
         let id = old.map_or(self.nodes.len() as Id, |old| old.wrapping_add(SLOTS));
         assert!(slot(id) < slot(NOBODY), "too many nodes");
+        // Rows come and go while a list moves. A new part takes the room that old ones had for their children, their text and their look.
+        let (mut kids, mut shown) = (Vec::new(), Vec::new());
+        let (mut content, mut look) = (Field::new(content), Field::new(None));
+        if old.is_some() {
+            let (node, paint) = (&mut self.nodes[slot(id)], &mut self.paint[slot(id)]);
+            kids = std::mem::take(&mut node.kids);
+            shown = std::mem::take(&mut paint.kids);
+            kids.clear();
+            shown.clear();
+            if let text @ Some(Content::Text(_)) = &mut paint.content.now {
+                self.room.texts.extend(text.take());
+            }
+            self.room.looks.extend(paint.look.now.take());
+        }
+        if let Some(Content::Text(_)) = content.now {
+            content.spare = self.room.texts.pop();
+        } else if kind.is_some() {
+            look.spare = self.room.looks.pop();
+        }
         let node = Node {
             id,
             kind,
             alive: true,
             values: Values::default(),
             parent: NOBODY,
-            kids: Vec::new(),
+            kids,
             dirty: true,
             stale: true,
             clear: false,
@@ -698,8 +743,8 @@ impl Tree {
             place: None,
         };
         let paint = Paint {
-            content: Field::new(content),
-            look: Field::new(None),
+            content,
+            look,
             hears: Field::new(0),
             says: Field::new(None),
             offers: Field::new(Vec::new()),
@@ -717,7 +762,7 @@ impl Tree {
             made: false,
             fresh: false,
             host: NOBODY,
-            kids: Vec::new(),
+            kids: shown,
             regroup: true,
             slot: 0,
             place: None,
@@ -1094,11 +1139,12 @@ impl Tree {
             return Ok(());
         }
         content.write(|now| {
-            let Content::Text(now) = now.get_or_insert_with(|| Content::Text(Paragraph::default()))
-            else {
-                unreachable!("a text stays one");
-            };
-            plain.write(now);
+            if let Some(Content::Text(now)) = now {
+                return plain.write(now);
+            }
+            let mut text = Paragraph::default();
+            plain.write(&mut text);
+            *now = Some(Content::Text(text));
         });
         self.nodes[n].own = None;
         self.nodes[n].word = None;
@@ -1116,9 +1162,7 @@ impl Tree {
                 return Err(Refused::OtherPart);
             }
             (None, _) => return Err(Refused::OtherPart),
-            (Some(Content::Text(_)), _) => false,
-            // Typing in one line changes its value, but not its size.
-            (Some(old), new) => old.measured() == new.measured(),
+            (Some(old), new) => old.same_size(new),
         };
         if paint.content.set(Some(content)) {
             self.mark_stale(id);

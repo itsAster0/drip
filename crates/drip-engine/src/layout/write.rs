@@ -444,27 +444,37 @@ impl Tree {
     /// Brings the children the renderer has in `host` in the right order, with as few moves as possible. The ones that
     /// are too much go to `left_over`.
     fn regroup(&mut self, host: usize, left_over: &mut Vec<Id>, out: &mut Vec<u8>) {
-        let host_id = self.nodes[host].id;
-        let mut wanted = Vec::new();
+        let mut wanted = std::mem::take(&mut self.room.wanted);
+        wanted.clear();
         self.gather(host, &mut wanted);
-        if wanted == self.paint[host].kids {
-            return;
+        if wanted != self.paint[host].kids {
+            self.put_in_order(host, &wanted, left_over, out);
         }
+        self.room.wanted = wanted;
+    }
+
+    fn put_in_order(
+        &mut self,
+        host: usize,
+        wanted: &[Id],
+        left_over: &mut Vec<Id>,
+        out: &mut Vec<u8>,
+    ) {
+        let host_id = self.nodes[host].id;
         for i in 0..self.paint[host].kids.len() {
             let kid = self.paint[host].kids[i];
             self.paint[slot(kid)].slot = i as u32;
         }
-        let slots: Vec<Option<u32>> = wanted
-            .iter()
-            .map(|&kid| {
-                let paint = &self.paint[slot(kid)];
-                (paint.made && paint.host == host_id).then_some(paint.slot)
-            })
-            .collect();
-        let stays = longest_rising(&slots);
+        let mut slots = std::mem::take(&mut self.room.slots);
+        slots.clear();
+        slots.extend(wanted.iter().map(|&kid| {
+            let paint = &self.paint[slot(kid)];
+            (paint.made && paint.host == host_id).then_some(paint.slot)
+        }));
+        only_longest_rising(&mut slots);
         let mut at = 0;
-        for (idx, (&kid, &stay)) in wanted.iter().zip(&stays).enumerate() {
-            if stay {
+        for (idx, (&kid, &stay)) in wanted.iter().zip(&slots).enumerate() {
+            if stay.is_some() {
                 while self.paint[host].kids[at] != kid {
                     at += 1;
                 }
@@ -479,9 +489,9 @@ impl Tree {
             {
                 let next_stay = wanted[idx + 1..]
                     .iter()
-                    .zip(&stays[idx + 1..])
+                    .zip(&slots[idx + 1..])
                     .find_map(|(&w, &s)| {
-                        s.then(|| self.paint[0].kids.iter().position(|&id| id == w))?
+                        s.and_then(|_| self.paint[0].kids.iter().position(|&id| id == w))
                     })
                     .unwrap_or(self.paint[0].kids.len());
                 if from_at < next_stay {
@@ -513,6 +523,7 @@ impl Tree {
                 left_over.push(kid);
             }
         }
+        self.room.slots = slots;
     }
 
     pub(super) fn part(&self, n: usize) -> u8 {
@@ -559,7 +570,9 @@ impl Tree {
         self.leave_host(n);
         let id = self.nodes[n].id;
         start(out, change::DROP, id);
-        let mut left = vec![id];
+        let mut left = std::mem::take(&mut self.room.wanted);
+        left.clear();
+        left.push(id);
         while let Some(id) = left.pop() {
             let paint = &mut self.paint[slot(id)];
             left.append(&mut paint.kids);
@@ -590,6 +603,7 @@ impl Tree {
                 self.free.push(id);
             }
         }
+        self.room.wanted = left;
     }
 
     // Both pages have current layout. A redraw may add or replace a partner, but
@@ -1020,8 +1034,12 @@ struct PairedShared {
     drop_leaving_pages: bool,
 }
 
-/// Marks the most items that are already in the right order. The others have to move.
-pub(crate) fn longest_rising(slots: &[Option<u32>]) -> Vec<bool> {
+/// Keeps the slots of the most items that are already in the right order. The others have to move, and become `None`.
+pub(crate) fn only_longest_rising(slots: &mut [Option<u32>]) {
+    // Mostly items only come or go, and then all others stay.
+    if slots.iter().flatten().is_sorted() {
+        return;
+    }
     // `ends[k]` is the item with the smallest slot that ends a row of k + 1 rising ones.
     let mut ends: Vec<usize> = Vec::new();
     let mut before = vec![usize::MAX; slots.len()];
@@ -1037,11 +1055,12 @@ pub(crate) fn longest_rising(slots: &[Option<u32>]) -> Vec<bool> {
             ends[k] = i;
         }
     }
-    let mut stays = vec![false; slots.len()];
     let mut at = ends.last().copied().unwrap_or(usize::MAX);
-    while at != usize::MAX {
-        stays[at] = true;
-        at = before[at];
+    for i in (0..slots.len()).rev() {
+        if i == at {
+            at = before[i];
+        } else {
+            slots[i] = None;
+        }
     }
-    stays
 }
