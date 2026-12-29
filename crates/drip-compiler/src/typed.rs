@@ -209,7 +209,13 @@ impl App {
 
     /// The function that does this part of an effect in Drip.
     pub fn answer_of(&self, effect: Id, part: usize) -> Option<Id> {
-        self.doer(effect)?.parts.get(part).copied()
+        self.doer(effect)?.parts.get(part).copied().flatten()
+    }
+
+    /// Whether this file answers the effect in Drip, so its events come from there.
+    pub fn sends(&self, effect: Id, file: usize) -> bool {
+        self.doer(effect)
+            .is_some_and(|it| it.file == file && !it.parts.is_empty())
     }
 
     /// The function that does it in a test that gives no answer itself.
@@ -350,8 +356,8 @@ pub enum DeclKind {
     Answer {
         effect: Id,
         with: usize,
-        /// A function for each one of the effect, in its order. None when native code does it.
-        parts: Vec<Id>,
+        /// A function for each part of the effect, in its order. An event has none. Nothing here when native code does it.
+        parts: Vec<Option<Id>>,
     },
     /// `answer Http with http_android` in an app that uses neither of them.
     Idle,
@@ -428,8 +434,8 @@ pub enum EffectKind {
 pub struct Doer<'t> {
     /// The plugin's file.
     pub file: usize,
-    /// A function for each one of the effect. None when native code does it.
-    pub parts: &'t [Id],
+    /// A function for each part of the effect, and none for an event. Nothing here when native code does it.
+    pub parts: &'t [Option<Id>],
 }
 
 /// The plugin that the app picked, or the only one. One that comes with the effect counts when there is no other.

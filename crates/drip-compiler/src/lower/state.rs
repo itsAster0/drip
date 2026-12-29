@@ -1858,14 +1858,20 @@ impl<'t> Lower<'t> {
         self.write_state(&Hidden::Late(asked), None, time);
     }
 
-    /// Whoever runs the test gives it to each `on`.
+    /// In a test, whoever runs it gives it to each `on` and answers when all that comes of it is done. In the app only the plugin that answers the
+    /// effect in Drip has it. It waits for nobody there, as native code doesn't either.
     pub(super) fn happen(&mut self, id: Id, at: usize, call: &'t Call, span: Span) {
-        if !self.test {
-            return self.cannot(span, "`happen` works only in a test", "");
+        let is_own = self.app.sends(id, self.f.code.file);
+        if !self.test && !is_own {
+            let fix = "an event comes from the plugin that answers the effect, so only its file can send one";
+            return self.cannot(span, "`happen` works only in a test", fix);
         }
         let given = call.inputs.iter().flatten();
         let given = given.flat_map(|value| self.expr(value)).collect();
         let name = crate::HAPPEN.to_string() + &self.effect_name(id, at);
+        if !self.test {
+            return self.tell(drip_code::needs::TELL.to_string() + &name, given, vec![]);
+        }
         self.ask(name, given, &Type::Nil);
     }
 

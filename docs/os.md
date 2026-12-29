@@ -240,7 +240,7 @@ Android starts only what stands in the APK. So a service, a receiver and a job h
 - [x] A trial: the bridge in an app that is closed. With the process ended, a planned job started the app and showed a notice, and an alarm did it while the
   phone slept
 - [x] One of each in the APK, which wake the app and pass on what Android says
-- [ ] The answers of a plugin in Drip can send its events, such as `Notices.pressed`
+- [x] The answers of a plugin in Drip can send its events, such as `Notices.pressed`
 - [ ] `notices` and `background` on it. `audio` and `downloads` keep the part in Kotlin that moves bytes
 
 It needs a new base APK once.

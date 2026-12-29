@@ -88,8 +88,7 @@ impl<'a> Checker<'a> {
             );
             vec![]
         } else {
-            let all = self.answers_in_drip(id, found, parts.len(), false);
-            all.into_iter().flatten().collect()
+            self.answers_in_drip(id, found, parts.len(), false)
         };
         self.decls[id].kind = DeclKind::Answer {
             effect: found,
@@ -202,7 +201,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The functions of `answer Track { event(name: text) { .. } }`, which were declared right after it, in the order of the effect. In a
-    /// `test` no phone is needed, so there is none only for what sends or opens something.
+    /// `test` no phone is needed, so there is none only for what opens something.
     fn answers_in_drip(&mut self, id: Id, effect: Id, count: usize, test: bool) -> Vec<Option<Id>> {
         let DeclKind::Effect { inputs, calls } = &self.decls[effect].kind else {
             return vec![];
@@ -223,7 +222,7 @@ impl<'a> Checker<'a> {
                 told,
             } = &call.kind
             else {
-                native = Some("sends something");
+                // `happen` sends it, from anywhere in this file.
                 parts.push(None);
                 continue;
             };
@@ -355,7 +354,7 @@ impl<'a> Checker<'a> {
             else {
                 continue;
             };
-            for &part in doer.parts {
+            for &part in doer.parts.iter().flatten() {
                 if known.contains(&part) {
                     continue;
                 }
@@ -391,7 +390,8 @@ impl<'a> Checker<'a> {
         let mut now = vec![(from, vec![])];
         while let Some((id, way)) = now.pop() {
             for (effect, at, file, span) in self.acts.asked_by(id) {
-                let Some(next) = doer(&self.decls, effect).and_then(|it| it.parts.get(at)) else {
+                let Some(Some(next)) = doer(&self.decls, effect).and_then(|it| it.parts.get(at))
+                else {
                     continue;
                 };
                 let mut way: Vec<Asks> = way.clone();

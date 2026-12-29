@@ -3972,24 +3972,24 @@ track:2:16: E087: `Track.event` looks different in the effect
   2 | answer Track { event(name: text) -> nil { } }
     |                ^^^^^
   Fix: write `event(name: text) { .. }`
-=== Plugins: an answer in Drip sends nothing
+=== Plugins: an answer in Drip sends the events of its effect
 --- good
 use track
 on Track.lost { }
 >>> track plugin
-pub effect Track { event(name: text)  on lost: nil }
-answer Track
+pub effect Track { on lost: nil  event(name: text) }
+answer Track { event(name: text) { happen(Track.lost) } }
 --- bad
 use track
 on Track.lost { }
 >>> track plugin
-pub effect Track { event(name: text)  on lost: nil }
-answer Track { event(name: text) { } }
+pub effect Track { on lost: nil  event(name: text) }
+answer Track { event(name: int) { happen(Track.lost) } }
 --- says
-track:2:8: E087: `Track` sends something, which only native code can answer
-  2 | answer Track { event(name: text) { } }
-    |        ^^^^^
-  Fix: leave out the block, and write the native code in the folder `native` of the plugin
+track:2:16: E087: `Track.event` looks different in the effect
+  2 | answer Track { event(name: int) { happen(Track.lost) } }
+    |                ^^^^^
+  Fix: write `event(name: text) { .. }`
 === Plugins: only native code hears of the log
 --- good
 fn f() { log("a") }

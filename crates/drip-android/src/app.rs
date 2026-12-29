@@ -13,7 +13,7 @@ use drip_code::can::Can;
 use drip_code::host::{Host, Rolled};
 #[cfg(any(test, feature = "edits"))]
 use drip_code::needs::WORKER;
-use drip_code::needs::{ANSWER, allow, for_plugin, heard, without_hosts};
+use drip_code::needs::{ANSWER, HAPPEN, TELL, allow, for_plugin, heard, without_hosts};
 use drip_code::pack::Packed;
 use drip_code::{Bug, Checked, Refused, Type};
 use drip_engine::layout::Mistake;
@@ -974,6 +974,10 @@ impl App {
         let name = self.live.vm.text(effect).to_string();
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.tells(&name);
+        }
+        let own = name.strip_prefix(TELL);
+        if let Some(event) = own.and_then(|it| it.strip_prefix(HAPPEN)) {
+            return self.sent(event, inputs);
         }
         match allow(&name, &mut inputs) {
             Ok(effect) => self.tell_native(effect, &inputs, phone),

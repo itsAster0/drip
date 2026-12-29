@@ -98,8 +98,8 @@ pub const CAME: &str = "came ";
 /// What measures and shows texts knows by it that nobody may see this one, nor how long it is.
 pub const VEIL: char = '\u{fdd0}';
 
-/// Before the effect's event that a test makes happen. It waits like [`EVENT`].
-pub const HAPPEN: &str = "happen ";
+/// A test that makes one happen waits like at an [`EVENT`].
+pub use drip_code::needs::HAPPEN;
 
 /// The name of a `saved` that a test sets with `older` begins with this. Then come its name in the older release, a space and its type.
 pub const OLDER: &str = "older ";

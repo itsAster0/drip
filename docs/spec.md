@@ -1090,7 +1090,8 @@ answer Http
 - **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
   what couldn't be sent. `-> nil` waits until it's done. The plugin gets copies, and nothing after a bug or `else undo`: an event is told whole or not at all.
 - **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air. It has every function of the effect, one that is told gets one call after the
-  other, and each call is an event of its own: it can change state, and `else undo` in it takes back only that. What sends events, asks for web addresses or opens something for a block needs native code.
+  other, and each call is an event of its own: it can change state, and `else undo` in it takes back only that. What asks for web addresses or opens something for a block needs native code.
+- **Its file sends the events of the effect**, with `happen(Notices.pressed, press)` anywhere in it. Each `on` for it hears of it as from native code, and nobody waits for them. No other file of an app can send one, except in a test. An app that Android started for something stays awake until these `on`s are over too.
 - **What was told starts when the event that told it pauses or ends**, so never after a bug or `else undo` before that. Work in Drip belongs to
   the `scope` that told it, such as `Account`, and ends when that one closes. A screen isn't one: what a tap told goes on when its screen closes.
 - **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
@@ -1380,8 +1381,8 @@ test "a like without network goes back" {
 
 - **`event { }` runs its block as an event of its own**, as a tap does. So `else undo` ends that event and not the test. It's a normal
   function: tests get no syntax of their own.
-- **`happen(Push.opened, note)` stands for a plugin that sends something.** Every `on Push.opened` of the app runs, at the top of a file and in what is open, and the test waits as after a tap.
-  A plugin uses it in functions for the tests of its apps, such as one that presses a button on a notification. `drip build` refuses it: on a phone only native code sends an event.
+- **`happen(Push.opened, note)` stands for a plugin that sends something.** Every `on Push.opened` of the app runs, at the top of a file and in what is open, and the test waits as after a tap. It also waits so when the file that [answers the effect in Drip](#plugins) sends it in a test.
+  A plugin uses it in functions for the tests of its apps, such as one that presses a button on a notification. `drip build` refuses it there: on a phone, only who answers the effect sends its events.
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a

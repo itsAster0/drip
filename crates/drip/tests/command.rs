@@ -2833,6 +2833,53 @@ test "one after the other, when an answer takes time" {
     assert!(shown.contains("`happen` works only in a test"), "{shown}");
 }
 
+/// A plugin that answers in Drip sends the events itself. Here `Bell` stands for what Android tells it.
+#[test]
+fn an_answer_in_drip_sends_events() {
+    const NOTES: &str = r#"
+pub effect Bell { on rang: text }
+answer Bell
+pub effect Notes { on pressed: text  show(name: text) }
+answer Notes { show(name: text) { happen(Notes.pressed, "shown {name}") } }
+on Bell.rang { it => happen(Notes.pressed, it) }
+"#;
+    const APP: &str = r#"
+use notes
+state log = ""
+on Notes.pressed { it =>
+  wait(1s)
+  log = "{log}{it} "
+}
+screen Home() {
+  text("log {log}")
+  button("Show") { Notes.show("a") }
+}
+fn main() { open(Home()) }
+test "what the plugin hears goes on to the app" {
+  open(Home())
+  happen(Bell.rang, "ada")
+  Clock.move(1s)
+  check(log == "ada ")
+}
+"#;
+    let files = [("a.drip", APP), ("plugins/notes.drip", NOTES)];
+    let (_, code, shown) = drip("sends", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    let (_, code, shown) = drip("sends_build", &files, &["build", "a.drip", "a"]);
+    assert_eq!(code, 0, "{shown}");
+    // Another file, also of a plugin, can't say that something happened.
+    let other = "use notes\npub fn lie() { happen(Notes.pressed, \"x\") }\n";
+    let app = "use other\nfn main() { other.lie() }\n";
+    let files = [
+        ("a.drip", app),
+        ("plugins/notes.drip", NOTES),
+        ("plugins/other.drip", other),
+    ];
+    let (_, code, shown) = drip("sends_other", &files, &["build", "a.drip", "a"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("only its file can send one"), "{shown}");
+}
+
 #[test]
 fn a_plugin_brings_what_tests_see_instead_of_the_phone() {
     const WAKES: &str = "pub type Job { name: text, every: duration?, at: duration?, run: () -> nil! }

@@ -50,6 +50,9 @@ pub const ANSWER: &str = "answer ";
 /// Before the name of a `worker fn`'s effect and matching start. No space after it, so `without_hosts` and replays keep it whole.
 pub const WORKER: &str = "worker:";
 
+/// Before the event that `happen` sends. In an app it comes after [`TELL`]. No space after it, for the same reason.
+pub const HAPPEN: &str = "happen:";
+
 /// The internal effect by which a worker start hands its results back to its worker thread.
 pub const WORKER_GAVE: &str = "worker.gave";
 

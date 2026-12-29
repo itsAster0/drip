@@ -405,7 +405,7 @@ impl<'a> Checker<'a> {
             let DeclKind::Effect { calls, .. } = &self.decls[*effect].kind else {
                 continue;
             };
-            for &part in parts {
+            for &part in parts.iter().flatten() {
                 let name = self.decls[part].name.rsplit('.').next();
                 if let Some(at) = calls.iter().position(|it| Some(&*it.name) == name) {
                     all.insert(part, (*effect, at));

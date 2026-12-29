@@ -528,7 +528,7 @@ fn for_tests(app: &App) -> HashSet<Id> {
             };
             match to {
                 Target::Decl(to) => callers.entry(*to).or_default().push(id),
-                Target::Happen(..) => left.push(id),
+                Target::Happen(of, _) if !app.sends(*of, decl.file) => left.push(id),
                 Target::Effect(of, at)
                     if matches!(&*app.effect_name(*of, *at), "Clock.move" | "Clock.wake") =>
                 {

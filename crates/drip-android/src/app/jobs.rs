@@ -18,6 +18,9 @@ pub struct Jobs {
     waiting: VecDeque<Job>,
     now: Option<Works>,
     woken: Vec<Woken>,
+    /// Events that an answer in Drip sent while the app was awake for something, such as `Notices.pressed` when Android told of a button. The app
+    /// stays awake for them too.
+    sent: Vec<String>,
     /// The task of `main` until it's over. Before that, the scope of a job may not be open yet.
     pub main: Option<u64>,
     /// Whether no other scope is open and no other version is here since the phone heard of the words.
@@ -115,6 +118,22 @@ impl App {
         }
     }
 
+    /// What an answer in Drip sends goes to everyone who hears it, as from native code.
+    pub(super) fn sent(&mut self, event: &str, inputs: Vec<Value>) {
+        if (self.jobs.now.is_some() || !self.jobs.woken.is_empty())
+            && !self.jobs.sent.iter().any(|it| it == event)
+        {
+            self.jobs.sent.push(event.into());
+        }
+        self.happened(event, inputs);
+    }
+
+    /// Whether an `on` at the top of a file still runs for this event.
+    fn hears_still(&self, event: &str) -> bool {
+        let starts = self.hears.events.get(event);
+        starts.is_some_and(|all| all.iter().any(|it| self.live.is_on(APP, *it)))
+    }
+
     /// A plugin plans what the app has now. One that is gone from the app would wake it for nothing.
     fn tell_words(&mut self, phone: &mut dyn Phone) {
         if self.jobs.main.is_some() || std::mem::replace(&mut self.jobs.same, true) {
@@ -146,10 +165,13 @@ impl App {
                 self.settle(phone);
             }
         }
+        let mut sent = std::mem::take(&mut self.jobs.sent);
+        sent.retain(|it| self.hears_still(it));
+        self.jobs.sent = sent;
         for woken in std::mem::take(&mut self.jobs.woken) {
-            let starts = self.hears.events.get(&woken.event);
             let runs = woken.inputs.is_some()
-                || starts.is_some_and(|all| all.iter().any(|it| self.live.is_on(APP, *it)));
+                || !self.jobs.sent.is_empty()
+                || self.hears_still(&woken.event);
             if runs && self.now.run < woken.ends {
                 self.jobs.woken.push(woken);
                 continue;
@@ -198,6 +220,8 @@ impl App {
                         self.jobs.now.as_mut().expect("it's still there").task = task;
                         self.settle(phone);
                     }
+                    // `wake` looks each time whether they still run.
+                    None if !self.jobs.sent.is_empty() => return,
                     None => self.ends("", phone),
                 }
                 continue;
@@ -407,6 +431,72 @@ pub mod tests {
         assert_eq!(runs.rests(), Some(Duration::from_millis(1)));
         runs.wait(1);
         assert!(runs.shows("log begins 1 "));
+    }
+
+    #[test]
+    fn the_app_stays_awake_for_what_an_answer_in_drip_sends() {
+        let app = r#"
+            use more
+            effect Net { get(path: text) -> text }
+            state log = ""
+            on Notes.pressed { what =>
+              log = "{log}begins {what} "
+              let got = Net.get("a")
+              log = "{log}{got}"
+            }
+            job Presses(every: 2h) { Notes.ask("job") }
+            screen Home() {
+              text("log {log}")
+              button("Ask") { Notes.ask("tap") }
+            }
+            fn main() { open(Home()) }
+        "#;
+        // The event stands before a function on purpose: both are counted in the order of the effect.
+        let plugin = r#"
+            pub effect Bell { on rang: text }
+            pub effect Notes { on pressed: text  ask(what: text) -> nil }
+            answer Notes { ask(what: text) -> nil { happen(Notes.pressed, what) } }
+            on Bell.rang { what => happen(Notes.pressed, "of {what}") }
+        "#;
+        let mut runs = Runs::of(&module_with(app, &format!("{MORE}{plugin}")));
+        let wakes = |runs: &mut Runs, number: u64| {
+            runs.hear(News::Wakes {
+                number,
+                most: Duration::from_secs(60),
+                event: "more.Bell.rang".into(),
+                inputs: vec![Value::Text("a bell".into())],
+            });
+            runs.wait(0);
+        };
+        wakes(&mut runs, 1);
+        assert!(runs.shows("log begins of a bell "));
+        assert_eq!(worked(&mut runs), [], "the `on` of the app still runs");
+        runs.answers("main.Net.get", &[Value::Text("one ".into())]);
+        runs.wait(0);
+        assert_eq!(worked(&mut runs), [(1, None)]);
+        assert!(runs.shows("log begins of a bell one "));
+        asks(&mut runs, 2, "Presses");
+        assert_eq!(worked(&mut runs), []);
+        runs.answers("main.Net.get", &[Value::Text("two ".into())]);
+        runs.wait(0);
+        assert_eq!(worked(&mut runs), [(2, None)]);
+        // It has no longer than what woke the app.
+        wakes(&mut runs, 3);
+        runs.wait(60_000);
+        assert_eq!(worked(&mut runs), [failed(3, "it took too long")]);
+        assert!(!runs.app.has_jobs());
+        // Without Android waiting, nobody has to stay awake.
+        runs.press("Ask");
+        runs.wait(0);
+        assert!(!runs.app.has_jobs());
+        // It waits for its turn, as the `on` still has the event before.
+        assert!(runs.shows("log begins of a bell one begins job two begins of a bell "));
+        runs.answers("main.Net.get", &[Value::Text("three ".into())]);
+        runs.wait(0);
+        let all = "log begins of a bell one begins job two begins of a bell three begins tap ";
+        assert!(runs.shows(all));
+        assert!(!runs.app.has_jobs());
+        assert_eq!(runs.phone.troubles, [""; 0]);
     }
 
     #[test]
