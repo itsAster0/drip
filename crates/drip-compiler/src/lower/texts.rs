@@ -175,7 +175,7 @@ impl<'t> Lower<'t> {
             _ if named("locked") => 3,
             _ if named("updates_state") => 4,
             _ if self.test => return None,
-            _ if named("spoken") || named("phone") => 0,
+            _ if named("spoken") || named("phone_table") => 0,
             _ if named("here") => 1,
             _ => return None,
         };

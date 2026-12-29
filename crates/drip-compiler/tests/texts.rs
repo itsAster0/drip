@@ -1710,6 +1710,26 @@ fn numbers_and_dates_follow_the_phone() {
     assert!(phone.has("१:२१ am") && phone.has("४ जून २०२६"));
 }
 
+const HOUR: &str = r#"
+state at: time? = nil
+screen Hour() {
+  if let when = at { text(when.show()) }
+  button("Now") { at = Clock.now() }
+}
+fn main() { go(Hour()) }
+"#;
+
+/// An app without translations that only shows a time still asks the phone how it writes one.
+#[test]
+fn a_time_alone_is_written_as_the_phone_does() {
+    let mut phone = Phone::new(HOUR, &[], &["en"]);
+    phone.press("Now");
+    phone.writes = vec![("en", hindi())];
+    phone.active();
+    phone.draw();
+    assert!(phone.has("९:५१ pm"), "{}", phone.window.screen);
+}
+
 /// An update over the air comes to an app build whose engine knows fewer places of the table, or more.
 #[test]
 fn the_table_of_another_engine_still_counts() {
