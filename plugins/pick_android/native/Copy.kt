@@ -4,11 +4,14 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import android.webkit.MimeTypeMap
 import drip.plugin.Error
 import drip.plugin.Image
 import drip.plugin.Photos
@@ -53,7 +56,7 @@ internal class Shelf {
             // Charge at least one disk block, even for an empty document.
             val size = maxOf(bytes, 4096L) // fixed: minimum disk block charge
             if (size > room) throw Problem(Error.Full)
-            while (used + size > room) {
+            while (used + size > room && kept.isNotEmpty()) {
                 val (old, cost) = kept.first()
                 if (!old.deleteRecursively()) throw Problem(Error.Full)
                 kept.removeFirst()
@@ -85,6 +88,13 @@ internal fun displayName(value: String?): String = buildString {
     }
 }.ifBlank { "file" }.let { if (it.all { c -> c == '.' }) "file" else it }
 
+internal fun resolveMime(reported: String?, name: String?): String {
+    val clean = reported?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    if (clean.isNotEmpty()) return clean
+    val ext = name?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    return if (ext.isNotEmpty()) MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.lowercase().orEmpty() else ""
+}
+
 internal class Copy(private val context: Context, private val limits: Limits) {
     private val resolver = context.contentResolver
     private val signal = CancellationSignal()
@@ -113,16 +123,22 @@ internal class Copy(private val context: Context, private val limits: Limits) {
 
     private fun one(uri: Uri, folder: File, index: Int, types: List<String>?, maxSide: Int, maxSize: Long): Chosen {
         checkWaiting()
-        val mime = resolver.getType(uri)?.lowercase().orEmpty()
+        val column = OpenableColumns.DISPLAY_NAME
+        val name = try {
+            resolver.query(uri, arrayOf(column), null, null, null, signal)?.use {
+                val at = it.getColumnIndex(column)
+                if (at >= 0 && it.moveToFirst()) it.getString(at) else null
+            }
+        } catch (cancelled: OperationCanceledException) {
+            throw cancelled
+        } catch (_: Exception) {
+            uri.lastPathSegment
+        }
+        checkWaiting()
+        val mime = resolveMime(resolver.getType(uri), name)
         if (!validType(mime) || (types ?: listOf("image/*")).none {
                 it == mime || it == "*/*" || it == mime.substringBefore('/') + "/*"
             }) throw Problem(Error.Failed("This file is of the wrong type"))
-        val column = OpenableColumns.DISPLAY_NAME
-        val name = resolver.query(uri, arrayOf(column), null, null, null, signal)?.use {
-            val at = it.getColumnIndex(column)
-            if (at >= 0 && it.moveToFirst()) it.getString(at) else null
-        }
-        checkWaiting()
         val file = File(folder, index.toString())
         val descriptor = resolver.openFileDescriptor(uri, "r", signal) ?: throw IOException()
         ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
@@ -135,7 +151,13 @@ internal class Copy(private val context: Context, private val limits: Limits) {
                     checkWaiting()
                     // Cloud providers can return pipes. Don't wait forever on a silent writer.
                     val slice = minOf(remaining, 200L).toInt() // fixed: wake to check cancellation
-                    if (Os.poll(watch, slice) == 0) {
+                    val ready = try {
+                        Os.poll(watch, slice)
+                    } catch (error: ErrnoException) {
+                        if (error.errno == OsConstants.EINTR) continue
+                        throw IOException("poll failed")
+                    }
+                    if (ready == 0) {
                         remaining -= slice
                         if (remaining <= 0) throw Problem(Error.TimedOut)
                         continue

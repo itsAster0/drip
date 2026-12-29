@@ -101,13 +101,13 @@ Audit of the ten Kotlin plugins against Android behaviour changes (API 26–36) 
 
 ## 9. pick
 
-| Known problem | Reference | In ours? | Plan |
+| Known problem | Reference | In ours? | Done |
 |---|---|---|---|
-| `Os.poll()` throws `ErrnoException(EINTR)` when interrupted by a signal, failing valid file reads | [Android Bionic / Linux poll](https://developer.android.com/reference/android/system/Os#poll(android.system.StructPollfd[],%20int)) | Yes (`pick_android/native/Copy.kt:142`) | Loop on `ErrnoException` with `errno == OsConstants.EINTR`, map other `ErrnoException` to `IOException` |
-| `ACTION_PICK_IMAGES` has no handler on Android Go / stripped ROMs (API 33+) | [image_picker](https://github.com/flutter/packages/blob/main/packages/image_picker/image_picker_android/CHANGELOG.md) | Yes (`pick_android/native/PickAnswer.kt:46-50`) | Check `resolveActivity(packageManager) != null` and fall back to `ACTION_OPEN_DOCUMENT` |
-| Third-party `DocumentsProvider` returns `null` or `; charset=...` from `getType()`, or throws on `DISPLAY_NAME` query | [file_picker](https://github.com/miguelpruivo/flutter_file_picker/blob/master/CHANGELOG.md) | Yes (`pick_android/native/Copy.kt:116-127`) | Strip `; params` from MIME type; catch provider query exceptions (except cancellation) and fall back to display name / extension when `getType()` is absent |
-| Empty `ClipData` alongside non-null `data.data` rejected as `"Choose at most N"` | [image_picker](https://github.com/flutter/packages/blob/main/packages/image_picker/image_picker_android/CHANGELOG.md) | Yes (`pick_android/native/PickAnswer.kt:77-80`) | Use `clip` only when `clip.itemCount > 0` |
-| Cache eviction `deleteRecursively` when OS cleared `cacheDir` | [file_picker](https://github.com/miguelpruivo/flutter_file_picker/blob/master/CHANGELOG.md) | No (`pick_android/native/Copy.kt:48-55`) — `deleteRecursively()` returns `true` if gone; add `kept.isNotEmpty()` guard | Guard loop with `kept.isNotEmpty()` |
+| `Os.poll()` throws `ErrnoException(EINTR)` when interrupted by a signal, failing valid file reads | [Android Bionic / Linux poll](https://developer.android.com/reference/android/system/Os#poll(android.system.StructPollfd[],%20int)) | Yes (`pick_android/native/Copy.kt:142`) | Fixed: retry `Os.poll` on `EINTR` and map other `ErrnoException` to `IOException` |
+| `ACTION_PICK_IMAGES` has no handler on Android Go / stripped ROMs (API 33+) | [image_picker](https://github.com/flutter/packages/blob/main/packages/image_picker/image_picker_android/CHANGELOG.md) | Yes (`pick_android/native/PickAnswer.kt:46-50`) | Fixed: check `resolveActivity(packageManager) != null` and fall back to `ACTION_OPEN_DOCUMENT` |
+| Third-party `DocumentsProvider` returns `null` or `; charset=...` from `getType()`, or throws on `DISPLAY_NAME` query | [file_picker](https://github.com/miguelpruivo/flutter_file_picker/blob/master/CHANGELOG.md) | Yes (`pick_android/native/Copy.kt:116-127`) | Fixed: strip `; params`, catch query errors (except cancellation), fall back to display-name extension when `getType()` is absent; tested |
+| Empty `ClipData` alongside non-null `data.data` rejected as `"Choose at most N"` | [image_picker](https://github.com/flutter/packages/blob/main/packages/image_picker/image_picker_android/CHANGELOG.md) | Yes (`pick_android/native/PickAnswer.kt:77-80`) | Fixed: use `clipData` only when `itemCount > 0` |
+| Cache eviction `deleteRecursively` when OS cleared `cacheDir` | [file_picker](https://github.com/miguelpruivo/flutter_file_picker/blob/master/CHANGELOG.md) | No (`pick_android/native/Copy.kt:48-55`) — `deleteRecursively()` returns `true` if gone | Added `kept.isNotEmpty()` guard |
 
 ## 10. place
 

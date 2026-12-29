@@ -47,16 +47,17 @@ class PickAnswer(private val app: App) : Pick {
         result: (List<Chosen>) -> T,
     ) {
         if (limits.bytes <= 0 || limits.reserve < 0 || limits.timeout <= 0) return call.fail(Error.Full)
-        val intent = if (types == null && Build.VERSION.SDK_INT >= 33 && limit <= MediaStore.getPickImagesMaxLimit()) {
+        val picker = if (types == null && Build.VERSION.SDK_INT >= 33 && limit <= MediaStore.getPickImagesMaxLimit()) {
             Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*").apply {
                 if (limit > 1) putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit)
-            }
+            }.takeIf { it.resolveActivity(app.context.packageManager) != null }
         } else {
-            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
-                type = if (types == null) "image/*" else types.singleOrNull() ?: "*/*"
-                if (types != null && types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
-                if (limit > 1) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
+            null
+        }
+        val intent = picker ?: Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
+            type = if (types == null) "image/*" else types.singleOrNull() ?: "*/*"
+            if (types != null && types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+            if (limit > 1) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         call.launch(intent) { status, data ->
             if (status == Activity.RESULT_CANCELED) return@launch call.done(result(emptyList()))
@@ -78,7 +79,7 @@ class PickAnswer(private val app: App) : Pick {
     }
 
     private fun addresses(data: Intent, limit: Int): List<Uri> {
-        val clip = data.clipData
+        val clip = data.clipData?.takeIf { it.itemCount > 0 }
         val count = clip?.itemCount ?: 1
         if (count !in 1..limit) throw Problem(Error.Failed("Choose at most $limit"))
         return List(count) {

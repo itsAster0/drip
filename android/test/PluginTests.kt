@@ -61,9 +61,11 @@ import plugin.downloads_android.News
 import plugin.downloads_android.Secrets
 import plugin.downloads_android.fileName
 import plugin.pick.ChosenKind
+import plugin.pick_android.Copy as PickCopy
 import plugin.pick_android.Shelf as PickShelf
 import plugin.pick_android.PickAnswer
 import plugin.pick_android.displayName
+import plugin.pick_android.resolveMime
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http.Part
@@ -974,6 +976,29 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                     reply = ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
                     check(photo()!!.contains("20971520 bytes"))
                     check(root.walk().filter { it.isFile }.all { it.length() == bytes.size.toLong() })
+
+                    // MIME parameter stripping and null-getType extension fallback over a real ContentProvider (Shelf).
+                    same("text/plain", resolveMime("text/plain; charset=utf-8", "note.bin"))
+                    same("application/pdf", resolveMime(null, "report.pdf"))
+                    val loads = Loads.of(activity.applicationContext)
+                    loads.remove("/pick-null-mime")
+                    loads.start("/pick-null-mime", Secrets(emptyMap(), "", null)) { num ->
+                        Load(num, "/pick-null-mime", "report.pdf", "App", "report.pdf", "https://a.example.com/r", emptyList(), emptyMap(), false, true, false, false, false, loadLimits)
+                    }
+                    val fakeLoad = loads.find("/pick-null-mime")!!
+                    try {
+                        loads.places.begin(fakeLoad, null)
+                        loads.places.file(fakeLoad)!!.writeBytes("%PDF-1.4\n".toByteArray())
+                        fakeLoad.type = null
+                        fakeLoad.state = State.Done
+                        val shelfUri = loads.places.address(fakeLoad)
+                        same(null, resolver.getType(shelfUri))
+                        val picked = PickCopy(activity.applicationContext, limits).read(listOf(shelfUri), listOf("application/pdf")).single()
+                        same("application/pdf", picked.mime)
+                        same("report.pdf", picked.name)
+                    } finally {
+                        loads.remove("/pick-null-mime")
+                    }
                 } finally {
                     resolver.delete(uri, null, null)
                 }
