@@ -11,10 +11,10 @@ use drip_compiler::{
     typed,
 };
 pub use index::{Index, Problem, Request, home_of};
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub struct File {
     /// As it's shown, beginning like the path that was given.
@@ -53,7 +53,7 @@ pub struct App {
     /// What a file of the app or `app.drip` lists after `targets`.
     pub targets: Vec<String>,
     /// What the check had made for types, which counts as files after the others.
-    pub made: OnceCell<Vec<Written>>,
+    pub made: OnceLock<Vec<Written>>,
 }
 
 impl App {

@@ -1,8 +1,9 @@
 //! What a failed test says about its screen.
 
 use crate::app::App;
-use drip_compiler::{Built, Half, Looked, duration, place, quoted};
+use drip_compiler::{Built, Half, Looked, Spot, duration, place, quoted};
 use drip_engine::window::{Came, PHONES, Part, Seen, Text};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// More texts than this at once help nobody.
@@ -32,8 +33,25 @@ impl Line<'_> {
     }
 }
 
+/// Looks up the source place and privacy flag of a drawn part site.
+pub trait Drawn {
+    fn drawn(&self, site: i64) -> Option<(Spot, bool)>;
+}
+
+impl Drawn for Built<'_> {
+    fn drawn(&self, site: i64) -> Option<(Spot, bool)> {
+        Built::drawn(self, site)
+    }
+}
+
+impl Drawn for HashMap<i64, (Spot, bool)> {
+    fn drawn(&self, site: i64) -> Option<(Spot, bool)> {
+        self.get(&site).copied()
+    }
+}
+
 /// The line of the app that drew this, and whether it got something private.
-pub fn drawn(app: &App, built: &Built, sites: &[i64]) -> (String, bool) {
+pub fn drawn(app: &App, built: &(impl Drawn + ?Sized), sites: &[i64]) -> (String, bool) {
     let mut calls = sites.iter().map(|&site| built.drawn(site));
     // The call of the part itself says whether it's private. One that isn't known may be.
     let private = calls.clone().next().flatten().is_none_or(|it| it.1);

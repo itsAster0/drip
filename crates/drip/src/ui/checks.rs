@@ -4,18 +4,19 @@ use super::colors::{Rgb, contrast, enough, over, rgb, whole};
 use super::settings::{Phone, Settings};
 use super::{Asked, Check, Finding};
 use crate::app::App;
-use crate::look::theme::{hex, named_color};
+use crate::look::theme::{ThemeLines, hex, named_color};
 use crate::look::{Sight, Tree};
 use crate::seen;
-use drip_compiler::{Built, ScreenPart, Spot, quoted, typed};
+use drip_compiler::{ScreenPart, Spot, quoted};
 use drip_engine::layout::{Color, Content, Id, Paragraph, Style, TextAlign, hears};
 use drip_engine::window::{Part, VEIL, extent_of, lines_of, widest_word};
+use std::collections::HashMap;
 
 /// A screen on one of the phones.
-pub struct Page<'a, 'b> {
+pub struct Page<'a> {
     pub app: &'a App,
-    pub typed: &'a typed::App,
-    pub built: &'a Built<'b>,
+    pub themes: &'a ThemeLines,
+    pub drawn: &'a HashMap<i64, (Spot, bool)>,
     pub sight: &'a Sight,
     /// What somebody can see or tap.
     pub parts: &'a [(Part, Vec<i64>, Vec<i64>)],
@@ -41,9 +42,9 @@ fn common(a: Place, b: Place) -> Option<Place> {
     (size[0] > 0 && size[1] > 0).then_some([from[0], from[1], size[0], size[1]])
 }
 
-impl<'a> Page<'a, '_> {
+impl<'a> Page<'a> {
     pub fn findings(&self) -> Vec<Finding> {
-        let tree = Tree::new(self.app, self.built, self.sight);
+        let tree = Tree::new(self.app, self.drawn, self.sight);
         let mut found = vec![];
         for check in &self.settings.checks {
             match check {
@@ -59,7 +60,7 @@ impl<'a> Page<'a, '_> {
 
     /// The screen as a check of a plugin gets it.
     pub fn asked(&self, phone: usize, test: &str) -> Asked {
-        let tree = Tree::new(self.app, self.built, self.sight);
+        let tree = Tree::new(self.app, self.drawn, self.sight);
         let (mut parts, mut spots) = (vec![], vec![]);
         for (part, own, of_text) in self.parts {
             let Some(i) = tree.at(part.node) else {
@@ -68,7 +69,7 @@ impl<'a> Page<'a, '_> {
             let shows = part.text.as_ref().and_then(|it| tree.at(it.0)).unwrap_or(i);
             let hides = [own, of_text]
                 .iter()
-                .any(|it| !it.is_empty() && seen::drawn(self.app, self.built, it).1);
+                .any(|it| !it.is_empty() && seen::drawn(self.app, self.drawn, it).1);
             let style = match tree.node(shows).and_then(|it| it.content.as_ref()) {
                 Some(Content::Text(text) | Content::Counting { words: text, .. }) => {
                     text.pieces.first().map(|it| &it.style)
@@ -107,7 +108,7 @@ impl<'a> Page<'a, '_> {
     fn spot(&self, i: usize) -> Option<Spot> {
         let mut calls = self.sight.laid[i].1.iter();
         calls.find_map(|&site| {
-            let spot = self.built.drawn(site)?.0;
+            let spot = self.drawn.get(&site)?.0;
             let own = self.app.files.get(spot.file).is_some_and(|it| !it.plugin);
             own.then_some(spot)
         })
@@ -446,8 +447,7 @@ impl<'a> Page<'a, '_> {
                 let fix = match ways.min_by(|a, b| a.0.total_cmp(&b.0)) {
                     None => "take other colours".into(),
                     Some((_, color, better, field)) => {
-                        let (app, typed) = (self.app, self.typed);
-                        match named_color(app, typed, self.sight, color, self.phone.dark) {
+                        match named_color(self.themes, self.sight, color, self.phone.dark) {
                             Some((name, Some(line))) => format!("make `{name}` {better} at {line}"),
                             // It's a colour of the language, which the app's own theme can replace.
                             Some((name, None)) => {

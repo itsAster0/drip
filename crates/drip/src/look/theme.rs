@@ -9,8 +9,8 @@ use drip_compiler::place;
 use drip_compiler::typed::{self, DeclKind, From};
 use drip_engine::layout::{Color, Content, Shown};
 use drip_engine::live::Laid;
-use std::cell::OnceCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 /// In this order.
 const GROUPS: [&str; 5] = ["colors", "dark", "space", "corners", "fonts"];
@@ -111,7 +111,7 @@ pub fn set(app: &mut App, name: &str, value: &str) -> Result<(), String> {
     for (_, _, (file, start, end)) in found {
         app.files[file].text.replace_range(start..end, value);
     }
-    app.made = OnceCell::new();
+    app.made = OnceLock::new();
     Ok(())
 }
 
@@ -373,10 +373,40 @@ pub fn json(look: &mut Look) -> String {
     )
 }
 
+/// Where each colour of a theme is declared in the app (`file:line`), keyed by `(theme, group, name)`.
+pub type ThemeLines = HashMap<(i64, String, String), String>;
+
+/// Collects the source line of every colour value declared by each theme in the app.
+pub fn theme_lines(app: &App, typed: &typed::App) -> ThemeLines {
+    let mut seen_themes = HashSet::new();
+    let mut lines = HashMap::new();
+    for (id, decl) in typed.decls.iter().enumerate() {
+        let DeclKind::Theme { values, .. } = &decl.kind else {
+            continue;
+        };
+        let number = number_of(&typed.path(id));
+        if !seen_themes.insert(number) {
+            continue;
+        }
+        let Some(file) = app.files.get(decl.file) else {
+            continue;
+        };
+        for it in values {
+            let Some(span) = it.value.block.value.as_ref().map(|v| v.span) else {
+                continue;
+            };
+            let line = format!("{}:{}", file.path, place(&file.text, span.start).0);
+            lines
+                .entry((number, it.group.clone(), it.name.clone()))
+                .or_insert(line);
+        }
+    }
+    lines
+}
+
 /// The name of a colour that a part has, and the line that says what it is now, unless that is the language.
 pub fn named_color(
-    app: &App,
-    typed: &typed::App,
+    lines: &ThemeLines,
     sight: &Sight,
     color: Color,
     dark: bool,
@@ -388,10 +418,8 @@ pub fn named_color(
         found.find(|it| named(&it.1) == placed.name)
     };
     let (group, name, found) = of("dark").filter(|_| dark).or_else(|| of("colors"))?;
-    let line = theme_of(typed, found.theme).and_then(|it| {
-        let (file, start, _) = said(typed, it, group, name)?;
-        let file = app.files.get(file)?;
-        Some(format!("{}:{}", file.path, place(&file.text, start).0))
-    });
+    let line = lines
+        .get(&(found.theme, group.clone(), name.clone()))
+        .cloned();
     Some((name.clone(), line))
 }

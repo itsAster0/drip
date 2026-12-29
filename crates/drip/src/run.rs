@@ -457,6 +457,18 @@ fn run_one(built: &Built, at: usize, want: Want, costs: bool) -> (Outcome, Seen)
 
 /// Runs the start of an app or a test for somebody who looks into it.
 pub fn run_looked(built: &Built, at: usize, want: Want, eyes: Eyes) -> (Outcome, Seen) {
+    let run = &built.runs[at];
+    run_looked_part(&built.module, &run.earlier, &run.start, want, eyes)
+}
+
+/// Same as [`run_looked`], taking only the `Sync` pieces of a built module.
+pub fn run_looked_part(
+    module: &drip_code::Checked,
+    earlier: &[String],
+    start: &str,
+    want: Want,
+    eyes: Eyes,
+) -> (Outcome, Seen) {
     drip_vm::profile::start(false);
     let mut seen = Seen {
         want,
@@ -464,12 +476,11 @@ pub fn run_looked(built: &Built, at: usize, want: Want, eyes: Eyes) -> (Outcome,
         costs: Some(vec![]),
         ..Seen::default()
     };
-    let run = &built.runs[at];
     let outcome = live::run_test(
-        &built.module,
-        &run.earlier,
-        &run.start,
-        LIMITS.for_app(built.module.settings),
+        module,
+        earlier,
+        start,
+        LIMITS.for_app(module.settings),
         &mut MadeUp { left: PAUSES },
         &mut seen,
         eyes,

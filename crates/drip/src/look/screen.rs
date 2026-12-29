@@ -3,8 +3,7 @@
 use super::{Look, Sight, view_named};
 use crate::app::App;
 use crate::json;
-use crate::seen::{self, Told};
-use drip_compiler::Built;
+use crate::seen::{self, Drawn, Told};
 use drip_engine::layout::{Color, Content, Id, Shown, WINDOW};
 use drip_engine::window::{Cost, Part, lines_of};
 use std::collections::HashMap;
@@ -21,16 +20,16 @@ struct Row {
 }
 
 /// The parts of the screen and what is around them.
-pub struct Tree<'a, 'b> {
+pub struct Tree<'a> {
     app: &'a App,
-    built: &'a Built<'b>,
+    built: &'a dyn Drawn,
     sight: &'a Sight,
     /// For each of those the one around it.
     around: Vec<Option<usize>>,
 }
 
-impl<'a, 'b> Tree<'a, 'b> {
-    pub fn new(app: &'a App, built: &'a Built<'b>, sight: &'a Sight) -> Self {
+impl<'a> Tree<'a> {
+    pub fn new(app: &'a App, built: &'a dyn Drawn, sight: &'a Sight) -> Self {
         let mut around = vec![];
         // Those that are open, from the outside in.
         let mut open: Vec<usize> = vec![];
