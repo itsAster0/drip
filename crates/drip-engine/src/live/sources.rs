@@ -262,10 +262,11 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     /// What time it is, in milliseconds since 1970. The app says so before everything else that comes from outside, and at
-    /// [`next_tick`](Self::next_tick).
+    /// [`next_tick`](Self::next_tick). Until the next one, every run reads this time.
     pub fn tick(&mut self, out: &mut impl Outside, now: i64) {
         let back = now < self.sources.now;
         self.sources.now = now;
+        self.host.clock = now;
         if back {
             // Nothing waits longer than from now on.
             for place in &mut self.sources.places {

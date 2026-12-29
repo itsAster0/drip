@@ -16,6 +16,7 @@ mod twice;
 use crate::ir::{FuncId, Place, Site};
 use crate::typed::Id;
 use drip_code::Op;
+use drip_code::host::Now;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -200,6 +201,7 @@ pub enum What {
     Forget(u16),
     Place(u16),
     Close,
+    Now(Now),
     Ask(u32),
     Tell(u32),
     Single(u32),

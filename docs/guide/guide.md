@@ -152,7 +152,7 @@ fn show_first(stops: [Stop]) {
 - `Http.post(url) else undo` reverses this event's state changes on failure and ends it. A bug such as `xs[99]` undoes changes since the last pause; `log("text")` stays. `always { sending -= 1 }` right in a function runs when that ends, also after a bug, `else undo`, a `timeout` or a closed screen (`drip guide errors`).
 
 ## What may pause where
-A call pauses when it waits for something outside, such as `Http.get(url)`, `wait(1s)` or `ask(PickDay(today))`. The build follows this through every call. `wait(until: sending < 3)` waits until a state makes it true.
+A call pauses when it waits for something outside, such as `Http.get(url)`, `wait(1s)` or `ask(PickDay(today))`. The build follows this through every call. `wait(until: sending < 3)` waits until a state makes it true. `Clock.now()`, `Random.int(1, 7)` and `Random.num()` don't pause: they work in any event and in the first value of a `state`, but not while drawing.
 
 | Where | May pause | May change state |
 |---|---|---|

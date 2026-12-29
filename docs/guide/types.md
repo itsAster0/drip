@@ -59,7 +59,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 
 ## Time
 
-- `Clock.now()` gives the current `time` and `Clock.zone()` the phone's `Zone`. `time - time` gives a `duration`, and `d / 1ms` (or `/ 1s`, `/ 1m`) a `num`. With a zone: `t.date(in: zone)` gives the `date` and `t.time_of_day(in: zone)` the `duration` since midnight. `"2026-12-24".date()` and `"2026-12-24T18:45:00Z".time()` can fail, and `"{t}"` writes them like that. From a number it's `Clock.epoch() + n * 1ms`, or `* 1s`.
+- `Clock.now()` gives the current `time` without a pause, so `state began = Clock.now()` works too. `Clock.zone()` gives the phone's `Zone`. `time - time` gives a `duration`, and `d / 1ms` (or `/ 1s`, `/ 1m`) a `num`. With a zone: `t.date(in: zone)` gives the `date` and `t.time_of_day(in: zone)` the `duration` since midnight. `"2026-12-24".date()` and `"2026-12-24T18:45:00Z".time()` can fail, and `"{t}"` writes them like that. From a number it's `Clock.epoch() + n * 1ms`, or `* 1s`.
 - For a timetable, `day.plus(days: 1)` is tomorrow and `day.plus(days: -1)` is yesterday. `day.days_until(exam)` counts calendar days and goes negative after the exam. A clock change can make a day shorter than `1d` (24 hours).
 - `day.weekday() == .Monday` checks the day. `day.weekday().show()` writes its name, `show(.Short)` the short name, and `Language.first_weekday()` tells you which day starts the week on this phone.
 

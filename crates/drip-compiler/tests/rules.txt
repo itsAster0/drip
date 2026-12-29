@@ -5155,25 +5155,25 @@ app:8:28: E060: `Paper` works only in the scope `Account`
   8 | screen Sure() -> bool over Paper { text("Hi") }
     |                            ^^^^^
   Fix: write `in Account` before the `{` of `Sure`
-=== State: `Clock.now()` is an effect and can't start a state
+=== State: the clock and a random number can start a state
 --- good
-screen Home(at: time) {
-  state day = at.date(in: Clock.zone())
-  state later: time? = nil
-  on open { later = Clock.now() }
-  text("{day.show()}")
-}
-fn main() { open(Home(Clock.now())) }
---- bad
+state opened = Clock.now()
+state dice = Random.int(1, 7)
 screen Home() {
   state started = Clock.now()
-  text("{started.date(in: Clock.zone()).show()}")
+  text("{started.date(in: Clock.zone()).show()} {dice}")
+  button("Again") { dice = Random.int(1, 7) }
 }
+fn main() { open(Home()) }
+--- bad
+state n = 1
+state again = 0 for Random.int(1, 7)
+screen Home() { text("{n} {again}") }
 --- says
-app:2:19: E051: `Clock.now` may pause, so it can't be used in the first value of a state
-  2 |   state started = Clock.now()
-    |                   ^^^^^^^^^^^
-  Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`
+app:2:21: E053: `Random.int` reads the clock or a random number, so it can't be used in what starts a state again
+  2 | state again = 0 for Random.int(1, 7)
+    |                     ^^^^^^^^^^^^^^^^
+  Fix: keep it in another `state` that an event sets, and use that
 === Views: `hold` and `action` can't share a part
 --- good
 screen Home() {
@@ -5331,3 +5331,136 @@ app:4:15: E104: This stays as it is while the function waits, because it uses no
   4 |   wait(until: now == 0)
     |               ^^^^^^^^
   Fix: wait for a `state`, such as `wait(until: running < 3)`, or for some time with `wait(300ms)`
+=== Clock: not while drawing
+--- good
+state now = Clock.now()
+on every(1s) { now = Clock.now() }
+screen Home() { text("{(now - Clock.epoch()) / 1s}") }
+--- bad
+fn left(to: time) -> duration { to - Clock.now() }
+screen Home(to: time) { text("{left(to) / 1s}") }
+--- says
+app:2:32: E052: `left` reads the clock or a random number, so it can't be used while drawing
+  2 | screen Home(to: time) { text("{left(to) / 1s}") }
+    |                                ^^^^^^^^
+  app:1:38: `left` reads the clock or a random number here, at `Clock.now`
+  1 | fn left(to: time) -> duration { to - Clock.now() }
+    |                                      ^^^^^^^^^^^
+  Fix: keep it in a `state`, which can start with it, and set that again in an event or `on every(..)`
+=== Clock: a worker gets it as an input
+--- good
+worker fn work(at: time, luck: num) -> num { (at - Clock.epoch()) / 1s * luck }
+fn go_on() { let done = work(Clock.now(), Random.num())  log("{done}") }
+--- bad
+worker fn work(at: time) -> num { (at - Clock.epoch()) / 1s * Random.num() }
+--- says
+app:1:63: E053: `Random.num` reads the clock or a random number, so it can't be used in a `worker fn`, which runs on its own thread
+  1 | worker fn work(at: time) -> num { (at - Clock.epoch()) / 1s * Random.num() }
+    |                                                               ^^^^^^^^^^^^
+  Fix: the answer of a worker comes from its inputs alone. Read it before calling the worker, and pass it in
+=== Clock: not in a `let` of a file
+--- good
+state began = Clock.now()
+--- bad
+let began = Clock.now()
+--- says
+app:1:13: E053: `Clock.now` reads the clock or a random number, so it can't be used in a `let` of a file, which the build works out
+  1 | let began = Clock.now()
+    |             ^^^^^^^^^^^
+  Fix: use a `state`, which can start with it
+=== Clock: not in a theme
+--- good
+theme Base { space { small: 8 } }
+--- bad
+theme Base { space { small: Random.num() } }
+--- says
+app:1:29: E053: `Random.num` reads the clock or a random number, so it can't be used in a theme
+  1 | theme Base { space { small: Random.num() } }
+    |                             ^^^^^^^^^^^^
+  Fix: use only constants and functions that work something out
+=== Clock: not in a rule
+--- good
+type Seat { number: int, rule number < 9, "Too high" }
+--- bad
+type Seat { number: int, rule number < Random.int(1, 9), "Too high" }
+--- says
+app:1:40: E053: `Random.int` reads the clock or a random number, so it can't be used in a rule
+  1 | type Seat { number: int, rule number < Random.int(1, 9), "Too high" }
+    |                                        ^^^^^^^^^^^^^^^^
+  Fix: a rule is about the fields alone. Look at anything else where the record is made
+=== Clock: not in a default
+--- good
+type Lesson { starts: time }
+fn new() -> Lesson { Lesson { starts: Clock.now() } }
+--- bad
+type Lesson { starts: time = Clock.now() }
+--- says
+app:1:30: E053: `Clock.now` reads the clock or a random number, so it can't be used in the default of an input or a field
+  1 | type Lesson { starts: time = Clock.now() }
+    |                              ^^^^^^^^^^^
+  Fix: leave out the default, and give it where this is used
+=== Clock: not in what `wait(until:)` waits for
+--- good
+state now = Clock.now()
+on every(1s) { now = Clock.now() }
+fn f(end: time) { wait(until: now > end) }
+--- bad
+state late = Clock.now()
+fn f() { wait(until: Clock.now() > late) }
+--- says
+app:2:22: E053: `Clock.now` reads the clock or a random number, so it can't be used in what `wait(until: ..)` waits for
+  2 | fn f() { wait(until: Clock.now() > late) }
+    |                      ^^^^^^^^^^^
+  Fix: work it out before, or keep it in a `state` that an event sets
+=== Clock: not in a word
+--- good
+type Task { name: text }
+pub word fn task(name: text, run: () -> nil) -> Task { Task { name } }
+--- bad
+type Task { name: text, at: time }
+pub word fn task(name: text, run: () -> nil) -> Task { Task { name, at: Clock.now() } }
+--- says
+app:2:73: E054: `Clock.now` reads the clock or a random number, so it can't be used in a `word fn`
+  2 | pub word fn task(name: text, run: () -> nil) -> Task { Task { name, at: Clock.now() } }
+    |                                                                         ^^^^^^^^^^^
+  Fix: do it in the block that the word gets
+=== Clock: not in a function that is kept in a value
+--- good
+type Rule { good: (time) -> bool }
+fn rule_of(from: time) -> Rule { Rule { good: at => at > from } }
+fn f() -> Rule { rule_of(Clock.now()) }
+--- bad
+type Rule { good: () -> bool }
+fn rule_of(from: time) -> Rule { Rule { good: () => Clock.now() > from } }
+--- says
+app:2:53: E053: `Clock.now` reads the clock or a random number, so it can't be used in a function that is kept in a value
+  2 | fn rule_of(from: time) -> Rule { Rule { good: () => Clock.now() > from } }
+    |                                                     ^^^^^^^^^^^
+  Fix: keep only what it needs, and call the function where that is used
+=== Clock: an answer for it has no `after:`
+--- good
+test "a" {
+  let at = Clock.epoch() + 1h
+  answer(Clock.now, at)
+  check(Clock.now() == at)
+}
+--- bad
+test "a" { answer(Clock.now, Clock.epoch() + 1h, after: 2s) }
+--- says
+app:1:57: E081: `Clock.now` answers at once, so its answer can't come later
+  1 | test "a" { answer(Clock.now, Clock.epoch() + 1h, after: 2s) }
+    |                                                         ^^
+  Fix: leave out `after:`
+=== Clock: an answer for it can't pause
+--- good
+test "a" {
+  answer(Random.int, (from, to) => to - 1)
+  check(Random.int(1, 7) == 6)
+}
+--- bad
+test "a" { answer(Random.int, (from, to) => { wait(1s)  return from }) }
+--- says
+app:1:47: E051: `wait` may pause, so it can't be used in this answer, because the clock and random numbers answer at once
+  1 | test "a" { answer(Random.int, (from, to) => { wait(1s)  return from }) }
+    |                                               ^^^^^^^^
+  Fix: work the answer out before, and use the name of the value here

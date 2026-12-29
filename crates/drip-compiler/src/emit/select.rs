@@ -513,6 +513,11 @@ impl Select<'_> {
                 outs: outs(),
                 ..Low::new(Op::Current, place)
             },
+            What::Now(now) => Low {
+                b: from.first().map(|&it| self.read(it, place)),
+                c: from.get(1).map(|&it| self.read(it, place)),
+                ..one(Op::Now, now as i32)
+            },
             What::Close => Low {
                 a: Some(self.read(from[0], place)),
                 ..Low::new(Op::Close, place)

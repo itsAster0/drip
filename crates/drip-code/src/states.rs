@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::check::{Rule, need};
+use crate::host::Now;
 use crate::{Func, Ins, Module, Op, Type};
 
 /// What is known about a register at an instruction.
@@ -162,6 +163,12 @@ impl<'a> Flow<'a> {
             | Op::KeyS
             | Op::Outer => {
                 read(regs, &[b])?;
+                self.set(regs, a, State::Owned)?;
+            }
+            Op::Now => {
+                if Now::of(k) == Some(Now::Int) {
+                    read(regs, &[b, c])?;
+                }
                 self.set(regs, a, State::Owned)?;
             }
             Op::AddI
@@ -683,6 +690,9 @@ mod tests {
             (ins(SetS, 2, SCOPE, 0, 0), &[SCOPE, 2, 3]),
             (ins(AddS, INT, SCOPE, 0, 1), &[SCOPE, INT]),
             (ins(KeyS, INT, SCOPE, 0, 0), &[SCOPE]),
+            (ins(Now, INT, TEXT, TEXT, 0), &[]),
+            (ins(Now, INT, INT, INT, 1), &[INT]),
+            (ins(Now, NUM, TEXT, TEXT, 2), &[]),
             (ins(Close, SCOPE, 0, 0, 0), &[SCOPE]),
             (ins(Open, SCOPE, 0, 0, 1), &[SCOPE + 1]),
             (ins(Ask, 1, 0, 0, 0), &[2, 3]),

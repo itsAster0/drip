@@ -29,6 +29,7 @@ interpreter, the engine and the compiler still have to be built, by this page.
 | `Forget` | Removes all that is saved for one key of a scope, which may be closed. No pause |
 | `Ask` | An effect that answers. Pauses |
 | `Tell` | An effect that only [tells](views.md#a-part-is-told-not-returned), such as a part of a view. No pause |
+| `Now` | The clock or a random number. No pause, because the engine has both ready before a run begins |
 | `NewF` `CallF` | Make a function value, call one |
 | `Single` `Together` | A `single fn`, or several functions at once. Pauses |
 | `Undo` | Everything this task changed goes back, and it goes on |
@@ -56,7 +57,8 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `Account.close()` | `Current`, then `Close` when there is one |
 | `Account.forget(number)` | `Forget`, with the inputs of `Open` |
 | `Account.current` | `Current`: a Bool and the scope |
-| `Http.get(url) else ..` | `Ask`, with the results of a `T!`. The clock, random numbers, `wait` and `ask(OtpSheet(otp))` are effects too |
+| `Http.get(url) else ..` | `Ask`, with the results of a `T!`. `wait` and `ask(OtpSheet(otp))` are effects too |
+| `Clock.now()`, `Random.int(1, 7)`, `Random.num()` | `Now`. So nothing else runs in between, and the first value of a state can have them |
 | `always { }` | The block is a value. The effect `always.begins` tells it to the engine, and at each end of the function `always.ends` comes before the call of the block |
 | `wait(until: v)` | A loop: `v`, and when it's false the effect `wait.until`, which says whether this was the first look |
 | `single fn f() in Account` | A start with `inside`. `Single` with the account as its first input |
@@ -72,7 +74,8 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app, and pauses before it gives the answer. Without an answer it is `Stop` |
 | `event { }` in a test | A hidden state with the block, and the effect `event`. Whoever runs the test starts `event`, which runs the block, and answers |
 | `happen(Push.opened, note)` in a test | The effect `happen push.Push.opened`. Whoever runs the test starts each `on` for it, as an engine does when a plugin sends something |
-| `Clock.now`, `Clock.move`, `wait` in a test | Effects. The time belongs to whoever runs the test. Because `Clock.now()` is an effect, a `state` first value can't call it (those run without pausing, before `main` or while drawing); pass `Clock.now()` into the screen when opening it, or start with `nil` and set it in `on open { }` |
+| `Clock.move`, `wait` in a test | Effects. The time belongs to whoever runs the test |
+| `Clock.now()`, `Random.int(1, 7)` in a test | A function that reads `Now`, and then gives what `answer(..)` says when there is one. It neither pauses nor counts: whoever runs the test counts, and answers the effect `reads Clock.now` for `calls(Clock.now)` |
 
 
 `docs/examples/signin.drip` needs nothing else, but its `screen`.

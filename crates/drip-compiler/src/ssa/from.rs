@@ -441,6 +441,7 @@ impl Make<'_, '_> {
             Old::Forget(kind) => What::Forget(kind),
             Old::Place(kind) => What::Place(kind),
             Old::Close => What::Close,
+            Old::Now(now) => What::Now(now),
             Old::Ask(at) => What::Ask(at as u32),
             Old::Tell(at) => What::Tell(at as u32),
             Old::Single(at) => What::Single(at as u32),

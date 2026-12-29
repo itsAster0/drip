@@ -10,6 +10,7 @@ use crate::layout::{
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
+use drip_code::host::Host;
 use drip_code::needs::without_marks;
 use drip_code::views::{Draws, Hears, Told, named};
 use std::borrow::Cow;
@@ -75,6 +76,10 @@ impl Hears for Drawing<'_> {
         if !self.0.views.works.are_open() {
             self.0.differs(cell);
         }
+    }
+
+    fn host(&mut self) -> Option<&mut Host> {
+        self.0.host()
     }
 
     fn held(&self, each: &mut dyn FnMut(Held)) {
@@ -1774,6 +1779,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 sources: None,
                 task: Some(&mut task),
                 lines: self.lines,
+                host: &mut self.host,
                 out: Some(out),
             };
             match self.vm.run(number, &mut used, &mut Drawing(here)) {

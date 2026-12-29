@@ -124,9 +124,8 @@ fn f() -> int! {
 --- module
 effect http.Http.get a.com ~ 8 -> 5
 effect wait 1 -> 0
-effect Clock.now 0 -> 1
 start main.f() = 0
-0: pauses | NewM NewM Ask http.Http.get a.com ~ JumpNot Ret 5 Ask wait Ask Clock.now Ask Clock.now JumpLeI Ret 5 GetF Ret 5
+0: pauses | NewM NewM Ask http.Http.get a.com ~ JumpNot Ret 5 Ask wait Now Now JumpLeI Ret 5 GetF Ret 5
 === `else undo` in an event and what it calls
 use http
 needs Http("a.com")

@@ -40,6 +40,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 - So a module that passes the check never ends in `wrong` (`never_wrong`): it never reads a register that holds nothing, or a
   value of another type. The results are as many as the function promised, and of those types (`results_good`).
 - An `Ask` of an effect that tells is no pause here either: the run goes on in the same step.
+- `Now` reads what the phone says. Nothing is assumed about its clock and its random numbers but their types.
 - That includes calls of functions that are values: the called one is always in the table of its type and gets inputs of its types.
 
 ## Proved about first values, defaults and orders
@@ -93,7 +94,8 @@ task runs by itself, and follows the states that the real check works out:
   to set one (`share_same`).
 - A record is never copied, so it needs no mark. All who hold it see its new fields, here and in `Run`.
 
-`drip-model share` runs modules this way. `./compare` does it with 20,000 random modules in each round, and they give the same lines.
+`drip-model share` runs modules this way. `./compare` does it with 20,000 random modules in each round, and they give the same lines. Only what
+reads the clock or a random number is left out there, about a fourth.
 
 **Between tasks, one rule is enough: what goes to a state, a note, an answer or another task gets the mark first**
 ([Others](Drip/Others.lean)). These hold for every module, also one that the check refuses, and for the same instructions:

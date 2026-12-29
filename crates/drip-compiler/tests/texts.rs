@@ -651,6 +651,7 @@ impl Phone {
 
     fn does(&mut self, what: impl FnOnce(&mut Live<Vm>, &mut Said)) {
         let mut said = Said::default();
+        self.live.host.clock = NOW;
         what(&mut self.live, &mut said);
         let mut waiting = std::collections::VecDeque::from(said.0);
         while let Some(out) = waiting.pop_front() {
@@ -663,7 +664,6 @@ impl Phone {
                     let zone = self.zone.iter().map(|&it| Value::Int(it)).collect();
                     let other = match self.live.vm.text(effect) {
                         "Phone.zone" => Some(Value::List(zone)),
-                        "Clock.now" => Some(Value::Int(NOW)),
                         _ => None,
                     };
                     if let Some(answer) = other {

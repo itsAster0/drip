@@ -106,6 +106,7 @@ effect. [The Rust loader](embed.md) also checks which other effects and instruct
 | Adding to what others can see | `AddF` 98, `AddS` 99, |
 | Registers from 256 on | `MoveW` 100, `TakeW` 101, `LendW` 102, |
 | Telling the engine | `Tell` 103, |
+| Reading the phone | `Now` 104, |
 
 ## Rules of the check
 

@@ -2,6 +2,7 @@
 //! it is for.
 
 use crate::border::{Cell, Value};
+use crate::host::Host;
 
 /// A value that the engine keeps, and gives back as it is. `ty` is the number of its type in every version.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +50,10 @@ pub trait Hears {
     /// The same for one that is a plugin's work, which [`is_for_a_plugin`](crate::needs::is_for_a_plugin) says. It gets copies, because
     /// the script goes on with its records. `scope` is the one that told it: that of the last function which is inside of one, or the app.
     fn tells_plugin(&mut self, _effect: u32, _scope: u64, _inputs: Vec<Value>) {}
+    /// The clock and the random numbers for a [`Op::Now`](crate::Op::Now). Without one, the clock is 0 and each number the least one.
+    fn host(&mut self) -> Option<&mut Host> {
+        None
+    }
     /// Every value that it still keeps. Cleanup starts from these too.
     fn held(&self, _each: &mut dyn FnMut(Held)) {}
 }

@@ -1,8 +1,9 @@
 // An app in three languages, for the tests of `Phone.language` and `Phone.zone`.
 
 state taps = 0
+state began = Clock.now()
 
-screen Home(began: time) {
+screen Home() {
   column(pad: .large, gap: 10) {
     text(tr("Good morning"), .title)
     text(tr("{taps} taps", one: "One tap"))
@@ -20,4 +21,4 @@ screen Home(began: time) {
   }
 }
 
-fn main() { open(Home(Clock.now())) }
+fn main() { open(Home()) }

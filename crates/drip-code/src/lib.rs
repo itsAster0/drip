@@ -77,7 +77,7 @@
 //!
 //! | Instruction | Steps |
 //! |---|---|
-//! | `Back`, `Loop`, `Each`, `Call`, `CallF`, `Ask`, `Tell`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
+//! | `Back`, `Loop`, `Each`, `Call`, `CallF`, `Ask`, `Tell`, `Single`, `Together`, `Open`, `Forget`, `Now` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `SortL` | With n items: n · log₂(n), rounded down before and after that, / 64, rounded down. For texts, their bytes · log₂(n) / 512 more, the same way |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
@@ -146,6 +146,12 @@
 //! A `Tell` is for an effect that [tells](Effect::tells). It goes on right away, and its inputs stay in the interpreter: see
 //! [`views::Hears::tells`]. What is the same each time isn't in a register but in [`Module::tells`], so most of them only have a few inputs
 //! or none.
+//!
+//! # Reading the phone
+//!
+//! `Now` reads the clock or a random number. It's no pause, so nothing else runs before the task goes on, and it changes nothing that others
+//! see. The clock stands still until the task pauses. See [`host::Host`], which the engine lends to each run.
+//! What draws doesn't use it, because no screen would know when to draw again. The compiler looks at that.
 
 #![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
 
@@ -168,6 +174,7 @@ mod check;
 pub mod exports;
 #[cfg(test)]
 mod ghost;
+pub mod host;
 mod more;
 pub mod needs;
 pub mod pack;
@@ -513,10 +520,13 @@ pub enum Op {
 
     /// Tells an effect something: tells[k], with the inputs that this doesn't have from a + 1 on. See "Asking the engine" above
     Tell,
+    // Reading the phone. See "Reading the phone" above
+    /// a = what [`host::Now`] number k is now. Of a random Int, b and c are its range. Uses a step
+    Now,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::Tell as u8 + 1;
+    pub const COUNT: u8 = Op::Now as u8 + 1;
 }
 
 /// A function has at most this many registers. The stack of a task has room for the largest one.

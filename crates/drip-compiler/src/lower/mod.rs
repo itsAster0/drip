@@ -180,6 +180,8 @@ pub(crate) enum Hidden {
     Late(Asked),
     /// In a test, the function that `event { }` was given.
     Event,
+    /// In a test, whether it runs already. The states of the app get their first values before.
+    Begun,
     /// In a test, what an older release saved under this name.
     Older(Rc<str>, Type),
     /// Of a `state` in a view.
@@ -1347,7 +1349,7 @@ impl<'t> Lower<'t> {
             && (last.what.pauses()
                 || matches!(
                     last.what,
-                    What::Call(_) | What::CallValue(_) | What::State(_)
+                    What::Call(_) | What::CallValue(_) | What::State(_) | What::Now(_)
                 ))
             && from.iter().all(|slot| !self.f.taken.contains(slot))
         {

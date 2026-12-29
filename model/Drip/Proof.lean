@@ -1314,6 +1314,19 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
     rw [hty] at hty'; cases hty'; exact e ▸ .int
   case ReadN =>
     exact (g.text hw.1 hc.2).bind fun _ _ => Ok.useSteps fun n => (g.steps n).put hw.2 hc.1 .num
+  case Now =>
+    obtain ⟨_, hc⟩ := hc
+    refine Ok.useSteps fun n => ?_
+    split at hc
+    · next e => simp only [e]; exact (g.steps n).put hw.2 (beq_iff_eq.mp hc) .int
+    · next e =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      have hw' := hw.1.resolve_left (by simp [e])
+      simp only [e]
+      exact ((g.steps n).int hw'.1 hc.1.2).bind fun _ _ => ((g.steps n).int hw'.2 hc.2).bind fun _ _ =>
+        (g.steps n).put hw.2 hc.1.1 .int
+    · next e => simp only [e]; exact (g.steps n).put hw.2 (beq_iff_eq.mp hc) .num
+    · cases hc
   case GetS =>
     obtain ⟨_, hc⟩ := hc
     split at hc

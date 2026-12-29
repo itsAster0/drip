@@ -546,6 +546,79 @@ test "a clock with an answer" {
   check(calls(Clock.now) == 3)
 }
 
+// The clock and random numbers give their answer at once.
+
+state sum = 0
+state spent = 0ms
+fn add_roll() { sum = sum + Random.int(1, 7) }
+fn add_time() { spent = spent + (Clock.now() - Clock.epoch()) }
+test "nothing is lost when two events add to one state" {
+  answer(Random.int, 5)
+  event { wait(1s)  add_roll()  add_time() }
+  event { wait(1s)  sum += 100  spent += 1h }
+  Clock.move(1s)
+  check(sum == 105)
+  check(spent == 1h + 1s)
+}
+
+state opened = Clock.now()
+state first_roll = Random.int(1, 7)
+scope Game(key id: int) {
+  state roll = Random.int(1, 7)
+  state luck = Random.num()
+  state began = Clock.now()
+}
+test "a first value reads the clock and random numbers" {
+  check(opened == Clock.epoch())
+  check(first_roll >= 1 && first_roll < 7)
+  wait(3s)
+  answer(Random.int, 3)
+  answer(Random.num, 0.25)
+  let game = Game.open(1)
+  check(game.roll == 3)
+  check(game.luck == 0.25)
+  check(game.began - opened == 3s)
+}
+
+screen Dice() {
+  state roll = Random.int(1, 7)
+  state from = Clock.now()
+  text("rolled {roll}, {(from - Clock.epoch()) / 1s}")
+  button("Again") { roll = Random.int(1, 7) }
+}
+test "a state of a screen begins with them" {
+  answer(Random.int, 6)
+  wait(2s)
+  open(Dice())
+  check(shows("rolled 6, 2"))
+  answer(Random.int, (from, to) => to - from)
+  wait(1s)
+  press("Again")
+  check(shows("rolled 6, 2"))
+  answer(Random.int, (from, to) => from)
+  press("Again")
+  check(shows("rolled 1, 2"))
+}
+
+state took = 0ms
+fn timed() {
+  let from = Clock.now()
+  always { took = Clock.now() - from }
+  wait(2s)
+}
+test "a clean-up reads the clock" {
+  timed()
+  check(took == 2s)
+}
+fn throw_all() -> int { Random.int(1, 7) + Random.int(1, 7) }
+test "each read counts, also in what is undone" {
+  answer(Random.int, 4)
+  event { throw_all()  goes_wrong() else undo }
+  check(calls(Random.int) == 2)
+  check(calls(Random.num) == 0)
+}
+fn goes_wrong() -> nil! { wait(1ms)  fail("no") }
+
 state got = 0
 fn take(time: duration) -> int! {
   got += 1

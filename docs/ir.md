@@ -106,7 +106,7 @@ These take turns until nothing changes any more.
 
 - `src/lower/state.rs` makes the tables: scopes, states, effects, starts and groups. Only what the code uses gets into the module.
 - What isn't written in the source is a hidden state or a function too: the last value of a `for` or an `on change`, one part of a
-  `together`, and in a test the answers, the counts and the clock. Its name says what it stands for, so a new version finds it again.
+  `together`, and in a test the answers and the counts. Its name says what it stands for, so a new version finds it again.
 - What a function gets from outside, such as the scope that it's `in`, comes before its inputs.
 - `src/build.rs` works out for each function whether it may pause or change state, also through its calls. A first value may do neither.
   When it shares a function with something that does, it gets a copy of its own.
@@ -115,6 +115,7 @@ These take turns until nothing changes any more.
   know how to read them.
 - In a test, `wait` and answered effects are pauses, but the time is made up. So a test finds what goes wrong while something else runs,
   and gives the same each time.
+- `Now` reads the clock or a random number, and is no pause. Two of them never become one, and none is left out. So the numbers of a seed stay the same.
 - The pause of an answered effect is an effect of its own, `answered Http.get`, with the time and then the inputs. So the command sees all that a test was
   asked for, and the engine knows nothing of it. Private inputs don't go along, and neither do the records that a function of the app gets,
   because they may hold half of the app.

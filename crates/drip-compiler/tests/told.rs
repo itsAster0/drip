@@ -611,7 +611,7 @@ fn frozen_ids_and_per_capability_shapes_are_guarded() {
         );
     }
     // 5. Frozen prefix check: existing IDs/codes/bits must never shift or be reused.
-    let op_prefix: Vec<(u8, &str)> = OP_DEFS[..100].iter().map(|it| (it.code, it.name)).collect();
+    let op_prefix: Vec<(u8, &str)> = OP_DEFS[..101].iter().map(|it| (it.code, it.name)).collect();
     assert_eq!(
         drip_code::caps::digest64(
             &op_prefix
@@ -621,7 +621,7 @@ fn frozen_ids_and_per_capability_shapes_are_guarded() {
                 .join(",")
         ),
         drip_code::caps::digest64(
-            "0:Int,1:IntK,2:Num,3:Bool,4:Text,5:Move,6:Take,7:Lend,8:AddI,9:SubI,10:MulI,11:DivI,12:RemI,13:AddIK,14:MulIK,15:RemIK,16:AddN,17:SubN,18:MulN,19:DivN,20:RemN,21:ToNum,22:Floor,23:ScaleN,24:MulAddN,25:EqI,26:LtI,27:LeI,28:EqN,29:LtN,30:LeN,31:EqT,32:LtT,33:EqR,34:Not,35:Jump,36:Back,37:JumpIf,38:JumpNot,39:JumpLtI,40:JumpLeI,41:JumpLtIK,42:Loop,43:Some,44:Nil,45:JumpNil,46:Call,47:Ret,48:Stop,49:New,50:NoRow,51:GetF,52:SetF,53:NewL,54:LenL,55:GetL,56:TryL,57:GetLF,58:Each,59:SumF,60:SetL,61:Push,62:Insert,63:Append,64:RemoveL,65:SortL,66:NewM,67:LenM,68:TryM,69:SetM,70:RemoveM,71:KeyM,72:Join,73:JoinL,74:LenT,75:IntT,76:NumT,77:FindT,78:CutT,79:SplitT,80:CharT,81:CodesT,82:ReadN,83:GetS,84:SetS,85:KeyS,86:Outer,87:Current,88:Open,89:Close,90:Ask,91:Single,92:Together,93:Undo,94:Quit,95:Forget,96:NewF,97:CallF,98:AddF,99:AddS"
+            "0:Int,1:IntK,2:Num,3:Bool,4:Text,5:Move,6:Take,7:Lend,8:AddI,9:SubI,10:MulI,11:DivI,12:RemI,13:AddIK,14:MulIK,15:RemIK,16:AddN,17:SubN,18:MulN,19:DivN,20:RemN,21:ToNum,22:Floor,23:ScaleN,24:MulAddN,25:EqI,26:LtI,27:LeI,28:EqN,29:LtN,30:LeN,31:EqT,32:LtT,33:EqR,34:Not,35:Jump,36:Back,37:JumpIf,38:JumpNot,39:JumpLtI,40:JumpLeI,41:JumpLtIK,42:Loop,43:Some,44:Nil,45:JumpNil,46:Call,47:Ret,48:Stop,49:New,50:NoRow,51:GetF,52:SetF,53:NewL,54:LenL,55:GetL,56:TryL,57:GetLF,58:Each,59:SumF,60:SetL,61:Push,62:Insert,63:Append,64:RemoveL,65:SortL,66:NewM,67:LenM,68:TryM,69:SetM,70:RemoveM,71:KeyM,72:Join,73:JoinL,74:LenT,75:IntT,76:NumT,77:FindT,78:CutT,79:SplitT,80:CharT,81:CodesT,82:ReadN,83:GetS,84:SetS,85:KeyS,86:Outer,87:Current,88:Open,89:Close,90:Ask,91:Single,92:Together,93:Undo,94:Quit,95:Forget,96:NewF,97:CallF,98:AddF,99:AddS,100:Now"
         ),
         "Existing opcode numbers in `OP_DEFS` changed. Opcodes are permanent: append new ones at the end and never change an existing opcode's meaning."
     );

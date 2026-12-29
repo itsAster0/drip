@@ -31,7 +31,7 @@ Every perturbation can happen on a real Android phone. A finding that can't happ
 
 | Name | What it does | Why it happens on a phone | Guardrail |
 |---|---|---|---|
-| `slow` | Holds an in-flight effect answer for a simulated delay (50ms–30s) | Slow networks, servers or disk work | Only effects that pause; `Clock.now` and `Random` stay instant |
+| `slow` | Holds an in-flight effect answer for a simulated delay (50ms–30s) | Slow networks, servers or disk work | Only effects that pause; `Clock.now` and `Random` never do. A random number without an `answer` comes from the seed of the run |
 | `order` | Delivers a later in-flight effect answer before an earlier one | Parallel requests and jobs finish in any order | Only among concurrently open calls; cancelled calls are dropped |
 | `fail` | Fails a `T!` or `T!E` call **before** the test's `answer` runs (any allowed error), or **after** it ran with its result dropped (`.TimedOut` / `.Failed`, where the call may have had an effect) | Lost signal, denial, full disk, 5xx, or a reply lost after the server took the write | Only error cases declared by the effect's error type or plugin `Sim` rule |
 | `tap` | Taps a visible enabled control again mid-request, or taps another | Impatient users tap twice or switch tabs mid-load | Never taps disabled, hidden, off-screen or covered parts; respects `exclusive` |

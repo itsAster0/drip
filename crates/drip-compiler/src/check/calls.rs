@@ -2740,9 +2740,18 @@ impl<'a> Checker<'a> {
             Type::OrError(..) if value.ty == result => value,
             _ => self.fit(value, &of, Role::Other(&role)),
         };
+        let at_once = matches!(&subject.kind, ExprKind::Fn(Target::Effect(id, at)) if self.reads_now(*id, *at));
         let after = after.map(|arg| {
             if let Some(name) = &arg.name {
                 self.mark(name.span, || Means::Word(super::marks::AFTER));
+            }
+            if at_once {
+                self.error(
+                    "E081",
+                    arg.value.span,
+                    format!("`{shown}` answers at once, so its answer can't come later"),
+                    "leave out `after:`",
+                );
             }
             let role = Role::Input("after", "answer");
             self.value(&arg.value, &Type::Duration, role)

@@ -24,6 +24,7 @@ pub use drip_code::border::APP;
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, More, Rest, Row, Start, State, Value,
 };
+use drip_code::host::Host;
 use drip_code::needs::{ANSWER, WORKER, has_block};
 use drip_code::pack::Packed;
 use drip_code::views::{Draws, Hears, Held, PLACE, Told, open_in};
@@ -372,6 +373,7 @@ struct Here<'a> {
     /// The one that runs. First values and cleanup belong to none, and change nothing.
     task: Option<&'a mut Task>,
     lines: Lines,
+    host: &'a mut Host,
     /// Nothing for cleanup, in which nothing of the app runs.
     out: Option<&'a mut dyn Outside>,
 }
@@ -431,6 +433,10 @@ impl Hears for Here<'_> {
 
     fn differs(&mut self, cell: Cell) {
         self.views.change(cell);
+    }
+
+    fn host(&mut self) -> Option<&mut Host> {
+        Some(self.host)
     }
 
     fn held(&self, each: &mut dyn FnMut(Held)) {
@@ -527,6 +533,8 @@ pub struct Live<I> {
     pub views: Views,
     sources: Sources,
     lines: Lines,
+    /// The clock and the random numbers that a run reads. [`tick`](Self::tick) sets the clock.
+    pub host: Host,
     /// Kind and target of the most recent view `on` block run, for slow-run warnings while developing.
     #[cfg(feature = "slow")]
     pub last_on: Option<(&'static str, String)>,
@@ -535,7 +543,18 @@ pub struct Live<I> {
 /// What happens from outside.
 impl<I: Interpreter + Draws> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
-    pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
+    pub fn new(vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
+        Self::with_host(vm, module, saved, Host::default(), out)
+    }
+
+    /// The same with a clock and random numbers, which the first values of its states can read already.
+    pub fn with_host(
+        mut vm: I,
+        module: Checked,
+        saved: Option<Saved>,
+        host: Host,
+        out: &mut impl Outside,
+    ) -> Self {
         let settings = module.settings;
         let mut saved = saved;
         if let Some(store) = &mut saved
@@ -565,6 +584,7 @@ impl<I: Interpreter + Draws> Live<I> {
             notes: Notes::new(),
             store: saved.map(Store::new),
             sources: Sources::new(),
+            host,
             #[cfg(feature = "slow")]
             last_on: None,
         };
@@ -837,6 +857,7 @@ impl<I: Interpreter + Draws> Live<I> {
             &mut self.store,
             &mut self.views,
             self.lines,
+            &mut self.host,
             Some(out),
         );
         if self.vm.fill(engine) > 0 {
@@ -914,6 +935,7 @@ impl<I: Interpreter + Draws> Live<I> {
             &mut self.store,
             &mut self.views,
             self.lines,
+            &mut self.host,
             None,
         );
         let more = self.vm.clean(work, engine);
@@ -981,6 +1003,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     &mut self.store,
                     &mut self.views,
                     self.lines,
+                    &mut self.host,
                     Some(out),
                 );
                 defaults.insert(func, self.vm.default_value(version, func, engine));
@@ -997,6 +1020,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     &mut self.store,
                     &mut self.views,
                     self.lines,
+                    &mut self.host,
                     Some(out),
                 );
                 let new = self.vm.turn(version, func, &old, engine);
@@ -1047,6 +1071,7 @@ fn here<'a>(
     store: &'a mut Option<Store>,
     views: &'a mut Views,
     lines: Lines,
+    host: &'a mut Host,
     out: Option<&'a mut dyn Outside>,
 ) -> Here<'a> {
     Here {
@@ -1057,6 +1082,7 @@ fn here<'a>(
         sources: None,
         task: None,
         lines,
+        host,
         out,
     }
 }
@@ -1303,6 +1329,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 sources: Some(&mut self.sources),
                 task: Some(task),
                 lines: self.lines,
+                host: &mut self.host,
                 out: Some(out),
             };
             let rest = self.vm.run(number, &mut used, &mut here);
@@ -1795,6 +1822,7 @@ impl<I: Interpreter + Draws> Live<I> {
             &mut self.store,
             &mut self.views,
             self.lines,
+            &mut self.host,
             Some(out),
         );
         let good = self.vm.open(scope, parent, kind, key, engine);

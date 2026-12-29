@@ -14,7 +14,7 @@ saved next_id = 1
 saved dark_theme = false
 saved reminders_on = true
 saved dismissed_reminders: [text] = []
-state now_time: time = Clock.epoch()
+state now_time = Clock.now()
 
 fn two_digits(n: int) -> text { if n < 10 { "0{n}" } else { "{n}" } }
 fn reminder_label(h: Habit) -> text { "{two_digits(h.reminder_hour)}:{two_digits(h.reminder_minute)}" }

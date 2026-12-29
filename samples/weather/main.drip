@@ -64,7 +64,7 @@ state goal = 560.0
 state playing = false
 /// The page goes with the clock, until somebody moves the sun.
 state live = true
-state last: time = Clock.epoch()
+state last = Clock.now()
 /// The panel with the frames is open, and what was measured last.
 state measures = false
 state measured: frames.Measured? = nil

@@ -5,10 +5,13 @@
 pub mod pressure;
 
 use drip_code::border::{self, APP, Cell, Interpreter, Value};
+use drip_code::host::{Host, Now};
 use drip_code::needs::{TELL, heard, without_hosts};
 use drip_code::pack::Packed;
 use drip_code::{Bug, Checked};
-use drip_compiler::{ANSWERED, CAME, EVENT, GAVE, HAPPEN, OLDER, ORIGINAL, duration, quoted};
+use drip_compiler::{
+    ANSWERED, CAME, EVENT, GAVE, HAPPEN, OLDER, ORIGINAL, READS, duration, quoted,
+};
 use drip_engine::live::{
     End, Fetched, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older,
 };
@@ -792,6 +795,12 @@ struct Kept<'a> {
     channel: &'a mut Option<String>,
 }
 
+/// What `calls(..)` gives for the clock or a random number.
+pub(crate) fn reads(host: &Host, name: &str) -> Value {
+    let now = name.strip_prefix(READS).and_then(Now::named);
+    Value::Int(now.map_or(0, |now| host.reads(now) as i64))
+}
+
 /// Runs one start of an app.
 fn once(
     module: Checked,
@@ -820,7 +829,8 @@ fn once(
         .filter(|name| heard(name).is_some())
         .collect();
     let mut beside = workers::module(&module).map(|it| Beside::new(it, limits));
-    let mut live = Live::new(Vm::empty(limits), module, kept.saved, &mut said);
+    let host = Host::new(time.now(*now), 0);
+    let mut live = Live::with_host(Vm::empty(limits), module, kept.saved, host, &mut said);
     live.views.warn_canvas = true;
     live.views.warn_shared = true;
     live.views.warn_scroll = true;
@@ -1026,9 +1036,9 @@ fn once(
                         let used = Value::Int(live.vm.used() as i64);
                         live.answer(&mut said, call, vec![used]);
                     }
-                    ("Clock.now", _) => {
-                        let now = Value::Int(time.now(*now));
-                        live.answer(&mut said, call, vec![now]);
+                    (name, _) if name.starts_with(READS) => {
+                        let reads = reads(&live.host, name);
+                        live.answer(&mut said, call, vec![reads]);
                     }
                     // This computer has no language to say.
                     (LANGUAGE | "Phone.zone", _) => {

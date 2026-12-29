@@ -218,14 +218,14 @@ fn main() -> text { "" }
 let began = Clock.now()
 pub fn of(shape: Shape) -> text { "pub fn a() -> int \{ 1 }\npub state count = 0" }
 --- gives
-some:1:13: E051: `Clock.now` may pause, so it can't be used in a `let` of a file, which the build works out
+some:1:13: E053: `Clock.now` reads the clock or a random number, so it can't be used in a `let` of a file, which the build works out
   1 | let began = Clock.now()
     |             ^^^^^^^^^^^
-  Fix: use a `state` and set it in an event, or write a function that works it out
-some:1:13: E051: `Clock.now` may pause, so it can't be used in a `let` of a file, which the build works out
+  Fix: use a `state`, which can start with it
+some:1:13: E053: `Clock.now` reads the clock or a random number, so it can't be used in a `let` of a file, which the build works out
   1 | let began = Clock.now()
     |             ^^^^^^^^^^^
-  Fix: use a `state` and set it in an event, or write a function that works it out
+  Fix: use a `state`, which can start with it
 
 === A bug in the plugin
 use some.of(Outing) as outing
