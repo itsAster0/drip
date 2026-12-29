@@ -115,7 +115,7 @@ pub fn build_for_prefixes<'t>(
     has: &'t dyn Fn(Id, usize) -> bool,
     has_asset: &'t dyn Fn(&str) -> bool,
     has_cap: &'t dyn Fn(&str) -> bool,
-    prefix: &'t dyn Fn(Id, usize, &crate::typed::Call, Place) -> usize,
+    prefix: &'t dyn Fn(Id, usize, &crate::core_tree::Call, Place) -> usize,
 ) -> Result<Built<'t>, Vec<Error>> {
     let waits = crate::explains::waits_for_itself(app);
     if !waits.is_empty() {

@@ -1,9 +1,6 @@
 //! Values: constants, signs, texts, records and what one type becomes as another.
 
-use super::blocks::is_nil;
 use super::*;
-use crate::check::walk::{Part, in_block, in_expr};
-use crate::tree::{Binary, Unary};
 use drip_code::border::Value;
 
 impl<'t> Lower<'t> {
@@ -169,11 +166,11 @@ impl<'t> Lower<'t> {
                 );
                 self.zeros(&ty)
             }
+            ExprKind::Later(what) => self.later(what, value.span, &ty),
             ExprKind::Nil => self.zeros(&ty),
             ExprKind::Bool(value) => vec![self.bool(*value)],
-            ExprKind::Int(value) | ExprKind::Duration(value) => vec![self.int(*value)],
+            ExprKind::Int(value) => vec![self.int(*value)],
             ExprKind::Num(value) => vec![self.num(*value)],
-            ExprKind::Color(value) => vec![self.int(i64::from(*value))],
             ExprKind::Text(pieces) => vec![self.text(pieces)],
             ExprKind::Local(local) if let Some(state) = self.local_state(*local) => {
                 self.read_state(&state, None)
@@ -223,7 +220,6 @@ impl<'t> Lower<'t> {
                 }
             },
             ExprKind::Field(of, field) => self.field(of, *field),
-            ExprKind::Raw(of) | ExprKind::New(of) => self.expr(of),
             ExprKind::Message(of) => {
                 let Type::Named(kind, _) = self.ty(&of.ty) else {
                     return vec![self.text_of("")];
@@ -289,11 +285,11 @@ impl<'t> Lower<'t> {
                 }
                 vec![map]
             }
-            ExprKind::Unary(Unary::Not, of) => {
+            ExprKind::Not(of) => {
                 let slots = self.expr_as(of, &Type::Bool);
                 vec![self.act(Op::Not, Raw::Bool, &slots)]
             }
-            ExprKind::Unary(Unary::Minus, of) => {
+            ExprKind::Minus(of) => {
                 let slots = self.expr_as(of, &ty);
                 if ty == Type::Num {
                     let zero = self.num(-0.0);
@@ -303,15 +299,22 @@ impl<'t> Lower<'t> {
                     vec![self.act(Op::SubI, Raw::Int, &[zero, slots[0]])]
                 }
             }
-            ExprKind::Binary(with, left, right) => self.binary(value, *with, left, right, &ty),
+            ExprKind::Sign(with, left, right) => {
+                let (l, r) = (self.ty(&left.ty), self.ty(&right.ty));
+                let both = self.operands(&[(left, &l), (right, &r)]);
+                let [a, b] = <[_; 2]>::try_from(both).expect("two went in");
+                self.sign(*with, (a, &l), (b, &r), &ty)
+            }
+            ExprKind::Range(from, to) => {
+                let both = self.operands(&[(from, &Type::Int), (to, &Type::Int)]);
+                self.call_language("range", &[], both.concat(), &ty)
+            }
+            ExprKind::Check(test) => {
+                self.check(test, value.span);
+                vec![]
+            }
             ExprKind::Small { inputs, body } => vec![self.small(inputs.to_vec(), body, &ty)],
-            ExprKind::If {
-                branches,
-                otherwise,
-            } => self.joined(&ty, |lower, slots, done| {
-                lower.if_(branches, otherwise.as_ref(), Some((slots, &ty)));
-                lower.jump(done);
-            }),
+            ExprKind::If { test, yes, no } => self.choice(test, yes, no, &ty),
             ExprKind::Match { value, arms } => self.joined(&ty, |lower, slots, done| {
                 lower.arms(value, arms, &mut |lower, body| {
                     lower.branch_body(body, Some((slots, &ty)));
@@ -322,22 +325,13 @@ impl<'t> Lower<'t> {
                 self.fail(why, *pass, message.as_deref(), value.span);
                 vec![]
             }
-            ExprKind::ToNum(of) | ExprKind::Some(of) => self.expr_as(of, &ty),
-            ExprKind::Open(of) => {
-                let from = self.ty(&of.ty);
-                let slots = self.expr(of);
-                let (there, missing) = (self.block(), self.block());
-                let inner = self.is_there(&slots, &from, there, missing);
-                self.begin(missing);
-                self.stop("A value that was there is `nil`");
-                self.begin(there);
-                self.inside(slots, &from, &ty, inner)
+            ExprKind::Stop(why) => {
+                self.stop(why.clone());
+                vec![]
             }
+            ExprKind::As(of) => self.expr_as(of, &ty),
             ExprKind::Source { .. } => self.later("A source as a value", value.span, &ty),
-            ExprKind::LocalSource { .. } => self.later("Sources in a view", value.span, &ty),
-            ExprKind::Has(effect, part) => vec![self.bool(self.has(*effect, *part))],
-            ExprKind::HasAsset(kind, name) => vec![self.bool(self.has_asset(*kind, name))],
-            ExprKind::HasCap(name) => vec![self.bool(self.has_cap(name))],
+            ExprKind::Has(has) => vec![self.bool(self.build_has(has))],
             ExprKind::Look(part, name) => vec![self.look_name(*part, name)],
             ExprKind::ThemeValue(group, name) => self.theme_value(group, name, &ty),
             ExprKind::Current(id) => self.current(*id),
@@ -367,20 +361,14 @@ impl<'t> Lower<'t> {
         let DeclKind::Let(value) = &decl.kind else {
             return self.later("This", span, ty);
         };
-        if let (true, Some(literal)) = (
-            value.body.block.statements.is_empty(),
-            &value.body.block.value,
-        ) && match &literal.kind {
-            ExprKind::Text(pieces) => pieces.iter().all(|it| matches!(it, Piece::Text(_))),
-            kind => matches!(
-                kind,
-                ExprKind::Int(_)
-                    | ExprKind::Num(_)
-                    | ExprKind::Bool(_)
-                    | ExprKind::Duration(_)
-                    | ExprKind::Color(_)
-            ),
-        } {
+        let body = value.body.core(self.app);
+        if let (true, Some(literal)) = (body.block.statements.is_empty(), &body.block.value)
+            && (written(literal).is_some()
+                || matches!(
+                    literal.kind,
+                    ExprKind::Int(_) | ExprKind::Num(_) | ExprKind::Bool(_)
+                ))
+        {
             // The literal's span belongs to its declaration, even in a generated caller.
             let caller = std::mem::replace(&mut self.f.place.file, decl.file);
             let slots = self.expr_as(literal, ty);
@@ -501,7 +489,7 @@ impl<'t> Lower<'t> {
 
     /// The function and the number of a `n.show()`.
     fn shows_int(&self, value: &'t Expr) -> Option<(Id, &'t Expr)> {
-        let (id, n) = crate::check::shows_int(value)?;
+        let (id, n) = shows_int(value)?;
         self.is_language(id, "show").then_some((id, n))
     }
 
@@ -662,11 +650,12 @@ impl<'t> Lower<'t> {
     /// The default of an input or a field, which knows only the names outside of functions.
     pub(super) fn default(
         &mut self,
-        body: &'t Body,
+        body: &'t crate::typed::Body,
         owner: Id,
         of: &Rc<[Type]>,
         want: &Type,
     ) -> Vec<Slot> {
+        let body = body.core(self.app);
         let Some(value) = &body.block.value else {
             return self.zeros(want);
         };
@@ -690,44 +679,6 @@ impl<'t> Lower<'t> {
 
     // Signs.
 
-    fn binary(
-        &mut self,
-        whole: &'t Expr,
-        with: Binary,
-        left: &'t Expr,
-        right: &'t Expr,
-        ty: &Type,
-    ) -> Vec<Slot> {
-        match with {
-            Binary::And | Binary::Or => self.truth(|lower, yes, no| lower.test_of(whole, yes, no)),
-            Binary::Equal | Binary::NotEqual if is_nil(left) || is_nil(right) => {
-                self.truth(|lower, yes, no| lower.test_of(whole, yes, no))
-            }
-            Binary::OrElse => {
-                let from = self.ty(&left.ty);
-                self.joined(ty, |lower, out, done| {
-                    let slots = lower.expr(left);
-                    let (there, missing) = (lower.block(), lower.block());
-                    let inner = lower.is_there(&slots, &from, there, missing);
-                    lower.begin(there);
-                    let slots = lower.inside(slots, &from, ty, inner);
-                    lower.copy_all(&slots, out);
-                    lower.jump(done);
-                    lower.begin(missing);
-                    let slots = lower.expr_as(right, ty);
-                    lower.copy_all(&slots, out);
-                    lower.jump(done);
-                })
-            }
-            _ => {
-                let (l, r) = (self.ty(&left.ty), self.ty(&right.ty));
-                let both = self.operands(&[(left, &l), (right, &r)]);
-                let [a, b] = <[_; 2]>::try_from(both).expect("two went in");
-                self.sign(with, (a, &l), (b, &r), ty)
-            }
-        }
-    }
-
     /// The `bool` for which of two blocks a test goes to.
     fn truth(&mut self, test: impl FnOnce(&mut Self, BlockId, BlockId)) -> Vec<Slot> {
         self.joined(&Type::Bool, |lower, out, done| {
@@ -745,14 +696,14 @@ impl<'t> Lower<'t> {
     /// What a sign gives for two values that are worked out already.
     pub(super) fn sign(
         &mut self,
-        with: Binary,
+        with: Sign,
         (left, l): (Vec<Slot>, &Type),
         (right, r): (Vec<Slot>, &Type),
         ty: &Type,
     ) -> Vec<Slot> {
-        if matches!(with, Binary::Equal | Binary::NotEqual) {
+        if matches!(with, Sign::Equal | Sign::NotEqual) {
             let same = self.same(&left, l, &right, r);
-            return vec![if with == Binary::Equal {
+            return vec![if with == Sign::Equal {
                 same
             } else {
                 self.act(Op::Not, Raw::Bool, &[same])
@@ -764,10 +715,10 @@ impl<'t> Lower<'t> {
         };
         let (a, b) = (*a, *b);
         if let Some((less, first, second)) = match with {
-            Binary::Less => Some((true, a, b)),
-            Binary::LessEqual => Some((false, a, b)),
-            Binary::More => Some((true, b, a)),
-            Binary::MoreEqual => Some((false, b, a)),
+            Sign::Less => Some((true, a, b)),
+            Sign::LessEqual => Some((false, a, b)),
+            Sign::More => Some((true, b, a)),
+            Sign::MoreEqual => Some((false, b, a)),
             _ => None,
         } {
             let op = match (l, less) {
@@ -784,23 +735,22 @@ impl<'t> Lower<'t> {
             return vec![self.act(op, Raw::Bool, &[first, second])];
         }
         let op = match (with, l, r) {
-            (Binary::Range, ..) => return self.call_language("range", &[], vec![a, b], ty),
-            (Binary::Rem, Type::Num, _) => Op::RemN,
-            (Binary::Add, Type::Num, Type::Num) => Op::AddN,
-            (Binary::Sub, Type::Num, Type::Num) => Op::SubN,
-            (Binary::Mul, Type::Num, Type::Num) => Op::MulN,
-            (Binary::Div, Type::Num, Type::Num) => Op::DivN,
-            (Binary::Add, ..) => Op::AddI,
-            (Binary::Sub, ..) => Op::SubI,
-            (Binary::Rem, ..) => Op::RemI,
-            (Binary::Mul, Type::Int, Type::Int) => Op::MulI,
+            (Sign::Rem, Type::Num, _) => Op::RemN,
+            (Sign::Add, Type::Num, Type::Num) => Op::AddN,
+            (Sign::Sub, Type::Num, Type::Num) => Op::SubN,
+            (Sign::Mul, Type::Num, Type::Num) => Op::MulN,
+            (Sign::Div, Type::Num, Type::Num) => Op::DivN,
+            (Sign::Add, ..) => Op::AddI,
+            (Sign::Sub, ..) => Op::SubI,
+            (Sign::Rem, ..) => Op::RemI,
+            (Sign::Mul, Type::Int, Type::Int) => Op::MulI,
             // A `duration` by a number, or by another one.
-            (Binary::Mul | Binary::Div, ..) => {
+            (Sign::Mul | Sign::Div, ..) => {
                 let (a, b) = (
                     self.adapt(left, l, &Type::Num)[0],
                     self.adapt(right, r, &Type::Num)[0],
                 );
-                let op = if with == Binary::Mul {
+                let op = if with == Sign::Mul {
                     Op::MulN
                 } else {
                     Op::DivN
@@ -963,5 +913,16 @@ impl<'t> Lower<'t> {
             *first = slot;
         }
         slots
+    }
+}
+
+/// The function and the number of a call like `n.show()`.
+fn shows_int(value: &Expr) -> Option<(Id, &Expr)> {
+    let ExprKind::Call(call) = &value.kind else {
+        return None;
+    };
+    match (&call.to, &*call.inputs) {
+        (Target::Decl(id), [Some(n)]) if n.ty == Type::Int => Some((*id, n)),
+        _ => None,
     }
 }

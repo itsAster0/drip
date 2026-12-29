@@ -188,8 +188,8 @@ they hold in every order of steps, are in [live.md](live.md). Step 2 builds them
 ## From source to instructions
 
 ```
-source -> tree -> tree with types -> IR -> better IR -> instructions for each engine   (over the air)
-                                                     -> Rust source                   (inside the app)
+source -> tree -> tree with types -> core tree -> IR -> better IR -> instructions for each engine   (over the air)
+                                                                  -> Rust source                   (inside the app)
 ```
 
 The IR is a list of small typed steps in blocks. Each value is set once. Each step knows its place in the source, and

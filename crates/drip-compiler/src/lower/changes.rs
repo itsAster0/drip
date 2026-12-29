@@ -1,7 +1,6 @@
 //! `x = 1`, `x += 1` and what changes a list or a map.
 
 use super::*;
-use crate::tree::Binary;
 
 /// Something that can be set, after what says where it is was worked out.
 enum Spot {
@@ -158,13 +157,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    pub(super) fn set(
-        &mut self,
-        to: &'t Expr,
-        with: Option<Binary>,
-        value: &'t Expr,
-        handler: Option<&'t Handler>,
-    ) {
+    pub(super) fn set(&mut self, to: &'t Expr, with: Option<Sign>, value: &'t Expr) {
         let ty = self.ty(&to.ty);
         let later = self.sets(value);
         let Some(spot) = self.spot(to, later) else {
@@ -172,8 +165,8 @@ impl<'t> Lower<'t> {
             self.expr(value);
             return;
         };
-        let slots = match (with, handler) {
-            (Some(with), _) => {
+        let slots = match with {
+            Some(with) => {
                 // What is there is read last, so that nothing is lost that others changed while the value was worked out.
                 let right = self.ty(&value.ty);
                 let slots = self.expr(value);
@@ -188,21 +181,17 @@ impl<'t> Lower<'t> {
                 let before = self.at_spot(&spot, &ty);
                 self.sign(with, (before, &ty), (slots, &right), &ty)
             }
-            (None, Some(handler)) => {
-                let (slots, got) = self.handled(value, handler);
-                self.adapt(slots, &got, &ty)
-            }
-            (None, None) => self.expr_as(value, &ty),
+            None => self.expr_as(value, &ty),
         };
         self.put(&spot, &ty, slots);
     }
 
     /// `+=` or `-=` of a number that others can see. One instruction does it, so that `else undo` can take back just that.
-    fn added(&mut self, spot: &Spot, with: Binary, ty: &Type, by: &[Slot]) -> bool {
-        let less = with == Binary::Sub;
+    fn added(&mut self, spot: &Spot, with: Sign, ty: &Type, by: &[Slot]) -> bool {
+        let less = with == Sign::Sub;
         let numbers = [self.raw(Raw::Int), self.raw(Raw::Num)];
         let is_number = matches!(*self.slots(ty), [raw] if numbers.contains(&raw));
-        if !is_number || !less && with != Binary::Add {
+        if !is_number || !less && with != Sign::Add {
             return false;
         }
         match spot {

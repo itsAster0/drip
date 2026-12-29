@@ -502,14 +502,12 @@ impl<'a> Checker<'a> {
             };
             let body = self.within(id, |c| {
                 let value = c.look_value(tree, &ty, &name.text);
-                Body {
-                    locals: std::mem::take(&mut c.ctx.locals),
-                    block: Block {
-                        statements: vec![],
-                        span: tree.span,
-                        value: Some(Box::new(value)),
-                    },
-                }
+                let block = Block {
+                    statements: vec![],
+                    span: tree.span,
+                    value: Some(Box::new(value)),
+                };
+                Body::new(std::mem::take(&mut c.ctx.locals), block)
             });
             values.push(ThemeValue {
                 group: group.clone(),
@@ -788,6 +786,7 @@ impl<'a> Checker<'a> {
             name,
             screen,
             entries,
+            core: Default::default(),
         }
     }
 

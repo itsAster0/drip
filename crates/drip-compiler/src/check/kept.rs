@@ -738,10 +738,7 @@ pub(super) fn add_places(
                     saved: Some(it.place),
                     value: Value {
                         ty,
-                        body: Body {
-                            locals: vec![],
-                            block,
-                        },
+                        body: Body::new(vec![], block),
                     },
                     restart: None,
                 },

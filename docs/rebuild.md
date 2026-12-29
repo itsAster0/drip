@@ -7,7 +7,7 @@ pass.
 | Step | What | State |
 |---|---|---|
 | 1 | One graph of calls | done |
-| 2 | A small core tree | |
+| 2 | A small core tree | done |
 | 3 | The language, cleaned once | |
 | 4 | Values that are set once, and no limit of registers | |
 | 5 | How the compiler talks to the engine | |
@@ -34,9 +34,12 @@ counts as before.
 Between the tree with types and the steps comes a smaller tree. Shorthand is taken apart on the way there, so new syntax
 changes nothing behind it. `drip check`, `drip test` and `drip build` all go through it, so they find the same mistakes.
 
-- [ ] The core tree, and one way into it
-- [ ] Lowering reads only the core tree
-- [ ] The three commands give the same mistakes for the same source, with a test that compares them
+- [x] [The core tree](ir.md#the-core-tree), and one way into it
+- [x] Lowering reads only the core tree
+- [x] The three commands give the same mistakes for the same source, with a test that compares them
+
+Loops and tests take the same number of instructions as before. Mate's module is 0.3 % larger, because a view now keeps the answer
+of `a ?? b` with a long search in it, as it already did for an `if let`.
 
 ## 3. The language, cleaned once
 

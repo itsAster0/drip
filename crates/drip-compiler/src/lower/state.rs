@@ -1,7 +1,6 @@
 //! State, scopes, effects and what the engine starts. `docs/events.md` says what each becomes.
 
 use super::*;
-use crate::check::walk::{Part, each_expr};
 
 impl<'t> Lower<'t> {
     // What the engine starts.
@@ -10,7 +9,7 @@ impl<'t> Lower<'t> {
     pub(super) fn root(&mut self, id: Id) -> (FuncId, String) {
         let func = match &self.app.decls[id].kind {
             DeclKind::Test(_) | DeclKind::Always(_) => self.function(Key::Test(id, 0)),
-            DeclKind::On(On { event, .. }) => match event {
+            DeclKind::On(on) => match &on.core(self.app).event {
                 Event::Effect(effect, at) => {
                     let effect_name = self.effect_name(*effect, *at);
                     let ty = self.sent(*effect, *at).clone();
@@ -85,7 +84,10 @@ impl<'t> Lower<'t> {
         let DeclKind::Test(body) = &self.app.decls[id].kind else {
             return vec![];
         };
-        let all = body.earlier(self.names["earlier"][0]).count();
+        let all = body
+            .core(self.app)
+            .earlier(self.names["earlier"][0])
+            .count();
         let run = self.function(Key::Run(id, 0));
         let name = self.tables.starts[self.start_at[&run]].name.clone();
         let start = |part| {
@@ -116,10 +118,10 @@ impl<'t> Lower<'t> {
         let app = self.app;
         let mut funcs = vec![];
         for (id, decl) in app.decls.iter().enumerate() {
-            let DeclKind::On(On { event, .. }) = &decl.kind else {
+            let DeclKind::On(on) = &decl.kind else {
                 continue;
             };
-            match event {
+            match &on.core(app).event {
                 Event::Value(value) if self.changing(value).is_some() => {
                     funcs.push(self.after_start(id).1);
                 }
@@ -317,6 +319,7 @@ impl<'t> Lower<'t> {
         let DeclKind::On(on) = &app.decls[decl].kind else {
             unreachable!("only an `on` is asked for like this");
         };
+        let on = on.core(app);
         self.start_decl(id, decl, &on.body.locals);
         self.gives(&Type::Nil);
         if let Event::Value(value) = &on.event
@@ -384,10 +387,8 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
         self.begin(no);
         let scope = self.f.code.scope.map(|(_, slot)| slot);
-        if let DeclKind::On(On {
-            event: Event::Value(event),
-            ..
-        }) = &app.decls[decl].kind
+        if let DeclKind::On(on) = &app.decls[decl].kind
+            && let Event::Value(event) = &on.core(app).event
             && let Some(time) = self.event_input(event, "change", 1)
         {
             // It starts to wait again until the value stayed the same for this long.
@@ -421,6 +422,7 @@ impl<'t> Lower<'t> {
                 self.give(vec![]);
             }
             DeclKind::On(on) => {
+                let on = on.core(app);
                 self.f.code.locals = &on.body.locals;
                 self.body(&on.body.block);
             }
@@ -475,14 +477,15 @@ impl<'t> Lower<'t> {
                 }
                 self.default(body, decl, &[].into(), want)
             }
-            DeclKind::On(On {
-                event: Event::Value(event),
-                body,
-            }) => {
-                self.f.code.locals = &body.locals;
-                match self.changing(event) {
-                    Some(value) => self.expr_as(value, want),
-                    None => self.zeros(want),
+            DeclKind::On(on) => {
+                let on = on.core(self.app);
+                self.f.code.locals = &on.body.locals;
+                match &on.event {
+                    Event::Value(event) if self.changing(event).is_some() => {
+                        let value = self.changing(event).expect("it was just there");
+                        self.expr_as(value, want)
+                    }
+                    _ => self.zeros(want),
                 }
             }
             _ => unreachable!("nothing else has a last value"),
@@ -493,7 +496,7 @@ impl<'t> Lower<'t> {
 
     /// The type of a state as the source has it.
     fn state_type(&self, state: &Hidden) -> Type {
-        let body = |body: &Body| match &body.block.value {
+        let body = |body: &crate::typed::Body| match &body.block.value {
             Some(value) => value.ty.clone(),
             None => Type::Nil,
         };
@@ -517,12 +520,12 @@ impl<'t> Lower<'t> {
                         ty
                     }
                 }
-                DeclKind::On(On {
-                    event: Event::Value(event),
-                    ..
-                }) => self
-                    .changing(event)
-                    .map_or(Type::Nil, |value| value.ty.clone()),
+                DeclKind::On(on) => match &on.core(self.app).event {
+                    Event::Value(event) => self
+                        .changing(event)
+                        .map_or(Type::Nil, |value| value.ty.clone()),
+                    _ => Type::Nil,
+                },
                 _ => Type::Nil,
             },
             Hidden::Source(id, own) => self.source_state(*id, *own).0,
@@ -984,7 +987,7 @@ impl<'t> Lower<'t> {
         }
         let name = arg.and_then(|expr| {
             let mut seen = HashSet::new();
-            const_text(self.app, expr, &|cond| self.known_has(cond), &mut seen)
+            crate::assets::const_text(self.app, expr, &|test| self.known(test), &mut seen)
         });
         if kind == AssetKind::Font
             && let Some(ref family) = name
@@ -1040,7 +1043,9 @@ impl<'t> Lower<'t> {
         let here = self.app.decls.iter();
         let here = here.filter(|decl| decl.file == home).filter_map(of);
         let values = here.flatten().filter_map(|body| body.block.value.as_ref());
-        let mut hosts: Vec<&str> = values.filter_map(|value| written(value)).collect();
+        let mut hosts: Vec<&str> = values
+            .filter_map(|value| crate::typed::written(value))
+            .collect();
         hosts.sort_unstable();
         hosts.dedup();
         hosts
@@ -1097,7 +1102,7 @@ impl<'t> Lower<'t> {
             let constant = match value {
                 None => s.value.number(),
                 Some(expr) => match expr.kind {
-                    ExprKind::Int(n) | ExprKind::Duration(n) => Some(n),
+                    ExprKind::Int(n) => Some(n),
                     _ => written(expr).map(|text| text.chars().count() as i64),
                 },
             };
@@ -1426,7 +1431,7 @@ impl<'t> Lower<'t> {
         self.jump(head);
         self.f.func.blocks[head].again = true;
         self.begin(head);
-        self.test_of(until, done, sleep);
+        self.test_in(until, done, sleep);
         self.begin(sleep);
         self.ask("wait.until".into(), vec![first], &Type::Nil);
         let no = self.bool(false);
@@ -1636,7 +1641,7 @@ impl<'t> Lower<'t> {
             let (DeclKind::Test(body) | DeclKind::Always(body)) = &self.app.decls[id].kind else {
                 continue;
             };
-            each_expr(Part::Block(&body.block), &mut |value| {
+            each_expr(Part::Block(&body.core(self.app).block), &mut |value| {
                 if let ExprKind::Call(call) = &value.kind
                     && matches!(call.to, Target::Answer | Target::Calls)
                     && let Some(Some(Expr {

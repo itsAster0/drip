@@ -2,6 +2,7 @@
 
 use drip_code::caps::{LookDef, SettingDef, WhenDef};
 use drip_compiler::SavedType;
+use drip_compiler::core_tree::{Expr, ExprKind, Piece};
 use drip_compiler::native::Phone;
 use drip_compiler::typed::{self, App, DeclKind, EffectKind, From, Id, Input, opens};
 use drip_engine::release::{Feature, Field, Kind, List, Look, Shape, Type};
@@ -299,31 +300,25 @@ fn named(list: &mut List, app: &App, id: Id, of: &[typed::Type]) -> String {
 }
 
 /// Settings already have their literal values here. Never drop a computation.
-pub fn at_default(input: &Input, given: Option<&typed::Expr>) -> bool {
+pub fn at_default(app: &App, input: &Input, given: Option<&Expr>) -> bool {
     let Some(body) = input.default.get() else {
         return false;
     };
-    let Some(value) = body.block.value.as_deref() else {
+    let block = &body.core(app).block;
+    let Some(value) = block.value.as_deref() else {
         return false;
     };
-    if !body.block.statements.is_empty() {
-        return false;
-    }
-    same_plain(value, given.unwrap_or(value))
+    block.statements.is_empty() && same_plain(value, given.unwrap_or(value))
 }
 
-fn same_plain(value: &typed::Expr, other: &typed::Expr) -> bool {
-    use typed::{
-        ExprKind::{Bool, Case, Color, Duration, Int, List, Map, Nil, Num, Text},
-        Piece,
-    };
+fn same_plain(value: &Expr, other: &Expr) -> bool {
+    use ExprKind::{As, Bool, Case, Int, List, Map, Nil, Num, Text};
     match (&value.kind, &other.kind) {
-        (typed::ExprKind::Some(a), typed::ExprKind::Some(b)) => same_plain(a, b),
+        (As(a), As(b)) => same_plain(a, b),
         (Nil, Nil) => true,
         (Bool(a), Bool(b)) => a == b,
-        (Int(a), Int(b)) | (Duration(a), Duration(b)) => a == b,
+        (Int(a), Int(b)) => a == b,
         (Num(a), Num(b)) => a.to_bits() == b.to_bits(),
-        (Color(a), Color(b)) => a == b,
         (List(a), List(b)) => a.is_empty() && b.is_empty(),
         (Map(a), Map(b)) => a.is_empty() && b.is_empty(),
         (Text(a), Text(b)) => {

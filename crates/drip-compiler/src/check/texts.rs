@@ -183,7 +183,7 @@ fn value_in(piece: &Piece) -> Option<&Expr> {
 }
 
 /// The function and the number of a call such as `n.show()`, which has only an `int`.
-pub(crate) fn shows_int(value: &Expr) -> Option<(Id, &Expr)> {
+fn shows_int(value: &Expr) -> Option<(Id, &Expr)> {
     let ExprKind::Call(call) = &value.kind else {
         return None;
     };

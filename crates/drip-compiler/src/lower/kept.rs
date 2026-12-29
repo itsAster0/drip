@@ -4,9 +4,9 @@
 //! Only work with a loop is kept, because a test and four states cost more than anything short. Nobody can see whether an answer was
 //! kept, so what makes records isn't: a record is only like itself.
 
+use super::blocks::is_truth;
 use super::sources::Own;
 use super::*;
-use crate::check::walk::{Part, each_expr, in_block, in_expr};
 use crate::improve::{Improvement, is_on};
 use std::collections::BTreeMap;
 
@@ -102,18 +102,20 @@ impl<'t> Lower<'t> {
             return false;
         }
         let mut found = false;
-        each_expr(Part::Block(&body.block), &mut |value| {
+        each_expr(Part::Block(&body.core(app).block), &mut |value| {
             found = found || self.is_long_work(value);
         });
         found
     }
 
     fn is_long_work(&mut self, value: &'t Expr) -> bool {
-        if !matches!(
-            value.kind,
-            ExprKind::Call(_) | ExprKind::If { .. } | ExprKind::Match { .. }
-        ) || !self.can_stay(&value.ty, 0)
-        {
+        let is_one = match &value.kind {
+            ExprKind::Call(_) | ExprKind::Match { .. } => true,
+            // Only the long parts of a test are kept, so that a short one that changes doesn't work them out again.
+            ExprKind::If { yes, no, .. } => !is_truth(yes, no),
+            _ => false,
+        };
+        if !is_one || !self.can_stay(&value.ty, 0) {
             return false;
         }
         let work = self.work_of(value);
@@ -283,7 +285,7 @@ impl<'t> Lower<'t> {
     fn comes_from(&mut self, value: &'t Expr, from: &mut From<'t>) -> bool {
         let mut locals = vec![];
         each_expr(Part::Expr(value), &mut |value| {
-            if let ExprKind::Local(local) | ExprKind::LocalSource { of: local, .. } = &value.kind {
+            if let ExprKind::Local(local) = &value.kind {
                 locals.push(*local);
             }
         });
@@ -442,7 +444,7 @@ impl<'t> Lower<'t> {
         let Some(body) = &function.body else {
             return if own { LITTLE } else { NEVER };
         };
-        let mut work = self.own_work(Part::Block(&body.block), true, calls);
+        let mut work = self.own_work(Part::Block(&body.core(app).block), true, calls);
         if own {
             // Those for texts and dates have loops too, but only short ones.
             let first = function.inputs.first().map(|it| &it.ty);
@@ -459,7 +461,7 @@ impl<'t> Lower<'t> {
                 work.pure = match &value.kind {
                     ExprKind::Wrong
                     | ExprKind::Record { .. }
-                    | ExprKind::LocalSource { .. }
+                    | ExprKind::Later(_)
                     | ExprKind::Look(..)
                     | ExprKind::ThemeValue(..) => false,
                     ExprKind::Source { inputs, .. } => inputs.is_empty(),
@@ -487,15 +489,14 @@ impl<'t> Lower<'t> {
             Part::Block(block) => {
                 for statement in &block.statements {
                     match &statement.kind {
-                        StmtKind::Let { handler, .. } | StmtKind::Expr { handler, .. } => {
-                            work.pure &= inside || handler.is_none();
-                        }
-                        StmtKind::For { .. } | StmtKind::While { .. } => {
+                        StmtKind::Let { .. } | StmtKind::Expr(_) => {}
+                        StmtKind::For { .. } | StmtKind::Loop(_) => {
                             work.pure &= inside;
                             work.long = true;
                         }
                         StmtKind::Set { .. }
                         | StmtKind::Return(_)
+                        | StmtKind::Undo { .. }
                         | StmtKind::Break
                         | StmtKind::Continue => work.pure &= inside,
                         _ => work.pure = false,

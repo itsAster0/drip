@@ -322,9 +322,9 @@ app:2:20: E058: `bad.sum<int>` can't be made: It ran for too long
   bad:1:8: this function is made for each type
   1 | pub fn sum<T>(of: T) -> int made by summer
     |        ^^^
-  bad:4:17: `summer` stopped here
+  bad:4:9: `summer` stopped here
   4 |   while n > 0 { n = 3 - n }
-    |                 ^^^^^^^^^
+    |         ^^^^^
 
 === One with a bug
 use bad

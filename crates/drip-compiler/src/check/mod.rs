@@ -30,7 +30,6 @@ use crate::tree;
 use crate::typed::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-pub(crate) use texts::shows_int;
 
 /// One file of an app, or a plugin.
 #[derive(Clone, Copy, Hash)]
@@ -782,6 +781,7 @@ impl<'a> Checker<'a> {
             lets: HashMap::new(),
             in_views: HashMap::new(),
             shaders: self.shaders,
+            known: Default::default(),
         }
     }
 

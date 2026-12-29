@@ -261,9 +261,9 @@ app:1:5: E058: `some.of<app.Outing>` can't be made: It ran for too long
   some:1:8: this function writes the names
   1 | pub fn of(shape: Shape) -> text {
     |        ^^
-  some:3:18: `of` stopped here
+  some:3:9: `of` stopped here
   3 |   while n >= 0 { n = 0 }
-    |                  ^^^^^
+    |         ^^^^^^
 
 === A private field stays private
 use some.of(Login) as login

@@ -5,12 +5,27 @@ How `drip-compiler` makes a module from an app without mistakes. What a module i
 
 | Step | Where | What it does |
 |---|---|---|
+| Take apart | `src/core_tree/` | Makes the core tree, without shorthand |
 | Lower | `src/lower/` | Makes the IR: small steps in blocks. Settles the order of things, the slots of each type and errors |
 | Build in | `src/inline.rs`, `src/improve/known.rs` | Puts small functions in the place of their calls, also the ones that are values |
 | Branch | `src/improve/branch.rs` | Leaves out tests whose answer is known |
 | Emit | `src/emit/` | Puts the blocks in order, chooses instructions and gives each slot a register |
 | Build | `src/build.rs` | Finds what is used, puts it into one module and lets `drip_code::check` look at it |
 | Show | `src/show.rs` | Writes a value of the module as Drip again, for `drip run` and `drip test`. Hides what is private |
+
+## The core tree
+
+What comes after it knows only the core tree, so new shorthand in the language changes nothing there.
+
+- There is one kind of choice, an `If` with a test and two blocks. `if let`, `??`, what comes after an `else`, `while`, `&&` and `||` are
+  that. A `Match` stays, because it reads the case once for all of its arms.
+- A test asks for a `bool`, for a value in a `T?`, for the case of an `enum`, for how a `T!` went, or for what the app build has. `Not`,
+  `And` and `Or` join them. The names that a test gives are there only in the block where it's true, and the one of an error where it isn't.
+- A block with `leaves` never gets to its end. The one after an `else` is one, so no value has to be made there.
+- A `duration` and a colour are numbers by now. A value that only changes its type is an `As`.
+- A `check` keeps its test whole, because its report shows both sides.
+- Names that the source doesn't have come after its own, so the numbers of those stay the same.
+- Each function's tree is made once, when somebody asks for it. `drip check`, `drip test` and `drip build` use the same one.
 
 ## The IR
 

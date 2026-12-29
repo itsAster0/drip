@@ -1,10 +1,10 @@
 //! What effects look like to native code: their functions, and how each value goes over the border. `drip native` writes types and
 //! interfaces from it, as in docs/native.md.
 
-use crate::check::walk::{Part, each_expr};
+use crate::core_tree::{self, Expr, ExprKind, Part, Piece, Target, each_expr, written};
 use crate::error::{Error, Span};
 use crate::lower::types::Types;
-use crate::typed::{self, *};
+use crate::typed::*;
 use drip_code::Type as Raw;
 use std::collections::{HashMap, HashSet};
 
@@ -153,7 +153,7 @@ pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
             _ => &None,
         };
         if let Some(body) = body {
-            each_expr(Part::Block(&body.block), &mut |value| {
+            each_expr(Part::Block(&body.core(app).block), &mut |value| {
                 let (to, name, inputs, holds) = match &value.kind {
                     ExprKind::Call(call) => (
                         &call.to,
@@ -200,12 +200,12 @@ pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
 }
 
 /// The block of a `phone` that holds other views.
-pub(crate) fn content(call: &typed::Call) -> Option<&Expr> {
+pub(crate) fn content(call: &core_tree::Call) -> Option<&Expr> {
     call.inputs.get(1)?.as_ref()
 }
 
 /// What a call gives besides the inputs that are declared.
-pub(crate) fn named_inputs(call: &typed::Call) -> Vec<(&str, &Expr)> {
+pub(crate) fn named_inputs(call: &core_tree::Call) -> Vec<(&str, &Expr)> {
     let from = call.inputs.len() - call.names.len();
     let values = call.inputs[from..].iter().flatten();
     call.names.iter().map(String::as_str).zip(values).collect()
@@ -576,7 +576,7 @@ pub fn made_with(app: &App) -> Vec<Made> {
         let DeclKind::Word(value) = &decl.kind else {
             return None;
         };
-        let ExprKind::Call(call) = &value.body.block.value.as_ref()?.kind else {
+        let ExprKind::Call(call) = &value.body.core(app).block.value.as_ref()?.kind else {
             return None;
         };
         let Target::Decl(word) = call.to else {
@@ -588,7 +588,10 @@ pub fn made_with(app: &App) -> Vec<Made> {
         let values = function.inputs.iter().enumerate().map(|(at, input)| {
             let given = match call.inputs.get(at) {
                 Some(Some(given)) => Some(given),
-                _ => input.default.get().and_then(|it| it.block.value.as_deref()),
+                _ => {
+                    let default = input.default.get().map(|it| it.core(app));
+                    default.and_then(|it| it.block.value.as_deref())
+                }
             };
             (input.name.clone(), given.and_then(written_out))
         });
@@ -610,10 +613,11 @@ fn written_out(value: &Expr) -> Option<String> {
             });
             text.collect()
         }
-        ExprKind::Int(it) | ExprKind::Duration(it) => Some(it.to_string()),
+        // A colour is a number too, but not one that anybody wrote.
+        ExprKind::Int(it) if !matches!(value.ty, Type::Named(..)) => Some(it.to_string()),
         ExprKind::Num(it) => Some(it.to_string()),
         ExprKind::Bool(it) => Some(it.to_string()),
-        ExprKind::ToNum(of) | ExprKind::Some(of) => written_out(of),
+        ExprKind::As(of) => written_out(of),
         _ => None,
     }
 }

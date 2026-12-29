@@ -1,8 +1,7 @@
 //! Statements, choices and loops, and what happens when something fails.
 
 use super::*;
-use crate::check::walk::{Part, each_expr, in_expr, in_statement};
-use crate::tree::{Binary, Unary};
+use crate::core_tree::{Arm, Has, Over};
 
 /// Where a choice puts its value: these slots, for a value of this type.
 type Into<'s> = Option<(&'s [Slot], &'s Type)>;
@@ -49,25 +48,18 @@ impl<'t> Lower<'t> {
             return self.give_nothing();
         }
         match &value.kind {
-            ExprKind::If {
-                branches,
-                otherwise: Some(otherwise),
-            } => {
-                for branch in branches {
-                    if let Condition::Is(cond) = &branch.condition
-                        && let Some(known) = self.known_has(cond)
-                    {
-                        if known {
-                            return self.body(&branch.body);
-                        }
-                        continue;
-                    }
-                    let no = self.branch(branch);
-                    self.body(&branch.body);
-                    self.begin(no);
+            ExprKind::If { test, yes, no } => match self.known(test) {
+                Some(true) => self.body(yes),
+                Some(false) => self.body(no),
+                None => {
+                    let (there, other) = (self.block(), self.block());
+                    self.test_of(test, there, other);
+                    self.begin(there);
+                    self.body(yes);
+                    self.begin(other);
+                    self.body(no);
                 }
-                self.body(otherwise);
-            }
+            },
             ExprKind::Match { value, arms } => {
                 self.arms(value, arms, &mut |lower, body| lower.body(body));
             }
@@ -135,15 +127,11 @@ impl<'t> Lower<'t> {
     fn statement(&mut self, statement: &'t Stmt) {
         self.f.place.span = statement.span;
         match &statement.kind {
-            StmtKind::Let {
-                local,
-                value,
-                handler,
-            } => {
+            StmtKind::Let { local, value } => {
                 if let Some(call) = self.drag_call(value) {
                     return self.drag(*local, call, value.span);
                 }
-                if handler.is_none() && self.f.code.locals[*local].kind == LocalKind::Let {
+                if self.f.code.locals[*local].kind == LocalKind::Let {
                     if let ExprKind::Source { .. } = &value.kind {
                         if let Some((source_id, scope)) = self.source_place(value) {
                             self.f.code.sources.insert(*local, source_id);
@@ -166,29 +154,18 @@ impl<'t> Lower<'t> {
                     }
                 }
                 let ty = self.ty(&self.f.code.locals[*local].ty);
-                let slots = match handler {
-                    Some(handler) => {
-                        let (slots, got) = self.handled(value, handler);
-                        self.adapt(slots, &got, &ty)
-                    }
-                    None => self.expr_as(value, &ty),
-                };
+                let slots = self.expr_as(value, &ty);
                 self.bind(*local, slots);
-                if handler.is_none() {
-                    self.let_in_view(*local, value);
-                }
+                self.let_in_view(*local, value);
             }
             StmtKind::Together {
                 locals,
                 calls,
-                handler,
-            } => self.together(locals, calls, handler),
-            StmtKind::Set {
-                to,
-                with,
-                value,
-                handler,
-            } => self.set(to, *with, value, handler.as_ref()),
+                error,
+                otherwise,
+            } => self.together(locals, calls, *error, otherwise),
+            StmtKind::Set { to, with, value } => self.set(to, *with, value),
+            StmtKind::Undo { error, pass } => self.undo(*error, *pass, statement.span),
             StmtKind::Return(value) => match value {
                 Some(value) => {
                     let result = self.f.result.clone();
@@ -209,104 +186,127 @@ impl<'t> Lower<'t> {
                 self.jump(target);
             }
             StmtKind::For { names, over, body } => self.for_(names, over, body),
-            StmtKind::While { condition, body } => {
-                let (head, start, done) = (self.block(), self.block(), self.block());
+            StmtKind::Loop(body) => {
+                let (head, done) = (self.block(), self.block());
                 self.jump(head);
                 self.f.func.blocks[head].again = true;
                 self.begin(head);
-                self.test_of(condition, start, done);
-                self.begin(start);
                 self.looped(body, head, done);
                 self.jump(head);
                 self.begin(done);
             }
-            StmtKind::Expr { value, handler } => match handler {
-                Some(handler) => drop(self.handled(value, handler)),
-                None => match &value.kind {
-                    ExprKind::If {
-                        branches,
-                        otherwise,
-                    } => self.if_(branches, otherwise.as_ref(), None),
-                    ExprKind::Match { value, arms } => {
-                        let done = self.block();
-                        self.arms(value, arms, &mut |lower, body| {
-                            lower.branch_body(body, None);
-                            lower.jump(done);
-                        });
-                        self.begin(done);
-                    }
-                    _ => drop(self.expr(value)),
-                },
+            StmtKind::Expr(value) => match &value.kind {
+                ExprKind::If { test, yes, no } => {
+                    let done = self.block();
+                    self.branches(test, yes, no, None, done);
+                    self.begin(done);
+                }
+                ExprKind::Match { value, arms } => {
+                    let done = self.block();
+                    self.arms(value, arms, &mut |lower, body| {
+                        lower.branch_body(body, None);
+                        lower.jump(done);
+                    });
+                    self.begin(done);
+                }
+                _ => drop(self.expr(value)),
             },
             StmtKind::State {
                 local,
                 saved,
                 value,
                 restart,
-            } => self.view_state(
-                *local,
-                saved.is_some(),
-                value,
-                restart.as_ref(),
-                statement.span,
-            ),
-            StmtKind::Source { .. } => {
-                self.cannot(statement.span, "Sources in a view can't run yet", "");
-            }
+            } => self.view_state(*local, *saved, value, restart.as_ref(), statement.span),
             StmtKind::On { event, names, body } => {
                 self.view_on(event, names, body, statement.span);
             }
-            StmtKind::Look(look) => self.wears(&look.entries, 0),
+            StmtKind::Look(entries) => self.wears(entries, 0),
         }
     }
 
     // Conditions and choices.
 
-    /// Goes on with one of two blocks. Neither may be one that a loop goes back to.
-    pub(super) fn test_of(&mut self, value: &'t Expr, yes: BlockId, no: BlockId) {
-        match &value.kind {
-            ExprKind::Unary(Unary::Not, of) => self.test_of(of, no, yes),
+    /// Goes on with one of two blocks. Neither may be one that a loop goes back to. The names that the test gives are known after it, for the
+    /// block where they are there.
+    pub(super) fn test_of(&mut self, test: &'t Test, yes: BlockId, no: BlockId) {
+        match &test.kind {
+            TestKind::Not(of) => self.test_of(of, no, yes),
             // The other branch can't be reached, so nothing of it gets into the module.
-            ExprKind::Has(effect, part) => {
-                let there = self.has(*effect, *part);
+            TestKind::Has(has) => {
+                let there = self.build_has(has);
                 self.jump(if there { yes } else { no });
             }
-            ExprKind::HasAsset(kind, name) => {
-                let there = self.has_asset(*kind, name);
-                self.jump(if there { yes } else { no });
-            }
-            ExprKind::HasCap(name) => {
-                let there = self.has_cap(name);
-                self.jump(if there { yes } else { no });
-            }
-            ExprKind::Binary(with @ (Binary::And | Binary::Or), left, right) => {
+            TestKind::And(left, right) => {
                 let more = self.block();
-                if *with == Binary::And {
-                    self.test_of(left, more, no);
-                } else {
-                    self.test_of(left, yes, more);
-                }
+                self.test_of(left, more, no);
                 self.begin(more);
                 self.test_of(right, yes, no);
             }
-            ExprKind::Binary(with @ (Binary::Equal | Binary::NotEqual), left, right)
-                if is_nil(left) || is_nil(right) =>
-            {
-                let of = if is_nil(left) { right } else { left };
+            TestKind::Or(left, right) => {
+                let more = self.block();
+                self.test_of(left, yes, more);
+                self.begin(more);
+                self.test_of(right, yes, no);
+            }
+            TestKind::There { of, name } => {
                 let ty = self.ty(&of.ty);
                 let slots = self.expr(of);
-                let (there, missing) = if *with == Binary::Equal {
-                    (no, yes)
-                } else {
-                    (yes, no)
+                let Some(name) = *name else {
+                    self.is_there(&slots, &ty, yes, no);
+                    return;
                 };
-                self.is_there(&slots, &ty, there, missing);
+                let there = self.block();
+                let inner = self.is_there(&slots, &ty, there, no);
+                self.begin(there);
+                let want = self.ty(&self.f.code.locals[name].ty);
+                let inner = self.inside(slots, &ty, &want, inner);
+                self.bind(name, inner);
+                self.jump(yes);
             }
-            _ => match *self.expr(value) {
-                [test] => self.end(End::If { test, yes, no }),
-                // It never gets here, because the value leaves.
-                _ => self.jump(no),
-            },
+            TestKind::Fits { of, case, names } => {
+                if let Some((slots, cases)) = self.cased(of) {
+                    let which = self.case_of(&slots, &cases);
+                    self.fits(*case, names, &slots, &cases, which, no);
+                    self.jump(yes);
+                }
+            }
+            TestKind::Worked { of, value, error } => {
+                let ty = self.ty(&of.ty);
+                let slots = self.expr(of);
+                let Type::OrError(_, kind) = &ty else {
+                    return self
+                        .own_mistake(test.span, "an `else` after something that can't fail");
+                };
+                let (failed, why, inner) = self.parts(slots, *kind);
+                self.bind(*error, why);
+                if let Some(value) = *value {
+                    self.bind(value, inner);
+                }
+                self.end(End::If {
+                    test: failed,
+                    yes: no,
+                    no: yes,
+                });
+            }
+            TestKind::Is(value) => self.test_in(value, yes, no),
+        }
+    }
+
+    /// The same for a `bool`. When that only says how a test went, it's never made.
+    pub(super) fn test_in(&mut self, value: &'t Expr, yes: BlockId, no: BlockId) {
+        if let ExprKind::If {
+            test,
+            yes: good,
+            no: bad,
+        } = &value.kind
+            && is_truth(good, bad)
+        {
+            return self.test_of(test, yes, no);
+        }
+        match *self.expr(value) {
+            [test] => self.end(End::If { test, yes, no }),
+            // It never gets here, because the value leaves.
+            _ => self.jump(no),
         }
     }
 
@@ -363,82 +363,89 @@ impl<'t> Lower<'t> {
         }
     }
 
-    /// Goes into a branch, and gives the block for when it isn't taken.
-    fn branch(&mut self, branch: &'t Branch) -> BlockId {
-        let (yes, no) = (self.block(), self.block());
-        match &branch.condition {
-            Condition::Is(value) => {
-                self.test_of(value, yes, no);
-                self.begin(yes);
-            }
-            Condition::Let(local, value) => {
-                let ty = self.ty(&value.ty);
-                let slots = self.expr(value);
-                let inner = self.is_there(&slots, &ty, yes, no);
-                self.begin(yes);
-                let want = self.ty(&self.f.code.locals[*local].ty);
-                let inner = self.inside(slots, &ty, &want, inner);
-                self.bind(*local, inner);
-            }
-            Condition::Case(pattern, value) => {
-                if let Some((slots, cases)) = self.cased(value) {
-                    let which = self.case_of(&slots, &cases);
-                    self.fits(pattern, &slots, &cases, which, no);
-                    self.jump(yes);
-                }
-                self.begin(yes);
-            }
-        }
-        no
-    }
-
-    /// Whether this condition's truth is already known at build time (from `has`), without running anything.
-    pub(super) fn known_has(&self, value: &Expr) -> Option<bool> {
-        match &value.kind {
-            ExprKind::Bool(b) => Some(*b),
-            ExprKind::Has(effect, part) => Some(self.has(*effect, *part)),
-            ExprKind::HasAsset(kind, name) => Some(self.has_asset(*kind, name)),
-            ExprKind::HasCap(name) => Some(self.has_cap(name)),
-            ExprKind::Unary(Unary::Not, of) => self.known_has(of).map(|b| !b),
-            ExprKind::Binary(Binary::And, left, right) => match self.known_has(left)? {
+    /// How a test goes, when that is known at build time (from `has`), without running anything.
+    pub(super) fn known(&self, test: &Test) -> Option<bool> {
+        match &test.kind {
+            TestKind::Is(Expr {
+                kind: ExprKind::Bool(is),
+                ..
+            }) => Some(*is),
+            TestKind::Has(has) => Some(self.build_has(has)),
+            TestKind::Not(of) => self.known(of).map(|is| !is),
+            TestKind::And(left, right) => match self.known(left)? {
                 false => Some(false),
-                true => self.known_has(right),
+                true => self.known(right),
             },
-            ExprKind::Binary(Binary::Or, left, right) => match self.known_has(left)? {
+            TestKind::Or(left, right) => match self.known(left)? {
                 true => Some(true),
-                false => self.known_has(right),
+                false => self.known(right),
             },
             _ => None,
         }
     }
 
-    pub(super) fn if_(&mut self, branches: &'t [Branch], otherwise: Option<&'t Block>, into: Into) {
-        let done = self.block();
-        let mut fell_through = true;
-        for branch in branches {
-            if let Condition::Is(cond) = &branch.condition
-                && let Some(known) = self.known_has(cond)
-            {
-                if known {
-                    self.branch_body(&branch.body, into);
-                    self.jump(done);
-                    fell_through = false;
-                    break;
-                }
-                continue;
-            }
-            let no = self.branch(branch);
-            self.branch_body(&branch.body, into);
-            self.jump(done);
-            self.begin(no);
+    /// Whether the app build has this.
+    pub(super) fn build_has(&self, has: &Has) -> bool {
+        match has {
+            Has::Part(effect, part) => self.has(*effect, *part),
+            Has::Asset(kind, name) => self.has_asset(*kind, name),
+            Has::Cap(name) => self.has_cap(name),
         }
-        if fell_through {
-            if let Some(block) = otherwise {
-                self.branch_body(block, into);
-            }
-            self.jump(done);
+    }
+
+    /// The value of a choice.
+    pub(super) fn choice(
+        &mut self,
+        test: &'t Test,
+        yes: &'t Block,
+        no: &'t Block,
+        ty: &Type,
+    ) -> Vec<Slot> {
+        // Nothing goes on after the other branch, so the value can stay where it is.
+        if no.leaves && self.known(test).is_none() {
+            let (there, other) = (self.block(), self.block());
+            self.test_of(test, there, other);
+            self.begin(other);
+            self.branch_body(no, None);
+            self.stop("An `else` went on without a value");
+            self.begin(there);
+            self.statements(yes);
+            return match &yes.value {
+                Some(value) => self.expr_as(value, ty),
+                None => vec![],
+            };
         }
-        self.begin(done);
+        self.joined(ty, |lower, slots, done| {
+            lower.branches(test, yes, no, Some((slots, ty)), done);
+        })
+    }
+
+    /// Both branches of a choice, which go on with `done`.
+    fn branches(
+        &mut self,
+        test: &'t Test,
+        yes: &'t Block,
+        no: &'t Block,
+        into: Into,
+        done: BlockId,
+    ) {
+        let taken = match self.known(test) {
+            Some(true) => vec![yes],
+            Some(false) => vec![no],
+            None => {
+                let (there, other) = (self.block(), self.block());
+                self.test_of(test, there, other);
+                self.begin(there);
+                self.branch_body(yes, into);
+                self.jump(done);
+                self.begin(other);
+                vec![no]
+            }
+        };
+        for block in taken {
+            self.branch_body(block, into);
+        }
+        self.jump(done);
     }
 
     pub(super) fn branch_body(&mut self, block: &'t Block, into: Into) {
@@ -465,11 +472,18 @@ impl<'t> Lower<'t> {
         };
         let which = self.case_of(&slots, &cases);
         for arm in arms {
-            if arm.pattern.case.is_none() && arm.pattern.test.is_none() {
+            if arm.case.is_none() && arm.test.is_none() {
                 return body(self, &arm.body);
             }
             let no = self.block();
-            self.fits(&arm.pattern, &slots, &cases, which, no);
+            if let Some(case) = arm.case {
+                self.fits(case, &arm.names, &slots, &cases, which, no);
+            }
+            if let Some(test) = &arm.test {
+                let yes = self.block();
+                self.test_of(test, yes, no);
+                self.begin(yes);
+            }
             body(self, &arm.body);
             self.begin(no);
         }
@@ -489,32 +503,26 @@ impl<'t> Lower<'t> {
         Some((slots, cases))
     }
 
-    /// Goes on with the names of the pattern when the value fits it, and else with the block `no`.
+    /// Goes on with the names of the values of this case, and with the block `no` for any other one.
     fn fits(
         &mut self,
-        pattern: &'t Pattern,
+        case: usize,
+        names: &[Option<LocalId>],
         slots: &[Slot],
         cases: &types::Cases,
         which: Slot,
         no: BlockId,
     ) {
-        if let Some(case) = pattern.case {
-            let yes = self.block();
-            let number = self.int(case as i64);
-            let test = self.act(Op::EqI, Raw::Bool, &[which, number]);
-            self.end(End::If { test, yes, no });
-            self.begin(yes);
-            for (at, name) in pattern.names.iter().enumerate() {
-                if let Some(local) = name {
-                    let value = self.case_value(slots, cases, case, at);
-                    self.bind(*local, value);
-                }
+        let yes = self.block();
+        let number = self.int(case as i64);
+        let test = self.act(Op::EqI, Raw::Bool, &[which, number]);
+        self.end(End::If { test, yes, no });
+        self.begin(yes);
+        for (at, name) in names.iter().enumerate() {
+            if let Some(local) = name {
+                let value = self.case_value(slots, cases, case, at);
+                self.bind(*local, value);
             }
-        }
-        if let Some(test) = &pattern.test {
-            let yes = self.block();
-            self.test_of(test, yes, no);
-            self.begin(yes);
         }
     }
 
@@ -527,11 +535,11 @@ impl<'t> Lower<'t> {
         self.f.loops.pop().is_some_and(|it| it.2)
     }
 
-    fn for_(&mut self, names: &'t [Option<LocalId>], over: &'t Expr, body: &'t Block) {
+    fn for_(&mut self, names: &'t [Option<LocalId>], over: &'t Over, body: &'t Block) {
         let name = |at: usize| names.get(at).copied().flatten();
         let draws = draws_views(body);
-        match &over.kind {
-            ExprKind::Binary(Binary::Range, from, to) => {
+        match over {
+            Over::Range(from, to) => {
                 let both = self.operands(&[(from, &Type::Int), (to, &Type::Int)]);
                 let (from, to) = (both[0][0], both[1][0]);
                 // The end stays what it was, whatever the body does.
@@ -554,19 +562,12 @@ impl<'t> Lower<'t> {
                     self.tell("draw.end", vec![], vec![]);
                 }
             }
-            ExprKind::Call(Call {
-                to: Target::Decl(id),
-                inputs,
-                ..
-            }) if self.is_language(*id, "down")
-                && name(1).is_none()
-                && inputs.iter().flatten().count() == 2 =>
-            {
-                let given = self.in_order(inputs, &[Type::Int, Type::Int]);
+            Over::Down(from, to) => {
+                let given = self.operands(&[(from, &Type::Int), (to, &Type::Int)]);
                 let (from, to) = (given[0][0], given[1][0]);
                 self.count_down(from, to, name(0), body, draws);
             }
-            _ => {
+            Over::Each(over) => {
                 let ty = self.ty(&over.ty);
                 let slots = self.expr(over);
                 let [all] = *slots else { return };
@@ -764,14 +765,10 @@ impl<'t> Lower<'t> {
         };
         let is_item = |of: &Expr| matches!(of.kind, ExprKind::Local(local) if local == item);
         match &statement.kind {
-            StmtKind::Expr {
-                value:
-                    Expr {
-                        kind: ExprKind::Call(call),
-                        ..
-                    },
-                handler: None,
-            } => {
+            StmtKind::Expr(Expr {
+                kind: ExprKind::Call(call),
+                ..
+            }) => {
                 let (Target::Decl(id), [Some(to), Some(value)]) = (&call.to, &*call.inputs) else {
                     return false;
                 };
@@ -789,9 +786,8 @@ impl<'t> Lower<'t> {
             }
             StmtKind::Set {
                 to,
-                with: Some(Binary::Add),
+                with: Some(Sign::Add),
                 value,
-                handler: None,
             } => {
                 let Some(to) = var(to) else { return false };
                 // Only what starts with zero gives the same as adding one by one.
@@ -908,76 +904,33 @@ impl<'t> Lower<'t> {
 
     // Failing.
 
-    /// The value in a `T!` or a `T?`, after its `else` took care of the rest.
-    pub(super) fn handled(&mut self, value: &'t Expr, handler: &'t Handler) -> (Vec<Slot>, Type) {
-        let ty = self.ty(&value.ty);
-        let slots = self.expr(value);
-        match &ty {
-            Type::OrError(of, kind) => {
-                let (failed, error, value) = self.parts(slots, *kind);
-                self.unless(failed, error, *kind, handler);
-                (value, (**of).clone())
-            }
-            Type::Maybe(of) => {
-                let (there, missing) = (self.block(), self.block());
-                let value = self.is_there(&slots, &ty, there, missing);
-                self.begin(missing);
-                if let HandlerKind::Block { body, .. } = &handler.kind {
-                    self.statements(body);
-                }
-                // The block always leaves.
-                self.stop("An `else` went on without a value");
-                self.begin(there);
-                (value, (**of).clone())
-            }
-            _ => (slots, ty),
+    /// `else undo`.
+    fn undo(&mut self, error: Option<LocalId>, pass: Option<Pass>, span: Span) {
+        self.step(What::Undo, None, vec![]);
+        // Others wait for a `single fn`, so they get the error. Anything else is over with the whole event.
+        let error = error.filter(|_| self.f.single);
+        let slots = error.and_then(|error| Some((error, self.f.code.slots.get(&error)?.clone())));
+        if let (Some((error, slots)), Some(pass)) = (slots, pass)
+            && let Type::Named(kind, _) = self.f.code.locals[error].ty
+        {
+            // The engine ran each `always` when it took all back.
+            let always = std::mem::take(&mut self.f.always);
+            self.fail_with(slots, kind, pass, None, span);
+            self.f.always = always;
+        } else {
+            self.end(End::Quit);
         }
-    }
-
-    /// Runs the `else` when it failed, and then never goes on.
-    fn unless(&mut self, failed: Slot, error: Vec<Slot>, kind: Id, handler: &'t Handler) {
-        let (yes, no) = (self.block(), self.block());
-        self.end(End::If {
-            test: failed,
-            yes,
-            no,
-        });
-        self.begin(yes);
-        self.failed(error, kind, handler);
-        self.begin(no);
-    }
-
-    /// The `else` itself, which never goes on.
-    fn failed(&mut self, error: Vec<Slot>, kind: Id, handler: &'t Handler) {
-        match &handler.kind {
-            HandlerKind::Fail(pass) => self.fail_with(error, kind, *pass, None, handler.span),
-            HandlerKind::Undo(pass) => {
-                self.f.place.span = handler.span;
-                self.step(What::Undo, None, vec![]);
-                // Others wait for a `single fn`, so they get the error. Anything else is over with the whole event.
-                match pass {
-                    Some(pass) if self.f.single => {
-                        // The engine ran each `always` when it took all back.
-                        let always = std::mem::take(&mut self.f.always);
-                        self.fail_with(error, kind, *pass, None, handler.span);
-                        self.f.always = always;
-                    }
-                    _ => self.end(End::Quit),
-                }
-            }
-            HandlerKind::Block { error: name, body } => {
-                if let Some(local) = name {
-                    self.bind(*local, error);
-                }
-                self.statements(body);
-            }
-        }
-        self.stop("An `else` went on without a value");
     }
 
     /// Parts that can't pause run one after the other, because a first value may have some too, and that can't pause. It gives the same
     /// as all at once: each has its inputs before the first one begins, and the first that fails is the last.
-    fn together(&mut self, locals: &'t [LocalId], calls: &'t [Expr], handler: &'t Handler) {
+    fn together(
+        &mut self,
+        locals: &'t [LocalId],
+        calls: &'t [Expr],
+        error: LocalId,
+        otherwise: &'t Block,
+    ) {
         let mut pauses = false;
         for call in calls {
             each_expr(Part::Expr(call), &mut |value| {
@@ -1000,7 +953,7 @@ impl<'t> Lower<'t> {
         }
         let same = kinds.windows(2).all(|two| two[0] == two[1]);
         // The error has one name for all calls, so what handles it is there only once.
-        let mut error = None;
+        let mut why = None;
         let (bad, done) = (self.block(), self.block());
         let mut values = vec![];
         for (call, ty) in calls.iter().zip(types) {
@@ -1013,12 +966,12 @@ impl<'t> Lower<'t> {
             };
             let kind = *kind;
             let to = if same { kind } else { self.types.error };
-            let into = match &error {
+            let into = match &why {
                 Some(slots) => Vec::clone(slots),
                 None => self.new_slots(&Type::named(to, &[])),
             };
-            error = Some(into.clone());
-            let (failed, why, value) = self.parts(slots, kind);
+            why = Some(into.clone());
+            let (failed, own, value) = self.parts(slots, kind);
             let (yes, no) = (self.block(), self.block());
             self.end(End::If {
                 test: failed,
@@ -1027,19 +980,17 @@ impl<'t> Lower<'t> {
             });
             self.begin(yes);
             let pass = if same { Pass::Same } else { Pass::Plain };
-            let why = self.passed(why, kind, to, pass);
-            self.copy_all(&why, &into);
+            let own = self.passed(own, kind, to, pass);
+            self.copy_all(&own, &into);
             self.jump(bad);
             self.begin(no);
             values.push(value);
         }
         self.jump(done);
         self.begin(bad);
-        let to = match kinds.first() {
-            Some(kind) if same => *kind,
-            _ => self.types.error,
-        };
-        self.failed(error.unwrap_or_default(), to, handler);
+        self.bind(error, why.unwrap_or_default());
+        self.branch_body(otherwise, None);
+        self.stop("An `else` went on without a value");
         self.begin(done);
         for (local, value) in locals.iter().zip(values) {
             self.bind(*local, value);
@@ -1099,9 +1050,7 @@ impl<'t> Lower<'t> {
         self.f.test = Some(decl);
         let ty = self.raw(Raw::Record(record));
         self.f.func.results = vec![self.raw(Raw::Opt(ty))];
-        let earlier: Vec<&Block> = (body.earlier(self.names["earlier"][0]))
-            .map(|it| it.1)
-            .collect();
+        let earlier: Vec<&Block> = (body.earlier(self.names["earlier"][0])).collect();
         if part > 0 {
             return self.body(earlier[part - 1]);
         }
@@ -1118,19 +1067,12 @@ impl<'t> Lower<'t> {
         self.gives(&Type::Nil);
         for stmt in &body.block.statements {
             match &stmt.kind {
-                StmtKind::Let {
-                    local,
-                    value,
-                    handler: None,
-                } if is_pure_setup(value) => {
+                StmtKind::Let { local, value } if is_pure_setup(value) => {
                     let ty = self.ty(&value.ty);
                     let slots = self.expr_as(value, &ty);
                     self.bind(*local, slots);
                 }
-                StmtKind::Expr {
-                    value,
-                    handler: None,
-                } => match &value.kind {
+                StmtKind::Expr(value) => match &value.kind {
                     ExprKind::Call(call) if matches!(call.to, Target::Answer) => {
                         self.answer_with(call, value.span);
                     }
@@ -1206,10 +1148,6 @@ impl<'t> Lower<'t> {
     }
 }
 
-pub(super) fn is_nil(value: &Expr) -> bool {
-    matches!(value.kind, ExprKind::Nil)
-}
-
 /// Whether this block draws any screen part, view, `on`, or `look` (not counting nested closures such as `canvas` or `tap`).
 fn draws_views(block: &Block) -> bool {
     fn walk_part(part: Part<'_>, found: &mut bool) {
@@ -1252,11 +1190,25 @@ fn draws_views(block: &Block) -> bool {
 fn is_pure_setup(value: &Expr) -> bool {
     let mut pure = true;
     each_expr(Part::Expr(value), &mut |expr| {
-        if let ExprKind::Call(call) = &expr.kind
-            && (call.does.pauses || call.does.changes)
-        {
-            pure = false;
-        }
+        pure &= match &expr.kind {
+            ExprKind::Call(call) => !call.does.pauses && !call.does.changes,
+            // What comes after an `else` leaves.
+            ExprKind::If { no, .. } => !no.leaves,
+            _ => true,
+        };
     });
     pure
+}
+
+/// Whether a choice between these only says how its test went.
+pub(super) fn is_truth(yes: &Block, no: &Block) -> bool {
+    (only_bool(yes), only_bool(no)) == (Some(true), Some(false))
+}
+
+/// A block that is only `true` or `false`.
+fn only_bool(block: &Block) -> Option<bool> {
+    match block.value.as_ref().map(|value| &value.kind) {
+        Some(ExprKind::Bool(is)) if block.statements.is_empty() => Some(*is),
+        _ => None,
+    }
 }

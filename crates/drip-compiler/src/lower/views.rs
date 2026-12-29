@@ -2,7 +2,6 @@
 
 use super::sources::Own;
 use super::*;
-use crate::check::walk::{Part, each_expr};
 use crate::native::{content, named_inputs};
 use drip_code::caps::{
     LOOK_DYNAMIC_FILL, LOOK_MARK, LOOK_SHADER_FILL, LOOK_SHARED, look_id, when_bit,
@@ -78,7 +77,7 @@ impl<'t> Lower<'t> {
         let body = drawn(self.app, id).and_then(|it| it.body.as_ref());
         body.is_some_and(|body| {
             let states = body.locals.iter().any(|it| it.kind == LocalKind::State);
-            states || self.has_change(&body.block)
+            states || self.has_change(&body.core(self.app).block)
         })
     }
 
@@ -106,7 +105,7 @@ impl<'t> Lower<'t> {
             let slots = self.input(ty);
             self.f.code.slots.insert(at, slots);
         }
-        match &function.body {
+        match function.body.as_ref().map(|body| body.core(self.app)) {
             Some(body) => {
                 self.statements(&body.block);
                 if let Some(value) = &body.block.value {
@@ -195,7 +194,7 @@ impl<'t> Lower<'t> {
             let slots = self.input(ty);
             self.f.code.slots.insert(at, slots);
         }
-        match &function.body {
+        match function.body.as_ref().map(|body| body.core(self.app)) {
             Some(body) => {
                 self.statements(&body.block);
                 if let Some(value) = &body.block.value {
@@ -447,7 +446,7 @@ impl<'t> Lower<'t> {
             let mut parts = vec![];
             let body = drawn(self.app, owner).and_then(|it| it.body.as_ref());
             if let Some(body) = body {
-                each_expr(Part::Block(&body.block), &mut |value| {
+                each_expr(Part::Block(&body.core(self.app).block), &mut |value| {
                     if value.ty != Type::View {
                         return;
                     }
@@ -1311,7 +1310,7 @@ impl<'t> Lower<'t> {
         };
         let number = self.int(number);
         self.tell("look", vec![theme, number], vec![]);
-        self.entries(&look.entries, 0);
+        self.entries(look.core(self.app), 0);
     }
 
     fn entries(&mut self, entries: &'t [Entry], when: i64) {

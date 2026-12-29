@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::texts::{ORIGINAL_FORMS, ORIGINAL_RULE, filled_key};
+use crate::typed::Part;
 
 /// What a text says in one language.
 struct Says<'a> {

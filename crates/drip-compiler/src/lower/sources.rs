@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::build::SavedType;
-use crate::check::walk::{Part, in_block, in_expr};
 
 /// Which state of a source it is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -80,9 +79,9 @@ impl<'t> Lower<'t> {
             saved: *saved,
             inputs,
             ty,
-            fetch,
-            fresh: fresh_for.as_ref(),
-            keep: keep_for.as_ref(),
+            fetch: fetch.core(self.app),
+            fresh: fresh_for.as_ref().map(|it| it.core(self.app)),
+            keep: keep_for.as_ref().map(|it| it.core(self.app)),
         }
     }
 
@@ -273,7 +272,7 @@ impl<'t> Lower<'t> {
             _ => return None,
         };
         let value = body.block.value.as_ref()?;
-        if matches!(value.kind, ExprKind::Duration(_)) {
+        if matches!(value.kind, ExprKind::Int(_)) {
             return None;
         }
         let func = self.function(Key::Age(source, own));
@@ -565,10 +564,10 @@ impl<'t> Lower<'t> {
     fn listeners(&self, source: Id) -> Vec<Id> {
         let decls = &self.app.decls;
         let hears = |on: &Id| {
-            let DeclKind::On(On { event, .. }) = &decls[*on].kind else {
+            let DeclKind::On(it) = &decls[*on].kind else {
                 return false;
             };
-            let of = self.listens(event).map(|of| &of.kind);
+            let of = self.listens(&it.core(self.app).event).map(|of| &of.kind);
             let Some(ExprKind::Source {
                 of, scope: None, ..
             }) = of
@@ -591,6 +590,7 @@ impl<'t> Lower<'t> {
         let DeclKind::On(it) = &app.decls[on].kind else {
             unreachable!("only an `on` hears of changes");
         };
+        let it = it.core(app);
         self.start_decl(id, on, &it.body.locals);
         self.gives(&Type::Bool);
         let of = self.listens(&it.event).map(|of| &of.kind);
@@ -654,9 +654,10 @@ impl<'t> Lower<'t> {
 
     /// The type of the changes that wait for an `on`.
     pub(super) fn changes_type(&self, on: Id) -> Type {
-        let DeclKind::On(On { event, .. }) = &self.app.decls[on].kind else {
+        let DeclKind::On(on) = &self.app.decls[on].kind else {
             return Type::Nil;
         };
+        let event = &on.core(self.app).event;
         let Some(Type::Named(_, of)) = self.listens(event).map(|of| &of.ty) else {
             return Type::Nil;
         };
@@ -678,6 +679,7 @@ impl<'t> Lower<'t> {
         let DeclKind::On(on) = &app.decls[decl].kind else {
             unreachable!("only an `on` hears of changes");
         };
+        let on = on.core(app);
         self.start_decl(id, decl, &on.body.locals);
         self.gives(&Type::Nil);
         let of = self.listens(&on.event).expect("it says so");
@@ -1295,7 +1297,7 @@ impl<'t> Lower<'t> {
         if let DeclKind::Fn(function) = &self.app.decls[id].kind {
             let defaults = function.inputs.iter().filter_map(|it| it.default.get());
             for body in defaults.chain(&function.body) {
-                self.gives_in(Part::Block(&body.block), given);
+                self.gives_in(Part::Block(&body.core(self.app).block), given);
             }
         }
     }

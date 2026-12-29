@@ -106,10 +106,7 @@ impl<'a> Checker<'a> {
     fn alone(&mut self, id: Id, work: impl FnOnce(&mut Self) -> Block) -> Body {
         self.within(id, |c| {
             let block = work(c);
-            let mut body = Body {
-                locals: std::mem::take(&mut c.ctx.locals),
-                block,
-            };
+            let mut body = Body::new(std::mem::take(&mut c.ctx.locals), block);
             c.settle(&mut body);
             body
         })
@@ -386,12 +383,13 @@ impl<'a> Checker<'a> {
                             "write it in the screen or the view that it's for, such as in an `if` there",
                         );
                     }
-                    let mut body = Body {
-                        locals: std::mem::take(&mut c.ctx.locals),
-                        block,
-                    };
+                    let mut body = Body::new(std::mem::take(&mut c.ctx.locals), block);
                     c.settle(&mut body);
-                    On { event, body }
+                    On {
+                        event,
+                        body,
+                        core: Default::default(),
+                    }
                 });
                 self.decls[id].kind = DeclKind::On(on);
             }
@@ -895,10 +893,7 @@ impl<'a> Checker<'a> {
                             value: Some(Box::new(value)),
                             span,
                         };
-                        Body {
-                            locals: vec![],
-                            block,
-                        }
+                        Body::new(vec![], block)
                     })
                 })
                 .collect();

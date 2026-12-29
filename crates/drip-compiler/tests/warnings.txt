@@ -117,9 +117,9 @@ app:2:20: warning careful/0: Nobody looks at the uses of `careful.bug`: There is
 app:2:54: warning careful/0: Nobody looks at the uses of `careful.endless`: It ran for too long
   2 | fn main() -> int { careful.bug(1) + careful.bug(2) + careful.endless(1) + careful.endless(2) + careful.numberless(1) }
     |                                                      ^^^^^^^^^^^^^^^^^^
-  careful:96:18: `for_ever` stopped here
+  careful:96:9: `for_ever` stopped here
   96 |   while n >= 0 { n = 1 }
-     |                  ^^^^^
+     |         ^^^^^^
   Fix: tell the author of `careful`, or write `ignore careful/0` in `app.drip`. Your code can be right
 app:2:96: warning careful/0: Nobody looks at the uses of `careful.numberless`: the code of a warning is a number from 1 on
   2 | fn main() -> int { careful.bug(1) + careful.bug(2) + careful.endless(1) + careful.endless(2) + careful.numberless(1) }

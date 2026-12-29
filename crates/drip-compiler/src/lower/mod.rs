@@ -20,7 +20,11 @@ mod words;
 pub(crate) use sources::saved;
 use sources::{Given, Own, Source};
 
-use crate::assets::{AssetUse, const_text};
+use crate::assets::AssetUse;
+use crate::core_tree::{
+    Block, Body, Call, Entry, Event, Expr, ExprKind, Part, Piece, ShaderCall, Sign, Stmt, StmtKind,
+    Target, Test, TestKind, each_expr, in_block, in_expr, in_statement, written,
+};
 use crate::error::{Error, Span};
 use crate::growth;
 use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
@@ -909,7 +913,8 @@ impl<'t> Lower<'t> {
                 let DeclKind::Fn(function) = &app.decls[decl].kind else {
                     unreachable!("only functions are called");
                 };
-                let locals = function.body.as_ref().map_or(&[][..], |body| &body.locals);
+                let body = function.body.as_ref().map(|body| body.core(app));
+                let locals = body.map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.f.single = function.kind == crate::tree::FnKind::Single;
                 self.f.sure = function.kind == crate::tree::FnKind::Sure;
@@ -918,7 +923,7 @@ impl<'t> Lower<'t> {
                 self.gives(&result);
                 let inputs: Vec<Type> = function.inputs.iter().map(|it| self.ty(&it.ty)).collect();
                 let slots: Vec<Vec<Slot>> = inputs.iter().map(|ty| self.input(ty)).collect();
-                match &function.body {
+                match body {
                     Some(body) => {
                         self.f.code.slots = slots.into_iter().enumerate().collect();
                         self.body(&body.block);
@@ -933,16 +938,18 @@ impl<'t> Lower<'t> {
                 let DeclKind::Let(value) = &app.decls[decl].kind else {
                     unreachable!("only a `let` is asked for like this");
                 };
-                let code = code(decl, [].into(), &value.body.locals);
+                let body = value.body.core(app);
+                let code = code(decl, [].into(), &body.locals);
                 self.start(id, code, app.decls[decl].span);
                 let result = self.ty(&value.ty);
                 self.gives(&result);
-                self.body(&value.body.block);
+                self.body(&body.block);
             }
             Job::Key(Key::Test(decl, part)) => {
                 let (DeclKind::Test(body) | DeclKind::Always(body)) = &app.decls[decl].kind else {
                     unreachable!("only a test or always is asked for like this");
                 };
+                let body = body.core(app);
                 self.start(
                     id,
                     code(decl, [].into(), &body.locals),
@@ -954,6 +961,7 @@ impl<'t> Lower<'t> {
                 let DeclKind::Test(body) = &app.decls[decl].kind else {
                     unreachable!("only a test has sim setup");
                 };
+                let body = body.core(app);
                 self.start(
                     id,
                     code(decl, [].into(), &body.locals),
@@ -1024,6 +1032,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::View(decl, of)) => {
                 let function = views::drawn(app, decl);
                 let body = function.and_then(|it| it.body.as_ref());
+                let body = body.map(|body| body.core(app));
                 let locals = body.map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.view_body(decl);
@@ -1031,6 +1040,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::OverBody(decl)) => {
                 let function = views::drawn(app, decl);
                 let body = function.and_then(|it| it.body.as_ref());
+                let body = body.map(|body| body.core(app));
                 let locals = body.map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, [].into(), locals), app.decls[decl].span);
                 self.over_body(decl);

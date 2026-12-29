@@ -3025,3 +3025,59 @@ fn app_drip_sets_saved_source_place_for_main_drip() {
     assert_eq!(place("main.tickets old"), Some(drip_code::Place::Device));
     assert_eq!(place("main.news"), Some(drip_code::Place::Cache));
 }
+
+/// The three commands go through the same steps, so what is wrong for one is wrong for all of them.
+#[test]
+fn check_test_and_build_find_the_same_mistakes() {
+    let source = "source m: int = load(1)";
+    // What a function does that both `main` and a test call, what a screen has that it can open, and what of it is a mistake.
+    let faults = [
+        ("n += 1", "", ""),
+        ("if let x = [1, 2].find(x => x == n) { n += x }", "", ""),
+        (
+            "while n < 3 && n != 7 { n += 1  if n == 2 { break } }",
+            "",
+            "",
+        ),
+        (
+            "n = other() else { return }  n = [1][0] ?? 0",
+            "",
+            "6:48: E015",
+        ),
+        ("n = \"a\"", "", "6:19: E010"),
+        ("n = missing", "", "6:19: E006"),
+        ("n = other() else { n = 1 }", "", "6:40: E016"),
+        ("let a = 1  a = 2", "", "6:26: E030"),
+        ("n = numbers.value", "", "6:19: E020"),
+        ("open(Later())", source, "5:18: E100"),
+    ];
+    let marks = |shown: &str| -> Vec<String> {
+        let is = |line: &&str| line.starts_with("a.drip:") && line.contains(": E");
+        let mut all: Vec<String> = shown.lines().filter(is).map(String::from).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    for (at, (fault, later, want)) in faults.into_iter().enumerate() {
+        let text = format!(
+            "state n = 0\nfn other() -> int! {{ fail(\"no\") }}\nfn load(at: int) -> int! {{ at }}\n\
+             source numbers(at: int): int = load(at)\n\
+             screen Later() {{ {later} }}\nfn shared() {{ {fault} }}\n\
+             screen Home() {{ text(\"a\")  on open {{ shared() }} }}\n\
+             fn main() {{ open(Home()) }}\ntest \"same\" {{ shared() }}\n"
+        );
+        let run = |args: &[&str]| {
+            let (_, code, shown) = drip(&format!("same-{at}"), &[("a.drip", &*text)], args);
+            assert_eq!(code != 0, !want.is_empty(), "{args:?} {fault}: {shown}");
+            marks(&shown)
+        };
+        let found = run(&["check", "a.drip"]);
+        assert_eq!(found.len(), usize::from(!want.is_empty()), "{found:?}");
+        assert!(
+            found.iter().all(|it| it[7..].starts_with(want)),
+            "{found:?}"
+        );
+        assert_eq!(found, run(&["test", "a.drip"]), "{fault}");
+        assert_eq!(found, run(&["build", "a.drip", "m"]), "{fault}");
+    }
+}

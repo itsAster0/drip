@@ -2,7 +2,6 @@
 //! place where it's written is. `docs/views.md` says what the engine does with them.
 
 use super::*;
-use crate::check::walk::{Part, each_expr};
 use drip_code::caps::when_bit;
 use drip_code::views::number_of;
 

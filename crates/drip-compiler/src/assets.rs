@@ -1,6 +1,6 @@
 //! Bundled app files (`fonts/`, `pictures/` and `icons/`) named in source code.
 
-use crate::check::walk::{Part, each_expr};
+use crate::core_tree::{Entry, Event, Expr, ExprKind, Part, Target, Test, each_expr, written};
 use crate::ir::Place;
 use crate::tree::AssetKind;
 use crate::typed::*;
@@ -15,58 +15,32 @@ pub struct AssetUse {
     pub place: Place,
 }
 
-/// Resolves a text expression that is written directly in the source (or via a top-level `let`,
-/// or a build-time `if has ...` branch).
+/// The text that this is, when the source has it: written here, in a `let`, or in a choice whose test is known when the module is made.
 pub(crate) fn const_text(
     app: &App,
-    expr: &Expr,
-    known_has: &dyn Fn(&Expr) -> Option<bool>,
+    value: &Expr,
+    known: &dyn Fn(&Test) -> Option<bool>,
     seen: &mut HashSet<Id>,
 ) -> Option<String> {
-    if let Some(text) = written(expr) {
+    if let Some(text) = written(value) {
         return Some(text.to_string());
     }
-    match &expr.kind {
+    match &value.kind {
         ExprKind::Decl(id, None) => {
+            let DeclKind::Let(of) = &app.decls[*id].kind else {
+                return None;
+            };
             if !seen.insert(*id) {
                 return None;
             }
-            let result = match &app.decls[*id].kind {
-                DeclKind::Let(value) => value
-                    .body
-                    .block
-                    .value
-                    .as_ref()
-                    .and_then(|v| const_text(app, v, known_has, seen)),
-                _ => None,
-            };
+            let of = of.body.core(app).block.value.as_ref();
+            let result = of.and_then(|of| const_text(app, of, known, seen));
             seen.remove(id);
             result
         }
-        ExprKind::If {
-            branches,
-            otherwise,
-        } => {
-            for branch in branches {
-                let Condition::Is(cond) = &branch.condition else {
-                    return None;
-                };
-                match known_has(cond)? {
-                    true => {
-                        return branch
-                            .body
-                            .value
-                            .as_ref()
-                            .and_then(|v| const_text(app, v, known_has, seen));
-                    }
-                    false => continue,
-                }
-            }
-            otherwise
-                .as_ref()?
-                .value
-                .as_ref()
-                .and_then(|v| const_text(app, v, known_has, seen))
+        ExprKind::If { test, yes, no } => {
+            let taken = if known(test)? { yes } else { no };
+            const_text(app, taken.value.as_ref()?, known, seen)
         }
         _ => None,
     }
@@ -88,7 +62,7 @@ pub fn named_assets(app: &App) -> Vec<AssetUse> {
     let icon_view = find("icon", |k| matches!(k, DeclKind::View(_)));
 
     let mut out = vec![];
-    let no_has = |_: &Expr| None;
+    let no_has = |_: &Test| None;
     let mut inspect = |file: usize, expr: &Expr| {
         let mut record = |kind: AssetKind, arg: &Expr| {
             let mut seen = HashSet::new();
@@ -155,38 +129,39 @@ pub fn named_assets(app: &App) -> Vec<AssetUse> {
             DeclKind::Fn(f) | DeclKind::View(f) | DeclKind::Screen(f) | DeclKind::Behavior(f) => {
                 for input in f.inputs.iter() {
                     if let Some(default) = input.default.get() {
-                        each_expr(Part::Block(&default.block), &mut check_expr);
+                        each_expr(Part::Block(&default.core(app).block), &mut check_expr);
                     }
                 }
                 if let Some(body) = &f.body {
-                    each_expr(Part::Block(&body.block), &mut check_expr);
+                    each_expr(Part::Block(&body.core(app).block), &mut check_expr);
                 }
             }
             DeclKind::Let(value) | DeclKind::State { value, .. } => {
-                each_expr(Part::Block(&value.body.block), &mut check_expr);
+                each_expr(Part::Block(&value.body.core(app).block), &mut check_expr);
             }
             DeclKind::Source { fetch, .. } => {
-                each_expr(Part::Block(&fetch.block), &mut check_expr);
+                each_expr(Part::Block(&fetch.core(app).block), &mut check_expr);
             }
             DeclKind::On(on) => {
+                let on = on.core(app);
                 if let Event::Value(value) = &on.event {
                     each_expr(Part::Expr(value), &mut check_expr);
                 }
                 each_expr(Part::Block(&on.body.block), &mut check_expr);
             }
-            DeclKind::Look(look) => walk_entries(&look.entries, &mut check_expr),
+            DeclKind::Look(look) => walk_entries(look.core(app), &mut check_expr),
             DeclKind::Theme { values, looks, .. } => {
                 for value in values {
-                    each_expr(Part::Block(&value.value.block), &mut check_expr);
+                    each_expr(Part::Block(&value.value.core(app).block), &mut check_expr);
                 }
                 for look in looks {
-                    walk_entries(&look.entries, &mut check_expr);
+                    walk_entries(look.core(app), &mut check_expr);
                 }
             }
             DeclKind::Record { fields, .. } => {
                 for field in fields.iter() {
                     if let Some(default) = field.default.get() {
-                        each_expr(Part::Block(&default.block), &mut check_expr);
+                        each_expr(Part::Block(&default.core(app).block), &mut check_expr);
                     }
                 }
             }

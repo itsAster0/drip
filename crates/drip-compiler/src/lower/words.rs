@@ -69,7 +69,7 @@ impl<'t> Lower<'t> {
         let DeclKind::Word(value) = &app.decls[decl].kind else {
             unreachable!("only a word is asked for like this");
         };
-        let word = match &value.body.block.value.as_ref().map(|it| &it.kind) {
+        let word = match &value.body.core(app).block.value.as_ref().map(|it| &it.kind) {
             Some(ExprKind::Call(call)) => match call.to {
                 Target::Decl(word) => self.types.path(word),
                 _ => String::new(),

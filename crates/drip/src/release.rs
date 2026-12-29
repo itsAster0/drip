@@ -19,9 +19,10 @@ use crate::send::{self, make_waiting};
 use crate::server::Server;
 use crate::targets;
 use drip_code::{Checked, Of, Type, check, decode, encode};
+use drip_compiler::core_tree::Call;
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
 use drip_compiler::native::phones;
-use drip_compiler::typed::{App, Call, DeclKind, EffectKind, From, Id, opens};
+use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id, opens};
 use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{
@@ -734,7 +735,7 @@ impl<'a> Scripts<'a> {
                 if lacks(can, &one).is_empty()
                     && inputs[n..]
                         .iter()
-                        .all(|i| i.has_default && at_default(i, None))
+                        .all(|i| i.has_default && at_default(self.typed, i, None))
                 {
                     extensions.insert(feature.clone(), self.app.files[file].name.clone());
                     prefixes.insert((id, at), (n, inputs, feature));
@@ -753,7 +754,11 @@ impl<'a> Scripts<'a> {
                 return usize::MAX;
             }
             for (i, input) in inputs.iter().enumerate().skip(n) {
-                if !at_default(input, call.inputs.get(i).and_then(Option::as_ref)) {
+                if !at_default(
+                    self.typed,
+                    input,
+                    call.inputs.get(i).and_then(Option::as_ref),
+                ) {
                     failed
                         .borrow_mut()
                         .entry(key)

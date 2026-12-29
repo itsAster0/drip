@@ -111,6 +111,7 @@ pub struct App {
     pub(crate) lets: HashMap<Id, Worked>,
     /// Where each screen and view keeps what is `saved` in it. Views for any type have one entry per concrete set of types.
     pub(crate) in_views: HashMap<(Id, Rc<[Type]>), InView>,
+    pub(crate) known: std::cell::OnceCell<crate::core_tree::Known>,
 }
 
 /// A `saved` in a view is one of the file, in a scope whose key is what tells this view apart.
@@ -537,6 +538,7 @@ pub struct Look {
     /// True for `look screen { .. }`.
     pub screen: bool,
     pub entries: Vec<Entry>,
+    pub(crate) core: std::cell::OnceCell<Vec<crate::core_tree::Entry>>,
 }
 
 pub enum Entry {
@@ -550,6 +552,7 @@ pub struct On {
     pub event: Event,
     /// The names of a block that gets a value are its first locals.
     pub body: Body,
+    pub(crate) core: std::cell::OnceCell<crate::core_tree::On>,
 }
 
 pub enum Event {
@@ -568,6 +571,8 @@ pub enum Event {
 pub struct Body {
     pub locals: Vec<Local>,
     pub block: Block,
+    /// Made of the others when somebody needs it.
+    pub(crate) core: std::cell::OnceCell<crate::core_tree::Body>,
 }
 
 impl Body {
@@ -597,6 +602,7 @@ impl Body {
     }
 }
 
+#[derive(Clone)]
 pub struct Local {
     pub name: String,
     pub span: Span,

@@ -4,6 +4,7 @@ mod assets;
 mod at;
 mod build;
 mod check;
+pub mod core_tree;
 mod docs;
 mod emit;
 pub mod environment;
