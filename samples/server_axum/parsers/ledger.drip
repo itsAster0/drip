@@ -1,0 +1,22 @@
+pub type Entry {
+  account: text
+  amount: int
+  day: date
+}
+
+/// Parses lines of `account, amount, YYYY-MM-DD` into ledger entries.
+pub fn parse_csv(raw: text) -> [Entry]! {
+  var out: [Entry] = []
+  for line, i in raw.split("\n") {
+    let trimmed = line.trim()
+    if trimmed == "" { continue }
+    let parts = trimmed.split(",")
+    if parts.len != 3 { fail("line {i + 1}: expected 3 comma-separated fields") }
+    let account = parts[0].trim()
+    if account == "" { fail("line {i + 1}: empty account") }
+    let amount = parts[1].trim().int() else { fail("line {i + 1}: invalid amount") }
+    let day = parts[2].trim().date() else { fail("line {i + 1}: invalid date") }
+    out.push(Entry { account: account, amount: amount, day: day })
+  }
+  return out
+}

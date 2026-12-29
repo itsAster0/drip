@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "server-axum"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = "0.8"
+drip-embed = { path = "../../crates/drip-embed" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+
+[dev-dependencies]
+drip-code = { path = "../../crates/drip-code" }
+drip-compiler = { path = "../../crates/drip-compiler" }
+drip-vm = { path = "../../crates/drip-vm" }
