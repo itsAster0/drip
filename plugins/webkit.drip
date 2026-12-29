@@ -1,6 +1,36 @@
 // `drip android` wrote this file from Android's own classes. A change here is lost.
 // android.webkit.WebView, android.webkit.WebSettings, android.webkit.WebViewClient, android.webkit.WebChromeClient, android.webkit.WebChromeClient$CustomViewCallback, android.webkit.WebChromeClient$FileChooserParams, android.webkit.WebResourceRequest, android.webkit.WebResourceResponse, android.webkit.WebResourceError, android.webkit.WebMessage, android.webkit.WebMessagePort, android.webkit.WebMessagePort$WebMessageCallback, android.webkit.CookieManager, android.webkit.WebStorage, android.webkit.WebViewDatabase, android.webkit.ValueCallback, android.webkit.DownloadListener, android.webkit.PermissionRequest, android.webkit.GeolocationPermissions$Callback, android.webkit.SslErrorHandler, android.net.http.SslError, android.webkit.HttpAuthHandler, android.webkit.JsResult, android.webkit.JsPromptResult, android.webkit.ConsoleMessage, android.webkit.RenderProcessGoneDetail, android.webkit.SafeBrowsingResponse, android.webkit.ClientCertRequest, android.webkit.WebBackForwardList, android.webkit.WebHistoryItem, android.webkit.WebView$FindListener, android.webkit.WebView$HitTestResult, android.webkit.WebView$WebViewTransport, android.webkit.ServiceWorkerController, android.webkit.ServiceWorkerWebSettings, android.webkit.ServiceWorkerClient, android.webkit.URLUtil, android.net.Uri
 use os
+needs Os("android.webkit.ClientCertRequest")
+needs Os("android.webkit.ConsoleMessage")
+needs Os("android.webkit.CookieManager")
+needs Os("android.webkit.DownloadListener")
+needs Os("android.webkit.GeolocationPermissions")
+needs Os("android.webkit.HttpAuthHandler")
+needs Os("android.webkit.JsPromptResult")
+needs Os("android.webkit.JsResult")
+needs Os("android.webkit.PermissionRequest")
+needs Os("android.webkit.RenderProcessGoneDetail")
+needs Os("android.webkit.SafeBrowsingResponse")
+needs Os("android.webkit.ServiceWorkerClient")
+needs Os("android.webkit.ServiceWorkerController")
+needs Os("android.webkit.ServiceWorkerWebSettings")
+needs Os("android.webkit.SslErrorHandler")
+needs Os("android.webkit.URLUtil")
+needs Os("android.webkit.ValueCallback")
+needs Os("android.webkit.WebBackForwardList")
+needs Os("android.webkit.WebChromeClient")
+needs Os("android.webkit.WebHistoryItem")
+needs Os("android.webkit.WebMessage")
+needs Os("android.webkit.WebMessagePort")
+needs Os("android.webkit.WebResourceError")
+needs Os("android.webkit.WebResourceRequest")
+needs Os("android.webkit.WebResourceResponse")
+needs Os("android.webkit.WebSettings")
+needs Os("android.webkit.WebStorage")
+needs Os("android.webkit.WebView")
+needs Os("android.webkit.WebViewClient")
+needs Os("android.webkit.WebViewDatabase")
 
 /// Android's `android.webkit.WebView`
 pub type WebView { it: os.Value }

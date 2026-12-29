@@ -53,6 +53,21 @@ fn may_be_old(want: &Type, got: &Type) -> bool {
 /// So many values can be inside each other when the type of one more is needed. A long chain would use up the stack.
 const DEEPEST: usize = 64;
 
+/// What an effect that uses Android by names calls its input.
+pub(crate) const PART: &str = "part";
+
+/// `android.webkit`, or `android.webkit.WebView` with what is inside of it.
+fn is_part(text: &str) -> bool {
+    let word = |it: &str| {
+        !it.is_empty()
+            && !it.starts_with(|c: char| c.is_ascii_digit())
+            && it
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    };
+    text.contains('.') && text.split('.').all(word)
+}
+
 impl<'a> Checker<'a> {
     // Bodies of declarations.
 
@@ -878,8 +893,13 @@ impl<'a> Checker<'a> {
             let inputs = inputs.clone();
             let shown = c.path_of(effect);
             let given = c.effect_inputs(effect, &shown, &inputs, args, it.span);
+            let of_android = inputs.first().is_some_and(|it| it.name == PART);
             for value in given.iter().flatten() {
-                c.host_needed(value);
+                if of_android {
+                    c.part_needed(value);
+                } else {
+                    c.host_needed(value);
+                }
             }
             Some((effect, given))
         });
@@ -900,6 +920,25 @@ impl<'a> Checker<'a> {
                 .collect();
             self.decls[id].kind = DeclKind::Needs { effect, inputs };
         }
+    }
+
+    /// A package or a class of Android, as in `needs Os("android.webkit")`.
+    fn part_needed(&mut self, value: &Expr) {
+        if value.ty.is_wrong() {
+            return;
+        }
+        let (message, fix) = match written(value) {
+            None => (
+                "This part of Android is only known later".to_string(),
+                "write it here as a text, so that everyone can see what the file uses",
+            ),
+            Some(part) if !is_part(part) => (
+                format!("`{part}` isn't a package or a class of Android"),
+                "write it like `\"android.content.Intent\"`",
+            ),
+            Some(_) => return,
+        };
+        self.error("E084", value.span, message, fix);
     }
 
     /// A release says which addresses it may ask, so each has to be known when it's built.
@@ -940,6 +979,8 @@ impl<'a> Checker<'a> {
         let mut wrong = vec![];
         match &**inputs {
             [] => return,
+            // The build compares it with the names that a file says.
+            [part] if is(part, PART) && !part.has_default => {}
             [host] if is(host, "host") || is(host, "wss") => {
                 if host.has_default {
                     let message = format!("The `{}` of an effect can't have a default", host.name);

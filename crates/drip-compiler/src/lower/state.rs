@@ -1,6 +1,7 @@
 //! State, scopes, effects and what the engine starts. `docs/events.md` says what each becomes.
 
 use super::*;
+use crate::check::PART;
 use drip_code::host::Now;
 
 const NO_ANSWER: &str = "This effect has no answer. Give it one with `answer(..)`";
@@ -1021,15 +1022,18 @@ impl<'t> Lower<'t> {
         {
             return name.to_string();
         }
-        let hosts = self.hosts(effect);
         let (web, wss) = match &self.app.decls[effect].kind {
             DeclKind::Effect { inputs, .. } => match &**inputs {
-                [first] => (true, first.name == "wss"),
+                [first] if first.name != PART => (true, first.name == "wss"),
                 _ => (false, false),
             },
             _ => (false, false),
         };
-        if web && hosts.is_empty() {
+        if !web {
+            return name.to_string();
+        }
+        let hosts = self.hosts(effect);
+        if hosts.is_empty() {
             // The engine takes a name without an address for an effect that has nothing to do with the web, and lets it through.
             self.cannot(
                 span,

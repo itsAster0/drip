@@ -2,6 +2,7 @@
 // `docs/web.md` has the reasons.
 use os
 use webkit
+needs Os("android.webkit")
 
 /// How a page is right now
 pub value type Now {

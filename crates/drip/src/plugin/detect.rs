@@ -2,7 +2,7 @@
 
 use crate::older;
 use crate::plugin::catalog::{Catalog, PluginInfo, file_changes_native, is_native_path};
-use crate::plugin::record::{Entry, FILE as RECORD_FILE, Record, sha256_hex};
+use crate::plugin::record::{Entry, FILE as RECORD_FILE, Record, Source, sha256_hex};
 use crate::plugin::safety::{check_plugins_dir, read_tree_checked};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -70,8 +70,10 @@ pub struct PluginStatus {
     pub kind: Kind,
     /// Whether this plugin is recorded in `drip.plugins`.
     pub tracked: bool,
-    /// The Drip commit recorded in `drip.plugins` or proven from local git, if known.
+    /// The commit recorded in `drip.plugins` or proven from local git, if known.
     pub commit: Option<String>,
+    /// Origin repository for tracked plugins from another repository.
+    pub source: Option<Source>,
     /// True when `commit` was proven from a local Drip git repo for an untracked copy.
     pub proven_from_git: bool,
     /// Per-file breakdown (empty for `Own`).
@@ -234,6 +236,7 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
                     kind: Kind::Same,
                     tracked: false,
                     commit: None,
+                    source: None,
                     proven_from_git: false,
                     files,
                     notes: vec!["not recorded in drip.plugins yet".into()],
@@ -250,9 +253,15 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
     }
 
     if !differing.is_empty() {
-        let proven = match find_drip_repo(project) {
-            Some(repo) => prove_origins_batch(project, &repo, &differing),
-            None => BTreeMap::new(),
+        let drip_only: Vec<&Differing<'_>> =
+            differing.iter().filter(|d| d.info.from.is_none()).collect();
+        let proven = if drip_only.is_empty() {
+            BTreeMap::new()
+        } else {
+            match find_drip_repo(project) {
+                Some(repo) => prove_origins_batch(project, &repo, &drip_only),
+                None => BTreeMap::new(),
+            }
         };
         let dirty_paths = uncommitted_git_paths(project);
         for item in differing {
@@ -274,6 +283,7 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
                         kind,
                         tracked: false,
                         commit: Some(commit.clone()),
+                        source: None,
                         proven_from_git: true,
                         files,
                         notes: vec![note],
@@ -299,6 +309,7 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
                 kind: Kind::Own,
                 tracked: false,
                 commit: None,
+                source: None,
                 proven_from_git: false,
                 files: Vec::new(),
                 notes: vec![format!("plugins/{entry} (app plugin)")],
@@ -344,9 +355,69 @@ fn inspect_tracked(
             kind: Kind::Gone,
             tracked: true,
             commit: Some(entry.commit.clone()),
+            source: entry.source.clone(),
             proven_from_git: false,
             files: Vec::new(),
             notes: vec!["all files deleted from plugins/".into()],
+            disk,
+        });
+    }
+
+    if let Some(src) = &entry.source {
+        if let Some(info) = catalog.get(name)
+            && info
+                .from
+                .as_ref()
+                .is_some_and(|f| f.address == src.address && f.wanted == src.wanted)
+        {
+            let (kind, files) = compare_three_way(&entry.files, &disk, info);
+            return Ok(PluginStatus {
+                name: name.to_string(),
+                kind,
+                tracked: true,
+                commit: Some(entry.commit.clone()),
+                source: Some(src.clone()),
+                proven_from_git: false,
+                files,
+                notes: Vec::new(),
+                disk,
+            });
+        }
+
+        if catalog
+            .fetched_sources
+            .contains(&(src.address.clone(), src.wanted.clone()))
+        {
+            let app_changed = files_differ_from_base(&disk, &entry.files);
+            let mut notes = vec![format!("no longer in {} (kept as-is)", src.address)];
+            if app_changed {
+                notes.push("has local edits in this app".into());
+            }
+            return Ok(PluginStatus {
+                name: name.to_string(),
+                kind: Kind::Removed,
+                tracked: true,
+                commit: Some(entry.commit.clone()),
+                source: Some(src.clone()),
+                proven_from_git: false,
+                files: Vec::new(),
+                notes,
+                disk,
+            });
+        }
+
+        // Offline (`status`, `list`), pinned to a full commit, or unreachable during `sync`:
+        // compare disk against the hashes recorded in `drip.plugins`.
+        let (kind, files) = compare_offline(&entry.files, &disk);
+        return Ok(PluginStatus {
+            name: name.to_string(),
+            kind,
+            tracked: true,
+            commit: Some(entry.commit.clone()),
+            source: Some(src.clone()),
+            proven_from_git: false,
+            files,
+            notes: Vec::new(),
             disk,
         });
     }
@@ -362,6 +433,7 @@ fn inspect_tracked(
             kind: Kind::Renamed(new_name.clone()),
             tracked: true,
             commit: Some(entry.commit.clone()),
+            source: None,
             proven_from_git: false,
             files: Vec::new(),
             notes,
@@ -380,6 +452,7 @@ fn inspect_tracked(
             kind: Kind::Removed,
             tracked: true,
             commit: Some(entry.commit.clone()),
+            source: None,
             proven_from_git: false,
             files: Vec::new(),
             notes,
@@ -393,6 +466,7 @@ fn inspect_tracked(
         kind,
         tracked: true,
         commit: Some(entry.commit.clone()),
+        source: None,
         proven_from_git: false,
         files,
         notes: Vec::new(),
@@ -435,6 +509,7 @@ fn make_unknown(
         kind: Kind::Unknown,
         tracked: false,
         commit: None,
+        source: None,
         proven_from_git: false,
         files,
         notes: Vec::new(),
@@ -459,6 +534,52 @@ fn make_unknown(
         status.notes.push("has uncommitted changes in git".into());
     }
     status
+}
+
+fn compare_offline(
+    base: &BTreeMap<String, String>,
+    disk: &BTreeMap<String, Vec<u8>>,
+) -> (Kind, Vec<FileStatus>) {
+    let disk_hashes: BTreeMap<String, String> = disk
+        .iter()
+        .map(|(rel, bytes)| (rel.clone(), sha256_hex(bytes)))
+        .collect();
+
+    let mut paths: BTreeSet<&str> = BTreeSet::new();
+    for k in base.keys() {
+        paths.insert(k.as_str());
+    }
+    for k in disk_hashes.keys() {
+        paths.insert(k.as_str());
+    }
+
+    let mut files = Vec::new();
+    let mut any_app = false;
+    for rel in paths {
+        let change = match (base.get(rel), disk_hashes.get(rel)) {
+            (Some(b), Some(d)) if b == d => FileChange::Same,
+            (Some(_), Some(_)) => {
+                any_app = true;
+                FileChange::AppChanged(AppEdit::Modified)
+            }
+            (Some(_), None) => {
+                any_app = true;
+                FileChange::AppChanged(AppEdit::Deleted)
+            }
+            (None, Some(_)) => {
+                any_app = true;
+                FileChange::AppChanged(AppEdit::Extra)
+            }
+            (None, None) => unreachable!(),
+        };
+        files.push(FileStatus {
+            rel: rel.to_string(),
+            change,
+            native: is_native_path(rel),
+        });
+    }
+    let kind = if any_app { Kind::Changed } else { Kind::Same };
+    (kind, files)
 }
 
 fn compare_three_way(
@@ -639,7 +760,11 @@ type ProvenMap = BTreeMap<String, (String, BTreeMap<String, String>)>;
 ///    Drip's plugin history in memory without reading any blob contents.
 /// 3. If the app itself has git, one `git log --reverse --raw` replays the app's `plugins/` history.
 /// 4. One `git cat-file --batch` reads blob bytes ONLY for the matched commits.
-fn prove_origins_batch(project: &Path, drip_repo: &Path, differing: &[Differing<'_>]) -> ProvenMap {
+fn prove_origins_batch(
+    project: &Path,
+    drip_repo: &Path,
+    differing: &[&Differing<'_>],
+) -> ProvenMap {
     // 1. Compute git blob OID for every disk file in one `git hash-object` call.
     let mut all_rels: Vec<String> = Vec::new();
     for item in differing {

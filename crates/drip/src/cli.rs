@@ -65,14 +65,15 @@ pub enum Command {
   drip new my-app --name \"My App\" --package com.example.my_app")]
     New(New),
 
-    /// Lists, adds, checks and updates the plugins that come with Drip
+    /// Lists, adds, checks and updates plugins from Drip or other repositories
     ///
-    /// Without a subcommand it lists every plugin in this Drip and what this app has. Everything works
-    /// offline from the plugins built into `drip`, and `drip.plugins` records what was copied so app
-    /// edits are never overwritten unasked.
+    /// Without a subcommand it lists every plugin in this Drip and what this app has. Drip's own
+    /// plugins work offline from this binary, and `drip plugin add <address>` adds plugins from a
+    /// git repository. `drip.plugins` records commits and hashes so app edits are never overwritten.
     #[command(after_help = "Examples:
   drip plugin
   drip plugin add http
+  drip plugin add https://github.com/somebody/charts
   drip plugin status
   drip plugin sync --try
   drip plugin sync")]
@@ -491,22 +492,25 @@ pub struct Plugin {
 
 #[derive(Subcommand)]
 pub enum PluginAction {
-    /// Copies one or more plugins, their native parts and what they use
+    /// Copies plugins from Drip or a git repository, with their native parts and dependencies
     Add {
-        /// Plugin names, such as `http` or `table`
-        #[arg(required = true, value_name = "plugin", add = catalog_plugins())]
+        /// Plugin names (such as `http`), or a repository address followed by optional plugin names
+        #[arg(required = true, value_name = "plugin or address", add = catalog_plugins())]
         names: Vec<String>,
         /// Only say what would be added, without writing anything
         #[arg(long = "try")]
         tries: bool,
+        /// Add plugins from a repository without asking
+        #[arg(long)]
+        yes: bool,
     },
-    /// Shows whether each plugin matches this Drip, is older, or changed
+    /// Shows whether each plugin matches its recorded version, is older, or changed
     Status {
         /// Only these plugins (without any, shows all in this app)
         #[arg(value_name = "plugin", add = installed_plugins())]
         names: Vec<String>,
     },
-    /// Updates plugins from this Drip without overwriting app edits unasked
+    /// Updates plugins from Drip and their repositories without overwriting app edits unasked
     Sync {
         /// Only these plugins (without any, checks all in this app)
         #[arg(value_name = "plugin", add = installed_plugins())]

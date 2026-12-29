@@ -80,6 +80,7 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
         is Value.Pairs -> Paired(it.value.mapValues { (_, one) -> work(one, inputs) })
         Value.App -> app.context.applicationContext
         Value.Here -> context ?: app.activity ?: base
+        Value.Screen -> app.activity ?: throw Step("Screen", SecurityException())
         is Value.Input -> (inputs ?: throw Wrong("an input outside of a listener")).getOrElse(it.value.toInt()) { throw Wrong("a function without that input") }
         is Value.Type -> {
             rooms.may(it.value)

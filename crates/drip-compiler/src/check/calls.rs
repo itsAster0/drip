@@ -896,7 +896,9 @@ impl<'a> Checker<'a> {
         let DeclKind::Effect { inputs, .. } = &self.decls[id].kind else {
             return;
         };
-        if inputs.is_empty() || self.needed.contains(&(file, id)) {
+        // A call of Android counts by the names in its texts, which can come from another file.
+        let of_android = inputs.first().is_some_and(|it| it.name == super::PART);
+        if inputs.is_empty() || of_android || self.needed.contains(&(file, id)) {
             return;
         }
         let shown = self.path_of(id);

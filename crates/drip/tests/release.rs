@@ -435,13 +435,13 @@ fn a_permission_is_never_missing_in_silence() {
     assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
 }
 
-/// What scripts name of Android has to be on the list of the app, and each build keeps the list that it was made with.
+/// Each file says what it names of Android, and each build keeps the list that it was made with.
 #[test]
 fn an_app_says_what_scripts_may_name_of_android() {
     let project = Project::new("android_names");
     project.write(
         "plugins/os/os.drip",
-        "pub effect Os { tell(step: text) }\npub settings {\n  /// What the app may use.\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
+        "pub effect Os(part: text) { tell(step: text) }\npub settings {\n  /// What the app may use.\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
     );
     project.write(
         "plugins/os/native/OsAnswer.kt",
@@ -451,38 +451,43 @@ fn an_app_says_what_scripts_may_name_of_android() {
         "plugins/os/plugin.drip",
         "android {\n  names: allow\n  always: java.util\n  never: java.lang.Runtime\n}\n",
     );
-    let app = |allow: &str, steps: &str| {
+    let app = |first: &str, steps: &str| {
         let text = format!(
-            "use os\nsettings os {{ allow: \"{allow}\" }}\nscreen Home() {{ button(\"Go\") {{ {steps} }} }}\nfn main() {{ open(Home()) }}\n"
+            "use os\n{first}\nscreen Home() {{ button(\"Go\") {{ {steps} }} }}\nfn main() {{ open(Home()) }}\n"
         );
         project.write("app.drip", &text);
     };
     let reload =
         "Os.tell(\"android.webkit.WebView.reload()\")  Os.tell(\"java.util.ArrayList.new()\")";
     app("", reload);
-    assert_eq!(
-        project.refused(),
-        "The scripts use `android.webkit.WebView`, and the app doesn't allow it\n  \
-         Fix: write `settings os { allow: \"android.webkit.WebView\" }` in app.drip. A package, such as `android.webkit`, allows all that is in it\n"
+    let refused = project.refused();
+    assert!(
+        refused.contains("This file doesn't say that it uses `android.webkit.WebView`")
+            && refused.contains("Fix: write `needs Os(\"android.webkit.WebView\")` at its top"),
+        "{refused}"
     );
-    app("android.webkit", reload);
+    app("needs Os(\"android.webkit\")", reload);
     project.release();
     // Something else of the same package comes over the air.
-    app(
-        "android.webkit",
-        "Os.tell(\"android.webkit.WebView.stopLoading()\")",
-    );
+    let stop = "Os.tell(\"android.webkit.WebView.stopLoading()\")";
+    app("needs Os(\"android.webkit\")", stop);
     let text = project.release();
     assert!(!text.contains("Only with an app from the store"), "{text}");
-    // Another package needs a new app, and the old one doesn't get what it would refuse.
+    // Another file says it only for itself.
     let intent = "Os.tell(\"android.content.Intent.new()\")";
-    app("android.webkit", intent);
-    assert!(
-        project
-            .refused()
-            .contains("The scripts use `android.content.Intent`")
+    let one = "pub fn one() { Os.tell(\"android.content.Intent.new()\") }\n";
+    project.write(
+        "plugins/one.drip",
+        &format!("use os\nneeds Os(\"android.content.Intent\")\n{one}"),
     );
-    app("android.webkit, android.content.Intent", intent);
+    app("use one\nneeds Os(\"android.webkit\")", intent);
+    let refused = project.refused();
+    assert!(
+        refused.contains("This file doesn't say that it uses `android.content.Intent`"),
+        "{refused}"
+    );
+    // It needs a new app, and the old one doesn't get what it would refuse.
+    app("use one\nneeds Os(\"android.webkit\")", "one.one()");
     let text = project.release();
     assert!(
         text.contains("Only with an app from the store for build 1"),
@@ -492,18 +497,29 @@ fn an_app_says_what_scripts_may_name_of_android() {
         text.contains("the app doesn't allow `android.content.Intent`"),
         "{text}"
     );
+    // The app can also allow something in all of its files.
+    app("settings os { allow: \"android.webkit\" }", stop);
+    project.release();
     // Nothing allows what leads around the list.
-    app("all", "Os.tell(\"java.lang.Runtime.getRuntime()\")");
+    let run = "Os.tell(\"java.lang.Runtime.getRuntime()\")";
+    app("settings os { allow: \"all\" }", run);
+    let refused = project.refused();
     assert!(
-        project
-            .refused()
-            .contains("no script may use `java.lang.Runtime`")
+        refused.contains("No script may use `java.lang.Runtime`"),
+        "{refused}"
     );
-    app("web", reload);
+    app("settings os { allow: \"web\" }", stop);
     assert!(
         project
             .refused()
             .contains("`web` in `settings os { allow }` isn't a package or a class of Android")
+    );
+    // Only a name that is written as a whole can be looked at.
+    app("needs Os(\"webkit\")", stop);
+    let refused = project.refused();
+    assert!(
+        refused.contains("`webkit` isn't a package or a class of Android"),
+        "{refused}"
     );
 }
 

@@ -94,7 +94,8 @@ if [ "$kind" != release ]; then
   rm -rf out/updates && mkdir -p out/updates
   cp -r out/apps/*.drip out/apps/plugins out/updates
   for plugin in out/apps/plugins/*; do echo "use $(basename "$plugin" .drip)"; done >> out/updates/app.drip
-  echo 'settings os { allow: "android.webkit, android.no, android.location.LocationListener" }' >> out/updates/app.drip
+  # What its files need is on the list by itself. This is for what only a test or another app of the demo names.
+  echo 'settings os { allow: "android.no, android.location.LocationListener" }' >> out/updates/app.drip
   # Its widget has to be in the manifest.
   echo "use homes" >> out/updates/app.drip
   cp android/demo/updates/1.drip $all

@@ -1,5 +1,6 @@
 //! Reads and writes `drip.plugins` at the root of an app. Plain, sorted UTF-8 text so git diffs stay small and readable.
 
+use crate::plugin::repository::{is_full_commit, is_local_address, parse_recorded_source};
 use crate::plugin::safety::{validate_name, validate_rel_path};
 use drip_engine::release::sha256;
 use std::collections::BTreeMap;
@@ -17,9 +18,39 @@ pub struct Record {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    /// 40-char git commit of Drip, or `"unknown"` when built without git.
+pub struct Source {
+    /// Repository address (`https://...`, `ssh://...`, `git@host:path`, or an absolute local path).
+    pub address: String,
+    /// Optional ref (`#tag`, `#branch`, or `#commit`) recorded for `sync`.
+    pub wanted: Option<String>,
+    /// Resolved 40-character lowercase hexadecimal git commit hash.
     pub commit: String,
+}
+
+impl Source {
+    pub fn is_local(&self) -> bool {
+        is_local_address(&self.address)
+    }
+
+    pub fn format_spec(&self) -> String {
+        match &self.wanted {
+            Some(r) => format!("{}#{r}", self.address),
+            None => self.address.clone(),
+        }
+    }
+
+    /// True when the recorded ref is itself a full 40-character commit hash, which never moves.
+    pub fn is_pinned_commit(&self) -> bool {
+        self.wanted.as_deref().is_some_and(is_full_commit)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// 40-char git commit of Drip (or `"unknown"` when built without git), or the repository's 40-char commit.
+    pub commit: String,
+    /// Origin repository for plugins not shipped by Drip itself.
+    pub source: Option<Source>,
     /// Relative path under `plugins/` -> lowercase 64-char SHA-256 hex.
     pub files: BTreeMap<String, String>,
 }
@@ -93,26 +124,39 @@ impl Record {
                 }
             } else {
                 let parts: Vec<&str> = trimmed.split_whitespace().collect();
-                let ["plugin", name, commit] = parts.as_slice() else {
-                    return Err(format!("line {line_no}: expected `plugin <name> <commit>`"));
+                let (name, commit, source) = match parts.as_slice() {
+                    ["plugin", name, commit] => {
+                        if !is_commit(commit) {
+                            return Err(format!(
+                                "line {line_no}: `{commit}` is not a git commit or `unknown`"
+                            ));
+                        }
+                        (*name, *commit, None)
+                    }
+                    ["plugin", name, commit, from] => {
+                        let source = parse_recorded_source(from, commit)
+                            .map_err(|why| format!("line {line_no}: {why}"))?;
+                        (*name, *commit, Some(source))
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line_no}: expected `plugin <name> <commit>` or `plugin <name> <commit> <address>`"
+                        ));
+                    }
                 };
                 validate_name(name).map_err(|why| format!("line {line_no}: {why}"))?;
-                if !is_commit(commit) {
-                    return Err(format!(
-                        "line {line_no}: `{commit}` is not a git commit or `unknown`"
-                    ));
-                }
-                if plugins.contains_key(*name) {
+                if plugins.contains_key(name) {
                     return Err(format!("line {line_no}: duplicate plugin `{name}`"));
                 }
                 plugins.insert(
-                    (*name).to_string(),
+                    name.to_string(),
                     Entry {
-                        commit: (*commit).to_string(),
+                        commit: commit.to_string(),
+                        source,
                         files: BTreeMap::new(),
                     },
                 );
-                current = Some((*name).to_string());
+                current = Some(name.to_string());
             }
         }
         if !seen_version {
@@ -125,7 +169,18 @@ impl Record {
         let mut out = String::from(HEADER);
         for (name, entry) in &self.plugins {
             out.push('\n');
-            out.push_str(&format!("plugin {name} {}\n", entry.commit));
+            match &entry.source {
+                Some(src) => {
+                    out.push_str(&format!(
+                        "plugin {name} {} {}\n",
+                        entry.commit,
+                        src.format_spec()
+                    ));
+                }
+                None => {
+                    out.push_str(&format!("plugin {name} {}\n", entry.commit));
+                }
+            }
             for (rel, hash) in &entry.files {
                 out.push_str(&format!("  {rel} {hash}\n"));
             }
@@ -171,14 +226,31 @@ mod tests {
     fn round_trip_and_rejects_bad_paths() {
         let mut record = Record::default();
         let hash = sha256_hex(b"hello");
+        let commit = "4aeb90ae2b1c3d4e5f6a7b8c9d0e1f2a3b4c5d6e";
         record.plugins.insert(
             "json".into(),
             Entry {
-                commit: "4aeb90ae2b1c3d4e5f6a7b8c9d0e1f2a3b4c5d6e".into(),
+                commit: commit.into(),
+                source: None,
                 files: BTreeMap::from([("json.drip".into(), hash.clone())]),
             },
         );
+        record.plugins.insert(
+            "charts".into(),
+            Entry {
+                commit: commit.into(),
+                source: Some(Source {
+                    address: "https://github.com/somebody/charts".into(),
+                    wanted: Some("v1".into()),
+                    commit: commit.into(),
+                }),
+                files: BTreeMap::from([("charts.drip".into(), hash.clone())]),
+            },
+        );
         let text = record.encode();
+        assert!(text.contains(&format!(
+            "plugin charts {commit} https://github.com/somebody/charts#v1\n"
+        )));
         assert_eq!(Record::parse(&text).unwrap(), record);
 
         for bad in [
@@ -188,6 +260,18 @@ mod tests {
             &format!("version 1\nplugin http unknown\n  /etc/passwd {hash}\n"),
             &format!("version 1\nplugin ../bad unknown\n  a.drip {hash}\n"),
             "version 1\nplugin http unknown\n  a.drip notahash\n",
+            &format!(
+                "version 1\nplugin charts {commit} http://github.com/somebody/charts\n  charts.drip {hash}\n"
+            ),
+            &format!(
+                "version 1\nplugin charts {commit} https://secret@github.com/somebody/charts\n  charts.drip {hash}\n"
+            ),
+            &format!(
+                "version 1\nplugin charts unknown https://github.com/somebody/charts\n  charts.drip {hash}\n"
+            ),
+            &format!(
+                "version 1\nplugin charts 4aeb90ae https://github.com/somebody/charts\n  charts.drip {hash}\n"
+            ),
         ] {
             assert!(Record::parse(bad).is_err(), "{bad}");
         }

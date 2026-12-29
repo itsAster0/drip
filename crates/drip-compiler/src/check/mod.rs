@@ -24,6 +24,7 @@ mod values;
 pub(crate) mod walk;
 
 pub(crate) use names::Found as Meaning;
+pub(crate) use statements::PART;
 
 use crate::Read;
 use crate::error::{Edit, Error, Note, Span};

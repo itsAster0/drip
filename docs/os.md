@@ -10,7 +10,7 @@ as a web view with its settings, changes over the air.
 | [3](#3-the-plugin-web) | The plugin [`web`](web.md), all in Drip | done |
 | [4](#4-an-app-moves-over) | An app moves over, with one new base APK | |
 | [5](#5-our-own-plugins) | Our own plugins, without fixed values in Kotlin | done |
-| [6](#6-plugins-from-other-repositories) | Plugins from other repositories | |
+| [6](#6-plugins-from-other-repositories) | Plugins from other repositories | done |
 | [7](#7-a-list-for-each-plugin) | Each plugin has its own list, and the small ones move to the bridge | |
 | [8](#8-android-wakes-a-script) | What runs while the app is closed, from Drip | |
 
@@ -36,7 +36,7 @@ let title = Os.run([page.get_title()]) else { return }
 | A value | Is |
 |---|---|
 | Nothing, a `bool`, `int`, `num`, `text`, `private text`, a list | Itself |
-| The app, the activity | Android's `Context` and `Activity` |
+| `.App`, `.Here`, `.Screen` | The `Context` of the app, the one of the view or screen, and the open screen as an `Activity`. Without a screen, the last one is `.Denied` |
 | A call | An object, a constructor or a class, the name with its exact types, and the inputs |
 | A kept object | Made the first time under a name, and the same one after that |
 | A listener | A class or an interface of Android, and what to do for each function that counts |
@@ -97,21 +97,26 @@ For each function, the description says up to five things:
 ## Rules
 
 - **An app has the bridge only when it uses it**, like every plugin.
-- **The app says which parts of Android it may use**, in its `app.drip`:
+- **Each file says which parts of Android it names**, as it says which addresses it asks. So a script can't use by mistake what only a plugin needs:
 
   ```
-  settings os { allow: "android.webkit, android.content.Intent" }
+  use os
+  needs Os("android.webkit")
+  needs Os("android.content.Intent")
   ```
 
-  A package allows all that is in it, and `all` allows everything. Each app picks for itself: a short list is safer, a long one means fewer new APKs.
-  `drip native` writes the list into the APK. **The bridge refuses everything else, and an update over the air can't change that.**
-- `drip release` stops when a script names something that isn't on the list, and shows the line to write. A build that is older than a part of the list
-  doesn't get what uses it.
+  A package has all that is in it. `drip check` finds a name that isn't in the `needs` of its file, and shows the line to write. The files that `drip android`
+  writes have theirs already.
+- **What all files of an app need is the list in its APK.** `drip native` writes it. The bridge refuses everything else, and an update over the air can't
+  change that. So a build that is older than a part of the list doesn't get what uses it.
+- `settings os { allow: "android.location, android.nfc" }` in `app.drip` adds what no file needs yet, so that a later update can use it without a new APK. With `all`
+  everything is allowed. Each app picks for itself: a short list is safer, a long one means fewer new APKs.
+- `drip plugin add` shows which parts a plugin may use.
 - Texts, numbers, lists, `Uri`, `Color` and the like are always there, because they can do nothing to the phone. **Loading code, starting programs and
   Java's own reflection never are**, also not with `all`, because they lead around the list. [plugin.drip](../plugins/os/plugin.drip) has both.
 - What is on the list, whoever has the key for updates can use. `needs` for web addresses doesn't hold for it, because nobody can say which
   function of Android goes to a server.
-- **A name is written out as a whole**, such as `"android.webkit.WebView.reload()"`. From `"android.webkit.{name}"` `drip release` can't read which class it
+- **A name is written out as a whole**, such as `"android.webkit.WebView.reload()"`. From `"android.webkit.{name}"` `drip check` can't read which class it
   is. The bridge still refuses what isn't allowed.
 - **Kotlin and Rust stay, and whoever writes a plugin picks.** It can use the bridge, native code, or the bridge for most of its work and native code for
   the rest. Nobody who uses the plugin has to know which.
@@ -209,18 +214,20 @@ Audio.file(song, how: audio.Playback { queue: 5 })
 
 ## 6. Plugins from other repositories
 
-- [ ] `drip plugin add <address of a repository>`, pinned to a commit with the hashes that `drip.plugins` has already
-- [ ] It shows the permissions, addresses and classes of Android that a plugin uses, before it's added
-- [ ] `drip plugin status` and `sync` work with them
+- [x] `drip plugin add <address of a repository>`, pinned to a commit with the hashes that `drip.plugins` has already
+- [x] It shows the permissions, addresses and classes of Android that a plugin uses, before it's added
+- [x] `drip plugin status` and `sync` work with them
+
+Done, with [the commands and how to publish one](plugins.md). Git only fetches: no file is checked out and nothing of the repository runs. Addresses with a
+password or a token are refused, because they would stand in `drip.plugins`. The tests use repositories on the same computer, so signing in to a server is untested.
 
 ## 7. A list for each plugin
 
-Now `settings os { allow: ".." }` is for the whole app. If `share` used the bridge, each script of the app could use every `Intent`. That is why the small
-plugins still have Kotlin.
+With one list for the whole app, each script could use every `Intent` as soon as `share` is on the bridge.
 
-- [ ] A file says which parts of Android it uses, as it says which addresses: `needs Os("android.content.Intent")`. `drip check` finds a name that isn't in the
+- [x] A file says which parts of Android it uses, as it says which addresses: `needs Os("android.content.Intent")`. `drip check` finds a name that isn't in the
       `needs` of its file
-- [ ] The list in the APK is what the app allows and what its plugins need. `drip plugin add` shows it before
+- [x] The list in the APK is what the app allows and what its files need. `drip plugin add` shows it before
 - [ ] `share`, `clipboard`, `battery`, `apps`, `network` and `unlock` without Kotlin, with the same interface and the same tests on the emulator
 
 **It keeps mistakes out, and not the owner of the key:** on the phone there is one list for all scripts.

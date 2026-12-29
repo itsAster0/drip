@@ -8,6 +8,8 @@ use web_resource_request
 use web_resource_response
 use web_settings
 use web_view
+// A name that no phone has
+needs Os("android.no")
 
 let ZOOM = 120
 let CSS = "h1 \{ color: rgb(1, 2, 3) }"

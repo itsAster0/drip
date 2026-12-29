@@ -5,7 +5,8 @@ use crate::native::shown_part;
 use drip_compiler::native::{answered, phones};
 use drip_compiler::settings::Literal;
 use drip_compiler::typed::{App, DeclKind, EffectKind, Id, Type};
-use drip_release::{Names, Permission, Plugin, asks_user};
+use drip_compiler::{Error, asks_for_parts, parts_needed, texts_said};
+use drip_release::{Names, Permission, Plugin, asks_user, class_in, holds, outermost};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,13 +33,16 @@ pub fn read(native: &Path) -> Result<(PathBuf, Plugin), String> {
 
 /// What the scripts may name of Android, when a plugin lets them.
 pub struct Android {
-    pub plugin: String,
+    /// The effect that a file needs for it, such as `Os`.
+    effect: String,
     pub names: Names,
-    /// The list of the app.
+    /// What the settings of the app allow in all of its files.
+    everywhere: Vec<String>,
+    /// That and what each file needs. This is the list on the phone.
     pub allowed: Vec<String>,
 }
 
-/// Its own rules, and the list of the app.
+/// Its own rules, the list of the app, and what its files need.
 pub fn names<'f>(
     typed: &App,
     folders: impl Iterator<Item = (&'f usize, &'f PathBuf)>,
@@ -56,10 +60,8 @@ pub fn names<'f>(
             ));
         };
         let all = all.split(',').map(str::trim).filter(|it| !it.is_empty());
-        let mut all: Vec<String> = all.map(str::to_string).collect();
-        all.sort();
-        all.dedup();
-        if let Some(bad) = all
+        let everywhere: Vec<String> = all.map(str::to_string).collect();
+        if let Some(bad) = everywhere
             .iter()
             .find(|it| *it != "all" && (!it.contains('.') || it.contains([' ', '(', '"', '\\'])))
         {
@@ -68,13 +70,83 @@ pub fn names<'f>(
                 typed.files[file].name, names.setting
             ));
         }
+        let needed = parts_needed(typed)
+            .into_iter()
+            .map(|it| it.text.to_string());
+        let all: BTreeSet<String> = everywhere.iter().cloned().chain(needed).collect();
+        let allowed = outermost(&all).into_iter().map(str::to_string).collect();
+        let mut effects = typed.decls.iter().filter_map(|decl| match &decl.kind {
+            DeclKind::Answer { effect, with, .. } if *with == file => Some(&typed.decls[*effect]),
+            _ => None,
+        });
         return Ok(Some(Android {
-            plugin: typed.files[file].name.clone(),
+            effect: effects
+                .next()
+                .map_or_else(String::new, |it| it.name.clone()),
             names,
-            allowed: all,
+            everywhere,
+            allowed,
         }));
     }
     Ok(None)
+}
+
+impl Android {
+    /// Each name of Android that a file writes and doesn't need. So a script can't use by mistake what only a plugin should.
+    pub fn unsaid(&self, typed: &App) -> Vec<Error> {
+        let needed = parts_needed(typed);
+        let mut all: Vec<Error> = vec![];
+        for said in texts_said(typed) {
+            let Some(class) = class_in(said.text) else {
+                continue;
+            };
+            let within = |list: &[String]| list.iter().any(|it| holds(it, class));
+            let error = |message, fix| Error {
+                code: "E084".into(),
+                file: said.file,
+                span: said.span,
+                message,
+                fix: Some(fix),
+                ..Error::default()
+            };
+            if within(&self.names.never) {
+                all.push(error(
+                    format!(
+                        "No script may use `{class}`, because it leads around what the app allows"
+                    ),
+                    "write a plugin with native code for it".into(),
+                ));
+                continue;
+            }
+            let mine = needed.iter().filter(|it| it.home == said.home);
+            if within(&self.names.always)
+                || within(&self.everywhere)
+                || self.everywhere.iter().any(|it| it == "all")
+                || mine.clone().any(|it| holds(it.text, class))
+            {
+                continue;
+            }
+            let outer = class.split('$').next().unwrap_or(class);
+            all.push(error(
+                format!("This file doesn't say that it uses `{outer}`"),
+                format!("write `needs {}(\"{outer}\")` at its top", self.effect),
+            ));
+        }
+        all
+    }
+}
+
+/// The same for an app that is only checked. Nearly none has a plugin that takes names of Android, and then no file is read.
+pub fn unsaid(app: &app::App, typed: &App) -> Vec<Error> {
+    if !asks_for_parts(typed) {
+        return vec![];
+    }
+    // What is wrong with the native code itself is said when it's built.
+    let folders = crate::native::find(app, typed).0.folders;
+    match names(typed, folders.iter()) {
+        Ok(Some(android)) => android.unsaid(typed),
+        _ => vec![],
+    }
 }
 
 /// What each permission of this plugin is for.

@@ -8,6 +8,8 @@
 //! }
 //! ```
 
+use std::collections::BTreeSet;
+
 /// What `targets` in the block `android` can name.
 const ANDROID_TARGETS: &[&str] = &["android-arm64", "android-arm32", "android-x86"];
 
@@ -41,6 +43,13 @@ pub fn holds(entry: &str, class: &str) -> bool {
     rest.is_some_and(|it| it.is_empty() || it.starts_with(['.', '$']))
 }
 
+/// These without the ones that another one has in it.
+pub fn outermost(all: &BTreeSet<String>) -> Vec<&str> {
+    let inside = |it: &String| all.iter().any(|other| other != it && holds(other, it));
+    let left = all.iter().filter(|it| !inside(it));
+    left.map(String::as_str).collect()
+}
+
 /// The class in a text that names something of Android, as `android.webkit.WebView.reload()` does.
 pub fn class_in(text: &str) -> Option<&str> {
     let path = text.split('(').next().unwrap_or("");
@@ -52,7 +61,10 @@ pub fn class_in(text: &str) -> Option<&str> {
     for part in path.split('.') {
         end += part.len();
         if part.starts_with(|it: char| it.is_ascii_uppercase()) {
-            return Some(&path[..end]);
+            // `android.intent.action.VIEW` is a word for Android, and no class.
+            let word = part.len() > 1 && !part.contains(|it: char| it.is_ascii_lowercase());
+            let whole = end == text.len() && !path.starts_with("java");
+            return (!(word && whole)).then_some(&path[..end]);
         }
         end += 1;
     }
@@ -348,6 +360,9 @@ mod tests {
             Some("android.graphics.Rect")
         );
         assert_eq!(class("java.lang.String"), Some("java.lang.String"));
+        assert_eq!(class("java.net.URL"), Some("java.net.URL"));
+        assert_eq!(class("android.R.id"), Some("android.R"));
+        assert_eq!(class("android.intent.action.VIEW"), None);
         assert_eq!(class("android.webkit."), None);
         assert_eq!(class("java.util is a package. Yes"), None);
         assert_eq!(class("The end"), None);

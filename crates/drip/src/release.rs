@@ -623,6 +623,15 @@ impl<'a> Scripts<'a> {
             later: vec![],
         };
         let mut problems = vec![];
+        for error in scripts.names.iter().flat_map(|it| it.unsaid(typed)) {
+            let fix = error.fix.unwrap_or_default();
+            let place = Spot {
+                file: error.file,
+                span: error.span,
+                ..Spot::default()
+            };
+            problems.push(scripts.with_fix(place, &error.message, &fix));
+        }
         for (file, native) in &code.folders {
             if let Err(why) = scripts.plugin(*file, native, manifest) {
                 problems.extend(why);
@@ -1108,26 +1117,14 @@ impl<'a> Scripts<'a> {
                 });
             }
         }
-        if let Some(needs::Android {
-            plugin,
-            names,
-            allowed,
-        }) = &self.names
-        {
-            let lacks = android.iter().filter(|it| !allowed.contains(it));
-            let lacks: Vec<&str> = lacks.map(String::as_str).collect();
-            if !lacks.is_empty() {
-                let all: Vec<&str> = allowed
-                    .iter()
-                    .map(String::as_str)
-                    .chain(lacks.clone())
-                    .collect();
-                let shown: Vec<String> = lacks.iter().map(|it| format!("`{it}`")).collect();
+        if let Some(names) = &self.names {
+            // A name that is put together of parts that the compiler knows. The files say the others already.
+            let lacks = android.iter().filter(|it| !names.allowed.contains(it));
+            let shown: Vec<String> = lacks.map(|it| format!("`{it}`")).collect();
+            if !shown.is_empty() {
                 let why = format!(
-                    "The scripts use {}, and the app doesn't allow it\n  Fix: write `settings {plugin} {{ {}: \"{}\" }}` in app.drip. A package, such as `android.webkit`, allows all that is in it",
-                    shown.join(", "),
-                    names.setting,
-                    all.join(", ")
+                    "The scripts use {}, and no file says so\n  Fix: write each name as a whole, with `needs` for it at the top of the file",
+                    shown.join(", ")
                 );
                 missing.insert("android".into(), why);
             }

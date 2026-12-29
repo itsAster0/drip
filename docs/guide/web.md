@@ -41,7 +41,7 @@ test "the title and the way back" {
 }
 ```
 
-- **The app says once what of Android it uses**, in `app.drip`: `settings os { allow: "android.webkit" }`. That goes into the APK. After it, all on this page needs no new one.
+- **The plugin says what it uses of Android**, and that goes into the APK. After it, all on this page needs no new one. A file of the app that uses `webkit` itself needs no line for it.
 - **Only the site of the address opens in the page, and those in `inside`:** `shop.example.com`, `*.example.com` for all names below it, or `*` for any. Another address comes as `.Outside`, with `tapped` for one that a finger opened. `apps.browser(url)` of the plugin `apps` opens it in the browser.
 - `css`, `first` and `last` go into each page of these sites. `css` changes in the open page too. `first` runs as early as Android can, `last` when the page is loaded.
 - **`now` says how the page is:** `url`, `title`, `progress`, `loading`, `there`, `can_back`, `can_forward`, and `trouble`, which is `.Silent(code)`, `.Refused(status)`, `.Unsafe` or `.Lost`.

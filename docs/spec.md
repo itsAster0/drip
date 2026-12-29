@@ -1101,6 +1101,7 @@ answer Http
 - Native code gets only plain values, records and enums. An `enum` that can be an error stays in Drip. [native.md](native.md) says the rest.
 - What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
   `(host: text)` without a default, and `url: text` as the first input of its functions.
+- An effect with `(part: text)` is for [Android itself](os.md): `needs Os("android.webkit")` says what the texts of this file name, and the build compares the two.
 - Tests answer effects without the native code. For one with a block they only say whether it opens: `answer(Camera.open, nil)`.
 
 ```

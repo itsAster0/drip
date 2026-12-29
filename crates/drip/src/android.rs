@@ -277,6 +277,15 @@ fn drip(groups: &[Group], at: usize) -> String {
     for name in uses {
         file.out += &format!("use {name}\n");
     }
+    // One class inside another comes with it.
+    let outer = names.iter().map(|it| it.split('$').next().unwrap_or(it));
+    let outer: BTreeSet<&str> = outer.collect();
+    let free = crate::plugin::catalog::always();
+    for name in outer {
+        if !free.iter().any(|it| drip_release::holds(it, name)) {
+            file.out += &format!("needs Os(\"{name}\")\n");
+        }
+    }
     for class in group {
         file.class(class);
     }

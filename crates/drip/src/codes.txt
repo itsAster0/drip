@@ -753,6 +753,7 @@ answer Http
 `needs` says which hosts a file may ask, and the engine compares each address with them. So a host is written there as a plain text,
 and an effect for the web takes `host: text`, with `url: text` as the first input of its functions. One that takes what another one opened needs none.
 `*.example.com` stands for everything that ends with `.example.com`.
+For Android itself it says which packages and classes the texts of a file name, as in `needs Os("android.content.Intent")`.
 --- wrong
 use http
 needs Http("https://a.com/")

@@ -239,6 +239,7 @@ impl App {
     pub fn more(&self, app: &typed::App) -> Vec<Error> {
         let mut all = cannot_run(app, self.given);
         all.extend(self.missing_assets(app));
+        all.extend(crate::needs::unsaid(self, app));
         all.extend(self.warnings(app));
         all
     }

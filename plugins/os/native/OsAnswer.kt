@@ -1,5 +1,6 @@
 package plugin.os
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import drip.plugin.App
@@ -54,7 +55,11 @@ class OsAnswer(private val app: App) : Os {
             error
         }
         app.trouble(rooms.events.why(error))
-        call.fail(if ((error as? Step)?.why is SecurityException) Error.Denied else Error.Failed("This phone can't do that"))
+        call.fail(when ((error as? Step)?.why) {
+            is SecurityException -> Error.Denied
+            is ActivityNotFoundException -> Error.Failed("No app on this phone can do that")
+            else -> Error.Failed("This phone can't do that")
+        })
     }
 
     override fun tell(steps: List<Value>, apart: Boolean) {

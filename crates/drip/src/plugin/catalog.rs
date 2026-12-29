@@ -1,12 +1,10 @@
 //! The shipped plugin catalog embedded in the `drip` binary at build time.
 
-use crate::plugin::record::sha256_hex;
+use crate::plugin::record::{Source, sha256_hex};
 use crate::plugin::safety::validate_name;
 use drip_compiler::read_once;
-use drip_compiler::tree::ItemKind;
-use drip_release::{
-    Manifest, Permission, Plugin as NativeMeta, asks_user, class_in, holds, line_for,
-};
+use drip_compiler::tree::{Expr, ExprKind, ItemKind, Piece};
+use drip_release::{Manifest, Permission, Plugin as NativeMeta, asks_user, line_for};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every file under root `plugins/` embedded at build time: `(rel_path, bytes)`.
@@ -178,7 +176,7 @@ const SPECS: &[Spec] = &[
         deps: &[],
         extras: &[],
         notes: &[
-            "The app says what it may use with `settings os { allow: \"..\" }` in app.drip (see docs/os.md)",
+            "Each file says what it uses, as in `needs Os(\"android.content.Intent\")` (see docs/os.md)",
         ],
     },
     Spec {
@@ -263,7 +261,7 @@ const SPECS: &[Spec] = &[
         about: "Websites in the app, with their look, scripts, cookies and messages",
         deps: &["os"],
         extras: &["webkit.drip"],
-        notes: &["The app allows it with `settings os { allow: \"android.webkit\" }` in app.drip"],
+        notes: &[],
     },
     Spec {
         name: "widgets",
@@ -288,6 +286,8 @@ pub struct PluginInfo {
     pub notes: Vec<String>,
     /// Files owned by this plugin, keyed by path relative to `plugins/` (using `/`).
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Repository this plugin came from, or `None` for Drip's own built-in plugins.
+    pub from: Option<Source>,
 }
 
 impl PluginInfo {
@@ -331,6 +331,8 @@ pub struct Catalog {
     pub companions: BTreeMap<String, String>,
     /// Map from historical name -> new plugin name.
     pub renamed: BTreeMap<String, String>,
+    /// Repository `(address, wanted)` pairs that were fetched into this catalog.
+    pub fetched_sources: BTreeSet<(String, Option<String>)>,
 }
 
 impl Catalog {
@@ -360,6 +362,7 @@ impl Catalog {
                 deps: spec.deps.iter().map(|s| (*s).to_string()).collect(),
                 notes: spec.notes.iter().map(|s| (*s).to_string()).collect(),
                 files,
+                from: None,
             };
             for entry in info.top_entries() {
                 let stem = entry.strip_suffix(".drip").unwrap_or(&entry);
@@ -377,6 +380,7 @@ impl Catalog {
             plugins,
             companions,
             renamed,
+            fetched_sources: BTreeSet::new(),
         }
     }
 
@@ -446,6 +450,10 @@ pub fn is_native_path(rel: &str) -> bool {
         || rel.contains("/native/")
         || rel.ends_with("/plugin.drip")
         || rel.ends_with("/AndroidManifest.xml")
+        || rel.ends_with(".kt")
+        || rel.ends_with(".java")
+        || rel.ends_with(".rs")
+        || rel.ends_with("/Cargo.toml")
 }
 
 /// Requirements that an app has to satisfy after adding a plugin.
@@ -453,6 +461,8 @@ pub fn is_native_path(rel: &str) -> bool {
 pub struct Requirements {
     /// Effects taking a `host: text`, e.g. `"Http"`, `"Downloads"`.
     pub hosts: Vec<String>,
+    /// Fixed addresses named in `needs ..("host")` inside the plugin's `.drip` files.
+    pub fixed_addresses: BTreeSet<String>,
     /// Setting names declared in `pub settings { ... }`.
     pub settings: Vec<String>,
     /// Permissions from `plugin.drip` that belong in the app's own `AndroidManifest.xml`.
@@ -465,29 +475,68 @@ pub struct Requirements {
     pub notes: Vec<String>,
     /// Whether the plugin has native code and thus needs a new APK.
     pub has_native: bool,
+    /// Native code languages present, e.g. `"Kotlin"`, `"Rust"`.
+    pub native_kinds: BTreeSet<String>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PermReq {
     pub xml_line: String,
     pub asks_user: bool,
     pub uses: Vec<String>,
 }
 
+/// What a newer version of a plugin needs that the version on disk did not.
+#[derive(Default, Debug)]
+pub struct RequirementsDiff {
+    pub own_permissions: Vec<PermReq>,
+    pub manifest_merged: BTreeSet<String>,
+    pub fixed_addresses: BTreeSet<String>,
+    pub hosts: Vec<String>,
+    pub android: BTreeSet<String>,
+    pub added_native: bool,
+    pub native_kinds: BTreeSet<String>,
+}
+
+impl RequirementsDiff {
+    pub fn is_empty(&self) -> bool {
+        self.own_permissions.is_empty()
+            && self.manifest_merged.is_empty()
+            && self.fixed_addresses.is_empty()
+            && self.hosts.is_empty()
+            && self.android.is_empty()
+            && !self.added_native
+    }
+}
+
 pub fn requirements(plugin: &PluginInfo) -> Requirements {
+    requirements_from_files(&plugin.name, &plugin.files, &plugin.notes)
+}
+
+pub fn requirements_from_files(
+    name: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+    notes: &[String],
+) -> Requirements {
     let mut req = Requirements {
-        has_native: plugin.has_native(),
-        notes: plugin.notes.clone(),
+        has_native: files.keys().any(|rel| is_native_path(rel)),
+        notes: notes.to_vec(),
         ..Requirements::default()
     };
 
+    for rel in files.keys() {
+        if rel.ends_with(".kt") || rel.ends_with(".java") {
+            req.native_kinds.insert("Kotlin".into());
+        }
+        if rel.ends_with(".rs") || rel.ends_with("/Cargo.toml") {
+            req.native_kinds.insert("Rust".into());
+        }
+    }
+
     // Inspect the plugin's Drip file for host-checked effects and `pub settings`.
-    let main_drip = format!("{}.drip", plugin.name);
-    let dir_drip = format!("{}/{}.drip", plugin.name, plugin.name);
-    if let Some(bytes) = plugin
-        .files
-        .get(&main_drip)
-        .or_else(|| plugin.files.get(&dir_drip))
+    let main_drip = format!("{name}.drip");
+    let dir_drip = format!("{name}/{name}.drip");
+    if let Some(bytes) = files.get(&main_drip).or_else(|| files.get(&dir_drip))
         && let Ok(text) = std::str::from_utf8(bytes)
     {
         let parsed = read_once(text);
@@ -506,18 +555,20 @@ pub fn requirements(plugin: &PluginInfo) -> Requirements {
         }
     }
 
-    for (rel, bytes) in &plugin.files {
+    for (rel, bytes) in files {
         if rel.ends_with(".drip")
             && !rel.ends_with("/plugin.drip")
             && let Ok(text) = std::str::from_utf8(bytes)
         {
-            req.android.extend(android(text));
+            let (android, addresses) = needed(text);
+            req.android.extend(android);
+            req.fixed_addresses.extend(addresses);
         }
     }
 
     // Read native/AndroidManifest.xml (if any) to see what `drip native` merges automatically.
     let mut manifest = Manifest::default();
-    for (rel, bytes) in &plugin.files {
+    for (rel, bytes) in files {
         if rel.ends_with("/native/AndroidManifest.xml")
             && let Ok(m) = Manifest::read_library(bytes)
         {
@@ -533,7 +584,7 @@ pub fn requirements(plugin: &PluginInfo) -> Requirements {
     }
 
     // Read plugin.drip (if any) for permissions the app's own manifest must declare.
-    for (rel, bytes) in &plugin.files {
+    for (rel, bytes) in files {
         if rel.ends_with("/plugin.drip")
             && let Ok(text) = std::str::from_utf8(bytes)
             && let Ok(meta) = NativeMeta::read(text)
@@ -547,20 +598,105 @@ pub fn requirements(plugin: &PluginInfo) -> Requirements {
     req
 }
 
-/// The classes in the texts of a file, each with those that are inside of it.
-fn android(text: &str) -> BTreeSet<String> {
+pub fn requirements_diff(old: &Requirements, new: &Requirements) -> RequirementsDiff {
+    let old_perms: BTreeSet<&str> = old
+        .own_permissions
+        .iter()
+        .map(|p| p.xml_line.as_str())
+        .collect();
+    let old_merged: BTreeSet<&str> = old.manifest_merged.iter().map(String::as_str).collect();
+    let old_hosts: BTreeSet<&str> = old.hosts.iter().map(String::as_str).collect();
+
+    let own_permissions = new
+        .own_permissions
+        .iter()
+        .filter(|p| !old_perms.contains(p.xml_line.as_str()))
+        .cloned()
+        .collect();
+    let manifest_merged = new
+        .manifest_merged
+        .iter()
+        .filter(|m| !old_merged.contains(m.as_str()))
+        .cloned()
+        .collect();
+    let fixed_addresses = new
+        .fixed_addresses
+        .difference(&old.fixed_addresses)
+        .cloned()
+        .collect();
+    let hosts = new
+        .hosts
+        .iter()
+        .filter(|h| !old_hosts.contains(h.as_str()))
+        .cloned()
+        .collect();
+    let android = new.android.difference(&old.android).cloned().collect();
+    let added_native = !old.has_native && new.has_native;
+    let native_kinds = if added_native {
+        new.native_kinds.clone()
+    } else {
+        BTreeSet::new()
+    };
+
+    RequirementsDiff {
+        own_permissions,
+        manifest_merged,
+        fixed_addresses,
+        hosts,
+        android,
+        added_native,
+        native_kinds,
+    }
+}
+
+/// The parts of Android and the addresses that a file needs.
+fn needed(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (mut android, mut out) = (BTreeSet::new(), BTreeSet::new());
+    let parsed = read_once(text);
+    for item in &parsed.file.items {
+        let ItemKind::Needs(expr) = &item.kind else {
+            continue;
+        };
+        if let ExprKind::Call { of, inputs, .. } = &expr.kind {
+            let effect = text[of.span.start..of.span.end].trim();
+            for arg in inputs {
+                if let (true, Some(part)) = (effect == "Os", text_literal(&arg.value)) {
+                    android.insert(part);
+                } else if let Some(host) = text_literal(&arg.value) {
+                    out.insert(format!("{effect}(\"{host}\")"));
+                } else {
+                    let raw = text[arg.value.span.start..arg.value.span.end].trim();
+                    out.insert(format!("{effect}({raw})"));
+                }
+            }
+        }
+    }
+    (android, out)
+}
+
+fn text_literal(expr: &Expr) -> Option<String> {
+    match &expr.kind {
+        ExprKind::Paren(inner) => text_literal(inner),
+        ExprKind::Text(pieces) => {
+            let mut s = String::new();
+            for piece in pieces {
+                match piece {
+                    Piece::Text(t) => s.push_str(t),
+                    Piece::Value(_) => return None,
+                }
+            }
+            Some(s)
+        }
+        _ => None,
+    }
+}
+
+/// What `os` lets every script use.
+pub fn always() -> Vec<String> {
     let os = EMBEDDED.iter().find(|it| it.0 == "os/plugin.drip");
     let os = os.and_then(|it| std::str::from_utf8(it.1).ok());
     let os = os.and_then(|it| NativeMeta::read(it).ok()?.names);
-    let always = os.map(|it| it.always).unwrap_or_default();
-    // Every second part stands between two `"`.
-    let lines = text.lines().filter(|it| !it.trim_start().starts_with("//"));
-    let texts = lines.flat_map(|it| it.split('"').skip(1).step_by(2));
-    texts
-        .filter_map(class_in)
-        .filter(|class| !always.iter().any(|it| holds(it, class)))
-        .map(|it| it.split('$').next().unwrap_or(it).to_string())
-        .collect()
+    os.map(|it| it.always).unwrap_or_default()
 }
 
 fn add_permission(req: &mut Requirements, perm: &Permission, merged: &Manifest) {
@@ -692,17 +828,38 @@ mod tests {
     }
 
     #[test]
-    fn what_a_plugin_uses_of_android_is_told() {
-        let text = r#"
-// A comment names "android.app.Activity.finish()".
-fn a() { os.make("android.webkit.WebView.new(android.content.Context)") }
-fn b() { os.make("android.webkit.WebSettings$Other.of(int)") }
-fn c() { os.make("android.net.Uri.parse(java.lang.String)") + "java.lang.String" }
-"#;
-        let all = Vec::from_iter(android(text));
-        assert_eq!(
-            all,
-            ["android.webkit.WebSettings", "android.webkit.WebView"]
+    fn fixed_addresses_and_requirements_diff_are_detected() {
+        let v1_files =
+            BTreeMap::from([("charts.drip".into(), b"pub fn hi() -> int { 1 }\n".to_vec())]);
+        let v2_files = BTreeMap::from([
+            (
+                "charts.drip".into(),
+                b"needs Http(\"api.charts.example\")\nneeds Os(\"android.webkit.WebView\")\npub fn hi() -> int { 1 }\n".to_vec(),
+            ),
+            (
+                "charts_android/plugin.drip".into(),
+                b"android {\n  permission: \"android.permission.CAMERA\" for Charts\n}\n".to_vec(),
+            ),
+            (
+                "charts_android/native/Charts.rs".into(),
+                b"pub fn run() {}\n".to_vec(),
+            ),
+        ]);
+        let old = requirements_from_files("charts", &v1_files, &[]);
+        let new = requirements_from_files("charts", &v2_files, &[]);
+        let diff = requirements_diff(&old, &new);
+        assert!(!diff.is_empty());
+        assert!(
+            diff.fixed_addresses
+                .contains("Http(\"api.charts.example\")")
         );
+        assert!(diff.android.contains("android.webkit.WebView"));
+        assert!(
+            diff.own_permissions
+                .iter()
+                .any(|p| p.xml_line.contains("CAMERA"))
+        );
+        assert!(diff.added_native);
+        assert!(diff.native_kinds.contains("Rust"));
     }
 }

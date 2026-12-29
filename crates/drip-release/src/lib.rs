@@ -24,7 +24,7 @@ use drip_engine::release::{
 
 pub use back::{Back, Before, History, Sent, back};
 pub use manifest::{Manifest, covers, line_for};
-pub use plugin::{Names, Permission, Plugin, asks_user, class_in, holds};
+pub use plugin::{Names, Permission, Plugin, asks_user, class_in, holds, outermost};
 pub use sign::{Keys, verify};
 pub use slip::{
     Air, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, permission, signed_by, take,

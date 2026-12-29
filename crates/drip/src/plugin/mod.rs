@@ -4,17 +4,23 @@
 pub mod catalog;
 pub mod detect;
 pub mod record;
+pub mod repository;
 pub mod safety;
 
 use crate::app::{self, Open};
 use crate::cli::{Plugin as PluginCli, PluginAction};
 use crate::older;
 use crate::paint;
-use catalog::{Catalog, PluginInfo, file_changes_native, is_native_path, requirements};
+use catalog::{
+    Catalog, PluginInfo, RequirementsDiff, file_changes_native, is_native_path, requirements,
+    requirements_diff, requirements_from_files,
+};
 use detect::{
     AppEdit, ConflictKind, FileChange, Inspection, Kind, PluginStatus, inspect, record_raw_hash,
 };
-use record::{Entry, Record, current_commit, short_commit};
+use drip_release::outermost;
+use record::{Entry, Record, Source, current_commit, short_commit};
+use repository::{AddressSpec, looks_like_address, parse_address};
 use safety::{Transaction, read_tree_checked, validate_name};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, IsTerminal, Write, stdin};
@@ -24,8 +30,22 @@ pub fn command(asked: &PluginCli) -> bool {
     let catalog = Catalog::builtin();
     let result = match &asked.action {
         None => list(&find_project(), &catalog),
-        Some(PluginAction::Add { names, tries }) => match find_app_root() {
-            Some(project) => add(&project, &catalog, names, *tries),
+        Some(PluginAction::Add { names, tries, yes }) => match find_app_root() {
+            Some(project) => {
+                let mut input = stdin().lock();
+                let mut output = anstream::stdout().lock();
+                add_command(
+                    &project,
+                    &catalog,
+                    names,
+                    *tries,
+                    *yes,
+                    stdin().is_terminal(),
+                    true,
+                    &mut input,
+                    &mut output,
+                )
+            }
             None => Err(
                 "Not inside a Drip app (no `app.drip`, `main.drip`, `drip.commit` or `drip.plugins` found)\n  \
                  Fix: run this inside an app folder, or create one with `drip new`"
@@ -36,7 +56,7 @@ pub fn command(asked: &PluginCli) -> bool {
         Some(PluginAction::Sync { names, tries, yes }) => {
             let mut input = stdin().lock();
             let mut output = anstream::stdout().lock();
-            sync(
+            sync_command(
                 &find_project(),
                 &catalog,
                 names,
@@ -58,6 +78,21 @@ pub fn command(asked: &PluginCli) -> bool {
     }
 }
 
+fn entry_for(info: &PluginInfo, drip_commit: &str) -> Entry {
+    match &info.from {
+        Some(src) => Entry {
+            commit: src.commit.clone(),
+            source: Some(src.clone()),
+            files: info.file_hashes(),
+        },
+        None => Entry {
+            commit: drip_commit.to_string(),
+            source: None,
+            files: info.file_hashes(),
+        },
+    }
+}
+
 /// Installs shipped plugins and writes `drip.plugins` into a newly created app folder (used by `drip new`).
 pub fn install_for_new(folder: &Path, names: &[&str]) -> Result<(), String> {
     let catalog = Catalog::builtin();
@@ -70,13 +105,8 @@ pub fn install_for_new(folder: &Path, names: &[&str]) -> Result<(), String> {
         for (rel, bytes) in &info.files {
             tx.write_file(rel.clone(), bytes.clone())?;
         }
-        rec.plugins.insert(
-            info.name.clone(),
-            Entry {
-                commit: commit.clone(),
-                files: info.file_hashes(),
-            },
-        );
+        rec.plugins
+            .insert(info.name.clone(), entry_for(info, &commit));
     }
     tx.set_record(rec.encode());
     tx.commit()
@@ -200,14 +230,25 @@ fn list(project: &Path, catalog: &Catalog) -> Result<(), String> {
     let extra: Vec<&PluginStatus> = info
         .plugins
         .values()
-        .filter(|p| matches!(p.kind, Kind::Own | Kind::Removed | Kind::Renamed(_)))
+        .filter(|p| {
+            p.source.is_some() || matches!(p.kind, Kind::Own | Kind::Removed | Kind::Renamed(_))
+        })
         .collect();
     if !extra.is_empty() {
         anstream::println!("\n{}", paint::head("Only in this app"));
         for st in extra {
             let pad = " ".repeat(wide.saturating_sub(st.name.len()) + 2);
-            let note = st.notes.first().map(String::as_str).unwrap_or("");
-            anstream::println!("  {}{pad}[{}] {note}", st.name, styled_kind(&st.kind));
+            let detail = if let Some(src) = &st.source {
+                let local = if src.is_local() {
+                    " (only on this computer)"
+                } else {
+                    ""
+                };
+                format!("from {}{local}", src.address)
+            } else {
+                st.notes.first().cloned().unwrap_or_default()
+            };
+            anstream::println!("  {}{pad}[{}] {detail}", st.name, styled_kind(&st.kind));
         }
     }
 
@@ -221,7 +262,153 @@ fn list(project: &Path, catalog: &Catalog) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn add_command(
+    project: &Path,
+    builtin: &Catalog,
+    args: &[String],
+    tries: bool,
+    yes: bool,
+    interactive: bool,
+    color: bool,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> Result<(), String> {
+    let Some((first, rest)) = args.split_first() else {
+        return Err("Missing plugin name or repository address".into());
+    };
+    if !looks_like_address(first, builtin) {
+        return add_with_io(
+            project,
+            builtin,
+            args,
+            None,
+            tries,
+            yes,
+            interactive,
+            color,
+            input,
+            output,
+        );
+    }
+
+    let spec = parse_address(first)?;
+    let fetched = repository::fetch(&spec, builtin)?;
+
+    let target_names: Vec<String> = if rest.is_empty() {
+        fetched.plugins.keys().cloned().collect()
+    } else {
+        let mut picked = Vec::new();
+        for name in rest {
+            validate_name(name)?;
+            if builtin.plugins.contains_key(name)
+                || builtin.companions.contains_key(name)
+                || fetched.skipped_builtins.contains(name)
+            {
+                return Err(format!(
+                    "Plugin `{name}` belongs to Drip itself, not to this repository\n  Fix: run `drip plugin add {name}`"
+                ));
+            }
+            if let Some(parent) = fetched.companions.get(name) {
+                return Err(format!(
+                    "`{name}` is part of `{parent}`\n  Fix: add `{parent}` instead"
+                ));
+            }
+            if !fetched.plugins.contains_key(name) {
+                let known = fetched.plugins.keys().map(String::as_str);
+                let fix = match drip_compiler::closest(name, known) {
+                    Some(close) => format!("\n  Fix: did you mean `{close}`?"),
+                    None => {
+                        let available: Vec<&str> =
+                            fetched.plugins.keys().map(String::as_str).collect();
+                        format!("\n  Fix: this repository has: {}", available.join(", "))
+                    }
+                };
+                return Err(format!(
+                    "There is no plugin called `{name}` in `{}`{fix}",
+                    spec.address
+                ));
+            }
+            if !picked.contains(name) {
+                picked.push(name.clone());
+            }
+        }
+        picked
+    };
+
+    fetched.check_unresolved(&target_names)?;
+
+    let mut combined = builtin.clone();
+    combined
+        .fetched_sources
+        .insert((spec.address.clone(), spec.wanted.clone()));
+    for (name, info) in fetched.plugins {
+        combined.plugins.insert(name, info);
+    }
+    for (comp, parent) in fetched.companions {
+        combined.companions.entry(comp).or_insert(parent);
+    }
+
+    add_with_io(
+        project,
+        &combined,
+        &target_names,
+        Some(&fetched.source),
+        tries,
+        yes,
+        interactive,
+        color,
+        input,
+        output,
+    )
+}
+
+#[cfg(test)]
 pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> Result<(), String> {
+    let mut input = std::io::Cursor::new(b"" as &[u8]);
+    let mut output = anstream::stdout().lock();
+    add_with_io(
+        project,
+        catalog,
+        names,
+        None,
+        tries,
+        false,
+        false,
+        true,
+        &mut input,
+        &mut output,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_with_io(
+    project: &Path,
+    catalog: &Catalog,
+    names: &[String],
+    repo_source: Option<&Source>,
+    tries: bool,
+    yes: bool,
+    interactive: bool,
+    color: bool,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> Result<(), String> {
+    let say = |out: &mut dyn Write, text: &str| {
+        if color {
+            let _ = writeln!(out, "{}", paint::marked(text));
+        } else {
+            let _ = writeln!(out, "{text}");
+        }
+    };
+    let head = |text: &str| {
+        if color {
+            paint::head(text)
+        } else {
+            format!("{text}:")
+        }
+    };
+
     let closure = catalog.resolve_closure(names)?;
     let info = inspect(project, catalog)?;
 
@@ -235,9 +422,38 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
 
     for p in &closure {
         match info.plugins.get(&p.name) {
-            // A tracked plugin whose files were all deleted can be added back cleanly.
-            Some(st) if st.kind == Kind::Gone => to_copy.push(p),
-            Some(st) if st.tracked => already.push((p, st)),
+            Some(st) if st.tracked => {
+                let existing_addr = st.source.as_ref().map(|s| s.address.as_str());
+                let new_addr = p.from.as_ref().map(|s| s.address.as_str());
+                if existing_addr != new_addr {
+                    let owner = existing_addr.unwrap_or("Drip");
+                    let incoming = new_addr.unwrap_or("Drip");
+                    conflicts.push(format!(
+                        "Plugin `{}` already belongs to {owner}, not to {incoming}",
+                        p.name
+                    ));
+                } else if st.kind == Kind::Gone {
+                    to_copy.push(p);
+                } else {
+                    already.push((p, st));
+                }
+            }
+            Some(st) if p.from.is_some() => {
+                let files: Vec<&str> = st.disk.keys().map(String::as_str).collect();
+                let list = if files.is_empty() {
+                    format!("plugins/{}.drip", p.name)
+                } else {
+                    files
+                        .iter()
+                        .map(|f| format!("plugins/{f}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                conflicts.push(format!(
+                    "Plugin `{}` already belongs to this app ({list})",
+                    p.name
+                ));
+            }
             Some(st) if st.kind == Kind::Same && !st.tracked => to_adopt.push(p),
             // An interrupted `add` leaves some files matching Drip and the rest missing: finish it cleanly.
             Some(st) if st.is_incomplete_add() => to_copy.push(p),
@@ -267,14 +483,16 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
     }
 
     if !conflicts.is_empty() {
-        return Err(format!(
-            "{}\n  Fix: run `drip plugin status` or `drip plugin sync` instead of overwriting them",
-            conflicts.join("\n")
-        ));
+        let fix = if repo_source.is_some() {
+            "remove or rename the existing plugin first if you want to replace it"
+        } else {
+            "run `drip plugin status` or `drip plugin sync` instead of overwriting them"
+        };
+        return Err(format!("{}\n  Fix: {fix}", conflicts.join("\n")));
     }
 
     if let Some(warn) = &info.commit_mismatch {
-        paint::out(format!("warning: {warn}"));
+        say(output, &format!("warning: {warn}"));
     }
 
     if to_copy.is_empty() && to_adopt.is_empty() {
@@ -287,7 +505,7 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
                     p.name
                 ),
             };
-            println!("{} is already in this app{note}", p.name);
+            let _ = writeln!(output, "{} is already in this app{note}", p.name);
         }
         return Ok(());
     }
@@ -304,25 +522,70 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
         .filter(|n| !requested.contains(n))
         .collect();
 
-    if tries {
-        println!("Would add: {}", added_names.join(", "));
+    if let Some(src) = repo_source {
+        let local = if src.is_local() {
+            " (only on this computer)"
+        } else {
+            ""
+        };
+        let _ = writeln!(output, "From: {}{local}", src.format_spec());
+        let _ = writeln!(output, "Commit: {}", src.commit);
+        let _ = writeln!(output, "Plugins: {}", added_names.join(", "));
         if !deps_added.is_empty() {
-            println!("  Dependencies included: {}", deps_added.join(", "));
+            let _ = writeln!(output, "  Dependencies included: {}", deps_added.join(", "));
         }
         for p in &to_copy {
+            let tag = if p.from.is_none() { " (from Drip)" } else { "" };
             for rel in p.files.keys() {
-                println!("  + plugins/{rel}");
+                let _ = writeln!(output, "  + plugins/{rel}{tag}");
             }
         }
         for p in &to_adopt {
-            println!(
+            let _ = writeln!(
+                output,
                 "  = {} (already matches this Drip; would record in {})",
                 p.name,
                 record::FILE
             );
         }
-        print_requirements(&to_copy);
-        println!("This was only a try: nothing was written");
+        write_requirements(output, &to_copy, true, color, &head);
+
+        if tries {
+            let _ = writeln!(output, "This was only a try: nothing was written");
+            return Ok(());
+        }
+
+        if !yes {
+            if !interactive {
+                return Err(
+                    "Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`"
+                        .into(),
+                );
+            }
+            if !confirm_yes("Add these?", input, output)? {
+                return Err("Nothing was done".into());
+            }
+        }
+    } else if tries {
+        let _ = writeln!(output, "Would add: {}", added_names.join(", "));
+        if !deps_added.is_empty() {
+            let _ = writeln!(output, "  Dependencies included: {}", deps_added.join(", "));
+        }
+        for p in &to_copy {
+            for rel in p.files.keys() {
+                let _ = writeln!(output, "  + plugins/{rel}");
+            }
+        }
+        for p in &to_adopt {
+            let _ = writeln!(
+                output,
+                "  = {} (already matches this Drip; would record in {})",
+                p.name,
+                record::FILE
+            );
+        }
+        write_requirements(output, &to_copy, false, color, &head);
+        let _ = writeln!(output, "This was only a try: nothing was written");
         return Ok(());
     }
 
@@ -340,40 +603,35 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
         for (rel, bytes) in &p.files {
             tx.write_file(rel.clone(), bytes.clone())?;
         }
-        rec.plugins.insert(
-            p.name.clone(),
-            Entry {
-                commit: commit.clone(),
-                files: p.file_hashes(),
-            },
-        );
+        rec.plugins.insert(p.name.clone(), entry_for(p, &commit));
     }
     for p in &to_adopt {
-        rec.plugins.insert(
-            p.name.clone(),
-            Entry {
-                commit: commit.clone(),
-                files: p.file_hashes(),
-            },
-        );
+        rec.plugins.insert(p.name.clone(), entry_for(p, &commit));
     }
     tx.set_record(rec.encode());
     tx.commit()?;
 
     if !to_copy.is_empty() {
         let list: Vec<&str> = to_copy.iter().map(|p| p.name.as_str()).collect();
-        println!("Added {}", list.join(", "));
-        if !deps_added.is_empty() {
-            println!("  Also added dependencies: {}", deps_added.join(", "));
-        }
-        for p in &to_copy {
-            for rel in p.files.keys() {
-                println!("  plugins/{rel}");
+        let _ = writeln!(output, "Added {}", list.join(", "));
+        if repo_source.is_none() {
+            if !deps_added.is_empty() {
+                let _ = writeln!(
+                    output,
+                    "  Also added dependencies: {}",
+                    deps_added.join(", ")
+                );
+            }
+            for p in &to_copy {
+                for rel in p.files.keys() {
+                    let _ = writeln!(output, "  plugins/{rel}");
+                }
             }
         }
     }
     for p in &to_adopt {
-        println!(
+        let _ = writeln!(
+            output,
             "Recorded {} in {} (already matched this Drip)",
             p.name,
             record::FILE
@@ -381,7 +639,8 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
     }
     for (p, st) in &already {
         if st.kind != Kind::Same {
-            println!(
+            let _ = writeln!(
+                output,
                 "Note: {} is already here ({}); run `drip plugin sync {}` to review it",
                 p.name,
                 kind_label(&st.kind),
@@ -390,8 +649,10 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
         }
     }
 
-    let need_for: Vec<&PluginInfo> = to_copy.into_iter().chain(to_adopt).collect();
-    print_requirements(&need_for);
+    if repo_source.is_none() {
+        let need_for: Vec<&PluginInfo> = to_copy.into_iter().chain(to_adopt).collect();
+        write_requirements(output, &need_for, false, color, &head);
+    }
     Ok(())
 }
 
@@ -459,8 +720,15 @@ fn verify_unchanged(
     Ok(())
 }
 
-fn print_requirements(plugins: &[&PluginInfo]) {
+fn write_requirements(
+    output: &mut dyn Write,
+    plugins: &[&PluginInfo],
+    external: bool,
+    color: bool,
+    head: &dyn Fn(&str) -> String,
+) {
     let mut hosts = Vec::new();
+    let mut fixed_addresses = Vec::new();
     let mut own_perms = Vec::new();
     let mut seen_perms = BTreeSet::new();
     let mut merged = BTreeSet::new();
@@ -468,12 +736,21 @@ fn print_requirements(plugins: &[&PluginInfo]) {
     let mut notes = BTreeSet::new();
     let mut android = BTreeSet::new();
     let mut has_native = false;
+    let mut repo_has_native = false;
+    let mut repo_native_kinds = BTreeSet::new();
 
     for p in plugins {
         let req = requirements(p);
         has_native |= req.has_native;
+        if p.from.is_some() && req.has_native {
+            repo_has_native = true;
+            repo_native_kinds.extend(req.native_kinds.iter().cloned());
+        }
         for h in req.hosts {
             hosts.push((p.name.as_str(), h));
+        }
+        if !req.fixed_addresses.is_empty() {
+            fixed_addresses.push((p.name.as_str(), req.fixed_addresses));
         }
         for perm in req.own_permissions {
             if seen_perms.insert(perm.xml_line.clone()) {
@@ -492,7 +769,9 @@ fn print_requirements(plugins: &[&PluginInfo]) {
         android.extend(req.android);
     }
 
-    if hosts.is_empty()
+    if !external
+        && hosts.is_empty()
+        && fixed_addresses.is_empty()
         && own_perms.is_empty()
         && merged.is_empty()
         && settings.is_empty()
@@ -503,44 +782,128 @@ fn print_requirements(plugins: &[&PluginInfo]) {
         return;
     }
 
-    anstream::println!("\n{}", paint::head("What the app needs"));
+    let _ = writeln!(output, "\n{}", head("What the app needs"));
+    for (plugin, addrs) in &fixed_addresses {
+        let list: Vec<&str> = addrs.iter().map(String::as_str).collect();
+        let _ = writeln!(output, "  Addresses ({plugin}): {}", list.join(", "));
+    }
     for (plugin, effect) in &hosts {
-        println!(
+        let _ = writeln!(
+            output,
             "  Host ({plugin}): add `needs {effect}(\"example.com\")` in each file that calls {effect}"
         );
     }
     if !own_perms.is_empty() {
-        println!("  Permissions for the app's AndroidManifest.xml:");
+        let _ = writeln!(output, "  Permissions for the app's AndroidManifest.xml:");
         for perm in &own_perms {
             let ask = if perm.asks_user { ", asks user" } else { "" };
             let uses = perm.uses.join(", ");
-            println!("    {}  (for {uses}{ask})", perm.xml_line);
+            let _ = writeln!(output, "    {}  (for {uses}{ask})", perm.xml_line);
         }
     }
     if !merged.is_empty() {
         let items: Vec<&str> = merged.iter().map(String::as_str).collect();
-        println!("  Merged by `drip native`: {}", items.join(", "));
+        let _ = writeln!(output, "  Merged by `drip native`: {}", items.join(", "));
     }
     for (plugin, fields) in &settings {
-        println!(
+        let _ = writeln!(
+            output,
             "  Settings ({plugin}): optional `settings {plugin} {{ {} }}` in app.drip",
             fields.join(", ")
         );
     }
     if !android.is_empty() {
-        let all: Vec<&str> = android.iter().map(String::as_str).collect();
-        println!(
-            "  Android: what you use of it has to be in `settings os {{ allow: \"{}\" }}` in app.drip",
+        let all = outermost(&android);
+        let _ = writeln!(
+            output,
+            "  Android: these plugins may use {}",
             all.join(", ")
         );
     }
     for note in &notes {
-        println!("  Note: {note}");
+        let _ = writeln!(output, "  Note: {note}");
+    }
+    if external {
+        if repo_has_native {
+            let kinds: Vec<&str> = repo_native_kinds.iter().map(String::as_str).collect();
+            let detail = if kinds.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", kinds.join(", "))
+            };
+            let line =
+                format!("  Native code: yes{detail}. Native code can do all that the app can");
+            if color {
+                let _ = writeln!(output, "{}", paint::marked(&line));
+            } else {
+                let _ = writeln!(output, "{line}");
+            }
+        } else {
+            let _ = writeln!(output, "  Native code: none");
+        }
     }
     if has_native {
-        paint::out(
-            "  Warning: Needs a new APK — native code was added. Run `drip native` and rebuild the APK",
+        let warn = "  Warning: Needs a new APK — native code was added. Run `drip native` and rebuild the APK";
+        if color {
+            let _ = writeln!(output, "{}", paint::marked(warn));
+        } else {
+            let _ = writeln!(output, "{warn}");
+        }
+    }
+}
+
+fn write_requirements_diff(
+    output: &mut dyn Write,
+    name: &str,
+    diff: &RequirementsDiff,
+    color: bool,
+) {
+    if diff.is_empty() {
+        return;
+    }
+    let _ = writeln!(output, "  New requirements in `{name}`:");
+    if !diff.fixed_addresses.is_empty() {
+        let list: Vec<&str> = diff.fixed_addresses.iter().map(String::as_str).collect();
+        let _ = writeln!(output, "    Addresses: {}", list.join(", "));
+    }
+    for effect in &diff.hosts {
+        let _ = writeln!(
+            output,
+            "    Host: add `needs {effect}(\"example.com\")` in each file that calls {effect}"
         );
+    }
+    for perm in &diff.own_permissions {
+        let ask = if perm.asks_user { ", asks user" } else { "" };
+        let uses = perm.uses.join(", ");
+        let _ = writeln!(
+            output,
+            "    Permission: {}  (for {uses}{ask})",
+            perm.xml_line
+        );
+    }
+    if !diff.manifest_merged.is_empty() {
+        let items: Vec<&str> = diff.manifest_merged.iter().map(String::as_str).collect();
+        let _ = writeln!(output, "    Merged by `drip native`: {}", items.join(", "));
+    }
+    if !diff.android.is_empty() {
+        let all = outermost(&diff.android);
+        let _ = writeln!(output, "    Android: it may use {}", all.join(", "));
+    }
+    if diff.added_native {
+        let kinds: Vec<&str> = diff.native_kinds.iter().map(String::as_str).collect();
+        let detail = if kinds.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", kinds.join(", "))
+        };
+        let line = format!(
+            "    Warning: Native code added{detail}. Native code can do all that the app can"
+        );
+        if color {
+            let _ = writeln!(output, "{}", paint::marked(&line));
+        } else {
+            let _ = writeln!(output, "{line}");
+        }
     }
 }
 
@@ -565,10 +928,20 @@ pub fn status(project: &Path, catalog: &Catalog, names: &[String]) -> Result<(),
     let mut needs_sync = false;
     for st in &selected {
         let pad = " ".repeat(wide + 2 - st.name.len());
-        let origin = match &st.commit {
-            Some(c) if st.proven_from_git => format!(" (from Drip {} via git)", short_commit(c)),
-            Some(c) => format!(" (from Drip {})", short_commit(c)),
-            None => String::new(),
+        let origin = match (&st.source, &st.commit) {
+            (Some(src), Some(c)) => {
+                let local = if src.is_local() {
+                    " — only on this computer"
+                } else {
+                    ""
+                };
+                format!(" (from {} {}){local}", src.address, short_commit(c))
+            }
+            (None, Some(c)) if st.proven_from_git => {
+                format!(" (from Drip {} via git)", short_commit(c))
+            }
+            (None, Some(c)) => format!(" (from Drip {})", short_commit(c)),
+            _ => String::new(),
         };
         let apk = if matches!(st.kind, Kind::Older | Kind::Both) && st.needs_new_apk(catalog) {
             " — needs a new APK"
@@ -586,8 +959,9 @@ pub fn status(project: &Path, catalog: &Catalog, names: &[String]) -> Result<(),
         for note in &st.notes {
             println!("    {note}");
         }
+        let origin_label = st.source.as_ref().map(|s| s.address.as_str());
         for f in &st.files {
-            if let Some(line) = describe_file_change(f) {
+            if let Some(line) = describe_file_change(f, origin_label) {
                 println!("    {line}");
             }
         }
@@ -603,9 +977,163 @@ pub fn status(project: &Path, catalog: &Catalog, names: &[String]) -> Result<(),
 }
 
 #[allow(clippy::too_many_arguments)]
+fn sync_command(
+    project: &Path,
+    builtin: &Catalog,
+    names: &[String],
+    tries: bool,
+    yes: bool,
+    interactive: bool,
+    color: bool,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> Result<(), String> {
+    let say = |out: &mut dyn Write, text: &str| {
+        if color {
+            let _ = writeln!(out, "{}", paint::marked(text));
+        } else {
+            let _ = writeln!(out, "{text}");
+        }
+    };
+
+    let mut catalog = builtin.clone();
+    let mut unreachable_sources: BTreeSet<(String, Option<String>)> = BTreeSet::new();
+
+    if let Some(rec) = Record::read(project)? {
+        // Group tracked repository plugins selected for sync by `(address, wanted)` so each is fetched once.
+        let mut by_source: BTreeMap<(String, Option<String>), Vec<String>> = BTreeMap::new();
+        for (name, entry) in &rec.plugins {
+            if !names.is_empty() && !names.iter().any(|n| n == name) {
+                continue;
+            }
+            if let Some(src) = &entry.source {
+                // A ref that is a full commit never moves; skip network.
+                if src.is_pinned_commit() {
+                    continue;
+                }
+                by_source
+                    .entry((src.address.clone(), src.wanted.clone()))
+                    .or_default()
+                    .push(name.clone());
+            }
+        }
+
+        for ((address, wanted), tracked_names) in by_source {
+            let spec = AddressSpec {
+                is_local: repository::is_local_address(&address),
+                address: address.clone(),
+                wanted: wanted.clone(),
+            };
+            match repository::fetch(&spec, builtin) {
+                Ok(fetched) => {
+                    catalog
+                        .fetched_sources
+                        .insert((address.clone(), wanted.clone()));
+                    let present: Vec<String> = tracked_names
+                        .iter()
+                        .filter(|n| fetched.plugins.contains_key(n.as_str()))
+                        .cloned()
+                        .collect();
+                    fetched.check_unresolved(&present)?;
+
+                    // Insert the tracked plugins for this source and their transitive repo-local dependencies.
+                    let mut needed: BTreeSet<String> = BTreeSet::new();
+                    let mut stack = present;
+                    while let Some(name) = stack.pop() {
+                        if !needed.insert(name.clone()) {
+                            continue;
+                        }
+                        if let Some(info) = fetched.plugins.get(&name) {
+                            for dep in &info.deps {
+                                if fetched.plugins.contains_key(dep) && !needed.contains(dep) {
+                                    stack.push(dep.clone());
+                                }
+                            }
+                        }
+                    }
+
+                    for name in needed {
+                        if catalog.plugins.contains_key(&name) {
+                            continue;
+                        }
+                        if let Some(existing) = rec.plugins.get(&name) {
+                            let same_origin = existing
+                                .source
+                                .as_ref()
+                                .is_some_and(|s| s.address == address && s.wanted == wanted);
+                            if !same_origin {
+                                continue;
+                            }
+                        }
+                        if let Some(info) = fetched.plugins.get(&name) {
+                            catalog.plugins.insert(name.clone(), info.clone());
+                        }
+                    }
+                    for (comp, parent) in fetched.companions {
+                        if catalog.plugins.contains_key(&parent) {
+                            catalog.companions.entry(comp).or_insert(parent);
+                        }
+                    }
+                }
+                Err(why) => {
+                    let first_line = why.lines().next().unwrap_or(&why);
+                    say(
+                        output,
+                        &format!("warning: could not reach {address}: {first_line}"),
+                    );
+                    unreachable_sources.insert((address, wanted));
+                }
+            }
+        }
+    }
+
+    sync_inner(
+        project,
+        &catalog,
+        &unreachable_sources,
+        names,
+        tries,
+        yes,
+        interactive,
+        color,
+        input,
+        output,
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn sync(
     project: &Path,
     catalog: &Catalog,
+    names: &[String],
+    tries: bool,
+    yes: bool,
+    interactive: bool,
+    color: bool,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> Result<(), String> {
+    let unreachable = BTreeSet::new();
+    sync_inner(
+        project,
+        catalog,
+        &unreachable,
+        names,
+        tries,
+        yes,
+        interactive,
+        color,
+        input,
+        output,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_inner(
+    project: &Path,
+    catalog: &Catalog,
+    unreachable_sources: &BTreeSet<(String, Option<String>)>,
     names: &[String],
     tries: bool,
     yes: bool,
@@ -625,9 +1153,18 @@ pub fn sync(
     if let Some(warn) = &info.commit_mismatch {
         say(output, &format!("warning: {warn}"));
     }
-    let selected = select_installed(&info, catalog, names, false)?;
+    let selected: Vec<&PluginStatus> = select_installed(&info, catalog, names, false)?
+        .into_iter()
+        .filter(|st| {
+            st.source.as_ref().is_none_or(|src| {
+                !unreachable_sources.contains(&(src.address.clone(), src.wanted.clone()))
+            })
+        })
+        .collect();
     if selected.is_empty() {
-        let _ = writeln!(output, "No Drip plugins in this app to sync");
+        if unreachable_sources.is_empty() {
+            let _ = writeln!(output, "No Drip plugins in this app to sync");
+        }
         return Ok(());
     }
 
@@ -710,9 +1247,16 @@ pub fn sync(
         say(output, &format!("Warning: `{}`: {msg}", st.name));
     }
     for st in &app_only {
+        let upstream = match &st.source {
+            Some(src) if src.is_pinned_commit() => {
+                format!("pinned commit {}", short_commit(&src.commit))
+            }
+            Some(src) => src.address.clone(),
+            None => "this Drip".to_string(),
+        };
         let _ = writeln!(
             output,
-            "Keeping `{}` as-is (only changed by this app; this Drip has no newer version)",
+            "Keeping `{}` as-is (only changed by this app; {upstream} has no newer version)",
             st.name
         );
     }
@@ -723,7 +1267,9 @@ pub fn sync(
         && missing_deps.is_empty()
         && to_forget.is_empty()
     {
-        let _ = writeln!(output, "Plugins are up to date");
+        if unreachable_sources.is_empty() {
+            let _ = writeln!(output, "Plugins are up to date");
+        }
         return Ok(());
     }
 
@@ -732,15 +1278,35 @@ pub fn sync(
     let mut any_drip_file_change = false;
 
     for st in &clean_updates {
-        let _ = writeln!(output, "Update `{}`:", st.name);
+        let header = match (
+            &st.source,
+            catalog.get(&st.name).and_then(|p| p.from.as_ref()),
+        ) {
+            (Some(old), Some(new)) => format!(
+                "Update `{}` (from {}, {} -> {}):",
+                st.name,
+                new.address,
+                short_commit(&old.commit),
+                short_commit(&new.commit)
+            ),
+            _ => format!("Update `{}`:", st.name),
+        };
+        let _ = writeln!(output, "{header}");
         if st.needs_new_apk(catalog) {
             any_native_change = true;
         }
         any_drip_file_change = true;
+        let origin_label = st.source.as_ref().map(|s| s.address.as_str());
         for f in &st.files {
-            if let Some(line) = describe_file_change(f) {
+            if let Some(line) = describe_file_change(f, origin_label) {
                 let _ = writeln!(output, "  {line}");
             }
+        }
+        if let Some(new_info) = catalog.get(&st.name) {
+            let old_req = requirements_from_files(&st.name, &st.disk, &[]);
+            let new_req = requirements(new_info);
+            let diff = requirements_diff(&old_req, &new_req);
+            write_requirements_diff(output, &st.name, &diff, color);
         }
     }
     for dep in &missing_deps {
@@ -752,6 +1318,10 @@ pub fn sync(
         for rel in dep.files.keys() {
             let _ = writeln!(output, "  + plugins/{rel}");
         }
+        let empty = catalog::Requirements::default();
+        let new_req = requirements(dep);
+        let diff = requirements_diff(&empty, &new_req);
+        write_requirements_diff(output, &dep.name, &diff, color);
     }
     for st in &to_forget {
         let _ = writeln!(
@@ -770,10 +1340,13 @@ pub fn sync(
         );
     }
     for st in &needing_choice {
+        let origin_label = st.source.as_ref().map(|s| s.address.as_str());
         let label = if st.kind == Kind::Unknown {
-            "Untracked copy differs from this Drip"
+            "Untracked copy differs from this Drip".to_string()
+        } else if let Some(addr) = origin_label {
+            format!("Both this app and {addr} changed")
         } else {
-            "Both this app and Drip changed"
+            "Both this app and Drip changed".to_string()
         };
         let _ = writeln!(output, "{label} `{}`:", st.name);
         if st.needs_new_apk(catalog) {
@@ -783,9 +1356,15 @@ pub fn sync(
             let _ = writeln!(output, "  {note}");
         }
         for f in &st.files {
-            if let Some(line) = describe_file_change(f) {
+            if let Some(line) = describe_file_change(f, origin_label) {
                 let _ = writeln!(output, "  {line}");
             }
+        }
+        if let Some(new_info) = catalog.get(&st.name) {
+            let old_req = requirements_from_files(&st.name, &st.disk, &[]);
+            let new_req = requirements(new_info);
+            let diff = requirements_diff(&old_req, &new_req);
+            write_requirements_diff(output, &st.name, &diff, color);
         }
     }
 
@@ -902,13 +1481,7 @@ pub fn sync(
                 _ => {}
             }
         }
-        rec.plugins.insert(
-            p.name.clone(),
-            Entry {
-                commit: commit.clone(),
-                files: p.file_hashes(),
-            },
-        );
+        rec.plugins.insert(p.name.clone(), entry_for(p, &commit));
         updated_names.push(p.name.clone());
     }
 
@@ -919,13 +1492,8 @@ pub fn sync(
         for (rel, bytes) in &dep.files {
             tx.write_file(rel.clone(), bytes.clone())?;
         }
-        rec.plugins.insert(
-            dep.name.clone(),
-            Entry {
-                commit: commit.clone(),
-                files: dep.file_hashes(),
-            },
-        );
+        rec.plugins
+            .insert(dep.name.clone(), entry_for(dep, &commit));
         updated_names.push(dep.name.clone());
     }
 
@@ -936,13 +1504,7 @@ pub fn sync(
 
     for st in &untracked_same {
         let p = catalog.get(&st.name).expect("in catalog");
-        rec.plugins.insert(
-            p.name.clone(),
-            Entry {
-                commit: commit.clone(),
-                files: p.file_hashes(),
-            },
-        );
+        rec.plugins.insert(p.name.clone(), entry_for(p, &commit));
         updated_names.push(p.name.clone());
     }
 
@@ -983,15 +1545,9 @@ pub fn sync(
                 FileChange::Same | FileChange::AppChanged(_) => {}
             }
         }
-        // Recording Drip's current hashes as the new base means files where the user chose "keep mine"
-        // now show as `changed` (app edit only) until a future Drip changes them again.
-        rec.plugins.insert(
-            p.name.clone(),
-            Entry {
-                commit: commit.clone(),
-                files: p.file_hashes(),
-            },
-        );
+        // Recording the upstream hashes as the new base means files where the user chose "keep mine"
+        // now show as `changed` (app edit only) until a future update changes them again.
+        rec.plugins.insert(p.name.clone(), entry_for(p, &commit));
         updated_names.push(p.name.clone());
     }
 
@@ -1180,13 +1736,15 @@ fn styled_kind(kind: &Kind) -> String {
     }
 }
 
-fn describe_file_change(f: &detect::FileStatus) -> Option<String> {
+fn describe_file_change(f: &detect::FileStatus, origin: Option<&str>) -> Option<String> {
     let native = if f.native { " [native]" } else { "" };
+    let source = origin.unwrap_or("this Drip");
+    let source_short = origin.unwrap_or("Drip");
     let text = match &f.change {
         FileChange::Same => return None,
-        FileChange::DripUpdated => format!("~ plugins/{}{native} (updated in this Drip)", f.rel),
-        FileChange::DripAdded => format!("+ plugins/{}{native} (new in this Drip)", f.rel),
-        FileChange::DripRemoved => format!("- plugins/{}{native} (removed in this Drip)", f.rel),
+        FileChange::DripUpdated => format!("~ plugins/{}{native} (updated in {source})", f.rel),
+        FileChange::DripAdded => format!("+ plugins/{}{native} (new in {source})", f.rel),
+        FileChange::DripRemoved => format!("- plugins/{}{native} (removed in {source})", f.rel),
         FileChange::AppChanged(AppEdit::Modified) => {
             format!("M plugins/{}{native} (changed by this app)", f.rel)
         }
@@ -1198,27 +1756,30 @@ fn describe_file_change(f: &detect::FileStatus) -> Option<String> {
         }
         FileChange::Conflict(ConflictKind::BothModified) => {
             format!(
-                "! plugins/{}{native} (changed by both this app and Drip)",
+                "! plugins/{}{native} (changed by both this app and {source_short})",
                 f.rel
             )
         }
         FileChange::Conflict(ConflictKind::AppDeletedDripModified) => {
             format!(
-                "! plugins/{}{native} (deleted by app, updated by Drip)",
+                "! plugins/{}{native} (deleted by app, updated by {source_short})",
                 f.rel
             )
         }
         FileChange::Conflict(ConflictKind::AppModifiedDripRemoved) => {
             format!(
-                "! plugins/{}{native} (changed by app, removed by Drip)",
+                "! plugins/{}{native} (changed by app, removed by {source_short})",
                 f.rel
             )
         }
         FileChange::Conflict(ConflictKind::AppAddedDripAdded) => {
-            format!("! plugins/{}{native} (added by both app and Drip)", f.rel)
+            format!(
+                "! plugins/{}{native} (added by both app and {source_short})",
+                f.rel
+            )
         }
         FileChange::Conflict(ConflictKind::UntrackedDiffers) => {
-            format!("? plugins/{}{native} (differs from this Drip)", f.rel)
+            format!("? plugins/{}{native} (differs from {source})", f.rel)
         }
         FileChange::Conflict(ConflictKind::UntrackedMissing) => {
             format!("? plugins/{}{native} (missing in this app)", f.rel)
@@ -1359,6 +1920,7 @@ mod tests {
                 deps: vec![],
                 notes: vec![],
                 files: http_files,
+                from: None,
             },
         );
         cat.companions.insert("http_android".into(), "http".into());
@@ -1373,6 +1935,7 @@ mod tests {
                 deps: vec![],
                 notes: vec![],
                 files: json_files,
+                from: None,
             },
         );
         cat
@@ -1704,6 +2267,7 @@ mod tests {
                     "ping.drip".into(),
                     b"pub effect Ping { go() -> int }\n".to_vec(),
                 )]),
+                from: None,
             },
         );
         let mut cat2 = Catalog::default();
@@ -1718,6 +2282,7 @@ mod tests {
                     "ping.drip".into(),
                     b"pub effect Ping { go(ms: int) -> int }\n".to_vec(),
                 )]),
+                from: None,
             },
         );
         add(&dir, &cat1, &["ping".into()], false).unwrap();
@@ -1743,6 +2308,127 @@ mod tests {
         .unwrap();
         let said = String::from_utf8(out).unwrap();
         assert!(said.contains("Reminder: native code changed"), "{said}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repo_add_asks_confirm_yes_and_respects_no_and_yes() {
+        let dir = temp_dir("repo-confirm");
+        fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+        let src = Source {
+            address: "https://github.com/somebody/charts".into(),
+            wanted: None,
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        };
+        let mut cat = Catalog::default();
+        cat.plugins.insert(
+            "charts".into(),
+            PluginInfo {
+                name: "charts".into(),
+                about: "Charts".into(),
+                deps: vec![],
+                notes: vec![],
+                files: BTreeMap::from([(
+                    "charts.drip".into(),
+                    b"pub fn a() -> int { 1 }\n".to_vec(),
+                )]),
+                from: Some(src.clone()),
+            },
+        );
+
+        // Answering "no" writes nothing.
+        let mut out = Vec::new();
+        let err = add_with_io(
+            &dir,
+            &cat,
+            &["charts".into()],
+            Some(&src),
+            false,
+            false,
+            true,
+            false,
+            &mut Cursor::new(b"no\n"),
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err.contains("Nothing was done"), "{err}");
+        let said = String::from_utf8(out).unwrap();
+        assert!(said.contains("Add these?"), "{said}");
+        assert!(said.contains("Native code: none"), "{said}");
+        assert!(!dir.join("plugins").exists());
+
+        // Answering "yes" writes the plugin and records the source.
+        let mut out = Vec::new();
+        add_with_io(
+            &dir,
+            &cat,
+            &["charts".into()],
+            Some(&src),
+            false,
+            false,
+            true,
+            false,
+            &mut Cursor::new(b"yes\n"),
+            &mut out,
+        )
+        .unwrap();
+        assert!(dir.join("plugins/charts.drip").is_file());
+        let rec = fs::read_to_string(dir.join(record::FILE)).unwrap();
+        assert!(
+            rec.contains("plugin charts 0123456789abcdef0123456789abcdef01234567 https://github.com/somebody/charts\n"),
+            "{rec}"
+        );
+
+        // Interactive `both` conflict resolution on a repository plugin keeps source & updates commit.
+        fs::write(dir.join("plugins/charts.drip"), "pub fn a() -> int { 9 }\n").unwrap();
+        let src2 = Source {
+            address: "https://github.com/somebody/charts".into(),
+            wanted: None,
+            commit: "fedcba9876543210fedcba9876543210fedcba98".into(),
+        };
+        let mut cat2 = Catalog::default();
+        cat2.fetched_sources.insert((src2.address.clone(), None));
+        cat2.plugins.insert(
+            "charts".into(),
+            PluginInfo {
+                name: "charts".into(),
+                about: "Charts".into(),
+                deps: vec![],
+                notes: vec![],
+                files: BTreeMap::from([(
+                    "charts.drip".into(),
+                    b"pub fn a() -> int { 2 }\n".to_vec(),
+                )]),
+                from: Some(src2.clone()),
+            },
+        );
+        let mut out = Vec::new();
+        sync(
+            &dir,
+            &cat2,
+            &["charts".into()],
+            false,
+            false,
+            true,
+            false,
+            &mut Cursor::new(b"d\nt\nyes\n"),
+            &mut out,
+        )
+        .unwrap();
+        let said = String::from_utf8(out).unwrap();
+        assert!(
+            said.contains("Both this app and https://github.com/somebody/charts changed"),
+            "{said}"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("plugins/charts.drip")).unwrap(),
+            "pub fn a() -> int { 2 }\n"
+        );
+        let rec2 = fs::read_to_string(dir.join(record::FILE)).unwrap();
+        assert!(
+            rec2.contains("plugin charts fedcba9876543210fedcba9876543210fedcba98 https://github.com/somebody/charts\n"),
+            "{rec2}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -15,6 +15,8 @@ pub enum Value {
   App
   /// The `Context` of the view that it's for, or the open screen
   Here
+  /// The open screen, as an `Activity`. Without one, such as in a job, the step is `.Denied`.
+  Screen
   /// What Android gave to a function of a listener, counted from 0
   Input(int)
   /// A class itself, such as for `getSystemService(java.lang.Class)`
@@ -66,12 +68,13 @@ pub type Does {
 pub type Heard { name: text, call: text, values: [Value], number: int }
 
 pub settings {
-  /// Which packages and classes of Android the app may use, such as `android.webkit, android.content.Intent`, or `all`. It's a part of the APK, so
-  /// an update over the air can't change it.
+  /// What all files of the app may use of Android without `needs`, such as `android.webkit, android.content.Intent`, or `all`. It's a part of the
+  /// APK. So it's also for what a later update will need.
   allow: text = "" from 0 to 4000
 }
 
-pub effect Os {
+/// A file says which packages and classes it names, with one line for each: `needs Os("android.content.Intent")`.
+pub effect Os(part: text) {
   /// Does the steps in order on the main thread, or `apart` from it, and gives what each one gave. It stops at the first that fails.
   run(steps: [Value], apart: bool = false) -> [Value]!
   /// The same without waiting. What fails is told to the developer, and the next step goes on.

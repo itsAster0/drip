@@ -5,16 +5,18 @@ Drip comes with a set of plugins for common needs (web requests, JSON, tables, b
 ## Commands
 
 ```sh
-drip plugin                     # list what Drip ships and what this app has
-drip plugin add http            # copy http, its native parts and what it uses
-drip plugin status              # same, older, changed, both, or unknown
-drip plugin sync [name...]      # preview changes, ask, and update safely
+drip plugin                                       # list what Drip ships and what this app has
+drip plugin add http                              # copy http, its native parts and what it uses
+drip plugin add https://github.com/somebody/charts  # add plugins from another git repository
+drip plugin status                                # same, older, changed, both, or unknown
+drip plugin sync [name...]                        # preview changes, ask, and update safely
 ```
 
-- `drip plugin` lists every shipped plugin with a one-line summary and whether this app has it (and its status), followed by any plugins that belong only to this app.
-- `drip plugin add <name>... [--try]` copies each requested plugin, its native part (`*_android`), stand-ins (`table_pretend`), and transitive dependencies (`http` brings `http_android`, `lines` and `pictures`; `table` brings `table_android`, `table_pretend` and `json`; `outbox` brings `background` and `background_android`). It then prints what else the app needs: `needs` hosts, Android permissions, plugin settings, extra Android setup, and whether a new APK is needed.
-- `drip plugin status [name...]` checks every installed plugin (or the named ones) against this `drip` and reports `same`, `older`, `changed`, `both`, `unknown`, `removed`, `renamed`, or `own`.
-- `drip plugin sync [name...] [--try] [--yes]` previews every change (including whether a new APK is needed) before touching disk. `--try` prints the preview and writes nothing. `--yes` applies clean updates without prompting, but refuses to overwrite any conflict or unknown copy.
+- `drip plugin` lists every shipped plugin with a one-line summary and whether this app has it (and its status), followed by any plugins that belong only to this app (including plugins from other repositories, with their address).
+- `drip plugin add <name>... [--try]` copies each requested Drip plugin, its native part (`*_android`), stand-ins (`table_pretend`), and transitive dependencies (`http` brings `http_android`, `lines` and `pictures`; `table` brings `table_android`, `table_pretend` and `json`; `outbox` brings `background` and `background_android`). It then prints what else the app needs: `needs` hosts, Android permissions, plugin settings, extra Android setup, and whether a new APK is needed.
+- `drip plugin add <address>[#<ref>] [name...] [--try] [--yes]` fetches plugins from another git repository (`https://`, `ssh://`, `git@host:path`, `file://`, or a local folder). Before writing anything, it shows the address, full commit, files, permissions, merged manifest parts, fixed addresses named in `needs`, host effects, Android classes, and whether native code is present, then asks before copying.
+- `drip plugin status [name...]` works completely offline. It checks every installed plugin against this `drip` or the hashes recorded in `drip.plugins` and reports `same`, `older`, `changed`, `both`, `gone`, `unknown`, `removed`, `renamed`, or `own`.
+- `drip plugin sync [name...] [--try] [--yes]` fetches each recorded repository once on its recorded ref (pinned full commits never move) and previews every change — including any new permissions, addresses, Android classes, or native code — before touching disk. An unreachable repository prints a warning while the remaining plugins still sync. `--try` prints the preview and writes nothing. `--yes` applies clean updates without prompting, but refuses to overwrite any conflict or unknown copy.
 
 ## Decisions
 
@@ -47,7 +49,22 @@ plugin http 4aeb90ae...
   http.drip <sha256>
   http_android/http_android.drip <sha256>
   http_android/native/Asks.kt <sha256>
+
+plugin charts 91c2f4a8... https://github.com/somebody/charts#v1
+  charts.drip <sha256>
 ```
+
+## Publishing a plugin
+
+Put the plugin in `plugins/` of a public git repository, using the same layout every Drip app uses:
+
+```text
+plugins/charts.drip
+plugins/charts_android/...       # optional native Android part
+plugins/charts_pretend.drip      # optional test stand-in
+```
+
+Folder plugins (`plugins/charts/charts.drip`, with optional `plugins/charts/native/` and `plugins/charts/plugin.drip`) work the same way. If the repository also keeps copies of Drip's own plugins under `plugins/` so tests run directly, `drip plugin add` treats them as dependencies and always takes them from the user's Drip instead of the repository. Users install with `drip plugin add https://github.com/you/charts` (or `#v1` to follow a tag or branch, or a 40-character commit hash to stay pinned).
 
 ## Telling app edits from Drip updates
 
