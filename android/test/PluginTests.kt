@@ -689,6 +689,55 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "small: share opens chooser, checks length and requires a screen" to {
+        val shared = LinkedBlockingQueue<Intent>()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): ActivityResult? {
+                if (intent.action != Intent.ACTION_CHOOSER) return null
+                shared += intent
+                return ActivityResult(Activity.RESULT_OK, null)
+            }
+        }
+        runner.addMonitor(monitor)
+        try {
+            press("Share plain")
+            shows("share plain ok")
+            val first = shared.poll(5, TimeUnit.SECONDS) ?: throw Wrong("nothing was shared")
+            same(null, first.getCharSequenceExtra(Intent.EXTRA_TITLE))
+            @Suppress("DEPRECATION")
+            val sent = first.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            same(Intent.ACTION_SEND, sent.action)
+            same("text/plain", sent.type)
+            same("Hello world", sent.getStringExtra(Intent.EXTRA_TEXT))
+
+            press("Share titled")
+            shows("share titled ok")
+            val second = shared.poll(5, TimeUnit.SECONDS) ?: throw Wrong("nothing was shared with title")
+            same("Pick app", second.getCharSequenceExtra(Intent.EXTRA_TITLE)?.toString())
+            @Suppress("DEPRECATION")
+            val sent2 = second.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            same("Hello title", sent2.getStringExtra(Intent.EXTRA_TEXT))
+
+            press("Share long")
+            shows("share long failed:This is too long to share")
+            press("Share emoji")
+            shows("share emoji failed:This is too long to share")
+            same(null, shared.poll(200, TimeUnit.MILLISECONDS))
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+
+            val app = activity.engine.plugins!!.app
+            main { app.activity = null }
+            try {
+                press("Share plain")
+                shows("share plain denied")
+            } finally {
+                main { app.activity = activity }
+            }
+        } finally {
+            runner.removeMonitor(monitor)
+        }
+    },
+
     "apps_android builds only the requested actions and reports a missing app" to {
         val script = Script(this)
         val apps = AppsAnswer(script.app)

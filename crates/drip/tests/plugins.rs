@@ -44,7 +44,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "http_android.HttpAnswer",
         "http_android.LinesAnswer",
         "http_android.PicturesAnswer",
-        "share_android.ShareAnswer",
+        "os.OsAnswer",
         "background_android.JobsAnswer",
         "os.OsAnswer",
         "links_android.LinksAnswer",

@@ -1,4 +1,7 @@
-// Gives a text to another app that the user picks. `share_android` does it.
+// Gives a text to another app that the user picks.
+use os
+needs Os("android.app.Activity")
+needs Os("android.content.Intent")
 
 pub settings {
   /// The longest text. Android itself can't take more than about a million bytes from one app to another.
@@ -9,4 +12,38 @@ pub effect Share {
   /// Waits until the list of apps is there. Nobody hears what the user does with it.
   /// `title` stands above the list where Android shows one.
   send(words: text, title: text = "", most: int = settings.most) -> nil!
+}
+
+fn too_long(words: text, most: int) -> bool {
+  if words.len > most { return true }
+  if words.len * 2 <= most { return false }
+  var units = words.len
+  for code in words.codes() {
+    if code >= 65536 { units += 1 }
+  }
+  return units > most
+}
+
+answer Share {
+  send(words: text, title: text, most: int) -> nil! {
+    if too_long(words, most) { fail("This is too long to share") }
+    let send = os.call(
+      os.call(
+        os.make("android.content.Intent.new(java.lang.String)", [.Words("android.intent.action.SEND")]),
+        "android.content.Intent.setType(java.lang.String)",
+        [.Words("text/plain")]
+      ),
+      "android.content.Intent.putExtra(java.lang.String,java.lang.String)",
+      [.Words("android.intent.extra.TEXT"), .Words(words)]
+    )
+    let chooser = os.make(
+      "android.content.Intent.createChooser(android.content.Intent,java.lang.CharSequence)",
+      [send, if title == "" { .Nothing } else { .Words(title) }]
+    )
+    Os.run([os.call(
+      .Screen,
+      "android.app.Activity.startActivity(android.content.Intent)",
+      [chooser]
+    )]) else fail
+  }
 }

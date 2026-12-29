@@ -1,0 +1,45 @@
+// Small plugins running in Drip over the bridge `os`, for emulator tests.
+use share
+
+state out = ""
+
+fn kind(err: Error) -> text {
+  if err == .Denied { return "denied" }
+  return "failed:{err.message}"
+}
+
+screen Home() {
+  column {
+    text(out)
+    button("Share plain") {
+      Share.send("Hello world") else err {
+        out = "share plain {kind(err)}"
+        return
+      }
+      out = "share plain ok"
+    }
+    button("Share titled") {
+      Share.send("Hello title", title: "Pick app") else err {
+        out = "share titled {kind(err)}"
+        return
+      }
+      out = "share titled ok"
+    }
+    button("Share long") {
+      Share.send("x".repeat(51), most: 50) else err {
+        out = "share long {kind(err)}"
+        return
+      }
+      out = "share long ok"
+    }
+    button("Share emoji") {
+      Share.send("🌙".repeat(26), most: 50) else err {
+        out = "share emoji {kind(err)}"
+        return
+      }
+      out = "share emoji ok"
+    }
+  }
+}
+
+fn main() { open(Home()) }
