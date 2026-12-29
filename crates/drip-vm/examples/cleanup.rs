@@ -34,7 +34,10 @@ fn i(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
 fn func(inputs: u8, result: Option<u16>, regs: &[u16], code: &[Ins]) -> Func {
     Func {
         inputs,
-        lent: vec![true; inputs.into()],
+        lent: regs[..inputs.into()]
+            .iter()
+            .map(|&ty| ty == ITEMS)
+            .collect(),
         results: result.into_iter().collect(),
         regs: regs.to_vec(),
         code: code.to_vec(),
