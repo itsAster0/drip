@@ -5574,10 +5574,10 @@ fn f() -> Rule { rule_of(Clock.now()) }
 type Rule { good: () -> bool }
 fn rule_of(from: time) -> Rule { Rule { good: () => Clock.now() > from } }
 --- says
-app:2:53: E053: `Clock.now` reads the clock or a random number, so it can't be used in a function that is kept in a value
+app:2:53: E053: `Clock.now` reads the clock or a random number, so it can't be used in a kept function that gives a value
   2 | fn rule_of(from: time) -> Rule { Rule { good: () => Clock.now() > from } }
     |                                                     ^^^^^^^^^^^
-  Fix: keep only what it needs, and call the function where that is used
+  Fix: call it before, and keep what it gives. Only a function that gives nothing, such as `() -> nil`, may do this when it's kept
 === Clock: an answer for it has no `after:`
 --- good
 test "a" {
