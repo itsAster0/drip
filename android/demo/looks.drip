@@ -38,6 +38,17 @@ screen Pictures() {
   }
 }
 
+screen Bounds() {
+  column(pad: 16, gap: 12, align: .Start) {
+    box(least_width: 140, least_height: 64, fill: #DDE8FF) {
+      text("Min box")
+    }
+    box(width: .fill, most_width: 180, most_height: 52, clip: true, fill: #E2F5E9) {
+      box(height: 120) { text("Max box") }
+    }
+  }
+}
+
 screen Home() {
   state reply = ""
 
@@ -47,6 +58,7 @@ screen Home() {
     text("Styled", font: .note)
     input(reply, hint: "Field", font: .note) { next => reply = next }
     button("Pictures") { go(Pictures()) }
+    button("Bounds") { go(Bounds()) }
   }
 }
 

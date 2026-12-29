@@ -585,9 +585,17 @@ impl Views {
             ],
             gap: looks.space(worn.theme, &set, "gap"),
             size: ["width", "height"].map(|it| set.size(it).unwrap_or(usual)),
+            smallest: ["least_width", "least_height"]
+                .map(|it| looks.space(worn.theme, &set, it).max(0.0)),
+            largest: ["most_width", "most_height"].map(|it| {
+                if set.got(it).is_some() {
+                    looks.space(worn.theme, &set, it).max(0.0)
+                } else {
+                    f32::INFINITY
+                }
+            }),
             align: set.align("align"),
             justify: set.justify(),
-            ..Values::default()
         };
         if part.means == Means::Button && set.got("align").is_none() {
             values.align = Some(Align::Centre);

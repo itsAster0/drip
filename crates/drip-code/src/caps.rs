@@ -24,7 +24,7 @@ pub struct LookDef {
 }
 
 /// Number of dense look-field slots in `looks::Set`.
-pub const LOOK_FIELD_COUNT: usize = 41;
+pub const LOOK_FIELD_COUNT: usize = 45;
 
 /// Permanent IDs for special look entries (replacing the old `-1..-4` sentinels).
 pub const LOOK_SHARED: u16 = 41;
@@ -303,6 +303,30 @@ pub const LOOK_IDS: &[LookDef] = &[
         name: "dynamic_fill",
         meaning: 1,
         slot: None,
+    },
+    LookDef {
+        id: 45,
+        name: "least_width",
+        meaning: 1,
+        slot: Some(41),
+    },
+    LookDef {
+        id: 46,
+        name: "least_height",
+        meaning: 1,
+        slot: Some(42),
+    },
+    LookDef {
+        id: 47,
+        name: "most_width",
+        meaning: 1,
+        slot: Some(43),
+    },
+    LookDef {
+        id: 48,
+        name: "most_height",
+        meaning: 1,
+        slot: Some(44),
     },
 ];
 

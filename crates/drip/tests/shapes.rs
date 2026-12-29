@@ -113,6 +113,10 @@ fn compatible_apps_ship_over_the_air_to_older_engine() {
         },
         Feature {
             kind: Kind::Look,
+            name: "least_width".into(),
+        },
+        Feature {
+            kind: Kind::Look,
             name: "when.less_motion".into(),
         },
         Feature {
@@ -446,6 +450,10 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
             name: "blur".into(),
         },
         Feature {
+            kind: Kind::Look,
+            name: "least_width".into(),
+        },
+        Feature {
             kind: Kind::Effect,
             name: "display.size".into(),
         },
@@ -483,6 +491,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
     s.write_build_list(1, &old_list);
 
     old_caps.looks.remove(&look_id("blur").unwrap());
+    old_caps.looks.remove(&look_id("least_width").unwrap());
     old_caps.looks.remove(&LOOK_SHADER_FILL);
     for cap in [
         "draw.canvas",
@@ -494,6 +503,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
         "shader.def",
         "look:shader_fill",
         "look:blur",
+        "look:least_width",
         "display.size",
         "on.past",
         "draw.hold",
@@ -556,6 +566,11 @@ screen Home() {
     } else {
       box(pad: 6) { text(\"fallback blur\") }
     }
+    if has look.least_width {
+      box(least_width: 120) { text(\"L\") }
+    } else {
+      box(width: 120) { text(\"fallback least_width\") }
+    }
     if has Display.use {
       button(\"Compact\") { Display.use(.Compact) }
     } else {
@@ -611,6 +626,7 @@ fn main() { open(Home()) }
     // Every `else` text must be in the module, and none of the guarded capabilities.
     assert!(checked.texts.iter().any(|t| t == "fallback canvas"));
     assert!(checked.texts.iter().any(|t| t == "fallback blur"));
+    assert!(checked.texts.iter().any(|t| t == "fallback least_width"));
     assert!(checked.texts.iter().any(|t| t == "fallback show"));
     assert!(checked.texts.iter().any(|t| t == "fallback hold"));
     assert!(checked.texts.iter().any(|t| t == "fallback back"));

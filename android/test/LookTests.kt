@@ -89,4 +89,19 @@ internal val lookTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(isRed(shot.getPixel(stretch[0] + stretch[2] / 2, stretch[1] + stretch[3] / 10))) { "stretch top should be red" }
         check(isBlue(shot.getPixel(stretch[0] + stretch[2] / 12, stretch[1] + stretch[3] / 2))) { "stretch left should show blue strip" }
     },
+
+    "looks: least and most width and height clamp boxes on screen" to {
+        press("Bounds")
+        until("bounds") { showing("Min box") != null && showing("Max box") != null }
+        val unit = main { renderer.view.resources.displayMetrics.density }
+        main {
+            val minBox = showing("Min box")!!.parent as android.view.View
+            check(abs(minBox.width - Math.round(140 * unit)) <= 3) { "minBox width=${minBox.width}" }
+            check(abs(minBox.height - Math.round(64 * unit)) <= 3) { "minBox height=${minBox.height}" }
+
+            val maxBox = showing("Max box")!!.parent.parent as android.view.View
+            check(abs(maxBox.width - Math.round(180 * unit)) <= 3) { "maxBox width=${maxBox.width}" }
+            check(abs(maxBox.height - Math.round(52 * unit)) <= 3) { "maxBox height=${maxBox.height}" }
+        }
+    },
 )

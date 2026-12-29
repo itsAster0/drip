@@ -37,7 +37,7 @@ view Notice(title: text, late: bool) {
 - States: `pressed` `focused` `selected` `disabled`. `focused` also counts for a `row` around the field. Conditions: `dark` `less_motion`, and `wide` for a window of 600 units or more. A view asks `if App.wide { }`.
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
 - `fill: #2B6CFF  gradient: #7A3CFF` runs from the first colour down into the second, and `gradient_angle: 90` to the right. `fill` on a box (and `fill` or `line` on a `canvas` figure) also takes a [shader](../views.md#shaders): `box(fill: shader(shimmer, t: over(1400ms, repeat: true), base: .card, sheen: .line, else: .card)) { }`. `width` and
-  `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
+  `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around. `least_width`, `least_height`, `most_width` and `most_height` clamp any of those (and when smallest and largest disagree, smallest wins).
 - `enter` and `exit` are `.fade`, `.grow` or `.slide`. `transition` takes a time such as `200ms` or a `spring()`, also for `enter` and `exit`: `spring(300, damping: 0.8)` sets how hard it pulls and how much it swings (`1` settles without swinging past). A `text` can only slide, unless it's in a `box`. With `box(shared: item.id, transition: 400ms) { }`, a part that moves elsewhere on the screen — or between two screens on `go` and `back` — flies from its old place.
 - For whole screens, write `look screen { enter: .Slide  transition: 250ms }` at the top of a file or inside a `theme`, and `look Detail { enter: .Fade }` to override one screen. `enter` is `.None`, `.Fade`, `.Slide` (from the reading end) or `.Grow`, and `back()` plays it in reverse. `open()` switches tabs at once, and when a `shared` part flies the old page fades out over `transition`.
 - `move` `move_down` `rotate` `scale` and `opacity` also take something that moves: `box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1]))` in percent
@@ -47,7 +47,7 @@ view Notice(title: text, late: bool) {
 
 | Group | What a look can set |
 |---|---|
-| Space | `pad` `pad_x` `pad_y` `pad_start` `pad_end` `pad_top` `pad_bottom` `gap` `width` `height` `align` `justify` |
+| Space | `pad` `pad_x` `pad_y` `pad_start` `pad_end` `pad_top` `pad_bottom` `gap` `width` `height` `least_width` `least_height` `most_width` `most_height` `align` `justify` |
 | Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
 | Edge | `corners` `corners_top` `corners_bottom` `corners_start` `corners_end` `corners_top_start` `corners_top_end` `corners_bottom_start` `corners_bottom_end` `border` `border_dash` `shadow` `clip` |
 | Text | `ink` `font` `text_align` `lines` |

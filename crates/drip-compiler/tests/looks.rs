@@ -263,3 +263,76 @@ fn main() { open(Gallery()) }
     assert_eq!(phone.image_fit("Whole"), Fit::Fit);
     assert_eq!(phone.image_fit("Stretched"), Fit::Stretch);
 }
+
+#[test]
+fn least_and_most_width_and_height_clamp_layout() {
+    let app = r#"
+theme Grid {
+  space { tap: 48 }
+}
+
+look box.bounded {
+  least_width: 140
+  least_height: .tap
+}
+
+screen Sheet() {
+  column(align: .Start, gap: 4) {
+    box(.bounded) { text("Min") }
+    box(width: .fill, most_width: 180, most_height: 50) {
+      box(height: 120) { text("Max") }
+    }
+    box(least_width: 160, most_width: 100) { text("Least wins") }
+    themed(Grid.with(space_scale: 2)) {
+      box(.bounded) { text("Scaled min") }
+    }
+  }
+}
+
+fn main() { open(Sheet()) }
+"#;
+    let phone = Phone::open(app, &window_event(400, 800, 1.0, 1.0));
+    let box_of = |label: &str| {
+        let text_id = phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, node)| match &node.content {
+                Some(Content::Text(p)) if p.pieces.first().is_some_and(|it| it.text == label) => {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {label}"));
+        let parent = phone.window.screen.nodes[&text_id].parent.unwrap();
+        phone.window.screen.nodes[&parent].place
+    };
+
+    let min_box = box_of("Min");
+    assert_eq!((min_box[2], min_box[3]), (140, 48));
+
+    // "Max" sits inside an inner box (height: 120) inside the outer bounded box (most_width: 180, most_height: 50).
+    let max_text = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, node)| match &node.content {
+            Some(Content::Text(p)) if p.pieces.first().is_some_and(|it| it.text == "Max") => {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let inner = phone.window.screen.nodes[&max_text].parent.unwrap();
+    let outer = phone.window.screen.nodes[&inner].parent.unwrap();
+    let max_box = phone.window.screen.nodes[&outer].place;
+    assert_eq!((max_box[2], max_box[3]), (180, 50));
+
+    let wins_box = box_of("Least wins");
+    assert_eq!(wins_box[2], 160);
+
+    let scaled = box_of("Scaled min");
+    assert_eq!((scaled[2], scaled[3]), (140, 96));
+}

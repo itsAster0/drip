@@ -1814,6 +1814,10 @@ type Look {
   move: Moving
   move_down: Moving
   rotate: Moving
+  least_width: Space
+  least_height: Space
+  most_width: Space
+  most_height: Space
 }
 /// When a part of a look counts.
 type Whens {
