@@ -780,7 +780,7 @@ fn apps_open_only_when_used() {
         good(&dir, &["native", "main.drip", "out"]);
         fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
     };
-    assert!(!native().contains("AppsAnswer"));
+    assert!(!native().contains("OsAnswer"));
     fs::write(
         dir.join("main.drip"),
         format!(
@@ -797,7 +797,7 @@ fn apps_open_only_when_used() {
     .unwrap();
     good(&dir, &["test", "main.drip"]);
     good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
-    assert!(native().contains("AppsAnswer.kt"));
+    assert!(native().contains("OsAnswer.kt"));
     let manifest = fs::read_to_string(dir.join("out/AndroidManifest.xml")).unwrap();
     assert!(!manifest.contains("CALL_PHONE") && !manifest.contains("QUERY_ALL_PACKAGES"));
 }

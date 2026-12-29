@@ -1,3 +1,7 @@
+use os
+needs Os("android.app.Activity")
+needs Os("android.content.Intent")
+
 pub settings {
   /// The longest text that goes to another app, such as the body of a mail. Android itself can't take more than about a million bytes.
   most: int = 16000 from 1 to 400000
@@ -9,6 +13,250 @@ pub effect Apps {
   mail(to: text, subject: text = "", body: text = "", most: int = settings.most) -> nil!
   dial(number: text) -> nil!
   map(place: text, most: int = settings.most) -> nil!
+}
+
+fn too_long(words: text, most: int) -> bool {
+  if words.len > most { return true }
+  if words.len * 2 <= most { return false }
+  var units = words.len
+  for code in words.codes() {
+    if code >= 65536 { units += 1 }
+  }
+  return units > most
+}
+
+fn has_control(words: text) -> bool {
+  for code in words.codes() {
+    if code <= 31 || code >= 127 && code <= 159 { return true }
+  }
+  return false
+}
+
+fn is_digit(c: int) -> bool { c >= 48 && c <= 57 }
+fn is_alpha(c: int) -> bool { c >= 65 && c <= 90 || c >= 97 && c <= 122 }
+fn is_alnum(c: int) -> bool { is_alpha(c) || is_digit(c) }
+fn is_hex(c: int) -> bool { is_digit(c) || c >= 65 && c <= 70 || c >= 97 && c <= 102 }
+
+fn valid_mail(to: text) -> bool {
+  if to.len > 254 { return false }
+  let parts = to.split("@")
+  if parts.len != 2 || parts[0] == "" { return false }
+  for c in parts[0].codes() {
+    let ok = is_alnum(c) || c == 46 || c == 95 || c == 43 || c == 45
+    if !ok { return false }
+  }
+  let labels = parts[1].split(".")
+  if labels.len < 2 { return false }
+  for label in labels {
+    if label == "" { return false }
+    for c in label.codes() {
+      if !is_alnum(c) && c != 45 { return false }
+    }
+  }
+  return true
+}
+
+fn valid_phone(number: text) -> bool {
+  if number.len == 0 || number.len > 64 { return false }
+  let codes = number.codes()
+  var at = 0
+  if codes[0] == 43 { at = 1 }
+  if at >= codes.len || !is_digit(codes[at]) { return false }
+  for i in (at + 1)..codes.len {
+    let c = codes[i]
+    let ok = is_digit(c) || c == 32 || c == 40 || c == 41 || c == 45
+    if !ok { return false }
+  }
+  return true
+}
+
+fn valid_port(port: text) -> bool {
+  if port == "" { return true }
+  for c in port.codes() {
+    if !is_digit(c) { return false }
+  }
+  let n = port.int() else { return false }
+  return n >= 0 && n <= 65535
+}
+
+fn is_ipv4(labels: [text]) -> bool {
+  if labels.len != 4 { return false }
+  for label in labels {
+    if label == "" || label.len > 3 { return false }
+    for c in label.codes() {
+      if !is_digit(c) { return false }
+    }
+    let n = label.int() else { return false }
+    if n < 0 || n > 255 { return false }
+  }
+  return true
+}
+
+fn valid_host(raw: text) -> bool {
+  if raw == "" { return false }
+  let host = if raw.ends(".") { raw.slice(0, raw.len - 1) } else { raw }
+  if host == "" { return false }
+  let labels = host.split(".")
+  if is_ipv4(labels) { return true }
+  for label in labels {
+    let codes = label.codes()
+    if codes.len == 0 || !is_alnum(codes[0]) || !is_alnum(codes[codes.len - 1]) { return false }
+    for c in codes {
+      if !is_alnum(c) && c != 45 { return false }
+    }
+  }
+  let last = labels[labels.len - 1].codes()
+  return is_alpha(last[0])
+}
+
+fn valid_ipv6(inside: text) -> bool {
+  if inside == "" || !inside.has(":") { return false }
+  for c in inside.codes() {
+    if !is_hex(c) && c != 58 && c != 46 { return false }
+  }
+  return true
+}
+
+fn valid_url(url: text) -> bool {
+  if !url.starts("https://") { return false }
+  let codes = url.codes()
+  var i = 0
+  while i < codes.len {
+    let c = codes[i]
+    let bad = c <= 32 ||
+        c >= 127 && c <= 159 ||
+        c == 34 ||
+        c == 60 ||
+        c == 62 ||
+        c == 92 ||
+        c == 94 ||
+        c == 96 ||
+        c == 123 ||
+        c == 124 ||
+        c == 125
+    if bad { return false }
+    if c == 37 {
+      if i + 2 >= codes.len || !is_hex(codes[i + 1]) || !is_hex(codes[i + 2]) { return false }
+      i += 2
+    }
+    i += 1
+  }
+  var end = url.len
+  for sep in ["/", "?", "#"] {
+    if let at = url.slice(8, url.len).find(sep) {
+      if 8 + at < end { end = 8 + at }
+    }
+  }
+  let authority = url.slice(8, end)
+  let rest = url.slice(end, url.len)
+  if authority == "" || authority.has("@") || rest.has("[") || rest.has("]") { return false }
+  if authority.starts("[") {
+    let close = authority.find("]") else { return false }
+    if !valid_ipv6(authority.slice(1, close)) { return false }
+    let tail = authority.slice(close + 1, authority.len)
+    if tail == "" { return true }
+    return tail.starts(":") && valid_port(tail.slice(1, tail.len))
+  }
+  if authority.has("[") || authority.has("]") { return false }
+  let parts = authority.split(":")
+  if parts.len > 2 || !valid_host(parts[0]) { return false }
+  if parts.len == 2 { return valid_port(parts[1]) }
+  return true
+}
+
+fn cat(a: os.Value, b: os.Value) -> os.Value {
+  os.call(a, "java.lang.String.concat(java.lang.String)", [b])
+}
+
+fn encode(words: text) -> os.Value {
+  os.make("android.net.Uri.encode(java.lang.String)", [.Words(words)])
+}
+
+fn encode_allow(words: text, allow: text) -> os.Value {
+  os.make("android.net.Uri.encode(java.lang.String,java.lang.String)", [.Words(words), .Words(allow)])
+}
+
+fn start(intent: os.Value) -> nil! {
+  Os.run([os.call(.Screen, "android.app.Activity.startActivity(android.content.Intent)", [intent])]) else fail
+}
+
+answer Apps {
+  browser(url: text, most: int) -> nil! {
+    if too_long(url, most) || !valid_url(url) { fail("Check the web address") }
+    let kept = os.kept("apps.browser")
+    let view = os.make(
+      "android.content.Intent.new(java.lang.String,android.net.Uri)",
+      [
+        .Words("android.intent.action.VIEW"),
+        os.make("android.net.Uri.parse(java.lang.String)", [.Words(url)])
+      ]
+    )
+    let selector = os.call(
+      os.make(
+        "android.content.Intent.new(java.lang.String,android.net.Uri)",
+        [
+          .Words("android.intent.action.VIEW"),
+          os.make(
+            "android.net.Uri.fromParts(java.lang.String,java.lang.String,java.lang.String)",
+            [.Words("https"), .Words(""), .Nothing]
+          )
+        ]
+      ),
+      "android.content.Intent.addCategory(java.lang.String)",
+      [.Words("android.intent.category.BROWSABLE")]
+    )
+    Os.run([
+      .Screen,
+      os.renew("apps.browser", view),
+      os.call(kept, "android.content.Intent.setSelector(android.content.Intent)", [selector]),
+      os.call(.Screen, "android.app.Activity.startActivity(android.content.Intent)", [kept]),
+      os.drop("apps.browser")
+    ]) else err {
+      Os.tell([os.drop("apps.browser")])
+      fail(err)
+    }
+  }
+
+  mail(to: text, subject: text, body: text, most: int) -> nil! {
+    if !valid_mail(to) { fail("Check the mail address") }
+    if too_long(subject, most) || has_control(subject) { fail("Check the mail subject") }
+    if too_long(body, most) { fail("Check the mail body") }
+    let data = cat(
+      cat(
+        cat(cat(cat(.Words("mailto:"), encode_allow(to, "@")), .Words("?subject=")), encode(subject)),
+        .Words("&body=")
+      ),
+      encode(body)
+    )
+    let intent = os.make(
+      "android.content.Intent.new(java.lang.String,android.net.Uri)",
+      [.Words("android.intent.action.SENDTO"), os.make("android.net.Uri.parse(java.lang.String)", [data])]
+    )
+    start(intent) else fail
+  }
+
+  dial(number: text) -> nil! {
+    if !valid_phone(number) { fail("Check the phone number") }
+    let uri = os.make(
+      "android.net.Uri.fromParts(java.lang.String,java.lang.String,java.lang.String)",
+      [.Words("tel"), .Words(number), .Nothing]
+    )
+    let intent = os.make(
+      "android.content.Intent.new(java.lang.String,android.net.Uri)",
+      [.Words("android.intent.action.DIAL"), uri]
+    )
+    start(intent) else fail
+  }
+
+  map(place: text, most: int) -> nil! {
+    if too_long(place, most) || place.trim() == "" || has_control(place) { fail("Check the place") }
+    let data = cat(.Words("geo:0,0?q="), encode(place))
+    let intent = os.make(
+      "android.content.Intent.new(java.lang.String,android.net.Uri)",
+      [.Words("android.intent.action.VIEW"), os.make("android.net.Uri.parse(java.lang.String)", [data])]
+    )
+    start(intent) else fail
+  }
 }
 
 test answer Apps {

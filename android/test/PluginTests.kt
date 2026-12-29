@@ -47,7 +47,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
-import plugin.apps_android.AppsAnswer
 import plugin.background_android.Plans
 import plugin.battery.ChargeKind
 import plugin.battery_android.BatteryAnswer
@@ -737,13 +736,17 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "apps_android builds only the requested actions and reports a missing app" to {
-        val script = Script(this)
-        val apps = AppsAnswer(script.app)
-        fun ask(run: (Tries<Unit>) -> Unit) = script.ask(Kinds.nil, run)
-        same("failed 2", ask { apps.map(it, "Park", 100) })
+    "small: apps builds only the requested actions and reports a missing app" to {
+        val app = activity.engine.plugins!!.app
+        main { app.activity = null }
+        try {
+            press("Apps map")
+            shows("apps map denied")
+        } finally {
+            main { app.activity = activity }
+        }
         val sent = mutableListOf<Intent>()
-        script.app.activity = main {
+        val fake = main {
             object : Activity() {
                 override fun startActivity(intent: Intent) {
                     if (sent.size == 4) throw ActivityNotFoundException()
@@ -751,31 +754,43 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 }
             }
         }
-        for (bad in listOf("http://in.example", "intent:take", "https:opaque", "https://a@in.example", "https://in.example\\@evil.example")) {
-            same("failed 4 Check the web address", ask { apps.browser(it, bad, 100) })
+        main { app.activity = fake }
+        try {
+            press("Apps bad")
+            val expected = listOf(
+                "failed:Check the web address",
+                "failed:Check the web address",
+                "failed:Check the web address",
+                "failed:Check the web address",
+                "failed:Check the web address",
+                "failed:Check the web address",
+                "failed:Check the mail address",
+                "failed:Check the mail subject",
+                "failed:Check the mail body",
+                "failed:Check the phone number",
+                "failed:Check the place",
+                "failed:Check the place",
+            ).joinToString("|")
+            shows("apps bad:$expected")
+            check(sent.isEmpty())
+            press("Apps good")
+            shows("apps good ok")
+            same(listOf(Intent.ACTION_VIEW, Intent.ACTION_SENDTO, Intent.ACTION_DIAL, Intent.ACTION_VIEW), sent.map { it.action })
+            val selector = sent.first().selector!!
+            same(Intent.ACTION_VIEW, selector.action)
+            check(selector.hasCategory(Intent.CATEGORY_BROWSABLE))
+            same("https:", selector.dataString)
+            same(null, selector.data!!.host)
+            same("https://in.example/", sent[0].dataString)
+            same("mailto:a@in.example?subject=Hi%26bcc%3Dx&body=a%20%2B%20b", sent[1].dataString)
+            same("tel", sent[2].scheme)
+            same("+123", sent[2].data!!.schemeSpecificPart)
+            same("geo:0,0?q=Park%20%26%20Lake", sent[3].dataString)
+            press("Apps map")
+            shows("apps map failed:No app on this phone can do that")
+        } finally {
+            main { app.activity = activity }
         }
-        same("failed 4 Check the mail address", ask { apps.mail(it, "a@in.example?bcc=b", "", "", 100) })
-        same("failed 4 Check the mail subject", ask { apps.mail(it, "a@in.example", "a\nb", "", 100) })
-        same("failed 4 Check the mail body", ask { apps.mail(it, "a@in.example", "", "x".repeat(101), 100) })
-        same("failed 4 Check the phone number", ask { apps.dial(it, "*123#") })
-        same("failed 4 Check the place", ask { apps.map(it, "a".repeat(101), 100) })
-        check(sent.isEmpty())
-        same("", ask { apps.browser(it, "https://in.example/", 100) })
-        same("", ask { apps.mail(it, "a@in.example", "Hi&bcc=x", "a + b", 100) })
-        same("", ask { apps.dial(it, "+123") })
-        same("", ask { apps.map(it, "Park & Lake", 100) })
-        same(listOf(Intent.ACTION_VIEW, Intent.ACTION_SENDTO, Intent.ACTION_DIAL, Intent.ACTION_VIEW), sent.map { it.action })
-        val selector = sent.first().selector!!
-        same(Intent.ACTION_VIEW, selector.action)
-        check(selector.hasCategory(Intent.CATEGORY_BROWSABLE))
-        same("https:", selector.dataString)
-        same(null, selector.data!!.host)
-        same("https://in.example/", sent[0].dataString)
-        same("mailto:a@in.example?subject=Hi%26bcc%3Dx&body=a%20%2B%20b", sent[1].dataString)
-        same("tel", sent[2].scheme)
-        same("+123", sent[2].data!!.schemeSpecificPart)
-        same("geo:0,0?q=Park%20%26%20Lake", sent[3].dataString)
-        same("failed 4 No app on this phone can do that", ask { apps.map(it, "Park", 100) })
     },
     "small: clipboard reads only text with a focused screen and hides a secret preview" to {
         val manager = activity.getSystemService(ClipboardManager::class.java)

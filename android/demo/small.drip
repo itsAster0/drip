@@ -1,4 +1,5 @@
 // Small plugins running in Drip over the bridge `os`, for emulator tests.
+use apps
 use clipboard
 use share
 
@@ -9,64 +10,121 @@ fn kind(err: Error) -> text {
   return "failed:{err.message}"
 }
 
+fn try_apps(run: () -> nil!) -> text {
+  run() else err { return kind(err) }
+  return "ok"
+}
+
 screen Home() {
-  column {
-    text(out)
-    button("Share plain") {
-      Share.send("Hello world") else err {
-        out = "share plain {kind(err)}"
-        return
+  scroll(height: .fill) {
+    column {
+      text(out)
+      button("Share plain") {
+        Share.send("Hello world") else err {
+          out = "share plain {kind(err)}"
+          return
+        }
+        out = "share plain ok"
       }
-      out = "share plain ok"
-    }
-    button("Share titled") {
-      Share.send("Hello title", title: "Pick app") else err {
-        out = "share titled {kind(err)}"
-        return
+      button("Share titled") {
+        Share.send("Hello title", title: "Pick app") else err {
+          out = "share titled {kind(err)}"
+          return
+        }
+        out = "share titled ok"
       }
-      out = "share titled ok"
-    }
-    button("Share long") {
-      Share.send("x".repeat(51), most: 50) else err {
-        out = "share long {kind(err)}"
-        return
+      button("Share long") {
+        Share.send("x".repeat(51), most: 50) else err {
+          out = "share long {kind(err)}"
+          return
+        }
+        out = "share long ok"
       }
-      out = "share long ok"
-    }
-    button("Share emoji") {
-      Share.send("🌙".repeat(26), most: 50) else err {
-        out = "share emoji {kind(err)}"
-        return
+      button("Share emoji") {
+        Share.send("🌙".repeat(26), most: 50) else err {
+          out = "share emoji {kind(err)}"
+          return
+        }
+        out = "share emoji ok"
       }
-      out = "share emoji ok"
-    }
-    button("Clip read") {
-      let got = Clipboard.read(most: 50) else err {
-        out = "clip read {kind(err)}"
-        return
+      button("Clip read") {
+        let got = Clipboard.read(most: 50) else err {
+          out = "clip read {kind(err)}"
+          return
+        }
+        out = if let words = got { "clip read:{words}" } else { "clip read:nil" }
       }
-      out = if let words = got { "clip read:{words}" } else { "clip read:nil" }
-    }
-    button("Clip copy long") {
-      let tell = Clipboard.copy("x".repeat(51), most: 50) else err {
-        out = "clip copy long {kind(err)}"
-        return
+      button("Clip copy long") {
+        let tell = Clipboard.copy("x".repeat(51), most: 50) else err {
+          out = "clip copy long {kind(err)}"
+          return
+        }
+        out = "clip copy long:{tell}"
       }
-      out = "clip copy long:{tell}"
-    }
-    button("Clip copy secret") {
-      let tell = Clipboard.copy("hi 🌙", secret: true, most: 50) else err {
-        out = "clip copy secret {kind(err)}"
-        return
+      button("Clip copy secret") {
+        let tell = Clipboard.copy("hi 🌙", secret: true, most: 50) else err {
+          out = "clip copy secret {kind(err)}"
+          return
+        }
+        out = "clip copy secret:{tell}"
       }
-      out = "clip copy secret:{tell}"
-    }
-    button("Clip copy plain") {
-      let tell = Clipboard.copy("plain text", most: 50) else err {
-        out = "clip copy plain {kind(err)}"
-        return
+      button("Clip copy plain") {
+        let tell = Clipboard.copy("plain text", most: 50) else err {
+          out = "clip copy plain {kind(err)}"
+          return
+        }
+        out = "clip copy plain:{tell}"
       }
-      out = "clip copy plain:{tell}"
+      button("Apps bad") {
+        var results: [text] = []
+        for bad in [
+          "http://in.example",
+          "intent:take",
+          "https:opaque",
+          "https://a@in.example",
+          "https://in.example\\@evil.example",
+          "https://in.example:99999/"
+        ] {
+          Apps.browser(bad, most: 100) else err {
+            results.push(kind(err))
+            continue
+          }
+          results.push("ok")
+        }
+        results.push(try_apps { Apps.mail("a@in.example?bcc=b", most: 100) })
+        results.push(try_apps { Apps.mail("a@in.example", "a\nb", "", most: 100) })
+        results.push(try_apps { Apps.mail("a@in.example", "", "x".repeat(101), most: 100) })
+        results.push(try_apps { Apps.dial("*123#") })
+        results.push(try_apps { Apps.map("a".repeat(101), most: 100) })
+        results.push(try_apps { Apps.map("   ", most: 100) })
+        out = "apps bad:{results.join("|")}"
+      }
+      button("Apps good") {
+        Apps.browser("https://in.example/", most: 100) else err {
+          out = "apps browser {kind(err)}"
+          return
+        }
+        Apps.mail("a@in.example", "Hi&bcc=x", "a + b", most: 100) else err {
+          out = "apps mail {kind(err)}"
+          return
+        }
+        Apps.dial("+123") else err {
+          out = "apps dial {kind(err)}"
+          return
+        }
+        Apps.map("Park & Lake", most: 100) else err {
+          out = "apps map {kind(err)}"
+          return
+        }
+        out = "apps good ok"
+      }
+      button("Apps map") {
+        Apps.map("Park", most: 100) else err {
+          out = "apps map {kind(err)}"
+          return
+        }
+        out = "apps map ok"
+      }
     }
   }
 }

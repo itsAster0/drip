@@ -23,7 +23,7 @@ const SPECS: &[Spec] = &[
     Spec {
         name: "apps",
         about: "Open a browser, mail draft, dialer or map",
-        deps: &[],
+        deps: &["os"],
         extras: &[],
         notes: &[],
     },
