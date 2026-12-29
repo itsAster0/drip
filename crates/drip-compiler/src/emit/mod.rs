@@ -1,16 +1,22 @@
 //! Makes the module from the IR.
 
+mod far;
 mod live;
 mod order;
 mod registers;
 mod select;
 mod shapes;
+mod slots;
 
-use crate::ir::{self, FuncId, Place, Slot};
+use crate::improve::{Improvement, is_on};
+use crate::ir::{self, FuncId, Place};
 use crate::lower::Tables;
-use crate::lower::types::Types;
+use crate::lower::types::{BOOL, INT, Types};
+use crate::ssa::{self, B, Texts, V};
 use drip_code::{Ins, Module, Of, Op, Turn, Type as Raw, Was};
-use live::{Live, can_lend};
+use far::{Apart, FAR};
+use live::{Inputs, Live, can_lend};
+use registers::Registers;
 use select::{K, Selected};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -133,19 +139,38 @@ fn used_cases(module: &mut Module, types: &Types) -> Vec<Vec<usize>> {
 
 /// A function with its instructions chosen, but without registers.
 pub struct Chosen {
-    func: ir::Func,
+    func: ssa::Func,
+    /// The type of each slot. The first ones are the inputs.
+    slots: Vec<u16>,
     code: Selected,
     live: Live,
 }
 
-pub fn choose(mut func: ir::Func, types: &Types, tables: &Tables, consts: &mut Consts) -> Chosen {
-    order::thread(&mut func);
-    order::straighten(&mut func);
-    let order = order::order(&mut func);
-    let mut code = select::select(&mut func, &order, types, tables, consts);
-    live::join_copies(&mut func, &mut code, types);
-    let live = live::live(&mut func, &code, types);
-    Chosen { func, code, live }
+pub fn choose(
+    mut func: ssa::Func,
+    types: &Types,
+    tables: &Tables,
+    consts: &mut Consts,
+    texts: &Texts,
+) -> Chosen {
+    order::straighten(&mut func, INT);
+    order::split(&mut func, INT, BOOL);
+    debug_assert_eq!(ssa::check(&func), Ok(()));
+    let order = order::order(&func);
+    let mut code = select::select(&mut func, &order, types, tables, consts, texts);
+    let inputs = Inputs {
+        count: func.inputs,
+        inside: func.inside,
+    };
+    let of = func.values.iter().map(|value| value.ty).collect();
+    let slots = slots::slots(inputs, of, &types.raw, &mut code);
+    let live = live::live(inputs, &slots, &types.raw, &code);
+    Chosen {
+        func,
+        slots,
+        code,
+        live,
+    }
 }
 
 impl Chosen {
@@ -175,20 +200,206 @@ impl Chosen {
         })
     }
 
+    fn inputs(&self) -> Inputs {
+        Inputs {
+            count: self.func.inputs,
+            inside: self.func.inside,
+        }
+    }
+}
+
+/// How few registers there are without [`Improvement::Near`]. A function with many inputs has some more.
+const FEW: usize = 24;
+
+/// Gives registers to a function. Nothing when it needs too many, which only one can that has hundreds of types or thousands of values at once.
+pub fn finish(it: &Chosen, types: &Types, lent: &Lent, own: FuncId) -> Option<Code> {
+    let few = (!is_on(Improvement::Near)).then_some(FEW + it.func.inputs);
+    for near in few.into_iter().chain([FAR]) {
+        let all = |slots: &[u16], code: &Selected, live: &Live, far: &[bool]| {
+            let registers = registers::registers(it.func.inputs, slots, code, live, far, near)?;
+            let body = Body {
+                func: &it.func,
+                slots,
+                code,
+                live,
+                registers,
+            };
+            body.write(types, lent, own)
+        };
+        if let Some(code) = all(&it.slots, &it.code, &it.live, &[]) {
+            return Some(code);
+        }
+        // Each type has registers of its own, and rows need some next to each other. So it isn't sure how many are enough.
+        for room in [near - near / 6, near / 2, near / 4, 0] {
+            let Apart {
+                slots,
+                code,
+                live,
+                far,
+            } = far::apart(it.inputs(), &it.slots, &it.code, &it.live, &types.raw, room);
+            if let Some(code) = all(&slots, &code, &live, &far) {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+/// What the instructions of a function are written from.
+struct Body<'f> {
+    func: &'f ssa::Func,
+    slots: &'f [u16],
+    code: &'f Selected,
+    live: &'f Live,
+    registers: Registers,
+}
+
+/// One value from register to register.
+fn copy(op: Op, to: u16, from: u16) -> Ins {
+    if let (Ok(a), Ok(b)) = (u8::try_from(to), u8::try_from(from)) {
+        let (c, k) = (0, 0);
+        return Ins { op, a, b, c, k };
+    }
+    let op = match op {
+        Op::Take => Op::TakeW,
+        Op::Lend => Op::LendW,
+        _ => Op::MoveW,
+    };
+    Ins::wide(op, to, from)
+}
+
+impl Body<'_> {
     /// Whether nobody needs this list or map after the instruction, and it is there once. `row` are all that go with it.
-    fn is_last(&self, at: usize, slot: Slot, row: &[Slot]) -> bool {
+    fn is_last(&self, at: usize, slot: V, row: &[V]) -> bool {
         self.live.last.contains(&(at, slot)) && row.iter().filter(|it| **it == slot).count() < 2
     }
 
     /// Puts a value into another register.
-    fn moved(&self, types: &Types, lent: &[bool], at: usize, slot: Slot, row: &[Slot]) -> Op {
-        let list = can_lend(&types.raw, self.func.slots[slot]);
-        let own = !lent.get(slot).is_some_and(|lent| *lent);
+    fn moved(&self, types: &Types, lent: &[bool], at: usize, slot: V, row: &[V]) -> Op {
+        let list = can_lend(&types.raw, self.slots[slot.at()]);
+        let own = !lent.get(slot.at()).is_some_and(|lent| *lent);
         if list && own && self.is_last(at, slot, row) {
             Op::Take
         } else {
             Op::Move
         }
+    }
+
+    fn write(&self, types: &Types, lent: &Lent, own: FuncId) -> Option<Code> {
+        let it = self;
+        let registers = &self.registers;
+        let of = &registers.of;
+        let own = &lent.funcs[&own];
+        let mut code: Vec<Ins> = vec![];
+        let mut places = vec![];
+        let mut starts = it.code.starts.iter().peekable();
+        let mut start: HashMap<B, usize> = HashMap::new();
+        // Where a jump still has to learn its place.
+        let mut jumps = vec![];
+        for (number, low) in it.code.lows.iter().enumerate() {
+            while let Some((block, _)) = starts.next_if(|(_, at)| *at == number) {
+                start.insert(*block, code.len());
+            }
+            if !registers::stays(low, of) {
+                continue;
+            }
+            let register = |slot: Option<V>| {
+                let register = slot.map_or(0, |slot| of[slot.at()]);
+                u8::try_from(register).unwrap_or(u8::MAX)
+            };
+            let mut ins = Ins {
+                op: low.op,
+                a: register(low.a),
+                b: register(low.b),
+                c: register(low.c) + low.small,
+                k: 0,
+            };
+            if let (Op::Move | Op::Lend, Some(to), Some(from)) = (low.op, low.a, low.b) {
+                // One that is only lent is taken all the same when nobody else needs it any more.
+                let op = match it.moved(types, own, number, from, &[]) {
+                    Op::Take => Op::Take,
+                    _ => low.op,
+                };
+                ins = copy(op, of[to.at()], of[from.at()]);
+            }
+            // The register that the row starts at.
+            let row = match (registers.rows.get(&number), &*low.row) {
+                (Some((first, moved)), row) => {
+                    let results = low.results();
+                    for (place, &slot) in row.iter().enumerate() {
+                        if !moved[place] {
+                            continue;
+                        }
+                        let mut op = it.moved(types, own, number, slot, row);
+                        let lends = match low.k {
+                            K::Func(called) => lent.funcs[&called][place],
+                            K::Values(of) => place > 0 && lent.values[of][place - 1],
+                            // Others only read what they get.
+                            _ => low.is_call() && can_lend(&types.raw, it.slots[slot.at()]),
+                        };
+                        if lends
+                            && op != Op::Take
+                            && (own.get(slot.at()) == Some(&true) || of[slot.at()] < *first)
+                        {
+                            op = Op::Lend;
+                        }
+                        code.push(copy(op, first + (results + place) as u16, of[slot.at()]));
+                        places.push(low.place);
+                    }
+                    *first
+                }
+                (None, [one]) => of[one.at()],
+                _ => 0,
+            };
+            let [first, high] = row.to_le_bytes();
+            match low.op {
+                Op::New | Op::NewF => [ins.b, ins.c] = [first, high],
+                Op::CutT => ins.c = first,
+                _ if low.is_call() => [ins.a, ins.b] = [first, high],
+                _ if low.a.is_none() => ins.a = first,
+                _ => {}
+            }
+            match low.k {
+                K::Number(_) if ins.moves().is_some() => {}
+                K::Number(k) => ins.k = k,
+                K::Func(id) | K::Made(id) | K::Values(id) => ins.k = i32::try_from(id).ok()?,
+                K::Block(block) => jumps.push((code.len(), block)),
+            }
+            code.push(ins);
+            places.push(low.place);
+            for (place, &out) in low.outs.iter().enumerate() {
+                let from = row + place as u16;
+                let out = out.at();
+                if of[out] != from {
+                    let list = can_lend(&types.raw, it.slots[out]);
+                    code.push(copy(if list { Op::Take } else { Op::Move }, of[out], from));
+                    places.push(low.place);
+                }
+            }
+        }
+        for (at, block) in jumps {
+            let to = start[&block];
+            code[at].k = i32::try_from(to).ok()?;
+            if code[at].op == Op::Jump && to <= at {
+                code[at].op = Op::Back;
+            }
+        }
+        let func = drip_code::Func {
+            inputs: u8::try_from(it.func.inputs).ok()?,
+            lent: own.clone(),
+            results: it.func.results.clone(),
+            regs: registers.types.clone(),
+            code,
+            pauses: it.func.pauses,
+            sets: it.func.sets,
+            inside: it.func.inside,
+        };
+        let sites = it.func.sites.clone();
+        Some(Code {
+            func,
+            places,
+            sites,
+        })
     }
 }
 
@@ -202,19 +413,26 @@ pub fn lent(funcs: &HashMap<FuncId, Chosen>, types: &Types) -> Lent {
     let mut goes: HashMap<(FuncId, usize), Vec<(FuncId, usize)>> = HashMap::new();
     let mut left = vec![];
     for (&id, it) in funcs {
-        let inputs = &it.func.slots[..it.func.inputs];
+        let inputs = &it.slots[..it.func.inputs];
         let own = inputs.iter().map(|&ty| can_lend(&types.raw, ty)).collect();
         lent.insert(id, own);
+        // One that is set or changed again belongs to the function.
+        let sets = it.code.lows.iter().flat_map(select::Low::writes);
+        left.extend(
+            sets.filter(|v| v.at() < it.func.inputs)
+                .map(|v| (id, v.at())),
+        );
         for &(at, slot) in &it.live.last {
             let low = &it.code.lows[at];
-            if slot >= it.func.inputs {
+            if slot.at() >= it.func.inputs {
                 continue;
             }
+            let own = (id, slot.at());
             match low.k {
                 K::Func(to) => {
                     let places = low.row.iter().enumerate();
                     for (place, _) in places.filter(|(_, it)| **it == slot) {
-                        goes.entry((to, place)).or_default().push((id, slot));
+                        goes.entry((to, place)).or_default().push(own);
                     }
                 }
                 // Every case has to take it as its type says.
@@ -223,11 +441,11 @@ pub fn lent(funcs: &HashMap<FuncId, Chosen>, types: &Types) -> Lent {
                     for (place, _) in places.filter(|(_, it)| **it == slot) {
                         for case in &types.functions[of].cases {
                             let place = types.taken(case) + place - 1;
-                            goes.entry((case.func, place)).or_default().push((id, slot));
+                            goes.entry((case.func, place)).or_default().push(own);
                         }
                     }
                 }
-                _ if matches!(low.op, Op::Move | Op::Ret) => left.push((id, slot)),
+                _ if matches!(low.op, Op::Move | Op::Ret) => left.push(own),
                 _ => {}
             }
         }
@@ -260,118 +478,6 @@ pub struct Lent {
     pub funcs: HashMap<FuncId, Vec<bool>>,
     /// The same for the types of functions: an input is lent when every case only reads it.
     pub values: Vec<Vec<bool>>,
-}
-
-/// Gives registers to a function. Nothing when it needs too many.
-pub fn finish(it: &Chosen, types: &Types, lent: &Lent, own: FuncId) -> Option<Code> {
-    let registers = registers::registers(&it.func, &it.code, &it.live)?;
-    let of = &registers.of;
-    let own = &lent.funcs[&own];
-    let mut code: Vec<Ins> = vec![];
-    let mut places = vec![];
-    let mut starts = it.code.starts.iter().peekable();
-    let mut start = HashMap::new();
-    // Where a jump still has to learn its place.
-    let mut jumps = vec![];
-    for (number, low) in it.code.lows.iter().enumerate() {
-        while let Some((block, _)) = starts.next_if(|(_, at)| *at == number) {
-            start.insert(*block, code.len());
-        }
-        if !registers::stays(low, of) {
-            continue;
-        }
-        let register = |slot: Option<Slot>| slot.map_or(0, |slot| of[slot]);
-        let mut ins = Ins {
-            op: low.op,
-            a: register(low.a),
-            b: register(low.b),
-            c: register(low.c) + low.small,
-            k: 0,
-        };
-        if let (Op::Move, Some(from)) = (low.op, low.b) {
-            ins.op = it.moved(types, own, number, from, &[]);
-        }
-        let copy = |op, a, b| Ins {
-            op,
-            a,
-            b,
-            c: 0,
-            k: 0,
-        };
-        // The register that the row starts at.
-        let row = match (registers.rows.get(&number), &*low.row) {
-            (Some((first, moved)), row) => {
-                let results = low.results();
-                for (place, &slot) in row.iter().enumerate() {
-                    if !moved[place] {
-                        continue;
-                    }
-                    let mut op = it.moved(types, own, number, slot, row);
-                    let lends = match low.k {
-                        K::Func(called) => lent.funcs[&called][place],
-                        K::Values(of) => place > 0 && lent.values[of][place - 1],
-                        // Others only read what they get.
-                        _ => low.is_call() && can_lend(&types.raw, it.func.slots[slot]),
-                    };
-                    if lends
-                        && op != Op::Take
-                        && (own.get(slot) == Some(&true) || of[slot] < *first)
-                    {
-                        op = Op::Lend;
-                    }
-                    code.push(copy(op, first + (results + place) as u8, of[slot]));
-                    places.push(low.place);
-                }
-                *first
-            }
-            (None, [one]) => of[*one],
-            _ => 0,
-        };
-        match low.op {
-            Op::New | Op::NewF => ins.b = row,
-            Op::CutT => ins.c = row,
-            _ if low.a.is_none() => ins.a = row,
-            _ => {}
-        }
-        match low.k {
-            K::Number(k) => ins.k = k,
-            K::Func(id) | K::Made(id) | K::Values(id) => ins.k = i32::try_from(id).ok()?,
-            K::Block(block) => jumps.push((code.len(), block)),
-        }
-        code.push(ins);
-        places.push(low.place);
-        for (place, &out) in low.outs.iter().enumerate() {
-            let from = row + place as u8;
-            if of[out] != from {
-                let list = can_lend(&types.raw, it.func.slots[out]);
-                code.push(copy(if list { Op::Take } else { Op::Move }, of[out], from));
-                places.push(low.place);
-            }
-        }
-    }
-    for (at, block) in jumps {
-        let to = start[&block];
-        code[at].k = i32::try_from(to).ok()?;
-        if code[at].op == Op::Jump && to <= at {
-            code[at].op = Op::Back;
-        }
-    }
-    let func = drip_code::Func {
-        inputs: u8::try_from(it.func.inputs).ok()?,
-        lent: own.clone(),
-        results: it.func.results.clone(),
-        regs: registers.types,
-        code,
-        pauses: it.func.pauses,
-        sets: it.func.sets,
-        inside: it.func.inside,
-    };
-    let sites = it.func.sites.clone();
-    Some(Code {
-        func,
-        places,
-        sites,
-    })
 }
 
 /// Puts in only the states, effects, starts and groups that the code names, and says which of each it means.

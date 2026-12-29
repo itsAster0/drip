@@ -67,7 +67,7 @@ steps! {
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
     FindT CutT SplitT CharT CodesT ReadN GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
-    Forget NewF CallF AddF AddS
+    Forget NewF CallF AddF AddS MoveW TakeW LendW
 }
 
 /// An instruction, with what `run` would have to look up in the types.
@@ -78,6 +78,21 @@ pub struct Step {
     pub b: u8,
     pub c: u8,
     pub k: i32,
+}
+
+impl Step {
+    /// `b + 256 c`, which is where a row starts.
+    #[inline(always)]
+    pub fn row(self) -> usize {
+        u16::from_le_bytes([self.b, self.c]).into()
+    }
+
+    /// Where a `MoveW` and the like puts something, and where that comes from.
+    #[inline(always)]
+    pub fn wide(self) -> (usize, usize) {
+        let k = self.k.cast_unsigned();
+        ((k >> 16) as usize, (k & 0xffff) as usize)
+    }
 }
 
 const _: () = assert!(size_of::<Step>() == 8);
@@ -571,15 +586,25 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
         u32::try_from(code.len() * size_of::<Step>()).is_ok(),
         "the module is too large"
     );
-    // "Frames" in the contract: a new one starts at most as many registers after that of its caller as the caller has.
+    // Each new frame starts this many registers after that of its caller at most, and the last one needs all of its own.
+    let calls = code
+        .iter()
+        .filter(|it| matches!(it.op, Do::Call | Do::CallF));
+    let step = calls.map(|it| it.row() + 1).max().unwrap_or(0);
     let regs = version.module.funcs.iter().map(|f| f.regs.len());
-    let depth = limits.depth.max(1) as usize;
     // At least one, because `run_alone` also hands the scope to a first value that takes nothing.
-    version.stack = depth
-        .saturating_mul(regs.max().unwrap_or(0).max(1))
-        .saturating_add(FIRST);
+    let last = regs.max().unwrap_or(0).max(1);
+    version.stack = (limits.depth as usize)
+        .saturating_mul(step)
+        .saturating_add(FIRST + last);
     version.code = code;
     version.funcs = funcs;
+}
+
+/// Lets `Step::row` be the last register before the inputs, which come `before` registers after the start of the row.
+fn set_row(ins: &mut Ins, before: usize) {
+    let row = ins.row().expect("it has a row") + before - 1;
+    [ins.b, ins.c] = fits!(row, u16).to_le_bytes();
 }
 
 /// Puts what the types say into the parts that an instruction doesn't use, so that `run` needs no types.
@@ -590,10 +615,11 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
     let ty = |reg: u8| usize::from(func.regs[usize::from(reg)]);
     let code = |reg: u8| version.type_kinds[ty(reg)].code();
     // A text never changes, and a record isn't copied, so they need no mark. Nobody can change what a function took along.
-    let share = |reg: u8| match version.type_kinds[ty(reg)] {
+    let share_at = |reg: usize| match version.type_kinds[usize::from(func.regs[reg])] {
         Kind::Text | Kind::Row(_) | Kind::Func => 0,
         kind => kind.code(),
     };
+    let share = |reg: u8| share_at(reg.into());
     let record = |reg: u8| match types[ty(reg)] {
         Type::Record(record) => usize::from(version.records[usize::from(record)]),
         _ => unreachable!("the check wants a record here"),
@@ -623,14 +649,14 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         | Op::TryL
         | Op::Each
         | Op::TryM => ins.k -= at + 1,
-        // How far the new frame is after this one, less 1. The check wants it to be at most 256.
+        // How far the new frame is after this one, less 1. It has a register before it, so that is never below 0.
         Op::Call => {
-            let before = module.funcs[ins.k as usize].before_inputs();
-            ins.c = fits!(usize::from(ins.a) + before - 1, u8);
+            let func = &module.funcs[ins.k as usize];
+            set_row(&mut ins, func.before_inputs());
         }
         Op::CallF => {
-            let before = module.values[ins.k as usize].before_inputs();
-            ins.c = fits!(usize::from(ins.a) + before - 1, u8);
+            let of = &module.values[ins.k as usize];
+            set_row(&mut ins, of.before_inputs());
         }
         // The number of the case among those of all versions.
         Op::NewF => {
@@ -689,7 +715,12 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
             ins.c |= u8::from(types[ty(ins.a)] == Type::Num) << 1;
             ins.c |= u8::from(version.states[ins.k as usize].kind == 0) << 2;
         }
-        Op::Ask if module.effects[ins.k as usize].tells => op = Do::Tell,
+        // The same, for the inputs. It has no results, so one register is kept free for them.
+        Op::Ask if module.effects[ins.k as usize].tells => {
+            op = Do::Tell;
+            set_row(&mut ins, 1);
+        }
+        Op::MoveW => ins.c = share_at(ins.moves().expect("it moves something").1),
         Op::Current => {
             ins.c = u8::from(module.scopes[ins.k as usize - 1].parent == 0);
             ins.k = version.scopes[ins.k as usize].into();

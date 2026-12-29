@@ -720,7 +720,6 @@ fn new_block(place: Place) -> crate::ir::Block {
         // Only what is never reached keeps it.
         end: End::Stop(-1),
         place,
-        again: false,
     }
 }
 

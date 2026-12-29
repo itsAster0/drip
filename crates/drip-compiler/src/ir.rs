@@ -67,8 +67,6 @@ pub struct Block {
     pub end: End,
     /// Where its end is in the source.
     pub place: Place,
-    /// A loop goes back to it.
-    pub again: bool,
 }
 
 #[derive(Clone)]
@@ -160,21 +158,6 @@ impl What {
             _ => return None,
         })
     }
-
-    /// Whether it changes something that others can see.
-    pub fn sets(&self) -> bool {
-        matches!(
-            self,
-            What::Set(_)
-                | What::SetState(_)
-                | What::AddField { .. }
-                | What::AddState { .. }
-                | What::Open(_)
-                | What::Forget(_)
-                | What::Close
-                | What::Undo
-        )
-    }
 }
 
 /// How a block ends. Only `Jump`, `Loop` and `Each` go back.
@@ -202,12 +185,6 @@ pub enum End {
         there: BlockId,
         missing: BlockId,
     },
-    /// To the end of a loop over a list, which looks if there is a first item. `again` is the start of the loop, only so that it's
-    /// known here.
-    Enter {
-        next: BlockId,
-        again: BlockId,
-    },
     /// Adds 1 to `at`. When the list has an item there, `value` is that item, and it goes on with `again`.
     Each {
         of: Slot,
@@ -227,35 +204,4 @@ pub enum End {
     Stop(i32),
     /// Ends the whole event.
     Quit,
-}
-
-impl End {
-    /// The blocks that can follow. The last one is best placed right after this one.
-    pub fn next(&mut self) -> Vec<&mut BlockId> {
-        match self {
-            End::Jump(to) => vec![to],
-            End::If { yes, no, .. } => vec![no, yes],
-            End::Nil { there, missing, .. } | End::Find { there, missing, .. } => {
-                vec![missing, there]
-            }
-            // The end of a loop comes after its start.
-            End::Enter { next, again } => vec![again, next],
-            End::Loop { again, done, .. } | End::Each { again, done, .. } => vec![again, done],
-            End::Give(_) | End::Stop(_) | End::Quit => vec![],
-        }
-    }
-
-    /// The slots that it reads or sets.
-    pub fn slots(&mut self) -> Vec<&mut Slot> {
-        match self {
-            End::Jump(_) | End::Enter { .. } | End::Stop(_) | End::Quit => vec![],
-            End::If { test, .. } => vec![test],
-            End::Nil { of, value, .. } => vec![of, value],
-            End::Find { of, at, value, .. } | End::Each { of, at, value, .. } => {
-                vec![of, at, value]
-            }
-            End::Loop { at, to, .. } => vec![at, to],
-            End::Give(values) => values.iter_mut().collect(),
-        }
-    }
 }

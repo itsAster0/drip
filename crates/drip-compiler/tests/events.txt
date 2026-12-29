@@ -190,7 +190,7 @@ fn f(n: int) -> int {
 }
 --- module
 start main.f(int) = 0
-0: | JumpLtIK Jump JumpLtIK Ret 1 AddI Ret 1
+0: | JumpLtIK Ret 1 AddIK Ret 1
 === Events
 state active = 0
 scope A(key n: int) { state x = 1  on App.active { x += 1 } }

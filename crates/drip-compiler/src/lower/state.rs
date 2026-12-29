@@ -394,7 +394,6 @@ impl<'t> Lower<'t> {
             // It starts to wait again until the value stayed the same for this long.
             let (again, changed, done) = (self.block(), self.block(), self.block());
             self.jump(again);
-            self.f.func.blocks[again].again = true;
             self.begin(again);
             let new = self.last_value(decl, &own);
             self.write_state(&last, scope, new);
@@ -1431,7 +1430,6 @@ impl<'t> Lower<'t> {
         self.step(What::Copy, Some(first), vec![yes]);
         let (head, sleep, done) = (self.block(), self.block(), self.block());
         self.jump(head);
-        self.f.func.blocks[head].again = true;
         self.begin(head);
         self.test_in(until, done, sleep);
         self.begin(sleep);

@@ -11,7 +11,7 @@ pub enum State {
     /// Nothing may read it. Its bits mean nothing.
     Unset,
     /// The same list or map as in this register, without the mark.
-    Lent(u8),
+    Lent(u16),
     /// The same list or map as an input that the caller may still hold, without the mark.
     LentInput,
     /// Nobody else has it without the mark.
@@ -23,7 +23,7 @@ pub const NOT_OWNED: &str = "a lent list or map is changed, taken or given away"
 /// The states where ways meet, for one function whose types, constants and jumps are right.
 ///
 /// Two states that differ give `Unset`, which then stays. So a place is gone through again only after one of its registers
-/// became `Unset`: at most 257 times. Each round goes from the first place to the last, and what a loop's end leaves waits for
+/// became `Unset`: at most once more than it has registers. Each round goes from the first place to the last, and what a loop's end leaves waits for
 /// the next round. So normal code takes about two rounds, and one more for each loop around another.
 pub(crate) struct Flow<'a> {
     m: &'a Module,
@@ -119,6 +119,9 @@ impl<'a> Flow<'a> {
         let ins = self.f.code[at];
         let Ins { op, a, b, c, k } = ins;
         let mut there = None;
+        // Where its row starts, and what goes where when it only moves something.
+        let row = ins.row().unwrap_or(0);
+        let (to, from) = ins.moves().unwrap_or((0, 0));
         match op {
             Op::Jump | Op::Back | Op::Stop | Op::Undo | Op::Quit => {}
             Op::JumpIf | Op::JumpNot | Op::JumpLtIK | Op::Close => read(regs, &[a])?,
@@ -134,8 +137,11 @@ impl<'a> Flow<'a> {
             | Op::NoRow
             | Op::NewL
             | Op::NewM => self.set(regs, a, State::Owned)?,
-            Op::Move
-            | Op::AddIK
+            Op::Move | Op::MoveW => {
+                read_row(regs, from, 1)?;
+                self.set_at(regs, to, State::Owned)?;
+            }
+            Op::AddIK
             | Op::MulIK
             | Op::RemIK
             | Op::ToNum
@@ -220,42 +226,45 @@ impl<'a> Flow<'a> {
             }
             Op::Append => {
                 read(regs, &[b])?;
-                let apart = a != b && regs[usize::from(b)] != State::Lent(a);
+                let apart = a != b && regs[usize::from(b)] != State::Lent(a.into());
                 need(apart, "a list is put at the end of itself")?;
                 self.change(regs, a)?;
             }
 
-            Op::Take => {
-                need(a != b, "a register is taken into itself")?;
-                own(regs, b)?;
-                self.set(regs, b, State::Unset)?;
-                self.set(regs, a, State::Owned)?;
+            Op::Take | Op::TakeW => {
+                need(to != from, "a register is taken into itself")?;
+                own(regs, from)?;
+                self.set_at(regs, from, State::Unset)?;
+                self.set_at(regs, to, State::Owned)?;
             }
-            Op::Lend => {
-                read(regs, &[b])?;
-                let from = match regs[usize::from(b)] {
-                    State::Owned => State::Lent(b),
+            Op::Lend | Op::LendW => {
+                read_row(regs, from, 1)?;
+                let state = match regs[from] {
+                    State::Owned => State::Lent(fits!(from, u16)),
                     lent => lent,
                 };
-                need(from != State::Lent(a), "a register is lent from itself")?;
-                self.set(regs, a, from)?;
+                need(
+                    state != State::Lent(fits!(to, u16)),
+                    "a register is lent from itself",
+                )?;
+                self.set_at(regs, to, state)?;
             }
 
             Op::New => {
-                let Type::Record(r) = self.ty(a) else {
+                let Type::Record(r) = self.ty(a.into()) else {
                     unreachable!("the types are right")
                 };
                 let fields = self.m.records[usize::from(r)].fields.len();
-                read_row(regs, b.into(), fields)?;
+                read_row(regs, row, fields)?;
                 self.set(regs, a, State::Owned)?;
             }
             Op::NewF => {
-                let Type::Func(of) = self.ty(a) else {
+                let Type::Func(of) = self.ty(a.into()) else {
                     unreachable!("the types are right")
                 };
                 let case = self.m.values[usize::from(of)].case(k).expect("k is right");
                 let takes = |record: u16| self.m.records[usize::from(record)].fields.len();
-                read_row(regs, b.into(), case.takes.map_or(0, takes))?;
+                read_row(regs, row, case.takes.map_or(0, takes))?;
                 self.set(regs, a, State::Owned)?;
             }
             Op::GetS | Op::SetS | Op::AddS => {
@@ -281,25 +290,23 @@ impl<'a> Flow<'a> {
             }
             Op::Call => {
                 let f = &self.m.funcs[k as usize];
-                give_inputs(regs, a, f.before_inputs(), &f.lent)?;
-                self.after_row(regs, a, f.results.len())?;
+                give_inputs(regs, row, f.before_inputs(), &f.lent)?;
+                self.after_row(regs, row, f.results.len())?;
             }
             Op::CallF => {
                 let of = &self.m.values[k as usize];
-                let value = usize::from(a) + of.before_inputs();
-                read_row(regs, value, 1)?;
-                give_inputs(regs, a, of.before_inputs() + 1, &of.lent)?;
-                self.after_row(regs, a, of.results.len())?;
+                read_row(regs, row + of.before_inputs(), 1)?;
+                give_inputs(regs, row, of.before_inputs() + 1, &of.lent)?;
+                self.after_row(regs, row, of.results.len())?;
             }
             Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
-                let row = self.m.row(ins).expect("k is right");
-                let first = usize::from(a) + row.before_inputs();
-                read_row(regs, first, row.inputs.len())?;
-                self.after_row(regs, a, row.results.len())?;
+                let of = self.m.row(ins).expect("k is right");
+                read_row(regs, row + of.before_inputs(), of.inputs.len())?;
+                self.after_row(regs, row, of.results.len())?;
             }
             Op::Ret => {
-                for i in 0..fits!(self.f.results.len(), u8) {
-                    own(regs, a + i)?;
+                for i in 0..self.f.results.len() {
+                    own(regs, usize::from(a) + i)?;
                 }
             }
         }
@@ -309,36 +316,41 @@ impl<'a> Flow<'a> {
         })
     }
 
-    fn ty(&self, r: u8) -> Type {
-        self.m.types[usize::from(self.f.regs[usize::from(r)])]
+    fn ty(&self, r: usize) -> Type {
+        self.m.types[usize::from(self.f.regs[r])]
     }
 
     /// The row of a call goes, and its results are there.
-    fn after_row(&self, regs: &mut [State], a: u8, results: usize) -> Rule {
-        self.not_its_scope(a)?;
-        give_away(regs, a);
-        regs[usize::from(a)..][..results].fill(State::Owned);
+    fn after_row(&self, regs: &mut [State], row: usize, results: usize) -> Rule {
+        self.not_its_scope(row)?;
+        give_away(regs, row);
+        regs[row..][..results].fill(State::Owned);
         Ok(())
     }
 
-    fn not_its_scope(&self, r: u8) -> Rule {
+    fn not_its_scope(&self, r: usize) -> Rule {
         need(!self.f.inside || r != 0, OWN_SCOPE)
     }
 
     fn set(&self, regs: &mut [State], r: u8, new: State) -> Rule {
+        self.set_at(regs, r.into(), new)
+    }
+
+    fn set_at(&self, regs: &mut [State], r: usize, new: State) -> Rule {
         self.not_its_scope(r)?;
         // Nothing is ever lent from a register of another type.
         if self.m.can_lend(self.ty(r)) {
-            for state in regs.iter_mut().filter(|state| **state == State::Lent(r)) {
+            let lent = State::Lent(fits!(r, u16));
+            for state in regs.iter_mut().filter(|state| **state == lent) {
                 *state = State::Unset;
             }
         }
-        regs[usize::from(r)] = new;
+        regs[r] = new;
         Ok(())
     }
 
     fn change(&self, regs: &mut [State], r: u8) -> Rule {
-        own(regs, r)?;
+        own(regs, r.into())?;
         self.set(regs, r, State::Owned)
     }
 }
@@ -359,15 +371,18 @@ fn read_row(regs: &[State], first: usize, len: usize) -> Rule {
     need(row.all(|state| *state != State::Unset), NOT_SET)
 }
 
-/// The inputs of a call, `before` registers after its `a`, where the function lends some of them.
-fn give_inputs(regs: &[State], a: u8, before: usize, lent: &[bool]) -> Rule {
-    let row = regs.iter().skip(usize::from(a) + before);
-    for (state, lent) in row.zip(lent) {
+/// The inputs of a call, `before` registers after the start of its row, where the function lends some of them.
+fn give_inputs(regs: &[State], row: usize, before: usize, lent: &[bool]) -> Rule {
+    let inputs = regs.iter().skip(row + before);
+    for (state, lent) in inputs.zip(lent) {
         match state {
             State::Unset => return Err(NOT_SET),
             State::Owned => {}
             State::Lent(s) if *lent => {
-                need(*s < a, "an input is lent from a register of the call")?;
+                need(
+                    usize::from(*s) < row,
+                    "an input is lent from a register of the call",
+                )?;
             }
             State::LentInput if *lent => {}
             State::Lent(_) | State::LentInput => return Err(NOT_OWNED),
@@ -381,16 +396,16 @@ fn read(regs: &[State], which: &[u8]) -> Rule {
     need(which.iter().all(set), NOT_SET)
 }
 
-fn own(regs: &[State], r: u8) -> Rule {
-    read(regs, &[r])?;
-    need(regs[usize::from(r)] == State::Owned, NOT_OWNED)
+fn own(regs: &[State], r: usize) -> Rule {
+    read_row(regs, r, 1)?;
+    need(regs[r] == State::Owned, NOT_OWNED)
 }
 
-/// `a` and all after it belong to a called function now, which may change what others were lent from them.
-pub(crate) fn give_away(regs: &mut [State], a: u8) {
-    regs[usize::from(a)..].fill(State::Unset);
-    for state in &mut regs[..usize::from(a)] {
-        if matches!(state, State::Lent(s) if *s >= a) {
+/// The register `row` and all after it belong to a called function now, which may change what others were lent from them.
+pub(crate) fn give_away(regs: &mut [State], row: usize) {
+    regs[row..].fill(State::Unset);
+    for state in &mut regs[..row] {
+        if matches!(state, State::Lent(s) if usize::from(*s) >= row) {
             *state = State::Unset;
         }
     }
@@ -815,7 +830,7 @@ mod tests {
         let regs = after(&code);
         assert_eq!(regs[OWN as usize], State::Owned);
         // Lent on: it comes from the one that owns it, not from the one between.
-        assert_eq!(regs[2..4], [State::Lent(OWN); 2]);
+        assert_eq!(regs[2..4], [State::Lent(OWN.into()); 2]);
         assert_eq!(regs[4], State::LentInput);
         assert_eq!(regs[5], State::Owned);
     }
@@ -1100,7 +1115,7 @@ mod tests {
         let lend = |b| ins(Op::Lend, 2, b, 0, 0);
         let nothing = ins(Op::NewL, 5, 0, 0, 0);
         assert_eq!(meet(new, ins(Op::Move, 2, LENT, 0, 0)), State::Owned);
-        assert_eq!(meet(lend(OWN), lend(OWN)), State::Lent(OWN));
+        assert_eq!(meet(lend(OWN), lend(OWN)), State::Lent(OWN.into()));
         assert_eq!(meet(lend(LENT), lend(LENT)), State::LentInput);
         for (one, other) in [
             (new, nothing),
@@ -1132,7 +1147,7 @@ mod tests {
             code[2].k = 5;
             code.insert(2, ins(Op::Lend, 2, OWN, 0, 0));
             let checked = check(module(&code)).unwrap();
-            assert_eq!(checked.states(0, 5)[2], State::Lent(OWN));
+            assert_eq!(checked.states(0, 5)[2], State::Lent(OWN.into()));
         }
         // 3 jumps to the body at 2, and only there the item is set.
         let checked = check(module(&[

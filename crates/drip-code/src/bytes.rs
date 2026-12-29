@@ -117,6 +117,9 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::CallF,
     Op::AddF,
     Op::AddS,
+    Op::MoveW,
+    Op::TakeW,
+    Op::LendW,
 ];
 
 const _: () = {

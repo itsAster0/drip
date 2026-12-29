@@ -434,12 +434,18 @@ impl Ghost<'_> {
                 self.things[made].calls = Some((case.func as usize, list));
                 self.tasks[t].stack[slot(a)] = Some(made);
             }
-            Op::Move | Op::Take | Op::Lend | Op::Some => {
+            Op::Some => {
                 let value = get(self, b);
-                if op == Op::Move || op == Op::Some {
+                self.mark(&[value]);
+                self.tasks[t].stack[slot(a)] = Some(value);
+            }
+            Op::Move | Op::Take | Op::Lend | Op::MoveW | Op::TakeW | Op::LendW => {
+                let (to, from) = ins.moves().unwrap();
+                let value = self.tasks[t].stack[base + from].expect("an unset register is read");
+                if matches!(op, Op::Move | Op::MoveW) {
                     self.mark(&[value]);
                 }
-                self.tasks[t].stack[slot(a)] = Some(value);
+                self.tasks[t].stack[base + to] = Some(value);
             }
             Op::JumpNil => {
                 if random.below(2) == 0 {
@@ -680,6 +686,19 @@ fn random_ins(random: &mut Random, at: usize) -> Ins {
     }
     if matches!(op, Current | Open | Forget) {
         k = 1;
+    }
+    // The row of these starts at a + 256 b.
+    if matches!(op, Call | CallF | Ask | Single | Together | Open | Forget) {
+        b = 0;
+    }
+    if random.below(2) == 0 {
+        let wide = |op| Ins::wide(op, a.into(), b.into());
+        match op {
+            Move => return wide(MoveW),
+            Take => return wide(TakeW),
+            Lend => return wide(LendW),
+            _ => {}
+        }
     }
     Ins {
         op,

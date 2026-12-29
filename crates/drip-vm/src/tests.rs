@@ -2339,6 +2339,63 @@ fn a_bug_has_its_place_and_its_callers() {
     );
 }
 
+/// A function that calls itself with a list and its row after the first 256 registers, with cleanup at every chance.
+#[test]
+fn far_registers_and_rows() {
+    let wide = Ins::wide;
+    let far_call = |k| i(Op::Call, 302u16.to_le_bytes()[0], 1, 0, k);
+    let mut regs = vec![INT; 304];
+    for at in [2, 4, 300, 302] {
+        regs[at] = INTS;
+    }
+    let down = func(
+        1,
+        Some(INTS),
+        &regs,
+        &[
+            i(Op::NewL, 2, 0, 0, 0),
+            i(Op::Push, 2, 0, 0, 0),
+            wide(Op::TakeW, 300, 2),
+            i(Op::JumpLtIK, 0, 0, 1, 11),
+            i(Op::AddIK, 1, 0, 0, -1),
+            wide(Op::MoveW, 303, 1),
+            far_call(1),
+            wide(Op::TakeW, 2, 302),
+            wide(Op::LendW, 4, 300),
+            i(Op::Append, 2, 4, 0, 0),
+            i(Op::Ret, 2, 0, 0, 0),
+            wide(Op::TakeW, 2, 300),
+            i(Op::Ret, 2, 0, 0, 0),
+        ],
+    );
+    // The copy gets a 7, and the list that stays far doesn't.
+    let main = func(
+        0,
+        Some(INTS),
+        &regs,
+        &[
+            i(Op::Int, 0, 0, 0, 5),
+            wide(Op::MoveW, 303, 0),
+            far_call(1),
+            wide(Op::TakeW, 300, 302),
+            wide(Op::MoveW, 2, 300),
+            i(Op::Push, 2, 0, 0, 0),
+            wide(Op::MoveW, 303, 0),
+            far_call(1),
+            wide(Op::TakeW, 4, 300),
+            i(Op::Ret, 4, 0, 0, 0),
+        ],
+    );
+    let module = check(module(vec![main, down])).expect("a good module");
+    for depth in [7, 200] {
+        for &way in ways() {
+            let limits = Limits { depth, ..LIMITS };
+            let result = run_way(&module, limits, way);
+            assert_eq!(result.unwrap(), "[0 1 2 3 4 5]", "{way:?}");
+        }
+    }
+}
+
 /// With no copies allowed, everything that has one owner still changes in place.
 #[test]
 fn lending_and_taking_copy_nothing() {

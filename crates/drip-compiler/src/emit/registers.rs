@@ -3,21 +3,21 @@
 //! A call takes all registers from its row on, so what is needed after it has to be before the row. `Call` in the contract says how
 //! the row looks.
 
-use super::live::{Live, Span};
+use super::far::FAR;
+use super::live::{Live, Span, Spans};
 use super::select::{Low, Selected};
-use crate::ir::*;
-use drip_code::Op;
+use crate::ir::Slot;
+use crate::ssa::V;
+use drip_code::{Op, REGISTERS};
 use std::collections::HashMap;
-
-const MOST: usize = 256;
 
 pub struct Registers {
     /// The type of each register.
     pub types: Vec<u16>,
     /// The register of each slot that has one.
-    pub of: Vec<u8>,
+    pub of: Vec<u16>,
     /// For each instruction with a row where it starts, and which of its values have to be moved there first.
-    pub rows: HashMap<usize, (u8, Vec<bool>)>,
+    pub rows: HashMap<usize, (u16, Vec<bool>)>,
 }
 
 enum Unit {
@@ -36,15 +36,20 @@ struct Row {
 }
 
 struct Use {
-    span: Span,
+    spans: Spans,
     slot: Option<Slot>,
 }
 
 struct Give<'c> {
     code: &'c Selected,
-    spans: &'c [Span],
+    spans: &'c [Spans],
     slots: &'c [u16],
-    types: Vec<u16>,
+    /// The slots that go after the near registers. Without any, everything has to be near.
+    far: &'c [bool],
+    /// How many registers are near.
+    near: usize,
+    /// The type of each register. One that was only skipped has none yet.
+    types: Vec<Option<u16>>,
     /// What still needs each register.
     uses: Vec<Vec<Use>>,
     of: Vec<Option<usize>>,
@@ -58,35 +63,46 @@ struct Give<'c> {
     sets: Vec<u32>,
 }
 
-/// Nothing when it takes too many.
-pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers> {
+/// Nothing when it takes too many. `far` and `near` are as in [`Give`].
+pub fn registers(
+    inputs: usize,
+    slots: &[u16],
+    code: &Selected,
+    live: &Live,
+    far: &[bool],
+    near: usize,
+) -> Option<Registers> {
     let lows = &code.lows;
-    let (mut reads, mut sets) = (vec![0u32; func.slots.len()], vec![0u32; func.slots.len()]);
-    let mut made = vec![0; func.slots.len()];
+    let (mut reads, mut sets) = (vec![0u32; slots.len()], vec![0u32; slots.len()]);
+    // The caller sets the inputs.
+    sets[..inputs].fill(1);
+    let mut made = vec![0; slots.len()];
     let mut given: HashMap<Slot, Vec<(usize, usize)>> = HashMap::new();
     for (at, low) in lows.iter().enumerate() {
-        low.reads().for_each(|slot| reads[slot] += 1);
-        for slot in low.writes() {
+        low.reads().for_each(|slot| reads[slot.at()] += 1);
+        for slot in low.writes().map(V::at) {
             sets[slot] += 1;
             made[slot] = at;
         }
         for (place, slot) in low.outs.iter().enumerate() {
-            given.entry(*slot).or_default().push((at, place));
+            given.entry(slot.at()).or_default().push((at, place));
         }
     }
     let mut give = Give {
         code,
         spans: &live.spans,
-        slots: &func.slots,
-        types: func.slots[..func.inputs].to_vec(),
-        uses: (0..func.inputs)
+        slots,
+        far,
+        near,
+        types: slots[..inputs].iter().copied().map(Some).collect(),
+        uses: (0..inputs)
             .map(|slot| {
-                let (span, slot) = (live.spans[slot], Some(slot));
-                vec![Use { span, slot }]
+                let (spans, slot) = (live.spans[slot].clone(), Some(slot));
+                vec![Use { spans, slot }]
             })
             .collect(),
-        of: (0..func.slots.len())
-            .map(|slot| (slot < func.inputs).then_some(slot))
+        of: (0..slots.len())
+            .map(|slot| (slot < inputs).then_some(slot))
             .collect(),
         rows: HashMap::new(),
         starts: HashMap::new(),
@@ -95,7 +111,7 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
         sets,
     };
 
-    let mut units: Vec<(usize, Unit)> = vec![];
+    let mut units: Vec<(u32, Unit)> = vec![];
     for block in 0..code.starts.len() {
         let block = code.block(block);
         for at in block.clone() {
@@ -105,21 +121,23 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
             }
             // Something that is needed after a call has to be there before the row, so that the row can start after it.
             let after = if low.is_call() {
-                let crosses = |span: &Span| span.from <= 2 * at && span.to > 2 * at;
                 let slots = live.spans.iter().enumerate();
                 slots
-                    .filter(|(slot, span)| crosses(span) && !low.outs.contains(slot))
-                    .map(|(_, span)| span.from)
+                    .filter(|(slot, spans)| {
+                        spans.crosses(at) && !low.outs.contains(&V(*slot as u32))
+                    })
+                    .map(|(_, spans)| spans.from())
                     .max()
             } else {
                 None
             };
-            let mut from = 2 * at;
+            let mut from = 2 * at as u32;
             let mut moved = vec![];
             let results = low.results();
-            for (place, &slot) in low.row.iter().enumerate() {
-                let start = 2 * made[slot] + 1;
-                let own = slot >= func.inputs
+            for (place, slot) in low.row.iter().map(|v| v.at()).enumerate() {
+                let start = 2 * made[slot] as u32 + 1;
+                let own = far.is_empty()
+                    && slot >= inputs
                     && reads[slot] == 1
                     && give.sets[slot] == 1
                     && (block.start..at).contains(&made[slot])
@@ -131,9 +149,9 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
                 moved.push(!own);
             }
             let mut types: Vec<Option<u16>> =
-                low.outs.iter().map(|&it| Some(func.slots[it])).collect();
+                low.outs.iter().map(|&it| Some(slots[it.at()])).collect();
             types.resize(results, None);
-            types.extend(low.row.iter().map(|&it| Some(func.slots[it])));
+            types.extend(low.row.iter().map(|&it| Some(slots[it.at()])));
             let row = Row {
                 results,
                 types,
@@ -143,9 +161,9 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
             units.push((from, Unit::Row(at)));
         }
     }
-    for (slot, span) in live.spans.iter().enumerate().skip(func.inputs) {
-        if span.from != usize::MAX && !give.in_row.contains_key(&slot) {
-            units.push((span.from, Unit::Slot(slot)));
+    for (slot, spans) in live.spans.iter().enumerate().skip(inputs) {
+        if !spans.is_empty() && !give.in_row.contains_key(&slot) {
+            units.push((spans.from(), Unit::Slot(slot)));
         }
     }
     // At the same moment a row comes last, because a value from before the call can start there: the item of a loop, where the
@@ -156,15 +174,12 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
     });
     for (from, unit) in units {
         for uses in &mut give.uses {
-            uses.retain(|it| it.span.to >= from);
+            uses.retain(|it| it.spans.to() >= from);
         }
         match unit {
-            Unit::Slot(slot) if give.of[slot].is_none() => give.slot(slot),
+            Unit::Slot(slot) if give.of[slot].is_none() => give.slot(slot)?,
             Unit::Slot(_) => {}
-            Unit::Row(at) => give.row(at),
-        }
-        if give.types.len() > MOST {
-            return None;
+            Unit::Row(at) => give.row(at)?,
         }
     }
     let Give {
@@ -176,44 +191,47 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
     } = give;
     let rows = starts.into_iter().filter_map(|(at, start)| {
         let row = rows.remove(&at)?;
-        Some((at, (start as u8, row.moved)))
+        Some((at, (start as u16, row.moved)))
     });
     Some(Registers {
-        types,
-        of: of.into_iter().map(|at| at.unwrap_or(0) as u8).collect(),
+        // The first type is `Int`.
+        types: types.into_iter().map(|ty| ty.unwrap_or(0)).collect(),
+        of: of.into_iter().map(|at| at.unwrap_or(0) as u16).collect(),
         rows: rows.collect(),
     })
 }
 
 impl Give<'_> {
     /// Whether nothing else needs the register in this time, and it has the right type or is new.
-    fn fits(&self, register: usize, ty: Option<u16>, span: Span, slot: Option<Slot>) -> bool {
+    fn fits(&self, register: usize, ty: Option<u16>, spans: &Spans, slot: Option<Slot>) -> bool {
         let Some(own) = self.types.get(register) else {
             return true;
         };
-        ty.is_none_or(|ty| ty == *own)
-            && self.uses[register].iter().all(|it| {
-                it.slot.is_some() && it.slot == slot
-                    || it.span.to < span.from
-                    || span.to < it.span.from
-            })
+        ty.is_none_or(|ty| own.is_none_or(|own| ty == own))
+            && self.uses[register]
+                .iter()
+                .all(|it| it.slot.is_some() && it.slot == slot || !it.spans.meet(spans))
     }
 
-    fn take(&mut self, register: usize, ty: Option<u16>, span: Span, slot: Option<Slot>) {
-        self.reach(register, |_| ty);
-        self.uses[register].push(Use { span, slot });
+    fn take(&mut self, register: usize, ty: Option<u16>, spans: Spans, slot: Option<Slot>) {
+        self.reach(register);
+        self.types[register] = self.types[register].or(ty);
+        self.uses[register].push(Use { spans, slot });
         if let Some(slot) = slot {
             self.of[slot] = Some(register);
         }
     }
 
     /// Makes registers up to this one.
-    fn reach(&mut self, register: usize, ty: impl Fn(usize) -> Option<u16>) {
+    fn reach(&mut self, register: usize) {
         while self.types.len() <= register {
-            // The first type is `Int`.
-            self.types.push(ty(self.types.len()).unwrap_or(0));
+            self.types.push(None);
             self.uses.push(vec![]);
         }
+    }
+
+    fn is_far(&self, slot: Slot) -> bool {
+        self.far.get(slot).is_some_and(|far| *far)
     }
 
     /// The results of a call are moved one after the other, so none may go where another one still is.
@@ -229,32 +247,33 @@ impl Give<'_> {
         })
     }
 
-    fn slot(&mut self, slot: Slot) {
-        let (ty, span) = (Some(self.slots[slot]), self.spans[slot]);
+    fn slot(&mut self, slot: Slot) -> Option<()> {
+        // The registers that it can have.
+        let can = if self.is_far(slot) {
+            FAR..REGISTERS
+        } else {
+            0..self.near
+        };
+        let (ty, spans) = (Some(self.slots[slot]), &self.spans[slot]);
         let good = |register: &usize| {
-            self.fits(*register, ty, span, Some(slot)) && self.apart(slot, *register)
+            self.fits(*register, ty, spans, Some(slot)) && self.apart(slot, *register)
         };
         // A copy is free when both sides have the same register.
-        let copied = span
-            .from
+        let copied = spans
+            .from()
             .checked_sub(1)
-            .map(|at| &self.code.lows[at / 2])
-            .filter(|low| low.op == Op::Move && low.a == Some(slot))
-            .and_then(|low| self.of[low.b?]);
+            .map(|at| &self.code.lows[at as usize / 2])
+            .filter(|low| low.op == Op::Move && low.a == Some(V(slot as u32)))
+            .and_then(|low| self.of[low.b?.at()]);
         let given = self.given.get(&slot).into_iter().flatten();
         let given = given.filter_map(|(call, place)| Some(self.starts.get(call)? + place));
         let near = copied.into_iter().chain(given);
         let register = near
-            .filter(|&it| it < self.types.len())
-            .chain(0..=self.types.len())
-            .find(good);
-        // More than one past the end is only needed when a call's results are there.
-        let register = register.unwrap_or_else(|| {
-            (self.types.len()..)
-                .find(good)
-                .expect("a new one always fits")
-        });
-        self.take(register, ty, span, Some(slot));
+            .filter(|it| *it < self.types.len() && can.contains(it))
+            .chain(can.clone())
+            .find(good)?;
+        self.take(register, ty, spans.clone(), Some(slot));
+        Some(())
     }
 
     /// The first register that a call may take. Everything that is needed after it is before that.
@@ -264,9 +283,10 @@ impl Give<'_> {
             return 0;
         }
         let crosses = |it: &Use| {
-            it.span.from <= 2 * at
-                && it.span.to > 2 * at
-                && it.slot.is_none_or(|slot| !low.outs.contains(&slot))
+            it.spans.crosses(at)
+                && it
+                    .slot
+                    .is_none_or(|slot| !low.outs.contains(&V(slot as u32)))
         };
         let last = self.uses.iter().rposition(|uses| uses.iter().any(crosses));
         last.map_or(0, |last| last + 1)
@@ -277,7 +297,7 @@ impl Give<'_> {
     fn goal(&self, at: usize) -> (usize, Vec<Option<u16>>) {
         let own = self.base(at);
         let outs = self.code.lows[at].outs.iter().enumerate();
-        let mut into = outs.filter_map(|(place, slot)| Some((place, self.in_row.get(slot)?)));
+        let mut into = outs.filter_map(|(place, slot)| Some((place, self.in_row.get(&slot.at())?)));
         if let Some((place, &(row, there))) = into.next()
             && !self.starts.contains_key(&row)
             && there >= place
@@ -291,91 +311,113 @@ impl Give<'_> {
         (own, vec![])
     }
 
-    fn row(&mut self, at: usize) {
+    fn row(&mut self, at: usize) -> Option<()> {
         let low = &self.code.lows[at];
         let row = &self.rows[&at];
         let (base, (goal, before)) = (self.base(at), self.goal(at));
-        let now = |at| Span { from: at, to: at };
+        let now = |at: usize| {
+            let mut spans = Spans::default();
+            let at = at as u32;
+            spans.add(Span {
+                from: at,
+                to: at,
+                what: 0,
+            });
+            spans
+        };
         // For each register of the row, when it is needed and by whom.
-        let mut wants: Vec<(Option<u16>, Option<Span>, Option<Slot>)> = vec![];
-        for &out in &low.outs {
+        let mut wants: Vec<(Option<u16>, Option<Spans>, Option<Slot>)> = vec![];
+        for out in low.outs.iter().map(|v| v.at()) {
             // Set only here, so it can stay where the call leaves it.
-            let stays = self.sets[out] == 1 && !self.in_row.contains_key(&out);
+            let stays = self.can_stay(out);
             let span = if stays {
-                self.spans[out]
+                self.spans[out].clone()
             } else {
                 now(2 * at + 1)
             };
             wants.push((Some(self.slots[out]), Some(span), Some(out)));
         }
         wants.resize(row.results, (None, None, None));
-        for (&slot, moved) in low.row.iter().zip(&row.moved) {
+        for (slot, moved) in low.row.iter().map(|v| v.at()).zip(&row.moved) {
             let ty = Some(self.slots[slot]);
             wants.push(if *moved {
                 (ty, Some(now(2 * at)), None)
             } else {
-                (ty, Some(self.spans[slot]), Some(slot))
+                (ty, Some(self.spans[slot].clone()), Some(slot))
             });
         }
         let fits = |start: &usize| {
             let start = *start;
+            // What stays where the call leaves it is there for long, and a far one may not be in the way of others for that.
+            let far = (low.outs.iter().enumerate())
+                .all(|(place, out)| start + place >= FAR || !self.is_far(out.at()));
             let free = wants.iter().enumerate().all(|(place, (ty, span, slot))| {
-                span.is_none_or(|span| self.fits(start + place, *ty, span, *slot))
+                let fits = |spans| self.fits(start + place, *ty, spans, *slot);
+                span.as_ref().is_none_or(fits)
             });
-            let outs = low.outs.iter().enumerate().all(|(place, &out)| {
-                self.of[out].is_none_or(|register| {
+            let outs = low.outs.iter().enumerate().all(|(place, out)| {
+                self.of[out.at()].is_none_or(|register| {
                     !(start..start + row.results).contains(&register) || register == start + place
                 })
             });
             let own = low.row.iter().zip(&row.moved).enumerate();
             let own = own
                 .filter(|(_, (_, moved))| !**moved)
-                .all(|(place, (&slot, _))| self.apart(slot, start + row.results + place));
-            free && outs && own
+                .all(|(place, (slot, _))| self.apart(slot.at(), start + row.results + place));
+            free && outs && own && far
         };
         // Best where its results have to go, or where its values already are.
         let outs = low.outs.iter().enumerate();
-        let outs = outs.filter_map(|(place, &out)| self.of[out]?.checked_sub(place));
+        let outs = outs.filter_map(|(place, out)| self.of[out.at()]?.checked_sub(place));
         let values = low.row.iter().enumerate().filter_map(|(place, slot)| {
-            let (call, result) = *self.given.get(slot)?.first()?;
+            let (call, result) = *self.given.get(&slot.at())?.first()?;
             (self.starts.get(&call)? + result).checked_sub(row.results + place)
         });
+        // The rows of these can start at any register, and all others name one with a byte.
+        let wide = low.is_call() || matches!(low.op, Op::New | Op::NewF);
+        let most = if wide && !self.far.is_empty() {
+            REGISTERS
+        } else {
+            self.near
+        };
+        // At least the first one has to be there, also when a call takes and gives nothing.
+        let most = (most + 1).checked_sub(wants.len().max(1))?;
         let near = outs
             .chain(values)
             .filter(|&start| start >= base && start < self.types.len());
-        let start = near
-            .chain(goal..=self.types.len().max(goal))
-            .find(fits)
-            .or_else(|| (self.types.len()..).find(fits))
-            .expect("new registers always fit");
+        let start = near.chain(goal..most).filter(|it| *it < most).find(fits)?;
         let first = start - before.len().min(start);
         let types: Vec<Option<u16>> = wants.iter().map(|it| it.0).collect();
-        self.reach(start, |register| {
-            if register == start {
-                return types[0];
-            }
-            before.get(register.checked_sub(first)?).copied().flatten()
-        });
-        let outs: Vec<Slot> = low.outs.clone();
+        self.reach(start + types.len().max(1) - 1);
+        let types = before.into_iter().chain(types);
+        for (own, ty) in self.types[first..].iter_mut().zip(types) {
+            *own = own.or(ty);
+        }
+        let outs: Vec<Slot> = low.outs.iter().map(|v| v.at()).collect();
         for (place, (ty, span, slot)) in wants.into_iter().enumerate() {
-            self.reach(start + place, |_| ty);
             let Some(span) = span else { continue };
             // The others are moved to where they are needed.
-            let stays = outs
-                .get(place)
-                .is_none_or(|out| self.sets[*out] == 1 && !self.in_row.contains_key(out));
+            let stays = outs.get(place).is_none_or(|out| self.can_stay(*out));
             if stays {
                 self.take(start + place, ty, span, slot);
             }
         }
         self.starts.insert(at, start);
+        Some(())
+    }
+
+    /// Whether what a call gives can stay where the call leaves it. Only that sets it, and it isn't made for another row. With far registers, the
+    /// row can be out of reach.
+    fn can_stay(&self, out: Slot) -> bool {
+        let reached = self.far.is_empty() || self.is_far(out);
+        self.sets[out] == 1 && !self.in_row.contains_key(&out) && reached
     }
 }
 
 /// Whether an instruction has to be in the code at all, once it has its registers.
-pub fn stays(low: &Low, of: &[u8]) -> bool {
+pub fn stays(low: &Low, of: &[u16]) -> bool {
     match (low.op, low.a, low.b) {
-        (Op::Move, Some(a), Some(b)) => of[a] != of[b],
+        (Op::Move, Some(a), Some(b)) => of[a.at()] != of[b.at()],
         _ => true,
     }
 }

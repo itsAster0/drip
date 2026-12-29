@@ -90,6 +90,10 @@ pub struct Part {
     pub record: Option<u16>,
 }
 
+/// The numbers of the two types that are always there.
+pub const INT: u16 = 0;
+pub const BOOL: u16 = 1;
+
 pub struct Types<'t> {
     pub app: &'t App,
     pub error: Id,
@@ -138,9 +142,9 @@ impl<'t> Types<'t> {
             error,
             screen,
             connected,
-            // `Int` is always there, because a call may need a register for nothing.
-            raw: vec![Raw::Int],
-            numbers: HashMap::from([(Raw::Int, 0)]),
+            // A call may need a register for nothing, and that is an `Int`. A `Bool` is what a comparison gives.
+            raw: vec![Raw::Int, Raw::Bool],
+            numbers: HashMap::from([(Raw::Int, INT), (Raw::Bool, BOOL)]),
             records: vec![],
             names: vec![],
             scopes: vec![],

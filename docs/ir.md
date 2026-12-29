@@ -6,10 +6,11 @@ How `drip-compiler` makes a module from an app without mistakes. What a module i
 | Step | Where | What it does |
 |---|---|---|
 | Take apart | `src/core_tree/` | Makes the core tree, without shorthand |
-| Lower | `src/lower/` | Makes the IR: small steps in blocks. Settles the order of things, the slots of each type and errors |
-| Build in | `src/inline.rs`, `src/improve/known.rs` | Puts small functions in the place of their calls, also the ones that are values |
-| Branch | `src/improve/branch.rs` | Leaves out tests whose answer is known |
-| Emit | `src/emit/` | Puts the blocks in order, chooses instructions and gives each slot a register |
+| Lower | `src/lower/` | Makes a draft of small steps in blocks. Settles the order of things, the slots of each type and errors |
+| Set once | `src/ssa/from.rs` | Makes the IR from the draft: there each value is made in one place |
+| Build in | `src/ssa/inline.rs` | Puts small functions in the place of their calls, also the ones that are values |
+| Simplify | `src/ssa/simplify.rs`, `src/ssa/known.rs`, `src/ssa/twice.rs` | Leaves out what is known already and what nobody reads |
+| Emit | `src/emit/` | Puts the blocks in order, chooses instructions and gives each value a register |
 | Build | `src/build.rs` | Finds what is used, puts it into one module and lets `drip_code::check` look at it |
 | Show | `src/show.rs` | Writes a value of the module as Drip again, for `drip run` and `drip test`. Hides what is private |
 
@@ -29,9 +30,18 @@ What comes after it knows only the core tree, so new shorthand in the language c
 
 ## The IR
 
-- A function has slots and blocks. A slot holds one value of one type of the module. There can be any number of them.
-- Most slots are set once. The ones of a `var`, of a loop and of what an `if` gives are set again.
-- A block has steps and one end. Only `Loop` and a `Jump` to a block marked with `again` go back.
+Lowering makes a draft (`src/ir.rs`), where a slot is set as often as the source sets it. From that comes the IR (`src/ssa/`), and
+everything after it works on that.
+
+- **A value is made in one place and never changes.** So whoever reads one finds out what it is by looking at the step that made it. What is
+  in the source, such as a number, is a value without a step.
+- A block says which values it takes, as a function does, and whoever goes there gives them. That is where two ways through an `if` or the
+  rounds of a loop meet.
+- A block has steps and one end. The end can give the first values itself: the item of a loop over a list and its place, or what is in a `T?`.
+- A step that changes a list takes the old one and makes a new one. Whether that happens in the same place is settled only when they get
+  registers.
+- Values, steps and blocks lie in flat lists, and a number of 32 bits names each.
+- `ssa::check` looks whether a function keeps these rules. In tests it runs after each improvement.
 - Each step has its place in the source. The place of an instruction is kept beside the module, not in it.
 
 ## How values are kept
@@ -59,11 +69,10 @@ What comes after it knows only the core tree, so new shorthand in the language c
 A call is the slowest thing in a script, so a call of a small function is replaced by what the function does.
 
 - Small is a function with at most 16 instructions or so, after others were built into it, and at most 16 inputs. One function
-  takes in at most 800 instructions. When it then needs more than 256 registers, it keeps all of its calls.
+  takes in at most 800 instructions.
 - A function that calls itself, directly or through others, is never built in. So each loop still has a `Back`, a `Loop` or a
   `Call`, and a script that never ends still runs out of steps.
-- An input is the slot of the caller itself, because nobody else sets a slot while the function runs. The result goes right into
-  the slot of the caller where that is possible.
+- What the small function takes is the value of the caller itself, and what it gives is taken by the block that goes on.
 - Each step keeps its own place and the call that it came from. So a bug shows the line in the small function, and the lines of
   its callers.
 - A function that nothing calls any more isn't in the module, unless it was asked for.
@@ -73,17 +82,22 @@ A call is the slowest thing in a script, so a call of a small function is replac
 - **A call of an input that is a function waits** when small functions are built into `count`. Whoever calls `count` makes the value, so there it's
   known which function it is, and the call goes to that one. Then it can be built in too.
 - A function that calls such an input may have 40 instructions when the value is made at its caller. `max` has 25.
-- A value is known when one step makes it, and nothing sets one of these again. A `var` that holds a function, or
-  one that an `if` picks, is still looked up.
+- One that an `if` picks is still looked up.
 
-## Tests with a known answer
+## What is known already
 
-A small function gives a `bool`, and the `if` around it asks for it. Built in, most ways to that `if` know the answer.
+These take turns until nothing changes any more.
 
-- A block that goes on to nothing but a test asks for itself, so each way has a test of its own.
-- A test of what the same block has just set to `true` or `false` becomes a jump. One of `!a` becomes one of `a` with its ways changed over.
-- An answer that nothing reads any more goes away: a `!a`, a copy, a `true` or a `false`. A variable that this round doesn't need can be read
-  in a later round of a loop. So each round of the work looks through the whole function first, and nothing changes while it looks.
+- **Fold.** A sum of two numbers from the source is a number. So is a comparison of them, and the field of a record that was made right here and
+  that nobody else can see. A step that can be a bug stays, unless its numbers show that it isn't one.
+- **A test whose answer is known** becomes a jump: one of `true`, of a `T?` that was just made, or of something that a block before it asked too.
+- **A test whose answer is known on some of the ways to it.** A small function that can fail gives whether it did, and the code around
+  it asks just that. Once it's built in, each way with a known answer goes right on to where the test leads. A block there takes the
+  values that are read after the test (`src/ssa/known.rs`).
+- **Nothing twice.** A step that does the same as one before it with the same values gives way to that one, when each way to it goes past the
+  first (`src/ssa/twice.rs`). Reading a field or a state isn't such a step, because it can be another one by then.
+- A value that a block takes goes away when it's the same on every way.
+- What nobody reads goes away, when it does nothing else. A value that only goes around in a loop is read by nobody.
 - Other steps are never left out. So a bug stays where it was.
 
 ## State and effects
@@ -109,7 +123,7 @@ A small function gives a `bool`, and the `if` around it asks for it. Built in, m
 
 Changing a list that is marked as shared copies it, so the mark is only set where it has to be.
 
-- A second name for a list is the same slot, as long as neither changes.
+- A second name for a list is the same value, as long as neither changes.
 - An input is lent when the function only reads it. It isn't when its last use copies it, gives it back or gives it to a function
   that wants its own. `emit::lent` works this out for all functions together, because one depends on the ones that it calls.
 - What isn't needed again is moved with `Take`. What is needed again goes to a lent input with `Lend`, and anywhere else with `Move`,
@@ -118,16 +132,21 @@ Changing a list that is marked as shared copies it, so the mark is only set wher
 
 ## Registers
 
+- First, values share a slot (`src/emit/slots.rs`): what a block takes with what is given to it, and a changed list with the old one. That
+  works when no two of them are needed at once, or when they are the same value then. Otherwise there is a copy.
+- Then each slot gets a register for the times in which it's needed (`src/emit/registers.rs`). A register has one type.
 - A call takes all registers from its row on. What is needed after it gets one before the row, and what is made only for the
   row is made right in its place.
 - A row leaves room before it when its result is for a place in another row. So `f(g(x), h(y))` moves nothing.
-- A function that needs more than 256 is made again without what was built into it.
+- **An instruction names one of 256 registers.** When a function needs more at once, the values that are needed for long and read rarely go
+  to registers after those (`src/emit/far.rs`). A `MoveW` brings one near right before an instruction that reads it. A list comes
+  with a `LendW`, so it isn't shared by that. Only functions that need it have any of this, and one with more than 4,096 is an error.
 
 ## Rules that later steps have to keep
 
 - From left to right, each input once. When a later input can set a `var`, the earlier value is copied first.
 - A bug is a part of what a program does. Only steps that can't be one are left out when nobody reads them.
-- Every slot is set on each way to where it's read. The check refuses anything else.
+- Every value is made on each way to where it's read. Both checks refuse anything else.
 - The end of a loop over a list comes after its start, because `Each` only goes back. One that never gets there twice isn't a loop.
 - In `if n < 2 { return n }` the `return` goes behind what follows. Then the number is a part of the comparison, and the
   interpreter does both in one step.
@@ -149,6 +168,6 @@ They stand in `src/language.drip`. Most are written in Drip there. The ones with
 - `tests/programs.drip`: programs with what they give.
 - `tests/events.drip`: tests that use state, scopes and effects. `tests/events.txt`: the modules of small programs with these.
 - `tests/random.rs`: random programs, compared with a second way to work them out. Each runs with all improvements, with none and with each one
-  alone. After a change to one of them, run the 200,000 programs that are left out otherwise. They take about an hour.
+  alone. One of these is having all near registers. Without it there are 24, so random programs need far ones too. After a change to one of them, run the 200,000 programs that are left out otherwise. They take about an hour.
 - `tests/damage.rs`: damaged source never stops the build and never makes a module that is refused.
 - `tests/speed.rs`: the time for 1,000 lines.

@@ -809,7 +809,13 @@ fn a_module_has_only_what_its_languages_need() {
             starts.chain(states).collect::<Vec<_>>()
         };
         let built = build(&app, &[main]).unwrap();
-        (names(&built.module), built.module.funcs.len())
+        let size = built
+            .module
+            .funcs
+            .iter()
+            .map(|it| it.code.len())
+            .sum::<usize>();
+        (names(&built.module), size)
     };
     let (_, plain) = names(&[("de", "")]);
     let (all, german) = names(&[("de", GERMAN)]);

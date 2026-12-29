@@ -1,9 +1,6 @@
 //! What makes the code better without changing what it does. Each can be turned off, and the tests run with all of them on and off.
 //! What each one gave is in `docs/speed.md`.
 
-pub(crate) mod branch;
-pub(crate) mod known;
-
 use std::cell::RefCell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -12,17 +9,24 @@ pub enum Improvement {
     Inline,
     /// Calls a function that is a value directly, where it's known which one it is.
     Known,
+    /// Works out what is known now, such as a sum of two numbers in the source.
+    Fold,
     /// Goes right on to where a test leads, when its answer is known on the way to it.
     Branch,
     /// Keeps the answers of long work in a view until something in it changes.
     Kept,
+    /// Uses all the registers that an instruction can name in one byte. Without it there are only a few, so that the tests see what only very
+    /// large functions need.
+    Near,
 }
 
-pub const ALL: [Improvement; 4] = [
+pub const ALL: [Improvement; 6] = [
     Improvement::Inline,
     Improvement::Known,
+    Improvement::Fold,
     Improvement::Branch,
     Improvement::Kept,
+    Improvement::Near,
 ];
 
 thread_local! {

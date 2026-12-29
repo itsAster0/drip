@@ -252,6 +252,10 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
     if body.is_empty() || body.len() > LONGEST {
         return None;
     }
+    // Only a very large function has these, and nothing below knows more registers than 256.
+    if (body.iter()).any(|step| matches!(step.op, Do::MoveW | Do::TakeW | Do::LendW)) {
+        return None;
+    }
     // Hardly a row would get past a loop in it, and both would count on the same `Heap::wait`.
     let loops = |step: &Step| step.k < 0 && matches!(step.op, Do::Back | Do::Loop | Do::Each);
     if body

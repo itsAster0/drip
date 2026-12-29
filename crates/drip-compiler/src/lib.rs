@@ -14,7 +14,6 @@ mod fix;
 mod format;
 mod growth;
 pub mod improve;
-mod inline;
 mod ir;
 mod lines;
 mod lower;
@@ -29,6 +28,7 @@ mod screens_asked;
 pub mod settings;
 pub mod shader;
 mod show;
+mod ssa;
 #[cfg(test)]
 mod tests;
 mod texts;

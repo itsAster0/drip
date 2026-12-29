@@ -175,12 +175,12 @@ fn what_is_too_large_says_so() {
         let lets = all(count, &|at| format!("  let a{at} = one({at})\n"), "");
         let sum = all(count, &|at| format!("  sum += a{at}\n"), "");
         format!(
-            "fn one(n: int) -> int {{ n }}\nfn main() -> int {{\n{lets}  var sum = 0\n{sum}  return sum\n}}"
+            "fn one(n: int) -> int {{ if n < 0 {{ one(n + 1) }} else {{ n }} }}\nfn main() -> int {{\n{lets}  var sum = 0\n{sum}  return sum\n}}"
         )
     };
     let record = |count| {
         let fields = all(count, &|at| format!("a{at}: int = {at}"), ", ");
-        format!("type A {{ {fields} }}\nfn main() -> int {{ A {{ }}.a7 }}")
+        format!("type A {{ {fields} }}\nfn main() -> int {{ [A {{ }}][0].a7 }}")
     };
     let inputs = |count| {
         let inputs = all(count, &|at| format!("a{at}: int"), ", ");
@@ -190,7 +190,10 @@ fn what_is_too_large_says_so() {
     assert_eq!(run(&values(200)), "19900");
     assert_eq!(run(&record(200)), "7");
     assert_eq!(run(&inputs(200)), "7");
-    for program in [values(300), record(300), inputs(300)] {
+    // An instruction names a register with one byte. The other values are further away.
+    assert_eq!(run(&values(300)), "44850");
+    assert_eq!(run(&values(3000)), "4498500");
+    for program in [values(5000), record(300), inputs(300)] {
         let got = run(&program);
         assert!(got.contains(": E101: "), "{got}");
     }
@@ -489,7 +492,7 @@ fn a_function_grows_only_so_much() {
 }
 
 #[test]
-fn a_call_stays_when_there_is_no_register_left() {
+fn many_values_and_a_small_function_are_together() {
     let program = |count: usize| {
         let lets: String = (0..count)
             .map(|at| format!("  let a{at} = {at} + n\n"))
@@ -507,8 +510,47 @@ fn a_call_stays_when_there_is_no_register_left() {
     // 10 is what the small one gives.
     assert_eq!(calls(&built(&program(200)).0), 0);
     assert_eq!(run(&program(200)), (199 * 100 + 10).to_string());
-    assert!(calls(&built(&program(253)).0) > 0);
+    assert_eq!(calls(&built(&program(253)).0), 0);
     assert_eq!(run(&program(253)), (252 * 253 / 2 + 10).to_string());
+}
+
+/// Lists, calls and records with more values than an instruction can name. A list that is far away is still changed in its place.
+#[test]
+fn far_values_do_all_that_others_do() {
+    let lines = |count: usize, one: &dyn Fn(usize) -> String| -> String {
+        (0..count).map(|at| format!("  {}\n", one(at))).collect()
+    };
+    let program = format!(
+        "\
+type Pair {{ a: [int], b: text }}
+fn one(n: int) -> int {{ if n < 0 {{ one(n + 1) }} else {{ n }} }}
+fn show(all: [int]) -> text {{ all.map(n => \"{{n}}\").join(\"-\") }}
+fn grown(all: [int], n: int) -> [int] {{
+  var new = all
+  if n < 0 {{ return grown(new, n + 1) }}
+  new.push(n)
+  return new
+}}
+fn main() -> text {{
+  let n = one(0)
+{}{}{}  for at in 0..30000 {{ l7.push(at) }}
+  let before = l8
+  l8.push(100)
+  let pair = Pair {{ a: grown(l9, 5), b: \"{{t3}}{{t299}}\" }}
+  let far = [1, 2].map(it => it + a250)
+  var sum = 0
+{}{}  return \"{{sum}} {{l7.len}} {{before.len}} {{show(l8)}} {{show(l9)}} {{show(pair.a)}} {{pair.b}} {{show(far)}} {{t0}}\"
+}}",
+        lines(300, &|at| format!("var l{at} = [n, {at}]")),
+        lines(300, &|at| format!("let a{at} = one({at})")),
+        lines(300, &|at| format!("let t{at} = \"{{a{at}}}\"")),
+        lines(300, &|at| format!("sum += a{at} + l{at}.len")),
+        lines(300, &|at| format!("sum += t{at}.len")),
+    );
+    // The sum of all numbers, the length of all lists, and of all texts.
+    let sum = 299 * 150 + (600 + 30000 + 1) + (10 + 90 * 2 + 200 * 3);
+    let want = format!("\"{sum} 30002 2 0-8-100 0-9 0-9-5 3299 251-252 0\"");
+    assert_eq!(run(&program), want);
 }
 
 /// The list that a function makes is the caller's own. Were it marked as shared, each `push` would copy it.

@@ -591,6 +591,15 @@ impl<'a> Body<'a> {
                     *r -= shift;
                 }
             }
+            let wide = match ins.op {
+                Op::Move => Op::MoveW,
+                Op::Take => Op::TakeW,
+                Op::Lend => Op::LendW,
+                _ => continue,
+            };
+            if self.rng.percent(30) {
+                *ins = Ins::wide(wide, ins.a.into(), ins.b.into());
+            }
         }
         self.regs.extend(self.calls);
         Func {
@@ -742,7 +751,7 @@ impl<'a> Body<'a> {
             }
             Op::Lend => {
                 let state = match self.state(b) {
-                    State::Owned => State::Lent(b),
+                    State::Owned => State::Lent(b.into()),
                     lent => lent,
                 };
                 self.set(a, state);
@@ -769,7 +778,7 @@ impl<'a> Body<'a> {
 
     fn set(&mut self, r: u8, new: State) {
         for state in &mut self.states {
-            if *state == State::Lent(r) {
+            if *state == State::Lent(r.into()) {
                 *state = State::Unset;
             }
         }
@@ -982,7 +991,7 @@ impl<'a> Body<'a> {
             let ok = |me: &Self, b: u8| {
                 let from = match me.state(b) {
                     State::Unset => return false,
-                    State::Lent(s) => s,
+                    State::Lent(s) => u8::try_from(s).expect("it has few registers"),
                     _ => b,
                 };
                 b != r && b < CALLS && from != r && from < CALLS
@@ -1068,7 +1077,7 @@ impl<'a> Body<'a> {
                 // One that is lent from a register for calls, until the next call.
                 let t = self.a_lendable();
                 let (a, b) = (self.dst(t), self.src(t));
-                if a != b && self.state(b) != State::Lent(a) {
+                if a != b && self.state(b) != State::Lent(a.into()) {
                     self.emit(Op::Lend, a, b, 0, 0);
                 }
             }
@@ -1341,7 +1350,7 @@ impl<'a> Body<'a> {
             }
             10..=11 => {
                 let ok = |me: &Self, b| {
-                    b != own && ![State::Unset, State::Lent(own)].contains(&me.state(b))
+                    b != own && ![State::Unset, State::Lent(own.into())].contains(&me.state(b))
                 };
                 let all = self.all(t, ok);
                 if !all.is_empty() {
@@ -1588,7 +1597,7 @@ impl<'a> Body<'a> {
         self.complete(inputs, takes.len(), |me, r| match me.state(r) {
             State::Unset => false,
             State::Owned => true,
-            State::Lent(s) => lends[usize::from(r - inputs)] && s < a,
+            State::Lent(s) => lends[usize::from(r - inputs)] && s < a.into(),
             State::LentInput => lends[usize::from(r - inputs)],
         });
         self.emit(op, a, 0, 0, k as i32);

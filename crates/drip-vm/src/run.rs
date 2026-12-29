@@ -86,8 +86,8 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
     // - registers are below the number that the function has, and constants, functions and fields exist;
     // - a register is only read where its state isn't `Unset`, and then it holds a value of its type. So what it points
     //   to is in its table. Cleanup keeps that, because it starts from all registers that are set (see "Cleanup").
-    // The frame of a called function starts at most `regs` registers after that of its caller (see "Frames"), and a
-    // `Call` past `limits.depth` is a bug, so the stack has room for all of them. Nothing else uses the stack, the code,
+    // `Version::stack` counts how far the frame of a called function is after that of its caller at most, and a `Call` past
+    // `limits.depth` is a bug, so the stack has room for all of them. Nothing else uses the stack, the code,
     // the constants or the functions while this runs.
     unsafe {
         let mut i = code.add(task.at);
@@ -261,7 +261,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     }
                     left -= 1;
                 }
-                let size = (usize::from((*i).c) + 1) * size_of::<u64>();
+                let size = ((*i).row() + 1) * size_of::<u64>();
                 r = r.byte_add(size);
                 *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
             }};
@@ -431,6 +431,16 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         a!() = value;
                     }
                     Do::Take | Do::Lend => a!() = b!(),
+                    Do::MoveW => {
+                        let (to, from) = (*i).wide();
+                        let value = *r.add(from);
+                        heap.share((*i).c, value);
+                        *r.add(to) = value;
+                    }
+                    Do::TakeW | Do::LendW => {
+                        let (to, from) = (*i).wide();
+                        *r.add(to) = *r.add(from);
+                    }
 
                     Do::AddI => set_int!(int!(b!()).checked_add(int!(c!()))),
                     Do::SubI => set_int!(int!(b!()).checked_sub(int!(c!()))),
@@ -601,9 +611,8 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     Do::New => {
                         let record = (*i).k as usize;
                         let width = heap.tables.get_unchecked(record).width;
-                        // Without fields, b can be any register, also one after the stack.
-                        let fields =
-                            std::slice::from_raw_parts(r.wrapping_add(usize::from((*i).b)), width);
+                        // Without fields, the row can start anywhere, also after the stack.
+                        let fields = std::slice::from_raw_parts(r.wrapping_add((*i).row()), width);
                         a!() = make!(heap.new_row(record, fields));
                         made!();
                     }
@@ -614,8 +623,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             Some(record) => {
                                 let record = usize::from(record);
                                 let width = heap.tables.get_unchecked(record).width;
-                                let from = r.add(usize::from((*i).b));
-                                let fields = std::slice::from_raw_parts(from, width);
+                                let fields = std::slice::from_raw_parts(r.add((*i).row()), width);
                                 make!(heap.new_row(record, fields))
                             }
                         };
@@ -624,7 +632,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     }
                     Do::CallF => {
                         // What cleanup moves are lists, maps and texts, so this stays the same value.
-                        let value = *r.add(usize::from((*i).c) + 1);
+                        let value = *r.add((*i).row() + 1);
                         let Some((case, row)) = func_parts(value) else {
                             break Halt::Bug(Bug::NoRecord);
                         };
@@ -940,8 +948,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     }
                     Do::Tell => {
                         step!();
-                        // Without results, the inputs come after the one register that is kept free for them.
-                        let row = r.add(usize::from((*i).a) + 1);
+                        let row = r.add((*i).row() + 1);
                         make!(tell(heap, world, engine, spot!(), (*i).k as usize, row));
                         made!();
                     }

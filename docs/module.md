@@ -103,6 +103,7 @@ effect. [The Rust loader](embed.md) also checks which other effects and instruct
 | Asking the engine | `Ask` 90, `Single` 91, `Together` 92, `Undo` 93, `Quit` 94, `Forget` 95, |
 | Functions that are values | `NewF` 96, `CallF` 97, |
 | Adding to what others can see | `AddF` 98, `AddS` 99, |
+| Registers from 256 on | `MoveW` 100, `TakeW` 101, `LendW` 102, |
 
 ## Rules of the check
 

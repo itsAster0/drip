@@ -189,7 +189,6 @@ impl<'t> Lower<'t> {
             StmtKind::Loop(body) => {
                 let (head, done) = (self.block(), self.block());
                 self.jump(head);
-                self.f.func.blocks[head].again = true;
                 self.begin(head);
                 self.looped(body, head, done);
                 self.jump(head);
@@ -648,7 +647,6 @@ impl<'t> Lower<'t> {
             yes: again,
             no: done,
         });
-        self.f.func.blocks[again].again = true;
         self.begin(again);
         let (body, key) = start(self, at);
         self.looped_item(body, next, done, key);
@@ -680,7 +678,6 @@ impl<'t> Lower<'t> {
         }
         let (head, start, done) = (self.block(), self.block(), self.block());
         self.jump(head);
-        self.f.func.blocks[head].again = true;
         self.begin(head);
         let test = self.act(Op::LtI, Raw::Bool, &[to, at]);
         self.end(End::If {
@@ -722,8 +719,7 @@ impl<'t> Lower<'t> {
         let ty = self.item(of);
         let value = self.slot(ty);
         let (again, next, done) = (self.block(), self.block(), self.block());
-        self.end(End::Enter { next, again });
-        self.f.func.blocks[again].again = true;
+        self.jump(next);
         self.begin(again);
         let key = keyed.then(|| match of {
             Type::Int | Type::Num | Type::Text => self.all_slots(value, of),

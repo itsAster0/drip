@@ -58,11 +58,12 @@ The steps in blocks (`ir.md`) set a slot more than once, so each improvement has
 form each value is made once, and a block says which values it takes, as a function does. Then the improvements are short
 and can be used in any order.
 
-- [ ] The form, in flat lists with small numbers as names instead of a tree of boxes, and a check of it that runs after each
+- [x] The form, in flat lists with small numbers as names instead of a tree of boxes, and a check of it that runs after each
       improvement in tests
-- [ ] The improvements, each with the tests that it has now
-- [ ] Registers, with places in the frame for what doesn't fit. The limit of 256 for a function is gone
-- [ ] The interpreter, the check and the model with its proof know these places
+- [x] The improvements, each with the tests that it has now
+- [x] Registers, with places in the frame for what doesn't fit. The limit of 256 for a function is gone
+- [x] The interpreter and the check know these places
+- [ ] The model with its proof knows them
 
 ## 5. How the compiler talks to the engine
 

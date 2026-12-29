@@ -15,6 +15,15 @@
 //! Every instruction reads its registers before it sets one, so they may be the same register unless it says otherwise.
 //! What it doesn't name of `a`, `b`, `c` and `k` is ignored.
 //!
+//! A function has at most [`REGISTERS`]. An instruction names the first 256 of them, with one byte for each. Three things reach the
+//! others, which are for values that are needed much later or rarely:
+//!
+//! - [`Op::MoveW`], [`Op::TakeW`] and [`Op::LendW`] do the same as `Move`, `Take` and `Lend`, with both numbers in `k`.
+//! - The row of an instruction that is laid out like a `Call` starts at `a + 256 b`. So it can come after all that is needed later.
+//! - The row of `New` and `NewF` starts at `b + 256 c`.
+//!
+//! [`Ins::row`] and [`Ins::moves`] say it for each instruction.
+//!
 //! # Shared lists and maps
 //!
 //! Lists and maps are values. One that is in a second place has a mark: it's shared. An instruction that changes a shared
@@ -43,7 +52,7 @@
 //! # Frames
 //!
 //! The registers of a function lie on those of its caller. In `Call a, k`, let r be the number of results, or 1 when there
-//! are none. The results come to `a`, `a + 1`, .., and the inputs are in `a + r`, `a + r + 1`, .. Register `a + r` of the
+//! are none, and `a` stands for `a + 256 b`. The results come to `a`, `a + 1`, .., and the inputs are in `a + r`, `a + r + 1`, .. Register `a + r` of the
 //! caller is register 0 of the new function, so nothing is copied.
 //!
 //! - From the call on, `a` and all after it belong to the new function. The r registers before its first one are free for the
@@ -201,6 +210,45 @@ pub struct Ins {
     pub b: u8,
     pub c: u8,
     pub k: i32,
+}
+
+impl Ins {
+    /// `MoveW`, `TakeW` or `LendW`.
+    pub fn wide(op: Op, to: u16, from: u16) -> Ins {
+        let k = u32::from(to) << 16 | u32::from(from);
+        Ins {
+            op,
+            a: 0,
+            b: 0,
+            c: 0,
+            k: k.cast_signed(),
+        }
+    }
+
+    /// Where something goes and where it comes from, when that is all that the instruction does.
+    pub fn moves(self) -> Option<(usize, usize)> {
+        match self.op {
+            Op::Move | Op::Take | Op::Lend => Some((self.a.into(), self.b.into())),
+            Op::MoveW | Op::TakeW | Op::LendW => {
+                let [a, b, c, d] = self.k.to_le_bytes();
+                let one = |low, high| usize::from(u16::from_le_bytes([low, high]));
+                Some((one(c, d), one(a, b)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The first register of its row, for one that has a row like a `Call`, a `New` or a `NewF`.
+    pub fn row(self) -> Option<usize> {
+        let (low, high) = match self.op {
+            Op::Call | Op::CallF | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
+                (self.a, self.b)
+            }
+            Op::New | Op::NewF => (self.b, self.c),
+            _ => return None,
+        };
+        Some(u16::from_le_bytes([low, high]).into())
+    }
 }
 
 /// Lower case `a`, `b`, `c` are registers and `k` is the constant. `at k` is an instruction of the same function.
@@ -450,13 +498,22 @@ pub enum Op {
     AddF,
     /// The value of state k of the scope in b = itself + a, or - a when c is 1. c is 0 or 1. The state has one value, an Int or a Num
     AddS,
+
+    // Registers from 256 on
+    /// Like `Move`, `Take` and `Lend`, from register k % 65536 to register k / 65536. k counts as 32 bits without a sign
+    MoveW,
+    TakeW,
+    LendW,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::AddS as u8 + 1;
+    pub const COUNT: u8 = Op::LendW as u8 + 1;
 }
 
-/// At most 256 registers. The first `inputs` ones are the inputs.
+/// A function has at most this many registers. The stack of a task has room for the largest one.
+pub const REGISTERS: usize = 4096;
+
+/// The first `inputs` registers are the inputs.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Func {
     pub inputs: u8,

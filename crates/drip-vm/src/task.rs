@@ -297,7 +297,7 @@ impl Vm {
         let func = &version.module.funcs[place.func];
         let ins = func.code[place.at];
         let row = version.module.row(ins).expect("it asks for something");
-        let first = usize::from(ins.a);
+        let first = ins.row().expect("it asks for something");
         let types = |first: usize, len: usize| {
             let regs = func.regs[first..][..len].iter();
             regs.map(|&ty| version.types[usize::from(ty)]).collect()

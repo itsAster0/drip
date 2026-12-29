@@ -13,7 +13,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 /// Which registers cleanup starts from, for each place where it did so before. The place is one in `Version::code`, times 2,
 /// plus 1 when the function waits for its `Call` there.
-pub type Known = HashMap<u64, Box<[(u8, Kind)]>, BuildHasherDefault<NumberHasher>>;
+pub type Known = HashMap<u64, Box<[(u16, Kind)]>, BuildHasherDefault<NumberHasher>>;
 
 /// For places and the numbers of scopes. A script can't choose these to make this slow.
 #[derive(Default)]
@@ -122,7 +122,7 @@ impl Version {
             };
             let regs = self.module.funcs[place.func].regs.iter();
             let kinds = regs.map(|&ty| self.type_kinds[usize::from(ty)]);
-            let refs = (0..=255).zip(states).zip(kinds);
+            let refs = (0..).zip(states).zip(kinds);
             let set = refs
                 .filter(|((_, state), kind)| *state != State::Unset && *kind != Kind::Plain)
                 .map(|((reg, _), kind)| (reg, kind));

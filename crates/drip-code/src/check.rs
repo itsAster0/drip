@@ -1,7 +1,7 @@
 use crate::states::{Flow, State, give_away};
 use crate::{
-    Effect, Exported, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type,
-    Values, Was,
+    Effect, Exported, Func, Ins, Is, Module, Of, Op, REGISTERS, Scope, ScopeState, Shape, Source,
+    Start, Type, Values, Was,
 };
 use std::collections::HashSet;
 
@@ -48,10 +48,10 @@ impl Checked {
     pub fn waiting(&self, func: usize, at: usize) -> Vec<State> {
         let ins = self.0.funcs[func].code[at];
         let calls = matches!(ins.op, Op::Call | Op::CallF);
-        assert!(calls, "only a call waits");
+        let row = ins.row().filter(|_| calls).expect("only a call waits");
         let mut regs = self.states(func, at);
-        give_away(&mut regs, ins.a);
-        regs.truncate(ins.a.into());
+        give_away(&mut regs, row);
+        regs.truncate(row);
         regs
     }
 }
@@ -609,7 +609,7 @@ fn group(m: &Module, parts: &[u32]) -> Rule {
 
 fn shape(m: &Module, f: &Func) -> Rule {
     let known = |t: &u16| usize::from(*t) < m.types.len();
-    need(f.regs.len() <= 256, "more than 256 registers")?;
+    need(f.regs.len() <= REGISTERS, "more than 4096 registers")?;
     need(f.regs.iter().all(known), "a register has an unknown type")?;
     need(f.results.len() <= 8, "more than 8 results")?;
     need(f.results.iter().all(known), "a result has an unknown type")?;
@@ -790,9 +790,17 @@ impl Place<'_> {
         need(ok, "a loop doesn't go back to an instruction")
     }
 
-    fn ins(&self, Ins { op, a, b, c, k }: Ins) -> Rule {
+    fn ins(&self, ins: Ins) -> Rule {
         use Type::{Bool, Int, Num, Text};
+        let Ins { op, a, b, c, k } = ins;
         let m = self.m;
+        if let Some((to, from)) = ins.moves() {
+            let t = self.ty(from)?;
+            let lends = matches!(op, Op::Lend | Op::LendW);
+            need(!lends || m.can_lend(t), CANT_LEND)?;
+            return need(self.ty(to)? == t, WRONG);
+        }
+        let first = ins.row().unwrap_or(0);
         match op {
             Op::Int => self.is(a, Int),
             Op::IntK => {
@@ -811,11 +819,8 @@ impl Place<'_> {
                 index(k, m.texts.len())?;
                 self.is(a, Text)
             }
-            Op::Move | Op::Take => self.is(a, self.ty(b.into())?),
-            Op::Lend => {
-                let t = self.ty(b.into())?;
-                need(m.can_lend(t), CANT_LEND)?;
-                self.is(a, t)
+            Op::Move | Op::Take | Op::Lend | Op::MoveW | Op::TakeW | Op::LendW => {
+                unreachable!("it only moves something")
             }
 
             Op::AddI | Op::SubI | Op::MulI | Op::DivI | Op::RemI => self.all(&[a, b, c], Int),
@@ -894,11 +899,10 @@ impl Place<'_> {
             }
 
             Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
-                let row = m.row(Ins { op, a, b, c, k }).ok_or(OUTSIDE)?;
-                let a = usize::from(a);
-                self.ty(a)?;
-                self.all_of(a, &row.results)?;
-                self.all_of(a + row.before_inputs(), &row.inputs)?;
+                let row = m.row(ins).ok_or(OUTSIDE)?;
+                self.ty(first)?;
+                self.all_of(first, &row.results)?;
+                self.all_of(first + row.before_inputs(), &row.inputs)?;
                 let k = k as usize;
                 let pauses = match op {
                     Op::Call | Op::Open | Op::Forget => false,
@@ -920,14 +924,13 @@ impl Place<'_> {
             Op::NewF => {
                 let case = self.values(a)?.case(k).ok_or(OUTSIDE)?;
                 case.takes.map_or(Ok(()), |record| {
-                    self.row(b.into(), &m.records[usize::from(record)].fields)
+                    self.row(first, &m.records[usize::from(record)].fields)
                 })
             }
             Op::CallF => {
-                let row = m.row(Ins { op, a, b, c, k }).ok_or(OUTSIDE)?;
-                let a = usize::from(a);
-                self.all_of(a, &row.results)?;
-                self.all_of(a + row.before_inputs(), &row.inputs)
+                let row = m.row(ins).ok_or(OUTSIDE)?;
+                self.all_of(first, &row.results)?;
+                self.all_of(first + row.before_inputs(), &row.inputs)
             }
             Op::Ret => self.row(a.into(), &self.f.results),
             Op::Stop => Ok(()),
@@ -975,7 +978,7 @@ impl Place<'_> {
             }
             Op::Undo | Op::Quit => self.may(false, true),
 
-            Op::New => self.row(b.into(), self.fields(a)?),
+            Op::New => self.row(first, self.fields(a)?),
             Op::NoRow => {
                 let ty = self.ty(a.into())?;
                 let zero = matches!(ty, Type::Record(_) | Type::Scope(_) | Type::Func(_));
@@ -1121,6 +1124,7 @@ impl Place<'_> {
 mod tests {
     use super::*;
     use crate::Place;
+    use crate::states::NOT_SET;
     use crate::{Case, Field, FuncCase, OPS, Part, Record, Row, Was};
 
     fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
@@ -1370,6 +1374,9 @@ mod tests {
             (ins(Op::Move, LIST, LIST_IN, 0, 0), "ab"),
             (ins(Op::Take, LIST, LIST2, 0, 0), "ab"),
             (ins(Op::Lend, LIST, LIST_IN, 0, 0), "ab"),
+            (Ins::wide(Op::MoveW, LIST.into(), LIST_IN.into()), ""),
+            (Ins::wide(Op::TakeW, LIST.into(), LIST2.into()), ""),
+            (Ins::wide(Op::LendW, LIST.into(), LIST_IN.into()), ""),
             (ins(Op::AddI, INT, INT, INT2, 0), "abc"),
             (ins(Op::SubI, INT, INT, INT2, 0), "abc"),
             (ins(Op::MulI, INT, INT, INT2, 0), "abc"),
@@ -1475,6 +1482,60 @@ mod tests {
         let mut found: Vec<_> = good.iter().map(|(one, _)| one.op as u8).collect();
         found.sort();
         assert_eq!(found, Vec::from_iter(0..OPS.len() as u8));
+    }
+
+    /// The same instruction with other numbers, for registers after the first 256.
+    #[test]
+    fn reaches_all_registers() {
+        // A list and an Int after 300 others, and a row for a function that takes and gives an Int.
+        let module = |code: &[Ins]| {
+            let regs = [vec![0; 300], vec![1, 0, 0, 0, 2]].concat();
+            let mut code = code.to_vec();
+            code.push(ins(Op::Ret, 0, 0, 0, 0));
+            let main = Func {
+                regs,
+                code,
+                ..only(&[], &[])
+            };
+            let mut called = only(&[0], &[0]);
+            called.code = vec![ins(Op::Ret, 0, 0, 0, 0)];
+            Module {
+                types: vec![Type::Int, Type::List(0), Type::Record(0)],
+                records: vec![record(vec![0, 0])],
+                funcs: vec![main, called],
+                ..Module::default()
+            }
+        };
+        let one = ins(Op::Int, 7, 0, 0, 1);
+        let row = |op, low: [u8; 3]| ins(op, low[0], low[1], low[2], i32::from(op == Op::Call));
+        let call = row(Op::Call, [301u16.to_le_bytes()[0], 1, 0]);
+        let there = Ins::wide(Op::MoveW, 302, 7);
+        let back = Ins::wide(Op::MoveW, 8, 301);
+        assert!(check(module(&[one, there, call, back])).is_ok());
+        // The call takes its row and all after it.
+        let gone = Ins::wide(Op::MoveW, 8, 302);
+        assert_eq!(why(module(&[one, there, call, gone])), NOT_SET);
+        assert_eq!(why(module(&[one, call])), NOT_SET);
+        let far = row(Op::Call, [0, 255, 0]);
+        assert_eq!(why(module(&[one, there, far])), "there is no such register");
+        // Another type, and registers that aren't there.
+        assert_eq!(why(module(&[one, Ins::wide(Op::MoveW, 300, 7)])), WRONG);
+        for (to, from) in [(305, 7), (7, 305), (u16::MAX, 7), (7, u16::MAX)] {
+            let wrong = why(module(&[one, Ins::wide(Op::MoveW, to, from)]));
+            assert_eq!(wrong, "there is no such register");
+        }
+        assert_eq!(why(module(&[one, Ins::wide(Op::LendW, 8, 7)])), CANT_LEND);
+        assert_eq!(why(module(&[Ins::wide(Op::TakeW, 8, 7)])), NOT_SET);
+        // A record from far fields. Its own register is near, so there is none for it here.
+        let mut m = module(&[
+            one,
+            Ins::wide(Op::MoveW, 302, 7),
+            Ins::wide(Op::MoveW, 303, 7),
+            ins(Op::New, 9, 302u16.to_le_bytes()[0], 1, 0),
+        ]);
+        assert_eq!(why(m.clone()), "a register isn't a record");
+        m.funcs[0].regs[9] = 2;
+        assert!(check(m).is_ok());
     }
 
     /// Puts each register of another type, and one that doesn't exist, in the place of each operand.
@@ -1761,7 +1822,7 @@ mod tests {
         for op in [ins(Op::New, REC, TO, 0, 0), ins(Op::New, REC, TO + 1, 0, 0)] {
             assert_eq!(why(with(op)), "there is no such register");
         }
-        // With 256 registers, the one after 255 isn't register 0.
+        // The one after 255 isn't register 0.
         let mut m = with(ins(Op::New, REC, 255, 0, 0));
         m.funcs[0].regs.resize(256, 0);
         m.records[0].fields = vec![0, 4];
@@ -1891,8 +1952,8 @@ mod tests {
         };
         assert!(check(func(255, vec![], vec![0; 256], &[Op::Ret])).is_ok());
         assert_eq!(
-            why(func(0, vec![], vec![0; 257], &[Op::Ret])),
-            "more than 256 registers"
+            why(func(0, vec![], vec![0; REGISTERS + 1], &[Op::Ret])),
+            "more than 4096 registers"
         );
         assert_eq!(
             why(func(0, vec![], vec![1], &[Op::Ret])),
