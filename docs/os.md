@@ -1,0 +1,157 @@
+# Android from Drip
+
+The plugin `os` lets a script use Android itself. **Kotlin only passes things on, and Drip decides everything.** What is built on it, such
+as a web view with its settings, changes over the air.
+
+| Step | What | State |
+|---|---|---|
+| [1](#1-the-trial) | The bridge, tried with a web view | |
+| [2](#2-types-from-android) | Types written from Android's own classes | |
+| [3](#3-the-plugin-web) | The plugin `web`, all in Drip | |
+| [4](#4-an-app-moves-over) | An app moves over, with one new base APK | |
+| [5](#5-our-own-plugins) | Our own plugins, without fixed values in Kotlin | |
+| [6](#6-plugins-from-other-repositories) | Plugins from other repositories | |
+
+## How it works
+
+A script doesn't hold Android's objects. **It describes what to do as a value, and the bridge does it.** So a description can be worked out
+while drawing, compared, kept and looked at in a test. The language needs nothing new for it.
+
+```
+let page = web_view.make("vtop")
+
+os.place(page, steps: [
+  page.settings().set_text_zoom(zoom),
+  page.settings().set_java_script_enabled(true),
+])
+
+Os.tell([page.reload()])
+let title = Os.run([page.get_title()]) else { return }
+```
+
+`page.settings().set_text_zoom(zoom)` is a tree: on what `getSettings()` of `vtop` gives, call `setTextZoom(int)` with `zoom`.
+
+| A value | Is |
+|---|---|
+| Nothing, a `bool`, `int`, `num`, `text`, `private text`, a list | Itself |
+| The app, the activity | Android's `Context` and `Activity` |
+| A call | An object, a constructor or a class, the name with its exact types, and the inputs |
+| A kept object | Made the first time under a name, and the same one after that |
+| A listener | A class or an interface of Android, and what to do for each function that counts |
+| An input | What Android gave to the function of a listener |
+| A choice | One of two values, by a third |
+
+- **A name has its types with it**, such as `setTextZoom(I)V`. The bridge never guesses between two functions with the same name, and finds each
+  only once.
+- **Steps go together.** All of a `tell` run in one go on the main thread, so 40 settings aren't 40 trips. `run` waits and gives what
+  each step gave.
+- **A view does only what changed.** Its steps run in order when it's made. After that, a step that is the same as before isn't done again.
+- **What a view keeps goes with it.** What an event keeps stays until `drop` or until the engine ends.
+
+### When Android calls
+
+```
+listener("android.webkit.WebViewClient", [
+  when("onPageFinished(..)", hear: [input(1)]),
+  when("shouldOverrideUrlLoading(..)", give: choice(among(hosts, host_of(input(1))), false, true)),
+])
+```
+
+For each function, the description says four things:
+
+| | |
+|---|---|
+| `then` | Steps to do right there |
+| `hear` | Which values the script gets, worked out right there. So no object of Android goes to the script, and none is kept by accident |
+| `give` | What Android gets back |
+| `ask` | How long Android waits for an answer of the script. After that it gets `give` |
+
+- **Prefer `give` to `ask`:** Android waits on the main thread for most of them, and then nothing on the screen moves.
+- What isn't named does what Android does without us.
+- For an interface nothing has to be written. **A class needs a real one in the APK**, so step 2 writes them for the classes that Android's own
+  functions ask for.
+
+## Rules
+
+- **An app has the bridge only when it uses it**, like every plugin.
+- **It can do whatever the app may do.** `needs` doesn't hold for it, because nobody can say which function of Android goes to a server. So
+  whoever has the key for updates can do all of that. `drip release` lists classes that a release uses for the first time.
+- **No value goes into a log**, and neither does the message of an exception: only the class, the function and the kind of the failure.
+- In a `tell`, a step that fails is told to the developer, and the next one runs. A `run` stops there and fails. A missing permission is `.Denied`.
+- **Only what Android has made public.** Hidden functions change without a word.
+- A test of an app gets no Android. It sees the steps, and says what `run` gives and what a listener hears.
+
+## What needs an APK all the same
+
+| What | Why |
+|---|---|
+| Permissions, services, receivers, widgets | Android reads them at the install |
+| Libraries that aren't a part of Android | Their code has to be there |
+| A class to extend that the APK doesn't have | Android can't make one from a script |
+| Work for each frame, each picture of a camera or each piece of a sound | Too many trips. It stays in Kotlin or Rust, with its settings in Drip |
+
+## 1. The trial
+
+- [ ] The plugin `os`: the values, `place`, `Os.run`, `Os.tell`, `Os.heard`, and their Kotlin
+- [ ] Listeners: interfaces, `WebViewClient`, `WebChromeClient` and messages of a page
+- [ ] A small app with a web view and descriptions written by hand: settings, CSS, scripts, messages, back, a refused address
+- [ ] Tests on the emulator, against a server of the test
+
+**Done when**, on the emulator:
+- the app has no Kotlin of its own, and an update over the air changes a setting, the CSS and a script
+- a step costs less than 0.05 ms on the main thread, and 50 settings of a new view less than 5 ms
+- after 200 pages that come and go, no web view is left
+- a wrong name, a missing function, a wrong type and an exception of Android each end with a message, and the app goes on
+
+If one of them fails, stop, and `web` becomes a plugin with Kotlin that has a setting for everything.
+
+## 2. Types from Android
+
+- [ ] `drip os android.webkit.WebSettings` reads Android's own list on the developer's computer and writes a file in Drip: a type, its functions
+      and constants, with what can be `nil`
+- [ ] It says from which version of Android a function is there. `drip check` warns when the app also runs on older ones and doesn't ask first
+- [ ] The Kotlin for classes that Android asks an app to extend
+- [ ] `drip release` lists new classes
+
+The files are part of the plugin, so nobody needs Android's tools to use it. **Done when** the trial runs with written files only, and a wrong name
+or type is a mistake in `drip check`.
+
+## 3. The plugin `web`
+
+- [ ] A view with an address, allowed addresses, headers, CSS and scripts at the start and the end of a page
+- [ ] A record with every setting. What isn't set stays as Android has it. What can be dangerous, such as files, is off
+- [ ] Cookies, messages both ways, progress, errors, downloads, choosing a file, new windows, dialogs, full screen
+- [ ] Open, back, reload, stop, run a script, find, clear
+- [ ] A page in the guide, and a stand-in for tests
+
+**Done when** every function of `WebView`, `WebSettings`, `WebViewClient` and `WebChromeClient` can be used or stands in a list with the reason
+why not, and a test finds a new one that is in neither.
+
+## 4. An app moves over
+
+Its own web view goes, and its menu, look, scripts and session become Drip. **Done when** it does what it did before, and a change of the page's
+look reaches the phone without a new APK. A base APK and a release for phones need the owner's yes.
+
+## 5. Our own plugins
+
+- [ ] What only calls Android moves to Drip and loses its Kotlin: `share`, `clipboard`, `battery`, `network`, `apps`, `feel`
+- [ ] In what stays in Kotlin, each limit, time and number of tries becomes an input with a default: `downloads`, `http`, `audio`, `counts`,
+      `camera`, `sounds`
+- [ ] `check` finds a fixed value in the Kotlin of a plugin. One that has to be fixed has a comment that says why
+
+## 6. Plugins from other repositories
+
+- [ ] `drip plugin add <address of a repository>`, pinned to a commit with the hashes that `drip.plugins` has already
+- [ ] It shows the permissions, addresses and classes of Android that a plugin uses, before it's added
+- [ ] `drip plugin status` and `sync` work with them
+
+## Decisions
+
+| Decision | Reason |
+|---|---|
+| A description, and not an object in the script | It needs no waiting, no cleaning up and no new kind of value. Drawing may make one |
+| Kept under a name that the script picks | A number would have to be counted in a state, and a name can be read in a trace |
+| The types stand in the name of a function | A guess between two functions could be another one on the next version of Android |
+| `hear` works values out on the spot | Most objects that Android gives to a listener are only good during the call |
+| A plugin, and nothing in the engine | The public interface is enough for it |
+| Written types, and not only names in texts | A mistake shows on the computer and not on the phone |
