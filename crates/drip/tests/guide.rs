@@ -4,7 +4,7 @@
 use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
 
-const TOPICS: [&str; 24] = [
+const TOPICS: [&str; 25] = [
     "habits",
     "types",
     "errors",
@@ -29,6 +29,7 @@ const TOPICS: [&str; 24] = [
     "switches",
     "channels",
     "counts",
+    "web",
 ];
 
 fn drip(args: &[&str]) -> (i32, String, String) {
@@ -49,15 +50,20 @@ fn page(name: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-/// Every block of code in a page, with the line it starts on.
+/// The blocks of Drip in a page, each with the number of its first line. A block in another language has its name.
 fn blocks(page: &str) -> Vec<(usize, String)> {
     let mut blocks = vec![];
     let mut open: Option<(usize, String)> = None;
+    let mut other = false;
     for (at, line) in page.lines().enumerate() {
         if line.starts_with("```") {
             match open.take() {
+                Some(_) if other => {}
                 Some(block) => blocks.push(block),
-                None => open = Some((at + 2, String::new())),
+                None => {
+                    other = line != "```";
+                    open = Some((at + 2, String::new()));
+                }
             }
         } else if let Some((_, code)) = &mut open {
             code.push_str(line);

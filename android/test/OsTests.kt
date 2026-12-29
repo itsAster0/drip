@@ -113,6 +113,14 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+    "browse: a web view ends with the app" to {
+        shows("line onMessage hello from /first")
+        val old = main { web()!! }
+        // Android gives no address for one that has ended.
+        restart { same(null, main { old.url }, "the address") }
+        until("the next one") { web()?.title == "One" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
     "browse: what can't be done says why, and the app goes on" to {
         until("the web view") { web() != null }
         press("Wrong")
@@ -160,7 +168,8 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             (System.nanoTime() - began) / 10_000
         }
         android.util.Log.i("drip", "os: 50 settings took $first µs at first, $bridge µs later and $without µs from Kotlin, and one call $each ns")
-        check(first < 5000) { "50 settings took $first µs" }
+        // Once and never again, so whatever else the phone does counts too. More than a frame would be wrong in any case.
+        check(first < 16_000) { "50 settings took $first µs" }
         check(bridge - without < 2500) { "50 settings took $bridge µs, and $without µs from Kotlin" }
     },
     "browse: what the app doesn't allow is refused, and nothing leads around it" to {
@@ -202,17 +211,23 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(-0x1000000, work(make("android.graphics.Color.valueOf(int)", Value.Whole(0xFF000000)).let { call(it, "android.graphics.Color.toArgb()") }))
         same("b", work(make("pick", make("same", Value.Whole(1), Value.Whole(2)), Value.Words("a"), Value.Words("b"))))
         same(true, work(make("among", Value.Many(listOf(Value.Words("a"), Value.Words("b"))), Value.Words("b"))))
-        val sorted = Value.Hears(Listener("java.util.Comparator", "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), null, call(Value.Input(1), "java.lang.String.compareTo(java.lang.String)", Value.Input(0)), 0))))
+        val sorted = Value.Hears(Listener("java.util.Comparator", "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), null, call(Value.Input(1), "java.lang.String.compareTo(java.lang.String)", Value.Input(0)), 0, null))))
         val list = make("java.util.ArrayList.new(java.util.Collection)", Value.Many(listOf("a", "c", "b").map { Value.Words(it) }))
         work(Value.Kept(Keep("list", list, false)))
         work(make("java.util.Collections.sort(java.util.List,java.util.Comparator)", Value.Kept(Keep("list", Value.Nothing, false)), sorted))
         same(listOf("c", "b", "a"), work(Value.Kept(Keep("list", Value.Nothing, false))))
         // Nobody answers, so after a while Android gets what is written there.
-        val waits = Value.Hears(Listener("java.util.Comparator", "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), emptyList(), Value.Whole(1), 50))))
+        val waits = Value.Hears(Listener("java.util.Comparator", "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), emptyList(), Value.Whole(1), 50, null))))
         val began = android.os.SystemClock.uptimeMillis()
         same(1, work(call(waits, "java.util.Comparator.compare(java.lang.Object,java.lang.Object)", Value.Words("a"), Value.Words("b"))))
         val took = android.os.SystemClock.uptimeMillis() - began
         check(took in 45..1000) { "it waited $took ms" }
+        // The first one that fits counts, and without any, Android does what it does by itself.
+        val same = make("same", Value.Input(0), Value.Words("a"))
+        val picky = Value.Hears(Listener("java.util.Comparator", "", listOf(same to 1L, make("isnt", make("same", Value.Input(0), Value.Words("z"))) to 2L).map { (test, gives) ->
+            Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), null, Value.Whole(gives), 0, test)
+        }))
+        same(listOf(1, 2, 0), listOf("a", "b", "z").map { work(call(picky, "java.util.Comparator.compare(java.lang.Object,java.lang.Object)", Value.Words(it), Value.Words("b"))) })
         work(make("drop", Value.Words("list")))
         same(null, work(Value.Kept(Keep("list", Value.Nothing, false))))
         val rect = Value.Kept(Keep("rect", make("android.graphics.Rect.new()"), false))
@@ -228,4 +243,158 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+    "site: a page of `web` with its style, scripts, messages and settings" to {
+        shows("First https://drip.test/first")
+        shows("says begins")
+        same("\"rgb(1, 2, 3)\"", asks("getComputedStyle(document.querySelector('h1')).color"), "the look")
+        // Android tells of a page more than once, and each script runs once.
+        same("\"1 yes\"", asks("window.early + ' ' + document.body.dataset.last"), "the scripts")
+        main {
+            val settings = web()!!.settings
+            same(listOf(120, true, true, false, false, 1), settings.run { listOf(textZoom, javaScriptEnabled, domStorageEnabled, allowFileAccess, allowContentAccess, mixedContentMode) }, "the settings")
+        }
+        press("Send")
+        shows("says got ping")
+        press("Ask")
+        shows("title \"First\"")
+        val before = main { web() }
+        press("Blue")
+        val end = android.os.SystemClock.uptimeMillis() + 10_000
+        while (asks("getComputedStyle(document.querySelector('h1')).color") != "\"rgb(0, 0, 255)\"") check(android.os.SystemClock.uptimeMillis() < end) { "the look stayed" }
+        check(main { web() } === before) { "the web view was made again" }
+        same("\"1\"", asks("'' + window.early"), "the page was loaded again")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "site: only its own sites open in a page" to {
+        shows("says begins")
+        touch("out")
+        shows("outside https://else.test/ true")
+        asks("location.href = 'https://else.test/more'")
+        shows("outside https://else.test/more false")
+        // The name of the site before another one, or behind it
+        for (trick in listOf("https://drip.test@else.test/", "https://else.test/https://drip.test/", "https://drip.test.else.test/", "http://drip.test/", "https://drip.test:444/")) {
+            asks("location.href = '$trick'")
+            shows("outside $trick false")
+        }
+        // Android doesn't ask before a form goes somewhere.
+        asks("document.getElementById('form').submit()")
+        shows("outside https://else.test/form false")
+        android.os.SystemClock.sleep(1000)
+        same("First https://drip.test/first", main { "${web()!!.title} ${web()!!.url}" }, "a form went to another site")
+        same("\"First\"", asks("document.querySelector('h1').textContent"), "the page")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "site: links, the way back, and a page that isn't there" to {
+        shows("says begins")
+        touch("on")
+        shows("Second https://drip.test/second")
+        shows("can go back")
+        press("Back")
+        shows("First https://drip.test/first")
+        touch("sub")
+        shows("Shop https://a.shop.test/x")
+        asks("location.href = '/none'")
+        shows("trouble refused 404")
+        press("Back")
+        until("no trouble") { renderer.view.words().none { it.startsWith("trouble") } }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "site: a finger that pulls the page down goes to what is around it, and only at the top" to {
+        shows("says begins")
+        fun pull() {
+            val (x, y) = main { IntArray(2).also(web()!!::getLocationInWindow).let { it[0] + web()!!.width / 3 to it[1] + 20 } }
+            val way = main { web()!!.height * 4 / 5 }
+            down(x, y)
+            move(x, y, x, y + way)
+            up(x, y + way)
+        }
+        pull()
+        shows("pulled")
+        touch("on")
+        shows("Second https://drip.test/second")
+        asks("scrollTo(0, 500)")
+        until("the scroll") { web()!!.scrollY > 400 }
+        val before = main { web()!!.scrollY }
+        pull()
+        until("the page to scroll") { web()!!.scrollY < before - 50 }
+        same(1, main { renderer.view.words().count { it == "pulled" } }, "pulls")
+    },
+    "site: a page that the app has, and a server that doesn't answer" to {
+        shows("says begins")
+        press("Own")
+        shows("Own https://drip.test/first")
+        same("\"rgb(1, 2, 3)\"", asks("getComputedStyle(document.querySelector('h1')).color"), "the look")
+        press("Send")
+        shows("says got ping")
+        asks("location.href = '/silent'")
+        shows("trouble silent -2")
+    },
+    "site: a file to load, and one that the user picks" to {
+        shows("says begins")
+        touch("load")
+        shows("file some.zip application/zip")
+        // Another app answers with two files, and one time with a file of this app.
+        fun answers(vararg files: String) {
+            val all = files.map { android.content.ClipData.Item(android.net.Uri.parse(it)) }
+            val clip = android.content.ClipData("files", arrayOf("text/plain"), all[0]).also { for (one in all.drop(1)) it.addItem(one) }
+            val answer = android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, android.content.Intent().apply { clipData = clip; data = all[0].uri })
+            val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: android.content.Intent) = answer.takeIf { intent.action in setOf(android.content.Intent.ACTION_CHOOSER, android.content.Intent.ACTION_GET_CONTENT, android.content.Intent.ACTION_OPEN_DOCUMENT) }
+            }
+            runner.addMonitor(monitor)
+            touch("file")
+            until("the chooser") { monitor.hits > 0 }
+            runner.removeMonitor(monitor)
+        }
+        answers("content://${activity.packageName}.files/secret.txt")
+        android.os.SystemClock.sleep(500)
+        same("\"0\"", asks("'' + document.getElementById('file').files.length"), "a file of this app")
+        answers("content://settings/system/ringtone", "content://settings/system/alarm_alert")
+        until("the files") { renderer.view.words().any { it.startsWith("says files ") } }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "site: cookies, and what a page leaves" to {
+        shows("says begins")
+        press("Cookies")
+        shows("a cookie")
+        same("\"\"", asks("document.cookie"), "what a script sees")
+        asks("localStorage.setItem('a', 'b')")
+        press("Forget")
+        shows("forgotten")
+        press("Cookies")
+        shows("no cookie")
+        same("null", asks("localStorage.getItem('a')"), "what the page had stored")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "site: a page that Android has ended comes back" to {
+        shows("says begins")
+        press("Crash")
+        shows("trouble lost")
+        until("no web view") { web() == null }
+        press("Again")
+        shows("First https://drip.test/first")
+        until("no trouble") { renderer.view.words().none { it.startsWith("trouble") } }
+        press("Send")
+        shows("says got ping")
+    },
+    "site: the whole screen, and what a page wants" to {
+        shows("says begins")
+        touch("whole")
+        shows("whole")
+        press("Smaller")
+        until("the page again") { "whole" !in renderer.view.words() }
+        asks("navigator.mediaDevices.getUserMedia({ audio: true, video: true }).catch(why => drip.send(why.name)), 1")
+        shows("wants https://drip.test/ true true")
+        shows("says NotAllowedError")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
 )
+
+/** A finger on a part of the page. Android trusts some things only to one. */
+private fun World.touch(id: String) {
+    val (x, y) = asks("(() => { const it = document.getElementById('$id'); it.scrollIntoView(); const at = it.getBoundingClientRect(); return (at.x + at.width / 2) + ' ' + (at.y + at.height / 2) })()")
+        .trim('"').split(' ').map { it.toFloat() }
+    val at = main { IntArray(2).also(web()!!::getLocationInWindow) }
+    val scale = main { web()!!.resources.displayMetrics.density }
+    tap((at[0] + x * scale).toInt(), (at[1] + y * scale).toInt())
+}

@@ -6,6 +6,7 @@ android {
   always: java.lang.Integer, java.lang.Long, java.lang.Float, java.lang.Double, java.lang.Boolean, java.lang.Runnable
   always: java.util, java.text, java.io.ByteArrayInputStream, java.io.ByteArrayOutputStream
   always: android.os.Build, android.os.Bundle, android.net.Uri, android.view.View, android.view.ViewGroup
+  always: android.net.http.SslError
   always: android.graphics.Color, android.graphics.Rect, android.graphics.RectF, android.graphics.Point
   // These run other code, end the app or lead around this list
   never: java.lang.Class, java.lang.ClassLoader, java.lang.Runtime, java.lang.System, java.lang.Process, java.lang.ProcessBuilder, java.lang.Thread

@@ -4,7 +4,7 @@ import java.lang.reflect.Proxy
 
 /** Something of Android that the app fills in: what Android calls, and what a script wants done then. */
 internal class Listening(private val room: Room, private val listener: Listener) {
-    private val calls = listener.calls.associateBy { it.to }
+    private val calls = listener.calls.groupBy { it.to }
 
     val made: Any = Names.type(listener.type.also(room.rooms::may)).let { type ->
         if (type.isInterface) through(type) else Extended.all[listener.type]?.invoke(this)
@@ -23,7 +23,7 @@ internal class Listening(private val room: Room, private val listener: Listener)
 
     /** Android calls a function. [above] does what Android does without us. */
     fun called(name: String, inputs: Array<Any?>, type: Class<*>, above: () -> Any?): Any? {
-        val reply = calls[name] ?: return above()
+        val reply = calls[name]?.firstOrNull { fits(it, inputs) } ?: return above()
         // One that only hears doesn't change what happens.
         val only = reply.then.isEmpty() && reply.give == null && reply.ask == 0L
         val usual = if (only) above() else null
@@ -39,6 +39,11 @@ internal class Listening(private val room: Room, private val listener: Listener)
             val back = answer?.takeIf { it != Value.Nothing } ?: reply.give
             if (back == null || type == Void.TYPE) zero(type) else fit(room.work(back, inputs), type)
         } ?: zero(type)
+    }
+
+    private fun fits(reply: Reply, inputs: Array<Any?>): Boolean {
+        val test = reply.only_if ?: return true
+        return guard { room.work(test, inputs) } == true
     }
 
     private fun say(reply: Reply, inputs: Array<Any?>, number: Long) =

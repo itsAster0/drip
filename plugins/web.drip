@@ -1,0 +1,637 @@
+// Websites inside the app. All of it is Drip: `os` passes it on to Android's own web view, and `webkit` has the names of everything that it can do.
+// `docs/web.md` has the reasons.
+use os
+use webkit
+
+/// How a page is right now
+pub value type Now {
+  url: text = ""
+  title: text = ""
+  /// From 0 to 100, while it loads
+  progress: int = 0
+  loading: bool = true
+  /// There is something to see.
+  there: bool = false
+  /// `web.back` and `web.forward` have somewhere to go.
+  can_back: bool = false
+  can_forward: bool = false
+  trouble: Trouble? = nil
+}
+
+pub enum Trouble {
+  /// Nothing came from the server. `code` is Android's, such as -2 for a name that nobody knows and -8 for one that took too long.
+  Silent(code: int)
+  /// The server said that it can't, such as 404 or 503.
+  Refused(status: int)
+  /// The certificate is wrong. Nobody is asked whether to go on.
+  Unsafe
+  /// Android has ended the page to get its memory back. `web.reload` makes a new one.
+  Lost
+}
+
+/// A file that a page wants to give, for the plugin `downloads` or another one. `size` is -1 when nobody knows.
+pub value type File { url: text, name: text, mime: text, size: int }
+
+/// What a page wants from the phone, for `web.allow`. The app needs the permission for it too.
+pub value type Want {
+  /// Such as `https://example.com`
+  site: text
+  camera: bool = false
+  microphone: bool = false
+  location: bool = false
+  /// What Android calls the rest
+  other: [text] = []
+}
+
+/// What happens in a page
+pub enum Said {
+  Changed(now: Now)
+  /// Somebody wants to go to an address that may not open in here. `tapped` is false when no finger did it.
+  Outside(url: text, tapped: bool)
+  File(file: File)
+  /// What a script of the page sent with `drip.send(..)`. Anybody who can write into the page can send anything.
+  Message(words: text)
+  /// With `asks: true`. The page waits for `web.allow(want, yes)`.
+  Wants(want: Want)
+  /// Something of the page, such as a film, wants the whole screen. Show `web.whole()` for it, until this comes with `false`. The
+  /// page has to stay on the screen meanwhile.
+  Whole(yes: bool)
+}
+
+fn quiet(said: Said) { }
+fn deaf(it: os.Heard) { }
+fn plain(s: webkit.WebSettings) -> [os.Value] { [] }
+
+/// A page. `url` loads when it changes. **Only the site of `url` opens in it, and those in `inside`**, such as `shop.example.com`, `*.example.com` or
+/// `*` for any. Scripts, styles and messages are for these sites too. Everything is as Android has it, apart from what is safer: no files, no
+/// content of other apps, and nothing unsafe in a safe page.
+///
+/// | | |
+/// |---|---|
+/// | `headers` | For the first question, and not for what the page itself asks |
+/// | `html` | Shown in place of what `url` has. `url` then is the address that it seems to have |
+/// | `css` | Added to each page, and exchanged in the one that is open |
+/// | `first` | A script for each page, as early as Android can: before most scripts of the page, but it doesn't promise that |
+/// | `last` | A script for each page once it's loaded |
+/// | `scripts` | Without them, `css`, `first`, `last` and messages don't work either |
+/// | `messages` | The page gets `drip.send(words)` and `drip.hear(words => ..)`. The event `drip` of `window` says when they are there |
+/// | `settings` | All that Android's `WebSettings` has: `s => [s.set_text_zoom(120)]` |
+/// | `before` `also` | Any other steps before it loads, such as `web.cookie(..)`, and at the end. `web.of()` is the web view |
+/// | `client` `chrome` | Answers of your own to what Android calls. They come before those of this file for the same function |
+/// | `heard` | What these answers hear |
+/// | `gone` | Steps for when the page leaves the screen, such as `web.no_cookies()` |
+/// | `touch` | Whose the finger is. With `.Pulls` a `refresh` around it works |
+/// | `asks` | A page may ask for the camera, the microphone and the location. Without it, it gets none of them |
+/// | `name` | For `web.reload(name)` and the like. Two pages at the same time need two |
+pub view page(
+  url: text
+  name: text = "page"
+  inside: [text] = []
+  headers: [text: text] = [:]
+  html: text? = nil
+  css: text = ""
+  first: text = ""
+  last: text = ""
+  scripts: bool = true
+  messages: bool = false
+  settings: (webkit.WebSettings) -> [os.Value] = plain
+  before: [os.Value] = []
+  also: [os.Value] = []
+  client: [os.Reply] = []
+  chrome: [os.Reply] = []
+  heard: (os.Heard) -> nil = deaf
+  gone: [os.Value] = []
+  touch: os.Touch = .Own
+  asks: bool = false
+  said: (Said) -> nil = quiet
+) {
+  state now = Now { }
+  /// The address with a wrong certificate. Android tells of it twice.
+  state unsafe = ""
+  /// The address that failed. Android can tell of that before it says that the page begins.
+  state failed = ""
+  on Os.heard { it =>
+    if it.name == name && it.call == PLAYED {
+      if let played = played[name] {
+        if let .Changed(new) = played { now = new }
+        said(played)
+      }
+    }
+  }
+  if !lost.has(name) {
+    let p = webkit.new_web_view(.Here).keep_web_view(name)
+    let s = p.get_settings()
+    let sites = Sites { rule: rule(url, inside) }
+    let early = "{if messages { line() } else { "" }}{styled(css)}{once("first", first)}"
+    let calls = Calls { name, sites, early, last: once("last", last), messages }
+    let begin = [
+      s.set_java_script_enabled(scripts)
+      s.set_dom_storage_enabled(true)
+      s.set_allow_file_access(false)
+      s.set_allow_content_access(false)
+      s.set_mixed_content_mode(webkit.MIXED_CONTENT_NEVER_ALLOW)
+    ]
+    let hears = [
+      p.set_web_view_client(webkit.web_view_client_with(
+        name,
+        joined([[calls.guard()], client, calls.client()])
+      ))
+      p.set_web_chrome_client(webkit.web_chrome_client_with(name, joined([chrome, calls.chrome()])).it)
+      p.set_download_listener(calls.files().it)
+      // For the page that is open, when it's another one than before.
+      sites.only(p.get_url(), run_in(p, styled(css)))
+    ]
+    os.place(
+      p.it,
+      steps: joined([begin, settings(s), hears, before, [load(p, url, headers, with(html, early))], also]),
+      gone: joined([[p.stop_loading()], gone, [p.destroy()]]),
+      touch:,
+      heard: it => {
+        let call = it.call.split("(")[0]
+        let was = now
+        if call == "onReceivedSslError" { unsafe = words(it, 0) }
+        now = after(was, call, it, unsafe, failed)
+        if call.starts("onReceived") && call.ends("Error") && yes(it, 0) { failed = words(it, 1) }
+        if call == "onPageFinished" { failed = "" }
+        if call == "onRenderProcessGone" { lost[name] = true }
+        if now != was { said(.Changed(now:)) }
+        if call == "shouldOverrideUrlLoading" || call == "shouldInterceptRequest" && it.number == 0 {
+          said(.Outside(url: words(it, 0), tapped: yes(it, 1)))
+        } else if call == "onDownloadStart" {
+          said(.File(
+            file: File { url: words(it, 0), name: words(it, 1), mime: words(it, 2), size: number(it, 3) }
+          ))
+        } else if call == "onMessage" {
+          said(.Message(words: words(it, 0)))
+        } else if call == "onShowCustomView" {
+          said(.Whole(yes: true))
+        } else if call == "onHideCustomView" {
+          said(.Whole(yes: false))
+        } else if call == "onShowFileChooser" {
+          choose(name)
+        } else if call == "onPermissionRequest" {
+          let asked = texts(it, 1)
+          let want = Want {
+            site: words(it, 0)
+            camera: asked.has(CAMERA)
+            microphone: asked.has(MICROPHONE)
+            other: asked.filter(one => one != CAMERA && one != MICROPHONE)
+          }
+          if asks { said(.Wants(want:)) } else { allow(want, false, name) }
+        } else if call == "onGeolocationPermissionsShowPrompt" {
+          let want = Want { site: words(it, 0), location: true }
+          if asks { said(.Wants(want:)) } else { allow(want, false, name) }
+        } else if it.number > 0 || !CALLS.has(call) {
+          heard(it)
+        }
+      }
+    )
+  }
+}
+
+/// How the page is after Android has called this
+fn after(was: Now, call: text, it: os.Heard, unsafe: text, failed: text) -> Now {
+  if call == "onPageStarted" {
+    let trouble = if words(it, 0) == failed { was.trouble } else { nil }
+    return Now { ..was, url: words(it, 0), loading: true, progress: 0, trouble }
+  }
+  if call == "onPageCommitVisible" { return Now { ..was, there: true } }
+  if call == "onPageFinished" { return moved(Now { ..was, loading: false, progress: 100, there: true }, it) }
+  if call == "doUpdateVisitedHistory" { return moved(was, it) }
+  if call == "onReceivedTitle" { return Now { ..was, title: words(it, 0) } }
+  if call == "onProgressChanged" { return Now { ..was, progress: number(it, 0) } }
+  if call == "onReceivedError" && yes(it, 0) {
+    // What is wrong with the certificate is told, and not the error that comes of it.
+    let trouble: Trouble = if words(it, 1) == unsafe { .Unsafe } else { .Silent(code: number(it, 2)) }
+    return Now { ..was, loading: false, trouble }
+  }
+  if call == "onReceivedHttpError" && yes(it, 0) {
+    return Now { ..was, trouble: .Refused(status: number(it, 2)) }
+  }
+  if call == "onRenderProcessGone" { return Now { ..was, loading: false, there: false, trouble: .Lost } }
+  return was
+}
+
+fn joined<T>(lists: [[T]]) -> [T] {
+  var all: [T] = []
+  for list in lists {
+    for one in list { all.push(one) }
+  }
+  return all
+}
+
+/// What this file itself hears
+let CALLS = [
+  "onPageStarted"
+  "onPageCommitVisible"
+  "onPageFinished"
+  "doUpdateVisitedHistory"
+  "onReceivedTitle"
+  "onProgressChanged"
+  "onReceivedError"
+  "onReceivedHttpError"
+  "onReceivedSslError"
+  "onRenderProcessGone"
+]
+
+let CAMERA = "android.webkit.resource.VIDEO_CAPTURE"
+let MICROPHONE = "android.webkit.resource.AUDIO_CAPTURE"
+
+/// What a page has put over the whole screen, after `.Whole(yes: true)`
+pub view whole(name: text = "page") {
+  os.place(os.kept("{name} whole"), touch: .Own)
+}
+
+/// The pages that Android has ended
+state lost: [text: bool] = [:]
+
+// What an app can tell a page. Without one with that name on the screen, nothing happens.
+
+/// The web view itself, for all that isn't here: `Os.tell([web.of().zoom_in()])`
+pub fn of(name: text = "page") -> webkit.WebView { webkit.kept_web_view(name) }
+
+pub fn back(name: text = "page") { Os.tell([of(name).go_back()]) }
+pub fn forward(name: text = "page") { Os.tell([of(name).go_forward()]) }
+pub fn stop(name: text = "page") { Os.tell([of(name).stop_loading()]) }
+
+/// Loads the open page again, also after `.Lost`
+pub fn reload(name: text = "page") {
+  if lost.has(name) { lost.remove(name) } else { Os.tell([of(name).reload()]) }
+}
+
+/// Goes to another address. Nobody looks whether it's one of `inside`, because the app says it and not the page.
+pub fn open(url: text, name: text = "page") { Os.tell([of(name).load_url(url)]) }
+
+/// Runs a script in the open page, and gives what it gives, as JSON
+pub fn run(script: text, name: text = "page") -> text! {
+  let answer = webkit.value_callback_with("", [webkit.when_on_receive_value(it => os.Does { hear: [it] })])
+  let got = timeout(10s) { Os.hear([of(name).evaluate_javascript(script, answer.it)]) } else fail
+  return os.as_text(got.get(0) ?? .Nothing) ?? "null"
+}
+
+/// Sends words to the page, for `drip.hear(words => ..)` in it. It needs `messages: true`.
+pub fn send(words: text, name: text = "page") {
+  Os.tell([ours(name).post_message(webkit.new_web_message(words))])
+}
+
+/// Marks these words in the page. "" takes the marks away.
+pub fn mark(words: text, name: text = "page") {
+  Os.tell([if words == "" { of(name).clear_matches() } else { of(name).find_all_async(words) }])
+}
+pub fn mark_next(forward: bool = true, name: text = "page") { Os.tell([of(name).find_next(forward)]) }
+
+/// Ends what the page has put over the whole screen
+pub fn leave_whole(name: text = "page") {
+  Os.tell([webkit.kept_custom_view_callback("{name} whole end").on_custom_view_hidden()])
+}
+
+/// The answer to `.Wants`. The user has to have allowed it to the app before, such as with `Permission.ask(..)`.
+pub fn allow(want: Want, yes: bool, name: text = "page") {
+  if want.location {
+    Os.tell([webkit.kept_callback("{name} place").invoke(want.site, yes, false)])
+    return
+  }
+  let request = webkit.kept_permission_request("{name} wants")
+  var all = want.other
+  if want.camera { all.push(CAMERA) }
+  if want.microphone { all.push(MICROPHONE) }
+  Os.tell([if yes { request.grant(all) } else { request.deny() }])
+}
+
+// Cookies and what else pages leave on the phone. All pages of the app share them.
+
+/// A cookie as a server writes it, such as `id=1; Path=/; Secure; HttpOnly`, as a step for `before`
+pub fn cookie(url: text, words: private text) -> os.Value {
+  return os.call(
+    webkit.get_instance().it,
+    "android.webkit.CookieManager.setCookie(java.lang.String,java.lang.String)",
+    [.Words(url), .Secret(words)]
+  )
+}
+
+/// What a server at this address gets
+pub fn cookies(url: text) -> private text! {
+  let got = Os.run([os.hide(webkit.get_instance().get_cookie(url))]) else fail
+  if let .Secret(all) = got[0] { return all }
+  return ""
+}
+
+/// Takes all cookies away, as a step for `gone`
+pub fn no_cookies() -> os.Value { webkit.get_instance().remove_all_cookies(.Nothing) }
+
+/// Takes everything away that pages have left: cookies, what they stored, files, and words of forms. For signing out.
+pub fn forget() -> nil! {
+  let done = webkit.value_callback_with("", [webkit.when_on_receive_value(it => os.Does { hear: [it] })])
+  // Only a web view can empty the files that all of them share. This one is never on the screen.
+  let view = webkit.new_web_view(.App).keep_web_view("web forgets")
+  let database = webkit.web_view_database_get_instance(.App)
+  Os.run([
+    view.clear_cache(true),
+    view.clear_form_data(),
+    view.destroy(),
+    os.drop("web forgets"),
+    webkit.web_storage_get_instance().delete_all_data(),
+    database.clear_http_auth_username_password()
+  ]) else fail
+  timeout(10s) { Os.hear([webkit.get_instance().remove_all_cookies(done.it)]) } else fail
+  Os.run([webkit.get_instance().flush()]) else fail
+}
+
+// The files that a page asks for.
+
+fn choose(name: text) {
+  let answer = webkit.kept_value_callback("{name} files")
+  let files = os.make(
+    "android.webkit.WebChromeClient$FileChooserParams.parseResult(int,android.content.Intent)",
+    [.Input(0), .Input(1)]
+  )
+  // Without an answer, the page would never ask again.
+  Os.open(os.kept("{name} chooser"), then: [answer.on_receive_value(files)]) else {
+    Os.tell([answer.on_receive_value(.Nothing)])
+    return
+  }
+}
+
+// What Android calls.
+
+type Calls { name: text, sites: Sites, early: text, last: text, messages: bool }
+
+fn run_in(p: webkit.WebView, script: text) -> os.Value { p.evaluate_javascript(script, .Nothing) }
+
+fn load(p: webkit.WebView, url: text, headers: [text: text], html: text?) -> os.Value {
+  if let own = html { return p.load_data_with_base_url(url, own, "text/html", "utf-8", url) }
+  if headers.len == 0 { return p.load_url(url) }
+  var all: [text: os.Value] = [:]
+  for name, value in headers { all[name] = .Words(value) }
+  return p.load_url_additional_http_headers(url, .Pairs(all))
+}
+
+/// Whether the page itself would go to another site. What a frame inside of it shows is up to the page.
+fn leaves(c: Calls, request: webkit.WebResourceRequest) -> os.Value {
+  let url = request.web_resource_request_get_url().it
+  return os.pick(request.is_for_main_frame(), os.isnt(c.sites.may_stay(url)), .Yes(false))
+}
+
+/// Android doesn't ask before a form goes to another site, only when it gets the answer from there. With 204 the page stays as it is.
+fn guard(c: Calls) -> os.Reply {
+  return webkit.when_should_intercept_request_view_request((it, request) => os.Does {
+    only_if: c.leaves(request)
+    give: webkit.new_web_resource_response_status_code_reason_phrase_response_headers(
+      "text/plain",
+      "utf-8",
+      204,
+      "No Content",
+      .Pairs([:]),
+      os.make("java.io.ByteArrayInputStream.new(byte[])", [.Words("")])
+    ).it
+    hear: [as_words(request.web_resource_request_get_url().it), .Yes(false)]
+  })
+}
+
+/// A page that the app has itself gets its scripts right with it, so they are there before its own.
+fn with(html: text?, early: text) -> text? {
+  let own = html else { return nil }
+  let script = "<script>{early.replace("</", "<\\/")}</script>"
+  let head = own.find("<head>")
+  if let at = head { return "{own.slice(0, at + 6)}{script}{own.slice(at + 6, own.len)}" }
+  if own.lower().starts("<!doctype") {
+    let end = own.find(">") ?? 0
+    return "{own.slice(0, end + 1)}{script}{own.slice(end + 1, own.len)}"
+  }
+  return "{script}{own}"
+}
+
+fn client(c: Calls) -> [os.Reply] {
+  return [
+    webkit.when_on_page_started((it, url, icon) => os.Does {
+      then: [
+        // For whatever came past the guard
+        os.pick(c.sites.may_stay(url), .Nothing, it.load_url("about:blank"))
+        c.sites.only(url, run_in(it, c.early))
+      ]
+      hear: [url]
+    })
+    webkit.when_on_page_commit_visible((it, url) => os.Does {
+      then: joined([[c.sites.only(url, run_in(it, c.early))], c.connect(it, url)])
+      hear: []
+    })
+    webkit.when_on_page_finished((it, url) => os.Does {
+      then: joined([[c.sites.only(url, run_in(it, "{c.early}{c.last}"))], c.connect(it, url)])
+      hear: [url, it.get_title(), it.can_go_back(), it.can_go_forward()]
+    })
+    webkit.when_do_update_visited_history((it, url, again) => os.Does {
+      hear: [url, it.get_title(), it.can_go_back(), it.can_go_forward()]
+    })
+    webkit.when_should_override_url_loading_view_request((it, request) => {
+      let url = request.web_resource_request_get_url().it
+      return os.Does {
+        only_if: c.leaves(request),
+        give: .Yes(true),
+        hear: [as_words(url), request.has_gesture()]
+      }
+    })
+    webkit.when_on_received_error_view_request_error((it, request, error) => os.Does {
+      hear: [
+        request.is_for_main_frame()
+        as_words(request.web_resource_request_get_url().it)
+        error.get_error_code()
+      ]
+    })
+    webkit.when_on_received_http_error((it, request, response) => os.Does {
+      hear: [
+        request.is_for_main_frame()
+        as_words(request.web_resource_request_get_url().it)
+        response.get_status_code()
+      ]
+    })
+    webkit.when_on_received_ssl_error((it, handler, error) => os.Does {
+      then: [handler.cancel()]
+      hear: [error.ssl_error_get_url()]
+    })
+    // Without this, Android would end the app together with the page.
+    webkit.when_on_render_process_gone((it, detail) => os.Does { hear: [], give: .Yes(true) })
+  ]
+}
+
+fn chrome(c: Calls) -> [os.Reply] {
+  return [
+    webkit.when_on_progress_changed((it, percent) => os.Does { hear: [percent] })
+    webkit.when_on_received_title((it, title) => os.Does { hear: [title] })
+    webkit.when_on_show_file_chooser((it, files, wants) => os.Does {
+      then: [os.renew("{c.name} files", files.it), os.renew("{c.name} chooser", wants.create_intent())]
+      hear: []
+      give: .Yes(true)
+    })
+    webkit.when_on_permission_request(request => os.Does {
+      then: [os.renew("{c.name} wants", request.it)]
+      hear: [as_words(request.get_origin().it), request.get_resources()]
+    })
+    webkit.when_on_geolocation_permissions_show_prompt((site, answer) => os.Does {
+      then: [os.renew("{c.name} place", answer.it)]
+      hear: [site]
+    })
+    webkit.when_on_show_custom_view_view_callback((it, end) => os.Does {
+      then: [os.renew("{c.name} whole", it), os.renew("{c.name} whole end", end.it)]
+      hear: []
+    })
+    webkit.when_on_hide_custom_view(() => os.Does {
+      then: [os.drop("{c.name} whole"), os.drop("{c.name} whole end")]
+      hear: []
+    })
+  ]
+}
+
+fn files(c: Calls) -> webkit.DownloadListener {
+  return webkit.download_listener_with(
+    c.name,
+    [
+      webkit.when_on_download_start((url, agent, says, mime, size) => os.Does {
+        hear: [
+          url
+          os.make(
+            "android.webkit.URLUtil.guessFileName(java.lang.String,java.lang.String,java.lang.String)",
+            [url, says, mime]
+          )
+          mime
+          size
+        ]
+      })
+    ]
+  )
+}
+
+// Messages. A page gets one end of a line. Unlike an object that Android puts into every frame, it only gets to the page itself, and only on the
+// sites of `inside`.
+
+fn ours(name: text) -> webkit.WebMessagePort {
+  webkit.WebMessagePort { it: os.item(os.kept("{name} line"), 0) }
+}
+
+fn connect(c: Calls, p: webkit.WebView, url: os.Value) -> [os.Value] {
+  if !c.messages { return [] }
+  let line = "{c.name} line"
+  let hears = webkit.web_message_callback_with(
+    c.name,
+    [webkit.when_on_message((port, message) => os.Does { hear: [message.web_message_get_data()] })]
+  )
+  let theirs = webkit.new_web_message_ports("drip", .Many([os.item(os.kept(line), 1)]))
+  let origin = os.call(
+    as_words(url),
+    "java.lang.String.replaceFirst(java.lang.String,java.lang.String)",
+    [.Words("(?s)^([a-z]+://[^/?#]+).*$"), .Words("$1")]
+  )
+  let goal = webkit.Uri { it: os.make("android.net.Uri.parse(java.lang.String)", [origin]) }
+  return [
+    c.sites.only(url, os.renew(line, p.create_web_message_channel()))
+    c.sites.only(url, ours(c.name).set_web_message_callback(hears))
+    c.sites.only(url, p.post_web_message(theirs, goal))
+  ]
+}
+
+/// Until the line is there and somebody hears, a few messages wait. A newer line takes the place of the one before.
+fn line() -> text {
+  return [
+    "(() => \{"
+    "if (window.drip || window !== window.top) return;"
+    "let port = null;"
+    "const early = [], late = [], hears = [];"
+    "const drip = \{"
+    "send(words) \{ words = typeof words === 'string' ? words : JSON.stringify(words); if (port) port.postMessage(words); else if (early.length < 100) early.push(words); },"
+    "hear(run) \{ hears.push(run); late.splice(0).forEach(it => run(it)); }"
+    "};"
+    "Object.defineProperty(window, 'drip', \{ value: Object.freeze(drip) });"
+    "addEventListener('message', event => \{"
+    "// One that Android sends has no source. A frame can't pass for it."
+    "if (event.data !== 'drip' || event.source || !event.ports.length) return;"
+    "event.stopImmediatePropagation();"
+    "port = event.ports[0];"
+    "port.onmessage = it => \{ if (hears.length) hears.forEach(run => run(it.data)); else if (late.length < 100) late.push(it.data); };"
+    "early.splice(0).forEach(it => port.postMessage(it));"
+    "}, true);"
+    "dispatchEvent(new Event('drip'));"
+    "})();"
+  ].join("\n")
+}
+
+fn styled(css: text) -> text {
+  return "(() => \{ let it = document.getElementById('drip-css'); if (!it) \{ it = document.createElement('style'); it.id = 'drip-css'; (document.head || document.documentElement).append(it) } it.textContent = {quoted(css)} })();"
+}
+
+/// Android tells of a page more than once.
+fn once(name: text, script: text) -> text {
+  if script == "" { return "" }
+  return "(() => \{ if (window.__drip_{name}) return; window.__drip_{name} = true; {script}\n})();"
+}
+
+/// As a text of JavaScript
+fn quoted(words: text) -> text {
+  let plain = words.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+  return "\"{plain.replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")}\""
+}
+
+// Which sites open in a page. The bridge looks right there, because Android waits for the answer.
+
+type Sites { rule: text }
+
+fn as_words(it: os.Value) -> os.Value { os.make("java.lang.String.valueOf(java.lang.Object)", [it]) }
+
+fn fits(url: os.Value, rule: text) -> os.Value {
+  os.call(as_words(url), "java.lang.String.matches(java.lang.String)", [.Words(rule)])
+}
+
+fn has(sites: Sites, url: os.Value) -> os.Value { fits(url, sites.rule) }
+fn only(sites: Sites, url: os.Value, step: os.Value) -> os.Value { os.pick(sites.has(url), step, .Nothing) }
+/// What the app shows itself has no server.
+fn may_stay(sites: Sites, url: os.Value) -> os.Value { fits(url, "{sites.rule}|about:blank|data:.*") }
+
+/// The whole address has to fit, so neither a name before the site nor one behind it passes for it.
+fn rule(url: text, inside: [text]) -> text {
+  let sites = joined([[url], inside]).map(it => site(it)).join("|")
+  return "(?s)({sites})([/?#].*)?"
+}
+
+fn site(it: text) -> text {
+  let is_plain = it.starts("http://")
+  let host = (it.split("://").get(1) ?? it).split("/")[0].split("?")[0].split("#")[0].lower()
+  let part = "[^/?#@:\\\\\\s]+"
+  let named = if host == "*" {
+    "{part}(:[0-9]+)?"
+  } else if host.starts("*.") {
+    "{part}[.]{host.slice(2, host.len).replace(".", "[.]")}"
+  } else {
+    host.replace(".", "[.]")
+  }
+  return "{if is_plain { "http" } else { "https" }}://{named}"
+}
+
+// What was heard.
+
+fn value(it: os.Heard, at: int) -> os.Value { it.values.get(at) ?? .Nothing }
+fn words(it: os.Heard, at: int) -> text { os.as_text(value(it, at)) ?? "" }
+fn number(it: os.Heard, at: int) -> int { os.as_int(value(it, at)) ?? 0 }
+fn yes(it: os.Heard, at: int) -> bool { os.as_bool(value(it, at)) ?? false }
+fn texts(it: os.Heard, at: int) -> [text] {
+  if let .Many(all) = value(it, at) { return all.map(one => os.as_text(one) ?? "") }
+  return []
+}
+
+fn moved(now: Now, it: os.Heard) -> Now {
+  return Now {
+    ..now
+    url: words(it, 0)
+    title: words(it, 1)
+    can_back: yes(it, 2)
+    can_forward: yes(it, 3)
+  }
+}
+
+// For tests. A test has no web view, so it says what one would.
+
+let PLAYED = "played"
+state played: [text: Said] = [:]
+
+/// Only for tests: `happen(Os.heard, web.play(.Outside(url: "https://a.com", tapped: true)))`
+pub fn play(said: Said, name: text = "page") -> os.Heard {
+  played[name] = said
+  return os.Heard { name, call: PLAYED, values: [], number: 0 }
+}

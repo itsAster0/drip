@@ -533,56 +533,33 @@ pub effect Wires {
     fn every_name_is_known() {
         let mut plugins = read("crates/drip-compiler/tests/plugins");
         // `tests/plugins/background.drip` is a stub without `Jobs`, so skip `outbox` here (it uses the real `background`).
+        // `web` and `webkit` need `os`, and have a test of their own.
         for (name, text) in read("plugins") {
-            if name != "outbox" && !plugins.iter().any(|it| it.0 == name) {
+            if !["outbox", "web", "webkit"].contains(&&*name)
+                && !plugins.iter().any(|it| it.0 == name)
+            {
                 plugins.push((name, text));
             }
         }
         plugins.push(("net".to_string(), NET.to_string()));
-        let mut missing = vec![];
-        for own in apps() {
-            let all: Vec<_> = std::iter::once(&own).chain(&plugins).collect();
-            let mut sources: Vec<Source> = vec![];
-            for (name, text) in all.iter().copied() {
-                let plugin = !sources.is_empty();
-                // One of the apps has the name of a plugin.
-                let name = if plugin { name } else { "main" };
-                sources.push(Source { name, text, plugin });
-            }
-            noted(&sources, &[], Which::All, |noted| {
-                for named in &noted.names {
-                    let text = &sources[named.file].text[named.span.start..named.span.end];
-                    if let Some((file, span)) = named.place
-                        && span != Span::default()
-                    {
-                        let made = &noted.c.texts[file][span.start..span.end];
-                        // `App.wide` is `app_wide`, and `outing` is made from `Outing`.
-                        let same = made == text || made.to_lowercase() == text.replace('_', "");
-                        if !same && !made.ends_with(&format!("_{text}")) {
-                            missing.push(format!("{}: `{text}` is `{made}`", all[named.file].0));
-                        }
-                    }
-                }
-                for (file, source) in sources.iter().enumerate() {
-                    let words = names_in(source.text);
-                    for it in noted.names.iter().filter(|it| it.file == file) {
-                        // The compiler writes code too, as if it stood where something else does. `in` is a word that an input can have.
-                        let text = &source.text[it.span.start..it.span.end];
-                        if text != "in" && !words.iter().any(|word| word.1 == it.span) {
-                            missing.push(format!("{}: `{text}` is no name", source.name));
-                        }
-                    }
-                    for (text, span) in words {
-                        let there = |it: &Named| it.file == file && it.span == span;
-                        if !WORDS.contains(&&*text) && !noted.names.iter().any(there) {
-                            let line = source.text[..span.start].matches('\n').count();
-                            let line = source.text.lines().nth(line).unwrap_or("");
-                            missing.push(format!("{}: `{text}` in {}", source.name, line.trim()));
-                        }
-                    }
-                }
-            });
-        }
+        all_known(&apps(), &plugins);
+    }
+
+    #[test]
+    fn every_name_of_the_bridge_is_known() {
+        let mut plugins = read("plugins/os");
+        plugins.retain(|it| it.0 == "os");
+        let own = |it: &(String, String)| ["web", "webkit"].contains(&&*it.0);
+        plugins.extend(read("plugins").into_iter().filter(own));
+        assert_eq!(plugins.len(), 3);
+        let mut app = read("android/demo");
+        app.retain(|it| it.0 == "site");
+        assert_eq!(app.len(), 1);
+        all_known(&app, &plugins);
+    }
+
+    fn all_known(apps: &[(String, String)], plugins: &[(String, String)]) {
+        let mut missing: Vec<_> = apps.iter().flat_map(|it| unknown(it, plugins)).collect();
         missing.sort();
         missing.dedup();
         assert!(
@@ -591,6 +568,53 @@ pub effect Wires {
             missing.len(),
             missing.join("\n")
         );
+    }
+
+    /// The names in an app and in its plugins that mean nothing, or whose place has another name.
+    fn unknown(own: &(String, String), plugins: &[(String, String)]) -> Vec<String> {
+        let mut missing = vec![];
+        let all: Vec<_> = std::iter::once(own).chain(plugins).collect();
+        let mut sources: Vec<Source> = vec![];
+        for (name, text) in all.iter().copied() {
+            let plugin = !sources.is_empty();
+            // One of the apps has the name of a plugin.
+            let name = if plugin { name } else { "main" };
+            sources.push(Source { name, text, plugin });
+        }
+        noted(&sources, &[], Which::All, |noted| {
+            for named in &noted.names {
+                let text = &sources[named.file].text[named.span.start..named.span.end];
+                if let Some((file, span)) = named.place
+                    && span != Span::default()
+                {
+                    let made = &noted.c.texts[file][span.start..span.end];
+                    // `App.wide` is `app_wide`, and `outing` is made from `Outing`.
+                    let same = made == text || made.to_lowercase() == text.replace('_', "");
+                    if !same && !made.ends_with(&format!("_{text}")) {
+                        missing.push(format!("{}: `{text}` is `{made}`", all[named.file].0));
+                    }
+                }
+            }
+            for (file, source) in sources.iter().enumerate() {
+                let words = names_in(source.text);
+                for it in noted.names.iter().filter(|it| it.file == file) {
+                    // The compiler writes code too, as if it stood where something else does. `in` is a word that an input can have.
+                    let text = &source.text[it.span.start..it.span.end];
+                    if text != "in" && !words.iter().any(|word| word.1 == it.span) {
+                        missing.push(format!("{}: `{text}` is no name", source.name));
+                    }
+                }
+                for (text, span) in words {
+                    let there = |it: &Named| it.file == file && it.span == span;
+                    if !WORDS.contains(&&*text) && !noted.names.iter().any(there) {
+                        let line = source.text[..span.start].matches('\n').count();
+                        let line = source.text.lines().nth(line).unwrap_or("");
+                        missing.push(format!("{}: `{text}` in {}", source.name, line.trim()));
+                    }
+                }
+            }
+        });
+        missing
     }
 
     fn names_in(text: &str) -> Vec<(String, Span)> {

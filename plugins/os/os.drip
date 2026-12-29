@@ -38,7 +38,7 @@ pub type Keep { name: text, make: Value = .Nothing, anew: bool = false }
 pub type Listener { type: text, name: text = "", calls: [Reply] }
 
 /// What happens when Android calls `to`, such as `onPageFinished(android.webkit.WebView,java.lang.String)`. One that only has `hear` does what
-/// Android does besides.
+/// Android does besides. Of several for the same function, the first one counts whose `only_if` is true or that has none.
 pub type Reply {
   to: text
   /// Done right there
@@ -49,10 +49,18 @@ pub type Reply {
   give: Value? = nil
   /// So long Android waits for `Os.reply` before it gets `give`. On the main thread nothing on the screen moves meanwhile, so keep it short.
   ask: duration = 0ms
+  /// Worked out first, from what Android gave
+  only_if: Value? = nil
 }
 
 /// What a `Reply` does, without the function that it's for. The files that `drip android` writes take one.
-pub type Does { then: [Value] = [], hear: [Value]? = nil, give: Value? = nil, ask: duration = 0ms }
+pub type Does {
+  then: [Value] = []
+  hear: [Value]? = nil
+  give: Value? = nil
+  ask: duration = 0ms
+  only_if: Value? = nil
+}
 
 /// What a listener heard. `number` is for `Os.reply`, and 0 when Android doesn't wait.
 pub type Heard { name: text, call: text, values: [Value], number: int }
@@ -68,6 +76,13 @@ pub effect Os {
   run(steps: [Value], apart: bool = false) -> [Value]!
   /// The same without waiting. What fails is told to the developer, and the next step goes on.
   tell(steps: [Value], apart: bool = false)
+  /// Does the steps, and waits for the first thing that a listener in them hears. For what Android answers later. Put a `timeout` around it when
+  /// Android may never answer.
+  hear(steps: [Value], apart: bool = false) -> [Value]!
+  /// Opens a screen of Android or of another app with this `Intent`. When it closes, `then` is done and gives what each one gave: `.Input(0)` is the
+  /// number of the answer, which is -1 when all went well, and `.Input(1)` its `Intent`, or nothing. An answer that leads to a file of this app
+  /// itself is taken as none, because another app wrote it.
+  open(intent: Value, then: [Value] = []) -> [Value]!
   /// The answer that a `Reply` with `ask` waits for
   reply(number: int, give: Value)
   /// What a listener heard that no view has made
@@ -78,9 +93,27 @@ answer Os
 
 fn quiet(it: Heard) { }
 
-/// A view of Android. `steps` run when it's made, and later each step that wasn't there before. `gone` runs when it leaves the screen.
-pub view place(root: Value, steps: [Value] = [], gone: [Value] = [], heard: (Heard) -> nil = quiet) {
-  phone("Place", root:, steps:, gone:, heard:, width: .fill, height: .fill)
+/// Whose a finger on a view of Android is
+pub enum Touch {
+  /// A scroll around it takes the finger when it goes its way.
+  Shared
+  /// All of it is the view's.
+  Own
+  /// It's the view's, but one that pulls down while the view is at its top goes to what is around it, such as a `refresh`.
+  Pulls
+}
+
+/// A view of Android. `steps` run when it's made, and later each step that wasn't there before. `gone` runs when it leaves the screen. Another
+/// `turn` makes it anew.
+pub view place(
+  root: Value
+  steps: [Value] = []
+  gone: [Value] = []
+  touch: Touch = .Shared
+  turn: int = 0
+  heard: (Heard) -> nil = quiet
+) {
+  phone("Place", root:, steps:, gone:, touch:, turn:, heard:, width: .fill, height: .fill)
 }
 
 /// Something that was kept under this name
@@ -101,7 +134,9 @@ pub fn maybe(it: text?) -> Value {
   if let words = it { return .Words(words) }
   return .Nothing
 }
-pub fn reply_to(to: text, does: Does) -> Reply { Reply { to, then: does.then, hear: does.hear, give: does.give, ask: does.ask } }
+pub fn reply_to(to: text, does: Does) -> Reply {
+  Reply { to, then: does.then, hear: does.hear, give: does.give, ask: does.ask, only_if: does.only_if }
+}
 
 /// One of two, worked out by the bridge. Only the one that is picked is looked at.
 pub fn pick(test: Value, yes: Value, no: Value) -> Value { own("pick", [test, yes, no]) }
@@ -146,5 +181,13 @@ test answer Os {
     return steps.map(_ => Value.Nothing)
   }
   tell(steps: [Value], apart: bool) { for step in steps { told.push(step) } }
+  hear(steps: [Value], apart: bool) -> [Value]! {
+    for step in steps { told.push(step) }
+    return [.Nothing]
+  }
+  open(intent: Value, then: [Value]) -> [Value]! {
+    told.push(intent)
+    return then.map(_ => Value.Nothing)
+  }
   reply(number: int, give: Value) { told.push(give) }
 }

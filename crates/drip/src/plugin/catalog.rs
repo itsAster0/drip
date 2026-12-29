@@ -259,6 +259,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "web",
+        about: "Websites in the app, with their look, scripts, cookies and messages",
+        deps: &["os"],
+        extras: &["webkit.drip"],
+        notes: &["The app allows it with `settings os { allow: \"android.webkit\" }` in app.drip"],
+    },
+    Spec {
         name: "widgets",
         about: "Widgets on the home screen, drawn from ordinary views",
         deps: &[],

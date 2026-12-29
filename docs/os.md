@@ -7,7 +7,7 @@ as a web view with its settings, changes over the air.
 |---|---|---|
 | [1](#1-the-trial) | The bridge, tried with a web view | done |
 | [2](#2-types-from-android) | Types written from Android's own classes | done |
-| [3](#3-the-plugin-web) | The plugin `web`, all in Drip | |
+| [3](#3-the-plugin-web) | The plugin [`web`](web.md), all in Drip | done |
 | [4](#4-an-app-moves-over) | An app moves over, with one new base APK | |
 | [5](#5-our-own-plugins) | Our own plugins, without fixed values in Kotlin | |
 | [6](#6-plugins-from-other-repositories) | Plugins from other repositories | |
@@ -46,6 +46,8 @@ let title = Os.run([page.get_title()]) else { return }
 - **Steps go together.** All of a `tell` run in one go on the main thread, so 40 settings aren't 40 trips. `run` waits and gives what
   each step gave.
 - **A view does only what changed.** Its steps run in order when it's made. After that, a step that is the same as before isn't done again.
+- **`Os.hear` waits for what Android answers later**, such as the result of a script in a page. `Os.open` opens a screen of another app and does its steps
+  with what comes back.
 - **What a view keeps goes with it.** What an event keeps stays until `drop` or until the engine ends.
 
 ### The types
@@ -75,7 +77,7 @@ web_view.web_view_client_with("page", [
 ])
 ```
 
-For each function, the description says four things:
+For each function, the description says up to five things:
 
 | | |
 |---|---|
@@ -83,6 +85,7 @@ For each function, the description says four things:
 | `hear` | Which values the script gets, worked out right there. So no object of Android goes to the script, and none is kept by accident |
 | `give` | What Android gets back |
 | `ask` | How long Android waits for an answer of the script. After that it gets `give` |
+| `only_if` | A test on what Android gave. The first description whose test is true counts, so a guard can stand before the others |
 
 - **Prefer `give` to `ask`:** Android waits on the main thread for most of them, and then nothing on the screen moves.
 - What isn't named does what Android does without us. One that only has `hear` does that as well.
@@ -166,14 +169,19 @@ classes of `android.webkit` take 1.7 s and are 1,173 lines. An app gets only the
 
 ## 3. The plugin `web`
 
-- [ ] A view with an address, allowed addresses, headers, CSS and scripts at the start and the end of a page
-- [ ] A record with every setting. What isn't set stays as Android has it. What can be dangerous, such as files, is off
-- [ ] Cookies, messages both ways, progress, errors, downloads, choosing a file, new windows, dialogs, full screen
-- [ ] Open, back, reload, stop, run a script, find, clear
-- [ ] A page in the guide, and a stand-in for tests
+- [x] A view with an address, allowed addresses, headers, CSS and scripts at the start and the end of a page
+- [x] Every setting. What isn't set stays as Android has it. What can be dangerous, such as files, is off
+- [x] Cookies, messages both ways, progress, errors, downloads, choosing a file, dialogs, full screen, camera and location. A new window opens in the
+      same page, as Android has it
+- [x] Open, back, reload, stop, run a script, mark words, clear
+- [x] [A page in the guide](guide/web.md), and a stand-in for tests
+- [x] For it, and for others: `Os.hear` for what Android answers later, `Os.open` for a screen of another app and its answer, `only_if` for an answer that
+      only counts sometimes, and `touch` for whose a finger is
 
-**Done when** every function of `WebView`, `WebSettings`, `WebViewClient` and `WebChromeClient` can be used or stands in a list with the reason
-why not, and a test finds a new one that is in neither.
+**Done when** every function of `WebView`, `WebSettings`, `WebViewClient` and `WebChromeClient` can be used, and a test finds a new one that can't.
+
+Done. `webkit.drip` has all of them, and `tools/apk` stops when Android's SDK has something else than that file. Nine tests on the emulator use the plugin as an
+app would.
 
 ## 4. An app moves over
 

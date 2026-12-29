@@ -47,7 +47,12 @@ fn make(names: &[String], to: &Path, sdk: Option<&str>, out: Out) -> Result<Stri
     let files: Vec<(String, String)> = match out {
         Out::Kotlin => vec![("Extended.kt".into(), kotlin::extended(&classes))],
         _ => (0..groups.len())
-            .map(|at| (format!("{}.drip", groups[at].0), drip(&groups, at)))
+            .map(|at| {
+                let text = drip(&groups, at);
+                // A mistake of this tool shows better in the file than here.
+                let text = drip_compiler::format(&text).unwrap_or(text);
+                (format!("{}.drip", groups[at].0), text)
+            })
             .collect(),
     };
     fs::create_dir_all(to).map_err(|error| format!("{}: {error}", to.display()))?;
@@ -203,11 +208,15 @@ fn snake(name: &str) -> String {
     for (at, &it) in all.iter().enumerate() {
         let before = at.checked_sub(1).map(|at| all[at]);
         let after = all.get(at + 1);
+        // The last letter of `URLs` doesn't begin a word.
+        let is_many = after == Some(&'s') && !all.get(at + 2).is_some_and(char::is_ascii_lowercase);
         let begins = it.is_ascii_uppercase()
             && before.is_some_and(|before| {
                 before.is_ascii_lowercase()
                     || before.is_ascii_digit()
-                    || before.is_ascii_uppercase() && after.is_some_and(char::is_ascii_lowercase)
+                    || before.is_ascii_uppercase()
+                        && after.is_some_and(char::is_ascii_lowercase)
+                        && !is_many
             });
         if begins && !out.ends_with('_') {
             out.push('_');

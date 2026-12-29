@@ -1,0 +1,3793 @@
+// `drip android` wrote this file from Android's own classes. A change here is lost.
+// android.webkit.WebView, android.webkit.WebSettings, android.webkit.WebViewClient, android.webkit.WebChromeClient, android.webkit.WebChromeClient$CustomViewCallback, android.webkit.WebChromeClient$FileChooserParams, android.webkit.WebResourceRequest, android.webkit.WebResourceResponse, android.webkit.WebResourceError, android.webkit.WebMessage, android.webkit.WebMessagePort, android.webkit.WebMessagePort$WebMessageCallback, android.webkit.CookieManager, android.webkit.WebStorage, android.webkit.WebViewDatabase, android.webkit.ValueCallback, android.webkit.DownloadListener, android.webkit.PermissionRequest, android.webkit.GeolocationPermissions$Callback, android.webkit.SslErrorHandler, android.net.http.SslError, android.webkit.HttpAuthHandler, android.webkit.JsResult, android.webkit.JsPromptResult, android.webkit.ConsoleMessage, android.webkit.RenderProcessGoneDetail, android.webkit.SafeBrowsingResponse, android.webkit.ClientCertRequest, android.webkit.WebBackForwardList, android.webkit.WebHistoryItem, android.webkit.WebView$FindListener, android.webkit.WebView$HitTestResult, android.webkit.WebView$WebViewTransport, android.webkit.ServiceWorkerController, android.webkit.ServiceWorkerWebSettings, android.webkit.ServiceWorkerClient, android.webkit.URLUtil, android.net.Uri
+use os
+
+/// Android's `android.webkit.WebView`
+pub type WebView { it: os.Value }
+pub let RENDERER_PRIORITY_BOUND = 1
+pub let RENDERER_PRIORITY_IMPORTANT = 2
+pub let RENDERER_PRIORITY_WAIVED = 0
+pub let SCHEME_GEO = "geo:0,0?q="
+pub let SCHEME_MAILTO = "mailto:"
+pub let SCHEME_TEL = "tel:"
+
+/// The one that is kept under this name
+pub fn kept_web_view(name: text) -> WebView { WebView { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_view(it: WebView, name: text) -> WebView { WebView { it: os.keep(name, it.it) } }
+
+pub fn add_javascript_interface(it: WebView, object: os.Value, name: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.addJavascriptInterface(java.lang.Object,java.lang.String)",
+    [object, .Words(name)]
+  )
+}
+
+pub fn autofill(it: WebView, values: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.autofill(android.util.SparseArray)", [values])
+}
+
+/// Gives a `bool`
+pub fn can_go_back(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.canGoBack()") }
+
+/// Gives a `bool`
+pub fn can_go_back_or_forward(it: WebView, steps: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.canGoBackOrForward(int)", [.Whole(steps)])
+}
+
+/// Gives a `bool`
+pub fn can_go_forward(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.canGoForward()") }
+
+/// Gives a `bool`
+pub fn can_zoom_in(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.canZoomIn()") }
+
+/// Gives a `bool`
+pub fn can_zoom_out(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.canZoomOut()") }
+
+/// Gives a `android.graphics.Picture`
+pub fn capture_picture(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.capturePicture()") }
+
+pub fn clear_cache(it: WebView, include_disk_files: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.clearCache(boolean)", [.Yes(include_disk_files)])
+}
+
+pub fn clear_client_cert_preferences(on_cleared: os.Value) -> os.Value {
+  os.call(.Nothing, "android.webkit.WebView.clearClientCertPreferences(java.lang.Runnable)", [on_cleared])
+}
+
+pub fn clear_form_data(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.clearFormData()") }
+
+pub fn clear_history(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.clearHistory()") }
+
+pub fn clear_matches(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.clearMatches()") }
+
+pub fn clear_ssl_preferences(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.clearSslPreferences()")
+}
+
+pub fn clear_view(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.clearView()") }
+
+pub fn compute_scroll(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.computeScroll()") }
+
+pub fn copy_back_forward_list(it: WebView) -> WebBackForwardList {
+  WebBackForwardList { it: os.call(it.it, "android.webkit.WebView.copyBackForwardList()") }
+}
+
+/// Gives a `android.print.PrintDocumentAdapter`
+pub fn create_print_document_adapter(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.createPrintDocumentAdapter()")
+}
+
+/// Gives a `android.print.PrintDocumentAdapter`
+pub fn create_print_document_adapter_document_name(it: WebView, document_name: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.createPrintDocumentAdapter(java.lang.String)",
+    [.Words(document_name)]
+  )
+}
+
+/// Gives a `android.webkit.WebMessagePort[]`
+pub fn create_web_message_channel(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.createWebMessageChannel()")
+}
+
+pub fn destroy(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.destroy()") }
+
+/// Since Android API 28. Older phones do nothing
+pub fn disable_web_view() -> os.Value { os.call(.Nothing, "android.webkit.WebView.disableWebView()@28") }
+
+pub fn dispatch_create_view_translation_request(
+  it: WebView,
+  view_ids: os.Value,
+  supported_formats: os.Value,
+  capability: os.Value,
+  requests: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.dispatchCreateViewTranslationRequest(java.util.Map,int[],android.view.translation.TranslationCapability,java.util.List)",
+    [view_ids, supported_formats, capability, requests]
+  )
+}
+
+/// Gives a `bool`
+pub fn dispatch_key_event(it: WebView, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.dispatchKeyEvent(android.view.KeyEvent)", [event])
+}
+
+pub fn document_has_images(it: WebView, response: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.documentHasImages(android.os.Message)", [response])
+}
+
+pub fn enable_slow_whole_document_draw() -> os.Value {
+  os.call(.Nothing, "android.webkit.WebView.enableSlowWholeDocumentDraw()")
+}
+
+pub fn evaluate_javascript(it: WebView, script: text, result_callback: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.evaluateJavascript(java.lang.String,android.webkit.ValueCallback)",
+    [.Words(script), result_callback]
+  )
+}
+
+/// Gives a `text`
+pub fn find_address(addr: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.WebView.findAddress(java.lang.String)", [.Words(addr)])
+}
+
+/// Gives an `int`
+pub fn find_all(it: WebView, find: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.findAll(java.lang.String)", [.Words(find)])
+}
+
+pub fn find_all_async(it: WebView, find: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.findAllAsync(java.lang.String)", [.Words(find)])
+}
+
+/// Gives a `android.view.View`
+pub fn find_focus(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.findFocus()") }
+
+pub fn find_next(it: WebView, forward: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.findNext(boolean)", [.Yes(forward)])
+}
+
+pub fn fling_scroll(it: WebView, vx: int, vy: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.flingScroll(int,int)", [.Whole(vx), .Whole(vy)])
+}
+
+pub fn free_memory(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.freeMemory()") }
+
+/// Gives a `text`
+pub fn get_accessibility_class_name(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getAccessibilityClassName()")
+}
+
+/// Gives a `android.view.accessibility.AccessibilityNodeProvider`
+pub fn get_accessibility_node_provider(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getAccessibilityNodeProvider()")
+}
+
+/// Gives a `android.net.http.SslCertificate`
+pub fn get_certificate(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getCertificate()") }
+
+/// Gives an `int`
+pub fn get_content_height(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getContentHeight()")
+}
+
+/// Gives a `android.content.pm.PackageInfo`
+pub fn get_current_web_view_package() -> os.Value {
+  os.call(.Nothing, "android.webkit.WebView.getCurrentWebViewPackage()")
+}
+
+/// Gives a `android.graphics.Bitmap`
+pub fn get_favicon(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getFavicon()") }
+
+/// Gives a `android.os.Handler`
+pub fn get_handler(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getHandler()") }
+
+pub fn get_hit_test_result(it: WebView) -> HitTestResult {
+  HitTestResult { it: os.call(it.it, "android.webkit.WebView.getHitTestResult()") }
+}
+
+/// Gives a `java.lang.String[]`
+pub fn get_http_auth_username_password(it: WebView, host: text, realm: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.getHttpAuthUsernamePassword(java.lang.String,java.lang.String)",
+    [.Words(host), .Words(realm)]
+  )
+}
+
+/// Gives a `text`
+pub fn get_original_url(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getOriginalUrl()") }
+
+/// Gives an `int`
+pub fn get_progress(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getProgress()") }
+
+/// Gives a `bool`
+pub fn get_renderer_priority_waived_when_not_visible(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getRendererPriorityWaivedWhenNotVisible()")
+}
+
+/// Gives an `int`
+pub fn get_renderer_requested_priority(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getRendererRequestedPriority()")
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn get_safe_browsing_privacy_policy_url() -> Uri {
+  Uri { it: os.call(.Nothing, "android.webkit.WebView.getSafeBrowsingPrivacyPolicyUrl()@27") }
+}
+
+/// Gives a `num`
+pub fn get_scale(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getScale()") }
+
+pub fn get_settings(it: WebView) -> WebSettings {
+  WebSettings { it: os.call(it.it, "android.webkit.WebView.getSettings()") }
+}
+
+/// Gives a `android.view.textclassifier.TextClassifier`. Since Android API 27. Older phones do nothing
+pub fn get_text_classifier(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getTextClassifier()@27")
+}
+
+/// Gives a `text`
+pub fn get_title(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getTitle()") }
+
+/// Gives a `text`
+pub fn get_url(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.getUrl()") }
+
+pub fn get_web_chrome_client(it: WebView) -> WebChromeClient {
+  WebChromeClient { it: os.call(it.it, "android.webkit.WebView.getWebChromeClient()") }
+}
+
+/// Gives a `java.lang.ClassLoader`. Since Android API 28. Older phones do nothing
+pub fn get_web_view_class_loader() -> os.Value {
+  os.call(.Nothing, "android.webkit.WebView.getWebViewClassLoader()@28")
+}
+
+pub fn get_web_view_client(it: WebView) -> WebViewClient {
+  WebViewClient { it: os.call(it.it, "android.webkit.WebView.getWebViewClient()") }
+}
+
+/// Gives a `android.os.Looper`. Since Android API 28. Older phones do nothing
+pub fn get_web_view_looper(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getWebViewLooper()@28")
+}
+
+/// Gives a `android.webkit.WebViewRenderProcess`. Since Android API 29. Older phones do nothing
+pub fn get_web_view_render_process(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getWebViewRenderProcess()@29")
+}
+
+/// Gives a `android.webkit.WebViewRenderProcessClient`. Since Android API 29. Older phones do nothing
+pub fn get_web_view_render_process_client(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.getWebViewRenderProcessClient()@29")
+}
+
+pub fn go_back(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.goBack()") }
+
+pub fn go_back_or_forward(it: WebView, steps: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.goBackOrForward(int)", [.Whole(steps)])
+}
+
+pub fn go_forward(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.goForward()") }
+
+pub fn invoke_zoom_picker(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.invokeZoomPicker()")
+}
+
+/// Gives a `bool`
+pub fn is_private_browsing_enabled(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.isPrivateBrowsingEnabled()")
+}
+
+/// Gives a `bool`
+pub fn is_visible_to_user_for_autofill(it: WebView, virtual_id: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.isVisibleToUserForAutofill(int)", [.Whole(virtual_id)])
+}
+
+pub fn load_data(it: WebView, data: text, mime_type: text?, encoding: text?) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.loadData(java.lang.String,java.lang.String,java.lang.String)",
+    [.Words(data), os.maybe(mime_type), os.maybe(encoding)]
+  )
+}
+
+pub fn load_data_with_base_url(
+  it: WebView,
+  base_url: text?,
+  data: text,
+  mime_type: text?,
+  encoding: text?,
+  history_url: text?
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.loadDataWithBaseURL(java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String)",
+    [os.maybe(base_url), .Words(data), os.maybe(mime_type), os.maybe(encoding), os.maybe(history_url)]
+  )
+}
+
+pub fn load_url(it: WebView, url: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.loadUrl(java.lang.String)", [.Words(url)])
+}
+
+pub fn load_url_additional_http_headers(
+  it: WebView,
+  url: text,
+  additional_http_headers: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.loadUrl(java.lang.String,java.util.Map)",
+    [.Words(url), additional_http_headers]
+  )
+}
+
+pub fn new_web_view(context: os.Value) -> WebView {
+  WebView { it: os.call(.Nothing, "android.webkit.WebView.new(android.content.Context)", [context]) }
+}
+
+pub fn new_web_view_attrs(context: os.Value, attrs: os.Value) -> WebView {
+  WebView { it: os.call(
+    .Nothing,
+    "android.webkit.WebView.new(android.content.Context,android.util.AttributeSet)",
+    [context, attrs]
+  ) }
+}
+
+pub fn new_web_view_attrs_def_style_attr(context: os.Value, attrs: os.Value, def_style_attr: int) -> WebView {
+  WebView { it: os.call(
+    .Nothing,
+    "android.webkit.WebView.new(android.content.Context,android.util.AttributeSet,int)",
+    [context, attrs, .Whole(def_style_attr)]
+  ) }
+}
+
+pub fn new_web_view_attrs_def_style_attr_private_browsing(
+  context: os.Value,
+  attrs: os.Value,
+  def_style_attr: int,
+  private_browsing: bool
+) -> WebView {
+  WebView { it: os.call(
+    .Nothing,
+    "android.webkit.WebView.new(android.content.Context,android.util.AttributeSet,int,boolean)",
+    [context, attrs, .Whole(def_style_attr), .Yes(private_browsing)]
+  ) }
+}
+
+pub fn new_web_view_attrs_def_style_attr_def_style_res(
+  context: os.Value,
+  attrs: os.Value,
+  def_style_attr: int,
+  def_style_res: int
+) -> WebView {
+  WebView { it: os.call(
+    .Nothing,
+    "android.webkit.WebView.new(android.content.Context,android.util.AttributeSet,int,int)",
+    [context, attrs, .Whole(def_style_attr), .Whole(def_style_res)]
+  ) }
+}
+
+/// Gives a `android.view.WindowInsets`
+pub fn on_apply_window_insets(it: WebView, insets: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onApplyWindowInsets(android.view.WindowInsets)", [insets])
+}
+
+/// Gives a `bool`
+pub fn on_check_is_text_editor(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onCheckIsTextEditor()")
+}
+
+pub fn on_child_view_added(it: WebView, parent: os.Value, child: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onChildViewAdded(android.view.View,android.view.View)",
+    [parent, child]
+  )
+}
+
+pub fn on_child_view_removed(it: WebView, p: os.Value, child: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onChildViewRemoved(android.view.View,android.view.View)", [p, child])
+}
+
+/// Gives a `android.view.inputmethod.InputConnection`
+pub fn on_create_input_connection(it: WebView, out_attrs: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onCreateInputConnection(android.view.inputmethod.EditorInfo)",
+    [out_attrs]
+  )
+}
+
+pub fn on_create_virtual_view_translation_requests(
+  it: WebView,
+  virtual_ids: os.Value,
+  supported_formats: os.Value,
+  requests_collector: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onCreateVirtualViewTranslationRequests(long[],int[],java.util.function.Consumer)",
+    [virtual_ids, supported_formats, requests_collector]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_drag_event(it: WebView, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onDragEvent(android.view.DragEvent)", [event])
+}
+
+pub fn on_finish_temporary_detach(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onFinishTemporaryDetach()")
+}
+
+/// Gives a `bool`
+pub fn on_generic_motion_event(it: WebView, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onGenericMotionEvent(android.view.MotionEvent)", [event])
+}
+
+pub fn on_global_focus_changed(it: WebView, old_focus: os.Value, new_focus: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onGlobalFocusChanged(android.view.View,android.view.View)",
+    [old_focus, new_focus]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_hover_event(it: WebView, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onHoverEvent(android.view.MotionEvent)", [event])
+}
+
+/// Gives a `bool`
+pub fn on_key_down(it: WebView, key_code: int, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onKeyDown(int,android.view.KeyEvent)", [.Whole(key_code), event])
+}
+
+/// Gives a `bool`
+pub fn on_key_multiple(it: WebView, key_code: int, repeat_count: int, event: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onKeyMultiple(int,int,android.view.KeyEvent)",
+    [.Whole(key_code), .Whole(repeat_count), event]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_key_up(it: WebView, key_code: int, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onKeyUp(int,android.view.KeyEvent)", [.Whole(key_code), event])
+}
+
+pub fn on_pause(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.onPause()") }
+
+pub fn on_provide_autofill_virtual_structure(it: WebView, structure: os.Value, flags: int) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onProvideAutofillVirtualStructure(android.view.ViewStructure,int)",
+    [structure, .Whole(flags)]
+  )
+}
+
+pub fn on_provide_content_capture_structure(it: WebView, structure: os.Value, flags: int) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onProvideContentCaptureStructure(android.view.ViewStructure,int)",
+    [structure, .Whole(flags)]
+  )
+}
+
+pub fn on_provide_virtual_structure(it: WebView, structure: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onProvideVirtualStructure(android.view.ViewStructure)", [structure])
+}
+
+/// Gives a `android.view.PointerIcon`
+pub fn on_resolve_pointer_icon(it: WebView, event: os.Value, pointer_index: int) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onResolvePointerIcon(android.view.MotionEvent,int)",
+    [event, .Whole(pointer_index)]
+  )
+}
+
+pub fn on_resume(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.onResume()") }
+
+pub fn on_start_temporary_detach(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onStartTemporaryDetach()")
+}
+
+/// Gives a `bool`
+pub fn on_touch_event(it: WebView, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onTouchEvent(android.view.MotionEvent)", [event])
+}
+
+/// Gives a `bool`
+pub fn on_trackball_event(it: WebView, event: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onTrackballEvent(android.view.MotionEvent)", [event])
+}
+
+pub fn on_virtual_view_translation_responses(it: WebView, response: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.onVirtualViewTranslationResponses(android.util.LongSparseArray)",
+    [response]
+  )
+}
+
+pub fn on_window_focus_changed(it: WebView, has_window_focus: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.onWindowFocusChanged(boolean)", [.Yes(has_window_focus)])
+}
+
+/// Gives a `bool`
+pub fn overlay_horizontal_scrollbar(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.overlayHorizontalScrollbar()")
+}
+
+/// Gives a `bool`
+pub fn overlay_vertical_scrollbar(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.overlayVerticalScrollbar()")
+}
+
+/// Gives a `bool`
+pub fn page_down(it: WebView, bottom: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.pageDown(boolean)", [.Yes(bottom)])
+}
+
+/// Gives a `bool`
+pub fn page_up(it: WebView, top: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.pageUp(boolean)", [.Yes(top)])
+}
+
+pub fn pause_timers(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.pauseTimers()") }
+
+/// Gives a `bool`
+pub fn perform_long_click(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.performLongClick()")
+}
+
+pub fn post_url(it: WebView, url: text, post_data: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.postUrl(java.lang.String,byte[])", [.Words(url), post_data])
+}
+
+pub fn post_visual_state_callback(it: WebView, request_id: int, callback: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.postVisualStateCallback(long,android.webkit.WebView$VisualStateCallback)",
+    [.Whole(request_id), callback]
+  )
+}
+
+pub fn post_web_message(it: WebView, message: WebMessage, target_origin: Uri) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.postWebMessage(android.webkit.WebMessage,android.net.Uri)",
+    [message.it, target_origin.it]
+  )
+}
+
+pub fn reload(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.reload()") }
+
+pub fn remove_javascript_interface(it: WebView, name: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.removeJavascriptInterface(java.lang.String)", [.Words(name)])
+}
+
+/// Gives a `bool`
+pub fn request_child_rectangle_on_screen(
+  it: WebView,
+  child: os.Value,
+  rect: os.Value,
+  immediate: bool
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.requestChildRectangleOnScreen(android.view.View,android.graphics.Rect,boolean)",
+    [child, rect, .Yes(immediate)]
+  )
+}
+
+/// Gives a `bool`
+pub fn request_focus(it: WebView, direction: int, previously_focused_rect: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.requestFocus(int,android.graphics.Rect)",
+    [.Whole(direction), previously_focused_rect]
+  )
+}
+
+pub fn request_focus_node_href(it: WebView, href_msg: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.requestFocusNodeHref(android.os.Message)", [href_msg])
+}
+
+pub fn request_image_ref(it: WebView, msg: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.requestImageRef(android.os.Message)", [msg])
+}
+
+pub fn restore_state(it: WebView, in_state: os.Value) -> WebBackForwardList {
+  WebBackForwardList { it: os.call(
+    it.it,
+    "android.webkit.WebView.restoreState(android.os.Bundle)",
+    [in_state]
+  ) }
+}
+
+pub fn resume_timers(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.resumeTimers()") }
+
+pub fn save_password(it: WebView, host: text, username: text, password: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.savePassword(java.lang.String,java.lang.String,java.lang.String)",
+    [.Words(host), .Words(username), .Words(password)]
+  )
+}
+
+pub fn save_state(it: WebView, out_state: os.Value) -> WebBackForwardList {
+  WebBackForwardList { it: os.call(
+    it.it,
+    "android.webkit.WebView.saveState(android.os.Bundle)",
+    [out_state]
+  ) }
+}
+
+pub fn save_web_archive(it: WebView, filename: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.saveWebArchive(java.lang.String)", [.Words(filename)])
+}
+
+pub fn save_web_archive_basename_autoname_callback(
+  it: WebView,
+  basename: text,
+  autoname: bool,
+  callback: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.saveWebArchive(java.lang.String,boolean,android.webkit.ValueCallback)",
+    [.Words(basename), .Yes(autoname), callback]
+  )
+}
+
+pub fn set_background_color(it: WebView, color: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setBackgroundColor(int)", [.Whole(color)])
+}
+
+pub fn set_certificate(it: WebView, certificate: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setCertificate(android.net.http.SslCertificate)", [certificate])
+}
+
+/// Since Android API 28. Older phones do nothing
+pub fn set_data_directory_suffix(suffix: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.WebView.setDataDirectorySuffix(java.lang.String)@28", [.Words(suffix)])
+}
+
+pub fn set_download_listener(it: WebView, listener: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setDownloadListener(android.webkit.DownloadListener)", [listener])
+}
+
+pub fn set_find_listener(it: WebView, listener: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setFindListener(android.webkit.WebView$FindListener)", [listener])
+}
+
+pub fn set_horizontal_scrollbar_overlay(it: WebView, overlay: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setHorizontalScrollbarOverlay(boolean)", [.Yes(overlay)])
+}
+
+pub fn set_http_auth_username_password(
+  it: WebView,
+  host: text,
+  realm: text,
+  username: text,
+  password: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.setHttpAuthUsernamePassword(java.lang.String,java.lang.String,java.lang.String,java.lang.String)",
+    [.Words(host), .Words(realm), .Words(username), .Words(password)]
+  )
+}
+
+pub fn set_initial_scale(it: WebView, scale_in_percent: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setInitialScale(int)", [.Whole(scale_in_percent)])
+}
+
+pub fn set_layer_type(it: WebView, layer_type: int, paint: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.setLayerType(int,android.graphics.Paint)",
+    [.Whole(layer_type), paint]
+  )
+}
+
+pub fn set_layout_params(it: WebView, params: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setLayoutParams(android.view.ViewGroup$LayoutParams)", [params])
+}
+
+pub fn set_map_trackball_to_arrow_keys(it: WebView, set_map: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setMapTrackballToArrowKeys(boolean)", [.Yes(set_map)])
+}
+
+pub fn set_network_available(it: WebView, network_up: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setNetworkAvailable(boolean)", [.Yes(network_up)])
+}
+
+pub fn set_over_scroll_mode(it: WebView, mode: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setOverScrollMode(int)", [.Whole(mode)])
+}
+
+pub fn set_picture_listener(it: WebView, listener: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.setPictureListener(android.webkit.WebView$PictureListener)",
+    [listener]
+  )
+}
+
+pub fn set_renderer_priority_policy(
+  it: WebView,
+  renderer_requested_priority: int,
+  waived_when_not_visible: bool
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.setRendererPriorityPolicy(int,boolean)",
+    [.Whole(renderer_requested_priority), .Yes(waived_when_not_visible)]
+  )
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn set_safe_browsing_whitelist(hosts: os.Value, callback: os.Value) -> os.Value {
+  os.call(
+    .Nothing,
+    "android.webkit.WebView.setSafeBrowsingWhitelist(java.util.List,android.webkit.ValueCallback)@27",
+    [hosts, callback]
+  )
+}
+
+pub fn set_scroll_bar_style(it: WebView, style: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setScrollBarStyle(int)", [.Whole(style)])
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn set_text_classifier(it: WebView, text_classifier: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.setTextClassifier(android.view.textclassifier.TextClassifier)@27",
+    [text_classifier]
+  )
+}
+
+pub fn set_vertical_scrollbar_overlay(it: WebView, overlay: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setVerticalScrollbarOverlay(boolean)", [.Yes(overlay)])
+}
+
+pub fn set_web_chrome_client(it: WebView, client: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setWebChromeClient(android.webkit.WebChromeClient)", [client])
+}
+
+pub fn set_web_contents_debugging_enabled(enabled: bool) -> os.Value {
+  os.call(.Nothing, "android.webkit.WebView.setWebContentsDebuggingEnabled(boolean)", [.Yes(enabled)])
+}
+
+pub fn set_web_view_client(it: WebView, client: WebViewClient) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.setWebViewClient(android.webkit.WebViewClient)", [client.it])
+}
+
+/// Since Android API 29. Older phones do nothing
+pub fn set_web_view_render_process_client(it: WebView, web_view_render_process_client: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.setWebViewRenderProcessClient(android.webkit.WebViewRenderProcessClient)@29",
+    [web_view_render_process_client]
+  )
+}
+
+/// Since Android API 29. Older phones do nothing
+pub fn set_web_view_render_process_client_executor(
+  it: WebView,
+  executor: os.Value,
+  web_view_render_process_client: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.setWebViewRenderProcessClient(java.util.concurrent.Executor,android.webkit.WebViewRenderProcessClient)@29",
+    [executor, web_view_render_process_client]
+  )
+}
+
+/// Gives a `bool`
+pub fn should_delay_child_pressed_state(it: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.shouldDelayChildPressedState()")
+}
+
+/// Gives a `bool`
+pub fn show_find_dialog(it: WebView, text: text?, show_ime: bool) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView.showFindDialog(java.lang.String,boolean)",
+    [os.maybe(text), .Yes(show_ime)]
+  )
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn start_safe_browsing(context: os.Value, callback: os.Value) -> os.Value {
+  os.call(
+    .Nothing,
+    "android.webkit.WebView.startSafeBrowsing(android.content.Context,android.webkit.ValueCallback)@27",
+    [context, callback]
+  )
+}
+
+pub fn stop_loading(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.stopLoading()") }
+
+pub fn zoom_by(it: WebView, zoom_factor: num) -> os.Value {
+  os.call(it.it, "android.webkit.WebView.zoomBy(float)", [.Part(zoom_factor)])
+}
+
+/// Gives a `bool`
+pub fn zoom_in(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.zoomIn()") }
+
+/// Gives a `bool`
+pub fn zoom_out(it: WebView) -> os.Value { os.call(it.it, "android.webkit.WebView.zoomOut()") }
+
+/// Android's `android.webkit.WebSettings`
+pub type WebSettings { it: os.Value }
+pub let FORCE_DARK_AUTO = 1
+pub let FORCE_DARK_OFF = 0
+pub let FORCE_DARK_ON = 2
+pub let LOAD_CACHE_ELSE_NETWORK = 1
+pub let LOAD_CACHE_ONLY = 3
+pub let LOAD_DEFAULT = -1
+pub let LOAD_NORMAL = 0
+pub let LOAD_NO_CACHE = 2
+pub let MENU_ITEM_NONE = 0
+pub let MENU_ITEM_PROCESS_TEXT = 4
+pub let MENU_ITEM_SHARE = 1
+pub let MENU_ITEM_WEB_SEARCH = 2
+pub let MIXED_CONTENT_ALWAYS_ALLOW = 0
+pub let MIXED_CONTENT_COMPATIBILITY_MODE = 2
+pub let MIXED_CONTENT_NEVER_ALLOW = 1
+
+/// The one that is kept under this name
+pub fn kept_web_settings(name: text) -> WebSettings { WebSettings { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_settings(it: WebSettings, name: text) -> WebSettings {
+  WebSettings { it: os.keep(name, it.it) }
+}
+
+/// Gives a `bool`
+pub fn enable_smooth_transition(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.enableSmoothTransition()")
+}
+
+/// Gives a `bool`
+pub fn get_allow_content_access(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getAllowContentAccess()")
+}
+
+/// Gives a `bool`
+pub fn get_allow_file_access(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getAllowFileAccess()")
+}
+
+/// Gives a `bool`
+pub fn get_allow_file_access_from_file_urls(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getAllowFileAccessFromFileURLs()")
+}
+
+/// Gives a `bool`
+pub fn get_allow_universal_access_from_file_urls(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getAllowUniversalAccessFromFileURLs()")
+}
+
+/// Gives a `bool`
+pub fn get_block_network_image(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getBlockNetworkImage()")
+}
+
+/// Gives a `bool`
+pub fn get_block_network_loads(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getBlockNetworkLoads()")
+}
+
+/// Gives a `bool`
+pub fn get_built_in_zoom_controls(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getBuiltInZoomControls()")
+}
+
+/// Gives an `int`
+pub fn get_cache_mode(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getCacheMode()")
+}
+
+/// Gives a `text`
+pub fn get_cursive_font_family(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getCursiveFontFamily()")
+}
+
+/// Gives a `bool`
+pub fn get_database_enabled(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDatabaseEnabled()")
+}
+
+/// Gives a `text`
+pub fn get_database_path(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDatabasePath()")
+}
+
+/// Gives an `int`
+pub fn get_default_fixed_font_size(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDefaultFixedFontSize()")
+}
+
+/// Gives an `int`
+pub fn get_default_font_size(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDefaultFontSize()")
+}
+
+/// Gives a `text`
+pub fn get_default_text_encoding_name(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDefaultTextEncodingName()")
+}
+
+/// Gives a `text`
+pub fn get_default_user_agent(context: os.Value) -> os.Value {
+  os.call(.Nothing, "android.webkit.WebSettings.getDefaultUserAgent(android.content.Context)", [context])
+}
+
+/// Gives a `android.webkit.WebSettings$ZoomDensity`
+pub fn get_default_zoom(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDefaultZoom()")
+}
+
+/// Gives an `int`
+pub fn get_disabled_action_mode_menu_items(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDisabledActionModeMenuItems()")
+}
+
+/// Gives a `bool`
+pub fn get_display_zoom_controls(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDisplayZoomControls()")
+}
+
+/// Gives a `bool`
+pub fn get_dom_storage_enabled(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getDomStorageEnabled()")
+}
+
+/// Gives a `text`
+pub fn get_fantasy_font_family(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getFantasyFontFamily()")
+}
+
+/// Gives a `text`
+pub fn get_fixed_font_family(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getFixedFontFamily()")
+}
+
+/// Gives an `int`. Since Android API 29. Older phones do nothing
+pub fn get_force_dark(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getForceDark()@29")
+}
+
+/// Gives a `bool`
+pub fn get_java_script_can_open_windows_automatically(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getJavaScriptCanOpenWindowsAutomatically()")
+}
+
+/// Gives a `bool`
+pub fn get_java_script_enabled(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getJavaScriptEnabled()")
+}
+
+/// Gives a `android.webkit.WebSettings$LayoutAlgorithm`
+pub fn get_layout_algorithm(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getLayoutAlgorithm()")
+}
+
+/// Gives a `bool`
+pub fn get_light_touch_enabled(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getLightTouchEnabled()")
+}
+
+/// Gives a `bool`
+pub fn get_load_with_overview_mode(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getLoadWithOverviewMode()")
+}
+
+/// Gives a `bool`
+pub fn get_loads_images_automatically(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getLoadsImagesAutomatically()")
+}
+
+/// Gives a `bool`
+pub fn get_media_playback_requires_user_gesture(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getMediaPlaybackRequiresUserGesture()")
+}
+
+/// Gives an `int`
+pub fn get_minimum_font_size(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getMinimumFontSize()")
+}
+
+/// Gives an `int`
+pub fn get_minimum_logical_font_size(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getMinimumLogicalFontSize()")
+}
+
+/// Gives an `int`
+pub fn get_mixed_content_mode(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getMixedContentMode()")
+}
+
+/// Gives a `bool`
+pub fn get_offscreen_pre_raster(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getOffscreenPreRaster()")
+}
+
+/// Gives a `android.webkit.WebSettings$PluginState`
+pub fn get_plugin_state(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getPluginState()")
+}
+
+/// Gives a `bool`
+pub fn get_safe_browsing_enabled(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getSafeBrowsingEnabled()")
+}
+
+/// Gives a `text`
+pub fn get_sans_serif_font_family(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getSansSerifFontFamily()")
+}
+
+/// Gives a `bool`
+pub fn get_save_form_data(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getSaveFormData()")
+}
+
+/// Gives a `bool`
+pub fn get_save_password(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getSavePassword()")
+}
+
+/// Gives a `text`
+pub fn get_serif_font_family(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getSerifFontFamily()")
+}
+
+/// Gives a `text`
+pub fn get_standard_font_family(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getStandardFontFamily()")
+}
+
+/// Gives a `android.webkit.WebSettings$TextSize`
+pub fn get_text_size(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getTextSize()")
+}
+
+/// Gives an `int`
+pub fn get_text_zoom(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getTextZoom()")
+}
+
+/// Gives a `bool`
+pub fn get_use_wide_view_port(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getUseWideViewPort()")
+}
+
+/// Gives a `text`
+pub fn get_user_agent_string(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.getUserAgentString()")
+}
+
+/// Gives a `bool`. Since Android API 33. Older phones do nothing
+pub fn is_algorithmic_darkening_allowed(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.isAlgorithmicDarkeningAllowed()@33")
+}
+
+/// Since Android API 33. Older phones do nothing
+pub fn set_algorithmic_darkening_allowed(it: WebSettings, allow: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setAlgorithmicDarkeningAllowed(boolean)@33", [.Yes(allow)])
+}
+
+pub fn set_allow_content_access(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setAllowContentAccess(boolean)", [.Yes(to)])
+}
+
+pub fn set_allow_file_access(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setAllowFileAccess(boolean)", [.Yes(to)])
+}
+
+pub fn set_allow_file_access_from_file_urls(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setAllowFileAccessFromFileURLs(boolean)", [.Yes(to)])
+}
+
+pub fn set_allow_universal_access_from_file_urls(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setAllowUniversalAccessFromFileURLs(boolean)", [.Yes(to)])
+}
+
+pub fn set_block_network_image(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setBlockNetworkImage(boolean)", [.Yes(to)])
+}
+
+pub fn set_block_network_loads(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setBlockNetworkLoads(boolean)", [.Yes(to)])
+}
+
+pub fn set_built_in_zoom_controls(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setBuiltInZoomControls(boolean)", [.Yes(to)])
+}
+
+pub fn set_cache_mode(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setCacheMode(int)", [.Whole(to)])
+}
+
+pub fn set_cursive_font_family(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setCursiveFontFamily(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_database_enabled(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDatabaseEnabled(boolean)", [.Yes(to)])
+}
+
+pub fn set_database_path(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDatabasePath(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_default_fixed_font_size(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDefaultFixedFontSize(int)", [.Whole(to)])
+}
+
+pub fn set_default_font_size(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDefaultFontSize(int)", [.Whole(to)])
+}
+
+pub fn set_default_text_encoding_name(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDefaultTextEncodingName(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_default_zoom(it: WebSettings, to: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDefaultZoom(android.webkit.WebSettings$ZoomDensity)", [to])
+}
+
+pub fn set_disabled_action_mode_menu_items(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDisabledActionModeMenuItems(int)", [.Whole(to)])
+}
+
+pub fn set_display_zoom_controls(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDisplayZoomControls(boolean)", [.Yes(to)])
+}
+
+pub fn set_dom_storage_enabled(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setDomStorageEnabled(boolean)", [.Yes(to)])
+}
+
+pub fn set_enable_smooth_transition(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setEnableSmoothTransition(boolean)", [.Yes(to)])
+}
+
+pub fn set_fantasy_font_family(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setFantasyFontFamily(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_fixed_font_family(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setFixedFontFamily(java.lang.String)", [.Words(to)])
+}
+
+/// Since Android API 29. Older phones do nothing
+pub fn set_force_dark(it: WebSettings, force_dark: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setForceDark(int)@29", [.Whole(force_dark)])
+}
+
+pub fn set_geolocation_database_path(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setGeolocationDatabasePath(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_geolocation_enabled(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setGeolocationEnabled(boolean)", [.Yes(to)])
+}
+
+pub fn set_java_script_can_open_windows_automatically(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setJavaScriptCanOpenWindowsAutomatically(boolean)", [.Yes(to)])
+}
+
+pub fn set_java_script_enabled(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setJavaScriptEnabled(boolean)", [.Yes(to)])
+}
+
+pub fn set_layout_algorithm(it: WebSettings, to: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebSettings.setLayoutAlgorithm(android.webkit.WebSettings$LayoutAlgorithm)",
+    [to]
+  )
+}
+
+pub fn set_light_touch_enabled(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setLightTouchEnabled(boolean)", [.Yes(to)])
+}
+
+pub fn set_load_with_overview_mode(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setLoadWithOverviewMode(boolean)", [.Yes(to)])
+}
+
+pub fn set_loads_images_automatically(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setLoadsImagesAutomatically(boolean)", [.Yes(to)])
+}
+
+pub fn set_media_playback_requires_user_gesture(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setMediaPlaybackRequiresUserGesture(boolean)", [.Yes(to)])
+}
+
+pub fn set_minimum_font_size(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setMinimumFontSize(int)", [.Whole(to)])
+}
+
+pub fn set_minimum_logical_font_size(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setMinimumLogicalFontSize(int)", [.Whole(to)])
+}
+
+pub fn set_mixed_content_mode(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setMixedContentMode(int)", [.Whole(to)])
+}
+
+pub fn set_need_initial_focus(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setNeedInitialFocus(boolean)", [.Yes(to)])
+}
+
+pub fn set_offscreen_pre_raster(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setOffscreenPreRaster(boolean)", [.Yes(to)])
+}
+
+pub fn set_plugin_state(it: WebSettings, to: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setPluginState(android.webkit.WebSettings$PluginState)", [to])
+}
+
+pub fn set_render_priority(it: WebSettings, to: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebSettings.setRenderPriority(android.webkit.WebSettings$RenderPriority)",
+    [to]
+  )
+}
+
+pub fn set_safe_browsing_enabled(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setSafeBrowsingEnabled(boolean)", [.Yes(to)])
+}
+
+pub fn set_sans_serif_font_family(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setSansSerifFontFamily(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_save_form_data(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setSaveFormData(boolean)", [.Yes(to)])
+}
+
+pub fn set_save_password(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setSavePassword(boolean)", [.Yes(to)])
+}
+
+pub fn set_serif_font_family(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setSerifFontFamily(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_standard_font_family(it: WebSettings, to: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setStandardFontFamily(java.lang.String)", [.Words(to)])
+}
+
+pub fn set_support_multiple_windows(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setSupportMultipleWindows(boolean)", [.Yes(to)])
+}
+
+pub fn set_support_zoom(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setSupportZoom(boolean)", [.Yes(to)])
+}
+
+pub fn set_text_size(it: WebSettings, t: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setTextSize(android.webkit.WebSettings$TextSize)", [t])
+}
+
+pub fn set_text_zoom(it: WebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setTextZoom(int)", [.Whole(to)])
+}
+
+pub fn set_use_wide_view_port(it: WebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setUseWideViewPort(boolean)", [.Yes(to)])
+}
+
+pub fn set_user_agent_string(it: WebSettings, to: text?) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.setUserAgentString(java.lang.String)", [os.maybe(to)])
+}
+
+/// Gives a `bool`
+pub fn support_multiple_windows(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.supportMultipleWindows()")
+}
+
+/// Gives a `bool`
+pub fn support_zoom(it: WebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.WebSettings.supportZoom()")
+}
+
+/// Android's `android.webkit.WebViewClient`
+pub type WebViewClient { it: os.Value }
+pub let ERROR_AUTHENTICATION = -4
+pub let ERROR_BAD_URL = -12
+pub let ERROR_CONNECT = -6
+pub let ERROR_FAILED_SSL_HANDSHAKE = -11
+pub let ERROR_FILE = -13
+pub let ERROR_FILE_NOT_FOUND = -14
+pub let ERROR_HOST_LOOKUP = -2
+pub let ERROR_IO = -7
+pub let ERROR_PROXY_AUTHENTICATION = -5
+pub let ERROR_REDIRECT_LOOP = -9
+pub let ERROR_TIMEOUT = -8
+pub let ERROR_TOO_MANY_REQUESTS = -15
+pub let ERROR_UNKNOWN = -1
+pub let ERROR_UNSAFE_RESOURCE = -16
+pub let ERROR_UNSUPPORTED_AUTH_SCHEME = -3
+pub let ERROR_UNSUPPORTED_SCHEME = -10
+pub let SAFE_BROWSING_THREAT_BILLING = 4
+pub let SAFE_BROWSING_THREAT_MALWARE = 1
+pub let SAFE_BROWSING_THREAT_PHISHING = 2
+pub let SAFE_BROWSING_THREAT_UNKNOWN = 0
+pub let SAFE_BROWSING_THREAT_UNWANTED_SOFTWARE = 3
+
+/// The one that is kept under this name
+pub fn kept_web_view_client(name: text) -> WebViewClient { WebViewClient { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_view_client(it: WebViewClient, name: text) -> WebViewClient {
+  WebViewClient { it: os.keep(name, it.it) }
+}
+
+pub fn do_update_visited_history(it: WebViewClient, view: WebView, url: text, is_reload: bool) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.doUpdateVisitedHistory(android.webkit.WebView,java.lang.String,boolean)",
+    [view.it, .Words(url), .Yes(is_reload)]
+  )
+}
+
+pub fn new_web_view_client() -> WebViewClient {
+  WebViewClient { it: os.call(.Nothing, "android.webkit.WebViewClient.new()") }
+}
+
+pub fn on_form_resubmission(
+  it: WebViewClient,
+  view: WebView,
+  dont_resend: os.Value,
+  resend: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onFormResubmission(android.webkit.WebView,android.os.Message,android.os.Message)",
+    [view.it, dont_resend, resend]
+  )
+}
+
+pub fn on_load_resource(it: WebViewClient, view: WebView, url: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onLoadResource(android.webkit.WebView,java.lang.String)",
+    [view.it, .Words(url)]
+  )
+}
+
+pub fn on_page_commit_visible(it: WebViewClient, view: WebView, url: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onPageCommitVisible(android.webkit.WebView,java.lang.String)",
+    [view.it, .Words(url)]
+  )
+}
+
+pub fn on_page_finished(it: WebViewClient, view: WebView, url: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onPageFinished(android.webkit.WebView,java.lang.String)",
+    [view.it, .Words(url)]
+  )
+}
+
+pub fn on_page_started(it: WebViewClient, view: WebView, url: text, favicon: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onPageStarted(android.webkit.WebView,java.lang.String,android.graphics.Bitmap)",
+    [view.it, .Words(url), favicon]
+  )
+}
+
+pub fn on_received_client_cert_request(
+  it: WebViewClient,
+  view: WebView,
+  request: ClientCertRequest
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onReceivedClientCertRequest(android.webkit.WebView,android.webkit.ClientCertRequest)",
+    [view.it, request.it]
+  )
+}
+
+pub fn on_received_error(
+  it: WebViewClient,
+  view: WebView,
+  request: WebResourceRequest,
+  error: WebResourceError
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onReceivedError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceError)",
+    [view.it, request.it, error.it]
+  )
+}
+
+pub fn on_received_error_error_code_description_failing_url(
+  it: WebViewClient,
+  view: WebView,
+  error_code: int,
+  description: text,
+  failing_url: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onReceivedError(android.webkit.WebView,int,java.lang.String,java.lang.String)",
+    [view.it, .Whole(error_code), .Words(description), .Words(failing_url)]
+  )
+}
+
+pub fn on_received_http_auth_request(
+  it: WebViewClient,
+  view: WebView,
+  handler: HttpAuthHandler,
+  host: text,
+  realm: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onReceivedHttpAuthRequest(android.webkit.WebView,android.webkit.HttpAuthHandler,java.lang.String,java.lang.String)",
+    [view.it, handler.it, .Words(host), .Words(realm)]
+  )
+}
+
+pub fn on_received_http_error(
+  it: WebViewClient,
+  view: WebView,
+  request: WebResourceRequest,
+  error_response: WebResourceResponse
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onReceivedHttpError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceResponse)",
+    [view.it, request.it, error_response.it]
+  )
+}
+
+pub fn on_received_login_request(
+  it: WebViewClient,
+  view: WebView,
+  realm: text,
+  account: text?,
+  args: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onReceivedLoginRequest(android.webkit.WebView,java.lang.String,java.lang.String,java.lang.String)",
+    [view.it, .Words(realm), os.maybe(account), .Words(args)]
+  )
+}
+
+pub fn on_received_ssl_error(
+  it: WebViewClient,
+  view: WebView,
+  handler: SslErrorHandler,
+  error: SslError
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onReceivedSslError(android.webkit.WebView,android.webkit.SslErrorHandler,android.net.http.SslError)",
+    [view.it, handler.it, error.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_render_process_gone(it: WebViewClient, view: WebView, detail: RenderProcessGoneDetail) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onRenderProcessGone(android.webkit.WebView,android.webkit.RenderProcessGoneDetail)",
+    [view.it, detail.it]
+  )
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn on_safe_browsing_hit(
+  it: WebViewClient,
+  view: WebView,
+  request: WebResourceRequest,
+  threat_type: int,
+  callback: SafeBrowsingResponse
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onSafeBrowsingHit(android.webkit.WebView,android.webkit.WebResourceRequest,int,android.webkit.SafeBrowsingResponse)@27",
+    [view.it, request.it, .Whole(threat_type), callback.it]
+  )
+}
+
+pub fn on_scale_changed(it: WebViewClient, view: WebView, old_scale: num, new_scale: num) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onScaleChanged(android.webkit.WebView,float,float)",
+    [view.it, .Part(old_scale), .Part(new_scale)]
+  )
+}
+
+pub fn on_too_many_redirects(
+  it: WebViewClient,
+  view: WebView,
+  cancel_msg: os.Value,
+  continue_msg: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onTooManyRedirects(android.webkit.WebView,android.os.Message,android.os.Message)",
+    [view.it, cancel_msg, continue_msg]
+  )
+}
+
+pub fn on_unhandled_key_event(it: WebViewClient, view: WebView, event: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.onUnhandledKeyEvent(android.webkit.WebView,android.view.KeyEvent)",
+    [view.it, event]
+  )
+}
+
+pub fn should_intercept_request(
+  it: WebViewClient,
+  view: WebView,
+  request: WebResourceRequest
+) -> WebResourceResponse {
+  WebResourceResponse { it: os.call(
+    it.it,
+    "android.webkit.WebViewClient.shouldInterceptRequest(android.webkit.WebView,android.webkit.WebResourceRequest)",
+    [view.it, request.it]
+  ) }
+}
+
+pub fn should_intercept_request_url(it: WebViewClient, view: WebView, url: text) -> WebResourceResponse {
+  WebResourceResponse { it: os.call(
+    it.it,
+    "android.webkit.WebViewClient.shouldInterceptRequest(android.webkit.WebView,java.lang.String)",
+    [view.it, .Words(url)]
+  ) }
+}
+
+/// Gives a `bool`
+pub fn should_override_key_event(it: WebViewClient, view: WebView, event: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.shouldOverrideKeyEvent(android.webkit.WebView,android.view.KeyEvent)",
+    [view.it, event]
+  )
+}
+
+/// Gives a `bool`
+pub fn should_override_url_loading(
+  it: WebViewClient,
+  view: WebView,
+  request: WebResourceRequest
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.shouldOverrideUrlLoading(android.webkit.WebView,android.webkit.WebResourceRequest)",
+    [view.it, request.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn should_override_url_loading_url(it: WebViewClient, view: WebView, url: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewClient.shouldOverrideUrlLoading(android.webkit.WebView,java.lang.String)",
+    [view.it, .Words(url)]
+  )
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn web_view_client_with(name: text, calls: [os.Reply]) -> WebViewClient {
+  WebViewClient { it: .Hears(os.Listener { type: "android.webkit.WebViewClient", name, calls }) }
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`, is_reload a `bool`
+pub fn when_do_update_visited_history(does: (WebView, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "doUpdateVisitedHistory(android.webkit.WebView,java.lang.String,boolean)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, dont_resend a `android.os.Message`, resend a `android.os.Message`
+pub fn when_on_form_resubmission(does: (WebView, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onFormResubmission(android.webkit.WebView,android.os.Message,android.os.Message)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`
+pub fn when_on_load_resource(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onLoadResource(android.webkit.WebView,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`
+pub fn when_on_page_commit_visible(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onPageCommitVisible(android.webkit.WebView,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`
+pub fn when_on_page_finished(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onPageFinished(android.webkit.WebView,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`, favicon a `android.graphics.Bitmap`
+pub fn when_on_page_started(does: (WebView, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onPageStarted(android.webkit.WebView,java.lang.String,android.graphics.Bitmap)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, request a `android.webkit.ClientCertRequest`
+pub fn when_on_received_client_cert_request(does: (WebView, ClientCertRequest) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onReceivedClientCertRequest(android.webkit.WebView,android.webkit.ClientCertRequest)",
+    does(WebView { it: .Input(0) }, ClientCertRequest { it: .Input(1) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, request a `android.webkit.WebResourceRequest`, error a `android.webkit.WebResourceError`
+pub fn when_on_received_error_view_request_error(
+  does: (WebView, WebResourceRequest, WebResourceError) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onReceivedError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceError)",
+    does(WebView { it: .Input(0) }, WebResourceRequest { it: .Input(1) }, WebResourceError { it: .Input(2) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, error_code an `int`, description a `text`, failing_url a `text`
+pub fn when_on_received_error_view_error_code_description_failing_url(
+  does: (WebView, os.Value, os.Value, os.Value) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onReceivedError(android.webkit.WebView,int,java.lang.String,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2), .Input(3))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, handler a `android.webkit.HttpAuthHandler`, host a `text`, realm a `text`
+pub fn when_on_received_http_auth_request(
+  does: (WebView, HttpAuthHandler, os.Value, os.Value) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onReceivedHttpAuthRequest(android.webkit.WebView,android.webkit.HttpAuthHandler,java.lang.String,java.lang.String)",
+    does(WebView { it: .Input(0) }, HttpAuthHandler { it: .Input(1) }, .Input(2), .Input(3))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, request a `android.webkit.WebResourceRequest`, error_response a `android.webkit.WebResourceResponse`
+pub fn when_on_received_http_error(
+  does: (WebView, WebResourceRequest, WebResourceResponse) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onReceivedHttpError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceResponse)",
+    does(
+      WebView { it: .Input(0) },
+      WebResourceRequest { it: .Input(1) },
+      WebResourceResponse { it: .Input(2) }
+    )
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, realm a `text`, account a `text`, args a `text`
+pub fn when_on_received_login_request(does: (WebView, os.Value, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onReceivedLoginRequest(android.webkit.WebView,java.lang.String,java.lang.String,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2), .Input(3))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, handler a `android.webkit.SslErrorHandler`, error a `android.net.http.SslError`
+pub fn when_on_received_ssl_error(does: (WebView, SslErrorHandler, SslError) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onReceivedSslError(android.webkit.WebView,android.webkit.SslErrorHandler,android.net.http.SslError)",
+    does(WebView { it: .Input(0) }, SslErrorHandler { it: .Input(1) }, SslError { it: .Input(2) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, detail a `android.webkit.RenderProcessGoneDetail`. Android wants a `bool`
+pub fn when_on_render_process_gone(does: (WebView, RenderProcessGoneDetail) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onRenderProcessGone(android.webkit.WebView,android.webkit.RenderProcessGoneDetail)",
+    does(WebView { it: .Input(0) }, RenderProcessGoneDetail { it: .Input(1) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, request a `android.webkit.WebResourceRequest`, threat_type an `int`, callback a `android.webkit.SafeBrowsingResponse`
+pub fn when_on_safe_browsing_hit(
+  does: (WebView, WebResourceRequest, os.Value, SafeBrowsingResponse) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onSafeBrowsingHit(android.webkit.WebView,android.webkit.WebResourceRequest,int,android.webkit.SafeBrowsingResponse)",
+    does(
+      WebView { it: .Input(0) },
+      WebResourceRequest { it: .Input(1) },
+      .Input(2),
+      SafeBrowsingResponse { it: .Input(3) }
+    )
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, old_scale a `num`, new_scale a `num`
+pub fn when_on_scale_changed(does: (WebView, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onScaleChanged(android.webkit.WebView,float,float)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, cancel_msg a `android.os.Message`, continue_msg a `android.os.Message`
+pub fn when_on_too_many_redirects(does: (WebView, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onTooManyRedirects(android.webkit.WebView,android.os.Message,android.os.Message)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, event a `android.view.KeyEvent`
+pub fn when_on_unhandled_key_event(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onUnhandledKeyEvent(android.webkit.WebView,android.view.KeyEvent)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, request a `android.webkit.WebResourceRequest`. Android wants a `android.webkit.WebResourceResponse`
+pub fn when_should_intercept_request_view_request(
+  does: (WebView, WebResourceRequest) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "shouldInterceptRequest(android.webkit.WebView,android.webkit.WebResourceRequest)",
+    does(WebView { it: .Input(0) }, WebResourceRequest { it: .Input(1) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`. Android wants a `android.webkit.WebResourceResponse`
+pub fn when_should_intercept_request_view_url(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "shouldInterceptRequest(android.webkit.WebView,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, event a `android.view.KeyEvent`. Android wants a `bool`
+pub fn when_should_override_key_event(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "shouldOverrideKeyEvent(android.webkit.WebView,android.view.KeyEvent)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, request a `android.webkit.WebResourceRequest`. Android wants a `bool`
+pub fn when_should_override_url_loading_view_request(
+  does: (WebView, WebResourceRequest) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "shouldOverrideUrlLoading(android.webkit.WebView,android.webkit.WebResourceRequest)",
+    does(WebView { it: .Input(0) }, WebResourceRequest { it: .Input(1) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`. Android wants a `bool`
+pub fn when_should_override_url_loading_view_url(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "shouldOverrideUrlLoading(android.webkit.WebView,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Android's `android.webkit.WebChromeClient`
+pub type WebChromeClient { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_chrome_client(name: text) -> WebChromeClient { WebChromeClient { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_chrome_client(it: WebChromeClient, name: text) -> WebChromeClient {
+  WebChromeClient { it: os.keep(name, it.it) }
+}
+
+/// Gives a `android.graphics.Bitmap`
+pub fn get_default_video_poster(it: WebChromeClient) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient.getDefaultVideoPoster()")
+}
+
+/// Gives a `android.view.View`
+pub fn get_video_loading_progress_view(it: WebChromeClient) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient.getVideoLoadingProgressView()")
+}
+
+pub fn get_visited_history(it: WebChromeClient, callback: ValueCallback) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.getVisitedHistory(android.webkit.ValueCallback)",
+    [callback.it]
+  )
+}
+
+pub fn new_web_chrome_client() -> WebChromeClient {
+  WebChromeClient { it: os.call(.Nothing, "android.webkit.WebChromeClient.new()") }
+}
+
+pub fn on_close_window(it: WebChromeClient, window: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient.onCloseWindow(android.webkit.WebView)", [window.it])
+}
+
+/// Gives a `bool`
+pub fn on_console_message(it: WebChromeClient, console_message: ConsoleMessage) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onConsoleMessage(android.webkit.ConsoleMessage)",
+    [console_message.it]
+  )
+}
+
+pub fn on_console_message_message_line_number_source_id(
+  it: WebChromeClient,
+  message: text,
+  line_number: int,
+  source_id: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onConsoleMessage(java.lang.String,int,java.lang.String)",
+    [.Words(message), .Whole(line_number), .Words(source_id)]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_create_window(
+  it: WebChromeClient,
+  view: WebView,
+  is_dialog: bool,
+  is_user_gesture: bool,
+  result_msg: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onCreateWindow(android.webkit.WebView,boolean,boolean,android.os.Message)",
+    [view.it, .Yes(is_dialog), .Yes(is_user_gesture), result_msg]
+  )
+}
+
+pub fn on_exceeded_database_quota(
+  it: WebChromeClient,
+  url: text,
+  database_identifier: text,
+  quota: int,
+  estimated_database_size: int,
+  total_quota: int,
+  quota_updater: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onExceededDatabaseQuota(java.lang.String,java.lang.String,long,long,long,android.webkit.WebStorage$QuotaUpdater)",
+    [
+      .Words(url),
+      .Words(database_identifier),
+      .Whole(quota),
+      .Whole(estimated_database_size),
+      .Whole(total_quota),
+      quota_updater
+    ]
+  )
+}
+
+pub fn on_geolocation_permissions_hide_prompt(it: WebChromeClient) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient.onGeolocationPermissionsHidePrompt()")
+}
+
+pub fn on_geolocation_permissions_show_prompt(
+  it: WebChromeClient,
+  origin: text,
+  callback: Callback
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onGeolocationPermissionsShowPrompt(java.lang.String,android.webkit.GeolocationPermissions$Callback)",
+    [.Words(origin), callback.it]
+  )
+}
+
+pub fn on_hide_custom_view(it: WebChromeClient) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient.onHideCustomView()")
+}
+
+/// Gives a `bool`
+pub fn on_js_alert(
+  it: WebChromeClient,
+  view: WebView,
+  url: text,
+  message: text,
+  result: JsResult
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onJsAlert(android.webkit.WebView,java.lang.String,java.lang.String,android.webkit.JsResult)",
+    [view.it, .Words(url), .Words(message), result.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_js_before_unload(
+  it: WebChromeClient,
+  view: WebView,
+  url: text,
+  message: text,
+  result: JsResult
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onJsBeforeUnload(android.webkit.WebView,java.lang.String,java.lang.String,android.webkit.JsResult)",
+    [view.it, .Words(url), .Words(message), result.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_js_confirm(
+  it: WebChromeClient,
+  view: WebView,
+  url: text,
+  message: text,
+  result: JsResult
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onJsConfirm(android.webkit.WebView,java.lang.String,java.lang.String,android.webkit.JsResult)",
+    [view.it, .Words(url), .Words(message), result.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_js_prompt(
+  it: WebChromeClient,
+  view: WebView,
+  url: text,
+  message: text,
+  default_value: text,
+  result: JsPromptResult
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onJsPrompt(android.webkit.WebView,java.lang.String,java.lang.String,java.lang.String,android.webkit.JsPromptResult)",
+    [view.it, .Words(url), .Words(message), .Words(default_value), result.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_js_timeout(it: WebChromeClient) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient.onJsTimeout()")
+}
+
+pub fn on_permission_request(it: WebChromeClient, request: PermissionRequest) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onPermissionRequest(android.webkit.PermissionRequest)",
+    [request.it]
+  )
+}
+
+pub fn on_permission_request_canceled(it: WebChromeClient, request: PermissionRequest) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onPermissionRequestCanceled(android.webkit.PermissionRequest)",
+    [request.it]
+  )
+}
+
+pub fn on_progress_changed(it: WebChromeClient, view: WebView, new_progress: int) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onProgressChanged(android.webkit.WebView,int)",
+    [view.it, .Whole(new_progress)]
+  )
+}
+
+pub fn on_received_icon(it: WebChromeClient, view: WebView, icon: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onReceivedIcon(android.webkit.WebView,android.graphics.Bitmap)",
+    [view.it, icon]
+  )
+}
+
+pub fn on_received_title(it: WebChromeClient, view: WebView, title: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onReceivedTitle(android.webkit.WebView,java.lang.String)",
+    [view.it, .Words(title)]
+  )
+}
+
+pub fn on_received_touch_icon_url(
+  it: WebChromeClient,
+  view: WebView,
+  url: text,
+  precomposed: bool
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onReceivedTouchIconUrl(android.webkit.WebView,java.lang.String,boolean)",
+    [view.it, .Words(url), .Yes(precomposed)]
+  )
+}
+
+pub fn on_request_focus(it: WebChromeClient, view: WebView) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient.onRequestFocus(android.webkit.WebView)", [view.it])
+}
+
+pub fn on_show_custom_view(it: WebChromeClient, view: os.Value, callback: CustomViewCallback) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onShowCustomView(android.view.View,android.webkit.WebChromeClient$CustomViewCallback)",
+    [view, callback.it]
+  )
+}
+
+pub fn on_show_custom_view_requested_orientation(
+  it: WebChromeClient,
+  view: os.Value,
+  requested_orientation: int,
+  callback: CustomViewCallback
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onShowCustomView(android.view.View,int,android.webkit.WebChromeClient$CustomViewCallback)",
+    [view, .Whole(requested_orientation), callback.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn on_show_file_chooser(
+  it: WebChromeClient,
+  web_view: WebView,
+  file_path_callback: ValueCallback,
+  file_chooser_params: FileChooserParams
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebChromeClient.onShowFileChooser(android.webkit.WebView,android.webkit.ValueCallback,android.webkit.WebChromeClient$FileChooserParams)",
+    [web_view.it, file_path_callback.it, file_chooser_params.it]
+  )
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn web_chrome_client_with(name: text, calls: [os.Reply]) -> WebChromeClient {
+  WebChromeClient { it: .Hears(os.Listener { type: "android.webkit.WebChromeClient", name, calls }) }
+}
+
+/// Android wants a `android.graphics.Bitmap`
+pub fn when_get_default_video_poster(does: () -> os.Does) -> os.Reply {
+  os.reply_to("getDefaultVideoPoster()", does())
+}
+
+/// Android wants a `android.view.View`
+pub fn when_get_video_loading_progress_view(does: () -> os.Does) -> os.Reply {
+  os.reply_to("getVideoLoadingProgressView()", does())
+}
+
+/// Its inputs are callback a `android.webkit.ValueCallback`
+pub fn when_get_visited_history(does: (ValueCallback) -> os.Does) -> os.Reply {
+  os.reply_to("getVisitedHistory(android.webkit.ValueCallback)", does(ValueCallback { it: .Input(0) }))
+}
+
+/// Its inputs are window a `android.webkit.WebView`
+pub fn when_on_close_window(does: (WebView) -> os.Does) -> os.Reply {
+  os.reply_to("onCloseWindow(android.webkit.WebView)", does(WebView { it: .Input(0) }))
+}
+
+/// Its inputs are console_message a `android.webkit.ConsoleMessage`. Android wants a `bool`
+pub fn when_on_console_message_console_message(does: (ConsoleMessage) -> os.Does) -> os.Reply {
+  os.reply_to("onConsoleMessage(android.webkit.ConsoleMessage)", does(ConsoleMessage { it: .Input(0) }))
+}
+
+/// Its inputs are message a `text`, line_number an `int`, source_id a `text`
+pub fn when_on_console_message_message_line_number_source_id(
+  does: (os.Value, os.Value, os.Value) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onConsoleMessage(java.lang.String,int,java.lang.String)",
+    does(.Input(0), .Input(1), .Input(2))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, is_dialog a `bool`, is_user_gesture a `bool`, result_msg a `android.os.Message`. Android wants a `bool`
+pub fn when_on_create_window(does: (WebView, os.Value, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onCreateWindow(android.webkit.WebView,boolean,boolean,android.os.Message)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2), .Input(3))
+  )
+}
+
+/// Its inputs are url a `text`, database_identifier a `text`, quota an `int`, estimated_database_size an `int`, total_quota an `int`, quota_updater a `android.webkit.WebStorage$QuotaUpdater`
+pub fn when_on_exceeded_database_quota(
+  does: (os.Value, os.Value, os.Value, os.Value, os.Value, os.Value) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onExceededDatabaseQuota(java.lang.String,java.lang.String,long,long,long,android.webkit.WebStorage$QuotaUpdater)",
+    does(.Input(0), .Input(1), .Input(2), .Input(3), .Input(4), .Input(5))
+  )
+}
+
+pub fn when_on_geolocation_permissions_hide_prompt(does: () -> os.Does) -> os.Reply {
+  os.reply_to("onGeolocationPermissionsHidePrompt()", does())
+}
+
+/// Its inputs are origin a `text`, callback a `android.webkit.GeolocationPermissions$Callback`
+pub fn when_on_geolocation_permissions_show_prompt(does: (os.Value, Callback) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onGeolocationPermissionsShowPrompt(java.lang.String,android.webkit.GeolocationPermissions$Callback)",
+    does(.Input(0), Callback { it: .Input(1) })
+  )
+}
+
+pub fn when_on_hide_custom_view(does: () -> os.Does) -> os.Reply { os.reply_to("onHideCustomView()", does()) }
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`, message a `text`, result a `android.webkit.JsResult`. Android wants a `bool`
+pub fn when_on_js_alert(does: (WebView, os.Value, os.Value, JsResult) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onJsAlert(android.webkit.WebView,java.lang.String,java.lang.String,android.webkit.JsResult)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2), JsResult { it: .Input(3) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`, message a `text`, result a `android.webkit.JsResult`. Android wants a `bool`
+pub fn when_on_js_before_unload(does: (WebView, os.Value, os.Value, JsResult) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onJsBeforeUnload(android.webkit.WebView,java.lang.String,java.lang.String,android.webkit.JsResult)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2), JsResult { it: .Input(3) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`, message a `text`, result a `android.webkit.JsResult`. Android wants a `bool`
+pub fn when_on_js_confirm(does: (WebView, os.Value, os.Value, JsResult) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onJsConfirm(android.webkit.WebView,java.lang.String,java.lang.String,android.webkit.JsResult)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2), JsResult { it: .Input(3) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`, message a `text`, default_value a `text`, result a `android.webkit.JsPromptResult`. Android wants a `bool`
+pub fn when_on_js_prompt(
+  does: (WebView, os.Value, os.Value, os.Value, JsPromptResult) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onJsPrompt(android.webkit.WebView,java.lang.String,java.lang.String,java.lang.String,android.webkit.JsPromptResult)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2), .Input(3), JsPromptResult { it: .Input(4) })
+  )
+}
+
+/// Android wants a `bool`
+pub fn when_on_js_timeout(does: () -> os.Does) -> os.Reply { os.reply_to("onJsTimeout()", does()) }
+
+/// Its inputs are request a `android.webkit.PermissionRequest`
+pub fn when_on_permission_request(does: (PermissionRequest) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onPermissionRequest(android.webkit.PermissionRequest)",
+    does(PermissionRequest { it: .Input(0) })
+  )
+}
+
+/// Its inputs are request a `android.webkit.PermissionRequest`
+pub fn when_on_permission_request_canceled(does: (PermissionRequest) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onPermissionRequestCanceled(android.webkit.PermissionRequest)",
+    does(PermissionRequest { it: .Input(0) })
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, new_progress an `int`
+pub fn when_on_progress_changed(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to("onProgressChanged(android.webkit.WebView,int)", does(WebView { it: .Input(0) }, .Input(1)))
+}
+
+/// Its inputs are view a `android.webkit.WebView`, icon a `android.graphics.Bitmap`
+pub fn when_on_received_icon(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onReceivedIcon(android.webkit.WebView,android.graphics.Bitmap)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, title a `text`
+pub fn when_on_received_title(does: (WebView, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onReceivedTitle(android.webkit.WebView,java.lang.String)",
+    does(WebView { it: .Input(0) }, .Input(1))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`, url a `text`, precomposed a `bool`
+pub fn when_on_received_touch_icon_url(does: (WebView, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onReceivedTouchIconUrl(android.webkit.WebView,java.lang.String,boolean)",
+    does(WebView { it: .Input(0) }, .Input(1), .Input(2))
+  )
+}
+
+/// Its inputs are view a `android.webkit.WebView`
+pub fn when_on_request_focus(does: (WebView) -> os.Does) -> os.Reply {
+  os.reply_to("onRequestFocus(android.webkit.WebView)", does(WebView { it: .Input(0) }))
+}
+
+/// Its inputs are view a `android.view.View`, callback a `android.webkit.WebChromeClient$CustomViewCallback`
+pub fn when_on_show_custom_view_view_callback(does: (os.Value, CustomViewCallback) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onShowCustomView(android.view.View,android.webkit.WebChromeClient$CustomViewCallback)",
+    does(.Input(0), CustomViewCallback { it: .Input(1) })
+  )
+}
+
+/// Its inputs are view a `android.view.View`, requested_orientation an `int`, callback a `android.webkit.WebChromeClient$CustomViewCallback`
+pub fn when_on_show_custom_view_view_requested_orientation_callback(
+  does: (os.Value, os.Value, CustomViewCallback) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onShowCustomView(android.view.View,int,android.webkit.WebChromeClient$CustomViewCallback)",
+    does(.Input(0), .Input(1), CustomViewCallback { it: .Input(2) })
+  )
+}
+
+/// Its inputs are web_view a `android.webkit.WebView`, file_path_callback a `android.webkit.ValueCallback`, file_chooser_params a `android.webkit.WebChromeClient$FileChooserParams`. Android wants a `bool`
+pub fn when_on_show_file_chooser(does: (WebView, ValueCallback, FileChooserParams) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onShowFileChooser(android.webkit.WebView,android.webkit.ValueCallback,android.webkit.WebChromeClient$FileChooserParams)",
+    does(WebView { it: .Input(0) }, ValueCallback { it: .Input(1) }, FileChooserParams { it: .Input(2) })
+  )
+}
+
+/// Android's `android.webkit.WebChromeClient$CustomViewCallback`
+pub type CustomViewCallback { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_custom_view_callback(name: text) -> CustomViewCallback {
+  CustomViewCallback { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_custom_view_callback(it: CustomViewCallback, name: text) -> CustomViewCallback {
+  CustomViewCallback { it: os.keep(name, it.it) }
+}
+
+pub fn on_custom_view_hidden(it: CustomViewCallback) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient$CustomViewCallback.onCustomViewHidden()")
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn custom_view_callback_with(name: text, calls: [os.Reply]) -> CustomViewCallback {
+  CustomViewCallback { it: .Hears(os.Listener {
+    type: "android.webkit.WebChromeClient$CustomViewCallback",
+    name,
+    calls
+  }) }
+}
+
+pub fn when_on_custom_view_hidden(does: () -> os.Does) -> os.Reply {
+  os.reply_to("onCustomViewHidden()", does())
+}
+
+/// Android's `android.webkit.WebChromeClient$FileChooserParams`
+pub type FileChooserParams { it: os.Value }
+pub let MODE_OPEN = 0
+pub let MODE_OPEN_MULTIPLE = 1
+pub let MODE_SAVE = 3
+
+/// The one that is kept under this name
+pub fn kept_file_chooser_params(name: text) -> FileChooserParams { FileChooserParams { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_file_chooser_params(it: FileChooserParams, name: text) -> FileChooserParams {
+  FileChooserParams { it: os.keep(name, it.it) }
+}
+
+/// Gives a `android.content.Intent`
+pub fn create_intent(it: FileChooserParams) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient$FileChooserParams.createIntent()")
+}
+
+/// Gives a `java.lang.String[]`
+pub fn get_accept_types(it: FileChooserParams) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient$FileChooserParams.getAcceptTypes()")
+}
+
+/// Gives a `text`
+pub fn get_filename_hint(it: FileChooserParams) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient$FileChooserParams.getFilenameHint()")
+}
+
+/// Gives an `int`
+pub fn get_mode(it: FileChooserParams) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient$FileChooserParams.getMode()")
+}
+
+/// Gives a `text`
+pub fn file_chooser_params_get_title(it: FileChooserParams) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient$FileChooserParams.getTitle()")
+}
+
+/// Gives a `bool`
+pub fn is_capture_enabled(it: FileChooserParams) -> os.Value {
+  os.call(it.it, "android.webkit.WebChromeClient$FileChooserParams.isCaptureEnabled()")
+}
+
+/// Gives a `android.net.Uri[]`
+pub fn parse_result(result_code: int, data: os.Value) -> os.Value {
+  os.call(
+    .Nothing,
+    "android.webkit.WebChromeClient$FileChooserParams.parseResult(int,android.content.Intent)",
+    [.Whole(result_code), data]
+  )
+}
+
+/// Android's `android.webkit.WebResourceRequest`
+pub type WebResourceRequest { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_resource_request(name: text) -> WebResourceRequest {
+  WebResourceRequest { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_web_resource_request(it: WebResourceRequest, name: text) -> WebResourceRequest {
+  WebResourceRequest { it: os.keep(name, it.it) }
+}
+
+/// Gives a `text`
+pub fn get_method(it: WebResourceRequest) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceRequest.getMethod()")
+}
+
+/// Gives a `java.util.Map`
+pub fn get_request_headers(it: WebResourceRequest) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceRequest.getRequestHeaders()")
+}
+
+pub fn web_resource_request_get_url(it: WebResourceRequest) -> Uri {
+  Uri { it: os.call(it.it, "android.webkit.WebResourceRequest.getUrl()") }
+}
+
+/// Gives a `bool`
+pub fn has_gesture(it: WebResourceRequest) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceRequest.hasGesture()")
+}
+
+/// Gives a `bool`
+pub fn is_for_main_frame(it: WebResourceRequest) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceRequest.isForMainFrame()")
+}
+
+/// Gives a `bool`
+pub fn is_redirect(it: WebResourceRequest) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceRequest.isRedirect()")
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn web_resource_request_with(name: text, calls: [os.Reply]) -> WebResourceRequest {
+  WebResourceRequest { it: .Hears(os.Listener { type: "android.webkit.WebResourceRequest", name, calls }) }
+}
+
+/// Android wants a `text`
+pub fn when_get_method(does: () -> os.Does) -> os.Reply { os.reply_to("getMethod()", does()) }
+
+/// Android wants a `java.util.Map`
+pub fn when_get_request_headers(does: () -> os.Does) -> os.Reply {
+  os.reply_to("getRequestHeaders()", does())
+}
+
+/// Android wants a `android.net.Uri`
+pub fn when_get_url(does: () -> os.Does) -> os.Reply { os.reply_to("getUrl()", does()) }
+
+/// Android wants a `bool`
+pub fn when_has_gesture(does: () -> os.Does) -> os.Reply { os.reply_to("hasGesture()", does()) }
+
+/// Android wants a `bool`
+pub fn when_is_for_main_frame(does: () -> os.Does) -> os.Reply { os.reply_to("isForMainFrame()", does()) }
+
+/// Android wants a `bool`
+pub fn when_is_redirect(does: () -> os.Does) -> os.Reply { os.reply_to("isRedirect()", does()) }
+
+/// Android's `android.webkit.WebResourceResponse`
+pub type WebResourceResponse { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_resource_response(name: text) -> WebResourceResponse {
+  WebResourceResponse { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_web_resource_response(it: WebResourceResponse, name: text) -> WebResourceResponse {
+  WebResourceResponse { it: os.keep(name, it.it) }
+}
+
+/// Gives a `java.io.InputStream`
+pub fn get_data(it: WebResourceResponse) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.getData()")
+}
+
+/// Gives a `text`
+pub fn get_encoding(it: WebResourceResponse) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.getEncoding()")
+}
+
+/// Gives a `text`
+pub fn get_mime_type(it: WebResourceResponse) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.getMimeType()")
+}
+
+/// Gives a `text`
+pub fn get_reason_phrase(it: WebResourceResponse) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.getReasonPhrase()")
+}
+
+/// Gives a `java.util.Map`
+pub fn get_response_headers(it: WebResourceResponse) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.getResponseHeaders()")
+}
+
+/// Gives an `int`
+pub fn get_status_code(it: WebResourceResponse) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.getStatusCode()")
+}
+
+pub fn new_web_resource_response(mime_type: text, encoding: text, data: os.Value) -> WebResourceResponse {
+  WebResourceResponse { it: os.call(
+    .Nothing,
+    "android.webkit.WebResourceResponse.new(java.lang.String,java.lang.String,java.io.InputStream)",
+    [.Words(mime_type), .Words(encoding), data]
+  ) }
+}
+
+pub fn new_web_resource_response_status_code_reason_phrase_response_headers(
+  mime_type: text,
+  encoding: text,
+  status_code: int,
+  reason_phrase: text,
+  response_headers: os.Value,
+  data: os.Value
+) -> WebResourceResponse {
+  WebResourceResponse { it: os.call(
+    .Nothing,
+    "android.webkit.WebResourceResponse.new(java.lang.String,java.lang.String,int,java.lang.String,java.util.Map,java.io.InputStream)",
+    [.Words(mime_type), .Words(encoding), .Whole(status_code), .Words(reason_phrase), response_headers, data]
+  ) }
+}
+
+pub fn set_data(it: WebResourceResponse, data: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.setData(java.io.InputStream)", [data])
+}
+
+pub fn set_encoding(it: WebResourceResponse, encoding: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.setEncoding(java.lang.String)", [.Words(encoding)])
+}
+
+pub fn set_mime_type(it: WebResourceResponse, mime_type: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.setMimeType(java.lang.String)", [.Words(mime_type)])
+}
+
+pub fn set_response_headers(it: WebResourceResponse, headers: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceResponse.setResponseHeaders(java.util.Map)", [headers])
+}
+
+pub fn set_status_code_and_reason_phrase(
+  it: WebResourceResponse,
+  status_code: int,
+  reason_phrase: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebResourceResponse.setStatusCodeAndReasonPhrase(int,java.lang.String)",
+    [.Whole(status_code), .Words(reason_phrase)]
+  )
+}
+
+/// Android's `android.webkit.WebResourceError`
+pub type WebResourceError { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_resource_error(name: text) -> WebResourceError { WebResourceError { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_resource_error(it: WebResourceError, name: text) -> WebResourceError {
+  WebResourceError { it: os.keep(name, it.it) }
+}
+
+/// Gives a `text`
+pub fn get_description(it: WebResourceError) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceError.getDescription()")
+}
+
+/// Gives an `int`
+pub fn get_error_code(it: WebResourceError) -> os.Value {
+  os.call(it.it, "android.webkit.WebResourceError.getErrorCode()")
+}
+
+/// Android's `android.webkit.WebMessage`
+pub type WebMessage { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_message(name: text) -> WebMessage { WebMessage { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_message(it: WebMessage, name: text) -> WebMessage { WebMessage { it: os.keep(name, it.it) } }
+
+/// Gives a `text`
+pub fn web_message_get_data(it: WebMessage) -> os.Value {
+  os.call(it.it, "android.webkit.WebMessage.getData()")
+}
+
+/// Gives a `android.webkit.WebMessagePort[]`
+pub fn get_ports(it: WebMessage) -> os.Value { os.call(it.it, "android.webkit.WebMessage.getPorts()") }
+
+pub fn new_web_message(data: text) -> WebMessage {
+  WebMessage { it: os.call(.Nothing, "android.webkit.WebMessage.new(java.lang.String)", [.Words(data)]) }
+}
+
+pub fn new_web_message_ports(data: text, ports: os.Value) -> WebMessage {
+  WebMessage { it: os.call(
+    .Nothing,
+    "android.webkit.WebMessage.new(java.lang.String,android.webkit.WebMessagePort[])",
+    [.Words(data), ports]
+  ) }
+}
+
+/// Android's `android.webkit.WebMessagePort`
+pub type WebMessagePort { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_message_port(name: text) -> WebMessagePort { WebMessagePort { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_message_port(it: WebMessagePort, name: text) -> WebMessagePort {
+  WebMessagePort { it: os.keep(name, it.it) }
+}
+
+pub fn close(it: WebMessagePort) -> os.Value { os.call(it.it, "android.webkit.WebMessagePort.close()") }
+
+pub fn post_message(it: WebMessagePort, web_message: WebMessage) -> os.Value {
+  os.call(it.it, "android.webkit.WebMessagePort.postMessage(android.webkit.WebMessage)", [web_message.it])
+}
+
+pub fn set_web_message_callback(it: WebMessagePort, to: WebMessageCallback) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebMessagePort.setWebMessageCallback(android.webkit.WebMessagePort$WebMessageCallback)",
+    [to.it]
+  )
+}
+
+pub fn set_web_message_callback_web_message_callback_handler(
+  it: WebMessagePort,
+  web_message_callback: WebMessageCallback,
+  handler: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebMessagePort.setWebMessageCallback(android.webkit.WebMessagePort$WebMessageCallback,android.os.Handler)",
+    [web_message_callback.it, handler]
+  )
+}
+
+/// Android's `android.webkit.WebMessagePort$WebMessageCallback`
+pub type WebMessageCallback { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_message_callback(name: text) -> WebMessageCallback {
+  WebMessageCallback { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_web_message_callback(it: WebMessageCallback, name: text) -> WebMessageCallback {
+  WebMessageCallback { it: os.keep(name, it.it) }
+}
+
+pub fn on_message(it: WebMessageCallback, port: WebMessagePort, message: WebMessage) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebMessagePort$WebMessageCallback.onMessage(android.webkit.WebMessagePort,android.webkit.WebMessage)",
+    [port.it, message.it]
+  )
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn web_message_callback_with(name: text, calls: [os.Reply]) -> WebMessageCallback {
+  WebMessageCallback { it: .Hears(os.Listener {
+    type: "android.webkit.WebMessagePort$WebMessageCallback",
+    name,
+    calls
+  }) }
+}
+
+/// Its inputs are port a `android.webkit.WebMessagePort`, message a `android.webkit.WebMessage`
+pub fn when_on_message(does: (WebMessagePort, WebMessage) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "onMessage(android.webkit.WebMessagePort,android.webkit.WebMessage)",
+    does(WebMessagePort { it: .Input(0) }, WebMessage { it: .Input(1) })
+  )
+}
+
+/// Android's `android.webkit.CookieManager`
+pub type CookieManager { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_cookie_manager(name: text) -> CookieManager { CookieManager { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_cookie_manager(it: CookieManager, name: text) -> CookieManager {
+  CookieManager { it: os.keep(name, it.it) }
+}
+
+/// Gives a `bool`
+pub fn accept_cookie(it: CookieManager) -> os.Value {
+  os.call(it.it, "android.webkit.CookieManager.acceptCookie()")
+}
+
+/// Gives a `bool`
+pub fn accept_third_party_cookies(it: CookieManager, web_view: WebView) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.CookieManager.acceptThirdPartyCookies(android.webkit.WebView)",
+    [web_view.it]
+  )
+}
+
+/// Gives a `bool`
+pub fn allow_file_scheme_cookies() -> os.Value {
+  os.call(.Nothing, "android.webkit.CookieManager.allowFileSchemeCookies()")
+}
+
+pub fn flush(it: CookieManager) -> os.Value { os.call(it.it, "android.webkit.CookieManager.flush()") }
+
+/// Gives a `text`
+pub fn get_cookie(it: CookieManager, words: text) -> os.Value {
+  os.call(it.it, "android.webkit.CookieManager.getCookie(java.lang.String)", [.Words(words)])
+}
+
+pub fn get_instance() -> CookieManager {
+  CookieManager { it: os.call(.Nothing, "android.webkit.CookieManager.getInstance()") }
+}
+
+/// Gives a `bool`
+pub fn has_cookies(it: CookieManager) -> os.Value {
+  os.call(it.it, "android.webkit.CookieManager.hasCookies()")
+}
+
+pub fn remove_all_cookie(it: CookieManager) -> os.Value {
+  os.call(it.it, "android.webkit.CookieManager.removeAllCookie()")
+}
+
+pub fn remove_all_cookies(it: CookieManager, value_callback: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.CookieManager.removeAllCookies(android.webkit.ValueCallback)",
+    [value_callback]
+  )
+}
+
+pub fn remove_expired_cookie(it: CookieManager) -> os.Value {
+  os.call(it.it, "android.webkit.CookieManager.removeExpiredCookie()")
+}
+
+pub fn remove_session_cookie(it: CookieManager) -> os.Value {
+  os.call(it.it, "android.webkit.CookieManager.removeSessionCookie()")
+}
+
+pub fn remove_session_cookies(it: CookieManager, value_callback: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.CookieManager.removeSessionCookies(android.webkit.ValueCallback)",
+    [value_callback]
+  )
+}
+
+pub fn set_accept_cookie(it: CookieManager, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.CookieManager.setAcceptCookie(boolean)", [.Yes(to)])
+}
+
+pub fn set_accept_file_scheme_cookies(accept: bool) -> os.Value {
+  os.call(.Nothing, "android.webkit.CookieManager.setAcceptFileSchemeCookies(boolean)", [.Yes(accept)])
+}
+
+pub fn set_accept_third_party_cookies(it: CookieManager, web_view: WebView, yes: bool) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.CookieManager.setAcceptThirdPartyCookies(android.webkit.WebView,boolean)",
+    [web_view.it, .Yes(yes)]
+  )
+}
+
+pub fn set_cookie(it: CookieManager, words: text, words2: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.CookieManager.setCookie(java.lang.String,java.lang.String)",
+    [.Words(words), .Words(words2)]
+  )
+}
+
+pub fn set_cookie_value_callback(
+  it: CookieManager,
+  words: text,
+  words2: text,
+  value_callback: os.Value
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.CookieManager.setCookie(java.lang.String,java.lang.String,android.webkit.ValueCallback)",
+    [.Words(words), .Words(words2), value_callback]
+  )
+}
+
+/// Android's `android.webkit.WebStorage`
+pub type WebStorage { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_storage(name: text) -> WebStorage { WebStorage { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_storage(it: WebStorage, name: text) -> WebStorage { WebStorage { it: os.keep(name, it.it) } }
+
+pub fn delete_all_data(it: WebStorage) -> os.Value {
+  os.call(it.it, "android.webkit.WebStorage.deleteAllData()")
+}
+
+pub fn delete_origin(it: WebStorage, origin: text) -> os.Value {
+  os.call(it.it, "android.webkit.WebStorage.deleteOrigin(java.lang.String)", [.Words(origin)])
+}
+
+pub fn web_storage_get_instance() -> WebStorage {
+  WebStorage { it: os.call(.Nothing, "android.webkit.WebStorage.getInstance()") }
+}
+
+pub fn get_origins(it: WebStorage, callback: ValueCallback) -> os.Value {
+  os.call(it.it, "android.webkit.WebStorage.getOrigins(android.webkit.ValueCallback)", [callback.it])
+}
+
+pub fn get_quota_for_origin(it: WebStorage, origin: text, callback: ValueCallback) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebStorage.getQuotaForOrigin(java.lang.String,android.webkit.ValueCallback)",
+    [.Words(origin), callback.it]
+  )
+}
+
+pub fn get_usage_for_origin(it: WebStorage, origin: text, callback: ValueCallback) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebStorage.getUsageForOrigin(java.lang.String,android.webkit.ValueCallback)",
+    [.Words(origin), callback.it]
+  )
+}
+
+pub fn set_quota_for_origin(it: WebStorage, origin: text, quota: int) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebStorage.setQuotaForOrigin(java.lang.String,long)",
+    [.Words(origin), .Whole(quota)]
+  )
+}
+
+/// Android's `android.webkit.WebViewDatabase`
+pub type WebViewDatabase { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_view_database(name: text) -> WebViewDatabase { WebViewDatabase { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_view_database(it: WebViewDatabase, name: text) -> WebViewDatabase {
+  WebViewDatabase { it: os.keep(name, it.it) }
+}
+
+pub fn web_view_database_clear_form_data(it: WebViewDatabase) -> os.Value {
+  os.call(it.it, "android.webkit.WebViewDatabase.clearFormData()")
+}
+
+pub fn clear_http_auth_username_password(it: WebViewDatabase) -> os.Value {
+  os.call(it.it, "android.webkit.WebViewDatabase.clearHttpAuthUsernamePassword()")
+}
+
+pub fn clear_username_password(it: WebViewDatabase) -> os.Value {
+  os.call(it.it, "android.webkit.WebViewDatabase.clearUsernamePassword()")
+}
+
+/// Gives a `java.lang.String[]`
+pub fn web_view_database_get_http_auth_username_password(
+  it: WebViewDatabase,
+  words: text,
+  words2: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewDatabase.getHttpAuthUsernamePassword(java.lang.String,java.lang.String)",
+    [.Words(words), .Words(words2)]
+  )
+}
+
+pub fn web_view_database_get_instance(context: os.Value) -> WebViewDatabase {
+  WebViewDatabase { it: os.call(
+    .Nothing,
+    "android.webkit.WebViewDatabase.getInstance(android.content.Context)",
+    [context]
+  ) }
+}
+
+/// Gives a `bool`
+pub fn has_form_data(it: WebViewDatabase) -> os.Value {
+  os.call(it.it, "android.webkit.WebViewDatabase.hasFormData()")
+}
+
+/// Gives a `bool`
+pub fn has_http_auth_username_password(it: WebViewDatabase) -> os.Value {
+  os.call(it.it, "android.webkit.WebViewDatabase.hasHttpAuthUsernamePassword()")
+}
+
+/// Gives a `bool`
+pub fn has_username_password(it: WebViewDatabase) -> os.Value {
+  os.call(it.it, "android.webkit.WebViewDatabase.hasUsernamePassword()")
+}
+
+pub fn web_view_database_set_http_auth_username_password(
+  it: WebViewDatabase,
+  words: text,
+  words2: text,
+  words3: text,
+  words4: text
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebViewDatabase.setHttpAuthUsernamePassword(java.lang.String,java.lang.String,java.lang.String,java.lang.String)",
+    [.Words(words), .Words(words2), .Words(words3), .Words(words4)]
+  )
+}
+
+/// Android's `android.webkit.ValueCallback`
+pub type ValueCallback { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_value_callback(name: text) -> ValueCallback { ValueCallback { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_value_callback(it: ValueCallback, name: text) -> ValueCallback {
+  ValueCallback { it: os.keep(name, it.it) }
+}
+
+pub fn on_receive_value(it: ValueCallback, object: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.ValueCallback.onReceiveValue(java.lang.Object)", [object])
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn value_callback_with(name: text, calls: [os.Reply]) -> ValueCallback {
+  ValueCallback { it: .Hears(os.Listener { type: "android.webkit.ValueCallback", name, calls }) }
+}
+
+/// Its inputs are object a `java.lang.Object`
+pub fn when_on_receive_value(does: (os.Value) -> os.Does) -> os.Reply {
+  os.reply_to("onReceiveValue(java.lang.Object)", does(.Input(0)))
+}
+
+/// Android's `android.webkit.DownloadListener`
+pub type DownloadListener { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_download_listener(name: text) -> DownloadListener { DownloadListener { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_download_listener(it: DownloadListener, name: text) -> DownloadListener {
+  DownloadListener { it: os.keep(name, it.it) }
+}
+
+pub fn on_download_start(
+  it: DownloadListener,
+  words: text,
+  words2: text,
+  words3: text,
+  words4: text,
+  number: int
+) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.DownloadListener.onDownloadStart(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long)",
+    [.Words(words), .Words(words2), .Words(words3), .Words(words4), .Whole(number)]
+  )
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn download_listener_with(name: text, calls: [os.Reply]) -> DownloadListener {
+  DownloadListener { it: .Hears(os.Listener { type: "android.webkit.DownloadListener", name, calls }) }
+}
+
+/// Its inputs are words a `text`, words2 a `text`, words3 a `text`, words4 a `text`, number an `int`
+pub fn when_on_download_start(
+  does: (os.Value, os.Value, os.Value, os.Value, os.Value) -> os.Does
+) -> os.Reply {
+  os.reply_to(
+    "onDownloadStart(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long)",
+    does(.Input(0), .Input(1), .Input(2), .Input(3), .Input(4))
+  )
+}
+
+/// Android's `android.webkit.PermissionRequest`
+pub type PermissionRequest { it: os.Value }
+pub let RESOURCE_AUDIO_CAPTURE = "android.webkit.resource.AUDIO_CAPTURE"
+pub let RESOURCE_MIDI_SYSEX = "android.webkit.resource.MIDI_SYSEX"
+pub let RESOURCE_PROTECTED_MEDIA_ID = "android.webkit.resource.PROTECTED_MEDIA_ID"
+pub let RESOURCE_VIDEO_CAPTURE = "android.webkit.resource.VIDEO_CAPTURE"
+
+/// The one that is kept under this name
+pub fn kept_permission_request(name: text) -> PermissionRequest { PermissionRequest { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_permission_request(it: PermissionRequest, name: text) -> PermissionRequest {
+  PermissionRequest { it: os.keep(name, it.it) }
+}
+
+pub fn deny(it: PermissionRequest) -> os.Value { os.call(it.it, "android.webkit.PermissionRequest.deny()") }
+
+pub fn get_origin(it: PermissionRequest) -> Uri {
+  Uri { it: os.call(it.it, "android.webkit.PermissionRequest.getOrigin()") }
+}
+
+/// Gives a `java.lang.String[]`
+pub fn get_resources(it: PermissionRequest) -> os.Value {
+  os.call(it.it, "android.webkit.PermissionRequest.getResources()")
+}
+
+pub fn grant(it: PermissionRequest, all: [text]) -> os.Value {
+  os.call(it.it, "android.webkit.PermissionRequest.grant(java.lang.String[])", [os.words(all)])
+}
+
+/// Android's `android.webkit.GeolocationPermissions$Callback`
+pub type Callback { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_callback(name: text) -> Callback { Callback { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_callback(it: Callback, name: text) -> Callback { Callback { it: os.keep(name, it.it) } }
+
+pub fn invoke(it: Callback, words: text, yes: bool, yes2: bool) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.GeolocationPermissions$Callback.invoke(java.lang.String,boolean,boolean)",
+    [.Words(words), .Yes(yes), .Yes(yes2)]
+  )
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn callback_with(name: text, calls: [os.Reply]) -> Callback {
+  Callback { it: .Hears(os.Listener { type: "android.webkit.GeolocationPermissions$Callback", name, calls }) }
+}
+
+/// Its inputs are words a `text`, yes a `bool`, yes2 a `bool`
+pub fn when_invoke(does: (os.Value, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to("invoke(java.lang.String,boolean,boolean)", does(.Input(0), .Input(1), .Input(2)))
+}
+
+/// Android's `android.webkit.SslErrorHandler`
+pub type SslErrorHandler { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_ssl_error_handler(name: text) -> SslErrorHandler { SslErrorHandler { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_ssl_error_handler(it: SslErrorHandler, name: text) -> SslErrorHandler {
+  SslErrorHandler { it: os.keep(name, it.it) }
+}
+
+pub fn cancel(it: SslErrorHandler) -> os.Value { os.call(it.it, "android.webkit.SslErrorHandler.cancel()") }
+
+pub fn proceed(it: SslErrorHandler) -> os.Value { os.call(it.it, "android.webkit.SslErrorHandler.proceed()") }
+
+/// Android's `android.net.http.SslError`
+pub type SslError { it: os.Value }
+pub let SSL_DATE_INVALID = 4
+pub let SSL_EXPIRED = 1
+pub let SSL_IDMISMATCH = 2
+pub let SSL_INVALID = 5
+pub let SSL_MAX_ERROR = 6
+pub let SSL_NOTYETVALID = 0
+pub let SSL_UNTRUSTED = 3
+
+/// The one that is kept under this name
+pub fn kept_ssl_error(name: text) -> SslError { SslError { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_ssl_error(it: SslError, name: text) -> SslError { SslError { it: os.keep(name, it.it) } }
+
+/// Gives a `bool`
+pub fn add_error(it: SslError, error: int) -> os.Value {
+  os.call(it.it, "android.net.http.SslError.addError(int)", [.Whole(error)])
+}
+
+/// Gives a `android.net.http.SslCertificate`
+pub fn ssl_error_get_certificate(it: SslError) -> os.Value {
+  os.call(it.it, "android.net.http.SslError.getCertificate()")
+}
+
+/// Gives an `int`
+pub fn get_primary_error(it: SslError) -> os.Value {
+  os.call(it.it, "android.net.http.SslError.getPrimaryError()")
+}
+
+/// Gives a `text`
+pub fn ssl_error_get_url(it: SslError) -> os.Value { os.call(it.it, "android.net.http.SslError.getUrl()") }
+
+/// Gives a `bool`
+pub fn has_error(it: SslError, error: int) -> os.Value {
+  os.call(it.it, "android.net.http.SslError.hasError(int)", [.Whole(error)])
+}
+
+pub fn new_ssl_error(error: int, certificate: os.Value) -> SslError {
+  SslError { it: os.call(
+    .Nothing,
+    "android.net.http.SslError.new(int,android.net.http.SslCertificate)",
+    [.Whole(error), certificate]
+  ) }
+}
+
+pub fn ssl_error_new_ssl_error(error: int, certificate: os.Value) -> SslError {
+  SslError { it: os.call(
+    .Nothing,
+    "android.net.http.SslError.new(int,java.security.cert.X509Certificate)",
+    [.Whole(error), certificate]
+  ) }
+}
+
+pub fn new_ssl_error_url(error: int, certificate: os.Value, url: text) -> SslError {
+  SslError { it: os.call(
+    .Nothing,
+    "android.net.http.SslError.new(int,android.net.http.SslCertificate,java.lang.String)",
+    [.Whole(error), certificate, .Words(url)]
+  ) }
+}
+
+pub fn ssl_error_new_ssl_error_url(error: int, certificate: os.Value, url: text) -> SslError {
+  SslError { it: os.call(
+    .Nothing,
+    "android.net.http.SslError.new(int,java.security.cert.X509Certificate,java.lang.String)",
+    [.Whole(error), certificate, .Words(url)]
+  ) }
+}
+
+/// Gives a `text`
+pub fn to_string(it: SslError) -> os.Value { os.call(it.it, "android.net.http.SslError.toString()") }
+
+/// Android's `android.webkit.HttpAuthHandler`
+pub type HttpAuthHandler { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_http_auth_handler(name: text) -> HttpAuthHandler { HttpAuthHandler { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_http_auth_handler(it: HttpAuthHandler, name: text) -> HttpAuthHandler {
+  HttpAuthHandler { it: os.keep(name, it.it) }
+}
+
+pub fn http_auth_handler_cancel(it: HttpAuthHandler) -> os.Value {
+  os.call(it.it, "android.webkit.HttpAuthHandler.cancel()")
+}
+
+pub fn http_auth_handler_proceed(it: HttpAuthHandler, username: text, password: text) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.HttpAuthHandler.proceed(java.lang.String,java.lang.String)",
+    [.Words(username), .Words(password)]
+  )
+}
+
+/// Gives a `bool`
+pub fn use_http_auth_username_password(it: HttpAuthHandler) -> os.Value {
+  os.call(it.it, "android.webkit.HttpAuthHandler.useHttpAuthUsernamePassword()")
+}
+
+/// Android's `android.webkit.JsResult`
+pub type JsResult { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_js_result(name: text) -> JsResult { JsResult { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_js_result(it: JsResult, name: text) -> JsResult { JsResult { it: os.keep(name, it.it) } }
+
+pub fn js_result_cancel(it: JsResult) -> os.Value { os.call(it.it, "android.webkit.JsResult.cancel()") }
+
+pub fn confirm(it: JsResult) -> os.Value { os.call(it.it, "android.webkit.JsResult.confirm()") }
+
+/// Android's `android.webkit.JsPromptResult`
+pub type JsPromptResult { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_js_prompt_result(name: text) -> JsPromptResult { JsPromptResult { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_js_prompt_result(it: JsPromptResult, name: text) -> JsPromptResult {
+  JsPromptResult { it: os.keep(name, it.it) }
+}
+
+pub fn js_prompt_result_confirm(it: JsPromptResult, result: text) -> os.Value {
+  os.call(it.it, "android.webkit.JsPromptResult.confirm(java.lang.String)", [.Words(result)])
+}
+
+/// Android's `android.webkit.ConsoleMessage`
+pub type ConsoleMessage { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_console_message(name: text) -> ConsoleMessage { ConsoleMessage { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_console_message(it: ConsoleMessage, name: text) -> ConsoleMessage {
+  ConsoleMessage { it: os.keep(name, it.it) }
+}
+
+/// Gives an `int`
+pub fn line_number(it: ConsoleMessage) -> os.Value {
+  os.call(it.it, "android.webkit.ConsoleMessage.lineNumber()")
+}
+
+/// Gives a `text`
+pub fn message(it: ConsoleMessage) -> os.Value { os.call(it.it, "android.webkit.ConsoleMessage.message()") }
+
+/// Gives a `android.webkit.ConsoleMessage$MessageLevel`
+pub fn message_level(it: ConsoleMessage) -> os.Value {
+  os.call(it.it, "android.webkit.ConsoleMessage.messageLevel()")
+}
+
+pub fn new_console_message(
+  message: text,
+  source_id: text,
+  line_number: int,
+  msg_level: os.Value
+) -> ConsoleMessage {
+  ConsoleMessage { it: os.call(
+    .Nothing,
+    "android.webkit.ConsoleMessage.new(java.lang.String,java.lang.String,int,android.webkit.ConsoleMessage$MessageLevel)",
+    [.Words(message), .Words(source_id), .Whole(line_number), msg_level]
+  ) }
+}
+
+/// Gives a `text`
+pub fn source_id(it: ConsoleMessage) -> os.Value {
+  os.call(it.it, "android.webkit.ConsoleMessage.sourceId()")
+}
+
+/// Android's `android.webkit.RenderProcessGoneDetail`
+pub type RenderProcessGoneDetail { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_render_process_gone_detail(name: text) -> RenderProcessGoneDetail {
+  RenderProcessGoneDetail { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_render_process_gone_detail(it: RenderProcessGoneDetail, name: text) -> RenderProcessGoneDetail {
+  RenderProcessGoneDetail { it: os.keep(name, it.it) }
+}
+
+/// Gives a `bool`
+pub fn did_crash(it: RenderProcessGoneDetail) -> os.Value {
+  os.call(it.it, "android.webkit.RenderProcessGoneDetail.didCrash()")
+}
+
+/// Gives an `int`
+pub fn renderer_priority_at_exit(it: RenderProcessGoneDetail) -> os.Value {
+  os.call(it.it, "android.webkit.RenderProcessGoneDetail.rendererPriorityAtExit()")
+}
+
+/// Android's `android.webkit.SafeBrowsingResponse`
+pub type SafeBrowsingResponse { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_safe_browsing_response(name: text) -> SafeBrowsingResponse {
+  SafeBrowsingResponse { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_safe_browsing_response(it: SafeBrowsingResponse, name: text) -> SafeBrowsingResponse {
+  SafeBrowsingResponse { it: os.keep(name, it.it) }
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn back_to_safety(it: SafeBrowsingResponse, yes: bool) -> os.Value {
+  os.call(it.it, "android.webkit.SafeBrowsingResponse.backToSafety(boolean)@27", [.Yes(yes)])
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn safe_browsing_response_proceed(it: SafeBrowsingResponse, yes: bool) -> os.Value {
+  os.call(it.it, "android.webkit.SafeBrowsingResponse.proceed(boolean)@27", [.Yes(yes)])
+}
+
+/// Since Android API 27. Older phones do nothing
+pub fn show_interstitial(it: SafeBrowsingResponse, yes: bool) -> os.Value {
+  os.call(it.it, "android.webkit.SafeBrowsingResponse.showInterstitial(boolean)@27", [.Yes(yes)])
+}
+
+/// Android's `android.webkit.ClientCertRequest`
+pub type ClientCertRequest { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_client_cert_request(name: text) -> ClientCertRequest { ClientCertRequest { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_client_cert_request(it: ClientCertRequest, name: text) -> ClientCertRequest {
+  ClientCertRequest { it: os.keep(name, it.it) }
+}
+
+pub fn client_cert_request_cancel(it: ClientCertRequest) -> os.Value {
+  os.call(it.it, "android.webkit.ClientCertRequest.cancel()")
+}
+
+/// Gives a `text`
+pub fn get_host(it: ClientCertRequest) -> os.Value {
+  os.call(it.it, "android.webkit.ClientCertRequest.getHost()")
+}
+
+/// Gives a `java.lang.String[]`
+pub fn get_key_types(it: ClientCertRequest) -> os.Value {
+  os.call(it.it, "android.webkit.ClientCertRequest.getKeyTypes()")
+}
+
+/// Gives an `int`
+pub fn get_port(it: ClientCertRequest) -> os.Value {
+  os.call(it.it, "android.webkit.ClientCertRequest.getPort()")
+}
+
+/// Gives a `java.security.Principal[]`
+pub fn get_principals(it: ClientCertRequest) -> os.Value {
+  os.call(it.it, "android.webkit.ClientCertRequest.getPrincipals()")
+}
+
+pub fn ignore(it: ClientCertRequest) -> os.Value {
+  os.call(it.it, "android.webkit.ClientCertRequest.ignore()")
+}
+
+pub fn client_cert_request_proceed(it: ClientCertRequest, private_key: os.Value, all: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.ClientCertRequest.proceed(java.security.PrivateKey,java.security.cert.X509Certificate[])",
+    [private_key, all]
+  )
+}
+
+/// Android's `android.webkit.WebBackForwardList`
+pub type WebBackForwardList { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_back_forward_list(name: text) -> WebBackForwardList {
+  WebBackForwardList { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_web_back_forward_list(it: WebBackForwardList, name: text) -> WebBackForwardList {
+  WebBackForwardList { it: os.keep(name, it.it) }
+}
+
+/// Gives an `int`
+pub fn get_current_index(it: WebBackForwardList) -> os.Value {
+  os.call(it.it, "android.webkit.WebBackForwardList.getCurrentIndex()")
+}
+
+pub fn get_current_item(it: WebBackForwardList) -> WebHistoryItem {
+  WebHistoryItem { it: os.call(it.it, "android.webkit.WebBackForwardList.getCurrentItem()") }
+}
+
+pub fn get_item_at_index(it: WebBackForwardList, number: int) -> WebHistoryItem {
+  WebHistoryItem { it: os.call(
+    it.it,
+    "android.webkit.WebBackForwardList.getItemAtIndex(int)",
+    [.Whole(number)]
+  ) }
+}
+
+/// Gives an `int`
+pub fn get_size(it: WebBackForwardList) -> os.Value {
+  os.call(it.it, "android.webkit.WebBackForwardList.getSize()")
+}
+
+/// Android's `android.webkit.WebHistoryItem`
+pub type WebHistoryItem { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_history_item(name: text) -> WebHistoryItem { WebHistoryItem { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_history_item(it: WebHistoryItem, name: text) -> WebHistoryItem {
+  WebHistoryItem { it: os.keep(name, it.it) }
+}
+
+/// Gives a `android.graphics.Bitmap`
+pub fn web_history_item_get_favicon(it: WebHistoryItem) -> os.Value {
+  os.call(it.it, "android.webkit.WebHistoryItem.getFavicon()")
+}
+
+/// Gives a `text`
+pub fn web_history_item_get_original_url(it: WebHistoryItem) -> os.Value {
+  os.call(it.it, "android.webkit.WebHistoryItem.getOriginalUrl()")
+}
+
+/// Gives a `text`
+pub fn web_history_item_get_title(it: WebHistoryItem) -> os.Value {
+  os.call(it.it, "android.webkit.WebHistoryItem.getTitle()")
+}
+
+/// Gives a `text`
+pub fn web_history_item_get_url(it: WebHistoryItem) -> os.Value {
+  os.call(it.it, "android.webkit.WebHistoryItem.getUrl()")
+}
+
+/// Android's `android.webkit.WebView$FindListener`
+pub type FindListener { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_find_listener(name: text) -> FindListener { FindListener { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_find_listener(it: FindListener, name: text) -> FindListener {
+  FindListener { it: os.keep(name, it.it) }
+}
+
+pub fn on_find_result_received(it: FindListener, number: int, number2: int, yes: bool) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.WebView$FindListener.onFindResultReceived(int,int,boolean)",
+    [.Whole(number), .Whole(number2), .Yes(yes)]
+  )
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn find_listener_with(name: text, calls: [os.Reply]) -> FindListener {
+  FindListener { it: .Hears(os.Listener { type: "android.webkit.WebView$FindListener", name, calls }) }
+}
+
+/// Its inputs are number an `int`, number2 an `int`, yes a `bool`
+pub fn when_on_find_result_received(does: (os.Value, os.Value, os.Value) -> os.Does) -> os.Reply {
+  os.reply_to("onFindResultReceived(int,int,boolean)", does(.Input(0), .Input(1), .Input(2)))
+}
+
+/// Android's `android.webkit.WebView$HitTestResult`
+pub type HitTestResult { it: os.Value }
+pub let ANCHOR_TYPE = 1
+pub let EDIT_TEXT_TYPE = 9
+pub let EMAIL_TYPE = 4
+pub let GEO_TYPE = 3
+pub let IMAGE_ANCHOR_TYPE = 6
+pub let IMAGE_TYPE = 5
+pub let PHONE_TYPE = 2
+pub let SRC_ANCHOR_TYPE = 7
+pub let SRC_IMAGE_ANCHOR_TYPE = 8
+pub let UNKNOWN_TYPE = 0
+
+/// The one that is kept under this name
+pub fn kept_hit_test_result(name: text) -> HitTestResult { HitTestResult { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_hit_test_result(it: HitTestResult, name: text) -> HitTestResult {
+  HitTestResult { it: os.keep(name, it.it) }
+}
+
+/// Gives a `text`
+pub fn get_extra(it: HitTestResult) -> os.Value {
+  os.call(it.it, "android.webkit.WebView$HitTestResult.getExtra()")
+}
+
+/// Gives an `int`
+pub fn get_type(it: HitTestResult) -> os.Value {
+  os.call(it.it, "android.webkit.WebView$HitTestResult.getType()")
+}
+
+/// Android's `android.webkit.WebView$WebViewTransport`
+pub type WebViewTransport { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_web_view_transport(name: text) -> WebViewTransport { WebViewTransport { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_web_view_transport(it: WebViewTransport, name: text) -> WebViewTransport {
+  WebViewTransport { it: os.keep(name, it.it) }
+}
+
+pub fn get_web_view(it: WebViewTransport) -> WebView {
+  WebView { it: os.call(it.it, "android.webkit.WebView$WebViewTransport.getWebView()") }
+}
+
+pub fn new_web_view_transport(this_0: WebView) -> WebViewTransport {
+  WebViewTransport { it: os.call(
+    .Nothing,
+    "android.webkit.WebView$WebViewTransport.new(android.webkit.WebView)",
+    [this_0.it]
+  ) }
+}
+
+pub fn set_web_view(it: WebViewTransport, webview: os.Value) -> os.Value {
+  os.call(it.it, "android.webkit.WebView$WebViewTransport.setWebView(android.webkit.WebView)", [webview])
+}
+
+/// Android's `android.webkit.ServiceWorkerController`
+pub type ServiceWorkerController { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_service_worker_controller(name: text) -> ServiceWorkerController {
+  ServiceWorkerController { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_service_worker_controller(it: ServiceWorkerController, name: text) -> ServiceWorkerController {
+  ServiceWorkerController { it: os.keep(name, it.it) }
+}
+
+pub fn service_worker_controller_get_instance() -> ServiceWorkerController {
+  ServiceWorkerController { it: os.call(.Nothing, "android.webkit.ServiceWorkerController.getInstance()") }
+}
+
+pub fn get_service_worker_web_settings(it: ServiceWorkerController) -> ServiceWorkerWebSettings {
+  ServiceWorkerWebSettings { it: os.call(
+    it.it,
+    "android.webkit.ServiceWorkerController.getServiceWorkerWebSettings()"
+  ) }
+}
+
+pub fn set_service_worker_client(it: ServiceWorkerController, to: os.Value) -> os.Value {
+  os.call(
+    it.it,
+    "android.webkit.ServiceWorkerController.setServiceWorkerClient(android.webkit.ServiceWorkerClient)",
+    [to]
+  )
+}
+
+/// Android's `android.webkit.ServiceWorkerWebSettings`
+pub type ServiceWorkerWebSettings { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_service_worker_web_settings(name: text) -> ServiceWorkerWebSettings {
+  ServiceWorkerWebSettings { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_service_worker_web_settings(
+  it: ServiceWorkerWebSettings,
+  name: text
+) -> ServiceWorkerWebSettings { ServiceWorkerWebSettings { it: os.keep(name, it.it) } }
+
+/// Gives a `bool`
+pub fn service_worker_web_settings_get_allow_content_access(it: ServiceWorkerWebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.getAllowContentAccess()")
+}
+
+/// Gives a `bool`
+pub fn service_worker_web_settings_get_allow_file_access(it: ServiceWorkerWebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.getAllowFileAccess()")
+}
+
+/// Gives a `bool`
+pub fn service_worker_web_settings_get_block_network_loads(it: ServiceWorkerWebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.getBlockNetworkLoads()")
+}
+
+/// Gives an `int`
+pub fn service_worker_web_settings_get_cache_mode(it: ServiceWorkerWebSettings) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.getCacheMode()")
+}
+
+pub fn service_worker_web_settings_set_allow_content_access(
+  it: ServiceWorkerWebSettings,
+  to: bool
+) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.setAllowContentAccess(boolean)", [.Yes(to)])
+}
+
+pub fn service_worker_web_settings_set_allow_file_access(it: ServiceWorkerWebSettings, to: bool) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.setAllowFileAccess(boolean)", [.Yes(to)])
+}
+
+pub fn service_worker_web_settings_set_block_network_loads(
+  it: ServiceWorkerWebSettings,
+  to: bool
+) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.setBlockNetworkLoads(boolean)", [.Yes(to)])
+}
+
+pub fn service_worker_web_settings_set_cache_mode(it: ServiceWorkerWebSettings, to: int) -> os.Value {
+  os.call(it.it, "android.webkit.ServiceWorkerWebSettings.setCacheMode(int)", [.Whole(to)])
+}
+
+/// Android's `android.webkit.ServiceWorkerClient`
+pub type ServiceWorkerClient { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_service_worker_client(name: text) -> ServiceWorkerClient {
+  ServiceWorkerClient { it: os.kept(name) }
+}
+/// Made once, and the same one under this name after that
+pub fn keep_service_worker_client(it: ServiceWorkerClient, name: text) -> ServiceWorkerClient {
+  ServiceWorkerClient { it: os.keep(name, it.it) }
+}
+
+pub fn new_service_worker_client() -> ServiceWorkerClient {
+  ServiceWorkerClient { it: os.call(.Nothing, "android.webkit.ServiceWorkerClient.new()") }
+}
+
+pub fn service_worker_client_should_intercept_request(
+  it: ServiceWorkerClient,
+  request: WebResourceRequest
+) -> WebResourceResponse {
+  WebResourceResponse { it: os.call(
+    it.it,
+    "android.webkit.ServiceWorkerClient.shouldInterceptRequest(android.webkit.WebResourceRequest)",
+    [request.it]
+  ) }
+}
+
+/// One that the app fills in. `name` is what `os.Heard` says
+pub fn service_worker_client_with(name: text, calls: [os.Reply]) -> ServiceWorkerClient {
+  ServiceWorkerClient { it: .Hears(os.Listener { type: "android.webkit.ServiceWorkerClient", name, calls }) }
+}
+
+/// Its inputs are request a `android.webkit.WebResourceRequest`. Android wants a `android.webkit.WebResourceResponse`
+pub fn when_should_intercept_request(does: (WebResourceRequest) -> os.Does) -> os.Reply {
+  os.reply_to(
+    "shouldInterceptRequest(android.webkit.WebResourceRequest)",
+    does(WebResourceRequest { it: .Input(0) })
+  )
+}
+
+/// Android's `android.webkit.URLUtil`
+pub type URLUtil { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_url_util(name: text) -> URLUtil { URLUtil { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_url_util(it: URLUtil, name: text) -> URLUtil { URLUtil { it: os.keep(name, it.it) } }
+
+/// Gives a `text`
+pub fn compose_search_url(in_query: text, template: text, query_place_holder: text) -> os.Value {
+  os.call(
+    .Nothing,
+    "android.webkit.URLUtil.composeSearchUrl(java.lang.String,java.lang.String,java.lang.String)",
+    [.Words(in_query), .Words(template), .Words(query_place_holder)]
+  )
+}
+
+/// Gives a `byte[]`
+pub fn decode(url: os.Value) -> os.Value { os.call(.Nothing, "android.webkit.URLUtil.decode(byte[])", [url]) }
+
+/// Gives a `text`
+pub fn guess_file_name(url: text, content_disposition: text?, mime_type: text?) -> os.Value {
+  os.call(
+    .Nothing,
+    "android.webkit.URLUtil.guessFileName(java.lang.String,java.lang.String,java.lang.String)",
+    [.Words(url), os.maybe(content_disposition), os.maybe(mime_type)]
+  )
+}
+
+/// Gives a `text`
+pub fn guess_url(in_url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.guessUrl(java.lang.String)", [.Words(in_url)])
+}
+
+/// Gives a `bool`
+pub fn is_about_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isAboutUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_asset_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isAssetUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_content_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isContentUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_cookieless_proxy_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isCookielessProxyUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_data_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isDataUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_file_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isFileUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_http_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isHttpUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_https_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isHttpsUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_java_script_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isJavaScriptUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_network_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isNetworkUrl(java.lang.String)", [.Words(url)])
+}
+
+/// Gives a `bool`
+pub fn is_valid_url(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.isValidUrl(java.lang.String)", [.Words(url)])
+}
+
+pub fn new_url_util() -> URLUtil { URLUtil { it: os.call(.Nothing, "android.webkit.URLUtil.new()") } }
+
+/// Gives a `text`
+pub fn strip_anchor(url: text) -> os.Value {
+  os.call(.Nothing, "android.webkit.URLUtil.stripAnchor(java.lang.String)", [.Words(url)])
+}
+
+/// Android's `android.net.Uri`
+pub type Uri { it: os.Value }
+
+/// The one that is kept under this name
+pub fn kept_uri(name: text) -> Uri { Uri { it: os.kept(name) } }
+/// Made once, and the same one under this name after that
+pub fn keep_uri(it: Uri, name: text) -> Uri { Uri { it: os.keep(name, it.it) } }
+
+pub fn get_creator() -> os.Value { os.call(.Nothing, "android.net.Uri.CREATOR") }
+
+pub fn get_empty() -> Uri { Uri { it: os.call(.Nothing, "android.net.Uri.EMPTY") } }
+
+/// Gives a `android.net.Uri$Builder`
+pub fn build_upon(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.buildUpon()") }
+
+/// Gives an `int`
+pub fn compare_to(it: Uri, other: Uri) -> os.Value {
+  os.call(it.it, "android.net.Uri.compareTo(android.net.Uri)", [other.it])
+}
+
+/// Gives a `text`
+pub fn uri_decode(s: text) -> os.Value {
+  os.call(.Nothing, "android.net.Uri.decode(java.lang.String)", [.Words(s)])
+}
+
+/// Gives a `text`
+pub fn encode(s: text) -> os.Value {
+  os.call(.Nothing, "android.net.Uri.encode(java.lang.String)", [.Words(s)])
+}
+
+/// Gives a `text`
+pub fn encode_allow(s: text, allow: text) -> os.Value {
+  os.call(.Nothing, "android.net.Uri.encode(java.lang.String,java.lang.String)", [.Words(s), .Words(allow)])
+}
+
+/// Gives a `bool`
+pub fn equals(it: Uri, o: os.Value) -> os.Value {
+  os.call(it.it, "android.net.Uri.equals(java.lang.Object)", [o])
+}
+
+pub fn from_file(file: os.Value) -> Uri {
+  Uri { it: os.call(.Nothing, "android.net.Uri.fromFile(java.io.File)", [file]) }
+}
+
+pub fn from_parts(scheme: text, ssp: text, fragment: text) -> Uri {
+  Uri { it: os.call(
+    .Nothing,
+    "android.net.Uri.fromParts(java.lang.String,java.lang.String,java.lang.String)",
+    [.Words(scheme), .Words(ssp), .Words(fragment)]
+  ) }
+}
+
+/// Gives a `text`
+pub fn get_authority(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getAuthority()") }
+
+/// Gives a `bool`
+pub fn get_boolean_query_parameter(it: Uri, key: text, default_value: bool) -> os.Value {
+  os.call(
+    it.it,
+    "android.net.Uri.getBooleanQueryParameter(java.lang.String,boolean)",
+    [.Words(key), .Yes(default_value)]
+  )
+}
+
+/// Gives a `text`
+pub fn get_encoded_authority(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getEncodedAuthority()") }
+
+/// Gives a `text`
+pub fn get_encoded_fragment(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getEncodedFragment()") }
+
+/// Gives a `text`
+pub fn get_encoded_path(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getEncodedPath()") }
+
+/// Gives a `text`
+pub fn get_encoded_query(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getEncodedQuery()") }
+
+/// Gives a `text`
+pub fn get_encoded_scheme_specific_part(it: Uri) -> os.Value {
+  os.call(it.it, "android.net.Uri.getEncodedSchemeSpecificPart()")
+}
+
+/// Gives a `text`
+pub fn get_encoded_user_info(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getEncodedUserInfo()") }
+
+/// Gives a `text`
+pub fn get_fragment(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getFragment()") }
+
+/// Gives a `text`
+pub fn uri_get_host(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getHost()") }
+
+/// Gives a `text`
+pub fn get_last_path_segment(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getLastPathSegment()") }
+
+/// Gives a `text`
+pub fn get_path(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getPath()") }
+
+/// Gives a `java.util.List`
+pub fn get_path_segments(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getPathSegments()") }
+
+/// Gives an `int`
+pub fn uri_get_port(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getPort()") }
+
+/// Gives a `text`
+pub fn get_query(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getQuery()") }
+
+/// Gives a `text`
+pub fn get_query_parameter(it: Uri, key: text) -> os.Value {
+  os.call(it.it, "android.net.Uri.getQueryParameter(java.lang.String)", [.Words(key)])
+}
+
+/// Gives a `java.util.Set`
+pub fn get_query_parameter_names(it: Uri) -> os.Value {
+  os.call(it.it, "android.net.Uri.getQueryParameterNames()")
+}
+
+/// Gives a `java.util.List`
+pub fn get_query_parameters(it: Uri, key: text) -> os.Value {
+  os.call(it.it, "android.net.Uri.getQueryParameters(java.lang.String)", [.Words(key)])
+}
+
+/// Gives a `text`
+pub fn get_scheme(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getScheme()") }
+
+/// Gives a `text`
+pub fn get_scheme_specific_part(it: Uri) -> os.Value {
+  os.call(it.it, "android.net.Uri.getSchemeSpecificPart()")
+}
+
+/// Gives a `text`
+pub fn get_user_info(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.getUserInfo()") }
+
+/// Gives an `int`
+pub fn hash_code(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.hashCode()") }
+
+/// Gives a `bool`
+pub fn is_absolute(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.isAbsolute()") }
+
+/// Gives a `bool`
+pub fn is_hierarchical(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.isHierarchical()") }
+
+/// Gives a `bool`
+pub fn is_opaque(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.isOpaque()") }
+
+/// Gives a `bool`
+pub fn is_relative(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.isRelative()") }
+
+pub fn normalize_scheme(it: Uri) -> Uri { Uri { it: os.call(it.it, "android.net.Uri.normalizeScheme()") } }
+
+pub fn parse(uri_string: text) -> Uri {
+  Uri { it: os.call(.Nothing, "android.net.Uri.parse(java.lang.String)", [.Words(uri_string)]) }
+}
+
+/// Gives a `text`
+pub fn uri_to_string(it: Uri) -> os.Value { os.call(it.it, "android.net.Uri.toString()") }
+
+pub fn with_appended_path(base_uri: Uri, path_segment: text) -> Uri {
+  Uri { it: os.call(
+    .Nothing,
+    "android.net.Uri.withAppendedPath(android.net.Uri,java.lang.String)",
+    [base_uri.it, .Words(path_segment)]
+  ) }
+}
+
+pub fn write_to_parcel(out: os.Value, uri: Uri) -> os.Value {
+  os.call(.Nothing, "android.net.Uri.writeToParcel(android.os.Parcel,android.net.Uri)", [out, uri.it])
+}

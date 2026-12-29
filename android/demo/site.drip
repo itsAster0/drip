@@ -1,0 +1,138 @@
+// Pages in the plugin `web`. The app gives them itself, so nothing goes to a network.
+use os
+use web
+use webkit
+
+let AT = "https://drip.test"
+let CSS = "h1 \{ color: rgb(1, 2, 3) }"
+
+state now = web.Now { }
+state said: [text] = []
+state is_whole = false
+state css = CSS
+state is_open = true
+state own: text? = nil
+
+let BUTTONS = "<button id=whole onclick='document.documentElement.requestFullscreen()'>Whole</button><input id=file type=file multiple onchange='drip.send(`files ` + [...this.files].map(f => f.name).join())'>"
+let LINKS = "<a id=on href='/second'>On</a> <a id=sub href='https://a.shop.test/x'>Sub</a> <a id=out href='https://else.test/'>Out</a> <a id=load href='/some.zip'>Load</a>"
+let HEARS = "<script>const begin = () => \{ drip.send('begins'); drip.hear(words => drip.send('got ' + words)) }; if (window.drip) begin(); else addEventListener('drip', begin)</script>"
+let FORM = "<form id=form method=post action='https://else.test/form'></form><iframe src='https://frame.test/'></iframe>"
+
+/// What the server would say
+fn page_at(url: text) -> os.Value {
+  if url == "{AT}/first" {
+    return html("<title>First</title><h1>First</h1>{LINKS}{BUTTONS}{FORM}{HEARS}")
+  }
+  if url == "{AT}/second" {
+    return html("<title>Second</title><h1>Second</h1><p>{"Words. ".repeat(3000)}</p>")
+  }
+  // Then Android asks the network, where nobody has this name.
+  if url == "{AT}/silent" { return .Nothing }
+  if url == "https://a.shop.test/x" { return html("<title>Shop</title>") }
+  if url == "https://frame.test/" {
+    return html("<title>Frame</title><script>parent.postMessage('drip', '*'); window.order = 1</script>")
+  }
+  if url == "{AT}/some.zip" { return answer("application/zip", "PK", 200) }
+  return answer("text/html", "<title>None</title>", 404)
+}
+fn html(words: text) -> os.Value { answer("text/html", words, 200) }
+fn answer(type: text, words: text, status: int) -> os.Value {
+  let bytes = os.make("java.io.ByteArrayInputStream.new(byte[])", [.Words(words)])
+  return webkit.new_web_resource_response_status_code_reason_phrase_response_headers(
+    type,
+    "utf-8",
+    status,
+    "Answer",
+    .Pairs([:]),
+    bytes
+  ).it
+}
+
+let serves = webkit.when_should_intercept_request_view_request((it, request) => os.Does {
+  hear: [request.web_resource_request_get_url().uri_to_string()]
+  ask: 5s
+})
+
+screen Home() {
+  column {
+    row(gap: 8) {
+      button("Back") { web.back() }
+      button("Again") { web.reload() }
+      button("Send") { web.send("ping") }
+      button("Ask") {
+        let title = web.run("document.title") else { return }
+        said.push("title {title}")
+      }
+      button("Blue") { css = "h1 \{ color: rgb(0, 0, 255) }" }
+    }
+    row(gap: 8) {
+      button("Cookies") {
+        let all = web.cookies(AT) else { return }
+        said.push(if all == "id=1" { "a cookie" } else { "no cookie" })
+      }
+      button("Forget") {
+        web.forget() else { return }
+        said.push("forgotten")
+      }
+      button("Crash") { web.open("chrome://crash") }
+      button("Toggle") { is_open = !is_open }
+      button("Smaller") { web.leave_whole() }
+      button("Own") { own = "<title>Own</title><h1>Own</h1>{HEARS}" }
+    }
+    text("{now.title} {now.url}")
+    if now.can_back { text("can go back") }
+    if let trouble = now.trouble { text("trouble {trouble_of(trouble)}") }
+    for words in said { text(words) }
+    // The page stays where it is meanwhile. Without it, there would be nothing to show.
+    if is_whole {
+      box(height: 100, width: .fill) { web.whole() }
+      text("whole")
+    }
+    if is_open {
+      box(height: 300, width: .fill) {
+        pull_to_refresh(false, () => said.push("pulled")) {
+          web.page(
+            "{AT}/first",
+            html: own,
+            touch: .Pulls,
+            inside: ["*.shop.test"],
+            css:,
+            first: "window.early = (window.early || 0) + 1",
+            last: "document.body.dataset.last = 'yes'",
+            messages: true,
+            settings: s => [s.set_text_zoom(120)],
+            before: [web.cookie(AT, "id=1; Path=/; Secure; HttpOnly")],
+            client: [serves],
+            heard: it => Os.reply(it.number, page_at(os.as_text(it.values[0]) ?? "")),
+            gone: [web.no_cookies()],
+            asks: true
+          ) { it => take(it) }
+        }
+      }
+    }
+  }
+}
+
+fn trouble_of(it: web.Trouble) -> text {
+  match it {
+    .Silent(code) => "silent {code}"
+    .Refused(status) => "refused {status}"
+    .Unsafe => "unsafe"
+    .Lost => "lost"
+    _ => "other"
+  }
+}
+
+fn take(it: web.Said) {
+  if let .Changed(new) = it { now = new }
+  if let .Outside(url, tapped) = it { said.push("outside {url} {tapped}") }
+  if let .File(file) = it { said.push("file {file.name} {file.mime}") }
+  if let .Message(words) = it { said.push("says {words}") }
+  if let .Wants(want) = it {
+    said.push("wants {want.site} {want.camera} {want.microphone}")
+    web.allow(want, false)
+  }
+  if let .Whole(yes) = it { is_whole = yes }
+}
+
+fn main() { open(Home()) }
