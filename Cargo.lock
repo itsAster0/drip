@@ -160,6 +160,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "drip-embed"
+version = "0.0.0"
+dependencies = [
+ "drip-code",
+ "drip-compiler",
+ "drip-vm",
+]
+
+[[package]]
 name = "drip-engine"
 version = "0.0.0"
 dependencies = [

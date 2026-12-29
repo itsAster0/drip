@@ -520,7 +520,10 @@ fn exported(m: &Module, exp: &Exported) -> Rule {
             }
         }
     }
-    need(gave > 0, "an export start never asks worker.gave")
+    need(
+        gave > 0 || !f.code.iter().any(|ins| ins.op == Op::Ret),
+        "an export start returns without asking worker.gave",
+    )
 }
 
 /// The engine sets these states itself, so they have to hold what it puts there.

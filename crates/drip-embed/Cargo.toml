@@ -1,0 +1,16 @@
+[package]
+name = "drip-embed"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+drip-code = { path = "../drip-code" }
+drip-vm = { path = "../drip-vm" }
+
+[dev-dependencies]
+drip-compiler = { path = "../drip-compiler" }
