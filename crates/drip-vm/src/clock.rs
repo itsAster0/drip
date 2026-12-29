@@ -1,7 +1,13 @@
 //! How long the thread worked, for `slow`.
 
 /// Thread CPU time in nanoseconds on Android and Linux, excluding OS preemption when the phone is busy.
-#[cfg(all(any(target_os = "android", target_os = "linux"), not(miri)))]
+#[cfg(all(
+    any(
+        target_os = "android",
+        all(target_os = "linux", target_pointer_width = "64")
+    ),
+    not(miri)
+))]
 pub fn cpu_ns() -> u64 {
     const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
     #[repr(C)]
@@ -16,7 +22,7 @@ pub fn cpu_ns() -> u64 {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    // SAFETY: `ts` is a valid aligned pointer to a `Timespec` matching Linux and Android ABI (`c_long` fields).
+    // SAFETY: `ts` is a valid aligned pointer to a `Timespec` as Android and Linux with 64 bits have it. With 32 bits, Linux may have a longer one.
     if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &raw mut ts) } != 0 {
         return 0;
     }
@@ -26,7 +32,13 @@ pub fn cpu_ns() -> u64 {
 }
 
 /// Fallback monotonic clock on platforms without Linux/Android `CLOCK_THREAD_CPUTIME_ID`, and under Miri.
-#[cfg(not(all(any(target_os = "android", target_os = "linux"), not(miri))))]
+#[cfg(not(all(
+    any(
+        target_os = "android",
+        all(target_os = "linux", target_pointer_width = "64")
+    ),
+    not(miri)
+)))]
 pub fn cpu_ns() -> u64 {
     use std::sync::OnceLock;
     use std::time::Instant;

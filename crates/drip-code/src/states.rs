@@ -1322,6 +1322,36 @@ mod tests {
         assert!(check(module(&code)).is_err());
     }
 
+    #[test]
+    fn a_refused_function_leaves_nothing_for_the_next_one() {
+        // The middle one is refused in a loop, with states in every list of the room.
+        let fine = [
+            ins(Op::JumpNot, BOOL, 0, 0, 2),
+            ins(Op::NewL, 2, 0, 0, 0),
+            ins(Op::Stop, 0, 0, 0, 0),
+        ];
+        let refused = [
+            ins(Op::Bool, BOOL, 0, 0, 0),
+            ins(Op::NewL, 2, 0, 0, 0),
+            ins(Op::JumpNot, BOOL, 0, 0, 5),
+            ins(Op::LenL, INT, 3, 0, 0),
+            ins(Op::Back, 0, 0, 0, 1),
+        ];
+        let fine = [&[ins(Op::Bool, BOOL, 0, 0, 0)], &fine[..]].concat();
+        let (fine, refused) = (module(&fine), module(&refused));
+        let states = |room: &mut Room| {
+            let flow = Flow::new(&fine, &fine.funcs[0], room).ok().unwrap();
+            let all = 0..fine.funcs[0].code.len();
+            all.map(|at| flow.before(at)).collect::<Vec<_>>()
+        };
+        let mut room = Room::default();
+        let first = states(&mut room);
+        let why = Flow::new(&refused, &refused.funcs[0], &mut room).err();
+        assert_eq!(why.map(|(at, _)| at), Some(3));
+        assert_eq!(states(&mut room), first);
+        assert_eq!(states(&mut Room::default()), first);
+    }
+
     /// Each step of the ladder at the end makes one more register `Unset`, and that comes one step closer to the start with
     /// each round. So the long part goes through about 250 rounds, which is close to the most there can be.
     #[test]

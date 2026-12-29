@@ -1,7 +1,7 @@
 //! Runs checked Drip instructions, and keeps the memory they use.
 //!
 //! Only the parts with `allow(unsafe_code)` may have `unsafe` code. What the rest gets wrong ends in a panic, as long as `Vm::go` keeps
-//! what `run::go` asks for.
+//! what `run::go` asks for, and nothing outside `heap` takes a block out of it or writes into a text.
 
 #![deny(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]

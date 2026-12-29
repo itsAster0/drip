@@ -4,16 +4,16 @@ use super::{Heap, place};
 use crate::space::Space;
 
 // SAFETY: the only parts that can't go to another thread by themselves are the `Rc`s of the two spaces and the blocks that they
-// made. They all belong to this one heap and are never given out, so they go together.
+// made. They all belong to this one heap, and the rest of the crate only reads and changes what is in a block, so they go together.
 unsafe impl Send for Heap {}
 
 impl Heap {
     pub fn str(&self, text: u64) -> &str {
         let text = &self.texts[place(text)];
         debug_assert!(str::from_utf8(text).is_ok(), "half a character");
-        // SAFETY: a text holds whole Unicode characters, as `Op::LenT` counts them: those of the module are a `String`, and
-        // every new one is made of others that are joined, or cut between two characters, or is written by Rust. Every test looks
-        // that it's so.
+        // SAFETY: a text holds whole Unicode characters, as `Op::LenT` counts them: those of the module and of
+        // a plugin are a `String`, those of an answer that comes packed were looked at in `pack`, and every new one is made of
+        // others that are joined, or cut between two characters, or is written by Rust. Every test looks that it's so.
         unsafe { str::from_utf8_unchecked(text) }
     }
 
