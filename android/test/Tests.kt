@@ -1684,6 +1684,92 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(0, dragCount(10), "RTL outer drag stole scroll right")
     },
 
+    "slanted swipes scroll an upright list inside a pager or sideways drag" to {
+        fun swipeAngle(deg: Double, totalPx: Double = 600.0, steps: Int = 12, durationMs: Long = 120L) {
+            val rad = Math.toRadians(deg)
+            val dx = -(totalPx * kotlin.math.cos(rad))
+            val dy = -(totalPx * kotlin.math.sin(rad))
+            val startX = 820f
+            val startY = 1050f
+            down(startX.toInt(), startY.toInt())
+            val pause = maxOf(0L, durationMs / steps - 10L)
+            for (i in 1..steps) {
+                if (pause > 0L) SystemClock.sleep(pause)
+                val x = startX + (dx * i / steps).toFloat()
+                val y = startY + (dy * i / steps).toFloat()
+                move(x.toInt(), y.toInt(), x.toInt(), y.toInt(), steps = 1, rest = false)
+            }
+            up((startX + dx).toInt(), (startY + dy).toInt())
+            settle()
+        }
+        // 1. Upright scroll inside a pager.
+        show {
+            make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 200, 1000, 1200).scroll(1, true, 2000, 1200)
+            make(2, Writer.SCROLL).put(1, 2, 0).place(2, 0, 0, 1000, 1200).scroll(2, false, 1000, 4000)
+            box(2, 3, 0, 0, 0, 1000, 4000, filled(RED)).hears(3, 1)
+            box(1, 4, 1, 1000, 0, 1000, 1200, filled(GREEN)).hears(4, 1)
+            rest(1, listOf(0f, 1000f), 0)
+        }
+        for ((deg, steps, ms) in listOf(Triple(35.0, 12, 120L), Triple(42.0, 12, 120L), Triple(48.0, 12, 120L), Triple(38.0, 12, 120L), Triple(38.0, 36, 600L))) {
+            show { scrollTo(1, 0, 0, false); scrollTo(2, 0, 0, false) }
+            swipeAngle(deg, steps = steps, durationMs = ms)
+            check(main { find(2)!!.scrollY } > 100) { "pager: ${deg}deg (${ms}ms) did not scroll list (scrollY=${main { find(2)!!.scrollY }}, pagerX=${main { find(1)!!.scrollX }})" }
+            same(0, main { find(1)!!.scrollX }, "pager: ${deg}deg (${ms}ms) turned page instead of scrolling")
+        }
+        // At 20 deg, turning the page is right.
+        show { scrollTo(1, 0, 0, false); scrollTo(2, 0, 0, false) }
+        swipeAngle(20.0, steps = 12, durationMs = 120L)
+        until("pager turned at 20 deg") { find(1)!!.scrollX == 1000 }
+        same(0, main { find(2)!!.scrollY }, "pager: 20deg scrolled list")
+
+        // 2. Upright scroll inside a part with drag(.Sideways).
+        show {
+            drop(1)
+            box(0, 10, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(10, 4)
+            make(11, Writer.SCROLL).put(10, 11, 0).place(11, 0, 0, 1000, 1200).scroll(11, false, 1000, 4000)
+            box(11, 12, 0, 0, 0, 1000, 4000, filled(RED)).hears(12, 1)
+        }
+        for ((deg, steps, ms) in listOf(Triple(35.0, 12, 120L), Triple(38.0, 36, 600L), Triple(42.0, 12, 120L))) {
+            show { scrollTo(11, 0, 0, false) }
+            events.clear()
+            swipeAngle(deg, steps = steps, durationMs = ms)
+            check(main { find(11)!!.scrollY } > 100) { "drag: ${deg}deg (${ms}ms) did not scroll list" }
+            same(0, events.count { it.startsWith("drag 10 ") }, "drag: ${deg}deg (${ms}ms) stole swipe from list")
+        }
+        // Clear sideways swipe (20 deg) still goes to outer drag(.Sideways).
+        show { scrollTo(11, 0, 0, false) }
+        events.clear()
+        swipeAngle(20.0, steps = 12, durationMs = 120L)
+        check(events.any { it.startsWith("drag 10 ") }) { "drag: 20deg did not trigger sideways drag" }
+        same(0, main { find(11)!!.scrollY }, "drag: 20deg scrolled list")
+
+        // 3. What goes sideways inside an upright scroll is closer to the finger, so there it keeps the slanted swipe.
+        show {
+            drop(10)
+            make(20, Writer.SCROLL).put(0, 20, 0).place(20, 0, 200, 1000, 1200).scroll(20, false, 1000, 4000)
+            make(21, Writer.SCROLL).put(20, 21, 0).place(21, 0, 0, 1000, 1200).scroll(21, true, 3000, 1200)
+            box(21, 22, 0, 0, 0, 3000, 1200, filled(GREEN)).hears(22, 1)
+        }
+        for ((deg, steps) in listOf(30.0 to 12, 40.0 to 12, 40.0 to 4)) {
+            show { scrollTo(20, 0, 0, false); scrollTo(21, 0, 0, false) }
+            swipeAngle(deg, steps = steps)
+            check(main { find(21)!!.scrollX } > 100) { "row: ${deg}deg in $steps steps didn't move it" }
+            same(0, main { find(20)!!.scrollY }, "row: ${deg}deg in $steps steps went to the page")
+        }
+        show {
+            drop(20)
+            make(30, Writer.SCROLL).put(0, 30, 0).place(30, 0, 200, 1000, 1200).scroll(30, false, 1000, 4000)
+            box(30, 31, 0, 0, 0, 1000, 1200, filled(BLUE)).hears(31, 4)
+        }
+        for (steps in listOf(12, 4)) {
+            show { scrollTo(30, 0, 0, false) }
+            events.clear()
+            swipeAngle(40.0, steps = steps)
+            check(events.any { it.startsWith("drag 31 ") }) { "card: 40deg in $steps steps didn't drag it" }
+            same(0, main { find(30)!!.scrollY }, "card: 40deg in $steps steps went to the page")
+        }
+    },
+
     "back" to {
         show { takesBack(true) }
         key(KeyEvent.KEYCODE_BACK)

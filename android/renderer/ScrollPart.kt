@@ -397,6 +397,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** Something inside wants this direction. With nothing to scroll, this box takes no part in that, but leaves the finger to it. */
     private var asked = false
     private var askedScroll: ScrollPart? = null
+    private var uprightScroll: ScrollPart? = null
+
+    /** Something inside this upright one goes sideways. It's closer to the finger, so a slanted swipe isn't taken from it. */
+    private var sidewaysInside = false
+
+    internal val canScroll get() = range > 0
 
     /** Whether this sideways pager or scroll (or one inside it) can still move in the direction of a finger delta [dx]. */
     internal fun canMoveSideways(dx: Float): Boolean {
@@ -443,6 +449,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         userTook = true
         asked = false
         askedScroll = null
+        uprightScroll = null
+        sidewaysInside = false
         finger = event.getPointerId(0)
         last = position(event)
         startX = event.screenX(finger)
@@ -475,7 +483,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private fun passed(event: MotionEvent): Boolean {
         val x = abs(event.screenX(finger) - startX)
         val y = abs(event.screenY(finger) - startY)
-        return if (across) x > slop && x >= y else y > slop && y >= x
+        return if (across) {
+            val slant = if (uprightScroll?.canScroll == true) 2f else 1f
+            x > slop && x >= y * slant
+        } else {
+            y > slop && if (sidewaysInside) y >= x else y * 2f > x
+        }
     }
 
     private fun begin(event: MotionEvent) {
@@ -657,7 +670,13 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     // What a scroll box inside this one passes on
 
     override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean {
-        if (axes and axis == 0) return false
+        if (axes and axis == 0) {
+            if (across && axes and SCROLL_AXIS_VERTICAL != 0 && target is ScrollPart && !target.across) {
+                uprightScroll = target
+            }
+            if (!across && axes and SCROLL_AXIS_HORIZONTAL != 0) sidewaysInside = true
+            return false
+        }
         userTook = true
         glides = false
         scroller.abortAnimation()
@@ -820,6 +839,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         byY = 0
         asked = false
         askedScroll = null
+        uprightScroll = null
+        sidewaysInside = false
         scrollTo(0, 0)
         told = 0
         settled = 0
