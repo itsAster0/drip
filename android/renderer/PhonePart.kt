@@ -12,6 +12,9 @@ interface PhoneView {
 
     /** Bytes that only the plugin understands. It's called on the main thread. */
     fun data(bytes: ByteBuffer)
+
+    /** It has left the screen, and nothing else comes. Once, on the main thread. */
+    fun gone() {}
 }
 
 /** One that has other views inside. */
@@ -53,6 +56,7 @@ internal class PhonePart(private val screen: Screen, holds: Boolean = false) : F
     private fun build(viewName: String) {
         content?.leave()
         removeAllViews()
+        gone()
         name = viewName
         val call: PhoneCall = { function, values -> node?.let { screen.events.called(it, function, values) } }
         inside = screen.phones.getValue(viewName)(screen.phoneContext(), call).also {
@@ -69,6 +73,11 @@ internal class PhonePart(private val screen: Screen, holds: Boolean = false) : F
         if (isLaidOut) fill(left, top, width, height)
     }
 
+    /** Also when the renderer closes, and then nothing resets this. */
+    fun gone() {
+        inside?.also { inside = null }?.gone()
+    }
+
     override fun recolour() {
         content?.let(screen::recolour)
     }
@@ -77,7 +86,7 @@ internal class PhonePart(private val screen: Screen, holds: Boolean = false) : F
         super.reset()
         last = null
         name = null
-        inside = null
+        gone()
         content?.let {
             it.leave()
             screen.drop(it)

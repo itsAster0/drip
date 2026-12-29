@@ -146,6 +146,7 @@ internal class Screen(
     fun close() {
         fun each(view: View) {
             if (view is ScrollPart) view.tell()
+            if (view is PhonePart) view.gone()
             if (view is ViewGroup) for (i in 0 until view.childCount) each(view.getChildAt(i))
         }
         each(root)

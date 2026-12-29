@@ -250,6 +250,8 @@ class Map(app: App) : MapView {
   with a name.** `drip native` writes the interface `MapView` from that, so a class that doesn't fit doesn't compile.
 - The object is made on the main thread when the part comes on the screen. `show` is called there right after that, and again when something
   in it is another one. When all is the same as before, nothing is sent. The part has the size that Drip gives it.
+- **`gone()` says that the view has left the screen for good**, once and on the main thread. It's the place to end what the view has open. A class that has nothing
+  open leaves it out.
 - **Values are those that an effect takes**, and a `private` one gets there under the same rule. A record is copied. When a script
   changes a field of it, the view gets it again, although no script read that field.
 - **A function gives nothing back**, because a native view can't wait for a script. It can be called on any thread, and what it gets goes to the engine

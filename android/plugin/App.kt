@@ -414,6 +414,9 @@ class Tries<T> internal constructor(number: Long, app: App, name: String, opens:
  */
 interface PhoneView {
     val view: View
+
+    /** It has left the screen for good. After another activity, or in another size of the phone, there is a new object. Once, on the main thread. */
+    fun gone() {}
 }
 
 /**
@@ -431,7 +434,7 @@ interface PhoneBox : PhoneView {
 }
 
 /** A native view that was made, what puts other views into it, and what gives it the values of a script. */
-class Shown(val view: View, val content: ((View) -> Unit)? = null, val show: (Slots) -> Unit)
+class Shown(val made: PhoneView, val content: ((View) -> Unit)? = null, val show: (Slots) -> Unit)
 
 /** Calls a function of a script by its number. On any thread. */
 typealias Caller = (function: Long, inputs: Slots) -> Unit

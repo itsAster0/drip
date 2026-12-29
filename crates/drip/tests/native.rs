@@ -180,13 +180,13 @@ fn views(name: &str, word: &str) {
          .item(plugin.maps.SpotKind, v0).item({kinds}.maybe({kinds}.int), v1)) }} }}"
     );
     let show = format!(
-        "\"maps.Map\" to {{ app, call -> plugin.maps.Map(app).let {{ made -> Shown(made.view) {{ \
+        "\"maps.Map\" to {{ app, call -> plugin.maps.Map(app).let {{ made -> Shown(made) {{ \
          made.show(it.get({kinds}.text), {moved}, it.get({kinds}.int), \
          it.function().let {{ f -> {{  -> call(f, Slots()) }} }}) }} }} }},\n"
     );
     assert!(plugins.contains(&show), "{plugins}");
-    let sheet = "Shown(made.view, made::content) { made.show(it.get(drip.plugin.Kinds.bool)) }";
-    let frame = "Shown(made.view, made::content) { }";
+    let sheet = "Shown(made, made::content) { made.show(it.get(drip.plugin.Kinds.bool)) }";
+    let frame = "Shown(made, made::content) { }";
     assert!(
         plugins.contains(sheet) && plugins.contains(frame),
         "{plugins}"

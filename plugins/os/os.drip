@@ -1,0 +1,133 @@
+//! Android itself, from Drip. A script describes what to do as a value, and Kotlin only passes it on. See docs/os.md.
+
+/// Something of Android, or how to get it. It can be made while drawing, compared by the bridge, and looked at in a test.
+pub enum Value {
+  Nothing
+  Yes(bool)
+  Whole(int)
+  Part(num)
+  Words(text)
+  /// Stays out of logs and traces.
+  Secret(private text)
+  Many([Value])
+  Pairs([text: Value])
+  /// The `Context` of the whole app
+  App
+  /// The `Context` of the view that it's for, or the open screen
+  Here
+  /// What Android gave to a function of a listener, counted from 0
+  Input(int)
+  /// A class itself, such as for `getSystemService(java.lang.Class)`
+  Type(text)
+  Call(Do)
+  Kept(Keep)
+  Hears(Listener)
+  /// Something of Android that can't go to a script, as an answer of `Os.run`. It's there, and that's all.
+  Thing
+}
+
+/// A call. `name` has the class and the types of the inputs, as in `android.webkit.WebView.loadUrl(java.lang.String)`. A constructor is called
+/// `new`. Without `( )` it's a field, and with `=` at its end that field is set. A `static` one is called on `.Nothing`.
+pub type Do { on: Value, name: text, inputs: [Value] = [] }
+
+/// Made the first time, and the same one under this name after that. With `anew` it's made each time and takes the place of the last.
+pub type Keep { name: text, make: Value = .Nothing, anew: bool = false }
+
+/// A class or an interface of Android that the app fills in. What isn't in `calls` does what Android does by itself.
+pub type Listener { type: text, name: text = "", calls: [Reply] }
+
+/// What happens when Android calls `to`, such as `onPageFinished(android.webkit.WebView,java.lang.String)`. One that only has `hear` does what
+/// Android does besides.
+pub type Reply {
+  to: text
+  /// Done right there
+  then: [Value] = []
+  /// What the script gets to hear, worked out right there. With `nil` it hears nothing.
+  hear: [Value]? = nil
+  /// What Android gets back
+  give: Value? = nil
+  /// So long Android waits for `Os.reply` before it gets `give`. On the main thread nothing on the screen moves meanwhile, so keep it short.
+  ask: duration = 0ms
+}
+
+/// What a listener heard. `number` is for `Os.reply`, and 0 when Android doesn't wait.
+pub type Heard { name: text, call: text, values: [Value], number: int }
+
+pub effect Os {
+  /// Does the steps in order on the main thread, or `apart` from it, and gives what each one gave. It stops at the first that fails.
+  run(steps: [Value], apart: bool = false) -> [Value]!
+  /// The same without waiting. What fails is told to the developer, and the next step goes on.
+  tell(steps: [Value], apart: bool = false)
+  /// The answer that a `Reply` with `ask` waits for
+  reply(number: int, give: Value)
+  /// What a listener heard that no view has made
+  on heard: Heard
+}
+
+answer Os
+
+fn quiet(it: Heard) { }
+
+/// A view of Android. `steps` run when it's made, and later each step that wasn't there before. `gone` runs when it leaves the screen.
+pub view place(root: Value, steps: [Value] = [], gone: [Value] = [], heard: (Heard) -> nil = quiet) {
+  phone("Place", root:, steps:, gone:, heard:, width: .fill, height: .fill)
+}
+
+/// Something that was kept under this name
+pub fn kept(name: text) -> Value { .Kept(Keep { name }) }
+pub fn keep(name: text, make: Value) -> Value { .Kept(Keep { name, make }) }
+/// Takes the place of what was kept there
+pub fn renew(name: text, make: Value) -> Value { .Kept(Keep { name, make, anew: true }) }
+/// Forgets it. Android frees it when nobody else has it.
+pub fn drop(name: text) -> Value { own("drop", [.Words(name)]) }
+
+pub fn call(on: Value, name: text, inputs: [Value] = []) -> Value { .Call(Do { on, name, inputs }) }
+/// A constructor or a `static` function
+pub fn make(name: text, inputs: [Value] = []) -> Value { .Call(Do { on: .Nothing, name, inputs }) }
+pub fn words(all: [text]) -> Value { .Many(all.map(it => Value.Words(it))) }
+
+/// One of two, worked out by the bridge. Only the one that is picked is looked at.
+pub fn pick(test: Value, yes: Value, no: Value) -> Value { own("pick", [test, yes, no]) }
+pub fn isnt(it: Value) -> Value { own("isnt", [it]) }
+pub fn same(a: Value, b: Value) -> Value { own("same", [a, b]) }
+pub fn among(all: Value, one: Value) -> Value { own("among", [all, one]) }
+/// One of a list or an array, counted from 0
+pub fn item(all: Value, at: int) -> Value { own("item", [all, .Whole(at)]) }
+/// For the way to a script: it arrives as `.Secret`
+pub fn hide(it: Value) -> Value { own("hide", [it]) }
+
+fn own(name: text, inputs: [Value]) -> Value { .Call(Do { on: .Nothing, name, inputs }) }
+
+/// The text of an answer, or `nil` when it's something else
+pub fn as_text(it: Value) -> text? {
+  match it {
+    .Words(all) => all
+    _ => nil
+  }
+}
+
+pub fn as_int(it: Value) -> int? {
+  match it {
+    .Whole(n) => n
+    _ => nil
+  }
+}
+
+pub fn as_bool(it: Value) -> bool? {
+  match it {
+    .Yes(yes) => yes
+    _ => nil
+  }
+}
+
+/// What an app told Android, for tests
+pub state told: [Value] = []
+
+test answer Os {
+  run(steps: [Value], apart: bool) -> [Value]! {
+    for step in steps { told.push(step) }
+    return steps.map(_ => Value.Nothing)
+  }
+  tell(steps: [Value], apart: bool) { for step in steps { told.push(step) } }
+  reply(number: int, give: Value) { told.push(give) }
+}

@@ -1,0 +1,166 @@
+// A web view that only Drip controls: its settings, its look, its scripts, the pages that it gets and where it may go.
+use os
+use os_web
+
+let ZOOM = 120
+let CSS = "h1 \{ color: rgb(1, 2, 3) }"
+let SCRIPT = "document.title = 'One'"
+
+let HOST = "drip.test"
+let FIRST = "<h1 id='it'>First</h1><p>Text</p><a href='https://drip.test/second'>On</a><a href='https://else.test/'>Out</a>"
+
+let page = os_web.web_view("page")
+
+state open_page = true
+state said: [text] = []
+state answered = ""
+state problems = ""
+
+/// The end of the line that the app holds, and the one that goes into the page
+let ports = os.kept("ports")
+
+fn dressed(css: text) -> text {
+  return "(() => \{ const s = document.createElement('style'); s.textContent = `{css}`; document.head.append(s) })()"
+}
+
+let LINE = "addEventListener('message', e => \{ if (e.data === 'line') \{ e.ports[0].postMessage('hello from ' + location.pathname); e.ports[0].onmessage = m => e.ports[0].postMessage('got ' + m.data) } }, \{ once: true })"
+
+fn client() -> os.Value {
+  let request = os.Value.Input(1)
+  return .Hears(
+    os.Listener {
+      type: "android.webkit.WebViewClient"
+      name: "page"
+      calls: [
+        os.Reply {
+          to: "onPageFinished(android.webkit.WebView,java.lang.String)"
+          then: [
+            page.run_script(dressed(CSS))
+            page.run_script(SCRIPT)
+            page.run_script(LINE)
+            os.renew("ports", page.message_ports())
+            os.call(
+              os.item(ports, 0),
+              "android.webkit.WebMessagePort.setWebMessageCallback(android.webkit.WebMessagePort$WebMessageCallback)",
+              [
+                .Hears(
+                  os.Listener {
+                    type: "android.webkit.WebMessagePort$WebMessageCallback"
+                    name: "line"
+                    calls: [
+                      os.Reply {
+                        to: "onMessage(android.webkit.WebMessagePort,android.webkit.WebMessage)"
+                        hear: [os.call(.Input(1), "android.webkit.WebMessage.getData()")]
+                      }
+                    ]
+                  }
+                )
+              ]
+            )
+            page.post_port("line", os.item(ports, 1))
+          ]
+          hear: [.Input(1)]
+        }
+        os.Reply {
+          to: "shouldOverrideUrlLoading(android.webkit.WebView,android.webkit.WebResourceRequest)"
+          give: os.isnt(os.same(os_web.host_of(request), .Words(HOST)))
+          hear: [os_web.url_of(request)]
+        }
+        // The pages come from here too, so nothing goes to a network. The second one is asked of the script.
+        os.Reply {
+          to: "shouldInterceptRequest(android.webkit.WebView,android.webkit.WebResourceRequest)"
+          give: os_web.page_of(FIRST)
+          hear: [os_web.url_of(request)]
+          ask: 2s
+        }
+      ]
+    }
+  )
+}
+
+fn heard(it: os.Heard) {
+  let words = it.values.map(one => os.as_text(one) ?? "?").join(" ")
+  if it.number > 0 {
+    if words.has("/second") {
+      Os.reply(it.number, os_web.page_of("<h1 id='it'>Second</h1>"))
+    } else {
+      Os.reply(it.number, .Nothing)
+    }
+    return
+  }
+  said.push("{it.name} {it.call.split("(").get(0) ?? ""} {words}")
+}
+
+view Page() {
+  let s = page.settings()
+  os.place(
+    page.it,
+    steps: [
+      s.scripts(true),
+      s.storage(true),
+      s.files(false),
+      s.text_zoom(ZOOM),
+      s.agent("Drip"),
+      s.mixed_content(1),
+      page.set_client(client()),
+      page.load_url("https://drip.test/first")
+    ],
+    gone: [page.destroy()],
+    heard: it => heard(it)
+  )
+}
+
+screen Home() {
+  column {
+    row(gap: 8) {
+      button("Toggle") { open_page = !open_page }
+      button("Ask") {
+        let got = Os.run([
+          page.title(),
+          page.can_go_back(),
+          os.make("android.os.Build$VERSION.SDK_INT")
+        ]) else err {
+          answered = "failed {err.message}"
+          return
+        }
+        answered = "{os.as_text(got[0]) ?? "none"} {os.as_bool(got[1]) ?? false} {(os.as_int(got[2]) ?? 0) > 25}"
+      }
+      button("Back") { Os.tell([page.go_back()]) }
+      button("Send") {
+        let message = os.make("android.webkit.WebMessage.new(java.lang.String)", [.Words("ping")])
+        Os.tell([os.call(
+          os.item(ports, 0),
+          "android.webkit.WebMessagePort.postMessage(android.webkit.WebMessage)",
+          [message]
+        )])
+      }
+      button("Wrong") {
+        problems = ""
+        for step in wrong {
+          let got = Os.run([step]) else {
+            problems = "{problems}x"
+            continue
+          }
+          problems = "{problems}{got.len}"
+        }
+      }
+    }
+    text(answered)
+    text("wrong {problems}")
+    for line in said { text(line) }
+    if open_page { box(height: 300, width: .fill) { Page() } }
+  }
+}
+
+/// Each of these fails, and the app goes on.
+let wrong: [os.Value] = [
+  os.make("android.no.Such.thing()")
+  os.make("java.lang.Math.nothing(int)", [.Whole(1)])
+  os.make("java.lang.Math.abs(int)", [.Words("one")])
+  os.make("java.lang.Math.abs(int)", [])
+  os.make("java.lang.Integer.parseInt(java.lang.String)", [.Words("one")])
+  os.call(os.kept("nobody"), "java.lang.Object.hashCode()")
+  os.make("java.lang.String.length()")
+]
+
+fn main() { open(Home()) }

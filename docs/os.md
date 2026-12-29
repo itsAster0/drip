@@ -5,7 +5,7 @@ as a web view with its settings, changes over the air.
 
 | Step | What | State |
 |---|---|---|
-| [1](#1-the-trial) | The bridge, tried with a web view | |
+| [1](#1-the-trial) | The bridge, tried with a web view | done |
 | [2](#2-types-from-android) | Types written from Android's own classes | |
 | [3](#3-the-plugin-web) | The plugin `web`, all in Drip | |
 | [4](#4-an-app-moves-over) | An app moves over, with one new base APK | |
@@ -18,18 +18,18 @@ A script doesn't hold Android's objects. **It describes what to do as a value, a
 while drawing, compared, kept and looked at in a test. The language needs nothing new for it.
 
 ```
-let page = web_view.make("vtop")
+let page = os_web.web_view("vtop")
 
-os.place(page, steps: [
-  page.settings().set_text_zoom(zoom),
-  page.settings().set_java_script_enabled(true),
+os.place(page.it, steps: [
+  page.settings().text_zoom(zoom),
+  page.settings().scripts(true),
 ])
 
 Os.tell([page.reload()])
-let title = Os.run([page.get_title()]) else { return }
+let title = Os.run([page.title()]) else { return }
 ```
 
-`page.settings().set_text_zoom(zoom)` is a tree: on what `getSettings()` of `vtop` gives, call `setTextZoom(int)` with `zoom`.
+`page.settings().text_zoom(zoom)` is a tree: on what `getSettings()` of `vtop` gives, call `setTextZoom(int)` with `zoom`.
 
 | A value | Is |
 |---|---|
@@ -41,7 +41,7 @@ let title = Os.run([page.get_title()]) else { return }
 | An input | What Android gave to the function of a listener |
 | A choice | One of two values, by a third |
 
-- **A name has its types with it**, such as `setTextZoom(I)V`. The bridge never guesses between two functions with the same name, and finds each
+- **A name has its types with it**, such as `setTextZoom(int)`. The bridge never guesses between two functions with the same name, and finds each
   only once.
 - **Steps go together.** All of a `tell` run in one go on the main thread, so 40 settings aren't 40 trips. `run` waits and gives what
   each step gave.
@@ -51,10 +51,10 @@ let title = Os.run([page.get_title()]) else { return }
 ### When Android calls
 
 ```
-listener("android.webkit.WebViewClient", [
-  when("onPageFinished(..)", hear: [input(1)]),
-  when("shouldOverrideUrlLoading(..)", give: choice(among(hosts, host_of(input(1))), false, true)),
-])
+.Hears(os.Listener { type: "android.webkit.WebViewClient", calls: [
+  os.Reply { to: "onPageFinished(android.webkit.WebView,java.lang.String)", hear: [.Input(1)] }
+  os.Reply { to: "shouldOverrideUrlLoading(..)", give: os.isnt(os.among(hosts, os_web.host_of(.Input(1)))) }
+] })
 ```
 
 For each function, the description says four things:
@@ -67,15 +67,21 @@ For each function, the description says four things:
 | `ask` | How long Android waits for an answer of the script. After that it gets `give` |
 
 - **Prefer `give` to `ask`:** Android waits on the main thread for most of them, and then nothing on the screen moves.
-- What isn't named does what Android does without us.
+- What isn't named does what Android does without us. One that only has `hear` does that as well.
 - For an interface nothing has to be written. **A class needs a real one in the APK**, so step 2 writes them for the classes that Android's own
   functions ask for.
 
 ## Rules
 
 - **An app has the bridge only when it uses it**, like every plugin.
-- **It can do whatever the app may do.** `needs` doesn't hold for it, because nobody can say which function of Android goes to a server. So
-  whoever has the key for updates can do all of that. `drip release` lists classes that a release uses for the first time.
+- **The app says which parts of Android it may use**, and the list is in the APK. The bridge refuses everything else, and an update over the air
+  can't change it. Each app picks for itself: a short list is safer, a long one or `all` means fewer new APKs.
+- **Loading code, starting programs and Java's own reflection are never on it**, because they lead around it.
+- **A plugin says which parts it uses.** `drip plugin add` shows them, and an app that doesn't allow them doesn't build.
+- What is on the list, whoever has the key for updates can use. `needs` for web addresses doesn't hold for it, because nobody can say which
+  function of Android goes to a server. `drip release` names each part that a release uses for the first time.
+- **Kotlin and Rust stay, and whoever writes a plugin picks.** It can use the bridge, native code, or the bridge for most of its work and native code for
+  the rest. Nobody who uses the plugin has to know which.
 - **No value goes into a log**, and neither does the message of an exception: only the class, the function and the kind of the failure.
 - In a `tell`, a step that fails is told to the developer, and the next one runs. A `run` stops there and fails. A missing permission is `.Denied`.
 - **Only what Android has made public.** Hidden functions change without a word.
@@ -92,10 +98,10 @@ For each function, the description says four things:
 
 ## 1. The trial
 
-- [ ] The plugin `os`: the values, `place`, `Os.run`, `Os.tell`, `Os.heard`, and their Kotlin
-- [ ] Listeners: interfaces, `WebViewClient`, `WebChromeClient` and messages of a page
-- [ ] A small app with a web view and descriptions written by hand: settings, CSS, scripts, messages, back, a refused address
-- [ ] Tests on the emulator, against a server of the test
+- [x] The plugin `os`: the values, `place`, `Os.run`, `Os.tell`, `Os.heard`, and their Kotlin
+- [x] Listeners: interfaces, `WebViewClient`, `WebChromeClient` and messages of a page
+- [x] A small app with a web view and descriptions written by hand: settings, CSS, scripts, messages, back, a refused address
+- [x] Tests on the emulator, against a server of the test
 
 **Done when**, on the emulator:
 - the app has no Kotlin of its own, and an update over the air changes a setting, the CSS and a script
@@ -103,7 +109,17 @@ For each function, the description says four things:
 - after 200 pages that come and go, no web view is left
 - a wrong name, a missing function, a wrong type and an exception of Android each end with a message, and the app goes on
 
-If one of them fails, stop, and `web` becomes a plugin with Kotlin that has a setting for everything.
+Done, on an emulator with a debug build:
+
+| | |
+|---|---|
+| 50 settings of a web view | 2.1 ms, and 1.9 ms from Kotlin. So the bridge adds 0.006 ms to each |
+| The first time, with looking up the names | 2.0 ms |
+| A function that does nearly nothing | 0.002 ms |
+| 200 web views that came and went | None was left. The tests do it 40 times |
+
+- What came over the air here was an edit of the running app. It changed the zoom, the CSS and a script, in the same web view.
+- A native view now hears when it leaves the screen, with [`gone`](native.md#native-views). Any plugin can use that.
 
 ## 2. Types from Android
 
@@ -111,10 +127,10 @@ If one of them fails, stop, and `web` becomes a plugin with Kotlin that has a se
       and constants, with what can be `nil`
 - [ ] It says from which version of Android a function is there. `drip check` warns when the app also runs on older ones and doesn't ask first
 - [ ] The Kotlin for classes that Android asks an app to extend
-- [ ] `drip release` lists new classes
+- [ ] The list of allowed parts: in the APK, in what a plugin says about itself, and in `drip release`
 
-The files are part of the plugin, so nobody needs Android's tools to use it. **Done when** the trial runs with written files only, and a wrong name
-or type is a mistake in `drip check`.
+The files are part of the plugin, so nobody needs Android's tools to use it. **Done when** the trial runs with written files only, a wrong name
+or type is a mistake in `drip check`, and tests that try to get around the list are refused.
 
 ## 3. The plugin `web`
 
@@ -153,5 +169,7 @@ look reaches the phone without a new APK. A base APK and a release for phones ne
 | Kept under a name that the script picks | A number would have to be counted in a state, and a name can be read in a trace |
 | The types stand in the name of a function | A guess between two functions could be another one on the next version of Android |
 | `hear` works values out on the spot | Most objects that Android gives to a listener are only good during the call |
+| Both the bridge and native code, for good | Most plugins only call Android, and some need speed or a library |
+| Whoever has the key for updates can use all that is on the list | The owner takes that risk. A release is signed, and the app can keep its list short |
 | A plugin, and nothing in the engine | The public interface is enough for it |
 | Written types, and not only names in texts | A mistake shows on the computer and not on the phone |

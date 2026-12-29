@@ -490,7 +490,7 @@ pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String 
             format!("made.show({}) ", inputs.join(", "))
         };
         out += &format!(
-            "        \"{name}\" to {{ app, {} -> {made}.let {{ made -> Shown(made.view{content}) {{ {show}}} }} }},\n",
+            "        \"{name}\" to {{ app, {} -> {made}.let {{ made -> Shown(made{content}) {{ {show}}} }} }},\n",
             if show.contains("call(") { "call" } else { "_" }
         );
     }

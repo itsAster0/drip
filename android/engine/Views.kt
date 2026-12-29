@@ -24,7 +24,11 @@ fun Plugins.phones(): Map<String, PhoneMaker> = views.mapValues { (_, make) ->
             app.displayContext = before
         }
         object : PhoneBox {
-            override val view = made.view
+            override val view = made.made.view
+            override fun gone() {
+                app.guard("a view of a plugin that leaves", made.made::gone)
+            }
+
             override fun content(view: View) = made.content!!(view)
             override fun data(bytes: ByteBuffer) {
                 val prev = app.displayContext

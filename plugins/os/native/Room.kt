@@ -1,0 +1,155 @@
+package plugin.os
+
+import android.content.Context
+import drip.plugin.App
+import java.lang.reflect.Array as Arrays
+import java.util.WeakHashMap
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/** What all rooms of an app share. */
+internal class Rooms private constructor(val app: App) {
+    /** Which room has kept something under a name. The newest one counts. */
+    val names = ConcurrentHashMap<String, Room>()
+    private val asked = ConcurrentHashMap<Long, ArrayBlockingQueue<Value>>()
+    private val number = AtomicLong()
+
+    /** What an event of the script keeps. It stays until `drop`, or until the engine ends. */
+    val events = Room(this, null, app.context) { OsEvents(app).heard(it) }
+
+    fun reply(number: Long, value: Value) {
+        asked[number]?.offer(value)
+    }
+
+    /** Waits on this thread for the answer of the script. */
+    fun ask(most: Long, tell: (Long) -> Unit): Value? {
+        val mine = number.incrementAndGet()
+        val answer = ArrayBlockingQueue<Value>(1)
+        asked[mine] = answer
+        try {
+            tell(mine)
+            return answer.poll(most, TimeUnit.MILLISECONDS)
+        } finally {
+            asked -= mine
+        }
+    }
+
+    companion object {
+        private val all = WeakHashMap<App, Rooms>()
+        fun of(app: App): Rooms = synchronized(all) { all.getOrPut(app) { Rooms(app) } }
+    }
+}
+
+/** Does steps, and keeps what they keep: for one view, or for the events of the app when [context] is null. */
+internal class Room(val rooms: Rooms, private val context: Context?, private val base: Context, @Volatile var heard: (Heard) -> Unit) {
+    val kept = ConcurrentHashMap<String, Any>()
+    private val app get() = rooms.app
+
+    /** Does one, and tells the developer what went wrong. */
+    fun step(step: Value) {
+        try {
+            work(step)
+        } catch (error: Exception) {
+            app.trouble(why(error))
+        } catch (error: LinkageError) {
+            app.trouble(why(error))
+        }
+    }
+
+    /** No value may be in it, and the message of an exception of Android can hold one. */
+    fun why(error: Throwable) = if (error is Step) "`os` can't do `${error.name}`: ${inside(error.why)}" else "`os` can't do a step: ${inside(error)}"
+
+    private fun inside(error: Throwable) = if (error is Wrong) error.message!! else error.javaClass.name
+
+    fun work(it: Value, inputs: Array<Any?>? = null): Any? = when (it) {
+        Value.Nothing, Value.Thing -> null
+        is Value.Yes -> it.value
+        is Value.Whole -> it.value
+        is Value.Part -> it.value
+        is Value.Words -> it.value
+        is Value.Secret -> it.value
+        is Value.Many -> Listed(it.value.map { one -> work(one, inputs) })
+        is Value.Pairs -> Paired(it.value.mapValues { (_, one) -> work(one, inputs) })
+        Value.App -> app.context.applicationContext
+        Value.Here -> context ?: app.activity ?: base
+        is Value.Input -> (inputs ?: throw Wrong("an input outside of a listener")).getOrElse(it.value.toInt()) { throw Wrong("a function without that input") }
+        is Value.Type -> Names.type(it.value)
+        is Value.Call -> call(it.value, inputs)
+        is Value.Kept -> keep(it.value, inputs)
+        is Value.Hears -> Listening(this, it.value).made
+    }
+
+    private fun keep(it: Keep, inputs: Array<Any?>?): Any? {
+        if (!it.anew) {
+            kept[it.name]?.let { return it }
+            // An event finds what a view has. Another view only does when it doesn't say how to make one itself.
+            if (it.make == Value.Nothing || context == null) rooms.names[it.name]?.kept?.get(it.name)?.let { return it }
+        }
+        val made = work(it.make, inputs) ?: return null
+        kept[it.name] = made
+        rooms.names[it.name] = this
+        return made
+    }
+
+    private fun drop(name: String) {
+        val room = rooms.names.remove(name) ?: return
+        room.kept -= name
+    }
+
+    /** Forgets everything. */
+    fun empty() {
+        for (name in kept.keys) rooms.names.remove(name, this)
+        kept.clear()
+        heard = {}
+    }
+
+    private fun call(it: Do, inputs: Array<Any?>?): Any? {
+        if ('.' !in it.name) return own(it, inputs)
+        // First everything inside, so that a failure there keeps its own name.
+        val on = work(it.on, inputs)
+        val given = Array(it.inputs.size) { at -> work(it.inputs[at], inputs) }
+        try {
+            val member = Names.member(it.name)
+            if (given.size != member.takes.size) throw Wrong("it takes ${member.takes.size} inputs, and got ${given.size}")
+            for (at in given.indices) given[at] = fit(given[at], member.takes[at])
+            // Reflection says this with an exception that looks like one of Android.
+            if (on == null && it.on != Value.Nothing) throw Wrong("there is nothing to call it on")
+            return member.use(plain(on), given)
+        } catch (error: Exception) {
+            throw Step(it.name, error)
+        } catch (error: LinkageError) {
+            throw Step(it.name, error)
+        }
+    }
+
+    /** What the bridge can do by itself, for what Android gets back at once. */
+    private fun own(it: Do, inputs: Array<Any?>?): Any? {
+        fun one(at: Int) = work(it.inputs[at], inputs)
+        fun yes(at: Int) = one(at) as? Boolean ?: throw Step(it.name, Wrong("it needs a `bool`"))
+        return when (it.name) {
+            "pick" -> if (yes(0)) one(1) else one(2)
+            "isnt" -> !yes(0)
+            "same" -> told(one(0)) == told(one(1))
+            "among" -> {
+                val all = told(one(0)) as? Value.Many ?: throw Step(it.name, Wrong("it needs a list"))
+                told(one(1)) in all.value
+            }
+            "item" -> {
+                val at = (one(1) as Long).toInt()
+                when (val all = one(0)) {
+                    is List<*> -> all.getOrNull(at)
+                    null -> null
+                    else -> if (!all.javaClass.isArray) throw Step(it.name, Wrong("it needs a list")) else if (at in 0 until Arrays.getLength(all)) Arrays.get(all, at) else null
+                }
+            }
+            "hide" -> Hidden(one(0))
+            "drop" -> drop(one(0) as String)
+            else -> throw Step(it.name, Wrong("the bridge has no such word"))
+        }
+    }
+}
+
+/** Which call went wrong. */
+internal class Step(val name: String, val why: Throwable) : Exception(why)

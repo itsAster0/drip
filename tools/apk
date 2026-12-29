@@ -45,10 +45,10 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks"
+  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks browse"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
-  cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/sounds* plugins/audio* plugins/sensors* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/sockets* plugins/unlock* plugins/camera $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
+  cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/sounds* plugins/audio* plugins/sensors* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/sockets* plugins/unlock* plugins/camera plugins/os $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
   cp -r android/demo/sounds out/apps
   cp crates/drip/tests/native/main.drip out/apps/native.drip
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
@@ -116,7 +116,7 @@ wait $library
 cat out/library.txt
 
 # The plugins that bring something into the manifest, and what: nothing of it may be in an app that doesn't use them. The APK of the tests uses all.
-brings="plugin.camera drip.camera.files plugin.sockets_android plugin.unlock_android permission.USE_BIOMETRIC plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION plugin.battery_android plugin.network_android permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.apps_android plugin.clipboard_android plugin.switches_android plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.widgets_android plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE plugin.counts_android"
+brings="plugin.os.Rooms plugin.camera drip.camera.files plugin.sockets_android plugin.unlock_android permission.USE_BIOMETRIC plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION plugin.battery_android plugin.network_android permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.apps_android plugin.clipboard_android plugin.switches_android plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.widgets_android plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE plugin.counts_android"
 traces() { # apk: which of these are in it. The classes are looked up before R8 gives them other names
   { "$tools/aapt2" dump xmltree --file AndroidManifest.xml "out/$1.apk"; unzip -l out/demo.jar | tr / .; } > out/traces
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done
@@ -199,6 +199,10 @@ else
   "$drip" build out/edits/demo.drip out/test-assets/edited
   sed 's/^state rows = made()/&\nstate more = "and more"/; s/"10,000 rows"/"Rows {more}"/' android/demo/demo.drip > out/edits/demo.drip
   "$drip" build out/edits/demo.drip out/test-assets/again
+  # The web view of `os` after an edit of what is in it.
+  mkdir -p out/edits/web/plugins && cp -r plugins/os android/demo/plugins/os_web.drip out/edits/web/plugins
+  sed -e 's/^let ZOOM = 120/let ZOOM = 150/' -e 's/rgb(1, 2, 3)/rgb(4, 5, 6)/' -e "s/document.title = 'One'/document.title = 'Two'/" out/apps/browse.drip > out/edits/web/browse.drip
+  "$drip" build out/edits/web/browse.drip out/test-assets/browse2
   # Damaged blocks, and what the renderer for tests in Rust says about each.
   VERDICTS="$PWD/out/test-assets/verdicts" cargo test --quiet -p drip-engine --lib -- --ignored write_verdicts > /dev/null
   "$tools/aapt2" compile --dir android/test/res -o out/test-res.zip
