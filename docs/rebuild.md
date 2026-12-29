@@ -43,7 +43,7 @@ of `a ?? b` with a long search in it, as it already did for an `if let`.
 
 ## 3. The language, cleaned once
 
-`drip fix` changes what a machine can change. The list of changes with an example for each comes before the work.
+`drip fix` changes what a machine can change. All changes, each with an example: [What changed in the language](changes.md).
 
 - [ ] Faults that nobody sees: a write that is lost around `Clock.now()`, sums with the number of a theme colour, and looks
       that a part ignores
