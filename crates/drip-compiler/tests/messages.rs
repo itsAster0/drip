@@ -46,7 +46,7 @@ const MISTAKES: [(&str, &str, &str); 113] = [
     ),
     (
         "fn f(x: int??) { }",
-        "1:12 A `T?` can't hold another `T?`",
+        "1:12 A `T??` is the same as a `T?`",
         "write one `?`",
     ),
     (

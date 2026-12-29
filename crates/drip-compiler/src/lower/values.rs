@@ -689,7 +689,7 @@ impl<'t> Lower<'t> {
     // Signs.
 
     /// The `bool` for which of two blocks a test goes to.
-    fn truth(&mut self, test: impl FnOnce(&mut Self, BlockId, BlockId)) -> Vec<Slot> {
+    pub(super) fn truth(&mut self, test: impl FnOnce(&mut Self, BlockId, BlockId)) -> Vec<Slot> {
         self.joined(&Type::Bool, |lower, out, done| {
             let (yes, no) = (lower.block(), lower.block());
             test(lower, yes, no);
@@ -717,6 +717,19 @@ impl<'t> Lower<'t> {
             } else {
                 self.act(Op::Not, Raw::Bool, &[same])
             }];
+        }
+        if let Type::Maybe(of) = l
+            && let Some((name, [first, second])) = match with {
+                Sign::Less => Some(("less_nil", [&left, &right])),
+                Sign::LessEqual => Some(("less_equal_nil", [&left, &right])),
+                Sign::More => Some(("less_nil", [&right, &left])),
+                Sign::MoreEqual => Some(("less_equal_nil", [&right, &left])),
+                _ => None,
+            }
+        {
+            // Only for a `T` that is a `T?`.
+            let slots = [&first[..], second].concat();
+            return self.call_language(name, &[(**of).clone()], slots, &Type::Bool);
         }
         let ([a], [b]) = (&*left, &*right) else {
             // One of them never gives a value.

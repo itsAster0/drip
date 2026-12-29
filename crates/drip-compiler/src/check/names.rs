@@ -1290,7 +1290,7 @@ impl<'a> Checker<'a> {
                     self.error(
                         "E018",
                         ty.span,
-                        "A `T?` can't hold another `T?`",
+                        "A `T??` is the same as a `T?`",
                         "write one `?`",
                     );
                 }
@@ -1298,12 +1298,10 @@ impl<'a> Checker<'a> {
             }
             TyKind::List(of) => {
                 let of_ty = self.ty(of);
-                self.no_maybe_inside(&of_ty, of.span, "A list");
                 Type::list(of_ty)
             }
             TyKind::Map(key, value) => {
                 let (key_ty, value_ty) = (self.ty(key), self.ty(value));
-                self.no_maybe_inside(&value_ty, value.span, "A map");
                 if !self.has_ability(&key_ty, Ability::Key) {
                     let shown = self.show(&key_ty);
                     self.error(
@@ -1459,18 +1457,6 @@ impl<'a> Checker<'a> {
             "view" => Type::View,
             _ => return None,
         })
-    }
-
-    fn no_maybe_inside(&mut self, ty: &Type, span: Span, what: &str) {
-        if matches!(ty.open().0, Type::Maybe(_)) {
-            let shown = self.show(ty);
-            self.error(
-                "E018",
-                span,
-                format!("{what} can't hold a `{shown}`"),
-                "use an `enum` or a record that says what is missing",
-            );
-        }
     }
 
     /// `Course` or `vtop.Course`. The error is noted.

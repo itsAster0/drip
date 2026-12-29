@@ -2204,18 +2204,7 @@ impl<'a> Checker<'a> {
                 return Type::Wrong;
             }
         }
-        let ty = self.known(ty);
-        if self.badly_nested(&ty) {
-            let got = self.show(&ty);
-            self.error(
-                "E018",
-                span,
-                format!("This gives a `{got}`, and lists and maps can't hold a `T?`"),
-                "use an `enum` or a record that says what is missing",
-            );
-            return Type::Wrong;
-        }
-        ty
+        self.known(ty)
     }
 
     // Functions that are written where they are used.

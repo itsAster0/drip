@@ -162,12 +162,12 @@ Only a call can fail. Once it's handled, there is a plain value. A value that ma
 fn f(x: int!) { }
 --- right
 fn f() -> int! { 1 }
-=== E018 A `T?` inside a list, a map or another `T?`
-Lists and maps hold only what is there, so that `nil` always means that there is nothing at all.
+=== E018 A `T??` is a `T?`
+Something is there or it isn't, so a second `?` says nothing new. A list or a map can hold a `T?`. Whether a map has a key says `has`.
 --- wrong
-fn f(xs: [text?]) -> int { xs.len }
+fn f(mark: (int?)?) -> int { mark ?? 0 }
 --- right
-fn f(xs: [text]) -> int { xs.len }
+fn f(mark: int?) -> int { mark ?? 0 }
 === E019 The type can't do this
 Not everything can be compared, put in order, saved or used as the key of a map. A function for any type says what it needs, such as
 `T: Equal`. There are four of these: `Equal`, `Order`, `Key` and `Save`.

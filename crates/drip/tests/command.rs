@@ -271,6 +271,12 @@ fn run_prints_what_main_gives() {
     let files = [("sums.drip", SUMS), ("other.drip", OTHER)];
     assert_eq!(drip("run", &files, &["run", "sums.drip"]).1, 0);
     assert_eq!(drip("run", &files, &["run", "sums.drip"]).2, "[1, 4]\n");
+    let maybe = "fn main() -> [int: num?] { [1: 2.5, 2: nil] }\n";
+    let files = [("maybe.drip", maybe), ("other.drip", OTHER)];
+    assert_eq!(
+        drip("run", &files, &["run", "maybe.drip"]).2,
+        "[1: 2.5, 2: nil]\n"
+    );
     let (_, code, text) = drip("run", &files, &["run", "other.drip"]);
     assert_eq!(code, 1);
     assert!(text.contains("has no `fn main()`"), "{text}");

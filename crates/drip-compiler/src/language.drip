@@ -285,8 +285,7 @@ fn alike_map<K: Key, V>(a: [K: V], b: [K: V], by: (V, V) -> bool) -> bool {
   var at = 0
   for key, value in a {
     if key != key_at(b, at) { return false }
-    let other = b[key] else { return false }
-    if !by(value, other) { return false }
+    if !by(value, value_of(b, key)) { return false }
     at += 1
   }
   return true
@@ -1300,12 +1299,13 @@ pub fn sum<T, N: Number>(self: [T], by: (T) -> N) -> N {
 }
 pub fn min<T: Order>(self: [T]) -> T? { self.min(item => item) }
 pub fn min<T, O: Order>(self: [T], by: (T) -> O) -> T? {
-  var best: T? = nil
-  var lowest: O? = nil
-  for item in self {
+  if self.len == 0 { return nil }
+  var best = self[0]
+  var lowest = by(best)
+  for i in 1..self.len {
+    let item = self[i]
     let value = by(item)
-    let better = if let before = lowest { value < before } else { true }
-    if better {
+    if value < lowest {
       best = item
       lowest = value
     }
@@ -1314,12 +1314,13 @@ pub fn min<T, O: Order>(self: [T], by: (T) -> O) -> T? {
 }
 pub fn max<T: Order>(self: [T]) -> T? { self.max(item => item) }
 pub fn max<T, O: Order>(self: [T], by: (T) -> O) -> T? {
-  var best: T? = nil
-  var highest: O? = nil
-  for item in self {
+  if self.len == 0 { return nil }
+  var best = self[0]
+  var highest = by(best)
+  for i in 1..self.len {
+    let item = self[i]
     let value = by(item)
-    let better = if let before = highest { before < value } else { true }
-    if better {
+    if highest < value {
       best = item
       highest = value
     }
@@ -1335,6 +1336,31 @@ fn sorted<T, O: Order>(items: [T], values: [O]) -> [T] {
 }
 // The places of the values from the first to the last. Equal ones keep their order, and what isn't a number comes last.
 fn in_order<O: Order>(values: [O]) -> [int] { }
+// The same for values that can be `nil`, which come first.
+fn in_order_nil<O: Order>(values: [O?]) -> [int] {
+  var all: [int] = []
+  var places: [int] = []
+  var there: [O] = []
+  for value, at in values {
+    if let it = value {
+      places.push(at)
+      there.push(it)
+    } else { all.push(at) }
+  }
+  for at in in_order(there) { all.push(places[at]) }
+  return all
+}
+// What `<` and `<=` say for a `T` that is a `T?`.
+fn less_nil<O: Order>(a: O?, b: O?) -> bool {
+  let right = b else { return false }
+  let left = a else { return true }
+  return left < right
+}
+fn less_equal_nil<O: Order>(a: O?, b: O?) -> bool {
+  let left = a else { return true }
+  let right = b else { return false }
+  return left <= right
+}
 pub fn filter<T>(self: [T], by: (T) -> bool) -> [T] {
   var all: [T] = []
   for item in self {
@@ -1372,17 +1398,16 @@ fn same_list<T: Equal>(a: [T], b: [T]) -> bool {
 pub fn remove<K: Key, V>(self: [K: V], key: K) { }
 pub fn clear<K: Key, V>(self: [K: V]) { }
 pub fn get<K: Key, V>(self: [K: V], key: K) -> V? { self[key] }
-pub fn has<K: Key, V>(self: [K: V], key: K) -> bool {
-  return if let found = self[key] { true } else { false }
-}
+pub fn has<K: Key, V>(self: [K: V], key: K) -> bool { }
 fn key_at<K: Key, V>(map: [K: V], at: int) -> K { }
+// The value of a key that is there.
+fn value_of<K: Key, V>(map: [K: V], key: K) -> V { }
 fn same_map<K: Key, V: Equal>(a: [K: V], b: [K: V]) -> bool {
   if a.len != b.len { return false }
   var at = 0
   for key, value in a {
     if key != key_at(b, at) { return false }
-    let other = b[key] else { return false }
-    if value != other { return false }
+    if value != value_of(b, key) { return false }
     at += 1
   }
   return true

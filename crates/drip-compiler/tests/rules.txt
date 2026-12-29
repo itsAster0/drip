@@ -136,28 +136,43 @@ app:1:14: E019: A `num` can't be the key of a map
   1 | fn f(hours: [num: int]) -> int { hours.len }
     |              ^^^
   Fix: a key is an `int`, a `text`, an `enum` without values, or a `new` type of these
-=== Types: a list can't hold a `T?`
+=== Types: a list of `nil` alone says what else it can hold
 --- good
-fn f(xs: [text]) -> int { xs.len }
+fn f() -> int {
+  let xs: [text?] = [nil, nil]
+  return xs.len
+}
 --- bad
-fn f(xs: [text?]) -> int { xs.len }
+fn f() -> int {
+  let xs = [nil, nil]
+  return xs.len
+}
 --- says
-app:1:11: E018: A list can't hold a `text?`
-  1 | fn f(xs: [text?]) -> int { xs.len }
-    |           ^^^^^
-  Fix: use an `enum` or a record that says what is missing
-=== Types: a map can't hold a `T?`, also when it comes from a `T`
+app:2:13: E011: Nothing here says what else can be in this list
+  2 |   let xs = [nil, nil]
+    |             ^^^
+  Fix: say it where the list goes, as in `let x: [int?] = ..`
+=== Types: an item of a list of `T?` can be `nil`
 --- good
-fn f(xs: [int]) -> [int] { xs.map(x => x * 2) }
+fn f(xs: [int?]) -> int { xs[0] ?? 0 }
 --- bad
-fn half(x: int) -> int? { if x % 2 == 0 { div(x, 2) } else { nil } }
-fn f(xs: [int]) -> int { xs.map(half).len }
+fn f(xs: [int?]) -> int { xs[0] + 1 }
 --- says
-app:2:26: E018: This gives a `[int?]`, and lists and maps can't hold a `T?`
-  2 | fn f(xs: [int]) -> int { xs.map(half).len }
-    |                          ^^^^^^^^^^^^
-  Fix: use an `enum` or a record that says what is missing
-=== Types: a `T?` can't hold another `T?`
+app:1:27: E013: `xs[0]` can be `nil`, and `+` needs a value
+  1 | fn f(xs: [int?]) -> int { xs[0] + 1 }
+    |                           ^^^^^
+  Fix: write `(xs[0] ?? 0)` for another value, or look inside with `if let`
+=== Types: `get` on a map of `T?` gives one `?`
+--- good
+fn f(marks: [int: num?]) -> num { marks.get(1) ?? 0.0 }
+--- bad
+fn f(marks: [int: num?]) -> num { marks.get(1) }
+--- says
+app:1:35: E013: `marks.get(1)` can be `nil`, but this function gives a `num`
+  1 | fn f(marks: [int: num?]) -> num { marks.get(1) }
+    |                                   ^^^^^^^^^^^^
+  Fix: use `??` for another value, `if let` to look inside, or `else { return }` after a `let`
+=== Types: a `T??` is the same as a `T?`
 --- good
 type Box<T> { inside: T? }
 fn f(b: Box<int>) -> int { b.inside ?? 0 }
@@ -166,7 +181,7 @@ type Box<T> { inside: T? }
 type Maybe = new int?
 fn f(b: (Maybe?)?) { }
 --- says
-app:3:9: E018: A `T?` can't hold another `T?`
+app:3:9: E018: A `T??` is the same as a `T?`
   3 | fn f(b: (Maybe?)?) { }
     |         ^^^^^^^^^
   Fix: write one `?`
@@ -884,16 +899,20 @@ app:1:30: E035: `Item` has two keys
   Fix: leave out one `key`. To tell them apart by both, make one field from the two
 === Names: a `let` of a file can't need itself
 --- good
-let a = 1
-let b = a + 1
+let rows = [1, size()]
+let more = [rows.len]
+fn size() -> int { 2 }
 --- bad
-let a = b + 1
-let b = a + 1
+let rows = [1, size()]
+fn size() -> int { rows.len }
 --- says
-app:1:5: E011: The value of `a` needs `a` itself
-  1 | let a = b + 1
-    |     ^
-  Fix: start it with something else
+app:1:16: E056: The value of `rows` needs `rows` itself
+  1 | let rows = [1, size()]
+    |                ^^^^^^
+  app:2:20: `size` uses `rows` here
+  2 | fn size() -> int { rows.len }
+    |                    ^^^^
+  Fix: work one of them out without the other
 === Records: two fields can't have the same name outside
 --- good
 type Item { as: int as "as", id: text as "itemId", item_id: text = "" }

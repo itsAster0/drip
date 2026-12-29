@@ -299,6 +299,8 @@ impl Checker<'_> {
             (Type::Private(of), _) => inside(of),
             (Type::Fn(..) | Type::View | Type::Look(_), _) => false,
             (Type::Maybe(of) | Type::List(of), Ability::Equal | Ability::Save) => inside(of),
+            // `nil` comes first. A sign still wants to know what happens then, so this is only for a `T`.
+            (Type::Maybe(of), Ability::Order) => inside(of),
             (Type::Map(key, value), Ability::Equal | Ability::Save) => inside(key) && inside(value),
             (Type::Named(id, _), _) => match (&self.nodes[*id], ability) {
                 (Node::New(_), Ability::Order | Ability::Number) => false,
@@ -445,14 +447,5 @@ impl Checker<'_> {
             }
         }
         None
-    }
-
-    /// The first `T?` in a list or a map, or inside another `T?`.
-    pub fn badly_nested(&self, ty: &Type) -> bool {
-        ty.any(&mut |ty| match ty {
-            Type::List(of) => matches!(of.open().0, Type::Maybe(_)),
-            Type::Map(_, of) => matches!(of.open().0, Type::Maybe(_)),
-            _ => false,
-        })
     }
 }

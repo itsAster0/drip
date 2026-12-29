@@ -1216,6 +1216,137 @@ fn main() -> [text] {
   return ["{n}"]
 }
 
+// = [80, nil, 92]
+fn main() -> [int?] {
+  let marks: [int?] = [80, nil, 92]
+  return marks
+}
+
+// = [nil, "b", nil, ""]
+fn main() -> [text?] {
+  var all = ["a", nil]
+  all[0] = nil
+  all[1] = "b"
+  all.push(nil)
+  all.push("")
+  return all
+}
+
+// = ["a": 1.5, "b": nil, "c": nil]
+fn main() -> [text: num?] {
+  var all: [text: num?] = ["a": 1.5]
+  all["b"] = nil
+  all["c"] = 2
+  all["c"] = nil
+  return all
+}
+
+// = [[1, nil], nil, []]
+fn main() -> [[int?]?] { [[1, nil], nil, []] }
+
+// = "true false 2 nil nil nil 2.5"
+fn show(n: num?) -> text { if let it = n { "{it}" } else { "nil" } }
+fn main() -> text {
+  let all: [int: num?] = [1: nil, 2: 2.5]
+  return "{all.has(1)} {all.has(3)} {all.len} {show(all.get(1))} {show(all[1])} {show(all[3])} {show(all[2])}"
+}
+
+// = [nil, nil, 1, 2, 3]
+fn main() -> [int?] { [3, nil, 1, nil, 2].sort() }
+
+// = [nil, "", "a", "b"]
+fn main() -> [text?] { ["b", "", nil, "a"].sort() }
+
+// = [1, 3, 2, 0]
+type Row { at: int, by: num? }
+fn main() -> [int] {
+  let rows = [Row { at: 0, by: 2.5 }, Row { at: 1, by: nil }, Row { at: 2, by: -1.0 }, Row { at: 3, by: nil }]
+  return rows.sort(row => row.by).map(row => row.at)
+}
+
+// = [1, 0, 1, 2]
+type Row { at: int, by: int? }
+fn main() -> [int] {
+  let rows = [Row { at: 0, by: 2 }, Row { at: 1, by: nil }, Row { at: 2, by: 5 }, Row { at: 3, by: nil }]
+  let low = rows.min(row => row.by) else { return [] }
+  let high = rows.max(row => row.by) else { return [] }
+  let all: [int?] = [1, nil]
+  return [low.at, all.min() ?? 0, all.max() ?? 0, high.at]
+}
+
+// = [true, false, true, true, false, true, false]
+fn main() -> [bool] {
+  let a: [int?] = [1, nil, 3]
+  let b: [int: text?] = [1: "a", 2: nil]
+  let c: [int: text?] = [1: "a", 2: ""]
+  return [a == [1, nil, 3], a == [1, nil, nil], a.has(nil), a.has(3), b == c, b == [1: "a", 2: nil], a.has(4)]
+}
+
+// = [2, 3, 1, 4]
+fn main() -> [int] {
+  let all: [int?] = [1, nil, 3, nil]
+  var sum = 0
+  for x in all { sum += x ?? 0 }
+  let there = all.filter(x => x != nil)
+  return [there.len, all.map(x => x ?? 0).slice(2, 3)[0], all.find(x => x == 1) ?? 9, sum]
+}
+
+// = [nil, 6, nil, 2]
+fn half(n: int) -> int? { if n % 2 == 0 { n * 2 } else { nil } }
+fn main() -> [int?] {
+  var all = [1, 3].map(half)
+  all.insert(1, 6)
+  all.push([1].map(half).get(0) ?? 2)
+  return all
+}
+
+// = ["nil", "none", "2"]
+type Box<T> { inside: T? }
+fn first<T>(all: [T]) -> T? { all.get(0) }
+fn boxed<T>(all: [T]) -> Box<T> { Box { inside: all.get(0) } }
+fn said(n: int?) -> text { if let it = n { "{it}" } else { "nil" } }
+fn main() -> [text] {
+  let all: [int?] = [nil, 2]
+  let box = boxed(all)
+  return [said(first(all)), if box.inside == nil { "none" } else { "some" }, said(boxed(all.reverse()).inside)]
+}
+
+// = [true, false, true, true, false, true]
+fn less<T: Order>(a: T, b: T) -> bool { a < b }
+fn at_most<T: Order>(a: T, b: T) -> bool { a <= b }
+fn main() -> [bool] {
+  let no: int? = nil
+  let one: int? = 1
+  return [less(no, one), less(one, no), at_most(no, no), at_most(no, one), less(no, no), at_most(one, one)]
+}
+
+// = [[.Left, nil, .Right(nil), .Right(3)]]
+enum Side { Left, Right(by: int?) }
+fn main() -> [[Side?]] { [[.Left, nil, .Right(nil), .Right(3)]] }
+
+// = 3
+type Course { key id: text, name: text }
+fn main() -> int {
+  let all: [Course?] = [Course { id: "a", name: "A" }, nil]
+  var count = 0
+  for one in all {
+    if let course = one { count += course.name.len } else { count += 2 }
+  }
+  return count
+}
+
+// = [1, nil, 3, nil, 5]
+fn main() -> [int?] {
+  var out: [int?] = []
+  for i in 1..6 { out.push(if i % 2 == 0 { nil } else { i }) }
+  let same = out
+  out.clear()
+  for x in same { out.push(x) }
+  out.push(9)
+  out.remove(5)
+  return out
+}
+
 // Whether a function is there, and a `T` without `Equal`.
 // = [true, false, false, true, true]
 type Job { run: (() -> int)? }

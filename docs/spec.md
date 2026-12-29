@@ -111,7 +111,10 @@ test "an empty course is 0 percent" {
 Types are written on records, function inputs and results, and values that start empty, such as `[]` or `nil`. The
 compiler works out the rest, so `saved dark = false` is a `bool`. There is no `any`.
 
-- A `T?` can't hold another `T?`, so `int??` doesn't build.
+- **Lists and maps can hold a `T?`**, as in `let marks: [int?] = [80, nil, 92]`. A `T??` is the same as a `T?`: something is there or it isn't. Nobody writes
+  the second `?`, and for a `T` that is an `int?`, a `T?` is an `int?` too.
+- So what gives `nil` for "not there" gives `nil` for an item that is `nil` as well: `xs.get(i)`, `xs.min()` and `m[key]`. Whether a map has a key says
+  `m.has(key)`.
 - An `enum` has at most 256 cases.
 
 ### Types of your own from others
@@ -824,7 +827,7 @@ for one of four abilities:
 | Ability | Allows | Who has it |
 |---|---|---|
 | `Equal` | `==` | Everything except functions, and lists or maps of them |
-| `Order` | `<` and `sort` | Numbers, text, dates and times |
+| `Order` | `<` and `sort` | Numbers, text, dates and times, and a `T?` of these, with `nil` first |
 | `Key` | Being the key of a map | `int`, `text`, plain enums, and `new` types of these |
 | `Save` | Being `saved` | Everything except functions and handles |
 

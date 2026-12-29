@@ -56,7 +56,9 @@ everything after it works on that.
 | A function | One, a `Func`: which one it is, and what it takes along |
 
 - An `enum` that holds itself, is nested deeply or takes more than 7 slots is kept in a record. So a `T?` of one has 8 at most.
-- A list and a map hold one slot. A value with several goes into a record there. Nobody can see it.
+- A list and a map hold one slot. A value with several goes into a record there. Nobody can see it. So `[text?]` holds an `Opt` for each
+  item, and `[int?]` a record.
+- No type is a `T??`. Where a `T` that is an `int?` goes into a `T?`, that is an `int?`.
 - A function gives up to 8 slots as its results. One with more gives them in a record too.
 - A function for any type is made once for each type that it's used with.
 - The functions of one type that the app makes a value of are the cases of that type, in one table of the module. `NewF` makes a value and

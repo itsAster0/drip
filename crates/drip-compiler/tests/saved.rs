@@ -241,6 +241,9 @@ saved by_id: [CourseId: Course] = [:]
 saved by_day: [Day: int] = [:]
 saved by_trouble: [Trouble: text] = [:]
 saved tags: [Tag] = []
+saved gaps: [int?] = []
+saved words: [int: text?] = [:]
+saved holes: [Course?] = []
 saved longs: Box<duration> = Box { it: 1s }
 saved ints: Box<int> = Box { it: 1 }
 saved secret: private text? = nil
@@ -265,6 +268,9 @@ fn set() {
   by_day = [.Tuesday: 2, .Friday: 5]
   by_trouble = [.Lost: \"x\"]
   tags = [.Tree([.Some(1), .Tree([])]), .Both(\"y\", nil)]
+  gaps = [nil, 3, nil]
+  words = [1: nil, 2: \"two\"]
+  holes = [nil, b]
   longs = Box { it: 2h, more: [1ms] }
   ints = Box { it: 2, more: [5, 6] }
   secret = \"abc-secret\"
@@ -289,10 +295,13 @@ fn around() -> bool {
 }
 fn more_tags() -> [Tag] { tags }
 fn some_ints() -> [[int]] { [[ints.it], ints.more] }
+fn some_gaps() -> [int?] { gaps }
+fn some_words() -> [int: text?] { words }
+fn some_holes() -> text { holes.map(it => it?.name ?? \"-\").join(\",\") }
 fn is_secret() -> bool { if secret == \"abc-secret\" { true } else { false } }
 ";
 
-const SHOWN: [&str; 16] = [
+const SHOWN: [&str; 19] = [
     "by_ids",
     "numbers",
     "times",
@@ -309,6 +318,9 @@ const SHOWN: [&str; 16] = [
     "more_tags",
     "some_ints",
     "is_secret",
+    "some_gaps",
+    "some_words",
+    "some_holes",
 ];
 
 #[test]
@@ -320,6 +332,10 @@ fn every_type_comes_back() {
     let set = SHOWN.map(|name| app.does(name));
     assert_eq!(set[1], "\"7 1.25 true ä two 4 word\"");
     assert_eq!((&*set[6], &*set[12], &*set[15]), ("7", "true", "true"));
+    assert_eq!(
+        set[16..],
+        ["[nil, 3, nil]", "[1: nil, 2: \"two\"]", "\"-,Physics\""]
+    );
     for (at, name) in SHOWN.iter().enumerate() {
         assert_ne!(first[at], set[at], "{name}");
     }
