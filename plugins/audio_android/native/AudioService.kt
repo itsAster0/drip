@@ -88,7 +88,7 @@ internal class AudioService : Service() {
         val item = Player.item ?: return
         val now = Player.now()
         val says = listOf(item, now.length, now.state, Player.wanted)
-        session.setPlaybackState(playback(now))
+        session.setPlaybackState(playback(now, item.source.jumps))
         // Its place alone is nothing new in the notification.
         if (shown && says == told) return
         told = says
@@ -97,7 +97,10 @@ internal class AudioService : Service() {
             // Without a length the phone shows no bar.
             .putLong(MediaMetadata.METADATA_KEY_DURATION, now.length ?: -1).build())
         val notification = notification(item)
-        if (shown) return news.notify(id, notification)
+        if (shown) {
+            runCatching { news.notify(id, notification) }
+            return
+        }
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             else startForeground(id, notification)
@@ -105,17 +108,19 @@ internal class AudioService : Service() {
         } catch (_: IllegalStateException) {
             // Since Android 12: the user left the app in this very moment.
             Player.stop()
+        } catch (_: SecurityException) {
+            Player.stop()
         }
     }
 
-    private fun playback(now: Position): PlaybackState {
+    private fun playback(now: Position, jumps: Boolean): PlaybackState {
         val how = when (now.state) {
             State.Playing -> PlaybackState.STATE_PLAYING
             State.Paused -> PlaybackState.STATE_PAUSED
             else -> PlaybackState.STATE_BUFFERING
         }
-        val can = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
-            PlaybackState.ACTION_SEEK_TO
+        var can = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
+        if (jumps) can = can or PlaybackState.ACTION_SEEK_TO
         val speed = if (now.state == State.Playing) now.speed.toFloat() else 0f
         // Since Android 13 the phone makes the buttons from this, and has none for the end by itself.
         return PlaybackState.Builder().setState(how, now.at, speed, SystemClock.elapsedRealtime()).setActions(can)

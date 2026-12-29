@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -103,7 +104,7 @@ internal object Player {
 
     fun now() = if (item == null) last else Position(at(), length, speed, index, state)
 
-    private fun at() = target ?: if (ready) media!!.currentPosition.toLong() else 0
+    private fun at() = target ?: if (ready) runCatching { media?.currentPosition?.toLong() }.getOrNull() ?: 0 else 0
 
     // What scripts and the user's buttons do.
 
@@ -133,7 +134,7 @@ internal object Player {
         if (item == null) return nothing
         wanted = false
         if (ready) {
-            if (state != State.Paused) media!!.pause()
+            if (state != State.Paused) runCatching { media?.pause() }
             state = State.Paused
         }
         quiet()
@@ -159,7 +160,15 @@ internal object Player {
         if (!source.jumps) return Error.Failed("This server only sends sound from its start")
         val place = to.coerceIn(0, length ?: Long.MAX_VALUE)
         target = place
-        if (ready) media!!.seekTo(place, MediaPlayer.SEEK_CLOSEST)
+        if (ready) {
+            try {
+                media!!.seekTo(place, MediaPlayer.SEEK_CLOSEST)
+            } catch (_: IllegalStateException) {
+                val err = Error.Failed("This can't be played")
+                broken(err)
+                return err
+            }
+        }
         changed()
         return null
     }
@@ -259,7 +268,7 @@ internal object Player {
 
     private fun prepared() {
         ready = true
-        length = media!!.duration.toLong().takeIf { it > 0 }
+        length = runCatching { media?.duration?.toLong() }.getOrNull()?.takeIf { it > 0 }
         target?.let {
             target = null
             seek(it)
@@ -297,7 +306,13 @@ internal object Player {
     /** Whether Android lets it be heard. */
     private fun play(): Boolean {
         if (!loud()) return false
-        media!!.start()
+        try {
+            media!!.start()
+        } catch (_: IllegalStateException) {
+            quiet()
+            broken(Error.Failed("This can't be played"))
+            return false
+        }
         state = State.Playing
         hurry()
         return true
@@ -371,7 +386,9 @@ internal object Player {
     private fun loud(): Boolean {
         if (listens) return true
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
-        context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(unplugged, filter, Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(unplugged, filter)
         listens = true
         return true
     }
@@ -380,7 +397,7 @@ internal object Player {
         if (!listens) return
         listens = false
         audio.abandonAudioFocusRequest(focus)
-        context.unregisterReceiver(unplugged)
+        runCatching { context.unregisterReceiver(unplugged) }
     }
 
     // Who hears of it.
@@ -396,7 +413,8 @@ internal object Player {
     }
 
     private fun changed() {
-        if (item != null && wanted) awake.acquire() else if (::context.isInitialized && awake.isHeld) awake.release()
+        if (item != null && wanted) runCatching { awake.acquire() }
+        else if (::context.isInitialized && awake.isHeld) runCatching { awake.release() }
         if (item != null) AudioService.show()
         tell()
         ticks()

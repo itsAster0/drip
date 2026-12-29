@@ -19,17 +19,17 @@ Audit of the ten Kotlin plugins against Android behaviour changes (API 26–36) 
 
 ## 2. audio
 
-| Known problem | Reference | In ours? | Plan |
+| Known problem | Reference | In ours? | Done |
 |---|---|---|---|
-| `registerReceiver` for `ACTION_AUDIO_BECOMING_NOISY` without `RECEIVER_NOT_EXPORTED` on Android 14+ | [Android 14 runtime receivers](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`audio_android/native/Player.kt:381`) | Pass `Context.RECEIVER_NOT_EXPORTED` on API 33+ and guard `unregisterReceiver` in `runCatching` |
-| `MediaPlayer` throws `IllegalStateException` on `currentPosition`, `duration`, `pause`, `start`, `seekTo` after mediaserver error | [just_audio](https://github.com/ryanheise/just_audio/blob/minor/just_audio/CHANGELOG.md) | Yes (`audio_android/native/Player.kt:101,129,155,245,281`) | Guard `MediaPlayer` calls against `IllegalStateException` and transition cleanly to `broken` |
-| `startForeground` throws `SecurityException` or `ForegroundServiceStartNotAllowedException`; `news.notify` throws `RuntimeException` | [audio_service](https://github.com/ryanheise/audio_service/blob/minor/audio_service/CHANGELOG.md), [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`audio_android/native/AudioService.kt:98-107`) — only `IllegalStateException` caught, `news.notify` unguarded | Catch `SecurityException` alongside `IllegalStateException` on `startForeground`; guard `news.notify` and `awake.release` |
-| Non-seekable stream still advertises `ACTION_SEEK_TO` in `PlaybackState` | [Media3](https://developer.android.com/jetpack/androidx/releases/media3) | Yes (`audio_android/native/AudioService.kt:116`) | Include `ACTION_SEEK_TO` only when `item.source.jumps` |
-| `WebSource` leaks non-range `flow` stream when `load()` exits or reaches EOF; reports `answered(false)` on timeout after `close()` | [just_audio](https://github.com/ryanheise/just_audio/blob/minor/just_audio/CHANGELOG.md) | Yes (`audio_android/native/WebSource.kt:129-158,204`) | Close `flow` in `finally` and on EOF; skip `answered(false)` when `closed` |
-| Background auto-resume after transient focus loss triggers `ForegroundServiceStartNotAllowedException` | [audio_service](https://github.com/ryanheise/audio_service/blob/minor/audio_service/CHANGELOG.md) | No (`audio_android/native/Player.kt:372`) — pauses and waits for user | Keep as is |
-| Bluetooth / headset buttons routed through `MediaSession` | [Media3](https://developer.android.com/jetpack/androidx/releases/media3) | No (`audio_android/native/AudioService.kt:40-53`) — `MediaSession` active with transport actions | Keep as is |
+| `registerReceiver` for `ACTION_AUDIO_BECOMING_NOISY` without `RECEIVER_NOT_EXPORTED` on Android 14+ | [Android 14 runtime receivers](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`audio_android/native/Player.kt:381`) | Fixed: pass `Context.RECEIVER_NOT_EXPORTED` on API 33+ and guard `unregisterReceiver` in `runCatching` |
+| `MediaPlayer` throws `IllegalStateException` on `currentPosition`, `duration`, `pause`, `start`, `seekTo` after mediaserver error | [just_audio](https://github.com/ryanheise/just_audio/blob/minor/just_audio/CHANGELOG.md) | Yes (`audio_android/native/Player.kt:101,129,155,245,281`) | Fixed: guard `MediaPlayer` calls and transition cleanly to `Failed`; tested |
+| `startForeground` throws `SecurityException` or `ForegroundServiceStartNotAllowedException`; `news.notify` throws `RuntimeException` | [audio_service](https://github.com/ryanheise/audio_service/blob/minor/audio_service/CHANGELOG.md), [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`audio_android/native/AudioService.kt:98-107`) — only `IllegalStateException` caught, `news.notify` unguarded | Fixed: catch `SecurityException` on `startForeground`; guard `news.notify` and `awake` |
+| Non-seekable stream still advertises `ACTION_SEEK_TO` in `PlaybackState` | [Media3](https://developer.android.com/jetpack/androidx/releases/media3) | Yes (`audio_android/native/AudioService.kt:116`) | Fixed: include `ACTION_SEEK_TO` only when `item.source.jumps`; tested |
+| `WebSource` leaks non-range `flow` stream when `load()` exits or reaches EOF; reports `answered(false)` on timeout after `close()` | [just_audio](https://github.com/ryanheise/just_audio/blob/minor/just_audio/CHANGELOG.md) | Yes (`audio_android/native/WebSource.kt:129-158,204`) | Fixed: close `flow` and `connection` on EOF and in `finally`; skip `answered(false)` when `closed` |
+| Background auto-resume after transient focus loss triggers `ForegroundServiceStartNotAllowedException` | [audio_service](https://github.com/ryanheise/audio_service/blob/minor/audio_service/CHANGELOG.md) | No (`audio_android/native/Player.kt:372`) — pauses and waits for user | No change needed |
+| Bluetooth / headset buttons routed through `MediaSession` | [Media3](https://developer.android.com/jetpack/androidx/releases/media3) | No (`audio_android/native/AudioService.kt:40-53`) — `MediaSession` active with transport actions | No change needed |
 
-## 3. background
+## 3. background (research only — Kotlin unchanged for now)
 
 | Known problem | Reference | In ours? | Plan |
 |---|---|---|---|
@@ -42,7 +42,7 @@ Audit of the ten Kotlin plugins against Android behaviour changes (API 26–36) 
 | `open_exact_settings()` crashes with `ActivityNotFoundException` on devices rejecting `package:` URI | [Android 12 exact alarms](https://developer.android.com/about/versions/12/behavior-changes-12) | Yes (`background_android/native/JobsAnswer.kt:33-38`) | Fall back to `Intent(ACTION_REQUEST_SCHEDULE_EXACT_ALARM)` without data URI and guard in `runCatching` |
 | Reboot, app update, clock and timezone changes wipe alarms | [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | No (`background_android/native/AndroidManifest.xml:9-16`) — all five broadcasts registered | Keep as is |
 
-## 4. notices
+## 4. notices (research only — Kotlin unchanged for now)
 
 | Known problem | Reference | In ours? | Plan |
 |---|---|---|---|

@@ -132,37 +132,44 @@ internal class WebSource(private val url: URL, private val stream: Stream, priva
 
     private fun load() {
         try {
-            keep(0, first())
-        } catch (broken: Broken) {
-            return heard.broken(broken.why)
-        }
-        heard.ready()
-        var delay = stream.retry
-        while (true) {
-            val next = lock.withLock {
-                while (!closed && fault == null && missing() == null) changed.await()
-                if (closed || fault != null) return
-                missing()!!
-            }
             try {
-                keep(next, if (jumps) range(next, stream.later.toInt(), stream.later.toInt()) else read(flow!!))
-                delay = stream.retry
+                keep(0, first())
             } catch (broken: Broken) {
-                lock.withLock {
-                    val gone = jumps && next !in want..want + stream.ahead
-                    val since = waiting
-                    if (gone || closed) {
-                        // It was cut off here.
-                    } else if (!broken.again || since != null && SystemClock.elapsedRealtime() - since >= stream.patience) {
-                        fault = broken.why
-                        changed.signalAll()
-                    } else {
-                        // A decoder that begins to wait comes in between.
-                        changed.await(if (since == null) stream.idle_retry else minOf(delay, stream.max_retry), TimeUnit.MILLISECONDS)
-                        delay = minOf(delay * 2, stream.max_retry)
+                return heard.broken(broken.why)
+            }
+            heard.ready()
+            var delay = stream.retry
+            while (true) {
+                val next = lock.withLock {
+                    while (!closed && fault == null && missing() == null) changed.await()
+                    if (closed || fault != null) return
+                    missing()!!
+                }
+                try {
+                    keep(next, if (jumps) range(next, stream.later.toInt(), stream.later.toInt()) else read(flow!!))
+                    delay = stream.retry
+                } catch (broken: Broken) {
+                    lock.withLock {
+                        val gone = jumps && next !in want..want + stream.ahead
+                        val since = waiting
+                        if (gone || closed) {
+                            // It was cut off here.
+                        } else if (!broken.again || since != null && SystemClock.elapsedRealtime() - since >= stream.patience) {
+                            fault = broken.why
+                            changed.signalAll()
+                        } else {
+                            // A decoder that begins to wait comes in between.
+                            changed.await(if (since == null) stream.idle_retry else minOf(delay, stream.max_retry), TimeUnit.MILLISECONDS)
+                            delay = minOf(delay * 2, stream.max_retry)
+                        }
                     }
                 }
             }
+        } finally {
+            runCatching { flow?.close() }
+            flow = null
+            val open = lock.withLock { connection.also { connection = null } }
+            runCatching { open?.disconnect() }
         }
     }
 
@@ -172,16 +179,28 @@ internal class WebSource(private val url: URL, private val stream: Stream, priva
         return (want..want + stream.ahead).firstOrNull { it !in blocks && it * stream.block < end }
     }
 
-    private fun keep(number: Long, block: ByteArray): Unit = lock.withLock {
-        if (closed) return
-        if (!jumps) {
-            flowed += block.size
-            if (block.size < stream.block) end = flowed
+    private fun keep(number: Long, block: ByteArray) {
+        var finishedFlow: Pair<InputStream?, HttpURLConnection?>? = null
+        lock.withLock {
+            if (closed) return
+            if (!jumps) {
+                flowed += block.size
+                if (block.size < stream.block) {
+                    end = flowed
+                    finishedFlow = flow to connection
+                    flow = null
+                    connection = null
+                }
+            }
+            if (block.isNotEmpty()) blocks[number] = block
+            // A server that sends nothing twice: one behind stays, and what came for a decoder that has gone back since.
+            blocks.keys.removeAll { if (jumps) it !in want..want + stream.ahead else it < want - 1 }
+            changed.signalAll()
         }
-        if (block.isNotEmpty()) blocks[number] = block
-        // A server that sends nothing twice: one behind stays, and what came for a decoder that has gone back since.
-        blocks.keys.removeAll { if (jumps) it !in want..want + stream.ahead else it < want - 1 }
-        changed.signalAll()
+        finishedFlow?.let { (stream, conn) ->
+            runCatching { stream?.close() }
+            runCatching { conn?.disconnect() }
+        }
     }
 
     private fun first(): ByteArray = range(0, stream.connect.toInt(), stream.wait.toInt())
@@ -207,7 +226,7 @@ internal class WebSource(private val url: URL, private val stream: Stream, priva
         try {
             one.connect()
         } catch (_: SocketTimeoutException) {
-            answered(false)
+            if (!lock.withLock { closed }) answered(false)
             throw Broken(Error.TimedOut, true)
         } catch (_: SSLException) {
             throw Broken(Error.Failed("The connection to the server isn't safe"), false)

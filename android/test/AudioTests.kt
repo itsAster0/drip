@@ -512,4 +512,31 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the place") { renderer.view.words().any { Regex("now playing 0 after ([89]|1\\d) s") in it } }
         same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "troubles")
     },
+    "audio handles released player and omits seek action on non-seekable streams" to {
+        Listening(this).run {
+            // Non-seekable 200 stream must not advertise ACTION_SEEK_TO in MediaSession PlaybackState.
+            Web.answer = { Reply(200, loud(15.0)) }
+            same("ok", web("/live", "Live"))
+            until("the notification") { player() != null }
+            val liveActions = player()!!.controller(world).playbackState!!.actions
+            same(0L, liveActions and PlaybackState.ACTION_SEEK_TO, "non-seekable should omit seek action")
+            same("ok", ask { audio.stop(it) })
+            until("the end of the service") { player() == null && service() == null }
+
+            // Seekable file includes ACTION_SEEK_TO, and a broken/released MediaPlayer does not crash now/pause/seek.
+            plays(file("guard", 15.0), "Guard")
+            until("the notification") { player() != null }
+            val fileActions = player()!!.controller(world).playbackState!!.actions
+            check(fileActions and PlaybackState.ACTION_SEEK_TO != 0L) { "seekable file should expose seek action" }
+            main {
+                val field = Player::class.java.getDeclaredField("media").apply { isAccessible = true }
+                (field.get(Player) as android.media.MediaPlayer).release()
+            }
+            // Without IllegalStateException guards, now() and seek() crash here.
+            same(0L, now().at)
+            same("failed 4 This can't be played", ask { audio.seek(it, 1000) })
+            same(State.Failed, now().state)
+            until("the end of the service") { player() == null && service() == null }
+        }
+    },
 )
