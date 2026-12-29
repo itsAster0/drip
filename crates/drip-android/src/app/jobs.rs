@@ -202,6 +202,9 @@ impl App {
                 }
                 continue;
             }
+            if self.jobs.main.is_some() {
+                return;
+            }
             let words = self.live.words(&mut self.said).into_iter();
             let words = words.filter(|it| it.name == works.job.name);
             let left: Vec<_> = words.filter_map(|it| Some((it.scope, it.start?))).collect();
@@ -210,8 +213,6 @@ impl App {
                 phone.say(&Say::Begins {
                     number: works.job.number,
                 });
-            } else if self.jobs.main.is_some() {
-                return;
             } else {
                 self.ends("the app has no such job now", phone);
             }
@@ -293,6 +294,7 @@ pub mod tests {
     #[test]
     fn one_job_at_a_time() {
         let mut runs = Runs::of(&module_with(JOBS, MORE));
+        runs.wait(1_000);
         asks(&mut runs, 1, "Slow");
         asks(&mut runs, 2, "Quick");
         assert!(runs.shows("log begins "), "the other one waits");
@@ -309,6 +311,7 @@ pub mod tests {
     #[test]
     fn why_a_job_did_not_work() {
         let mut runs = Runs::of(&module_with(JOBS, MORE));
+        runs.wait(1_000);
         asks(&mut runs, 1, "Fails");
         asks(&mut runs, 2, "Bug");
         asks(&mut runs, 3, "Quick");
@@ -325,6 +328,7 @@ pub mod tests {
     #[test]
     fn a_job_that_takes_too_long_ends() {
         let mut runs = Runs::of(&module_with(JOBS, MORE));
+        runs.wait(1_000);
         asks(&mut runs, 1, "Slow");
         runs.wait(59_999);
         assert_eq!(worked(&mut runs), []);
@@ -474,5 +478,78 @@ pub mod tests {
         asks(&mut runs, 3, "Never");
         let why = "the app has no such job now";
         assert_eq!(worked(&mut runs), [failed(2, why), failed(3, why)]);
+    }
+
+    #[test]
+    fn a_cold_job_waits_for_main_past_five_seconds() {
+        let text = r#"
+            use more
+            state log = ""
+            fn say(what: text) { log = "{log}{what} " }
+            job Top(every: 1h) { say("top") }
+            scope Account(key id: text) {
+              job Sync(every: 1h) { say("sync-{id}") }
+            }
+            screen Home() { text("log {log}") }
+            fn main() {
+              open(Home())
+              Account.open("ada")
+              wait(10s)
+              Account.open("bob")
+              say("ready")
+            }
+        "#;
+        let mut runs = Runs::of(&module_with(text, MORE));
+        asks(&mut runs, 1, "Top");
+        asks(&mut runs, 2, "Sync");
+        // Neither top-level nor scoped jobs start while `main` still runs, even past 5 seconds.
+        runs.wait(5_000);
+        assert!(runs.shows("log "));
+        assert_eq!(runs.phone.begun, [] as [u64; 0]);
+        assert_eq!(worked(&mut runs), []);
+        runs.wait(4_999);
+        assert!(runs.shows("log "));
+        assert_eq!(runs.phone.begun, [] as [u64; 0]);
+        // Once `main` ends, both run in order and see the final state and scope opened by `main`.
+        runs.wait(1);
+        assert_eq!(worked(&mut runs), [(1, None), (2, None)]);
+        assert_eq!(runs.phone.begun, [1, 2]);
+        assert!(runs.shows("log ready top sync-bob "));
+        assert!(!runs.shows("sync-ada"));
+        assert!(!runs.app.has_jobs());
+    }
+
+    #[test]
+    fn a_cold_job_retries_when_main_outlasts_its_time() {
+        let text = r#"
+            use more
+            state log = ""
+            effect Gate { wait_for_job() -> text }
+            job Sync(every: 1h) { log = "ran" }
+            screen Home() { text("log {log}") }
+            fn main() {
+              open(Home())
+              // Waits on something only the job would produce: must not block forever or overlap.
+              log = Gate.wait_for_job()
+            }
+        "#;
+        let mut runs = Runs::of(&module_with(text, MORE));
+        let news: News = read(&job(1, "main.Sync", 30_000)).unwrap();
+        runs.hear(news);
+        runs.wait(0);
+        // Past 5s it is still waiting for `main`, never running beside it.
+        runs.wait(5_000);
+        assert!(runs.shows("log "));
+        assert_eq!(runs.phone.begun, [] as [u64; 0]);
+        assert_eq!(worked(&mut runs), []);
+        runs.wait(24_999);
+        assert_eq!(runs.rests(), Some(Duration::from_millis(1)));
+        assert_eq!(worked(&mut runs), []);
+        // When the job's time runs out, it ends as failed so Android tries it again, without running.
+        runs.wait(1);
+        assert_eq!(worked(&mut runs), [failed(1, "it took too long")]);
+        assert_eq!(runs.phone.begun, [] as [u64; 0]);
+        assert!(runs.shows("log "));
+        assert!(!runs.app.has_jobs());
     }
 }

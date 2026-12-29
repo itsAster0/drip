@@ -146,7 +146,9 @@ test "the reminder comes" {
 
 What a job can count on:
 
-- **It runs without the app being open**, also after a restart of the phone and after an update of the app.
+- **It runs without the app being open**, also after a restart of the phone and after an update of the app. On a cold start it waits for
+  `main` to finish within the job's time limit (nine minutes); if `main` is still running when that time runs out — such as a `main` that
+  waits for something only the job does — the job fails to be tried again instead of running beside `main` or blocking forever.
 - **One that fails comes again**: after 30 seconds, then a minute, two, four and so on, five hours at most. `network` and `charging` count for each try.
 - **The same job never runs twice at once.** When its time comes while it runs, that run is the answer to both.
 - **What was missed isn't replayed.** After a week without power, a job with `every: 6h` runs once and not 28 times. One with `at` runs once when its last time is less

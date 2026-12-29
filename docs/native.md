@@ -498,10 +498,13 @@ app.job("main.Sync") { why -> jobFinished(params, why != null) }
 - **One case ends the job with the screen:** a new release that nobody has seen yet. What it saves is held back until then, so the job couldn't
   say that it's done. It's told as failed, and Android tries it again.
 - **Jobs run one after the other**, in the order in which they were asked for.
-- **`main` runs first, as at any start**, because it opens the scopes. It also names the first screen, but nothing draws that, so no `source` on it is
-  fetched. A job in a scope runs in each one that is open, and isn't there without one. `on App.active` waits for the user.
-- **A job has nine minutes**, or fewer when `most` says so. After that it ends like a task whose screen is gone. What it changed before
-  its last pause stays.
+- **`main` runs to its end before any job begins**, because it opens the scopes and loads what they need. It also names the first screen, but
+  nothing draws that, so no `source` on it is fetched. A job in a scope runs in each one that is open, and isn't there without one.
+  `on App.active` waits for the user.
+- **A job has nine minutes**, or fewer when `most` says so, including any time it waits for `main`. If `main` is still running when that time
+  runs out — for instance if `main` waits for something that only the job does — the job never starts beside `main`; it ends as failed
+  (`"it took too long"`), so Android tries it again and a headless start does not block forever. Once a job has begun, running out of time ends
+  it like a task whose screen is gone, and what it changed before its last pause stays.
 - **`done` hears how it ended when all that was saved is on the disk**, because Android may end the app right after that. The reason can be a text of
   the app, so it belongs in no log. A bug also goes to `Bugs`.
 - `app.activity` is `null` there. **What needs a yes from the user that isn't there fails with `.Denied`**, and `explain` doesn't run: nobody would see its screen. A plugin that needs a screen does the same.
