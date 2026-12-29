@@ -1,6 +1,5 @@
 package plugin.os
 
-import android.os.Build
 import java.lang.invoke.MethodHandles
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -25,14 +24,10 @@ internal class Listening(private val room: Room, private val listener: Listener)
         }
     }
 
-    /** What the interface itself does. A plain call would come back here. */
+    /** What the interface itself does. A plain call would come back here. Android lets one that is accessible through from any class. */
     private fun own(method: Method, self: Any, inputs: Array<Any?>): Any? {
-        val at = method.declaringClass
-        val lookup = if (Build.VERSION.SDK_INT >= 33) MethodHandles.privateLookupIn(at, MethodHandles.lookup()) else {
-            // Before that, Android has no public way.
-            MethodHandles.Lookup::class.java.getDeclaredConstructor(Class::class.java, Int::class.java).apply { isAccessible = true }.newInstance(at, -1)
-        }
-        return lookup.unreflectSpecial(method, at).bindTo(self).invokeWithArguments(*inputs)
+        method.isAccessible = true
+        return MethodHandles.lookup().unreflectSpecial(method, method.declaringClass).bindTo(self).invokeWithArguments(*inputs)
     }
 
     /** Android calls a function. [above] does what Android does without us. */
