@@ -910,3 +910,90 @@ fn outside_plugin_gets_listening_hook_in_kotlin_and_rust() {
         "{said}"
     );
 }
+
+/// Android reads some things from the app before a script runs, so they are written once for each thing that a word made.
+#[test]
+fn a_plugin_has_files_for_each_word() {
+    let main = "use tiles\n\ntile Big(\"Tom & \\\"Jo\\\"\", wide: 3) { }\ntile Small(\"Small\") { }\n\nscreen Home() { }\nfn main() { open(Home()) }\n";
+    let app = App::new(
+        "each",
+        &[
+            ("app.drip", "answer Tiles with tiles_android\n"),
+            ("main.drip", main),
+            (
+                "plugins/tiles.drip",
+                "pub type Tile { name: text, run: () -> nil! }\n\
+                 pub effect Tiles { look(name: text) }\n\
+                 pub word fn tile(name: text, title: text, wide: num = 2, run: () -> nil!) -> Tile { Tile { name, run } }\n",
+            ),
+            (
+                "plugins/tiles_android/tiles_android.drip",
+                "use tiles\nanswer Tiles\n",
+            ),
+        ],
+    );
+    let native = "plugins/tiles_android/native";
+    app.write(
+        &format!("{native}/TilesAnswer.kt"),
+        "package plugin.tiles_android\nclass TilesAnswer(app: App) : plugin.tiles.Tiles\n",
+    );
+    app.write(&format!("{native}/res/layout/tile.xml"), "<View />\n");
+    let each = format!("{native}/each/tiles.tile");
+    app.write(
+        &format!("{each}/Tile.kt"),
+        "class Tile_${id} : Tile(\"${name}\", \"${title}\")\n",
+    );
+    app.write(
+        &format!("{each}/res/xml/tile.xml"),
+        "<tile wide=\"${wide}dp\" />\n",
+    );
+    app.write(
+        &format!("{each}/AndroidManifest.xml"),
+        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application>\n    \
+         <receiver android:name=\"plugin.tiles_android.Tile_${id}\" android:label=\"${title}\" android:resource=\"@xml/tile_${low_id}\" />\n  \
+         </application>\n</manifest>\n",
+    );
+    app.good();
+    let class = app.read("out/kotlin/Tile_main_big.kt");
+    assert!(
+        class.starts_with("// `drip native` wrote this file.")
+            && class.contains(r#"class Tile_main_Big : Tile("main.Big", "Tom & \"Jo\"")"#),
+        "{class}"
+    );
+    assert_eq!(
+        app.read("out/res/xml/tile_main_big.xml"),
+        "<tile wide=\"3dp\" />\n"
+    );
+    assert_eq!(
+        app.read("out/res/xml/tile_main_small.xml"),
+        "<tile wide=\"2dp\" />\n"
+    );
+    assert_eq!(app.read("out/res/layout/tile.xml"), "<View />\n");
+    let manifest = app.read("out/AndroidManifest.xml");
+    for line in [
+        "Tile_main_Big\" android:label=\"Tom &amp; &quot;Jo&quot;\" android:resource=\"@xml/tile_main_big\"",
+        "Tile_main_Small\" android:label=\"Small\"",
+    ] {
+        assert!(manifest.contains(line), "{manifest}");
+    }
+    // The templates themselves are no code.
+    assert!(!app.read("out/kotlin/files").contains("each"));
+
+    // What is gone from the app is gone from the build, and a file of somebody else stays.
+    app.write("out/res/xml/mine.xml", "<mine />\n");
+    app.write(
+        "main.drip",
+        &main.replace("tile Small(\"Small\") { }\n", ""),
+    );
+    app.good();
+    assert!(!app.0.join("out/res/xml/tile_main_small.xml").exists());
+    assert!(!app.0.join("out/kotlin/Tile_main_small.kt").exists());
+    assert_eq!(app.read("out/res/xml/mine.xml"), "<mine />\n");
+
+    app.write("main.drip", &main.replace("\"Small\"", "\"Small {1 + 1}\""));
+    let said = app.mistakes();
+    assert!(
+        said.contains("`main.Small` needs a `title` that is written out"),
+        "{said}"
+    );
+}

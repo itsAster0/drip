@@ -156,15 +156,7 @@ fn filled(place: &str, text: &str, name: &str, package: &str) -> String {
         return format(&text).unwrap_or(text);
     }
     if place.ends_with(".xml") {
-        let name = marked(&[
-            ('&', "&amp;"),
-            ('<', "&lt;"),
-            ('>', "&gt;"),
-            ('"', "&quot;"),
-            // Android reads this one itself.
-            ('\\', "\\\\"),
-        ]);
-        return text.replace(NAME, &name);
+        return text.replace(NAME, &crate::native::xml(name));
     }
     text.replace(NAME, name)
 }

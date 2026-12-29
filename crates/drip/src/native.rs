@@ -1,6 +1,7 @@
 //! `drip native`: finds the native code of an app's plugins, and writes the types and interfaces that it's called through.
 //! `docs/native.md` says what they look like.
 
+mod each;
 mod kotlin;
 mod rust;
 
@@ -16,6 +17,7 @@ use drip_compiler::tree::FnKind;
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
 use drip_compiler::{Built, show_place};
 use drip_release::Manifest;
+pub use each::{not_there, xml};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,6 +78,7 @@ fn write_all(
             .filter(|id| !code.rust.contains_key(id) && !code.kotlin.contains_key(id)),
     );
     let mut files: Vec<(PathBuf, String)> = vec![];
+    let mut each = each::Each::default();
     for (name, text) in kotlin::types(typed, &look(kotlin, &shown), &code) {
         files.push((format!("kotlin/{name}.kt").into(), text));
     }
@@ -94,18 +97,17 @@ fn write_all(
         let mut all = vec![];
         for folder in code.folders.values() {
             let found = files_in(folder).map_err(|it| vec![it])?;
-            all.extend(
-                found
-                    .into_iter()
-                    .filter(|it| it.extension().is_some_and(|it| it == "kt")),
-            );
+            all.extend(found.into_iter().filter(|it| {
+                it.extension().is_some_and(|it| it == "kt") && each::is_plain(folder, it)
+            }));
         }
+        each = each::each(typed, &code.folders).map_err(|it| vec![it])?;
         let all: String = all.iter().map(|it| format!("{}\n", it.display())).collect();
         files.push(("kotlin/files".into(), all));
         files.push(("baseline-prof.txt".into(), PROFILE.into()));
         files.push((
             MANIFEST.into(),
-            manifest(&code, own).map_err(|it| vec![it])?,
+            manifest(&code, &each.manifests, own).map_err(|it| vec![it])?,
         ));
     }
     // What an older run wrote for a plugin that is gone would be compiled too.
@@ -118,6 +120,7 @@ fn write_all(
         let written = fs::create_dir_all(folder).and_then(|()| fs::write(&path, text));
         written.map_err(|error| vec![format!("{}: {error}", path.display())])?;
     }
+    each.write(to).map_err(|it| vec![it])?;
     if !missing.is_empty() {
         return Err(missing);
     }
@@ -170,7 +173,7 @@ pub fn manifest_of(native: &Path) -> Result<Option<(PathBuf, Manifest)>, String>
 }
 
 /// All of those in the app's `own` one. Without that, they stand alone, and the build of the app merges them as those of any library.
-fn manifest(code: &Code, own: Option<&Path>) -> Result<String, String> {
+fn manifest(code: &Code, each: &[(PathBuf, String)], own: Option<&Path>) -> Result<String, String> {
     let mut all = match own {
         Some(path) => {
             fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?
@@ -181,11 +184,15 @@ fn manifest(code: &Code, own: Option<&Path>) -> Result<String, String> {
     };
     // One that isn't whole yet, such as without its `package`, is for the build of the app.
     let app = Manifest::read(all.as_bytes()).map_or(String::new(), |it| it.app);
+    let mut parts = vec![];
     for native in code.folders.values() {
-        let Some((path, _)) = manifest_of(native)? else {
-            continue;
-        };
-        let mut text = fs::read_to_string(&path).unwrap_or_default();
+        if let Some((path, _)) = manifest_of(native)? {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            parts.push((path, text));
+        }
+    }
+    parts.extend_from_slice(each);
+    for (path, mut text) in parts {
         // As Gradle does it. The name of a provider has to be another one in each app.
         if !app.is_empty() {
             text = text.replace("${applicationId}", &app);
@@ -264,6 +271,9 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
         let folder = folder(app, file, does)?;
         let mut found = Texts::default();
         for path in files_in(&folder)? {
+            if !each::is_plain(&folder, &path) {
+                continue;
+            }
             let text = fs::read_to_string(&path).unwrap_or_default();
             if path.extension().is_some_and(|it| it == "kt") {
                 found.kotlin.push(text);

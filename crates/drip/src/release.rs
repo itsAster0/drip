@@ -548,6 +548,8 @@ struct Scripts<'a> {
     cached: RefCell<Option<(String, Made)>>,
     /// Warnings for fonts, pictures or icons whose name is worked out at runtime.
     asset_warnings: RefCell<BTreeSet<String>>,
+    /// What the app made with a word and its finished manifest doesn't have.
+    later: Vec<String>,
 }
 
 /// Something in the scripts that needs a permission.
@@ -585,6 +587,7 @@ impl<'a> Scripts<'a> {
             lines: RefCell::default(),
             cached: RefCell::default(),
             asset_warnings: RefCell::default(),
+            later: vec![],
         };
         let mut problems = vec![];
         for (file, native) in &code.folders {
@@ -593,6 +596,10 @@ impl<'a> Scripts<'a> {
             }
         }
         if problems.is_empty() {
+            // `drip native` has no manifest to look at yet.
+            if !manifest.app.is_empty() {
+                scripts.later = native::not_there(typed, &code.folders, manifest).map_err(one)?;
+            }
             Ok(scripts)
         } else {
             Err(problems)
@@ -1215,6 +1222,12 @@ impl<'a> Scripts<'a> {
             )
         });
         let mut all: String = idle.collect();
+        for it in &self.later {
+            all += &format!(
+                "Warning: AndroidManifest.xml has no {it}, so phones get it only with the next app from the store\n  \
+                 Fix: for that one, let `drip native` write the manifest again\n"
+            );
+        }
         if !manifest.permissions.contains(FOR_UPDATES) {
             all += &format!(
                 "Warning: the app doesn't have the permission {FOR_UPDATES}, so its phones never get an update over the air\n  \

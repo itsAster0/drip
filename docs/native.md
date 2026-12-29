@@ -23,6 +23,8 @@ plugins/http_android/
   native/HttpAnswer.kt       In Kotlin, one file for each effect
   native/lib.rs              Or in Rust: one file for all its effects, with what it needs beside it
   native/AndroidManifest.xml Services and receivers, if it has some
+  native/res/                Layouts and other resources of Android, if it has some
+  native/each/               Files for each thing that the app makes with a word
 ```
 
 `drip native main.drip out/native` looks at an app and its plugins, and writes:
@@ -34,6 +36,7 @@ plugins/http_android/
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
 | `AndroidManifest.xml` | [What the plugins bring](#what-android-has-to-know), put into the app's own manifest when that is the third word |
+| `res/` | [Resources](#files-for-each-word) of the plugins, when there are some. `res_files` lists them for the next run |
 | `baseline-prof.txt` | [What a phone compiles at the install](#what-a-phone-compiles-at-the-install) |
 | `made` | A name for all native code of the app, which is also in the code itself. [`drip built`](release.md#whether-the-list-of-an-app-build-is-true) compares it with the list of a release |
 
@@ -363,6 +366,31 @@ class JobsAnswer(private val app: App) : Jobs {
 - Only the words of its own plugin come, and only when the file of the effect has a `pub word fn`. That call makes the object of the plugin, so it should be quick.
 - Only Kotlin hears of them, because only a class of Android can be woken.
 
+### Files for each word
+
+Android reads some things from the app before a script runs, such as the title of a widget. For those a plugin has templates. `drip native` writes them once for each
+thing that the app makes with the word:
+
+```
+plugins/widgets_android/native/each/widgets.widget/
+  AndroidManifest.xml        Its receiver, put into the manifest as above
+  Widget.kt                  Its class, as kotlin/Widget_main_nextclass.kt
+  res/xml/drip_widget.xml    Its resource, as res/xml/drip_widget_main_nextclass.xml
+```
+
+| In a template | For `widget NextClass("Next class", width: 250) { }` in `main.drip` |
+|---|---|
+| `${name}` | `main.NextClass`, as in `Word` |
+| `${id}`, `${low_id}` | `main_NextClass` for a class, `main_nextclass` for a resource |
+| `${title}`, `${width}` | The inputs of the word, `Next class` and `250`, or their defaults |
+
+- **An input that a template needs is written out in the app.** One that is worked out stops `drip native`, which names it.
+- `native/res` is for resources that are the same for all. Two plugins can't have a file with the same name.
+- **The build of the app compiles them:** `aapt2 compile --dir out/native/res -o res.zip`, and `aapt2 link` takes `res.zip` at its end. Gradle takes the folder
+  as `res.srcDirs`. The `android/build` of an app from `drip new` does it.
+- They are compiled after the code, so a plugin finds its own with `resources.getIdentifier("drip_widget", "layout", packageName)`.
+- `drip release` warns when the finished manifest lacks one that the app makes now. It comes with the next app from the store.
+
 ### A plugin that wakes the app
 
 `context.applicationContext as? Home` is the app itself. Its `wakes` works with and without a screen, and says how it ended:
@@ -381,6 +409,8 @@ class MyApp : Application(), Home {
 - **An app that uses such a plugin has an `Application` with `Home`**, because Android makes that before anything else, also when it only starts a service. `AppEngine` is a `Wakes`.
 - The call comes from the main thread, and the answer from any.
 - **An event waits until `main` is over, and for no job**, because a user stands behind it. When `main` still waits for something after five seconds, such as a server, it comes anyway.
+- **`app.whenAtRest { work -> }` says when nobody sees the app any more:** with `null` when the user leaves, and with the name of a job or an event that is over
+  while the app is closed. All is on the disk then. `widgets_android` draws at that moment.
 - `why` is there when one of them ended with a bug, or took longer than nine minutes. Nobody runs it again then, because an event is no job.
 - **What an engine took and never began goes to the next one, once.** An engine can fail, or end with a release that nobody has seen, while a job still waits in it.
 

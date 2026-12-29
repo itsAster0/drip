@@ -176,6 +176,20 @@ class App(base: Context) {
         for (stop in stops) guard("a plugin that stops listening", stop)
     }
 
+    @Volatile
+    private var resting: List<(String?) -> Unit> = emptyList()
+
+    /**
+     * For what shows something of the app elsewhere, such as on the home screen. [hear] gets null when the user leaves the app, and the name of a
+     * job or an event that Android woke the app for, such as `main.Sync`, when that is over and nobody sees the app. All is on the disk then. It
+     * has to return at once.
+     */
+    fun whenAtRest(hear: (work: String?) -> Unit) = synchronized(this) { resting = resting + hear }
+
+    internal fun rests(work: String?) {
+        for (hear in resting) guard("a plugin that hears when the app rests") { hear(work) }
+    }
+
     /** Registers an observer for the life of this engine. */
     fun observe(observer: AppObserver) {
         synchronized(this) {

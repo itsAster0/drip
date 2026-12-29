@@ -559,3 +559,61 @@ fn zero(raw: &Raw) -> Zero {
         _ => Zero::Nil,
     }
 }
+
+/// What the app made with a word, such as `widget NextClass("Next class")`, for what is written before a script runs.
+pub struct Made {
+    /// The word itself.
+    pub word: Id,
+    /// `main.NextClass`
+    pub name: String,
+    /// Each input with a plain value. It's `None` when that isn't written out.
+    pub values: Vec<(String, Option<String>)>,
+}
+
+pub fn made_with(app: &App) -> Vec<Made> {
+    let all = app.decls.iter().enumerate();
+    let made = all.filter_map(|(id, decl)| {
+        let DeclKind::Word(value) = &decl.kind else {
+            return None;
+        };
+        let ExprKind::Call(call) = &value.body.block.value.as_ref()?.kind else {
+            return None;
+        };
+        let Target::Decl(word) = call.to else {
+            return None;
+        };
+        let DeclKind::Fn(function) = &app.decls[word].kind else {
+            return None;
+        };
+        let values = function.inputs.iter().enumerate().map(|(at, input)| {
+            let given = match call.inputs.get(at) {
+                Some(Some(given)) => Some(given),
+                _ => input.default.get().and_then(|it| it.block.value.as_deref()),
+            };
+            (input.name.clone(), given.and_then(written_out))
+        });
+        Some(Made {
+            word,
+            name: app.path(id),
+            values: values.collect(),
+        })
+    });
+    made.collect()
+}
+
+fn written_out(value: &Expr) -> Option<String> {
+    match &value.kind {
+        ExprKind::Text(pieces) => {
+            let text = pieces.iter().map(|it| match it {
+                Piece::Text(text) => Some(&**text),
+                Piece::Value(_) => None,
+            });
+            text.collect()
+        }
+        ExprKind::Int(it) | ExprKind::Duration(it) => Some(it.to_string()),
+        ExprKind::Num(it) => Some(it.to_string()),
+        ExprKind::Bool(it) => Some(it.to_string()),
+        ExprKind::ToNum(of) | ExprKind::Some(of) => written_out(of),
+        _ => None,
+    }
+}

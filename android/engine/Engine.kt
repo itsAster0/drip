@@ -107,7 +107,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private val leaving = ArrayDeque<Phone?>()
 
     /** A job, or an event that wakes the app, and who waits for its end. */
-    private class Work(val news: (number: Long) -> Bytes, val done: (String?) -> Unit) {
+    private class Work(val name: String, val news: (number: Long) -> Bytes, val done: (String?) -> Unit) {
         /** The app has begun with it, so it may not come a second time. */
         @Volatile var begun = false
         /** It came from another engine. One goes no further than that, or an app that can't start would do nothing else. */
@@ -262,14 +262,14 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      * null, or with the reason why it didn't work. That can be a text of the app, so it's for no log. `false` when the engine is over.
      */
     fun job(name: String, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
-        takes(Work({ Bytes().byte(10).long(it).long(most).text(name) }, done))
+        takes(Work(name, { Bytes().byte(10).long(it).long(most).text(name) }, done))
 
     /**
      * As [happened], for something that Android woke the app for. So it waits some seconds for a `main` that isn't over, and an engine without
      * a screen stays until each `on` for it is over. Then [done] hears of it, as in [job], but it waits for no job.
      */
     fun wakes(event: String, inputs: List<Any?>, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
-        takes(Work({ Bytes().byte(12).long(it).long(most).text(event).values(inputs) }, done))
+        takes(Work(event, { Bytes().byte(12).long(it).long(most).text(event).values(inputs) }, done))
 
     private fun takes(work: Work): Boolean {
         val number = synchronized(jobs) { (++lastJob).also { jobs[it] = work } }
@@ -313,7 +313,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         tell(Bytes().byte(1).long(call).values(results))
     }
 
-    private var seen = false
+    @Volatile private var seen = false
     private var wasAway = false
 
     /** The app can be seen, for `on App.active`. Again without [background] in between does nothing. On the main thread, as [background]. */
@@ -336,6 +336,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         wasAway = true
         if (plugins?.app?.hasObservers == true) markWell()
         tell(Bytes().byte(3))
+        plugins?.app?.rests(null)
         server?.background()
     }
 
@@ -455,6 +456,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 val well = bytes.get().toInt() == 1
                 val why = bytes.text()
                 work?.done?.invoke(if (well) null else why)
+                if (work != null && !seen) plugins?.app?.rests(work.name)
             }
             9 -> {
                 // Without a `leave` the user went back from the last screen. One that was made anew meanwhile stays.
