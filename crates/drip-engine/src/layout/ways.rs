@@ -100,14 +100,19 @@ impl Tree {
         let is_box = self.part(n) == 1;
         let look = || paint.look.now.as_deref().cloned().unwrap_or_default();
         match way {
-            Way::Fade | Way::Grow if is_box => {
+            Way::Fade if is_box || self.can_fade(n) => (
+                Some(Look {
+                    opacity: 0.0,
+                    ..look()
+                }),
+                None,
+            ),
+            Way::Grow if is_box => {
                 let mut look = Look {
                     opacity: 0.0,
                     ..look()
                 };
-                if way == Way::Grow {
-                    look.scale *= SMALL;
-                }
+                look.scale *= SMALL;
                 (Some(look), None)
             }
             Way::Slide => {

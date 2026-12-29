@@ -7813,3 +7813,88 @@ fn main() { open(Home()) }
     assert_eq!(flying.window.screen.nodes[&home_root].look.opacity, 0.0);
     assert_eq!(flying.live.next_tick(), Some(1_420));
 }
+
+#[test]
+fn opacity_on_text_and_canvas_works_without_extra_parts() {
+    let mut phone = Phone::new(
+        r#"
+state dim = false
+screen Home() {
+  let track = scrolled()
+  column(width: .fill, height: .fill) {
+    text("Plain")
+    text("Static", opacity: 0.4)
+    text("Fading", opacity: if dim { 0.2 } else { 1.0 }, transition: 200ms)
+    text("Following", opacity: track.follow([0: 1, 100: 0]))
+    canvas("fading", width: 100, height: 40, opacity: if dim { 0.3 } else { 0.8 }, transition: 200ms) {
+      w, h => [rect(0, 0, w, h, fill: .accent)]
+    }
+    canvas("following", width: 100, height: 40, opacity: track.follow([0: 1, 100: 0])) {
+      w, h => [rect(0, 0, w, h, fill: .accent)]
+    }
+    scroll(scroll: track, height: 100) {
+      box(height: 400) { text("Inside") }
+    }
+    button("Toggle") { dim = !dim }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+
+    let find_text = |phone: &Phone, words: &str| {
+        phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .find(|n| {
+                n.part == 2
+                    && matches!(&n.content, Some(drip_engine::layout::Content::Text(p)) if p.pieces.iter().map(|it| it.text.as_str()).collect::<String>() == words)
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("missing text {words}"))
+    };
+    let canvases: Vec<_> = phone
+        .window
+        .screen
+        .nodes
+        .values()
+        .filter(|n| n.part == 4)
+        .cloned()
+        .collect();
+    assert_eq!(canvases.len(), 2);
+
+    let plain = find_text(&phone, "Plain");
+    let static_t = find_text(&phone, "Static");
+    let fading_t = find_text(&phone, "Fading");
+    let following_t = find_text(&phone, "Following");
+    // All four texts share the same direct parent column: no extra wrapper box.
+    assert_eq!(plain.parent, static_t.parent);
+    assert_eq!(plain.parent, fading_t.parent);
+    assert_eq!(plain.parent, following_t.parent);
+    assert_eq!(plain.look.opacity, 1.0);
+    assert!(plain.follows.is_empty());
+    assert_eq!(static_t.look.opacity, 0.4);
+    assert_eq!(fading_t.look.opacity, 1.0);
+    assert_eq!(following_t.follows.len(), 1);
+    assert!(canvases.iter().any(|c| (c.look.opacity - 0.8).abs() < 1e-6));
+    assert!(canvases.iter().any(|c| c.follows.len() == 1));
+
+    phone.press("Toggle", "");
+    assert_eq!(find_text(&phone, "Fading").look.opacity, 0.2);
+    let canvases: Vec<_> = phone
+        .window
+        .screen
+        .nodes
+        .values()
+        .filter(|n| n.part == 4)
+        .cloned()
+        .collect();
+    assert!(canvases.iter().any(|c| (c.look.opacity - 0.3).abs() < 1e-6));
+}

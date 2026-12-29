@@ -33,7 +33,7 @@ the end, each a `u8` and its values:
 | 2 | `put` | parent, node, index `u32` | Puts it into a `box` or `scroll`. One that is already somewhere is taken out first, and keeps its state. Then it goes before the child that has this index, or to the end when the index is the number of children |
 | 3 | `drop` | node | Removes it and everything in it |
 | 4 | `place` | node, x, y, width, height `i32`, motion `u16` | Where it is in its parent |
-| 5 | `look` | node, look, motion `u16` | How a `box` is drawn |
+| 5 | `look` | node, look, motion `u16` | How a `box` is drawn; a `text`, `counting` or `canvas` uses only `opacity` |
 | 6 | `text` | node, paragraph | What a `text` shows |
 | 7 | `image` | node, source text, fit `u8`, tint colour, four corners `f32` | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or a path that begins with `/` for a file of a plugin. Radii run clockwise from top left in pixels (0 to 100,000), each capped at half the shorter visible side |
 | 8 | `canvas` | node, shapes | What a `canvas` draws |
@@ -47,7 +47,7 @@ the end, each a `u8` and its values:
 | 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
 | 17 | `phone` | node, name text, data | Of a `phone` or a `holder`: a view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that the renderer only passes on: the values of its inputs, as effects get theirs. A function is a number for `called` |
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
-| 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
+| 19 | `follow` | node, count `u8`, that many follows | Values of a `box` (or `opacity` of a `text`, `counting` or `canvas`) that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
 | 20 | `rest` | node, count `u16`, that many places `f32`, place `u16`, motion `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
 | 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
 | 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |

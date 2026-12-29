@@ -717,7 +717,7 @@ view Notes(count: int) {
 - **The engine's own clock says when it has ended**, as for a toast. The plan was an event from the renderer. This needs no new bytes and no work on
   each platform, and a late clock can't be seen, because the part has faded or moved by then.
 - `less_motion` leaves out both, and a test runs with it. So it sees at once what is there at the end.
-- **Only a box can fade or grow.** The renderer has no opacity for a `text`, `icon`, `list` or `scroll`. They can slide, or go into a `box`.
+- **Only a box can grow; a `text` or `canvas` can also fade.** An `icon`, `list` or `scroll` can slide, or go into a `box`.
 - `dialog`, `menu`, `sheet` and a toast have their own, which a theme can change.
 
 ### Springs
@@ -883,7 +883,7 @@ pub behavior Sheet(closed: () -> nil) {
   all but what follows a finger.
 - `move` is towards the end of a line and `move_down` is down, because a card can do both. `rotate` is in degrees around the middle, clockwise. They
   move only what is seen: the others keep their places.
-- **Only a box has these**, as with `enter: .fade`. A `text` goes into a `box`.
+- **A box has all of these; a `text` or `canvas` also has `opacity`.** Put a `text` or `canvas` into a `box` for `move`, `scale` or `rotate`.
 - **`scrolled()` is a number that the compiler gives to this call**, and no state. What follows it takes the closest list with that number: in its own view,
   or else in one around it. So the header and the list can be in two views, and a screen that is there twice has no mix-up.
 - **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. While it settles, a

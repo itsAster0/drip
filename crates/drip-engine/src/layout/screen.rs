@@ -262,7 +262,7 @@ impl Screen {
                 self.motion(r)?;
             }
             change::LOOK => {
-                let node = self.node(r, &[1, 8])?;
+                let node = self.node(r, &[1, 2, 4, 8, 9])?;
                 node.look = Wire::get(r)?;
                 self.motion(r)?;
             }
@@ -344,15 +344,18 @@ impl Screen {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window can't follow anything");
                 }
-                self.node(r, &[1, 8])?;
+                let part = self.node(r, &[1, 2, 4, 8, 9])?.part;
                 r.at -= 4;
                 let (id, count) = (Id::get(r)?, u8::get(r)?);
                 let mut follows = Vec::new();
                 for _ in 0..count {
                     let at = r.at;
                     let follow = Follow::get(r)?;
+                    if !matches!(part, 1 | 8) && follow.what != super::Changes::Opacity {
+                        return r.wrong(at, "this part follows only opacity");
+                    }
                     let (source, parts): (_, &[u8]) = match follow.along {
-                        Along::Time(_) | Along::Back | Along::Event(_) => (id, &[1, 8]),
+                        Along::Time(_) | Along::Back | Along::Event(_) => (id, &[1, 2, 4, 8, 9]),
                         Along::FingerAcross(id) | Along::FingerDown(id) | Along::Slip(id) => {
                             (id, &[1, 8])
                         }

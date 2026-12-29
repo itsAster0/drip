@@ -1194,10 +1194,31 @@ impl Tree {
         Ok(())
     }
 
-    /// Only for a node that holds others, and not for a scroll.
+    /// Whether a leaf part can change its opacity.
+    pub(super) fn can_fade(&self, n: usize) -> bool {
+        matches!(
+            self.paint[n].content.now,
+            Some(Content::Text(_) | Content::Canvas(_) | Content::Counting { .. })
+        )
+    }
+
+    /// Only for a box, holder, text, counting or canvas. Leaves take opacity only.
     pub fn set_look(&mut self, id: Id, look: Option<Look>) -> Result<(), Refused> {
         let n = self.known(id)?;
-        if matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+        let leaf_fade = self.nodes[n].kind.is_none() && self.can_fade(n);
+        if matches!(self.nodes[n].kind, Some(Kind::Scroll { .. }))
+            || self.nodes[n].kind.is_none() && !leaf_fade
+        {
+            return Err(Refused::OtherPart);
+        }
+        if leaf_fade
+            && look.as_ref().is_some_and(|it| {
+                *it != Look {
+                    opacity: it.opacity,
+                    ..Look::default()
+                }
+            })
+        {
             return Err(Refused::OtherPart);
         }
         if self.paint[n].look.now.as_deref() != look.as_ref() {

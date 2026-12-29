@@ -534,7 +534,7 @@ view Controls() {
       Play()
     }
     Timeline()
-    text("Weather by Open-Meteo.com", .small, ink: sky.light.ink_low, opacity: 0.6)
+    text("Weather by Open-Meteo.com", .small, ink: sky.light.ink_low)
   }
 }
 

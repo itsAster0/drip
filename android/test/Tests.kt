@@ -1469,6 +1469,70 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         check(mistake(Writer.block().scale(1f, 0f).take()) != null) { "zero fontScale accepted" }
     },
 
+    "opacity on text and canvas works with static, transition and scroll track" to {
+        val white = 0xFFFFFFFFL
+        show {
+            motions(1).timed(240f, 0f, 0f, 1f, 1f)
+            box(0, 1, 0, 0, 200, 1000, 1200, filled(white))
+            // Plain text with a link: no opacity set, same layout and touches.
+            val linkFont = black.copy(size = 60f)
+            text(1, 2, 0, Words(linkFont, listOf("Tap link" to linkFont), links = listOf(1)), 40, 20, 400, 100)
+            // Static and transitioning text and canvas.
+            text(1, 3, 1, Words("Fade text", linkFont), 40, 140, 400, 100)
+            look(3, Skin(opacity = 0.4f))
+            make(4, Writer.CANVAS).put(1, 4, 2).place(4, 40, 260, 300, 120).canvas(4, 1)
+                .u8(2).f32(0f).f32(0f).f32(300f).f32(120f).f32(0f).ends(Ink.of(RED), Ink.NONE, 0f, false)
+            make(5, Writer.CANVAS).put(1, 5, 3).place(5, 380, 260, 300, 120).canvas(5, 1)
+                .u8(2).f32(0f).f32(0f).f32(300f).f32(120f).f32(0f).ends(Ink.of(RED), Ink.NONE, 0f, false)
+            look(5, Skin(opacity = 0.4f))
+            // Scroll with text and canvas following scroll opacity.
+            make(6, Writer.SCROLL).put(1, 6, 4).place(6, 40, 420, 900, 600).scroll(6, false, 900, 2400)
+            box(6, 7, 0, 0, 0, 900, 2400, filled(BLUE))
+            text(1, 8, 5, Words("Tracks", linkFont), 40, 1050, 400, 100)
+            follows(8, 1).follow(0, 3, 6, listOf(0f to 1f, 300f to 0f))
+            make(9, Writer.CANVAS).put(1, 9, 6).place(9, 460, 1050, 200, 100).canvas(9, 1)
+                .u8(2).f32(0f).f32(0f).f32(200f).f32(100f).f32(0f).ends(Ink.of(GREEN), Ink.NONE, 0f, false)
+            follows(9, 1).follow(0, 3, 6, listOf(0f to 1f, 300f to 0f))
+        }
+        // Plain text still takes link taps and has alpha 1.
+        same(1f, main { find(2)!!.alpha }, "plain text alpha")
+        tap(140, 260)
+        heard("link 2 1")
+        // Static opacity applied to both text and canvas, and visible in rendered pixels.
+        same(0.4f, main { find(3)!!.alpha }, "faded text alpha")
+        same(1f, main { find(4)!!.alpha }, "opaque canvas alpha")
+        same(0.4f, main { find(5)!!.alpha }, "faded canvas alpha")
+        val bmp = pixels()
+        val solidPx = bmp.getPixel(190, 520)
+        val fadedPx = bmp.getPixel(530, 520)
+        check(android.graphics.Color.green(fadedPx) > android.graphics.Color.green(solidPx) + 80) {
+            "faded canvas over white should blend lighter: solid=${Integer.toHexString(solidPx)} faded=${Integer.toHexString(fadedPx)}"
+        }
+        // Transition on text and canvas animates smoothly to new opacity.
+        show {
+            look(3, Skin(opacity = 1f), 1)
+            look(5, Skin(opacity = 0.9f), 1)
+        }
+        until("text and canvas finished transitioning") {
+            abs(find(3)!!.alpha - 1f) < 0.01f && abs(find(5)!!.alpha - 0.9f) < 0.01f
+        }
+        // Real finger swipe on the scroll drives both text and canvas opacity tracks.
+        same(1f, main { find(8)!!.alpha }, "tracked text at top")
+        same(1f, main { find(9)!!.alpha }, "tracked canvas at top")
+        drag(500, 1100, 500, 650)
+        until("tracked leaves faded by scroll") {
+            find(6)!!.scrollY >= 300 && find(8)!!.alpha == 0f && find(9)!!.alpha == 0f
+        }
+        // Recycling a faded TextPart resets alpha to 1 for the next plain text.
+        show { drop(8) }
+        show { text(1, 10, 5, Words("Fresh", black.copy(size = 60f)), 40, 1050, 400, 100) }
+        same(1f, main { find(10)!!.alpha }, "recycled plain text alpha")
+        // Non-opacity follow on a leaf is refused.
+        check(mistake(Writer.block().follows(3, 1).follow(2, 3, 6, listOf(0f to 0f, 100f to 50f)).take()) != null) {
+            "non-opacity follow on text accepted"
+        }
+    },
+
     "back" to {
         show { takesBack(true) }
         key(KeyEvent.KEYCODE_BACK)

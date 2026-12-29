@@ -1044,6 +1044,27 @@ impl Views {
                 (screen, key, shared_motion)
             });
             let _ = tree.set_shared_in(part.node, shared);
+        } else if matches!(
+            part.means,
+            Means::Text | Means::Counting | Means::Paragraph | Means::Link | Means::Canvas
+        ) {
+            let follows = opacity_follow(looks, &set);
+            let old = self.trails.iter().position(|it| it.node == part.node);
+            match old {
+                Some(old) => self.trails[old].follows = follows,
+                None if follows.is_empty() => {}
+                None => self.trails.push(Trails {
+                    node: part.node,
+                    view: v,
+                    follows,
+                }),
+            }
+            let opacity = set.plain("opacity").unwrap_or(1.0);
+            let look = (opacity != 1.0).then(|| Look {
+                opacity,
+                ..Look::default()
+            });
+            tree.set_look(part.node, look).expect("it can fade");
         }
         inside
     }
@@ -1653,7 +1674,7 @@ impl Views {
                 Some(follow)
             });
             tree.set_follows(*node, found.collect())
-                .expect("only a box has a look");
+                .expect("it can follow");
             !follows.is_empty()
         });
         self.trails = trails;
@@ -2332,6 +2353,26 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Foll
         Some((track.along.clone(), follow))
     };
     all.into_iter().filter_map(one).collect()
+}
+
+/// Only the opacity track of a leaf part (`text`, `counting`, `paragraph`, `link`, `canvas`).
+fn opacity_follow(looks: &Looks, set: &Set) -> Vec<(Trail, Follow)> {
+    let Some(Got::Track(place)) = set.got("opacity") else {
+        return Vec::new();
+    };
+    let track = looks.track(place);
+    let points = if track.points.is_empty() {
+        &[[-10_000.0; 2], [10_000.0; 2]]
+    } else {
+        &track.points[..]
+    };
+    let follow = Follow {
+        what: Changes::Opacity,
+        along: Along::Time(track.run),
+        again: track.again,
+        points: points.to_vec(),
+    };
+    vec![(track.along.clone(), follow)]
 }
 
 fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {

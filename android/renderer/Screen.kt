@@ -210,7 +210,11 @@ internal class Screen(
                 drop(view)
             }
             PLACE -> place(node!!, view!!, change)
-            LOOK -> (view as BoxPart).show(change.value as Look, change.motion)
+            LOOK -> {
+                val look = change.value as Look
+                if (view is BoxPart) view.show(look, change.motion)
+                else (view as Leaf).showOpacity(look.numbers[Look.OPACITY], change.motion)
+            }
             SHOW_TEXT -> (view as TextPart).lines = change.value as Lines
             SHOW_COUNT -> (view as CountingPart).show(change.value as Count)
             SHOW_IMAGE -> {
@@ -239,7 +243,8 @@ internal class Screen(
             HEARS -> if (view is ScrollPart) view.heard = change.a != 0 else (view as BoxPart).hears(change.a)
             FOLLOW -> {
                 @Suppress("UNCHECKED_CAST")
-                (view as BoxPart).follow(change.value as List<Follow>)
+                val list = change.value as List<Follow>
+                if (view is BoxPart) view.follow(list) else (view as Leaf).followOpacity(list)
             }
             REST -> if (view is ScrollPart) {
                 view.rest(change.value as Rest)
@@ -769,6 +774,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
                 val child = getChildAt(i)
                 (child as? Part)?.node?.place?.moving?.finishNow()
                 (child as? BoxPart)?.finishMoving()
+                (child as? Leaf)?.finishMoving()
             }
         }
         tell()

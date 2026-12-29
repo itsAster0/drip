@@ -566,7 +566,7 @@ fn what_follows_and_where_it_rests() {
         tree.set_places(card, rest(Places::At(vec![0.0, 80.0]), 1))
             .unwrap();
         tree.set_places(pager, rest(Places::Children, 1)).unwrap();
-        // Neither a text nor a scroll follows anything, and the window rests nowhere.
+        // A scroll follows nothing, and the window rests nowhere.
         assert!(tree.set_follows(list, vec![]).is_err());
         assert!(tree.set_places(WINDOW, None).is_err());
         assert!(tree.set_places(card, rest(Places::Children, 0)).is_err());
@@ -1571,6 +1571,8 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
                 let _ = new.set_offers(id, paint.offers.now.clone());
                 let _ = new.set_tip(id, &paint.tip.now);
                 let _ = new.set_zoom(id, paint.zoom.now[0]);
+            } else if tree.can_fade(slot(kid)) {
+                let _ = new.set_look(id, paint.look.now.as_deref().cloned());
             }
             new.set_hears(id, paint.hears.now).unwrap();
             new.set_says(id, paint.says.now.as_deref().cloned())
@@ -4146,4 +4148,84 @@ fn own_layout_gets_definite_room_even_when_it_equals_wants() {
             assert_eq!(probe.calls.len(), before);
         }
     }
+}
+
+#[test]
+fn text_and_canvas_support_opacity_look_and_follow() {
+    let mut tree = window(400, 800);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let scroll = put(
+        &mut tree,
+        WINDOW,
+        Kind::Scroll { across: false },
+        sized(FILL, Size::Fixed(200.0)),
+    );
+    let plain_text = put_text(&mut tree, WINDOW, "plain");
+    let faded_text = put_text(&mut tree, WINDOW, "faded");
+    let faded_canvas = put_leaf(
+        &mut tree,
+        WINDOW,
+        Content::Canvas(vec![]),
+        sized(FILL, Size::Fixed(80.0)),
+    );
+
+    // Plain text/canvas stay default without look or follow.
+    tree.set_look(
+        faded_text,
+        Some(Look {
+            opacity: 0.4,
+            ..Look::default()
+        }),
+    )
+    .unwrap();
+    tree.set_look(
+        faded_canvas,
+        Some(Look {
+            opacity: 0.25,
+            ..Look::default()
+        }),
+    )
+    .unwrap();
+    // Non-opacity look fields and non-opacity follows are refused on leaves.
+    assert_eq!(
+        tree.set_look(
+            faded_text,
+            Some(Look {
+                fill: Color::Is(0xffff_0000),
+                ..Look::default()
+            })
+        ),
+        Err(Refused::OtherPart)
+    );
+    assert_eq!(
+        tree.set_follows(
+            faded_text,
+            vec![Follow {
+                what: Changes::Across,
+                along: Along::Scroll(scroll),
+                again: false,
+                points: vec![[0.0, 0.0], [100.0, 50.0]],
+            }]
+        ),
+        Err(Refused::OtherPart)
+    );
+
+    let follow = Follow {
+        what: Changes::Opacity,
+        along: Along::Scroll(scroll),
+        again: false,
+        points: vec![[0.0, 1.0], [100.0, 0.0]],
+    };
+    tree.set_follows(faded_text, vec![follow.clone()]).unwrap();
+    tree.set_follows(faded_canvas, vec![follow.clone()])
+        .unwrap();
+
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&plain_text].look, Look::default());
+    assert!(screen.nodes[&plain_text].follows.is_empty());
+    assert_eq!(screen.nodes[&faded_text].look.opacity, 0.4);
+    assert_eq!(screen.nodes[&faded_canvas].look.opacity, 0.25);
+    assert_eq!(screen.nodes[&faded_text].follows, vec![follow.clone()]);
+    assert_eq!(screen.nodes[&faded_canvas].follows, vec![follow]);
 }

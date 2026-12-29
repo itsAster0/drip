@@ -136,6 +136,34 @@ internal abstract class Group(protected val screen: Screen, style: Int = 0) :
 internal abstract class Leaf(protected val screen: Screen) : View(screen.context), Part {
     override var node: Node? = null
     final override val access = Access(this, screen)
+    private var fade: Fade? = null
+
+    val moves get() = fade?.moves == true
+
+    fun showOpacity(target: Float, motion: Motion?) {
+        if (fade == null && target == 1f && motion == null) return
+        (fade ?: Fade(this, screen).also { fade = it }).show(target, motion)
+    }
+
+    fun followOpacity(new: List<Follow>) {
+        if (fade == null && new.isEmpty()) return
+        (fade ?: Fade(this, screen).also { fade = it }).follow(new)
+    }
+
+    internal fun finishMoving() {
+        fade?.finishMoving()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && alpha == 0f && fade?.slipping == true) return false
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun reset() {
+        super.reset()
+        fade?.reset()
+        fade = null
+    }
 
     override fun getAccessibilityClassName(): CharSequence = access.className ?: "android.view.View"
     override fun isImportantForAccessibility() = access.important(super.isImportantForAccessibility())
@@ -143,6 +171,125 @@ internal abstract class Leaf(protected val screen: Screen) : View(screen.context
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         access.fill(info)
+    }
+}
+
+/** Lazy opacity state for a [Leaf] that sets `opacity`, transitions it or follows a track. */
+private class Fade(private val view: Leaf, private val screen: Screen) : Mover, Follower {
+    private var now = 1f
+    private var to = 1f
+    private var moving: MotionRun? = null
+    private var follow: Follow? = null
+    private var began = NOT_YET
+    private var followedTo = 1f
+    private var handed = false
+    private var handedFrom = 1f
+    private var handedBlock = -1
+
+    val moves get() = follow != null
+    val slipping get() = follow?.along == Follow.SLIP
+
+    private fun source(of: Follow): Source? = when (of.along) {
+        Follow.BACK -> screen.back
+        Follow.EVENT -> screen.told(of.run)
+        else -> of.source?.view as Source?
+    }
+
+    fun show(target: Float, motion: Motion?) {
+        val prev = moving
+        if (prev != null) {
+            prev.sample(System.nanoTime() / 1_000_000L)
+            prev.stop()
+            if (!prev.done) now = prev.now[0].coerceIn(0f, 1f)
+        }
+        moving = null
+        to = target.coerceIn(0f, 1f)
+        if (motion == null || !ValueAnimator.areAnimatorsEnabled()) {
+            handed = false
+            now = to
+            apply()
+            return
+        }
+        val start = if (handed && handedBlock == screen.blockId) handedFrom else now
+        handed = false
+        val speed = if (prev != null && !prev.done && prev.now[0] == start) prev.vel[0] else 0f
+        moving = MotionRun(screen.movers, motion, floatArrayOf(start), floatArrayOf(to), floatArrayOf(speed), EPS) { cur, done ->
+            now = (if (done) to else cur[0]).coerceIn(0f, 1f)
+            apply()
+        }.start()
+    }
+
+    fun follow(new: List<Follow>) {
+        val next = new.firstOrNull { it.what == Follow.OPACITY }
+        val old = follow
+        if (old != null) source(old)?.followers?.remove(this)
+        began = if (old != null && next != null && old.same(next)) began else NOT_YET
+        follow = next
+        if (next != null) source(next)?.followers?.let { all -> if (this !in all) all += this }
+        if (old != null && next == null) {
+            handed = true
+            handedBlock = screen.blockId
+            handedFrom = followedTo
+        }
+        if (next?.along == Follow.TIME && ValueAnimator.areAnimatorsEnabled()) {
+            screen.movers.add(this)
+        } else {
+            screen.movers.remove(this)
+        }
+        moved()
+    }
+
+    override fun step(now: Long): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            moved()
+            return false
+        }
+        val f = follow ?: return false
+        if (f.along != Follow.TIME) return false
+        if (began == NOT_YET) began = now
+        val goesOn = now - began < f.end
+        followedTo = f.at((now - began).toFloat())
+        apply()
+        return goesOn
+    }
+
+    override fun moved() {
+        val f = follow
+        if (f != null) {
+            when {
+                f.along != Follow.TIME -> source(f)?.way(f.along)?.let { followedTo = f.at(it) }
+                !ValueAnimator.areAnimatorsEnabled() -> followedTo = f.still
+                began == NOT_YET -> followedTo = f.at(0f)
+                else -> return
+            }
+        }
+        apply()
+    }
+
+    private fun apply() {
+        view.alpha = (if (follow != null) followedTo else now).coerceIn(0f, 1f)
+    }
+
+    fun finishMoving() {
+        moving?.finishNow()
+    }
+
+    fun reset() {
+        moving?.stop()
+        moving = null
+        follow?.let { source(it)?.followers?.remove(this) }
+        follow = null
+        screen.movers.remove(this)
+        now = 1f
+        to = 1f
+        handed = false
+        handedBlock = -1
+        view.alpha = 1f
+    }
+
+    private companion object {
+        const val NOT_YET = -1L
+        val EPS = floatArrayOf(0.001f)
     }
 }
 

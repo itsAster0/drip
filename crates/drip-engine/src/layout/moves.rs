@@ -209,11 +209,19 @@ impl Moves {
 }
 
 impl Tree {
-    /// Only for a box. The numbers are as the renderer needs them, so whoever tells them turns them around where reading goes from right
-    /// to left. A `Scroll` or a box that hears no drag, and one that isn't on the screen, changes nothing.
+    /// For a box or holder, or for opacity on a text, counting or canvas. The numbers are as the renderer needs them, so whoever tells them
+    /// turns them around where reading goes from right to left. A `Scroll` or a box that hears no drag, and one that isn't on the screen,
+    /// changes nothing.
     pub fn set_follows(&mut self, id: Id, mut follows: Vec<Follow>) -> Result<(), Refused> {
         let n = self.known(id)?;
-        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+        let leaf_fade = self.nodes[n].kind.is_none() && self.can_fade(n);
+        if id == WINDOW
+            || matches!(self.nodes[n].kind, Some(Kind::Scroll { .. }))
+            || self.nodes[n].kind.is_none() && !leaf_fade
+        {
+            return Err(Refused::OtherPart);
+        }
+        if leaf_fade && follows.iter().any(|it| it.what != Changes::Opacity) {
             return Err(Refused::OtherPart);
         }
         for follow in &mut follows {

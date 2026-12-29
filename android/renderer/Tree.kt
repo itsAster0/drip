@@ -20,6 +20,7 @@ internal class Node(val id: Int, val part: Int) {
     val children = ArrayList<Node>(0)
     var paragraph: Paragraph? = null
     val isBox get() = part == BOX || part == HOLDER
+    val canFade get() = part == TEXT || part == CANVAS || part == COUNTING
 
     /** Without a place there is no limit. */
     var width = -1
@@ -179,7 +180,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 node.width = width
                 changes += Change(kind, node, null, x, y, width, height, motion = motion)
             }
-            LOOK -> changes += Change(kind, node(BOX, HOLDER), look(), motion = motionAt())
+            LOOK -> {
+                val node = node()
+                if (!node.isBox && !node.canFade) fail("node ${node.id.toUInt()} is a part ${node.part}, not a box, text or canvas", start + 1)
+                changes += Change(kind, node, look(), motion = motionAt())
+            }
             SHOW_TEXT -> {
                 val node = node(TEXT)
                 node.paragraph = paragraph()
@@ -296,11 +301,13 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             }
             FOLLOW -> {
                 val node = child()
-                if (!node.isBox) fail("a part ${node.part} can't follow anything", start + 1)
+                if (!node.isBox && !node.canFade) fail("a part ${node.part} can't follow anything", start + 1)
                 val count = u8()
                 val follows = ArrayList<Follow>(count)
                 repeat(count) {
-                    follows += follow { nodes[it] ?: fail("there is no node ${it.toUInt()}") }
+                    val follow = follow { nodes[it] ?: fail("there is no node ${it.toUInt()}") }
+                    if (!node.isBox && follow.what != Follow.OPACITY) fail("a part ${node.part} follows only opacity", start + 1)
+                    follows += follow
                 }
                 changes += Change(kind, node, follows)
             }
