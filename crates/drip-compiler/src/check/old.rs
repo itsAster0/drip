@@ -43,7 +43,7 @@ enum Step {
     Name(LocalId),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 struct Pause {
     file: usize,
     span: Span,
@@ -58,7 +58,7 @@ enum From {
 }
 
 /// One thing that a value was worked out from.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 struct Read {
     from: From,
     file: usize,
@@ -67,6 +67,7 @@ struct Read {
     paused: Option<Pause>,
 }
 
+#[derive(PartialEq)]
 struct Write {
     path: Path,
     /// As it's written there.
@@ -314,7 +315,7 @@ impl<'t> Follow<'_, '_, 't> {
             self.warn(&field, number, None, read.clone(), span);
         }
         let file = self.file;
-        self.writes.push(Write {
+        self.note(Write {
             path,
             field,
             number,
@@ -322,6 +323,19 @@ impl<'t> Follow<'_, '_, 't> {
             file,
             span,
         });
+    }
+
+    /// Keeps a write for the callers, without what can never be older than a pause for one: a field that is read here with no pause since. A
+    /// function that many ways lead to would otherwise bring the same write along thousands of times.
+    fn note(&mut self, mut write: Write) {
+        let inside = |step: &Step| matches!(step, Step::Name(_));
+        if write.path.steps.iter().any(inside) {
+            return;
+        }
+        (write.reads).retain(|it| it.paused.is_some() || matches!(it.from, From::Input(_)));
+        if !write.reads.is_empty() && !self.writes.contains(&write) {
+            self.writes.push(write);
+        }
     }
 
     fn warn(
@@ -767,7 +781,7 @@ impl<'t> Follow<'_, '_, 't> {
                 .into_iter()
                 .map(|(read, _)| read)
                 .collect();
-            self.writes.push(Write {
+            self.note(Write {
                 path,
                 reads,
                 field: write.field.clone(),

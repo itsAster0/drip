@@ -682,3 +682,45 @@ fn each() {
     );
     assert_eq!(function.does, does_what(false, true, true));
 }
+
+#[test]
+fn branches_and_loop_exits_keep_exact_pause_state() {
+    let nested = "fn f(a: Account, x: bool, y: bool) {
+  let left = a.balance
+  if x {
+    if y { wait(1s) } else { }
+  } else {
+    let other = 1
+  }
+  a.balance = left
+}";
+    assert_eq!(mistakes(nested).matches(": warning W01: ").count(), 1);
+
+    let break_after_pause = "fn f(a: Account, stop: bool) {
+  let left = a.balance
+  for i in 0..3 {
+    wait(1s)
+    if stop { break }
+  }
+  a.balance = left
+}";
+    assert_eq!(
+        mistakes(break_after_pause)
+            .matches(": warning W01: ")
+            .count(),
+        1
+    );
+
+    let match_return = "fn f(a: Account, err: Error) {
+  let left = a.balance
+  match err {
+    .Offline => {
+      wait(1s)
+      return
+    }
+    _ => { }
+  }
+  a.balance = left
+}";
+    assert_eq!(mistakes(match_return), "");
+}

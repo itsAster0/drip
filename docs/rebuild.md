@@ -11,7 +11,7 @@ pass.
 | 3 | The language, cleaned once | done |
 | 4 | Values that are set once, and no limit of registers | done |
 | 5 | How the compiler talks to the engine | done |
-| 6 | Hot code | |
+| 6 | Hot code | done |
 
 Steps 4 and 5 change the module. They come out as one break, with one new base APK.
 
@@ -112,7 +112,7 @@ are those of both versions in turn: the best of three for the commands, of six f
 | Instructions | 273,606 | 222,319 |
 | Moves among them | 10.6 % | 9.7 % |
 | `drip build` | 7.0 s, 416 MB | 7.2 s, 439 MB |
-| `drip check` | 3.2 s | 3.5 s |
+| `drip check` | 3.2 s | 2.9 s |
 | Read and checked | 18.0 ms | 10.9 ms |
 | Loaded, started and drawn | 8.8 ms | 5.5 ms |
 
