@@ -18,6 +18,7 @@ const VERSION: u32 = 3;
 const BEFORE: u32 = 2;
 /// The signature was right, so it isn't damaged.
 const NEWER: &str = "it's for a newer app, which only the store has";
+const OLDER: &str = "it's from an older Drip, which this one doesn't read any more";
 /// How many types may be inside each other. Reading them uses the stack.
 const DEPTH: usize = 16;
 /// The most characters in a note.
@@ -319,6 +320,7 @@ impl List {
         match u32::from_le_bytes(r.take()?) {
             VERSION => {}
             BEFORE if tools => older = true,
+            ..VERSION => return Err(OLDER),
             _ => return Err(NEWER),
         }
         // The fields are read in the order in which they are written here.
@@ -1062,6 +1064,8 @@ mod tests {
         old.splice(from..from + now.bytes.len(), before.bytes);
         old[4] = 2;
         assert_eq!(List::decode(&old), Ok(list));
-        assert_eq!(List::for_phone(&old), Err(NEWER));
+        assert_eq!(List::for_phone(&old), Err(OLDER));
+        old[4] = 1;
+        assert_eq!(List::decode(&old), Err(OLDER));
     }
 }
