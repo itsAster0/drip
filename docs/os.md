@@ -190,10 +190,12 @@ look reaches the phone without a new APK. A base APK and a release for phones ne
 
 ## 5. Our own plugins
 
-- [ ] What only calls Android moves to Drip and loses its Kotlin: `share`, `clipboard`, `battery`, `network`, `apps`, `feel`
-- [ ] In what stays in Kotlin, each limit, time and number of tries becomes an input with a default: `downloads`, `http`, `audio`, `counts`,
-      `camera`, `sounds`
-- [ ] `check` finds a fixed value in the Kotlin of a plugin. One that has to be fixed has a comment that says why
+- [ ] Each limit, time and number of tries in the Kotlin of a plugin becomes a setting or an input with a default, so an update can change it
+- [ ] A test finds a number that nobody can change. One that has to be fixed has a comment that says why
+
+**The small ones keep their Kotlin:** `share`, `clipboard`, `battery`, `network`, `apps` and `feel`. The plan was to write them on the bridge. But then each app that
+shares a text would have to allow its scripts every `Intent`, and would carry the bridge for 20 lines. With an effect of its own a script can share and
+nothing else. An app that wants more takes `os`.
 
 ## 6. Plugins from other repositories
 

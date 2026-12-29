@@ -66,6 +66,7 @@ class OsAnswer(private val app: App) : Os {
     override fun reply(number: Long, give: Value) = rooms.reply(number, give)
 
     private val line by lazy {
+        // fixed: only how long an idle thread stays, which nobody notices
         ThreadPoolExecutor(1, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { run ->
             Thread(run, "os").apply { isDaemon = true }
         }.apply { allowCoreThreadTimeOut(true) }
