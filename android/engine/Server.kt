@@ -260,7 +260,11 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             busy = !isEarly
             isEarly
         }
-        if (isEarly) done(waits ?: last.state.takeUnless { it is UpdateState.Ready } ?: UpdateState.Nothing) else thread { now(asked = true) }
+        if (!isEarly) return thread { now(asked = true) }
+        val state = waits ?: last.state.takeUnless { it is UpdateState.Ready } ?: UpdateState.Nothing
+        // A look that nobody asked for keeps its mistake to itself. Now somebody asks, so `Updates.state` says the same as the answer.
+        tell(state)
+        done(state)
     }
 
     /** So a loop in a script can't ask the server all the time. Without a connection nobody was asked, and the user may have one by now. */

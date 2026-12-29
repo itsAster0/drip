@@ -661,6 +661,17 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             shows("loop 5")
             same(before + 1, server.asked.size, "loop asked server only once")
 
+            // A look of native code failed a moment ago, so the script gets that answer, and the state says it too.
+            server.says = { "500 Broken" }
+            restart { File(runner.targetContext.noBackupFilesDir, "releases.looked").delete() }
+            until("the look that fails") { "said 500" in DemoActivity.looks.last() }
+            check(activity.renderer.view.words().none { it.startsWith("Failed") }) { "nobody asked yet" }
+            val failed = server.asked.size
+            hits("Check")
+            shows("failed: the server said 500")
+            shows("Failed the server said 500")
+            same(failed, server.asked.size, "it wasn't asked again")
+
             // Now serve broken release 3 and restart via script -> rolls back to release 1!
             server.says = { null }
             server.number = 3
