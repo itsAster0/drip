@@ -334,6 +334,22 @@ impl App {
             })
         {
             self.add(&app, false, open)?;
+            // A part of the app, such as a file with tests, doesn't use every plugin that the settings are for.
+            let begins = |file: &File| {
+                let items = &read_once(&file.text).file.items;
+                items
+                    .iter()
+                    .any(|it| matches!(&it.kind, ItemKind::Fn(it) if it.name.text == "main"))
+            };
+            if !self.files.iter().any(begins) {
+                for item in &read_once(text).file.items {
+                    if let ItemKind::Settings(Some(plugin), _) = &item.kind
+                        && let Some(path) = self.index.plugins.get(&plugin.text).cloned()
+                    {
+                        self.add(&path, true, open)?;
+                    }
+                }
+            }
         }
         let mut at = 0;
         self.add_used(&mut at, open)?;

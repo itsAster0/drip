@@ -150,6 +150,28 @@ fn a_nested_test_uses_the_settings_and_texts_at_the_top() {
     );
 }
 
+/// `app.drip` has settings for a plugin that only another file uses.
+#[test]
+fn a_test_of_one_file_takes_the_settings_of_the_whole_app() {
+    let app = Project::new("one_file");
+    app.write(
+        "plugins/lamp.drip",
+        "pub settings {\n  /// How many\n  most: int = 3 from 1 to 9\n}\npub fn most() -> int { settings.most }\n",
+    );
+    app.write("app.drip", "settings lamp { most: 4 }\n");
+    app.write("one.drip", "test \"one\" { check(1 == 1) }\n");
+    app.run("", &["test", "one.drip"], true);
+    app.write(
+        "lit.drip",
+        "use lamp\ntest \"four\" { check(lamp.most() == 4) }\n",
+    );
+    app.run("", &["test", "lit.drip"], true);
+    // In a whole app, it's a mistake.
+    app.write("main.drip", "fn main() { }\n");
+    let said = app.run("", &["check", "main.drip"], false);
+    assert!(said.contains("Unused plugin `lamp`"), "{said}");
+}
+
 #[test]
 fn a_plugins_folder_starts_an_app_and_home_stops_the_search() {
     let app = Project::new("home");
