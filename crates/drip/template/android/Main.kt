@@ -72,6 +72,8 @@ class Main : Activity(), Phone {
     override fun onBackPressed() = if (stopped) super.onBackPressed() else renderer.back()
 
     override fun onDestroy() {
+        // The views of plugins end with it.
+        renderer.close()
         engine.close()
         super.onDestroy()
     }

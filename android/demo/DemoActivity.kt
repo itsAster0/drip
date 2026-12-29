@@ -187,6 +187,8 @@ class DemoActivity : Activity(), Phone {
     override fun onDestroy() {
         if (!left) {
             left = true
+            // The views of plugins end with it, such as a website that plays something.
+            if (::renderer.isInitialized) renderer.close()
             engine(this, intent.getStringExtra("app") ?: "demo").leave(engine, this)
         }
         // The next activity may have the engine already.

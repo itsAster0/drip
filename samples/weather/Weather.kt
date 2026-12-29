@@ -110,6 +110,8 @@ class Weather : Activity(), Phone {
     override fun onDestroy() {
         if (!left) {
             left = true
+            // The views of plugins end with it.
+            renderer.close()
             app.leave(engine, this)
         }
         engine.plugins?.app?.run { if (activity === this@Weather) activity = null }

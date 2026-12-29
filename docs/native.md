@@ -486,6 +486,7 @@ val app = AppEngine({ Engine(context, Plugins(App(context))) }) { engine, phone 
 
 // The activity: in onCreate, and in onDestroy when it isn't made anew
 val engine = app.open(this, phone)
+renderer.close() // so that the views of plugins end too, such as a website that plays something
 app.leave(engine, phone)
 // Whatever Android wakes for the job
 app.job("main.Sync") { why -> jobFinished(params, why != null) }
