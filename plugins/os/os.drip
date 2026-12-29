@@ -53,6 +53,12 @@ pub type Reply {
 /// What a listener heard. `number` is for `Os.reply`, and 0 when Android doesn't wait.
 pub type Heard { name: text, call: text, values: [Value], number: int }
 
+pub settings {
+  /// Which packages and classes of Android the app may use, such as `android.webkit, android.content.Intent`, or `all`. It's a part of the APK, so
+  /// an update over the air can't change it.
+  allow: text = "" from 0 to 4000
+}
+
 pub effect Os {
   /// Does the steps in order on the main thread, or `apart` from it, and gives what each one gave. It stops at the first that fails.
   run(steps: [Value], apart: bool = false) -> [Value]!

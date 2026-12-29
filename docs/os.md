@@ -74,12 +74,22 @@ For each function, the description says four things:
 ## Rules
 
 - **An app has the bridge only when it uses it**, like every plugin.
-- **The app says which parts of Android it may use**, and the list is in the APK. The bridge refuses everything else, and an update over the air
-  can't change it. Each app picks for itself: a short list is safer, a long one or `all` means fewer new APKs.
-- **Loading code, starting programs and Java's own reflection are never on it**, because they lead around it.
-- **A plugin says which parts it uses.** `drip plugin add` shows them, and an app that doesn't allow them doesn't build.
+- **The app says which parts of Android it may use**, in its `app.drip`:
+
+  ```
+  settings os { allow: "android.webkit, android.content.Intent" }
+  ```
+
+  A package allows all that is in it, and `all` allows everything. Each app picks for itself: a short list is safer, a long one means fewer new APKs.
+  `drip native` writes the list into the APK. **The bridge refuses everything else, and an update over the air can't change that.**
+- `drip release` stops when a script names something that isn't on the list, and shows the line to write. A build that is older than a part of the list
+  doesn't get what uses it.
+- Texts, numbers, lists, `Uri`, `Color` and the like are always there, because they can do nothing to the phone. **Loading code, starting programs and
+  Java's own reflection never are**, also not with `all`, because they lead around the list. [plugin.drip](../plugins/os/plugin.drip) has both.
 - What is on the list, whoever has the key for updates can use. `needs` for web addresses doesn't hold for it, because nobody can say which
-  function of Android goes to a server. `drip release` names each part that a release uses for the first time.
+  function of Android goes to a server.
+- **A name is written out as a whole**, such as `"android.webkit.WebView.reload()"`. From `"android.webkit.{name}"` `drip release` can't read which class it
+  is. The bridge still refuses what isn't allowed.
 - **Kotlin and Rust stay, and whoever writes a plugin picks.** It can use the bridge, native code, or the bridge for most of its work and native code for
   the rest. Nobody who uses the plugin has to know which.
 - **No value goes into a log**, and neither does the message of an exception: only the class, the function and the kind of the failure.
@@ -127,7 +137,8 @@ Done, on an emulator with a debug build:
       and constants, with what can be `nil`
 - [ ] It says from which version of Android a function is there. `drip check` warns when the app also runs on older ones and doesn't ask first
 - [ ] The Kotlin for classes that Android asks an app to extend
-- [ ] The list of allowed parts: in the APK, in what a plugin says about itself, and in `drip release`
+- [x] The list of allowed parts, in the APK and in `drip release`
+- [ ] `drip plugin add` shows which parts a plugin uses
 
 The files are part of the plugin, so nobody needs Android's tools to use it. **Done when** the trial runs with written files only, a wrong name
 or type is a mistake in `drip check`, and tests that try to get around the list are refused.

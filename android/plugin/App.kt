@@ -106,6 +106,21 @@ internal interface InfoSource {
     fun appInfo(): AppInfo
 }
 
+/**
+ * What scripts may name of Android: packages such as `android.webkit`, and classes. `drip native` writes it from the settings of the app, so it's a
+ * part of the APK, and an update over the air can't change it. [never] counts before everything else, and `all` in [allowed] stands for the rest.
+ */
+class AndroidNames(private val allowed: List<String>, private val always: List<String>, private val never: List<String>) {
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** Whether it may use this class. */
+    fun may(type: String): Boolean = known.getOrPut(type) {
+        never.none { type.isIn(it) } && ("all" in allowed || always.any { type.isIn(it) } || allowed.any { type.isIn(it) })
+    }
+
+    private fun String.isIn(entry: String) = startsWith(entry) && (length == entry.length || this[entry.length] == '.' || this[entry.length] == '$')
+}
+
 /** The app that a plugin is in. There is one for each engine. */
 class App(base: Context) {
     private val baseContext: Context = base
@@ -123,6 +138,11 @@ class App(base: Context) {
     /** What is known of the running app and release. Built on demand when read. */
     val info: AppInfo
         get() = (if (::outlet.isInitialized) outlet as? InfoSource else null)?.appInfo() ?: AppInfo(context.packageName)
+
+    /** For a plugin that lets scripts use Android by its names. Null when the app has none. */
+    @Volatile
+    var names: AndroidNames? = null
+        internal set
 
     /** The engine puts itself here before it starts. */
     lateinit var outlet: Outlet
@@ -440,7 +460,11 @@ class Shown(val made: PhoneView, val content: ((View) -> Unit)? = null, val show
 typealias Caller = (function: Long, inputs: Slots) -> Unit
 
 /** All plugins in Kotlin of an app. `drip native` writes the class. */
-abstract class Plugins(val app: App) {
+abstract class Plugins(val app: App, names: AndroidNames? = null) {
+    init {
+        if (names != null) app.names = names
+    }
+
     /** A name for all native code of the app. The library has the same, or else the two were built from different code. */
     open val made = ""
 

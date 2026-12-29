@@ -86,7 +86,15 @@ fn write_all(
         let mark = mark(app, typed)?;
         files.push((
             "kotlin/Plugins.kt".into(),
-            kotlin::plugins(typed, &look(of(&code.kotlin), &shown), &code, &mark),
+            kotlin::plugins(
+                typed,
+                &look(of(&code.kotlin), &shown),
+                &code,
+                &mark,
+                crate::needs::names(typed, code.folders.iter())
+                    .map_err(|it| vec![it])?
+                    .as_ref(),
+            ),
         ));
         // For the build of the library, which also wants to know which engine this was.
         files.push(("made".into(), format!("{mark}\n{}\n", env!("DRIP_ENGINE"))));

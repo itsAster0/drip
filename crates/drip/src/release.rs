@@ -30,8 +30,8 @@ use drip_engine::release::{
     Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
 };
 use drip_release::{
-    About, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, covers, gone,
-    line_for, lost, plan, runs, stays, swapped, version,
+    About, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, class_in, covers,
+    gone, holds, line_for, lost, plan, runs, stays, swapped, version,
 };
 use std::cell::RefCell;
 use std::collections::btree_map::Entry;
@@ -572,6 +572,8 @@ struct Scripts<'a> {
     /// The permissions that the plugins themselves bring.
     brought: BTreeSet<String>,
     native: BTreeMap<String, Name>,
+    /// What scripts may name of Android, and what this app allows of it.
+    names: Option<needs::Android>,
     /// Which line each instruction comes from, for each module that was made.
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
     /// Cached compilation from `permissions()`, keyed by capability `short_name()`, so `plan()` doesn't compile the same build twice.
@@ -614,6 +616,7 @@ impl<'a> Scripts<'a> {
             permissions: HashMap::new(),
             brought: BTreeSet::new(),
             native: BTreeMap::from([("engine".into(), engine)]),
+            names: needs::names(typed, code.folders.iter()).map_err(one)?,
             lines: RefCell::default(),
             cached: RefCell::default(),
             asset_warnings: RefCell::default(),
@@ -710,6 +713,9 @@ impl<'a> Scripts<'a> {
         let bundled = assets::in_folder(&self.app.folder)?;
         for name in bundled.keys() {
             add_own(&mut list, Kind::Asset, name.clone());
+        }
+        for name in self.names.iter().flat_map(|it| &it.allowed) {
+            add_own(&mut list, Kind::Android, name.clone());
         }
         let mut native = self.native.clone();
         if let Some(hash) = assets::hash(&bundled) {
@@ -960,6 +966,32 @@ impl<'a> Scripts<'a> {
             }
         }
         list.exports.clone_from(&self.typed.exports);
+        if let Some(needs::Android { names, .. }) = &self.names {
+            for text in &built.module.texts {
+                let Some(class) = class_in(text) else {
+                    continue;
+                };
+                if names.never.iter().any(|it| holds(it, class)) {
+                    return Err(format!(
+                        "`{text}`: no script may use `{class}`, because it leads around what the app allows"
+                    ));
+                }
+                if names.always.iter().any(|it| holds(it, class)) {
+                    continue;
+                }
+                let mut allowed = can.features.keys().filter(|it| it.kind == Kind::Android);
+                let allowed = allowed.find(|it| it.name == "all" || holds(&it.name, class));
+                let name = allowed.map_or_else(|| class.to_string(), |it| it.name.clone());
+                if allowed.is_none() {
+                    let feature = Feature {
+                        kind: Kind::Android,
+                        name: name.clone(),
+                    };
+                    lack_notes.insert(feature, format!("the app doesn't allow `{class}`"));
+                }
+                add_own(&mut list, Kind::Android, name);
+            }
+        }
         let mut named_assets = vec![];
         for used in built.assets() {
             match used.name {
@@ -1056,6 +1088,9 @@ impl<'a> Scripts<'a> {
     /// Compares what the scripts need with the finished manifest and the app's bundled files.
     fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
         let compiled = self.compile(now, "the new build").map_err(one)?;
+        let android = compiled.made.list.features.keys();
+        let android = android.filter(|it| it.kind == Kind::Android);
+        let android: Vec<String> = android.map(|it| it.name.clone()).collect();
         *self.cached.borrow_mut() = Some((now.short_name(), compiled.made));
         let (needs, named_assets) = (compiled.needs, compiled.assets);
         let mut missing: BTreeMap<String, String> = BTreeMap::new();
@@ -1071,6 +1106,30 @@ impl<'a> Scripts<'a> {
                     let fix = assets::fix(&self.app.folder, &path);
                     self.with_fix(place, &why, &fix)
                 });
+            }
+        }
+        if let Some(needs::Android {
+            plugin,
+            names,
+            allowed,
+        }) = &self.names
+        {
+            let lacks = android.iter().filter(|it| !allowed.contains(it));
+            let lacks: Vec<&str> = lacks.map(String::as_str).collect();
+            if !lacks.is_empty() {
+                let all: Vec<&str> = allowed
+                    .iter()
+                    .map(String::as_str)
+                    .chain(lacks.clone())
+                    .collect();
+                let shown: Vec<String> = lacks.iter().map(|it| format!("`{it}`")).collect();
+                let why = format!(
+                    "The scripts use {}, and the app doesn't allow it\n  Fix: write `settings {plugin} {{ {}: \"{}\" }}` in app.drip. A package, such as `android.webkit`, allows all that is in it",
+                    shown.join(", "),
+                    names.setting,
+                    all.join(", ")
+                );
+                missing.insert("android".into(), why);
             }
         }
         for need in &needs {

@@ -6,7 +6,7 @@ import java.lang.reflect.Proxy
 internal class Listening(private val room: Room, private val listener: Listener) {
     private val calls = listener.calls.associateBy { it.to }
 
-    val made: Any = Names.type(listener.type).let { type ->
+    val made: Any = Names.type(listener.type.also(room.rooms::may)).let { type ->
         if (type.isInterface) through(type) else Extended.all[listener.type]?.invoke(this)
             ?: throw Wrong("this app has no class that extends `${listener.type}`")
     }

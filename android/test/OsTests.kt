@@ -163,6 +163,37 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(first < 5000) { "50 settings took $first µs" }
         check(bridge - without < 2500) { "50 settings took $bridge µs, and $without µs from Kotlin" }
     },
+    "browse: what the app doesn't allow is refused, and nothing leads around it" to {
+        val room = room()
+        fun refused(value: Value, type: String) = main {
+            val why = try {
+                room.work(value)
+                "nothing"
+            } catch (error: Exception) {
+                room.why(error)
+            }
+            check("the app doesn't allow `$type`" in why) { "$type: $why" }
+        }
+        refused(make("android.telephony.TelephonyManager.toString()"), "android.telephony.TelephonyManager")
+        refused(make("android.content.Intent.new()"), "android.content.Intent")
+        refused(make("java.lang.Runtime.getRuntime()"), "java.lang.Runtime")
+        refused(make("java.lang.System.exit(int)", Value.Whole(0)), "java.lang.System")
+        refused(make("dalvik.system.DexFile.new(java.lang.String)", Value.Words("x")), "dalvik.system.DexFile")
+        refused(Value.Type("java.lang.Runtime"), "java.lang.Runtime")
+        refused(Value.Hears(Listener("java.lang.reflect.InvocationHandler", "", emptyList())), "java.lang.reflect.InvocationHandler")
+        // An object that Android gives is no way around it.
+        val type = call(Value.Words("a"), "java.lang.Object.getClass()")
+        refused(call(type, "java.lang.Class.forName(java.lang.String)", Value.Words("java.lang.Runtime")), "java.lang.Class")
+        val loader = make("android.webkit.WebView.getWebViewClassLoader()")
+        refused(call(loader, "java.lang.ClassLoader.loadClass(java.lang.String)", Value.Words("java.lang.Runtime")), "java.lang.ClassLoader")
+        // A name that isn't one doesn't get through either.
+        refused(make("android.webkitx.Thing.a()"), "android.webkitx.Thing")
+        refused(make(".a()"), "")
+        val all = drip.plugin.AndroidNames(listOf("all"), emptyList(), listOf("java.lang.Runtime"))
+        same(listOf(true, false), listOf(all.may("android.content.Intent"), all.may("java.lang.Runtime")))
+        val none = drip.plugin.AndroidNames(emptyList(), listOf("java.util"), emptyList())
+        same(listOf(false, true, false), listOf(none.may("android.content.Intent"), none.may("java.util.ArrayList"), none.may("java.utilx.A")))
+    },
     "browse: listeners, choices and values" to {
         val room = room()
         fun work(value: Value) = main { room.work(value) }

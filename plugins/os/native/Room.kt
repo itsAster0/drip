@@ -23,6 +23,11 @@ internal class Rooms private constructor(val app: App) {
         asked[number]?.offer(value)
     }
 
+    /** What the app doesn't allow is refused here, whatever a script says. */
+    fun may(type: String) {
+        if (app.names?.may(type) != true) throw Wrong("the app doesn't allow `$type`")
+    }
+
     /** Waits on this thread for the answer of the script. */
     fun ask(most: Long, tell: (Long) -> Unit): Value? {
         val mine = number.incrementAndGet()
@@ -75,7 +80,10 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
         Value.App -> app.context.applicationContext
         Value.Here -> context ?: app.activity ?: base
         is Value.Input -> (inputs ?: throw Wrong("an input outside of a listener")).getOrElse(it.value.toInt()) { throw Wrong("a function without that input") }
-        is Value.Type -> Names.type(it.value)
+        is Value.Type -> {
+            rooms.may(it.value)
+            Names.type(it.value)
+        }
         is Value.Call -> call(it.value, inputs)
         is Value.Kept -> keep(it.value, inputs)
         is Value.Hears -> Listening(this, it.value).made
@@ -111,6 +119,7 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
         val on = work(it.on, inputs)
         val given = Array(it.inputs.size) { at -> work(it.inputs[at], inputs) }
         try {
+            rooms.may(Names.owner(it.name))
             val member = Names.member(it.name)
             if (given.size != member.takes.size) throw Wrong("it takes ${member.takes.size} inputs, and got ${given.size}")
             for (at in given.indices) given[at] = fit(given[at], member.takes[at])

@@ -381,16 +381,34 @@ fn shows(out: &mut String, names: &Names, view: &View) {
 }
 
 /// Who does which effect, and which class is which view.
-pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String {
+pub fn plugins(
+    typed: &App,
+    native: &Native,
+    code: &Code,
+    mark: &str,
+    android: Option<&crate::needs::Android>,
+) -> String {
     let names = Names {
         typed,
         native,
         taken: BTreeSet::new(),
     };
     let package = |file: usize| format!("plugin.{}", free(&typed.files[file].name, &TAKEN));
+    let list = |all: &[String]| {
+        let all: Vec<String> = all
+            .iter()
+            .map(|it| format!("\"{}\"", it.replace('$', "\\$")))
+            .collect();
+        format!("listOf({})", all.join(", "))
+    };
+    // What the app allows is here and not in a module, so an update can't change it.
+    let android = android.map_or(String::new(), |it| {
+        let (always, never) = (list(&it.names.always), list(&it.names.never));
+        format!(", AndroidNames({}, {always}, {never})", list(&it.allowed))
+    });
     let mut out = format!(
         "{FIRST}package drip.app\n\nimport drip.plugin.*\n\n/** The plugins in Kotlin of this app. */\n\
-         class Plugins(app: App) : drip.plugin.Plugins(app) {{\n    override val made = \"{mark}\"\n\n"
+         class Plugins(app: App) : drip.plugin.Plugins(app{android}) {{\n    override val made = \"{mark}\"\n\n"
     );
     for (at, effect) in native.effects.iter().enumerate() {
         let name = &typed.decls[effect.id].name;

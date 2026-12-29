@@ -1,0 +1,15 @@
+// What scripts may name of Android. The app adds to it with `settings os { allow: ".." }`.
+android {
+  names: allow
+  // Values and small helpers, which can do nothing to the phone
+  always: java.lang.Object, java.lang.String, java.lang.CharSequence, java.lang.StringBuilder, java.lang.Math, java.lang.Iterable, java.lang.Comparable
+  always: java.lang.Integer, java.lang.Long, java.lang.Float, java.lang.Double, java.lang.Boolean, java.lang.Runnable
+  always: java.util, java.text, java.io.ByteArrayInputStream, java.io.ByteArrayOutputStream
+  always: android.os.Build, android.os.Bundle, android.net.Uri, android.view.View, android.view.ViewGroup
+  always: android.graphics.Color, android.graphics.Rect, android.graphics.RectF, android.graphics.Point
+  // These run other code, end the app or lead around this list
+  never: java.lang.Class, java.lang.ClassLoader, java.lang.Runtime, java.lang.System, java.lang.Process, java.lang.ProcessBuilder, java.lang.Thread
+  never: java.lang.ThreadGroup, java.lang.Package, java.lang.Module, java.lang.reflect, java.lang.invoke, java.io.ObjectInputStream
+  never: java.io.ObjectOutputStream, java.net.URLClassLoader, java.util.ServiceLoader, java.util.ResourceBundle, java.beans, dalvik.system, dalvik.annotation
+  never: android.app.Instrumentation, android.app.AppComponentFactory, android.os.Process, android.os.Debug
+}

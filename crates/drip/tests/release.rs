@@ -435,6 +435,78 @@ fn a_permission_is_never_missing_in_silence() {
     assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
 }
 
+/// What scripts name of Android has to be on the list of the app, and each build keeps the list that it was made with.
+#[test]
+fn an_app_says_what_scripts_may_name_of_android() {
+    let project = Project::new("android_names");
+    project.write(
+        "plugins/os/os.drip",
+        "pub effect Os { tell(step: text) }\npub settings {\n  /// What the app may use.\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
+    );
+    project.write(
+        "plugins/os/native/OsAnswer.kt",
+        "package plugin.os\nclass OsAnswer(private val app: App) : Os\n",
+    );
+    project.write(
+        "plugins/os/plugin.drip",
+        "android {\n  names: allow\n  always: java.util\n  never: java.lang.Runtime\n}\n",
+    );
+    let app = |allow: &str, steps: &str| {
+        let text = format!(
+            "use os\nsettings os {{ allow: \"{allow}\" }}\nscreen Home() {{ button(\"Go\") {{ {steps} }} }}\nfn main() {{ open(Home()) }}\n"
+        );
+        project.write("app.drip", &text);
+    };
+    let reload =
+        "Os.tell(\"android.webkit.WebView.reload()\")  Os.tell(\"java.util.ArrayList.new()\")";
+    app("", reload);
+    assert_eq!(
+        project.refused(),
+        "The scripts use `android.webkit.WebView`, and the app doesn't allow it\n  \
+         Fix: write `settings os { allow: \"android.webkit.WebView\" }` in app.drip. A package, such as `android.webkit`, allows all that is in it\n"
+    );
+    app("android.webkit", reload);
+    project.release();
+    // Something else of the same package comes over the air.
+    app(
+        "android.webkit",
+        "Os.tell(\"android.webkit.WebView.stopLoading()\")",
+    );
+    let text = project.release();
+    assert!(!text.contains("Only with an app from the store"), "{text}");
+    // Another package needs a new app, and the old one doesn't get what it would refuse.
+    let intent = "Os.tell(\"android.content.Intent.new()\")";
+    app("android.webkit", intent);
+    assert!(
+        project
+            .refused()
+            .contains("The scripts use `android.content.Intent`")
+    );
+    app("android.webkit, android.content.Intent", intent);
+    let text = project.release();
+    assert!(
+        text.contains("Only with an app from the store for build 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the app doesn't allow `android.content.Intent`"),
+        "{text}"
+    );
+    // Nothing allows what leads around the list.
+    app("all", "Os.tell(\"java.lang.Runtime.getRuntime()\")");
+    assert!(
+        project
+            .refused()
+            .contains("no script may use `java.lang.Runtime`")
+    );
+    app("web", reload);
+    assert!(
+        project
+            .refused()
+            .contains("`web` in `settings os { allow }` isn't a package or a class of Android")
+    );
+}
+
 /// The phone's storage, which only old versions of Android ask about.
 #[test]
 fn a_permission_ends_with_a_version_of_android() {

@@ -37,12 +37,15 @@ internal object Names {
 
     fun member(name: String): Member = members[name] ?: find(name).also { members[name] = it }
 
+    /** The class in a name. */
+    fun owner(name: String) = name.substringBefore('(').substringBeforeLast('.', "")
+
     /** As [member] writes it, for what Android calls. */
     fun of(name: String, takes: Array<Class<*>>) = takes.joinToString(",", "$name(", ")") { it.typeName }
 
     private fun find(name: String): Member {
         val path = name.substringBefore('(').removeSuffix("=")
-        val owner = type(path.substringBeforeLast('.', ""))
+        val owner = type(owner(name))
         val last = path.substringAfterLast('.')
         try {
             if ('(' !in name) {

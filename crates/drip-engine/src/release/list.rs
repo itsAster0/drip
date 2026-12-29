@@ -106,6 +106,8 @@ pub enum Kind {
     Asset,
     /// Something that the engine itself does, by the [key](drip_code::can::Can::key) of that.
     Engine,
+    /// A package or a class of Android that scripts may use by its name, such as `android.webkit`, or `all`.
+    Android,
 }
 
 impl Kind {
@@ -177,6 +179,7 @@ impl fmt::Display for Feature {
             Kind::Part => write!(f, "the part {}", self.name),
             Kind::Event => write!(f, "the event {}", self.name),
             Kind::Asset => write!(f, "the file {}", self.name),
+            Kind::Android => write!(f, "leave to use {}", self.name),
             Kind::Engine => match Can::all().iter().find(|it| it.key() == self.name) {
                 Some(can) => write!(f, "{can}"),
                 None => write!(f, "something newer in the engine"),
@@ -582,6 +585,7 @@ impl<'a> Reader<'a> {
             [4] => Kind::Tell,
             [5] => Kind::Asset,
             [6] => Kind::Engine,
+            [7] => Kind::Android,
             _ => return Err(NEWER),
         };
         Ok((kind, self.text()?))

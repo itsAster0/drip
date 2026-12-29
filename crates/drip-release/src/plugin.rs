@@ -21,7 +21,45 @@ pub struct Plugin {
     pub targets: Option<Vec<String>>,
     /// Whether the plugin is made in `Plugins.begins()`, before `main`.
     pub early: bool,
+    /// For a plugin that lets scripts name what they want of Android.
+    pub names: Option<Names>,
 }
+
+/// What a script may name of Android: packages such as `android.webkit`, and classes such as `android.content.Intent`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Names {
+    /// The setting of the plugin that has the list of the app.
+    pub setting: String,
+    pub always: Vec<String>,
+    /// These lead around the list, so nothing allows them.
+    pub never: Vec<String>,
+}
+
+/// Whether this package or class has this class in it, or is it.
+pub fn holds(entry: &str, class: &str) -> bool {
+    let rest = class.strip_prefix(entry);
+    rest.is_some_and(|it| it.is_empty() || it.starts_with(['.', '$']))
+}
+
+/// The class in a text that names something of Android, as `android.webkit.WebView.reload()` does.
+pub fn class_in(text: &str) -> Option<&str> {
+    let path = text.split('(').next().unwrap_or("");
+    let good = |it: char| it.is_ascii_alphanumeric() || matches!(it, '.' | '_' | '$' | '=');
+    if !ROOTS.iter().any(|root| path.starts_with(root)) || !path.chars().all(good) {
+        return None;
+    }
+    let mut end = 0;
+    for part in path.split('.') {
+        end += part.len();
+        if part.starts_with(|it: char| it.is_ascii_uppercase()) {
+            return Some(&path[..end]);
+        }
+        end += 1;
+    }
+    None
+}
+
+const ROOTS: [&str; 6] = ["android.", "java.", "javax.", "org.", "dalvik.", "com."];
 
 impl Plugin {
     pub fn runs_on(&self, target: &str) -> bool {
@@ -114,12 +152,14 @@ pub fn asks_user(permission: &str) -> bool {
 }
 
 const FORM: &str = "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan`, with `up_to 28` before `for` when newer versions of Android \
-     don't want it, `min: 24`, `targets: android-arm64, android-x86`, and `early: true`";
+     don't want it, `min: 24`, `targets: android-arm64, android-x86`, `early: true`, and for a plugin that uses Android by names `names: allow`, `always: java.util` and `never: java.lang.Class`";
 
 impl Plugin {
     pub fn read(text: &str) -> Result<Self, String> {
         let mut plugin = Plugin::default();
         let mut early = None;
+        let mut names = None;
+        let (mut always, mut never) = (vec![], vec![]);
         // Whether the block is still to come, open or over.
         let mut block = 0;
         for (at, line) in text.lines().enumerate() {
@@ -151,6 +191,25 @@ impl Plugin {
                         ("early", "true") if early.is_none() => early = Some(true),
                         ("early", "false") if early.is_none() => early = Some(false),
                         ("early", _) if early.is_some() => return wrong("`early` is there twice"),
+                        ("names", value) if names.is_none() => names = Some(value.to_string()),
+                        ("names", _) => return wrong("`names` is there twice"),
+                        (key @ ("always" | "never"), value) => {
+                            let all = value.split(',').map(|it| it.trim().to_string());
+                            let all: Vec<String> = all.collect();
+                            if all.iter().any(|it| {
+                                !it.contains('.')
+                                    || !it
+                                        .chars()
+                                        .all(|it| it.is_ascii_alphanumeric() || ".$_".contains(it))
+                            }) {
+                                return wrong(FORM);
+                            }
+                            if key == "always" {
+                                always.extend(all)
+                            } else {
+                                never.extend(all)
+                            }
+                        }
                         _ => return wrong(FORM),
                     }
                 }
@@ -161,6 +220,11 @@ impl Plugin {
             return Err("`android {` doesn't end".into());
         }
         plugin.early = early.unwrap_or(false);
+        plugin.names = names.map(|setting| Names {
+            setting,
+            always,
+            never,
+        });
         Ok(plugin)
     }
 }
@@ -233,10 +297,23 @@ mod tests {
             oldest: Some(24),
             targets: None,
             early: false,
+            names: None,
         };
         assert_eq!(Plugin::read(text), Ok(want));
         assert_eq!(Plugin::read(""), Ok(Plugin::default()));
         assert!(Plugin::read("android {\n  early: true\n}\n").unwrap().early);
+        let names = "android {\n  names: allow\n  always: java.util, java.lang.Math\n  always: java.text\n  never: dalvik.system\n}\n";
+        assert_eq!(
+            Plugin::read(names).unwrap().names,
+            Some(Names {
+                setting: "allow".into(),
+                always: ["java.util", "java.lang.Math", "java.text"]
+                    .map(String::from)
+                    .into(),
+                never: vec!["dalvik.system".into()],
+            })
+        );
+        assert!(Plugin::read("android {\n  names: allow\n  never: a b\n}\n").is_err());
         assert!(
             !Plugin::read("android {\n  early: false\n}\n")
                 .unwrap()
@@ -253,6 +330,31 @@ mod tests {
         let old = old.unwrap().permissions.remove(0);
         assert_eq!((&*old.name, old.up_to), ("x.Y", Some(28)));
         assert_eq!(old.listed(), "x.Y up_to 28");
+    }
+
+    #[test]
+    fn a_name_of_android_has_its_class_in_it() {
+        let class = |text| class_in(text);
+        assert_eq!(
+            class("android.webkit.WebView.loadUrl(java.lang.String)"),
+            Some("android.webkit.WebView")
+        );
+        assert_eq!(
+            class("android.os.Build$VERSION.SDK_INT"),
+            Some("android.os.Build$VERSION")
+        );
+        assert_eq!(
+            class("android.graphics.Rect.left="),
+            Some("android.graphics.Rect")
+        );
+        assert_eq!(class("java.lang.String"), Some("java.lang.String"));
+        assert_eq!(class("android.webkit."), None);
+        assert_eq!(class("java.util is a package. Yes"), None);
+        assert_eq!(class("The end"), None);
+        assert!(holds("android.webkit", "android.webkit.WebView"));
+        assert!(holds("android.os.Build", "android.os.Build$VERSION"));
+        assert!(!holds("android.web", "android.webkit.WebView"));
+        assert!(!holds("java.lang.Class", "java.lang.ClassLoader"));
     }
 
     #[test]

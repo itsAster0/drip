@@ -3,8 +3,9 @@
 use crate::app;
 use crate::native::shown_part;
 use drip_compiler::native::{answered, phones};
+use drip_compiler::settings::Literal;
 use drip_compiler::typed::{App, DeclKind, EffectKind, Id, Type};
-use drip_release::{Permission, Plugin, asks_user};
+use drip_release::{Names, Permission, Plugin, asks_user};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,53 @@ pub fn read(native: &Path) -> Result<(PathBuf, Plugin), String> {
     let bytes = fs::read(&path).map_err(|error| wrong(error.to_string()))?;
     let plugin = Plugin::read(&String::from_utf8_lossy(&bytes)).map_err(wrong)?;
     Ok((path, plugin))
+}
+
+/// What the scripts may name of Android, when a plugin lets them.
+pub struct Android {
+    pub plugin: String,
+    pub names: Names,
+    /// The list of the app.
+    pub allowed: Vec<String>,
+}
+
+/// Its own rules, and the list of the app.
+pub fn names<'f>(
+    typed: &App,
+    folders: impl Iterator<Item = (&'f usize, &'f PathBuf)>,
+) -> Result<Option<Android>, String> {
+    for (&file, native) in folders {
+        let (path, plugin) = read(native)?;
+        let Some(names) = plugin.names else { continue };
+        let mut settings = typed.plugin_settings.iter();
+        let mine = settings.find(|it| it.file == file && it.name == names.setting);
+        let Some(Literal::Text(all)) = mine.map(|it| &it.value) else {
+            return Err(format!(
+                "{}: the plugin has no setting `{}` that is a text",
+                path.display(),
+                names.setting
+            ));
+        };
+        let all = all.split(',').map(str::trim).filter(|it| !it.is_empty());
+        let mut all: Vec<String> = all.map(str::to_string).collect();
+        all.sort();
+        all.dedup();
+        if let Some(bad) = all
+            .iter()
+            .find(|it| *it != "all" && (!it.contains('.') || it.contains([' ', '(', '"', '\\'])))
+        {
+            return Err(format!(
+                "`{bad}` in `settings {} {{ {} }}` isn't a package or a class of Android\n  Fix: write it as in `android.webkit` or `android.content.Intent`, or `all` alone",
+                typed.files[file].name, names.setting
+            ));
+        }
+        return Ok(Some(Android {
+            plugin: typed.files[file].name.clone(),
+            names,
+            allowed: all,
+        }));
+    }
+    Ok(None)
 }
 
 /// What each permission of this plugin is for.

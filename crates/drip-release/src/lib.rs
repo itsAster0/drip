@@ -24,7 +24,7 @@ use drip_engine::release::{
 
 pub use back::{Back, Before, History, Sent, back};
 pub use manifest::{Manifest, covers, line_for};
-pub use plugin::{Permission, Plugin, asks_user};
+pub use plugin::{Names, Permission, Plugin, asks_user, class_in, holds};
 pub use sign::{Keys, verify};
 pub use slip::{
     Air, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, permission, signed_by, take,
@@ -582,7 +582,7 @@ fn is_engine_feature(feature: &Feature) -> bool {
         Kind::Effect | Kind::Part | Kind::Event | Kind::Tell => {
             feature.name.starts_with(|it: char| it.is_ascii_uppercase())
         }
-        Kind::Asset => false,
+        Kind::Asset | Kind::Android => false,
     }
 }
 

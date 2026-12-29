@@ -171,6 +171,15 @@ const SPECS: &[Spec] = &[
         notes: &["Needs an Application class implementing Home (see docs/native.md)"],
     },
     Spec {
+        name: "os",
+        about: "Android itself from Drip, as far as the app allows it",
+        deps: &[],
+        extras: &[],
+        notes: &[
+            "The app says what it may use with `settings os { allow: \"..\" }` in app.drip (see docs/os.md)",
+        ],
+    },
+    Spec {
         name: "outbox",
         about: "Reliable calls queued in saved state and sent by a job",
         deps: &["background"],
