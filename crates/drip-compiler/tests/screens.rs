@@ -3241,6 +3241,27 @@ view Sum(all: [Item], least: int, size: (Item) -> int) {
   button("Raise") { more += 1 }
   text("Sum {all.filter(it => it.size >= least + more).sum(it => size(it))}")
 }
+fn place_of(all: [Item], size: int) -> int {
+  for it, at in all { if it.size > size { return at } }
+  return 0
+}
+// Each `var` gets its first value from long work, and then maybe another one.
+view Changes(all: [Item]) {
+  state turn = 0
+  button("Turn") { turn += 1 }
+  var at = place_of(all, least)
+  if turn % 3 == 0 { at = 0 }
+  for it, place in all { if it.id == turn { at = place } }
+  let rest: [Item] = if let it = all.get(at) { all.filter(other => other.size < it.size) } else { [] }
+  text("At {at} {names(rest)}")
+  var some = all.filter(it => it.done)
+  if turn % 2 == 0 { some.push(Item { id: -100, name: "new", size: turn, done: true }) }
+  text("Some {names(some)}")
+  var groups = [all, items]
+  let one = groups.get(turn % 2) ?? []
+  groups = [[], []]
+  text("One {names(one)}")
+}
 view About(item: Item?) {
   let same = items.filter(it => item != nil && it.size == item.size)
   text("Like it {names(same)}")
@@ -3259,6 +3280,7 @@ screen Home() {
   Sum(all, least) { it => it.size + least }
   Sum(shown.filter(it => it.done), 0) { it => it.size }
   About(chosen)
+  Changes(shown)
   page(fetched) { got => text("Got {names(got.filter(it => it.size > least))}") }
   text("Fetched {fetched.value.count(it => it.done)}")
   let named = fetched
@@ -3284,6 +3306,53 @@ fn main() {
 }
 "#;
 
+/// Work that comes from a `var` goes by the value that this has there.
+#[test]
+fn a_kept_answer_follows_a_var() {
+    let mut phone = Phone::new(
+        r#"
+state chosen = ""
+fn first(all: [int]) -> int {
+  for one, at in all { if one > 5 { return at } }
+  return 0
+}
+view Page(all: [int], groups: [[int]]) {
+  var at = first(all)
+  if chosen == "Old" { at = 0 }
+  let few = groups.get(at) ?? []
+  text("Sum {few.sum(it => it)}")
+  var more = all.filter(it => it > 5)
+  if chosen == "Old" { more.push(100) }
+  text("More {more.sum(it => it)}")
+  var turned = 0
+  let one = groups.get(turned) ?? []
+  turned = 1
+  text("One {one.sum(it => it)} {turned}")
+}
+screen Home() {
+  Page([1, 8], [[1, 2], [10, 20]])
+  button("Old") { chosen = "Old" }
+  button("New") { chosen = "New" }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    for (button, all) in [
+        ("New", ["Sum 30", "More 8", "One 3 1"]),
+        ("Old", ["Sum 3", "More 108", "One 3 1"]),
+        ("New", ["Sum 30", "More 8", "One 3 1"]),
+    ] {
+        phone.press(button, "");
+        for it in all {
+            assert!(
+                phone.has(it),
+                "{it} after {button}: {}",
+                phone.window.screen
+            );
+        }
+    }
+}
+
 /// Nobody can see on a screen whether a view kept an answer.
 #[test]
 fn a_kept_answer_shows_what_a_new_one_would() {
@@ -3295,7 +3364,7 @@ fn a_kept_answer_shows_what_a_new_one_would() {
     let mut done = vec![];
     let buttons = [
         "Tap", "Least", "Words", "By", "Grow", "Done", "Name", "Add", "Drop", "Choose", "Fetch",
-        "Raise",
+        "Raise", "Turn",
     ];
     for _ in 0..1500 {
         n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);

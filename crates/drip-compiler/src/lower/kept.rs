@@ -79,6 +79,10 @@ impl Work {
     }
 }
 
+fn is_within(inner: Span, outer: Span) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
 impl<'t> Lower<'t> {
     /// Whether a view may have an answer that it keeps. Then it needs states.
     pub(super) fn may_keep(&mut self, id: Id) -> bool {
@@ -204,6 +208,10 @@ impl<'t> Lower<'t> {
         let Some(keeping) = &mut self.f.keeping else {
             return;
         };
+        // A `var` can get another value after this. So what comes from it depends on its value there, and not on how often this was worked out.
+        if self.f.code.locals[local].kind != LocalKind::Let {
+            return;
+        }
         match keeping.last {
             Some((of, turn)) if std::ptr::eq(of, value) => {
                 keeping.turns.insert(local, turn);
@@ -211,16 +219,27 @@ impl<'t> Lower<'t> {
             }
             _ => {
                 let work = self.work_of(value);
-                let is_let = self.f.code.locals[local].kind == LocalKind::Let;
-                if let Some(keeping) = &mut self.f.keeping
-                    && is_let
-                    && work.pure
+                if work.pure
                     && !work.long
+                    && !self.reads_a_var(value)
+                    && let Some(keeping) = &mut self.f.keeping
                 {
                     keeping.again.insert(local, Again::Value(value));
                 }
             }
         }
+    }
+
+    /// Whether it uses a `var` from outside of it. Read again later, that one could have another value.
+    fn reads_a_var(&self, value: &'t Expr) -> bool {
+        let mut found = false;
+        each_expr(Part::Expr(value), &mut |it| {
+            if let ExprKind::Local(local) = &it.kind {
+                let own = &self.f.code.locals[*local];
+                found |= own.kind == LocalKind::Var && !is_within(own.span, value.span);
+            }
+        });
+        found
     }
 
     /// `let local = source` in a view
@@ -275,9 +294,7 @@ impl<'t> Lower<'t> {
         for local in locals {
             let own = &self.f.code.locals[local];
             // The engine hears of what is read from a state, and the others begin inside of the value.
-            if own.kind == LocalKind::State
-                || value.span.start <= own.span.start && own.span.end <= value.span.end
-            {
+            if own.kind == LocalKind::State || is_within(own.span, value.span) {
                 continue;
             }
             // Its slot is a place and no value, so what counts is what stands behind the name.

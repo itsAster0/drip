@@ -632,7 +632,8 @@ the answers of such work, and works one out again only when something in it chan
   of these.
 - **A list isn't compared.** For one that is itself a kept answer, the view compares how often that was worked out. For an input of the view,
   the engine sets the answer back when the input is another one. Any other one is read again as part of the work, so its cells count. A `var` with a list
-  can't be followed like that, so work with one isn't kept.
+  can't be followed like that, so work with one isn't kept, and neither is work with a list that a `let` took by the value of a `var`.
+- **A `var` counts by its value at that place**, also when its first value is a kept answer: `var at = first(all)` can get another one a line later.
 - **There is a new version.** The same place can be other work now.
 
 **A drawing doesn't have to come to an answer:** an `if` goes the other way, a bug comes before it, or the one around it is still good. So the engine
