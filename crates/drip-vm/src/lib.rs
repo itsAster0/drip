@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
 
 mod arena;
+mod bytes;
 #[cfg(test)]
 mod dangers;
 mod find;
