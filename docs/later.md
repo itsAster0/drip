@@ -748,3 +748,13 @@ changes its value as the wheel turns. Here the release speed can still change th
 The renderer knows it that frame, before the script hears. Returning to the same place
 and changes by the script stay quiet. Less motion skips movement, not feedback.
 Omit `tick` for silence. Neither form needs the plugin.
+
+### Android plugin ideas
+
+From [the Android plugin robustness audit](plugins-robust.md), kept out of the current fixes because they add features or change interfaces:
+
+- `downloads`: `If-Range` with `Last-Modified` when a server has no strong `ETag`, `Retry-After` header delays, and a foreground-service fallback for OEM battery killers.
+- `audio`: restarting playback from a media-button receiver after process death, artwork in `MediaMetadata`, and an optional ducking mode in `Playback`.
+- `background` and `notices`: Direct Boot (`LOCKED_BOOT_COMPLETED`) support and an OEM battery-exemption settings helper.
+- `camera`: zoom and exposure controls and video recording.
+- `http` and `sockets`: HTTP/2 transport plugin and WebSocket `permessage-deflate` or binary frames.
