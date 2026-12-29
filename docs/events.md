@@ -98,7 +98,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 
 - **So each call has one end, and native code needs no word for closing.** `cancel` means "not needed any more", before and after the answer.
 - The script names what is open by the number of its call, and so does the native half. Nobody has to make up numbers.
-- A function that is kept can't pause, so it can't use what is open. The check only has to see to the values themselves.
+- A function that runs later can't take along what is open. So the check looks at the values themselves and at what such functions take.
 
 **Words.** `Live::words` runs the starts `word 0`, `word 1` and so on, and gives what they told: no block of the app runs for that, and nothing
 changes. So the native half of `background` knows all jobs of the newest version as soon as the module is loaded, and compares them with

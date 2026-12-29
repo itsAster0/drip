@@ -162,6 +162,17 @@ impl Checker<'_> {
                 found.extend(walk.found.into_iter().map(|span| (file, span)));
             });
         }
+        // A function that gives nothing can run later, when the block is over.
+        let taken = self.acts.taken().filter(|it| opened.contains(&it.1.ty));
+        let taken = taken.map(|(file, it)| (file, it.span));
+        let told = |&(file, span): &(usize, Span)| {
+            let inside = |it: &(usize, Span)| {
+                it.0 == file && it.1.start <= span.start && span.end <= it.1.end
+            };
+            file != self.language && !found.iter().any(inside)
+        };
+        let taken: Vec<_> = taken.filter(told).collect();
+        found.extend(taken);
         for (file, span) in found {
             let message = "What is open here is closed after its block, so nothing can keep it";
             self.error_in(file, "E086", span, message, FIX);
@@ -199,7 +210,8 @@ struct Walk<'c> {
 
 impl Walk<'_> {
     fn value(&mut self, value: &Expr) {
-        // A screen, or a `single fn`, can still be there when the block is over. A function that is kept can't use what is open: see E051.
+        // A screen, or a `single fn`, can still be there when the block is over. A kept function that gives a value can't use what is open:
+        // see E051.
         // What it opens itself, as a button does in its block, is closed there too.
         if let ExprKind::Call(call) = &value.kind
             && let Target::Decl(id) = call.to

@@ -1,5 +1,6 @@
 //! Calls, functions as values and what they take along, and what the language does itself.
 
+use super::values::as_nil;
 use super::*;
 use crate::tree::FnKind;
 use drip_code::views::number_of;
@@ -378,6 +379,9 @@ impl<'t> Lower<'t> {
                 let text = self.raw(Raw::Text);
                 vec![self.act(Op::SplitT, Raw::List(text), &slots)]
             }
+            ("in_order", Some(Type::List(of))) if let Type::Maybe(of) = &**of => {
+                self.call_language("in_order_nil", &[(**of).clone()], slots, result)
+            }
             ("in_order", _) => {
                 let int = self.raw(Raw::Int);
                 vec![self.act(Op::SortL, Raw::List(int), &slots)]
@@ -401,6 +405,19 @@ impl<'t> Lower<'t> {
                 let raw = raw.unwrap_or_else(|| self.raw(Raw::Int));
                 let one = self.fresh(What::Do(Op::KeyM), raw, slots);
                 self.key_slots(one, key)
+            }
+            ("has", Some(Type::Map(_, of))) => {
+                let at = self.key(&inputs[1]);
+                self.truth(|lower, yes, no| {
+                    lower.find(Op::TryM, slots[0], at, of, |lower| lower.jump(no));
+                    lower.jump(yes);
+                })
+            }
+            ("value_of", Some(Type::Map(_, of))) => {
+                let at = self.key(&inputs[1]);
+                self.find(Op::TryM, slots[0], at, of, |lower| {
+                    lower.stop("A key of a map had no value");
+                })
             }
             ("key_of", Some(Type::Named(id, of))) => {
                 let row = self.types.row(*id, of);
@@ -657,6 +674,7 @@ impl<'t> Lower<'t> {
             ) if with.compares() => {
                 let (l, r) = (self.ty(&left.ty), self.ty(&right.ty));
                 let both = self.operands(&[(left, &l), (right, &r)]);
+                let (l, r) = (as_nil(left, l), as_nil(right, r));
                 let same = self.sign(
                     *with,
                     (both[0].clone(), &l),

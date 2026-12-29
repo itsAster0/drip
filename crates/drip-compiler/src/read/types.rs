@@ -15,7 +15,7 @@ impl Reader<'_> {
                 if found == Kind::OrElse
                     || found == Kind::Question && matches!(kind, TyKind::Maybe(_))
                 {
-                    return Err(r.error("A `T?` can't hold another `T?`", "write one `?`"));
+                    return Err(r.error("A `T??` is the same as a `T?`", "write one `?`"));
                 }
                 let of = Box::new(Ty {
                     kind,

@@ -167,7 +167,7 @@ fn a_worker_has_functions_of_its_own() {
             "worker fn bad() -> int {\n  let f = () => { n += 1 }\n  f()\n  return 1\n}",
         ),
         (
-            "E053",
+            "E051",
             "fn bump() { n += 1 }\nlet runs = [bump]\nworker fn bad() -> int {\n  runs[0]()\n  return 1\n}",
         ),
         (
@@ -191,7 +191,7 @@ fn a_worker_has_functions_of_its_own() {
             "fn make() -> () -> int { () => n }\nlet read = make()\nfn call() -> int { read() }\nworker fn bad() -> int { call() }",
         ),
         (
-            "E053",
+            "E051",
             "let go = () => { back() }\nworker fn bad() -> int {\n  go()\n  return 1\n}",
         ),
     ];
@@ -495,13 +495,26 @@ test "json decode in worker" {
   check(items.len == 2 && items[0].name == "a" && items[1].count == 7)
 }
 
+worker fn gaps(raw: text) -> [int?]! { json.decode(raw) }
+
+worker fn turned(all: [text: Item?]) -> [text: Item?] { all }
+
+test "what isn't there goes to a worker and back" {
+  let all = gaps("[1, null, 3]") else fail
+  check(all == [1, nil, 3])
+  check(json.encode(all) == "[1,null,3]")
+  let back = turned(["a": nil, "b": Item { name: "x", count: 2 }])
+  check(back.len == 2 && back.has("a") && back["a"] == nil)
+  check(back["b"]?.count == 2)
+}
+
 test "together runs workers in parallel" {
   let a, b = together(double_ok(10), double_ok(21)) else fail
   check(a == 20 && b == 42)
 }
 "#;
     let results = run_tests(code, &[json]);
-    assert_eq!(results.len(), 3);
+    assert_eq!(results.len(), 4);
     for (name, outcome) in results {
         match outcome {
             Outcome::Gave(values) => {

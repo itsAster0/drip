@@ -136,28 +136,43 @@ app:1:14: E019: A `num` can't be the key of a map
   1 | fn f(hours: [num: int]) -> int { hours.len }
     |              ^^^
   Fix: a key is an `int`, a `text`, an `enum` without values, or a `new` type of these
-=== Types: a list can't hold a `T?`
+=== Types: a list of `nil` alone says what else it can hold
 --- good
-fn f(xs: [text]) -> int { xs.len }
+fn f() -> int {
+  let xs: [text?] = [nil, nil]
+  return xs.len
+}
 --- bad
-fn f(xs: [text?]) -> int { xs.len }
+fn f() -> int {
+  let xs = [nil, nil]
+  return xs.len
+}
 --- says
-app:1:11: E018: A list can't hold a `text?`
-  1 | fn f(xs: [text?]) -> int { xs.len }
-    |           ^^^^^
-  Fix: use an `enum` or a record that says what is missing
-=== Types: a map can't hold a `T?`, also when it comes from a `T`
+app:2:13: E011: Nothing here says what else can be in this list
+  2 |   let xs = [nil, nil]
+    |             ^^^
+  Fix: say it where the list goes, as in `let x: [int?] = ..`
+=== Types: an item of a list of `T?` can be `nil`
 --- good
-fn f(xs: [int]) -> [int] { xs.map(x => x * 2) }
+fn f(xs: [int?]) -> int { xs[0] ?? 0 }
 --- bad
-fn half(x: int) -> int? { if x % 2 == 0 { div(x, 2) } else { nil } }
-fn f(xs: [int]) -> int { xs.map(half).len }
+fn f(xs: [int?]) -> int { xs[0] + 1 }
 --- says
-app:2:26: E018: This gives a `[int?]`, and lists and maps can't hold a `T?`
-  2 | fn f(xs: [int]) -> int { xs.map(half).len }
-    |                          ^^^^^^^^^^^^
-  Fix: use an `enum` or a record that says what is missing
-=== Types: a `T?` can't hold another `T?`
+app:1:27: E013: `xs[0]` can be `nil`, and `+` needs a value
+  1 | fn f(xs: [int?]) -> int { xs[0] + 1 }
+    |                           ^^^^^
+  Fix: write `(xs[0] ?? 0)` for another value, or look inside with `if let`
+=== Types: `get` on a map of `T?` gives one `?`
+--- good
+fn f(marks: [int: num?]) -> num { marks.get(1) ?? 0.0 }
+--- bad
+fn f(marks: [int: num?]) -> num { marks.get(1) }
+--- says
+app:1:35: E013: `marks.get(1)` can be `nil`, but this function gives a `num`
+  1 | fn f(marks: [int: num?]) -> num { marks.get(1) }
+    |                                   ^^^^^^^^^^^^
+  Fix: use `??` for another value, `if let` to look inside, or `else { return }` after a `let`
+=== Types: a `T??` is the same as a `T?`
 --- good
 type Box<T> { inside: T? }
 fn f(b: Box<int>) -> int { b.inside ?? 0 }
@@ -166,7 +181,7 @@ type Box<T> { inside: T? }
 type Maybe = new int?
 fn f(b: (Maybe?)?) { }
 --- says
-app:3:9: E018: A `T?` can't hold another `T?`
+app:3:9: E018: A `T??` is the same as a `T?`
   3 | fn f(b: (Maybe?)?) { }
     |         ^^^^^^^^^
   Fix: write one `?`
@@ -2623,7 +2638,7 @@ app:7:7: E086: What is open here is closed after its block, so nothing can keep 
   7 | state last: Connected<[bus.Stop]>? = nil
     |       ^^^^
   Fix: give it to a function, and keep what that gives
-=== Sources: nor does a function give one later
+=== Sources: nor does a function that is kept take one along
 --- good
 use bus
 source stops: [bus.Stop] = connected { to => follow(to) } keep for 1d
@@ -2642,10 +2657,10 @@ type Later { run: ([bus.Stop]) -> nil }
 state later: Later? = nil
 fn keep(to: Connected<[bus.Stop]>) { later = Later { run: it => to.give(it) } }
 --- says
-app:9:65: E051: `to.give` may pause, so it can't be used in a function that is kept in a value
+app:9:65: E086: What is open here is closed after its block, so nothing can keep it
   9 | fn keep(to: Connected<[bus.Stop]>) { later = Later { run: it => to.give(it) } }
-    |                                                                 ^^^^^^^^^^^
-  Fix: keep only what it needs, and call the function where that is used
+    |                                                                 ^^
+  Fix: give it to a function, and keep what that gives
 === Scopes: only code in the scope can use its names
 --- good
 scope Account(key id: text) { saved pinned: [text] = [] }
@@ -2950,7 +2965,7 @@ app:7:25: E050: `seats` may pause, so it can't be used while drawing
   15 |   let page = Http.get("/seats/{id}") else fail
      |              ^^^^^^^^^^^^^^^^^^^^^^^
   Fix: keep the answer in a `source` or a `state`, and show that
-=== Functions as values: one that is kept can't pause
+=== Functions as values: one that gives a value can't pause when it's kept
 --- good
 type Column { title: text, value: (int) -> text }
 fn f() -> Column { Column { title: "Seats", value: n => "{n} seats" } }
@@ -2963,7 +2978,7 @@ fn seats(id: bus.StopId) -> int {
 }
 fn f() -> Column { Column { title: "Seats", value: seats } }
 --- says
-app:7:52: E051: `seats` may pause, so it can't be used in a function that is kept in a value
+app:7:52: E051: `seats` may pause, so it can't be used in a kept function that gives a value
   7 | fn f() -> Column { Column { title: "Seats", value: seats } }
     |                                                    ^^^^^
   app:4:14: `seats` calls `bus.fetch_seats` here
@@ -2972,7 +2987,123 @@ app:7:52: E051: `seats` may pause, so it can't be used in a function that is kep
   bus:15:14: `fetch_seats` pauses here, at `Http.get`
   15 |   let page = Http.get("/seats/{id}") else fail
      |              ^^^^^^^^^^^^^^^^^^^^^^^
-  Fix: keep only what it needs, and call the function where that is used
+  Fix: call it before, and keep what it gives. Only a function that gives nothing, such as `() -> nil`, may do this when it's kept
+=== Functions as values: one that gives a value can't change state when it's kept
+--- good
+state count = 0
+type Choice { name: text, run: () -> nil }
+fn f() -> Choice { Choice { name: "More", run: () => { count += 1 } } }
+--- bad
+state count = 0
+type Choice { name: text, run: () -> int }
+fn f() -> Choice { Choice { name: "More", run: () => { count += 1  return count } } }
+--- says
+app:3:56: E053: `count` can't change in a kept function that gives a value
+  3 | fn f() -> Choice { Choice { name: "More", run: () => { count += 1  return count } } }
+    |                                                        ^^^^^
+  Fix: call it before, and keep what it gives. Only a function that gives nothing, such as `() -> nil`, may do this when it's kept
+=== Functions as values: one that gives nothing can't be called while drawing
+--- good
+type Choice { name: text, run: () -> nil }
+view Pick(choice: Choice) { button(choice.name) { choice.run() } }
+--- bad
+type Choice { name: text, run: () -> nil }
+view Pick(choice: Choice) {
+  choice.run()
+  text(choice.name)
+}
+--- says
+app:3:3: E050: `choice.run` may pause, so it can't be used while drawing
+  3 |   choice.run()
+    |   ^^^^^^^^^^
+  Fix: keep the answer in a `source` or a `state`, and show that
+=== Functions as values: nor by a function that drawing calls
+--- good
+type Choice { name: text, run: () -> nil }
+fn run(all: [Choice]) { for choice in all { choice.run() } }
+view Pick(all: [Choice]) { button("All") { run(all) } }
+--- bad
+type Choice { name: text, run: () -> nil }
+fn run(all: [Choice]) -> int {
+  for choice in all { choice.run() }
+  return all.len
+}
+view Pick(all: [Choice]) { text("{run(all)}") }
+--- says
+app:6:35: E050: `run` may pause, so it can't be used while drawing
+  6 | view Pick(all: [Choice]) { text("{run(all)}") }
+    |                                   ^^^^^^^^
+  app:3:23: `run` pauses here, at `choice.run`
+  3 |   for choice in all { choice.run() }
+    |                       ^^^^^^^^^^
+  Fix: keep the answer in a `source` or a `state`, and show that
+=== Functions as values: nor in the first value of a state
+--- good
+type Choice { name: text, run: () -> nil }
+let FIRST = Choice { name: "None", run: () => { } }
+state now = FIRST
+--- bad
+type Choice { name: text, run: () -> nil }
+let FIRST = Choice { name: "None", run: () => { } }
+fn start() -> int {
+  FIRST.run()
+  return 1
+}
+state count = start()
+--- says
+app:7:15: E051: `start` may pause, so it can't be used in the first value of a state
+  7 | state count = start()
+    |               ^^^^^^^
+  app:4:3: `start` pauses here, at `FIRST.run`
+  4 |   FIRST.run()
+    |   ^^^^^^^^^
+  Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`
+=== Functions as values: nor in one that gives a value
+--- good
+type Choice { name: text, run: () -> nil }
+type Test { passes: (Choice) -> bool }
+fn f() -> Test { Test { passes: it => it.name == "a" } }
+--- bad
+type Choice { name: text, run: () -> nil }
+type Test { passes: (Choice) -> bool }
+fn f() -> Test {
+  Test { passes: it => {
+    it.run()
+    return true
+  } }
+}
+--- says
+app:5:5: E051: `it.run` may pause, so it can't be used in a kept function that gives a value
+  5 |     it.run()
+    |     ^^^^^^
+  Fix: call it before, and keep what it gives. Only a function that gives nothing, such as `() -> nil`, may do this when it's kept
+=== Functions as values: calling one that is kept counts as a pause
+--- good
+type Choice { name: text, run: () -> nil }
+state count = 0
+fn f(choice: Choice) {
+  choice.run()
+  count += 1
+}
+--- bad
+type Choice { name: text, run: () -> nil }
+state count = 0
+fn f(choice: Choice) {
+  let before = count
+  choice.run()
+  count = before + 1
+}
+--- says
+app:6:3: warning W01: `count` is set to a value from before a pause
+  6 |   count = before + 1
+    |   ^^^^^^^^^^^^^^^^^^
+  app:4:16: it was read here, before the pause
+  4 |   let before = count
+    |                ^^^^^
+  app:5:3: others can change it during this pause
+  5 |   choice.run()
+    |   ^^^^^^^^^^^^
+  Fix: read it again after the pause, or change it in one step, such as `count += ..`
 === Events: a `single fn` can't be called where nothing can wait, also when it never waits itself
 --- good
 fn one() -> int { 3 }

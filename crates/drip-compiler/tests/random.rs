@@ -25,16 +25,18 @@ enum Type {
     Text,
     List,
     Maybe,
+    Maybes,
     Shape,
     Item,
 }
 
-const TYPES: [(Type, &str); 7] = [
+const TYPES: [(Type, &str); 8] = [
     (Type::Int, "int"),
     (Type::Bool, "bool"),
     (Type::Text, "text"),
     (Type::List, "[int]"),
     (Type::Maybe, "int?"),
+    (Type::Maybes, "[int?]"),
     (Type::Shape, "Shape"),
     (Type::Item, "Item"),
 ];
@@ -55,6 +57,18 @@ fn long(n: int) -> [int] {
   return all
 }
 fn maybe(n: int?) -> int? { n }
+fn maybes(all: [int?]) -> [int?] { all }
+fn add(all: [int?], n: int?) -> [int?] {
+  var new = all
+  new.push(n)
+  return new
+}
+fn halves(all: [int]) -> [int?] { all.map(n => if n % 2 == 0 { div(n, 2) } else { nil }) }
+fn there(all: [int?]) -> [int] {
+  var new: [int] = []
+  for n in all { if let it = n { new.push(it) } }
+  return new
+}
 fn careful(n: int) -> int! { if n % 3 == 0 { fail(\"no {n}\") } else { n * 2 } }
 fn size(shape: Shape) -> int {
   return match shape {
@@ -72,6 +86,7 @@ enum Value {
     Text(String),
     List(Vec<i64>),
     Maybe(Option<i64>),
+    Maybes(Vec<Option<i64>>),
     Dot,
     Line(i64),
     Named(String, Vec<i64>, Option<i64>),
@@ -197,6 +212,13 @@ fn maybe(value: &Value) -> Option<i64> {
     match value {
         V::Maybe(n) => *n,
         _ => panic!("not an int?: {value:?}"),
+    }
+}
+
+fn maybes(value: &Value) -> &Vec<Option<i64>> {
+    match value {
+        V::Maybes(all) => all,
+        _ => panic!("not an [int?]: {value:?}"),
     }
 }
 
@@ -500,6 +522,84 @@ const FORMS: &[Form] = &[
     (Type::Maybe, &[Type::List], &["", ".max()"], |_, v| {
         Ok(V::Maybe(list(&v[0]).iter().max().copied()))
     }),
+    (
+        Type::Maybe,
+        &[Type::Maybes, Type::Int],
+        &["", ".get(", ")"],
+        |_, v| {
+            let at = usize::try_from(int(&v[1])).ok();
+            let item = at.and_then(|at| maybes(&v[0]).get(at).copied());
+            Ok(V::Maybe(item.flatten()))
+        },
+    ),
+    (
+        Type::Maybe,
+        &[Type::Maybes, Type::Int],
+        &["", "[", " % 3]"],
+        |_, v| {
+            let at = int(&v[1]).rem_euclid(3) as usize;
+            maybes(&v[0]).get(at).map(|n| V::Maybe(*n)).ok_or("Range")
+        },
+    ),
+    // `None` comes before all others, as `nil` does.
+    (Type::Maybe, &[Type::Maybes], &["", ".min()"], |_, v| {
+        Ok(V::Maybe(maybes(&v[0]).iter().min().copied().flatten()))
+    }),
+    (Type::Maybe, &[Type::Maybes], &["", ".max()"], |_, v| {
+        Ok(V::Maybe(maybes(&v[0]).iter().max().copied().flatten()))
+    }),
+    (
+        Type::Maybes,
+        &[Type::Maybe, Type::Int, Type::Maybe],
+        &["[", ", ", ", ", "]"],
+        |_, v| {
+            let all = vec![maybe(&v[0]), Some(int(&v[1])), maybe(&v[2])];
+            Ok(V::Maybes(all))
+        },
+    ),
+    (
+        Type::Maybes,
+        &[Type::Maybes, Type::Maybe],
+        &["add(", ", ", ")"],
+        |_, v| {
+            let mut all = maybes(&v[0]).clone();
+            all.push(maybe(&v[1]));
+            Ok(V::Maybes(all))
+        },
+    ),
+    (Type::Maybes, &[Type::List], &["halves(", ")"], |_, v| {
+        let half = |n: &i64| (n % 2 == 0).then_some(n / 2);
+        Ok(V::Maybes(list(&v[0]).iter().map(half).collect()))
+    }),
+    (Type::Maybes, &[Type::Maybes], &["", ".sort()"], |_, v| {
+        let mut all = maybes(&v[0]).clone();
+        all.sort_unstable();
+        Ok(V::Maybes(all))
+    }),
+    (
+        Type::Maybes,
+        &[Type::Maybes],
+        &["", ".reverse()"],
+        |_, v| Ok(V::Maybes(maybes(&v[0]).iter().rev().copied().collect())),
+    ),
+    (Type::List, &[Type::Maybes], &["there(", ")"], |_, v| {
+        Ok(V::List(maybes(&v[0]).iter().flatten().copied().collect()))
+    }),
+    (Type::Int, &[Type::Maybes], &["", ".len"], |_, v| {
+        whole(Some(maybes(&v[0]).len() as i64))
+    }),
+    (
+        Type::Bool,
+        &[Type::Maybes, Type::Maybe],
+        &["", ".has(", ")"],
+        |_, v| Ok(V::Bool(maybes(&v[0]).contains(&maybe(&v[1])))),
+    ),
+    (
+        Type::Bool,
+        &[Type::Maybes, Type::Maybes],
+        &["(", " == ", ")"],
+        |_, v| same(&v[0], &v[1]),
+    ),
     (Type::Shape, &[Type::Int], &["Shape.Line(", ")"], |_, v| {
         Ok(V::Line(int(&v[0])))
     }),
@@ -571,6 +671,7 @@ impl Make {
             Type::Text => V::Text(words[self.random.below(words.len())].into()),
             Type::List => V::List((0..n.max(0)).collect()),
             Type::Maybe => V::Maybe((n > 0).then_some(n)),
+            Type::Maybes => V::Maybes((0..n.max(0)).map(|n| (n % 3 > 0).then_some(n)).collect()),
             Type::Shape => V::Dot,
             Type::Item => {
                 let form = FORMS.iter().find(|form| form.0 == Type::Item).unwrap();
@@ -979,6 +1080,10 @@ fn show(value: &Value) -> String {
         // On its own, neither `[]` nor `3` says that it's an `[int]` or an `int?`.
         V::List(all) => format!("list({all:?})"),
         V::Maybe(n) => format!("maybe({})", maybe(n)),
+        V::Maybes(all) => {
+            let all: Vec<String> = all.iter().map(maybe).collect();
+            format!("maybes([{}])", all.join(", "))
+        }
         V::Dot => "Shape.Dot".into(),
         V::Line(n) => format!("Shape.Line({n})"),
         V::Named(name, all, n) => format!("Shape.Named({name:?}, {all:?}, {})", maybe(n)),
@@ -1226,6 +1331,7 @@ impl Run {
         self.work += match value {
             V::Text(text) => text.len(),
             V::List(all) => all.len(),
+            V::Maybes(all) => all.len(),
             _ => 1,
         };
         if self.work > 200_000 {
@@ -1366,6 +1472,10 @@ impl Run {
             V::Text(text) => text.clone(),
             V::List(list) => all(list),
             V::Maybe(n) => maybe(n),
+            V::Maybes(all) => {
+                let all: Vec<String> = all.iter().map(maybe).collect();
+                all.join(",")
+            }
             V::Dot => "dot".into(),
             V::Line(n) => format!("line {n}"),
             V::Named(name, sides, n) => format!("{name} {} {}", all(sides), maybe(n)),
@@ -1380,6 +1490,7 @@ impl Run {
 const SHOW: &str = "\
 fn show_list(all: [int]) -> text { all.map(n => \"{n}\").join(\",\") }
 fn show_maybe(n: int?) -> text { if let there = n { \"{there}\" } else { \"nil\" } }
+fn show_maybes(all: [int?]) -> text { all.map(show_maybe).join(\",\") }
 fn show_shape(shape: Shape) -> text {
   return match shape {
     .Dot => \"dot\"
@@ -1443,6 +1554,7 @@ fn program(seed: u64) -> (String, Result<String, &'static str>) {
         .map(|at| match make.names[*at].0 {
             Type::List => format!("{{show_list(n{at})}}"),
             Type::Maybe => format!("{{show_maybe(n{at})}}"),
+            Type::Maybes => format!("{{show_maybes(n{at})}}"),
             Type::Shape => format!("{{show_shape(n{at})}}"),
             Type::Item => format!("{{show_item(n{at})}}"),
             _ => format!("{{n{at}}}"),

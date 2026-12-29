@@ -2082,22 +2082,12 @@ impl<'a> Checker<'a> {
                 .find(|value| !value.ty.is_wrong())
                 .map_or(Type::Wrong, |value| value.ty.open().0.clone()),
         };
-        if matches!(item, Type::Maybe(_)) || item == Type::Nil {
-            let missing = values
-                .iter()
-                .find(|value| matches!(value.kind, ExprKind::Nil));
-            let place = missing.or(values.first()).map_or(span, |value| value.span);
-            let shown = self.show(&Type::maybe(item.clone()));
-            let shown = if item == Type::Nil {
-                "nil".to_string()
-            } else {
-                shown
-            };
+        if item == Type::Nil {
             self.error(
-                "E018",
-                place,
-                format!("A list can't hold a `{shown}`"),
-                "leave it out, or use an `enum` or a record that says what is missing",
+                "E011",
+                values.first().map_or(span, |value| value.span),
+                "Nothing here says what else can be in this list",
+                "say it where the list goes, as in `let x: [int?] = ..`",
             );
             return wrong(span);
         }
@@ -2184,13 +2174,12 @@ impl<'a> Checker<'a> {
                 .map_or(Type::Wrong, |value| value.ty.open().0.clone())
         };
         let (key, value) = wanted.unwrap_or_else(|| (first(&keys), first(&values)));
-        if matches!(value, Type::Maybe(_)) || value == Type::Nil {
-            let shown = self.show(&value);
+        if value == Type::Nil {
             self.error(
-                "E018",
+                "E011",
                 values[0].span,
-                format!("A map can't hold a `{shown}`"),
-                "leave it out, because `m[key]` is `nil` then, or use an `enum` that says what is missing",
+                "Nothing here says what else can be in this map",
+                "say it where the map goes, as in `let x: [text: int?] = ..`",
             );
             return wrong(span);
         }

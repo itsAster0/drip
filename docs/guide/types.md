@@ -23,7 +23,7 @@ fn renamed(stop: Stop, name: text) -> Stop { Stop { ..stop, name } }
 - `key` names the field that tells records apart. There is one at most and it can't change. `stops.find(id)` looks it up. `first_name: text as "firstName"` has the second name in JSON, and so has a case: `AtRisk as "at_risk"`.
 - Fields with a default can be left out. `Stop { id, name }` is short for `Stop { id: id, name: name }`, also after `..stop`. On lines of their own, fields need no commas. `let { id, name } = stop` takes them out again.
 - In a `match`, `.Failed("")` fits only this value. `if let .Failed(why) = load { }` asks for one case. A branch that gives a value is one expression, or leaves with `return` or `fail`.
-- There is no `any`. A `T?` can't hold another `T?`. When something can be missing in two ways, two `else` in a row are often enough: one for `stops.find(id)`, one for its `note`. When others have to tell the two apart, make an `enum`.
+- There is no `any`. Lists and maps can hold a `T?`, as in `[int?]`. A `T??` is just a `T?`. When something can be missing in two ways, two `else` in a row are often enough: one for `stops.find(id)`, one for its `note`. When others have to tell the two apart, make an `enum`.
 
 ## Records are shared, lists are values
 
@@ -54,7 +54,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 `push` `insert` `remove` `clear` `len` `get` `find` `has` `count` `sum` `min` `max` `sort` `filter` `map` `slice` `join` `reverse`
 
 - `get` `find` `min` `max` give a `T?`, `count` an `int`, `sum` a number, `has` a `bool`. `sort` `filter` `map` `slice` `reverse` give a new list.
-- `xs[3]` is a bug when it isn't there, `xs.get(3)` gives a `T?`. `m["a"]` always gives a `V?`.
+- `xs[3]` is a bug when it isn't there, `xs.get(3)` gives a `T?`. `m["a"]` always gives a `V?`. In a `[text: int?]` that is `nil` for a `nil` too, and `m.has("a")` says if the key is there. `sort` puts `nil` first.
 - A map keeps its order. Its keys are `int`, `text`, an `enum` without values, or a `new` type of these.
 
 ## Time

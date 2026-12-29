@@ -98,7 +98,7 @@ impl Place {
             Place::Wait => "in what an `on` waits for",
             Place::Until => "in what `wait(until: ..)` waits for",
             Place::End => "in `always { }`",
-            Place::Kept | Place::IfKept(..) => "in a function that is kept in a value",
+            Place::Kept | Place::IfKept(..) => "in a kept function that gives a value",
             Place::OnChange => "in `on change`",
             Place::Always => "in an `always` block",
             Place::AtOnce => "in this answer, because the clock and random numbers answer at once",
@@ -158,7 +158,7 @@ impl Place {
                 "use a `state` and set it in an event, or write a function that works it out"
             }
             (Place::Kept | Place::IfKept(..), _) => {
-                "keep only what it needs, and call the function where that is used"
+                "call it before, and keep what it gives. Only a function that gives nothing, such as `() -> nil`, may do this when it's kept"
             }
             (Place::OnChange, _) => {
                 "work the value out where it's shown, or set it in the event that changes the other one"
@@ -232,6 +232,16 @@ struct Unit {
     needs: Vec<ScopeNeed>,
     /// Inputs that hold functions and are kept in a value, or given to a function that does.
     keeps: Vec<(usize, Option<(Id, usize)>)>,
+    /// Inputs that hold functions and are called, or given to a function that does.
+    runs: Vec<(usize, Option<(Id, usize)>)>,
+    /// What functions that give nothing take along of something that a plugin holds or that is connected.
+    taken: Vec<Taken>,
+}
+
+/// A name in a function that runs later, for something from outside of it.
+pub(super) struct Taken {
+    pub span: Span,
+    pub ty: Id,
 }
 
 /// What each function does, as the number of calls to the nearest place that does it.
@@ -239,6 +249,25 @@ struct Unit {
 pub(crate) struct Acts {
     units: Vec<Unit>,
     far: HashMap<(Id, Act), usize>,
+    given: Given,
+}
+
+/// What becomes of the functions that a `fn` gets, also in another one that it gives them to.
+#[derive(Default)]
+pub(crate) struct Given {
+    /// The inputs that are called before the call of their own function is over.
+    runs: HashSet<(Id, usize)>,
+    /// Those that end up in a value, or in a function that does.
+    keeps: HashSet<(Id, usize)>,
+}
+
+impl Given {
+    fn of<'u>(units: impl Iterator<Item = (Id, &'u Unit)> + Clone) -> Self {
+        Given {
+            runs: through(units.clone(), |unit| &unit.runs),
+            keeps: through(units, |unit| &unit.keeps),
+        }
+    }
 }
 
 /// The place of `.Slider` among the cases of `Role`.
@@ -268,6 +297,25 @@ fn each_direct<'t>(part: Part<'t>, f: &mut dyn FnMut(&'t Call, Span)) {
 pub(super) type Asks = (usize, Span, Id);
 
 impl Acts {
+    fn of(units: Vec<Unit>) -> Self {
+        Acts {
+            far: distances(&units),
+            given: Given::of(units.iter().enumerate()),
+            units,
+        }
+    }
+
+    /// What a function that is kept takes along, and the file.
+    pub(super) fn taken(&self) -> impl Iterator<Item = (usize, &Taken)> {
+        let all = self.units.iter();
+        all.flat_map(|unit| unit.taken.iter().map(|it| (unit.file, it)))
+    }
+
+    /// Whether this function calls what it gets for this input. Otherwise it only keeps it.
+    pub(super) fn runs(&self, id: Id, at: usize) -> bool {
+        self.given.runs.contains(&(id, at))
+    }
+
     pub(super) fn may_wait(&self, id: Id) -> bool {
         self.far.contains_key(&(id, Act::Wait))
             || self.units.get(id).is_some_and(|unit| {
@@ -338,6 +386,10 @@ struct Scan<'c, 'a, 't> {
     /// Each `always` that is right in the body of a function, by the address of its call, and the places of the others.
     placed: HashSet<usize>,
     misplaced: Vec<(usize, Span)>,
+    /// The functions around this place, from the one on that runs later.
+    later: Option<Vec<Span>>,
+    /// Nothing while not all bodies are known. Then a `fn` may do both with a function that it gets.
+    given: Option<&'c Given>,
     /// What each `wait(until: ..)` waits for: its steps, and whether it looks at something that others can change.
     untils: Vec<(Id, std::ops::Range<usize>, Span, bool)>,
 }
@@ -360,6 +412,8 @@ impl<'c, 'a> Scan<'c, 'a, 'c> {
             placed: HashSet::new(),
             misplaced: vec![],
             untils: vec![],
+            later: None,
+            given: None,
             single: false,
             small: false,
         }
@@ -578,21 +632,24 @@ impl<'t> Scan<'_, '_, 't> {
             ExprKind::Call(call) => return self.call(value, call, place),
             // Only its name, for `Permission.ask`.
             ExprKind::Fn(Target::Effect(..)) if value.ty == Type::Text => {}
-            // What a word makes is known to the engine, which runs its function later, as an event of its own.
-            ExprKind::Small { .. } | ExprKind::Fn(_) if place == Place::Word => {
-                let calls = std::mem::take(&mut self.calls);
-                self.function(value, Place::Event);
-                self.calls = calls;
-                return;
+            // What a word makes is known to the engine, which runs its function later, as an event of its own. Any other one that gives
+            // nothing may do as much, because whoever calls it needs a place for that.
+            ExprKind::Small { .. } | ExprKind::Fn(_)
+                if place == Place::Word || gives_nothing(&value.ty) =>
+            {
+                return self.later(value);
             }
             ExprKind::Small { .. } | ExprKind::Fn(_) => return self.function(value, Place::Kept),
             ExprKind::Local(id) if matches!(value.ty.open().0, Type::Fn(..)) => {
-                if self.bound.contains_key(id) {
+                if gives_nothing(&value.ty) && self.bound.contains_key(id) {
+                    self.later(value);
+                } else if self.bound.contains_key(id) {
                     self.function(value, Place::Kept);
                 } else if let Some(at) = self.input(*id) {
                     self.unit.keeps.push((at, None));
                 }
             }
+            ExprKind::Local(id) => self.takes(*id, span),
             ExprKind::Decl(id, scope) => {
                 if matches!(self.c.nodes[*id], Node::State(_)) {
                     self.step(Some(Act::Read), None, span, place);
@@ -649,12 +706,46 @@ impl<'t> Scan<'_, '_, 't> {
         (id < function.inputs.len()).then_some(id)
     }
 
+    /// A function that runs later, as a part of an event. So it may do what an event may.
+    fn later(&mut self, value: &'t Expr) {
+        let calls = std::mem::take(&mut self.calls);
+        let single = std::mem::replace(&mut self.single, false);
+        let later = self.later.replace(vec![]);
+        self.function(value, Place::Event);
+        (self.calls, self.single, self.later) = (calls, single, later);
+    }
+
+    /// Notes what a function that runs later takes along.
+    fn takes(&mut self, id: LocalId, span: Span) {
+        let Type::Named(ty, _) = self.locals[id].ty else {
+            return;
+        };
+        let given = self.locals[id].span;
+        let from = |around: &Span| around.start <= given.start && given.end <= around.end;
+        if self.later.as_ref().is_some_and(|it| !it.iter().any(from)) {
+            self.unit.taken.push(Taken { span, ty });
+        }
+    }
+
+    /// A call of a value whose type gives nothing. Nobody knows which function that is, so it counts as one that does all it may.
+    fn anything(&mut self, span: Span, place: Place) {
+        for act in [Act::Pause, Act::Wait, Act::Change] {
+            self.step(Some(act), None, span, place);
+        }
+    }
+
     /// A function that is called, or may be called, at this place.
     fn function(&mut self, value: &'t Expr, place: Place) {
         match &value.kind {
             ExprKind::Small { body, .. } => {
                 let small = std::mem::replace(&mut self.small, true);
+                if let Some(around) = &mut self.later {
+                    around.push(value.span);
+                }
                 self.function_body(body, place);
+                if let Some(around) = &mut self.later {
+                    around.pop();
+                }
                 self.small = small;
             }
             ExprKind::Fn(Target::Decl(id)) => self.reach(*id, value.span, place),
@@ -663,14 +754,22 @@ impl<'t> Scan<'_, '_, 't> {
                 if let Some(bound) = self.bound.get(id).copied() {
                     return self.function(bound, place);
                 }
-                let Some(at) = self.input(*id) else { return };
-                if let Place::IfKept(to, input) = place {
-                    self.unit.keeps.push((at, Some((to, input))));
-                    return;
+                let nothing = gives_nothing(&value.ty);
+                if let Some(at) = self.input(*id) {
+                    // A kept function that calls this one keeps it too.
+                    match place {
+                        Place::IfKept(to, input) => {
+                            self.unit.keeps.push((at, Some((to, input))));
+                        }
+                        Place::Event | Place::Kept => self.unit.keeps.push((at, None)),
+                        _ => self.unit.runs.push((at, None)),
+                    }
                 }
-                // Whoever uses a view decides what its events do. For a `fn` that counts at each call of it.
-                if !matches!(self.c.nodes[self.id], Node::Fn(_)) && gives_nothing(&value.ty) {
-                    self.step(Some(Act::Pause), None, value.span, place);
+                // For an input of a `fn` it counts at each call what the function there does.
+                let is_fn = matches!(self.c.nodes[self.id], Node::Fn(_));
+                let counts_there = is_fn && place == Place::Here && self.input(*id).is_some();
+                if nothing && !counts_there {
+                    self.anything(value.span, place);
                 }
             }
             ExprKind::Some(of) | ExprKind::Open(of) => self.function(of, place),
@@ -703,8 +802,13 @@ impl<'t> Scan<'_, '_, 't> {
                     self.function_block(&arm.body, place);
                 }
             }
-            // It comes out of a value, and what is kept there only works something out.
-            _ => self.value(value, place),
+            // It comes out of a value. What is kept there and gives a value only works something out.
+            _ => {
+                self.value(value, place);
+                if gives_nothing(&value.ty) {
+                    self.anything(value.span, place);
+                }
+            }
         }
     }
 
@@ -714,6 +818,29 @@ impl<'t> Scan<'_, '_, 't> {
         }
         if let Some(value) = &block.value {
             self.function(value, place);
+        }
+    }
+
+    /// A function that gives nothing and goes to an input of a `fn`. That one calls it, keeps it, or does both.
+    fn gives_away(&mut self, value: &'t Expr, to: (Id, usize), single: bool, place: Place) {
+        let own = match &value.kind {
+            ExprKind::Local(id) if !self.bound.contains_key(id) => self.input(*id),
+            _ => None,
+        };
+        if let Some(own) = own {
+            self.unit.runs.push((own, Some(to)));
+            self.unit.keeps.push((own, Some(to)));
+        }
+        let runs = self.given.is_none_or(|it| it.runs.contains(&to));
+        let keeps = self.given.is_none_or(|it| it.keeps.contains(&to));
+        if runs && (own.is_none() || place != Place::Here) {
+            let before = self.single;
+            self.single |= single;
+            self.function(value, place);
+            self.single = before;
+        }
+        if keeps || !runs {
+            self.value(value, place);
         }
     }
 
@@ -750,7 +877,10 @@ impl<'t> Scan<'_, '_, 't> {
                 self.asks(*id, *at, span, place);
             }
             Target::Value(value) => {
-                self.values(call, place);
+                // Nobody knows what it does with a function that it gets, so that one has to be as good as one that is kept.
+                for input in call.inputs.iter().flatten() {
+                    self.value(input, place);
+                }
                 self.function(value, place);
             }
             Target::Scope(id, _) => {
@@ -812,7 +942,8 @@ impl<'t> Scan<'_, '_, 't> {
         self.calls.pop();
     }
 
-    /// Inputs of something that isn't a declaration with a body. Functions among them are called.
+    /// Inputs of something that isn't a declaration with a body. Functions among them are called right there, as the block of
+    /// `Camera.open` is.
     fn values(&mut self, call: &'t Call, place: Place) {
         for input in call.inputs.iter().flatten() {
             if matches!(input.ty.open().0, Type::Fn(..) | Type::View) {
@@ -864,23 +995,32 @@ impl<'t> Scan<'_, '_, 't> {
                 self.function(input, Place::Draw);
             } else if !matches!(ty.open().0, Type::Fn(..)) {
                 self.value(input, place);
-            } else if is_word
-                || !is_fn && gives_nothing(ty)
-                || id == c.known.own_event
-                || id == c.known.earlier
-            {
-                // It runs later, as an event of its own.
-                let calls = std::mem::take(&mut self.calls);
-                self.function(input, Place::Event);
-                self.calls = calls;
+            } else if is_word {
+                self.later(input);
+            } else if gives_nothing(ty) {
+                let own_event = id == c.known.own_event || id == c.known.earlier;
+                if is_fn && !own_event {
+                    self.gives_away(input, (id, at), function.kind == FnKind::Single, place);
+                } else {
+                    // It runs later, as an event of its own.
+                    self.value(input, place);
+                }
             } else {
                 let single = self.single;
                 self.single |= function.kind == FnKind::Single;
                 self.function(input, place);
                 self.single = single;
-                if is_fn {
+                // `() -> T` can be a function that gives nothing.
+                if is_fn && !gives_nothing(&input.ty) {
                     self.function(input, Place::IfKept(id, at));
                 }
+            }
+        }
+        // A `T` that is nothing: inside, nobody sees that a `() -> T` in a value may do something.
+        if call.of.contains(&Type::Nil) {
+            let mut inputs = call.inputs.iter().flatten();
+            if inputs.any(|input| c.holds_an_event(&input.ty)) {
+                self.anything(span, place);
             }
         }
         for (_, value) in &call.looks {
@@ -923,6 +1063,14 @@ impl<'t> Scan<'_, '_, 't> {
 
     /// Everything of one declaration.
     fn decl(&mut self, decl: &'t Decl) {
+        self.whole(decl);
+        // What a word makes is known to the engine, which runs its function later.
+        if matches!(&decl.kind, DeclKind::Fn(it) if it.kind == FnKind::Word) {
+            self.unit.keeps.clear();
+        }
+    }
+
+    fn whole(&mut self, decl: &'t Decl) {
         let one = |c: &mut Self, body: &'t Option<Body>, place| {
             if let Some(body) = body {
                 c.body(body, place);
@@ -1049,7 +1197,8 @@ impl<'t> Scan<'_, '_, 't> {
     }
 }
 
-fn gives_nothing(ty: &Type) -> bool {
+/// A function of this type may do what an event may: change state, pause and use effects. Any other one only works something out.
+pub(super) fn gives_nothing(ty: &Type) -> bool {
     match ty.open().0 {
         Type::Fn(_, result) => match &**result {
             Type::OrError(of, _) => **of == Type::Nil,
@@ -1060,6 +1209,38 @@ fn gives_nothing(ty: &Type) -> bool {
 }
 
 impl Checker<'_> {
+    /// Whether a value of this type, which is no function itself, can have one in it that gives nothing.
+    fn holds_an_event(&self, ty: &Type) -> bool {
+        let (mut left, mut seen) = (vec![ty.clone()], HashSet::new());
+        let mut first = true;
+        while let Some(ty) = left.pop() {
+            if gives_nothing(&ty) && !std::mem::take(&mut first) {
+                return true;
+            }
+            first = false;
+            match &ty {
+                Type::List(of) | Type::Maybe(of) | Type::Private(of) | Type::Map(_, of) => {
+                    left.push((**of).clone());
+                }
+                Type::Named(id, of) if seen.insert(*id) => {
+                    left.extend(of.iter().cloned());
+                    match &self.decls[*id].kind {
+                        DeclKind::Record { fields, .. } => {
+                            left.extend(fields.iter().map(|it| it.ty.fill(*id, of)));
+                        }
+                        DeclKind::Enum { cases, .. } => {
+                            let values = cases.iter().flat_map(|case| &case.values);
+                            left.extend(values.map(|(_, ty)| ty.fill(*id, of)));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Works out what this function does, also when not all bodies were checked. Those that it reaches are checked now.
     pub fn does_alone(&mut self, id: Id) {
         let units = self.decls.iter().map(|it| Unit {
@@ -1081,10 +1262,7 @@ impl Checker<'_> {
             );
             units[at] = unit;
         }
-        self.acts = Acts {
-            far: distances(&units),
-            units,
-        };
+        self.acts = Acts::of(units);
         let (pauses, changes) = (self.does(id, Act::Pause), self.does(id, Act::Change));
         if let DeclKind::Fn(function) = &mut self.decls[id].kind {
             function.does.pauses = pauses;
@@ -1092,13 +1270,35 @@ impl Checker<'_> {
         }
     }
 
+    /// What each `fn` does with the functions that it gets. The others don't matter for that.
+    fn what_is_given(&self) -> Given {
+        let takes_one = |id: &Id| match &self.decls[*id].kind {
+            DeclKind::Fn(it) => {
+                let mut inputs = it.inputs.iter();
+                inputs.any(|it| matches!(it.ty.open().0, Type::Fn(..)))
+            }
+            _ => false,
+        };
+        let units: Vec<(Id, Unit)> = (0..self.decls.len())
+            .filter(takes_one)
+            .map(|id| {
+                let mut scan = Scan::new(self, id);
+                scan.decl(&self.decls[id]);
+                (id, scan.unit)
+            })
+            .collect();
+        Given::of(units.iter().map(|(id, unit)| (*id, unit)))
+    }
+
     pub(super) fn what_it_does(&mut self) {
         let mut undone = vec![];
         let mut unsaid = vec![];
         let (mut misplaced, mut untils) = (vec![], vec![]);
         let mut units = vec![];
+        let given = self.what_is_given();
         for id in 0..self.decls.len() {
             let mut scan = Scan::new(self, id);
+            scan.given = Some(&given);
             scan.decl(&self.decls[id]);
             undone.extend(scan.undone);
             unsaid.extend(scan.unsaid);
@@ -1106,10 +1306,7 @@ impl Checker<'_> {
             untils.extend(scan.untils);
             units.push(scan.unit);
         }
-        self.acts = Acts {
-            far: distances(&units),
-            units,
-        };
+        self.acts = Acts::of(units);
         self.forbidden();
         self.undone_for_others(unsaid);
         self.ends_and_waits(misplaced, untils);
@@ -1193,7 +1390,7 @@ impl Checker<'_> {
     // What isn't allowed.
 
     fn forbidden(&mut self) {
-        let keeps = self.kept_inputs();
+        let keeps = &self.acts.given.keeps;
         let mut found = vec![];
         for unit in &self.acts.units {
             // The language is right about itself, and in it empty bodies do the work.
@@ -1228,7 +1425,7 @@ impl Checker<'_> {
         }
         // One error for a place is enough.
         let mut told = found.iter().map(|it| (it.0, it.1)).collect();
-        for (step, act, worker) in self.kept_for_workers(&keeps, &mut told) {
+        for (step, act, worker) in self.kept_for_workers(keeps, &mut told) {
             let name = step.name.clone();
             found.push((
                 step.file,
@@ -1294,7 +1491,7 @@ impl Checker<'_> {
         }
     }
 
-    /// A function that is kept in a value may use state, since it's called while drawing or in an event. A worker gets to it through what it
+    /// A kept function that gives a value may use state, since it's called while drawing or in an event. A worker gets to it through what it
     /// calls and each `let` of a file, and nobody knows which one it calls. So all of them have to be as good as the worker itself.
     fn kept_for_workers(
         &self,
@@ -1308,7 +1505,9 @@ impl Checker<'_> {
             let (mut seen, mut left) = (HashSet::from([worker]), vec![worker]);
             while let Some(id) = left.pop() {
                 let unit = &self.acts.units[id];
-                for step in unit.steps.iter().filter(|it| it.place != Place::Build) {
+                // It can call no function that gives nothing.
+                let runs = |it: &&Step| !matches!(it.place, Place::Build | Place::Event);
+                for step in unit.steps.iter().filter(runs) {
                     let value = (step.state).filter(|&it| matches!(self.nodes[it], Node::Let(_)));
                     let next = step.to.into_iter().chain(value);
                     left.extend(next.filter(|&it| seen.insert(it)));
@@ -1431,28 +1630,6 @@ impl Checker<'_> {
             }
         }
         None
-    }
-
-    /// Inputs with functions that end up in a value.
-    fn kept_inputs(&self) -> HashSet<(Id, usize)> {
-        let mut kept = HashSet::new();
-        loop {
-            let before = kept.len();
-            for (id, unit) in self.acts.units.iter().enumerate() {
-                // What a word makes is known to the engine, which runs its function later.
-                if matches!(self.nodes[id], Node::Fn(it) if it.kind == FnKind::Word) {
-                    continue;
-                }
-                for (at, via) in &unit.keeps {
-                    if via.is_none_or(|via| kept.contains(&via)) {
-                        kept.insert((id, *at));
-                    }
-                }
-            }
-            if before == kept.len() {
-                return kept;
-            }
-        }
     }
 
     // Scopes.
@@ -2081,6 +2258,27 @@ impl Checker<'_> {
                 "leave out one of them, or put it on a part inside this one",
             )
             .note(file, place, "the first one is here");
+        }
+    }
+}
+
+/// The inputs for which this happens, also in another function that gets them.
+fn through<'u>(
+    units: impl Iterator<Item = (Id, &'u Unit)> + Clone,
+    own: impl Fn(&Unit) -> &[(usize, Option<(Id, usize)>)],
+) -> HashSet<(Id, usize)> {
+    let mut all = HashSet::new();
+    loop {
+        let before = all.len();
+        for (id, unit) in units.clone() {
+            for (at, via) in own(unit) {
+                if via.is_none_or(|via| all.contains(&via)) {
+                    all.insert((id, *at));
+                }
+            }
+        }
+        if before == all.len() {
+            return all;
         }
     }
 }

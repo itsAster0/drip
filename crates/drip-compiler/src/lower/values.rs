@@ -3,6 +3,14 @@
 use super::*;
 use drip_code::border::Value;
 
+/// The type for a comparison. Whether something is `nil` can be told without comparing what is inside, so also for a function.
+pub(super) fn as_nil(side: &Expr, ty: Type) -> Type {
+    match side.kind {
+        ExprKind::Nil => Type::Nil,
+        _ => ty,
+    }
+}
+
 impl<'t> Lower<'t> {
     pub(super) fn own_mistake(&mut self, span: Span, what: &str) {
         self.error(
@@ -303,6 +311,7 @@ impl<'t> Lower<'t> {
                 let (l, r) = (self.ty(&left.ty), self.ty(&right.ty));
                 let both = self.operands(&[(left, &l), (right, &r)]);
                 let [a, b] = <[_; 2]>::try_from(both).expect("two went in");
+                let (l, r) = (as_nil(left, l), as_nil(right, r));
                 self.sign(*with, (a, &l), (b, &r), &ty)
             }
             ExprKind::Range(from, to) => {
@@ -680,7 +689,7 @@ impl<'t> Lower<'t> {
     // Signs.
 
     /// The `bool` for which of two blocks a test goes to.
-    fn truth(&mut self, test: impl FnOnce(&mut Self, BlockId, BlockId)) -> Vec<Slot> {
+    pub(super) fn truth(&mut self, test: impl FnOnce(&mut Self, BlockId, BlockId)) -> Vec<Slot> {
         self.joined(&Type::Bool, |lower, out, done| {
             let (yes, no) = (lower.block(), lower.block());
             test(lower, yes, no);
@@ -708,6 +717,19 @@ impl<'t> Lower<'t> {
             } else {
                 self.act(Op::Not, Raw::Bool, &[same])
             }];
+        }
+        if let Type::Maybe(of) = l
+            && let Some((name, [first, second])) = match with {
+                Sign::Less => Some(("less_nil", [&left, &right])),
+                Sign::LessEqual => Some(("less_equal_nil", [&left, &right])),
+                Sign::More => Some(("less_nil", [&right, &left])),
+                Sign::MoreEqual => Some(("less_equal_nil", [&right, &left])),
+                _ => None,
+            }
+        {
+            // Only for a `T` that is a `T?`.
+            let slots = [&first[..], second].concat();
+            return self.call_language(name, &[(**of).clone()], slots, &Type::Bool);
         }
         let ([a], [b]) = (&*left, &*right) else {
             // One of them never gives a value.

@@ -8,7 +8,7 @@
 //! It says something only where it's certain that both are the same field: the same names, or a name that was given to the
 //! same record and can't change. An answer of `if` counts, but not what its condition asked about.
 
-use super::does::{Act, each_call, is_state};
+use super::does::{Act, each_call, gives_nothing, is_state};
 use super::walk::{Part, in_expr};
 use super::{Checker, Node, needed_first};
 use crate::error::{Note, Span};
@@ -280,6 +280,15 @@ impl<'t> Follow<'_, '_, 't> {
         self.env = env;
     }
 
+    /// A function that is kept. Only one that gives nothing can pause, and it runs later.
+    fn kept(&mut self, function: &'t Expr) {
+        if let ExprKind::Small { body, .. } = &function.kind
+            && gives_nothing(&function.ty)
+        {
+            self.event(body);
+        }
+    }
+
     fn set(&mut self, to: &'t Expr, with: bool, reads: Vec<Read>, span: Span) {
         // `balance -= 100` reads and writes at once.
         let shared = is_state(to, self.locals);
@@ -429,6 +438,9 @@ impl<'t> Follow<'_, '_, 't> {
     fn value(&mut self, value: &'t Expr) -> Vec<Read> {
         match &value.kind {
             ExprKind::Local(id) if self.locals[*id].kind != LocalKind::State => {
+                if let Some(bound) = self.bound.get(id).copied() {
+                    self.kept(bound);
+                }
                 return self.env.reads.get(id).cloned().unwrap_or_default();
             }
             ExprKind::Call(call) => return self.call(value, call),
@@ -443,7 +455,10 @@ impl<'t> Follow<'_, '_, 't> {
                 self.env.join(good);
                 return reads;
             }
-            ExprKind::Small { .. } | ExprKind::Fn(_) => return vec![],
+            ExprKind::Small { .. } | ExprKind::Fn(_) => {
+                self.kept(value);
+                return vec![];
+            }
             ExprKind::If {
                 branches,
                 otherwise,
@@ -591,6 +606,8 @@ impl<'t> Follow<'_, '_, 't> {
                     }
                     // An input that is a function: only its callers know, and it can wait.
                     ExprKind::Local(id) if *id < self.inputs => self.pause(span, None),
+                    // Nobody knows which function it is, and one that gives nothing can wait.
+                    _ if gives_nothing(&to.ty) => self.pause(span, None),
                     _ => {}
                 }
                 reads
@@ -647,13 +664,19 @@ impl<'t> Follow<'_, '_, 't> {
             ExprKind::Local(id) => match self.bound.get(id).copied() {
                 Some(bound) => self.run(bound, span),
                 None => {
-                    if *id < self.inputs {
+                    if *id < self.inputs || gives_nothing(&function.ty) {
                         self.pause(span, None);
                     }
                     vec![]
                 }
             },
-            _ => self.value(function),
+            _ => {
+                let reads = self.value(function);
+                if gives_nothing(&function.ty) {
+                    self.pause(span, None);
+                }
+                reads
+            }
         }
     }
 
@@ -673,7 +696,7 @@ impl<'t> Follow<'_, '_, 't> {
             if let Some(input) = input {
                 if !matches!(input.ty.open().0, Type::Fn(..) | Type::View) {
                     reads = self.value(input);
-                } else if runs {
+                } else if runs && (c.acts.runs(id, at) || !gives_nothing(&input.ty)) {
                     functions.push((at, input));
                 } else if let ExprKind::Small { body, .. } = &input.kind {
                     self.event(body);
