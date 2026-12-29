@@ -9,6 +9,7 @@ rustup target add armv7-linux-androideabi 2> /dev/null
 cargo check -p drip-android --quiet --target armv7-linux-androideabi
 # Only the program `drip` may use a crate from outside. The phone's library, what it shares with `drip`, and the server have none.
 if cargo tree --workspace --exclude drip -e normal,build --prefix none | grep -v -e '^drip-' -e '^$'; then echo "Something other than the program drip uses a crate from outside"; exit 1; fi
+if cargo tree -p drip-android -e normal,build --prefix none | grep '^drip-compiler '; then echo "The phone's library contains the compiler"; exit 1; fi
 # Only the command measures what runs take.
 if cargo tree -p drip-android -e normal,features | grep 'feature "profile"'; then echo "The phone's library has the profiler in it"; exit 1; fi
 # Neither does it have what `drip look` asks.
