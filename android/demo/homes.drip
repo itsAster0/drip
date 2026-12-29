@@ -1,0 +1,36 @@
+// A widget on the home screen: two scenes, a part that runs something and one that opens a link.
+use widgets
+
+saved taps = 0
+saved name = "Physics"
+state drawn = 0
+
+widget Next("Next class", width: 200, height: 100) { place =>
+  drawn += 1
+  if name == "" { fail("nothing to show") }
+  let now = Clock.now()
+  return [
+    widgets.Scene { from: now, show: Card(name, place.dark) },
+    widgets.Scene { from: now + 3s, show: Card("Later", place.dark) }
+  ]
+}
+
+view Card(title: text, dark: bool) {
+  column(width: 1000, height: 1000, fill: if dark { #0000C0 } else { #00C000 }) {
+    row(width: 100, height: 50, fill: #C00000, mark: widgets.presses("more")) { text("More") }
+    text("{title} {taps}")
+  }
+}
+
+on Widgets.pressed { press =>
+  if press.widget == Next.name && press.button == "more" { taps += 1 }
+}
+
+screen Home() {
+  text("taps {taps}")
+  text("drawn {drawn}")
+  button("Chemistry") { name = "Chemistry" }
+  button("Nothing") { name = "" }
+}
+
+fn main() { open(Home()) }

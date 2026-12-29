@@ -1,0 +1,5 @@
+<!-- `${name}` -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="${width}dp"
+    android:minHeight="${height}dp" android:minResizeWidth="40dp" android:minResizeHeight="40dp"
+    android:resizeMode="horizontal|vertical" android:updatePeriodMillis="0" android:widgetCategory="home_screen"
+    android:initialLayout="@layout/drip_widget_first" />

@@ -144,7 +144,7 @@ internal fun World.system(vararg buttons: String) {
     runner.uiAutomation.waitForIdle(500, 10_000)
 }
 
-private val World.scheduler get() = activity.getSystemService(JobScheduler::class.java)
+internal val World.scheduler get() = activity.getSystemService(JobScheduler::class.java)
 
 /** What Android has planned for this job. */
 internal fun World.planned(name: String, app: String = "wakes") = scheduler.allPendingJobs.filter { it.extras.getString("job") == "$app.$name" }

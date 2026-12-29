@@ -1,0 +1,75 @@
+use widgets
+
+type Class { key id: int, course: text, room: text, from: time, ends: time }
+
+saved here = 0
+state broken = false
+state drawn = 0
+
+fn day() -> time {
+  let at = "2026-12-29T08:00:00Z".time() else { return Clock.now() }
+  return at
+}
+
+fn classes() -> [Class] {
+  [
+    Class { id: 1, course: "Physics", room: "AB1 204", from: day(), ends: day() + 1h },
+    Class { id: 2, course: "Chemistry", room: "CB 12", from: day() + 2h, ends: day() + 3h }
+  ]
+}
+
+widget NextClass("Next class", width: 250) { place =>
+  drawn += 1
+  if broken { fail("no classes today") }
+  let all = classes()
+  return [
+    widgets.Scene { from: all[0].from, show: ClassCard(all[0], place.dark) },
+    widgets.Scene { from: all[0].ends, show: ClassCard(all[1], place.dark) }
+  ]
+}
+
+view ClassCard(it: Class, dark: bool) {
+  column(mark: widgets.opens("class/{it.id}"), width: 200, height: 100) {
+    text(it.course)
+    text("{it.room}, {here} there")
+    if dark { text("good night") }
+    row(mark: widgets.presses("here {it.id}")) { text("I'm here") }
+  }
+}
+
+on Widgets.pressed { press =>
+  if press.widget == NextClass.name && press.button.starts("here ") { here += 1 }
+}
+
+fn main() { }
+
+test "it shows each class when it's its time" {
+  widgets.place(NextClass) else { return check(false) }
+  check(widgets.words(NextClass, day()) == "Physics, AB1 204, 0 there, I'm here")
+  check(widgets.words(NextClass, day() + 1h) == "Chemistry, CB 12, 0 there, I'm here")
+}
+
+test "a tap runs something, and the next picture shows it" {
+  widgets.place(NextClass) else { return check(false) }
+  check(widgets.tap(NextClass, "I'm here", day()))
+  check(here == 1)
+  NextClass.run() else { return check(false) }
+  check(widgets.words(NextClass, day()) == "Physics, AB1 204, 1 there, I'm here")
+  check(!widgets.tap(NextClass, "You're here", day()))
+}
+
+test "nothing runs when none is on the home screen" {
+  NextClass.run() else { return check(false) }
+  check(drawn == 0)
+  check(widgets.words(NextClass, day()) == nil)
+}
+
+test "the last picture stays when it fails" {
+  widgets.place(NextClass, dark: true) else { return check(false) }
+  broken = true
+  NextClass.run() else why {
+    check(why.message == "no classes today")
+    return check(widgets.words(NextClass, day()) == "Physics, AB1 204, 0 there, good night, I'm here")
+  }
+  check(false)
+}

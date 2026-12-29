@@ -14,6 +14,7 @@ Jobs at a moment, notifications, links to a place in the app and files chosen or
 | [`background`](#jobs-at-a-moment) | Works |
 | [`notices`](#notifications) | Works |
 | [`links`](#links) | Works |
+| [`widgets`](widgets.md) | Works |
 | [`downloads`](#downloads) | Works |
 | [`clipboard`](#clipboard) | Works |
 | [`apps`](#other-apps) | Works |

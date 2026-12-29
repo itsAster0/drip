@@ -247,6 +247,16 @@ const SPECS: &[Spec] = &[
         extras: &[],
         notes: &[],
     },
+    Spec {
+        name: "widgets",
+        about: "Widgets on the home screen, drawn from ordinary views",
+        deps: &[],
+        extras: &[],
+        notes: &[
+            "Needs an Application class implementing Home (see docs/native.md)",
+            "The build has to compile out/native/res with aapt2",
+        ],
+    },
 ];
 
 /// Historical renames: `(old_name, new_name)`. Empty today; kept in `Catalog` so renames are handled cleanly.

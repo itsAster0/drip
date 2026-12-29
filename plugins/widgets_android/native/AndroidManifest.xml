@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <service android:name="plugin.widgets_android.DrawService" android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+    <service android:name="plugin.widgets_android.PressService" android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+    <receiver android:name="plugin.widgets_android.Pressed" android:exported="false" />
+    <receiver android:name="plugin.widgets_android.Turns" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.TIME_SET" />
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        <action android:name="android.intent.action.LOCALE_CHANGED" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

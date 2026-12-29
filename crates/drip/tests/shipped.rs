@@ -120,3 +120,8 @@ fn a_table_says_why_a_type_does_not_fit() {
 fn a_view_is_drawn_off_the_screen() {
     passes("still", &["app.drip"], &[], 5);
 }
+
+#[test]
+fn a_widget_shows_its_scenes() {
+    passes("widgets", &["app.drip"], &["widgets"], 4);
+}

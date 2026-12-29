@@ -12,7 +12,7 @@ later breaks no code.
 | The web, desktop | [Other screens](#other-screens) | The same |
 | Build targets | [`--target`](#targets) | See [next](#next) |
 | More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
-| Widgets and the lock screen | [A proposal](widgets.md) for the home screen | The owner's answers |
+| The lock screen, and [more for widgets](widgets.md#why-like-this) | Widgets on the home screen are there | An app that needs it |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
 | Relative time in words (`ago(when)`) | `"5 minutes ago"` | A plugin, because it needs translations ([languages](languages.md#later-or-in-a-plugin)) |
 | Passing or storing a `Source<T>` as a value | `fn show_status(s: Source<T>)` | A local `let s = seats(bus)` works; dynamic source values wait for an app that needs them |
@@ -236,8 +236,8 @@ wrong. The code here is only an example of how it could look.
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
 | 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | The plugin [`form`](forms.md) | Nothing new. The review is a screen that shows the record before it's sent |
 | 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | Nothing: [an app writes it](arrive.md#what-must-not-be-sent-twice). [Calls that have to arrive](arrive.md) are the other case, where a repeat is safe |
-| 8 | Widgets | The next class on the home screen | Views and looks | "Widgets and the lock screen" [above](#after-version-1): a renderer for the few parts that Android allows there |
-| 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | A renderer that can draw off the screen |
+| 8 | Widgets | The next class on the home screen | Views and looks | Nothing: [`widgets`](widgets.md) |
+| 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | PNG works with [`still`](widgets.md#a-view-as-a-picture). PDF is open |
 | 10 | Links to a place in the app | A notification opens one mark. A friend opens a shared timetable | `go(Detail(item))` with typed inputs, scopes | Nothing: [`links`](phone.md#links) makes them from a screen's inputs, and checks the account when one is opened |
 | 11 | Gestures that work together | A week that is swiped while attendance is fetched | [Behaviours](spec.md#behaviours), and the renderer moves what a finger holds | A pager in the renderer's contract that says where it came to rest |
 | 12 | Many reads with a limit | Wrapped, or the attendance history of ten courses | [`together`](spec.md#several-things-at-once), scopes that cancel | A function in the library, in Drip alone |
@@ -259,7 +259,7 @@ What each has to get right:
 7. There are three answers: confirmed, rejected and **not known**. It's written down before it is sent. After "not known", the app
    looks at the server's list and never sends again by itself. If it can't tell, the student sees that and decides. One empty
    list doesn't mean that it was rejected.
-8. A build error names a part that a widget can't show. The widget and the app use the same function for what comes next.
+8. A part that a widget can't show stops its drawing, and the last picture stays. The widget and the app use the same function for what comes next.
 9. The picture gets only the data chosen for it, so nothing hidden is in it or in what a screen reader reads. A `private` value
    can't be in one.
 10. A link holds no name or number of a student that others could read. If it is for another account, it says so and shows nothing

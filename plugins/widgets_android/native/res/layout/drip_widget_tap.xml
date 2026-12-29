@@ -1,0 +1,6 @@
+<!-- The outer one has the place as its padding, because Android lets nobody move a part of a widget. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/drip_widget_place"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+  <FrameLayout android:id="@+id/drip_widget_tap" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:background="?android:attr/selectableItemBackground" />
+</FrameLayout>

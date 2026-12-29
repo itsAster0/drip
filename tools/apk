@@ -45,7 +45,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans"
+  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/sounds* plugins/audio* plugins/sensors* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/sockets* plugins/unlock* plugins/camera $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
@@ -57,6 +57,7 @@ if [ "$kind" != release ]; then
   cp -r plugins/html.drip plugins/pictures.drip plugins/share.drip plugins/lines.drip \
     plugins/background.drip plugins/background_android plugins/outbox.drip \
     plugins/notices.drip plugins/notices_android \
+    plugins/widgets.drip plugins/widgets_android \
     plugins/links.drip plugins/links_android \
     plugins/downloads.drip plugins/downloads_android \
     plugins/http_android plugins/share_android out/apps/plugins
@@ -86,6 +87,8 @@ if [ "$kind" != release ]; then
   rm -rf out/updates && mkdir -p out/updates
   cp -r out/apps/*.drip out/apps/plugins out/updates
   for plugin in out/apps/plugins/*; do echo "use $(basename "$plugin" .drip)"; done >> out/updates/app.drip
+  # Its widget has to be in the manifest.
+  echo "use homes" >> out/updates/app.drip
   cp android/demo/updates/1.drip $all
 fi
 manifest=android/demo/AndroidManifest.xml
@@ -98,6 +101,9 @@ if [ "$kind" != release ]; then
 fi
 "$drip" native $all out/native $manifest
 manifest=out/native/AndroidManifest.xml
+# Pictures, layouts and the like of the plugins.
+res=
+if [ -d out/native/res ]; then res=out/native/res.zip; "$tools/aapt2" compile --dir out/native/res -o $res; fi
 
 if [ "$kind" = release ]; then edits=; else edits=1; fi
 EDITS=$edits DRIP_PLUGINS="$PWD/out/native/rust/plugins.rs" tools/android-library $target > out/library.txt &
@@ -110,7 +116,7 @@ wait $library
 cat out/library.txt
 
 # The plugins that bring something into the manifest, and what: nothing of it may be in an app that doesn't use them. The APK of the tests uses all.
-brings="plugin.camera drip.camera.files plugin.sockets_android plugin.unlock_android permission.USE_BIOMETRIC plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION plugin.battery_android plugin.network_android permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.apps_android plugin.clipboard_android plugin.switches_android plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE plugin.counts_android"
+brings="plugin.camera drip.camera.files plugin.sockets_android plugin.unlock_android permission.USE_BIOMETRIC plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION plugin.battery_android plugin.network_android permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.apps_android plugin.clipboard_android plugin.switches_android plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.widgets_android plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE plugin.counts_android"
 traces() { # apk: which of these are in it. The classes are looked up before R8 gives them other names
   { "$tools/aapt2" dump xmltree --file AndroidManifest.xml "out/$1.apk"; unzip -l out/demo.jar | tr / .; } > out/traces
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done
@@ -164,11 +170,11 @@ if [ "$kind" = release ]; then
   "$profgen" bin out/ahead-small.txt --apk out/ahead.zip --output out/release-assets/dexopt/baseline.prof \
     --output-meta out/release-assets/dexopt/baseline.profm
   rm -rf out/phone out/phone.apk
-  pack release $manifest out/release-dex "out/$kind-assets" out
+  pack release $manifest out/release-dex "out/$kind-assets" out $res
   unzip -p out/release.apk classes.dex | grep -aFq 'Ldrip/plugin/ActivityReply;' || { echo "ActivityReply lost its name"; exit 1; }
   if [ -z "$target" ]; then
     mkdir -p out/phone/lib && cp -r out/lib/arm64-v8a out/phone/lib
-    pack phone $manifest out/release-dex "out/$kind-assets" out/phone
+    pack phone $manifest out/release-dex "out/$kind-assets" out/phone $res
   fi
   [ -z "$(traces release)" ] || { echo "nobody uses these, and they are in the release:" $(traces release); exit 1; }
   wc -c out/release-dex/classes.dex out/release.apk
@@ -180,7 +186,7 @@ else
   # Not `debuggable`: Android would never compile it, and the tests would see a list that lags as on no phone.
   cp -r out/apps/sounds "out/$kind-assets"
   printf broken > "out/$kind-assets/sounds/broken.wav"
-  pack demo $manifest out/debug-dex "out/$kind-assets" out
+  pack demo $manifest out/debug-dex "out/$kind-assets" out $res
   [ "$(echo $(traces demo))" = "$brings" ] || { echo "of $brings the demo only has" $(traces demo); exit 1; }
   # The tests may use what is `internal` in the renderer.
   friends="-Xfriend-paths=out/demo.jar"

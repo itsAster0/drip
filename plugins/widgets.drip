@@ -1,0 +1,125 @@
+// Widgets on the home screen. `widgets_android` puts them there, and docs/widgets.md says why they are like this.
+
+/// What a widget shows from this moment on, until the next one begins.
+pub type Scene { from: time, show: view }
+
+/// Where a widget is drawn: its size in units, and whether the phone is in dark mode.
+pub type Place { width: num, height: num, dark: bool }
+
+/// What `widget` makes. `NextClass.name` is the name to draw it again by, and a test can call `NextClass.run()`.
+pub type Widget { name: text, title: text, width: num, height: num, run: () -> nil! }
+
+/// `widget NextClass("Next class", width: 250, height: 110) { [widgets.Scene { from: Clock.now(), show: Card(next) }] }`. The user finds it under
+/// this title, and it starts about this large. The block says what it shows, for each size and for light and dark, which are its input. It runs
+/// only while such a widget is on the home screen: when the user leaves the app, after a job, when the last scene begins, and when somebody
+/// puts it there or makes it larger. When it fails, the last picture stays.
+pub word fn widget(
+  name: text
+  title: text
+  width: num = 180
+  height: num = 110
+  scenes: (Place) -> [Scene]!
+) -> Widget {
+  Widget { name, title, width, height, run: () => draw(name, scenes) }
+}
+
+/// One scene as a picture.
+pub type Picture { place: Place, from: time, image: Image, words: text, taps: [Tap] }
+
+/// A part of a picture that the user can tap, and what a screen reader says about it. `mark` comes from `opens` or `presses`.
+pub type Tap { mark: text, words: text, x: num, y: num, width: num, height: num }
+
+/// The `widget` is its name, and `button` what `presses` got.
+pub type Press { widget: text, button: text }
+
+pub effect Widgets {
+  /// Draws this widget again soon, such as after news from a server. Without one on the home screen, nothing happens.
+  draw(name: text)
+  /// What pictures of this widget are needed for. There are none without one on the home screen.
+  places(name: text) -> [Place]
+  /// Puts them there in the place of those before.
+  put(name: text, pictures: [Picture]) -> nil!
+  /// The user tapped a part with `presses`. The app doesn't open for that, and the widgets are drawn again after it.
+  on pressed: Press
+}
+
+/// For the `mark` of a part: a tap on it opens this link, from the plugin `links`. A tap beside all marks opens the app.
+pub fn opens(link: text) -> text { "opens {link}" }
+
+/// For the `mark` of a part: a tap on it is an `on Widgets.pressed` with this `button`, and the app stays closed.
+pub fn presses(button: text) -> text { "presses {button}" }
+
+fn draw(name: text, scenes: (Place) -> [Scene]!) -> nil! {
+  var pictures: [Picture] = []
+  for place in Widgets.places(name) {
+    let all = scenes(place) else fail
+    for scene in all {
+      let it = still(
+        scene.show(),
+        width: place.width,
+        height: place.height,
+        dark: place.dark
+      ) else fail
+      let taps = it.spots.filter(spot => spot.mark.starts("opens ") || spot.mark.starts("presses "))
+      pictures.push(Picture {
+        place
+        from: scene.from
+        image: it.image
+        words: it.words
+        taps: taps.map(spot => Tap {
+          mark: spot.mark
+          words: spot.words
+          x: spot.at.x
+          y: spot.at.y
+          width: spot.at.width
+          height: spot.at.height
+        })
+      })
+    }
+  }
+  if pictures.len > 0 { Widgets.put(name, pictures) else fail }
+}
+
+// What the home screen would have, for tests.
+type OnScreen { key name: text, places: [Place], pictures: [Picture] }
+state on_screen: [OnScreen] = []
+
+test answer Widgets {
+  draw(name: text) { }
+  places(name: text) -> [Place] { on_screen.find(name)?.places ?? [] }
+  put(name: text, pictures: [Picture]) -> nil! {
+    let there = on_screen.find(name) else { return }
+    there.pictures = pictures
+  }
+}
+
+/// Only for tests: puts this widget on the home screen, as the user does, and draws it.
+pub fn place(it: Widget, width: num = 180, height: num = 110, dark: bool = false) -> nil! {
+  let place = Place { width, height, dark }
+  on_screen = on_screen.filter(one => one.name != it.name)
+  on_screen.push(OnScreen { name: it.name, places: [place], pictures: [] })
+  it.run() else fail
+}
+
+/// Only for tests: what a screen reader says about this widget at that moment, or `nil` when it shows nothing.
+pub fn words(it: Widget, at: time) -> text? { shown(it.name, at)?.words }
+
+/// Only for tests: taps the part with this mark or these words that the widget shows at that moment. `false` when there is none.
+pub fn tap(it: Widget, part: text, at: time) -> bool {
+  let picture = shown(it.name, at) else { return false }
+  let found = picture.taps.filter(one => one.words == part || one.mark == part).get(0) else { return false }
+  if found.mark.starts("presses ") {
+    happen(
+      Widgets.pressed,
+      Press { widget: it.name, button: found.mark.slice("presses ".len, found.mark.len) }
+    )
+  }
+  return true
+}
+
+fn shown(name: text, at: time) -> Picture? {
+  let there = on_screen.find(name) else { return nil }
+  // One that begins later isn't there yet, and before the first one begins it shows that.
+  let begun = there.pictures.filter(one => one.from <= at)
+  return begun.max(it => it.from) ?? there.pictures.min(it => it.from)
+}
