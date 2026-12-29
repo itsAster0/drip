@@ -491,7 +491,8 @@ fn files(c: Calls) -> webkit.DownloadListener {
           url
           os.make(
             "android.webkit.URLUtil.guessFileName(java.lang.String,java.lang.String,java.lang.String)",
-            [url, says, mime]
+            // With this type, which only means "a file", Android would call every one `.bin`.
+            [url, says, os.pick(os.same(mime, .Words("application/octet-stream")), .Nothing, mime)]
           )
           mime
           size

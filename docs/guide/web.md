@@ -44,7 +44,7 @@ test "the title and the way back" {
 - **The plugin says what it uses of Android**, and that goes into the APK. After it, all on this page needs no new one. A file of the app that uses `webkit` itself needs no line for it.
 - **Only the site of the address opens in the page, and those in `inside`:** `shop.example.com`, `*.example.com` for all names below it, or `*` for any. Another address comes as `.Outside`, with `tapped` for one that a finger opened. `apps.browser(url)` of the plugin `apps` opens it in the browser.
 - `css`, `first` and `last` go into each page of these sites. `css` changes in the open page too. `first` runs as early as Android can, `last` when the page is loaded.
-- **`now` says how the page is:** `url`, `title`, `progress`, `loading`, `there`, `can_back`, `can_forward`, and `trouble`, which is `.Silent(code)`, `.Refused(status)`, `.Unsafe` or `.Lost`.
+- **`now` says how the page is:** `url`, `title`, `progress`, `loading`, `there`, `can_back`, `can_forward`, and `trouble`, which is `.Silent(code)`, `.Refused(status)`, `.Unsafe` or `.Lost`. After `web.open` one more of the page before can come, so whoever waits for the end waits for `loading: true` first.
 - `web.back()` `web.forward()` `web.reload()` `web.stop()` `web.open(url)` `web.mark(words)` and `web.run(script)`, which gives the answer of the script as JSON, work on the page that is on the screen. Two pages at once each need a `name:`, and `web.back("shop")` takes it.
 - With `html:` the page shows a text of the app itself in place of a website.
 
