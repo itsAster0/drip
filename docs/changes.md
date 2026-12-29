@@ -17,7 +17,8 @@ So they also work where a pause isn't allowed, such as in the first value of a `
 screen wouldn't know when to draw again. A plain `worker fn` still gets such a value as an input.
 
 **A colour of the theme can be made lighter, and can't be taken apart.** `Color` is what a look takes, and its opacity can always change. Red,
-green and blue are only known for an `Rgb`, which is what `rgb(..)`, `rgba(..)` and `#3355FF` make. An `Rgb` fits wherever a `Color` does.
+green and blue are only known for an `Rgb`, which is what `rgb(..)`, `rgba(..)` and `#3355FF` make. An `Rgb` fits wherever a `Color` does,
+also in a list, a map or a `T?`.
 
 ```
 look soft { fill: with_alpha(.accent, 0.2) }   // before: a wrong colour. Now: the accent, at 20 %

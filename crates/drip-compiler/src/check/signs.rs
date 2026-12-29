@@ -511,11 +511,21 @@ impl<'a> Checker<'a> {
                 return wrong(span);
             }
         };
+        let rgb = Type::named(self.known.rgb, &[]);
+        let color = Type::named(self.known.color, &[]);
+        let bare = |ty: &Type| match ty.open().0 {
+            Type::Maybe(of) => of.open().0.clone(),
+            ty => ty.clone(),
+        };
         let right = match choice {
             Choice::Look(ty, _) if *ty == of => {
                 let value = self.infer_in(right, choice);
                 let value = self.handled(value);
                 self.look_number(value, ty)
+            }
+            // A colour of the theme fits there too, unless an `Rgb` is wanted.
+            _ if of == rgb && choice.hint().is_none_or(|ty| bare(ty) != rgb) => {
+                self.plain(right, Some(&color))
             }
             _ => self.plain(right, Some(&of)),
         };
@@ -533,6 +543,12 @@ impl<'a> Checker<'a> {
                 let ty = Type::maybe(Type::Num);
                 left = expr(ExprKind::ToNum(Box::new(left)), ty, span);
                 Type::Num
+            }
+            (of, other) if *of == rgb && bare(other) == color => {
+                let ty = Type::maybe(color.clone());
+                let private = left.ty.open().1;
+                left.ty = if private { Type::private(ty) } else { ty };
+                color
             }
             _ => of,
         };

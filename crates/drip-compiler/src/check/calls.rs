@@ -4,7 +4,7 @@ use super::marks::{
     ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, MARK, Means, OPEN, SHADER, SHARED,
 };
 use super::names::Found;
-use super::values::{Head, Role, a, capital, expr, wrong};
+use super::values::{Head, OF_THEME, Role, a, capital, expr, wrong};
 use super::{Checker, Node, all_of, closest, count};
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
@@ -2224,6 +2224,11 @@ impl<'a> Checker<'a> {
             })
             .collect();
         if wrong.len() < 2 || wrong.len() != self.errors.len() - before {
+            return;
+        }
+        // In any order, a colour of the theme is none that is known.
+        let of_theme = |&at: &usize| self.errors[at].fix.as_deref() == Some(OF_THEME);
+        if wrong.iter().any(of_theme) {
             return;
         }
         // Reordering values helps only when the inputs don't all want the same type.

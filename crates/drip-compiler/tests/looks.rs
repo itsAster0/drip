@@ -531,6 +531,19 @@ fn bad() -> Theme { Base.with(colors: ["accent": .card]) }
     );
 }
 
+/// The other way of what `programs.drip` does with lists of colours. And records can be shared, so they have to be the same.
+#[test]
+fn a_list_of_color_is_none_of_rgb() {
+    for bad in [
+        "fn less(all: [Color]) -> [Rgb] { all }",
+        "fn less(all: [text: Color]) -> [text: Rgb] { all }",
+        "type Box<T> { it: T }\nfn more(of: Box<Rgb>) -> Box<Color> { of }",
+    ] {
+        let err = errors(bad);
+        assert!(err.contains("E010"), "{bad}\n{err}");
+    }
+}
+
 #[test]
 fn theme_color_with_alpha_resolves_in_light_dark_nested_canvas_and_shader() {
     use drip_engine::layout::{Color as WireColor, ShaderUniform};

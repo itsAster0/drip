@@ -2922,6 +2922,18 @@ app:2:16: E010: The inputs of `greet` are `name: text, times: int`, but the valu
   2 | fn f() { greet(2, "Ann") }
     |                ^^^^^^^^
   Fix: put them in the order of the inputs, or write the name of each: `name: value`
+=== Functions: a colour of the theme isn't one in the wrong order
+--- good
+fn between(from: Rgb, to: Rgb, by: num) -> Rgb { blend(from, to, by) }
+fn f(a: Rgb, b: Rgb) -> Rgb { between(a, b, 0.5) }
+--- bad
+fn between(from: Rgb, to: Rgb, by: num) -> Rgb { blend(from, to, by) }
+fn f(a: Color, b: Rgb) -> Rgb { between(a, b, 0.5) }
+--- says
+app:2:41: E010: `a` is a `Color` — a colour of the theme isn't known here
+  2 | fn f(a: Color, b: Rgb) -> Rgb { between(a, b, 0.5) }
+    |                                         ^
+  Fix: use `with_alpha`, or put the mix into the theme
 === Functions: a small function can't set the names around it
 --- good
 fn f(xs: [int]) -> int { xs.sum(x => x * 2) }

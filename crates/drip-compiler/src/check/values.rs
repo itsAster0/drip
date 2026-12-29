@@ -75,6 +75,9 @@ pub(crate) fn expr(kind: ExprKind, ty: Type, span: Span) -> Expr {
     Expr { kind, ty, span }
 }
 
+/// What to do about a colour of the theme where its red, green and blue have to be known.
+pub(super) const OF_THEME: &str = "use `with_alpha`, or put the mix into the theme";
+
 /// A type has at most this many parts.
 const LARGEST: usize = 100;
 
@@ -172,13 +175,21 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether `got` is `Rgb` and `want` is `Color` (zero-cost widening).
+    /// Whether `want` is `got` with `Color` in the place of an `Rgb`, also in lists, maps and what may be `nil`. Those are values, so nobody
+    /// can put a `Color` into the one of `got` later. Both are the same number, so nothing has to be done for it.
     pub(super) fn is_rgb_to_color(&self, got: &Type, want: &Type) -> bool {
-        matches!(
-            (got, want),
-            (Type::Named(from, _), Type::Named(to, _))
-                if *from == self.known.rgb && *to == self.known.color
-        )
+        match (got, want) {
+            (Type::Named(from, _), Type::Named(to, _)) => {
+                *from == self.known.rgb && *to == self.known.color
+            }
+            (Type::List(got), Type::List(want)) | (Type::Maybe(got), Type::Maybe(want)) => {
+                self.is_rgb_to_color(got, want)
+            }
+            (Type::Map(key, got), Type::Map(want_key, want)) => {
+                key == want_key && self.is_rgb_to_color(got, want)
+            }
+            _ => false,
+        }
     }
 
     /// The value as another type, or the value back when that isn't possible.
@@ -248,7 +259,7 @@ impl<'a> Checker<'a> {
             (Type::Maybe(got), Type::Maybe(of)) if (&**got, &**of) == (&Type::Int, &Type::Num) => {
                 Ok(expr(ExprKind::ToNum(Box::new(value)), want.clone(), span))
             }
-            (Type::Maybe(got), Type::Maybe(of)) if self.is_rgb_to_color(got, of) => Ok(Expr {
+            (got, want) if self.is_rgb_to_color(got, want) => Ok(Expr {
                 ty: want.clone(),
                 ..value
             }),
@@ -272,14 +283,6 @@ impl<'a> Checker<'a> {
                     want.clone(),
                     span,
                 ))
-            }
-            (Type::Named(from, _), Type::Named(to, _))
-                if *from == self.known.rgb && *to == self.known.color =>
-            {
-                Ok(Expr {
-                    ty: want.clone(),
-                    ..value
-                })
             }
             (Type::Named(from, _), Type::Named(to, _))
                 if (*from == self.known.color || *from == self.known.rgb)
@@ -459,7 +462,7 @@ impl<'a> Checker<'a> {
                         "{} is a `Color` — a colour of the theme isn't known here",
                         capital(&named)
                     ),
-                    "use `with_alpha`, or put the mix into the theme",
+                    OF_THEME,
                 );
                 return;
             }
@@ -1189,7 +1192,7 @@ impl<'a> Checker<'a> {
                         "E010",
                         span,
                         format!("`.{text}` is a colour of the theme, so it isn't known here"),
-                        "use `with_alpha`, or put the mix into the theme",
+                        OF_THEME,
                     );
                     return wrong(span);
                 }
@@ -2232,6 +2235,7 @@ impl<'a> Checker<'a> {
                     want = ty.clone();
                 }
                 (Type::Maybe(of), Type::Num) if **of == Type::Int => want = Type::maybe(Type::Num),
+                (of, ty) if self.is_rgb_to_color(of, ty) => want = ty.clone(),
                 (Type::Maybe(of), ty) if self.is_rgb_to_color(of, ty) => {
                     want = Type::maybe(ty.clone());
                 }
