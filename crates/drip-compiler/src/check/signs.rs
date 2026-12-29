@@ -24,6 +24,7 @@ pub(crate) fn sign(with: Binary) -> &'static str {
         Binary::And => "&&",
         Binary::Or => "||",
         Binary::OrElse => "??",
+        Binary::Else => "else",
     }
 }
 
@@ -132,6 +133,7 @@ impl<'a> Checker<'a> {
                 return self.sign(with, left, right, Type::list(Type::Int), false, span);
             }
             Binary::OrElse => return self.or_else(left, right, choice, span),
+            Binary::Else => return self.else_value(left, right, choice, span),
             _ => {}
         }
         // `.Failed == err`: the side that says the type goes first.
@@ -227,6 +229,8 @@ impl<'a> Checker<'a> {
             format!("This leaves without a value, and `{sign}` needs one"),
             if sign == "??" {
                 "leave where the value gets its name, as in `let n = maybe else { fail(\"why\") }`"
+            } else if sign == "else" {
+                "put it in braces: `else { .. }`"
             } else {
                 "leave before this line, as in `if n < 0 { fail(\"why\") }`, or give a value here"
             },
@@ -449,7 +453,7 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Expr {
         let left_hint = choice.hint().map(|ty| Type::maybe(ty.clone()));
-        let left = self.plain(left, left_hint.as_ref());
+        let left = self.infer(left, left_hint.as_ref());
         if !self.gives_value(&left, "??") {
             return wrong(span);
         }
@@ -457,6 +461,34 @@ impl<'a> Checker<'a> {
         let (inner, private) = ty.open();
         let of = match inner {
             Type::Maybe(of) => (**of).clone(),
+            Type::OrError(..) => {
+                let source = self.source(left.span);
+                let text_of_file = self.texts[self.ctx.file];
+                let edit = find_word_between(text_of_file, left.span.end, right.span.start, "??")
+                    .map(|op| {
+                        let bytes = text_of_file.as_bytes();
+                        let pad_before = op.start > 0 && !bytes[op.start - 1].is_ascii_whitespace();
+                        let pad_after =
+                            op.end < bytes.len() && !bytes[op.end].is_ascii_whitespace();
+                        let text = match (pad_before, pad_after) {
+                            (true, true) => " else ",
+                            (true, false) => " else",
+                            (false, true) => "else ",
+                            (false, false) => "else",
+                        };
+                        (op, text)
+                    });
+                let error = self.error(
+                    "E015",
+                    span,
+                    format!("`{source}` can fail, and `??` is only for `T?`"),
+                    "write `else` instead of `??`",
+                );
+                if let Some((op, text)) = edit {
+                    error.edit(op, text);
+                }
+                return wrong(span);
+            }
             ty if ty.is_wrong() => {
                 self.plain(right, Some(&Type::Wrong));
                 return wrong(span);
@@ -521,6 +553,122 @@ impl<'a> Checker<'a> {
             self.plain.insert((self.ctx.file, span));
         }
         self.sign(Binary::OrElse, left, right, want, false, span)
+    }
+
+    fn else_value(
+        &mut self,
+        left: &'a tree::Expr,
+        right: &'a tree::Expr,
+        choice: Choice<'_>,
+        span: Span,
+    ) -> Expr {
+        let left = self.infer(left, choice.hint());
+        if !self.gives_value(&left, "else") {
+            return wrong(span);
+        }
+        let ty = self.known(&left.ty);
+        let (inner, left_private) = ty.open();
+        let (of, of_private) = match inner {
+            Type::OrError(of, _) => {
+                let (inner, private) = of.open();
+                (inner.clone(), private)
+            }
+            Type::Maybe(_) => {
+                let source = self.source(left.span);
+                let text_of_file = self.texts[self.ctx.file];
+                let edit = find_word_between(text_of_file, left.span.end, right.span.start, "else")
+                    .map(|op| {
+                        let gap = &text_of_file[left.span.end..op.start];
+                        if gap.contains('\n') && !gap.contains("//") {
+                            (
+                                Span {
+                                    start: left.span.end,
+                                    end: op.end,
+                                },
+                                " ??",
+                            )
+                        } else {
+                            (op, "??")
+                        }
+                    });
+                let error = self.error(
+                    "E015",
+                    span,
+                    format!("`{source}` is only `nil`, not an error. Use `??` for another value"),
+                    "write `??` instead of `else`",
+                );
+                if let Some((op, text)) = edit {
+                    error.edit(op, text);
+                }
+                return wrong(span);
+            }
+            ty if ty.is_wrong() => {
+                self.plain(right, Some(&Type::Wrong));
+                return wrong(span);
+            }
+            _ => {
+                let source = self.source(left.span);
+                self.error(
+                    "E015",
+                    span,
+                    format!("`{source}` can't fail, so the `else` does nothing"),
+                    "leave out the `else` and what follows",
+                )
+                .edit(
+                    Span {
+                        start: left.span.end,
+                        end: span.end,
+                    },
+                    "",
+                );
+                return wrong(span);
+            }
+        };
+        let right_hint = match &of {
+            Type::Maybe(inner) => (**inner).clone(),
+            _ => of.clone(),
+        };
+        let right = match choice {
+            Choice::Look(ty, _) if *ty == of => {
+                let value = self.infer_in(right, choice);
+                let value = self.handled(value);
+                self.look_number(value, ty)
+            }
+            _ => self.plain(right, Some(&right_hint)),
+        };
+        if !self.gives_value(&right, "else") {
+            return wrong(span);
+        }
+        let other_ty = self.known(&right.ty);
+        let private = left_private || of_private || other_ty.open().1;
+        let other = other_ty.open().0.clone();
+        let of = match (&of, &other) {
+            (Type::Int, Type::Num) => Type::Num,
+            (Type::Int, Type::Maybe(inner)) if **inner == Type::Num => Type::Num,
+            (Type::Maybe(a), Type::Num) if **a == Type::Int => Type::maybe(Type::Num),
+            (Type::Maybe(a), Type::Maybe(b)) if **a == Type::Int && **b == Type::Num => {
+                Type::maybe(Type::Num)
+            }
+            _ => of,
+        };
+        let want = match (&of, &other) {
+            (Type::Nil | Type::Maybe(_), _) => of,
+            (_, Type::Maybe(_) | Type::Nil) => Type::maybe(of),
+            _ => of,
+        };
+        let left_plain =
+            !(left_private || of_private) || self.plain.contains(&(self.ctx.file, left.span));
+        let right_plain = !right.ty.open().1 || self.plain.contains(&(self.ctx.file, right.span));
+        let want = if private { Type::private(want) } else { want };
+        let role = Role::Other("what stands before the `else` is");
+        let right = self.fit(right, &want, role);
+        if right.ty.is_wrong() {
+            return wrong(span);
+        }
+        if matches!(want, Type::Private(_)) && left_plain && right_plain {
+            self.plain.insert((self.ctx.file, span));
+        }
+        self.sign(Binary::Else, left, right, want, false, span)
     }
 
     // What a test shows.
@@ -678,7 +826,9 @@ impl<'a> Checker<'a> {
             },
         ] = block.statements.as_slice()
         {
+            let was_list = std::mem::replace(&mut self.ctx.in_list, false);
             let value = self.branch_value(value, choice);
+            self.ctx.in_list = was_list;
             return Block {
                 statements: vec![],
                 value: Some(Box::new(value)),
@@ -1439,4 +1589,36 @@ fn id_of(ty: &Type) -> Id {
         Type::Named(id, _) => *id,
         _ => usize::MAX,
     }
+}
+
+/// Finds `word` between two byte offsets in `source`, skipping `//` comments.
+fn find_word_between(source: &str, from: usize, to: usize, word: &str) -> Option<Span> {
+    let slice = source.get(from..to)?;
+    let bytes = slice.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if slice[i..].starts_with(word) {
+            let is_id = word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            let before_ok =
+                !is_id || i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let after = i + word.len();
+            let after_ok = !is_id
+                || after >= bytes.len()
+                || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+            if before_ok && after_ok {
+                return Some(Span {
+                    start: from + i,
+                    end: from + after,
+                });
+            }
+        }
+        i += 1;
+    }
+    None
 }

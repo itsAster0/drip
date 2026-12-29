@@ -912,6 +912,36 @@ pub fn show(self: int) -> text {
   let all = "{self}"
   return if self < 0 { "{phone_table[5]}{grouped(all.slice(1, all.len))}" } else { grouped(all) }
 }
+/// The number with `digits` places after the point (0 to 15), always with `0-9`, `-` and `.` and no groups.
+pub fn fixed(self: int, digits: int) -> text {
+  let d = min(max(digits, 0), 15)
+  if d == 0 { return "{self}" }
+  return "{self}.{"0".repeat(d)}"
+}
+/// The number with `digits` places after the point (0 to 15), always with `0-9`, `-` and `.` and no groups.
+/// Rounds half away from zero, never writes `-0.00`, and writes `NaN` or infinite numbers as `"{self}"` does.
+pub fn fixed(self: num, digits: int) -> text {
+  if self != self || self - self != 0 { return "{self}" }
+  let d = min(max(digits, 0), 15)
+  let minus = self < 0
+  let size = abs(self)
+  if size >= whole_from {
+    let head = if minus { "-{size}" } else { "{size}" }
+    return if d == 0 { head } else { "{head}.{"0".repeat(d)}" }
+  }
+  var ten = 1
+  for _ in 0..d { ten *= 10 }
+  var whole_part = floor(size)
+  var rest = round((size - whole_part) * ten)
+  if rest >= ten {
+    whole_part += 1
+    rest -= ten
+  }
+  let sign = if minus && (whole_part > 0 || rest > 0) { "-" } else { "" }
+  if d == 0 { return "{sign}{whole_part}" }
+  let frac = "{ten + rest}".slice(1, d + 1)
+  return "{sign}{whole_part}.{frac}"
+}
 /// The number as the user's language writes it: with at most 3 digits after the point, or exactly as many as `digits`. `.Percent` shows
 /// 0.76 as `76%`.
 pub fn show(self: num, style: NumberStyle = .Plain, digits: int? = nil) -> text {

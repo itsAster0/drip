@@ -432,6 +432,17 @@ impl<'t> Follow<'_, '_, 't> {
                 return self.env.reads.get(id).cloned().unwrap_or_default();
             }
             ExprKind::Call(call) => return self.call(value, call),
+            ExprKind::Binary(
+                crate::tree::Binary::OrElse | crate::tree::Binary::Else,
+                left,
+                right,
+            ) => {
+                let mut reads = self.value(left);
+                let good = self.env.clone();
+                add(&mut reads, self.value(right));
+                self.env.join(good);
+                return reads;
+            }
             ExprKind::Small { .. } | ExprKind::Fn(_) => return vec![],
             ExprKind::If {
                 branches,

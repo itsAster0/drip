@@ -1003,6 +1003,7 @@ impl<'a> Checker<'a> {
     /// The names of a block end with it.
     pub fn block(&mut self, block: &'a tree::Block) -> Block {
         let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
+        let was_list = std::mem::replace(&mut self.ctx.in_list, false);
         let mut statements = vec![];
         for statement in &block.statements {
             if let tree::StmtKind::Let(it) = &statement.kind
@@ -1038,6 +1039,7 @@ impl<'a> Checker<'a> {
             }
             statements.push(done);
         }
+        self.ctx.in_list = was_list;
         self.ctx.visible.truncate(visible);
         self.ctx.there.truncate(there);
         Block {
@@ -1771,6 +1773,9 @@ impl<'a> Checker<'a> {
             return;
         }
         if matches!(value.kind, ExprKind::Call(_)) && ty == Type::Nil {
+            return;
+        }
+        if matches!(value.kind, ExprKind::Binary(tree::Binary::Else, ..)) && ty == Type::Nil {
             return;
         }
         let fix = match (&value.kind, self.ctx.drawing, ty.open().0) {

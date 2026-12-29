@@ -91,6 +91,8 @@ struct Reader<'a> {
     /// Where an open bracket was found to have no end. The ones around it have the same mistake.
     unclosed: usize,
     fragment: bool,
+    /// Reading `language.drip`, whose empty built-ins keep `in:` on `time` functions.
+    language: bool,
     /// Inside a theme, where a `view` can stand too.
     theme: bool,
     /// The function after `checked by` in what is being read.
@@ -101,6 +103,14 @@ struct Reader<'a> {
 }
 
 pub fn read(source: &str, fragment: bool) -> (File, Vec<Error>, Layout) {
+    read_with(source, fragment, false)
+}
+
+pub(crate) fn read_language(source: &str) -> (File, Vec<Error>, Layout) {
+    read_with(source, false, true)
+}
+
+fn read_with(source: &str, fragment: bool, language: bool) -> (File, Vec<Error>, Layout) {
     let split = split(source);
     let tight = vec![false; split.words.len()];
     let mut reader = Reader {
@@ -115,6 +125,7 @@ pub fn read(source: &str, fragment: bool) -> (File, Vec<Error>, Layout) {
         errors: vec![],
         unclosed: usize::MAX,
         fragment,
+        language,
         theme: false,
         checker: None,
         tight,
@@ -691,6 +702,10 @@ impl Reader<'_> {
     fn name_or_any(&mut self, what: &str) -> Res<Name> {
         let text = self.text(self.at).to_string();
         match self.kind() {
+            Kind::Name if matches!(text.as_str(), "null" | "undefined") => Err(self.error(
+                format!("`{text}` can't be a name"),
+                "pick another name; for nothing, write `nil`",
+            )),
             Kind::Name => {
                 let at = self.bump();
                 Ok(Name {

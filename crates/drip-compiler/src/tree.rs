@@ -735,4 +735,6 @@ pub enum Binary {
     Or,
     /// `??`
     OrElse,
+    /// `else value`
+    Else,
 }

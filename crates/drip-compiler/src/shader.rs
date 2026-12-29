@@ -1275,7 +1275,7 @@ impl<'a> FnCtx<'a, '_> {
             Binary::MoreEqual => format!("(({lhs}) >= ({rhs}))"),
             Binary::And => format!("(({lhs}) && ({rhs}))"),
             Binary::Or => format!("(({lhs}) || ({rhs}))"),
-            Binary::Range | Binary::OrElse => {
+            Binary::Range | Binary::OrElse | Binary::Else => {
                 self.err(span, "This operator can't be used inside a shader", "");
                 "0.0".into()
             }

@@ -116,9 +116,14 @@ pub fn read(source: &str) -> Read {
     Read { file, errors }
 }
 
+pub(crate) fn read_language(source: &str) -> Read {
+    let (file, errors, _) = read::read_language(source);
+    Read { file, errors }
+}
+
 /// Whether the language itself brings this effect, as it does `Bugs`.
 pub fn brings_effect(name: &str) -> bool {
-    let language = read_once(check::LANGUAGE);
+    let language = memo::read_language_once(check::LANGUAGE);
     let mut items = language.file.items.iter();
     items.any(|item| {
         item.public && matches!(&item.kind, tree::ItemKind::Effect(it) if it.name.text == name)

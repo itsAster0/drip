@@ -926,13 +926,13 @@ impl Place<'_> {
 
             Op::Call | Op::Ask | Op::Tell | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let row = m.row(ins).ok_or(OUTSIDE)?;
+                let k = k as usize;
+                let answers = op != Op::Ask || !m.effects[k].tells;
+                need(answers, "it waits for an effect that only tells")?;
                 self.ty(first)?;
                 self.all_of(first, &row.results)?;
                 self.all_of(first + row.before_inputs(), &row.inputs)?;
-                let k = k as usize;
                 let pauses = !matches!(op, Op::Call | Op::Tell | Op::Open | Op::Forget);
-                let answers = op != Op::Ask || !m.effects[k].tells;
-                need(answers, "it waits for an effect that only tells")?;
                 // Opening one of many closes nothing and changes no state, so what draws may do it.
                 let opens = op == Op::Open && !m.scopes[k - 1].many;
                 self.may(pauses, opens || op == Op::Forget)?;

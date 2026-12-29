@@ -95,8 +95,8 @@ impl All for AllAnswer {
         call.done(());
     }
 
-    fn use_(&mut self, call: Tries<String>, session: Session, for_: String) {
-        call.done(format!("{for_} {}", session.number > 0));
+    fn use_(&mut self, call: Tries<String>, session: Session, as_: String) {
+        call.done(format!("{as_} {}", session.number > 0));
     }
 
     fn told(&mut self, text: String) {

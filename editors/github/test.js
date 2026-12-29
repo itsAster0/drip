@@ -13,6 +13,8 @@ const shown = (line) => read(line).map(([from, to, colour]) => `${line.slice(fro
 assert.equal(shown('fn add(a: int) -> text {'), 'fn:keyword add:entity int:constant ->:keyword text:constant');
 assert.equal(shown('state open = false // no'), 'state:keyword open:variable =:keyword false:constant // no:comment');
 assert.equal(shown('let state = 12.5'), 'let:keyword =:keyword 12.5:constant');
+assert.equal(shown('let page = Http.get(url) else nil'), 'let:keyword =:keyword Http:variable get:entity else:keyword nil:constant');
+assert.equal(shown('let item = load() else Item { id: 1 }'), 'let:keyword =:keyword load:entity else:keyword Item:variable 1:constant');
 // What stands in a text between { } is code again, also with a text in it.
 assert.equal(shown('"a {b.c + "d"} e\\n"'), '"a :string {:keyword c:constant +:keyword "d":string }:keyword e:string \\n:constant ":string');
 assert.equal(shown('"never ends'), '"never ends:string');

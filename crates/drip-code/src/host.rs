@@ -3,7 +3,7 @@
 
 /// What a [`Op::Now`](crate::Op::Now) reads, by its `k`.
 #[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Now {
     /// a: Int = milliseconds since 1970
     Clock,

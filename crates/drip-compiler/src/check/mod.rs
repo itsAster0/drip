@@ -220,6 +220,8 @@ pub(crate) struct Ctx {
     pub fetch: Option<Span>,
     /// The `err` of the `else err { }` that this is in.
     pub caught: Option<LocalId>,
+    /// Directly inside the items of a list, map or call (where a comma separates items).
+    pub in_list: bool,
 }
 
 pub(crate) struct Checker<'a> {
@@ -527,7 +529,7 @@ pub(crate) fn checker_for<'a>(sources: &[Source<'a>], trees: &'a [Rc<Read>]) -> 
 #[cfg(test)]
 pub(crate) fn check_language() -> String {
     let (trees, _) = read_all(&[]);
-    let read: String = crate::read(LANGUAGE)
+    let read: String = crate::read_language(LANGUAGE)
         .errors
         .iter()
         .map(|error| error.show("language", LANGUAGE) + "\n")
@@ -561,7 +563,7 @@ pub(crate) fn read_with(sources: &[Source], written: &[Written]) -> (Vec<Rc<Read
         trees.push(read);
     }
     crate::environment::bind(sources, &mut trees, &mut errors);
-    trees.push(read_once(LANGUAGE));
+    trees.push(crate::memo::read_language_once(LANGUAGE));
     (trees, errors)
 }
 

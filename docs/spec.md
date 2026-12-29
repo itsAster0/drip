@@ -79,7 +79,9 @@ test "an empty course is 0 percent" {
 - Everything is private to its file unless it has `pub`.
 - Modules can't use each other in a circle.
 - A line break ends a statement. A line goes on when it ends with an operator, a comma or an open bracket,
-  or when the next one starts with a dot or `else`. In a `match`, a line that starts with a dot is the next case.
+  or when the next one starts with `.name` (with a small letter), `?.` or `else`. A line that starts with `.Name`
+  (with a capital letter, a case of an `enum`) begins a new item or statement, in lists, calls, maps and blocks as well as `match`.
+  For a `.name` with a small letter (such as `.accent` or `.small`) to begin a new item, end the line above with a `,`.
 - Short statements can share a line, with two spaces between them: `a()  b()`.
 - `//` starts a comment. `///` describes the thing below it, and the editor shows it.
 - Values and functions are `lower_case`. Types, views, screens and effects are `Capital`.
@@ -166,6 +168,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
   number is compared faster than a text.
 - `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()`, `day.show()` and
   `t.show()` [write as the user's language does](languages.md#numbers-dates-and-times).
+- `n.fixed(digits)` writes an `int` or `num` with `digits` places after `.` (0 to 15), always using `0-9`, `-` and `.` with no groups,
+  rounding half away from zero and never writing `-0.00`. It works everywhere, also in a `worker fn`, a file `let` and a `rule`.
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps
@@ -455,14 +459,21 @@ Both use `else`:
 ```
 let note = item.note else { return }          // T?
 let page = Http.get(url) else err { return }  // T!
+let cached = Http.get(url) else nil           // T?
+let count = item.name.int() else 0            // T
 let name = item.nickname ?? item.name
 let mentor = student.mentor?.name ?? "None"
 
 if let note = item.note { text(note) }        // in a view
 ```
 
-- `else` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
+- `else` with a block, `else fail` or `else undo` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
   with `return`, `break`, `continue` or `fail`.
+- `else` with a value stands after anything that can fail (`T!`), with the precedence of `??`. The fallback is worked out only when the left side failed, and the error is dropped.
+  When the fallback is `nil` or a `T?`, the result is `T?` (or stays `T?` if the good value is already `T?`); otherwise it fits `T`.
+  `else name { }` stays the block with the error's name, while `else Name { .. }` (with a capital letter) is a record.
+  In `if let page = Http.get(url) else nil { }`, the `{` starts the `if` block; parentheses such as `if let page = (Http.get(url) else fallback) { }` work too.
+  On a `T?` use `??`, not `else` with a value; on a `T!` use `else`, not `??`.
 - `student.mentor?.name` looks inside only when it's there, and gives a `T?`. It's short for `if let x = student.mentor { x.name } else { nil }`.
   What comes after the `?.` is left out when there is no mentor, also the inputs of a call: `student.mentor?.name.upper()`. A field that is a `T?` itself
   doesn't become a `T??`.
@@ -1441,7 +1452,8 @@ and has the same limits. Steps that often come together are joined into one inst
 `fail`
 
 41 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
-they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
+they are ordinary names, so `let key = 1` is fine. The 16 reserved words can't name an input, a field, a `let`,
+a loop variable or a function either (only the built-in time functions keep `in:` at call sites, as in `t.date(in: zone)`):
 
 | For | Words |
 |---|---|
@@ -1458,7 +1470,7 @@ which can change without a new language: `text` `button` `list` `sheet` `tap` `g
 `together` `ask` `page` `check` `log` `span` `exclusive` `busy` `always`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
-`||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
+`||`, `??`, `else`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
 
 Everything is worked out from left to right. Only `x.count += f()` calls `f` first, and then changes what `x.count` holds by now. So nothing is
 lost that others added while `f` waited.

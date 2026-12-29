@@ -80,6 +80,11 @@ fn key(turn: u32, public: &[u8]) -> Key {
     }
 }
 
+/// How many bytes this many modules have here.
+fn weigh(modules: usize) -> usize {
+    modules * module(1).len()
+}
+
 /// An app with HTTP. What is inside it is release `number`.
 fn http(number: u64) -> App {
     let modules = [module(1), module(2)];
@@ -170,10 +175,13 @@ fn each_build_gets_the_release_that_fits() {
     assert_eq!(compiled, 2);
     assert_eq!(
         plan.to_string(),
-        "Release 4, version 42.1\n\
-         Over the air to builds 40, 41: 3 files, 240 bytes\n\
-         Over the air to build 42: 3 files, 240 bytes\n\
-         No new web addresses\n"
+        format!(
+            "Release 4, version 42.1\n\
+         Over the air to builds 40, 41: 3 files, {three} bytes\n\
+         Over the air to build 42: 3 files, {three} bytes\n\
+         No new web addresses\n",
+            three = weigh(3)
+        )
     );
     // The release for 42 is refused by 41, and the other one has no trace of the camera.
     let [Way::Air(small), Way::Air(large)] = [&plan.groups[0].way, &plan.groups[1].way] else {
@@ -214,9 +222,12 @@ fn the_store_is_only_for_what_needs_it() {
     // Only scripts.
     assert_eq!(
         message(&http(0), scanner),
-        "Release 3, version 41.1\n\
-         Over the air to builds 40, 41: 3 files, 240 bytes\n\
-         No new web addresses\n"
+        format!(
+            "Release 3, version 41.1\n\
+         Over the air to builds 40, 41: 3 files, {three} bytes\n\
+         No new web addresses\n",
+            three = weigh(3)
+        )
     );
     assert_eq!(
         message(&http(0), unchanged),
@@ -250,10 +261,13 @@ fn the_store_is_only_for_what_needs_it() {
     assert!(engine_ota.newer_engine);
     assert_eq!(
         engine_ota.to_string(),
-        "Release 3, version 41.1\n\
-         Over the air to builds 40, 41: 3 files, 240 bytes\n\
+        format!(
+            "Release 3, version 41.1\n\
+         Over the air to builds 40, 41: 3 files, {three} bytes\n\
          No new web addresses\n\
-         A new app for the store would bring the newer engine\n"
+         A new app for the store would bring the newer engine\n",
+            three = weigh(3)
+        )
     );
     // An engine with a new look field still ships over the air when the app does not use it,
     // and requires a store build when the app does use it.
@@ -286,13 +300,16 @@ fn the_store_is_only_for_what_needs_it() {
     // Both at once.
     assert_eq!(
         message(&with_camera(http(0)), scanner),
-        "Release 3, version 42.0\n\
-         Over the air to builds 40, 41: 3 files, 240 bytes\n\
+        format!(
+            "Release 3, version 42.0\n\
+         Over the air to builds 40, 41: 3 files, {three} bytes\n\
          The store needs build 42:\n  \
            the native half of camera is new\n  \
            the effect Camera.scan is new\n  \
            the permission CAMERA is new\n\
-         No new web addresses\n"
+         No new web addresses\n",
+            three = weigh(3)
+        )
     );
     // A native function with another look, and one that is gone.
     let mut changed = http(0);
@@ -1027,12 +1044,15 @@ fn going_back_is_a_new_release_with_the_old_code() {
     assert_eq!(done.plan.version, "1.3");
     assert_eq!(
         done.to_string(),
-        "Over the air to build 1: 1 file, 80 bytes\n  \
+        format!(
+            "Over the air to build 1: 1 file, {one} bytes\n  \
            again with the effect Http.get\n  \
            again with the web address vtop.vitap.ac.in\n  \
            without the web address b.com\n\
          What people have saved:\n  \
-           `app.size` came with release 3. It stays on the phone, and a later release finds it\n"
+           `app.size` came with release 3. It stays on the phone, and a later release finds it\n",
+            one = weigh(1)
+        )
     );
     // From there, the same code once more is no release.
     let past = [&past[..], std::slice::from_ref(list)].concat();
@@ -1078,9 +1098,10 @@ fn a_build_that_cannot_run_the_old_code_says_why() {
     let done = go_back(&builds, &past, &all, 3).unwrap();
     let text = done.to_string();
     assert!(
-        text.contains(
-            "to build 1: 1 file, 80 bytes\n  These had release 2 when release 3 was new\n"
-        ),
+        text.contains(&format!(
+            "to build 1: 1 file, {one} bytes\n  These had release 2 when release 3 was new\n",
+            one = weigh(1)
+        )),
         "{text}"
     );
     // One without the web.

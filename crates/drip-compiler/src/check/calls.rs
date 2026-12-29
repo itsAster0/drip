@@ -1526,6 +1526,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        let was_list = std::mem::replace(&mut self.ctx.in_list, true);
         for arg in args {
             if let Some(name) = &arg.name {
                 if let Some(view) = sig.view {
@@ -1718,6 +1719,7 @@ impl<'a> Checker<'a> {
                 self.repair_both(first, name, &arg.value);
             }
         }
+        self.ctx.in_list = was_list;
         self.all_in_one(before, sig, skip, args);
         let missing: Vec<String> = (skip..slots.len())
             .filter(|&at| slots[at].is_none() && !sig.inputs[at].has_default && Some(at) != content)

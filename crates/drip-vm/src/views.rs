@@ -395,8 +395,8 @@ mod tests {
             // The same with what is always so: only the first input, only the second one, and none.
             i(Op::Text, 1, 0, 0, 0),
             ask(0, 4),
-            i(Op::Nil, 1, 0, 0, 0),
-            ask(0, 5),
+            i(Op::Nil, 2, 0, 0, 0),
+            ask(1, 5),
             ask(0, 6),
             i(Op::Text, 3, 0, 0, 0),
             i(Op::Text, 4, 0, 0, 1),

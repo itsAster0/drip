@@ -7,27 +7,27 @@ use crate::words::{Kind, Word, milliseconds};
 /// The sign, and how strongly it holds: more is stronger.
 fn sign(kind: Kind) -> Option<(Binary, u8)> {
     Some(match kind {
-        Kind::Star => (Binary::Mul, 8),
-        Kind::Slash => (Binary::Div, 8),
-        Kind::Percent => (Binary::Rem, 8),
-        Kind::Plus => (Binary::Add, 7),
-        Kind::Minus => (Binary::Sub, 7),
+        Kind::Star => (Binary::Mul, 9),
+        Kind::Slash => (Binary::Div, 9),
+        Kind::Percent => (Binary::Rem, 9),
+        Kind::Plus => (Binary::Add, 8),
+        Kind::Minus => (Binary::Sub, 8),
         Kind::DotDot => (Binary::Range, RANGE),
         Kind::Less => (Binary::Less, COMPARE),
         Kind::LessEqual => (Binary::LessEqual, COMPARE),
         Kind::More => (Binary::More, COMPARE),
         Kind::MoreEqual => (Binary::MoreEqual, COMPARE),
-        Kind::Equal => (Binary::Equal, 4),
-        Kind::NotEqual => (Binary::NotEqual, 4),
-        Kind::And => (Binary::And, 3),
-        Kind::Or => (Binary::Or, 2),
-        Kind::OrElse => (Binary::OrElse, 1),
+        Kind::Equal => (Binary::Equal, 5),
+        Kind::NotEqual => (Binary::NotEqual, 5),
+        Kind::And => (Binary::And, 4),
+        Kind::Or => (Binary::Or, 3),
+        Kind::OrElse => (Binary::OrElse, 2),
         _ => return None,
     })
 }
 
-const RANGE: u8 = 6;
-const COMPARE: u8 = 5;
+const RANGE: u8 = 7;
+const COMPARE: u8 = 6;
 
 impl Reader<'_> {
     pub(super) fn statement(&mut self, place: Place) -> Res<Stmt> {
@@ -363,9 +363,9 @@ impl Reader<'_> {
             }
             _ => {
                 let found = self.found();
-                let fix = "write `else { return }`, or `??` to use another value";
+                let fix = "write `else nil`, `else fail`, or `else { return }`";
                 return Err(self.error(
-                    format!("Expected a block after `else`, but found {found}"),
+                    format!("Expected a value or a block after `else`, but found {found}"),
                     fix,
                 ));
             }
@@ -498,7 +498,82 @@ impl Reader<'_> {
                 span: self.span(start),
             };
         }
+        if weakest == 0 && self.is_value_else() {
+            let mut chain = vec![left];
+            let mut points = vec![];
+            while self.is_value_else() {
+                self.join();
+                points.push(self.bump());
+                self.join();
+                chain.push(self.signs(1)?);
+                self.wrap()?;
+            }
+            self.part(PartKind::Dots, start, points);
+            let mut iter = chain.into_iter().rev();
+            let mut acc = iter.next().expect("chain has at least two values");
+            for prev in iter {
+                let span = crate::error::Span {
+                    start: prev.span.start,
+                    end: acc.span.end,
+                };
+                acc = Expr {
+                    kind: ExprKind::Binary(Binary::Else, Box::new(prev), Box::new(acc)),
+                    span,
+                };
+            }
+            left = acc;
+        }
         Ok(left)
+    }
+
+    /// Whether `else` here starts a fallback value (not `else fail`, `else undo`, `else { .. }`, `else err { .. }`).
+    fn is_value_else(&self) -> bool {
+        if self.raw() != Kind::Else {
+            return false;
+        }
+        let next = self.at + 1;
+        let Some(word) = self.words.get(next) else {
+            return false;
+        };
+        match word.kind {
+            Kind::Colon
+            | Kind::Fail
+            | Kind::BraceOpen
+            | Kind::Return
+            | Kind::Break
+            | Kind::Continue
+            | Kind::Let
+            | Kind::Var
+            | Kind::For
+            | Kind::While
+            | Kind::End
+            | Kind::BraceClose => false,
+            Kind::Name if self.text(next) == "undo" => {
+                let after = self.words.get(next + 1);
+                if after.is_some_and(|w| w.kind == Kind::BraceOpen && !w.line) {
+                    self.limits.brace
+                } else {
+                    after.is_some_and(|w| {
+                        !w.line
+                            && (matches!(w.kind, Kind::ParenOpen | Kind::Dot | Kind::BracketOpen)
+                                || sign(w.kind).is_some())
+                    })
+                }
+            }
+            Kind::Name
+                if !self.limits.brace
+                    && !self
+                        .text(next)
+                        .starts_with(|c: char| c.is_ascii_uppercase())
+                    && self
+                        .words
+                        .get(next + 1)
+                        .is_some_and(|w| w.kind == Kind::BraceOpen && !w.line) =>
+            {
+                false
+            }
+            _ => true,
+        }
     }
 
     fn three_dots(&mut self) -> Res<()> {
@@ -515,6 +590,13 @@ impl Reader<'_> {
         let with = match self.kind() {
             Kind::Bang => Unary::Not,
             Kind::Minus => Unary::Minus,
+            _ if !self.limits.arrow
+                && self.kind() != Kind::Line
+                && self.ahead(1) == Kind::FatArrow
+                && crate::words::reserved(self.text(self.at)).is_some() =>
+            {
+                return self.small(1);
+            }
             Kind::If => return self.if_(),
             Kind::Match => return self.match_(),
             Kind::Name if !self.limits.arrow && self.names_before_arrow() == 1 => {
@@ -922,9 +1004,21 @@ impl Reader<'_> {
         loop {
             let ended = matches!(&left.kind, ExprKind::Call { block: Some(_), .. });
             let asks = self.asks_if_there();
+            // `.Name` with a capital letter begins a new item or statement (an enum case), not a chain.
+            let capital_dot = self.raw() == Kind::Dot
+                && self.words.get(self.at + 1).is_some_and(|w| {
+                    w.kind == Kind::Name
+                        && !w.line
+                        && self
+                            .text(self.at + 1)
+                            .starts_with(|c: char| c.is_ascii_uppercase())
+                });
             let kind = match self.kind() {
-                // A line that starts with a dot goes on with the one before.
-                Kind::Line if (self.raw() == Kind::Dot || asks) && !self.limits.dot_line => {
+                // A line that starts with a dot goes on with the one before, unless it's a `.Case`.
+                Kind::Line
+                    if (self.raw() == Kind::Dot && !capital_dot || asks)
+                        && !self.limits.dot_line =>
+                {
                     Kind::Dot
                 }
                 Kind::Question if asks => Kind::Dot,
@@ -1145,9 +1239,17 @@ impl Reader<'_> {
     fn says_twice(&mut self, name: &Name, from: usize, to: usize) {
         let value = self.at;
         let again = self.raw() == Kind::Name && self.text(value) == name.text;
-        // A line that starts with a dot goes on with the one before.
+        // A line that starts with `.name` (small letter) goes on with the one before; `.Name` begins a new item.
+        let next_capital = self.words.get(value + 2).is_some_and(|w| {
+            w.kind == Kind::Name
+                && !w.line
+                && self
+                    .text(value + 2)
+                    .starts_with(|c: char| c.is_ascii_uppercase())
+        });
         let ends = |word: &Word| match word.kind {
             Kind::Comma => true,
+            Kind::Dot if word.line && next_capital => true,
             Kind::Dot | Kind::Question => false,
             kind => word.line || super::closes(kind),
         };
@@ -1395,7 +1497,10 @@ impl Reader<'_> {
                     span: self.span(start),
                 });
             }
-            Kind::Name if matches!(text, "null" | "undefined" | "None") => {
+            Kind::Name
+                if matches!(text, "null" | "undefined")
+                    || text == "None" && !matches!(self.ahead(1), Kind::BraceOpen | Kind::Dot) =>
+            {
                 return Err(self.replace("nil"));
             }
             Kind::Name if text == "not" && self.ahead(1) == Kind::Name => {

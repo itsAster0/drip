@@ -210,8 +210,9 @@ impl Reader<'_> {
             }
             self.bump();
         }
-        // Any word can name an input, as in `t.date(in: zone)`.
-        let reserved = what == "an input"
+        // Only the language's own empty built-ins keep a reserved input name, as in `t.date(in: zone)`.
+        let reserved = self.language
+            && what == "an input"
             && crate::words::reserved(self.text(self.at)).is_some()
             && self.ahead(1) == Kind::Colon;
         let name = if reserved {
