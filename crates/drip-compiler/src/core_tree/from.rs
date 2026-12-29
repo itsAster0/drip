@@ -65,7 +65,7 @@ fn sign(with: Binary) -> Option<Sign> {
         Binary::MoreEqual => Sign::MoreEqual,
         Binary::Equal => Sign::Equal,
         Binary::NotEqual => Sign::NotEqual,
-        Binary::Range | Binary::And | Binary::Or | Binary::OrElse => return None,
+        Binary::Range | Binary::And | Binary::Or | Binary::OrElse | Binary::Else => return None,
     })
 }
 
@@ -580,6 +580,34 @@ impl Maker {
             From::Binary(Binary::OrElse, of, other) => {
                 let no = only(self.expr(other));
                 self.there(value, of, no)
+            }
+            From::Binary(Binary::Else, of, other) => {
+                let span = value.span;
+                let Type::OrError(inner, kind) = of.ty.open().0 else {
+                    return self.expr(other);
+                };
+                let inner = (**inner).clone();
+                let error = self.local(&Type::named(*kind, &[]), span);
+                let name = self.local(&inner, span);
+                let test = Test {
+                    kind: TestKind::Worked {
+                        of: self.expr(of),
+                        value: Some(name),
+                        error,
+                    },
+                    span,
+                };
+                let good = expr(ExprKind::Local(name), &inner, span);
+                let good = if inner == value.ty {
+                    good
+                } else {
+                    expr(ExprKind::As(Box::new(good)), &value.ty, span)
+                };
+                ExprKind::If {
+                    test: Box::new(test),
+                    yes: only(good),
+                    no: only(self.expr(other)),
+                }
             }
             From::Binary(Binary::Range, from, to) => {
                 ExprKind::Range(self.boxed(from), self.boxed(to))

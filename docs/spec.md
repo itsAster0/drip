@@ -455,14 +455,21 @@ Both use `else`:
 ```
 let note = item.note else { return }          // T?
 let page = Http.get(url) else err { return }  // T!
+let cached = Http.get(url) else nil           // T?
+let count = item.name.int() else 0            // T
 let name = item.nickname ?? item.name
 let mentor = student.mentor?.name ?? "None"
 
 if let note = item.note { text(note) }        // in a view
 ```
 
-- `else` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
+- `else` with a block, `else fail` or `else undo` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
   with `return`, `break`, `continue` or `fail`.
+- `else` with a value stands after anything that can fail (`T!`), with the precedence of `??`. The fallback is worked out only when the left side failed, and the error is dropped.
+  When the fallback is `nil` or a `T?`, the result is `T?` (or stays `T?` if the good value is already `T?`); otherwise it fits `T`.
+  `else name { }` stays the block with the error's name, while `else Name { .. }` (with a capital letter) is a record.
+  In `if let page = Http.get(url) else nil { }`, the `{` starts the `if` block; parentheses such as `if let page = (Http.get(url) else fallback) { }` work too.
+  On a `T?` use `??`, not `else` with a value; on a `T!` use `else`, not `??`.
 - `student.mentor?.name` looks inside only when it's there, and gives a `T?`. It's short for `if let x = student.mentor { x.name } else { nil }`.
   What comes after the `?.` is left out when there is no mentor, also the inputs of a call: `student.mentor?.name.upper()`. A field that is a `T?` itself
   doesn't become a `T??`.
@@ -1449,7 +1456,7 @@ which can change without a new language: `text` `button` `list` `sheet` `tap` `g
 `together` `ask` `page` `check` `log` `span` `exclusive` `busy` `always`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
-`||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
+`||`, `??`, `else`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
 
 Everything is worked out from left to right. Only `x.count += f()` calls `f` first, and then changes what `x.count` holds by now. So nothing is
 lost that others added while `f` waited.

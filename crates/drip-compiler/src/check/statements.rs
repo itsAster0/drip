@@ -1773,6 +1773,9 @@ impl<'a> Checker<'a> {
         if matches!(value.kind, ExprKind::Call(_)) && ty == Type::Nil {
             return;
         }
+        if matches!(value.kind, ExprKind::Binary(tree::Binary::Else, ..)) && ty == Type::Nil {
+            return;
+        }
         let fix = match (&value.kind, self.ctx.drawing, ty.open().0) {
             (ExprKind::Binary(tree::Binary::Equal, ..), false, _) => {
                 "to set a value, use one `=`".to_string()

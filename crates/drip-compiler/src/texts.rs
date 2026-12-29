@@ -816,7 +816,7 @@ fn plain_texts(value: &Expr, lets: &HashMap<LocalId, &Expr>, found: &mut dyn FnM
         }
         ExprKind::Match { arms, .. } => arms.iter().for_each(|it| last(&it.body, found)),
         ExprKind::Some(value) => plain_texts(value, lets, found),
-        ExprKind::Binary(Binary::OrElse, a, b) => {
+        ExprKind::Binary(Binary::OrElse | Binary::Else, a, b) => {
             plain_texts(a, lets, found);
             plain_texts(b, lets, found);
         }
