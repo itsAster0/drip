@@ -13,24 +13,23 @@ use drip_code::{Bug, Type};
 /// Gives the engine the inputs of a `Tell`. What it may keep moves out of the arena first. Without memory for that it has heard nothing,
 /// and this can run again.
 ///
-/// # Safety
-/// The registers from `row` on hold good values of the types of the inputs that the `Tell` doesn't have itself, and nothing uses them after
-/// this. `spot` is as for `frames`.
+/// The registers from `row` on hold the inputs that the `Tell` doesn't have itself. Nothing uses them after this.
 #[inline(never)]
-pub unsafe fn tell(
+pub fn tell(
     heap: &mut Heap,
     world: &World,
     engine: &mut impl Engine,
+    stack: &mut [u64],
     spot: Spot,
     tell: usize,
-    row: *mut u64,
+    row: usize,
 ) -> Result<(), Bug> {
     let of = &world.versions[spot.version];
     let tell = of.tells[tell];
     let inputs = &of.told[tell.first as usize..][..tell.count.into()];
-    // SAFETY: the caller promises that these are there, and `load` counted them.
-    let row = unsafe { std::slice::from_raw_parts_mut(row, tell.regs.into()) };
+    let row = row..row + usize::from(tell.regs);
     if tell.outside {
+        let row = &stack[row];
         // At 0 a start has the number that is for the engine alone.
         let inputs = || all(inputs, row).filter(|(it, _)| !tell.starts || it.at != 0);
         let mut left = heap.copies;
@@ -39,14 +38,14 @@ pub unsafe fn tell(
         }
         heap.copies = left;
         let copied = inputs().map(|(it, value)| heap.value(value, it.ty, Records::Copied));
-        // SAFETY: the caller promises the same.
-        let mut frames = unsafe { frames(spot) };
+        let mut frames = frames(stack, spot);
         let scoped = frames.find(|&(_, at, _)| of.module.funcs[of.place(at).func].inside);
-        // SAFETY: the first register of a function inside a scope holds that scope.
-        let scope = scoped.map_or(APP, |(base, ..)| unsafe { *spot.stack.add(base) });
+        // The first register of a function inside a scope holds that scope.
+        let scope = scoped.map_or(APP, |(base, ..)| stack[base]);
         engine.tells_plugin(tell.to, scope, copied.collect());
         return Ok(());
     }
+    let row = &mut stack[row];
     // What is the same each time is never in the arena.
     let own = inputs.iter().filter(|it| matches!(it.from, Comes::Row));
     for (value, &ToldAt { ty, nums, .. }) in row.iter_mut().zip(own) {

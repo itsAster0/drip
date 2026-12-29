@@ -1,13 +1,13 @@
 //! All that lasts between runs besides the memory itself: versions, scopes with their states, and tasks. Cleanup starts from here.
 
-use crate::heap::{Heap, Kind};
+use crate::heap::{Heap, Kind, Roots};
 use crate::load::{CaseAt, Func, Step};
 use crate::many::Many;
 use crate::task::{Task, Wait};
 use crate::{Place, Slot};
 use drip_code::border::{Cell, Engine};
 use drip_code::fits;
-use drip_code::{Checked, State, Type};
+use drip_code::{Bug, Checked, State, Type};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -173,28 +173,50 @@ fn key(at: usize, waits: bool) -> u64 {
     at as u64 * 2 + u64::from(waits)
 }
 
-/// Where a task is: its registers, the place in `code`, and where the registers of the last function start.
+/// Where a task is: the place in `code`, and where the registers of the last function start in its stack.
 #[derive(Clone, Copy)]
 pub struct Spot {
     /// The version, by its place in `World::versions`.
     pub version: usize,
-    pub stack: *mut u64,
     pub at: usize,
     pub base: usize,
 }
 
-/// All running functions from the last one on: where its registers start, the place in `code`, and whether it waits.
-///
-/// # Safety
-/// `Spot` tells the truth, and before each frame is the place of the `Call` that made it.
-pub unsafe fn frames(spot: Spot) -> impl Iterator<Item = (usize, usize, bool)> + Clone {
-    std::iter::successors(Some((spot.base, spot.at, false)), move |&(base, ..)| {
-        // SAFETY: "Frames" in the contract leaves the register before each frame to the interpreter, and `Call` wrote this
-        // there.
-        let (at, size) = caller(unsafe { *spot.stack.add(base - 1) });
-        // The first function has no caller, and place 0 is in `END`.
-        (at != 0).then(|| (base - size / size_of::<u64>(), at / size_of::<Step>(), true))
-    })
+/// A running function: where its registers start, the place in `code`, and whether it waits for its `Call` there.
+type Frame = (usize, usize, bool);
+
+/// The function that called the one whose registers start here. `Call` wrote its place into the register before them, which the
+/// contract leaves to the interpreter (see "Frames").
+fn before(stack: &[u64], base: usize) -> Option<Frame> {
+    let (at, size) = caller(stack[base - 1]);
+    // The first function has no caller, and place 0 is in `END`.
+    (at != 0).then(|| (base - size / size_of::<u64>(), at / size_of::<Step>(), true))
+}
+
+/// All running functions from the last one on.
+pub fn frames(stack: &[u64], spot: Spot) -> impl Iterator<Item = Frame> {
+    let last = Some((spot.base, spot.at, false));
+    std::iter::successors(last, |&(base, ..)| before(stack, base))
+}
+
+/// The registers of all running functions that are set and point to memory. `World::learn` has to know this place.
+pub struct Registers<'a> {
+    known: &'a Known,
+    stack: &'a mut [u64],
+    spot: Spot,
+}
+
+impl Roots for Registers<'_> {
+    fn each(&mut self, mut root: impl FnMut(Kind, &mut u64) -> Result<(), Bug>) -> Result<(), Bug> {
+        let mut frame = Some((self.spot.base, self.spot.at, false));
+        while let Some((base, at, waits)) = frame {
+            for &(reg, kind) in &self.known[&key(at, waits)] {
+                root(kind, &mut self.stack[base + usize::from(reg)])?;
+            }
+            frame = before(self.stack, base);
+        }
+        Ok(())
+    }
 }
 
 pub struct Scope {
@@ -311,41 +333,25 @@ impl World {
         }
     }
 
-    /// Where a waiting task is.
+    /// Where a task is that doesn't run.
     pub fn spot(&self, task: &Task) -> Spot {
         Spot {
             version: self.version(task.version),
-            stack: task.stack.as_ptr().cast_mut(),
             at: task.at,
             base: task.base,
         }
     }
 
     /// Finds out which registers of this task are set. Cleanup needs it.
-    ///
-    /// # Safety
-    /// As for `frames`.
-    pub unsafe fn learn(&mut self, spot: Spot) {
-        // SAFETY: the caller promises the same.
-        let places = unsafe { frames(spot) }.map(|(_, at, waits)| (at, waits));
+    pub fn learn(&mut self, stack: &[u64], spot: Spot) {
+        let places = frames(stack, spot).map(|(_, at, waits)| (at, waits));
         self.versions[spot.version].learn(places);
     }
 
-    /// The registers of all running functions that are set and point to memory.
-    ///
-    /// # Safety
-    /// As for `frames`, and `learn` knows this place.
-    pub unsafe fn roots(&self, spot: Spot) -> impl Iterator<Item = (Kind, *mut u64)> + Clone {
+    /// What cleanup starts from in a task that `learn` was called for.
+    pub fn roots<'a>(&'a self, stack: &'a mut [u64], spot: Spot) -> Registers<'a> {
         let known = &self.versions[spot.version].known;
-        // SAFETY: the caller promises the same.
-        unsafe { frames(spot) }.flat_map(move |(base, at, waits)| {
-            let refs = known[&key(at, waits)].iter();
-            refs.map(move |&(reg, kind)| {
-                let reg = base + usize::from(reg);
-                // SAFETY: these registers belong to the function of this frame.
-                (kind, unsafe { spot.stack.add(reg) })
-            })
-        })
+        Registers { known, stack, spot }
     }
 
     /// Gives the heap all that lasts longer than a run, and what tasks use that wait. Whatever else keeps values has to come in here.
@@ -370,12 +376,16 @@ impl World {
                             found(version.type_kinds[usize::from(*ty)], value);
                         }
                     }
-                    // SAFETY: a task that waits stands where its last run or `Vm::goes_on` left it, and both called `learn`.
-                    _ => unsafe {
-                        for (kind, reg) in self.roots(self.spot(task)) {
-                            found(kind, *reg);
+                    // Its last run or `Vm::goes_on` called `learn` for it.
+                    _ => {
+                        let spot = self.spot(task);
+                        let known = &self.versions[spot.version].known;
+                        for (base, at, waits) in frames(&task.stack, spot) {
+                            for &(reg, kind) in &known[&key(at, waits)] {
+                                found(kind, task.stack[base + usize::from(reg)]);
+                            }
                         }
-                    },
+                    }
                 }
             }
             engine.held(&mut |it| {

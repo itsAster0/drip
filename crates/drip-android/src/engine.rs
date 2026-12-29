@@ -250,7 +250,7 @@ pub fn run<P: Plugins + 'static>(
     );
     let outside = inbox.clone();
     let config = workers::Config {
-        begins: crate::in_background,
+        begins: crate::priority::in_background,
         ..workers::Config::for_app(LIMITS, app.settings())
     };
     let sink = move |done| {

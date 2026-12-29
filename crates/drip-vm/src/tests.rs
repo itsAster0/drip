@@ -2180,11 +2180,8 @@ fn what_is_kept_changes_during_cleanup() {
     let first = vm.run(0, &[]).unwrap()[0];
     vm.heap.clean_at(0);
     // One piece finds the first node, but doesn't read it.
-    // SAFETY: the node is good, and nothing else is in use.
-    let more = unsafe {
-        vm.heap
-            .clean_between(&|found| found(Kind::Row(0), first), 0)
-    };
+    let kept = |found: &mut dyn FnMut(Kind, u64)| found(Kind::Row(0), first);
+    let more = vm.heap.clean_between(&kept, 0);
     assert!(more && vm.heap.is_marking());
     vm.heap.clean_at(ALL);
     let second = vm.run(1, &[first]).unwrap()[0];
@@ -2192,8 +2189,7 @@ fn what_is_kept_changes_during_cleanup() {
         found(Kind::Row(0), first);
         found(Kind::Row(0), second);
     };
-    // SAFETY: these two are good, and nothing else is in use.
-    while unsafe { vm.heap.clean_between(&kept, 1) } {}
+    while vm.heap.clean_between(&kept, 1) {}
     assert!(vm.heap.has(second, MAYBE));
     assert_eq!(vm.show(second, MAYBE), "([] {} nil)");
 }

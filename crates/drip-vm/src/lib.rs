@@ -1,9 +1,17 @@
 //! Runs checked Drip instructions, and keeps the memory they use.
+//!
+//! Only the parts with `allow(unsafe_code)` may have `unsafe` code. What the rest gets wrong ends in a panic, as long as `Vm::go` keeps
+//! what `run::go` asks for.
 
+#![deny(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
 
+#[allow(unsafe_code)]
 mod arena;
 mod bytes;
+#[cfg(feature = "slow")]
+#[allow(unsafe_code)]
+mod clock;
 #[cfg(test)]
 mod dangers;
 mod find;
@@ -15,10 +23,12 @@ mod many;
 mod pack;
 #[cfg(feature = "profile")]
 pub mod profile;
+#[allow(unsafe_code)]
 mod run;
 mod show;
 #[cfg(feature = "slow")]
 pub mod slow;
+#[allow(unsafe_code)]
 mod space;
 mod task;
 #[cfg(test)]
@@ -32,9 +42,10 @@ pub use arena::Arena;
 
 use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row};
 use drip_code::{Bug, Checked, fits};
-use heap::{Heap, Kind};
+use heap::{Heap, Kind, Values, no_roots};
 use std::iter;
 use std::ops::Deref;
+use std::slice;
 use std::sync::Arc;
 
 // Every place in a table fits in 32 bits.
@@ -161,10 +172,6 @@ pub struct Vm {
     #[cfg(feature = "slow")]
     slow: slow::Slow,
 }
-
-// SAFETY: the only parts that can't go to another thread by themselves are the `Rc`s in the heap and the blocks that they
-// made. They all belong to this one heap and are never given out, so they go together.
-unsafe impl Send for Vm {}
 
 impl Vm {
     /// What the newest version says about the state with this value, and which of its values it is.
@@ -293,21 +300,12 @@ impl Vm {
             if let Ok(stored) = self.heap.store(kind, value) {
                 break stored;
             }
-            // SAFETY: the value is good, and besides it nothing runs, so `World::kept` gives all that is in use.
-            let room = unsafe {
-                self.heap.make_room(
-                    iter::once((kind, &raw mut value)),
-                    &self.world.kept(&Nobody),
-                )
-            };
-            if let Err(bug) = room {
+            // Besides this value nothing runs.
+            let roots = Values(iter::once(kind), slice::from_mut(&mut value));
+            if let Err(bug) = self.heap.make_room(roots, &self.world.kept(&Nobody)) {
                 // The value may have moved out of the arena by now, and nothing needs it any more.
                 self.heap.try_again();
-                // SAFETY: nothing runs, so `World::kept` gives all that is in use.
-                let _ = unsafe {
-                    self.heap
-                        .make_room(iter::empty(), &self.world.kept(&Nobody))
-                };
+                let _ = self.heap.make_room(no_roots(), &self.world.kept(&Nobody));
                 return Err(bug);
             }
         };
@@ -337,8 +335,7 @@ impl Vm {
     ///
     /// One unit of `work` is about one field that is read or one text that is freed.
     pub fn clean(&mut self, work: usize) -> bool {
-        // SAFETY: nothing runs, so `World::kept` gives all that is in use.
-        unsafe { self.heap.clean_between(&self.world.kept(&Nobody), work) }
+        self.heap.clean_between(&self.world.kept(&Nobody), work)
     }
 
     /// For tests: cleans up all the time, with a piece of this much work at every chance. With `None` only when it's due.

@@ -1,4 +1,5 @@
-//! The few functions of JNI that the border needs, written by hand. All `unsafe` code of the library is here.
+//! The few functions of JNI that the border needs, written by hand. All `unsafe` code of the library is here, but for
+//! one call in `priority.rs`.
 //!
 //! JNI is a table of functions, and each has a fixed place in it. `jni.c` compares the places below with the `jni.h` of the
 //! NDK whenever the library is built.

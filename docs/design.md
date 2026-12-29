@@ -90,6 +90,11 @@ things guard against one:
 can't read Rust with raw pointers yet. Memory cleanup is tested first and proved later, if at all. Each new instruction
 needs its line in the model and in the proof, which is one more reason to have few.
 
+**`unsafe` is only where it has to be**, and the compiler refuses it in the rest of the interpreter: the loop
+([run.rs](../crates/drip-vm/src/run.rs)), the two places that hand out memory (`arena.rs`, `space.rs`), the search in texts by 16
+bytes at a time (`bytes/`), one clock for `drip dev` (`clock.rs`), and two promises of the heap (`heap/trusted.rs`). Cleanup, tasks and
+views get the registers as a normal list, so a wrong number there ends in a panic and not in the memory of something else.
+
 ## Memory
 
 **Each event has an arena.** The texts, lists and maps it makes go there, by moving a pointer. When the event ends, all of

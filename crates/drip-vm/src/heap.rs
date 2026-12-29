@@ -18,6 +18,8 @@
 mod order;
 #[cfg(test)]
 mod tests;
+#[allow(unsafe_code)]
+mod trusted;
 
 use crate::Arena;
 use crate::bytes::{byte_of, count_chars, find};
@@ -124,6 +126,28 @@ pub struct Table {
 
 /// Calls the function it's given with each value that something besides the running task keeps. All of these last, and cleanup doesn't change them.
 pub type Kept<'a> = &'a dyn Fn(&mut dyn FnMut(Kind, u64));
+
+/// The values that something uses right now. Cleanup starts from these and what is kept, and frees all that neither leads to. So
+/// something that is missing here ends what `go` relies on.
+pub trait Roots {
+    /// Goes through all of them, until there is an error. What moves gets its new number right there.
+    fn each(&mut self, root: impl FnMut(Kind, &mut u64) -> Result<(), Bug>) -> Result<(), Bug>;
+}
+
+/// Some values with their kinds.
+pub struct Values<'a, K>(pub K, pub &'a mut [u64]);
+
+impl<K: Iterator<Item = Kind> + Clone> Roots for Values<'_, K> {
+    fn each(&mut self, mut root: impl FnMut(Kind, &mut u64) -> Result<(), Bug>) -> Result<(), Bug> {
+        let mut both = self.0.clone().zip(&mut *self.1);
+        both.try_for_each(|(kind, value)| root(kind, value))
+    }
+}
+
+/// Nothing runs.
+pub fn no_roots() -> Values<'static, std::iter::Empty<Kind>> {
+    Values(std::iter::empty(), &mut [])
+}
 
 pub struct Heap {
     /// A bounded worker can fail the call and discard the heap if an input does not fit.
@@ -1535,12 +1559,6 @@ impl Heap {
         self.new_text(len, |_, text| text.extend_from_slice(&digits[..len]))
     }
 
-    pub fn str(&self, text: u64) -> &str {
-        // SAFETY: a text holds whole Unicode characters, as `Op::LenT` counts them: those of the module are a `String`, and
-        // every new one is made of others that are joined, or cut between two characters, or is written by Rust.
-        unsafe { str::from_utf8_unchecked(&self.texts[place(text)]) }
-    }
-
     /// The place of the first `part` in `text`, or -1.
     #[inline(never)]
     pub fn find_text(&self, text: u64, part: u64) -> i64 {
@@ -2181,26 +2199,15 @@ impl Heap {
 
     /// Does what is due: moves what the event still uses out of the arena if that is full or the event `ends`, and goes on
     /// with cleanup.
-    ///
-    /// # Safety
-    /// The roots and what is kept are good values, and all that is still used. Nothing else uses the roots meanwhile.
-    pub unsafe fn clean(
-        &mut self,
-        roots: impl Iterator<Item = (Kind, *mut u64)> + Clone,
-        kept: Kept,
-        ends: bool,
-    ) -> Result<(), Bug> {
-        // SAFETY: the caller promises the same.
-        unsafe {
-            if ends || self.budget.full {
-                self.empty_arena(roots.clone())?;
-            }
-            if self.budget.held >= self.budget.next {
-                self.piece(roots.clone(), kept, None)?;
-            }
-            if self.budget.is_over() {
-                self.make_room(roots, kept)?;
-            }
+    pub fn clean(&mut self, mut roots: impl Roots, kept: Kept, ends: bool) -> Result<(), Bug> {
+        if ends || self.budget.full {
+            self.empty_arena(&mut roots)?;
+        }
+        if self.budget.held >= self.budget.next {
+            self.piece(&mut roots, kept, None)?;
+        }
+        if self.budget.is_over() {
+            self.make_room(roots, kept)?;
         }
         Ok(())
     }
@@ -2212,22 +2219,14 @@ impl Heap {
 
     /// There was no memory for something. Finishes the cleanup that runs, or else does a whole one. An error if the last one
     /// was whole too, and hardly anything was made since: then it's better to stop than to clean up all the time.
-    ///
-    /// # Safety
-    /// As for `clean`.
-    pub unsafe fn make_room(
-        &mut self,
-        roots: impl Iterator<Item = (Kind, *mut u64)> + Clone,
-        kept: Kept,
-    ) -> Result<(), Bug> {
+    pub fn make_room(&mut self, mut roots: impl Roots, kept: Kept) -> Result<(), Bug> {
         loop {
             let whole = self.phase == Phase::Idle;
             let in_use = self.budget.in_use;
             if whole && self.budget.held.saturating_sub(in_use) <= in_use / 16 {
                 return Err(Bug::Memory);
             }
-            // SAFETY: the caller promises the same.
-            unsafe { self.piece(roots.clone(), kept, Some(usize::MAX))? };
+            self.piece(&mut roots, kept, Some(usize::MAX))?;
             if whole {
                 self.budget.in_use = self.budget.held;
             }
@@ -2239,77 +2238,43 @@ impl Heap {
 
     /// Between two events: the last one is over, and only what is kept leads to anything. Does this much work if cleanup is
     /// due, and says whether there is more.
-    ///
-    /// # Safety
-    /// What is kept are good values, and all that is still used.
-    pub unsafe fn clean_between(&mut self, kept: Kept, work: usize) -> bool {
+    pub fn clean_between(&mut self, kept: Kept, work: usize) -> bool {
         self.try_again();
         let mut restarted = false;
-        // SAFETY: the caller promises the same, and there are no roots.
-        let done = unsafe {
-            self.empty_arena(std::iter::empty()).and_then(|()| {
-                if self.phase == Phase::Idle && self.budget.held < self.budget.next {
-                    return Ok(());
-                }
-                let again = self.budget.again;
-                self.piece(std::iter::empty(), kept, Some(work))?;
-                // A cycle ended while a closed scope waited for a follow-up cycle.
-                restarted = self.phase == Phase::Idle
-                    && again
-                    && !self.budget.again
-                    && self.budget.next == 0;
-                Ok(())
-            })
-        };
+        let done = self.empty_arena(&mut no_roots()).and_then(|()| {
+            if self.phase == Phase::Idle && self.budget.held < self.budget.next {
+                return Ok(());
+            }
+            let again = self.budget.again;
+            self.piece(&mut no_roots(), kept, Some(work))?;
+            // A cycle ended while a closed scope waited for a follow-up cycle.
+            restarted =
+                self.phase == Phase::Idle && again && !self.budget.again && self.budget.next == 0;
+            Ok(())
+        });
         done.expect("nothing had to move");
         self.phase != Phase::Idle || restarted
     }
 
     /// Moves what the roots lead to out of the arena, and starts it again.
-    ///
-    /// # Safety
-    /// As for `clean`.
-    pub unsafe fn empty_arena(
-        &mut self,
-        mut roots: impl Iterator<Item = (Kind, *mut u64)>,
-    ) -> Result<(), Bug> {
+    pub fn empty_arena(&mut self, roots: &mut impl Roots) -> Result<(), Bug> {
         // This may go over the limit for a moment, because there may be a lot to free.
         let limit = std::mem::replace(&mut self.budget.limit, usize::MAX);
-        let mut moved = roots.try_for_each(|(kind, root)| {
-            // SAFETY: the caller promises that these are good, and only ours.
-            unsafe { *root = self.copy_out(kind, *root)? };
+        let mut moved = roots.each(|kind, root| {
+            *root = self.copy_out(kind, *root)?;
             Ok(())
         });
         moved = moved.and_then(|()| self.settle());
         self.budget.limit = limit;
         self.or_forget(moved)?;
-        let (marks, budget) = (&mut self.marks, &mut self.budget);
-        for text in &mut self.texts[marks.texts.end()] {
-            budget.free(text);
-        }
-        for list in &mut self.lists[marks.lists.end()] {
-            budget.free(&mut list.items);
-        }
-        for map in &mut self.maps[marks.maps.end()] {
-            budget.free(&mut map.keys);
-            budget.free(&mut map.values);
-            budget.free(&mut map.index);
-        }
-        if let Space::Event(arena) = &*budget.event {
-            // SAFETY: only places of the event have blocks from here, and all of those were just emptied.
-            unsafe { arena.clear() };
-        }
-        budget.full = false;
+        self.end_event();
         Ok(())
     }
 
     /// Starts cleanup if none runs, and does this much of it, or as much as is planned.
-    ///
-    /// # Safety
-    /// As for `clean`.
-    unsafe fn piece(
+    fn piece(
         &mut self,
-        roots: impl Iterator<Item = (Kind, *mut u64)> + Clone,
+        roots: &mut impl Roots,
         kept: Kept,
         work: Option<usize>,
     ) -> Result<(), Bug> {
@@ -2330,21 +2295,15 @@ impl Heap {
                 return Ok(());
             }
             // The last look. What the event made can lead to things too, so it moves out and is read like the rest.
-            // SAFETY: the caller promises the same.
-            unsafe {
-                self.empty_arena(roots.clone())?;
-                for (kind, root) in roots.clone() {
-                    self.marks.find(kind, std::iter::once(*root));
-                }
-            }
+            self.empty_arena(roots)?;
+            roots.each(|kind, root| {
+                self.marks.find(kind, std::iter::once(*root));
+                Ok(())
+            })?;
             kept(&mut |kind, value| self.marks.find(kind, std::iter::once(value)));
             if self.marks.all_read() {
                 #[cfg(test)]
-                // SAFETY: as above.
-                self.compare(
-                    roots.clone().map(|(kind, root)| (kind, unsafe { *root })),
-                    kept,
-                );
+                self.compare(roots, kept);
                 self.phase = Phase::Sweep(0);
                 for places in self.marks.tables() {
                     places.reads = false;
@@ -2507,13 +2466,18 @@ impl Heap {
     /// Goes through everything that the roots and what is kept lead to a second time, in the simplest way, and wants all of it to be
     /// marked.
     #[cfg(test)]
-    fn compare(&self, roots: impl Iterator<Item = (Kind, u64)>, kept: Kept) {
+    fn compare(&self, roots: &mut impl Roots, kept: Kept) {
         let marks = &self.marks;
         for places in [&marks.lists, &marks.maps].into_iter().chain(&marks.rows) {
             let read = |word: &Word| word.found == word.read || !places.leads;
             assert!(places.head == NONE && places.words.iter().all(read));
         }
-        let mut left: Vec<_> = roots.collect();
+        let mut left = Vec::new();
+        let all = roots.each(|kind, root| {
+            left.push((kind, *root));
+            Ok(())
+        });
+        all.expect("nothing here fails");
         kept(&mut |kind, value| left.push((kind, value)));
         let mut seen: Vec<_> = (0..3 + self.tables.len()).map(|_| Vec::new()).collect();
         while let Some((kind, value)) = left.pop() {

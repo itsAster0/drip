@@ -347,8 +347,7 @@ fn look(vm: &Vm, notes: &[(Cell, u64)]) {
             }
             _ => {}
         }
-        // SAFETY: the task waits.
-        for (base, at, waits) in unsafe { crate::world::frames(world.spot(task)) } {
+        for (base, at, waits) in crate::world::frames(&task.stack, world.spot(task)) {
             let place = version.place(at);
             let states = if waits {
                 version.module.waiting(place.func, place.at)

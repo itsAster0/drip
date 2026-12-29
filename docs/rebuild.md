@@ -8,9 +8,9 @@ pass.
 |---|---|---|
 | 1 | One graph of calls | done |
 | 2 | A small core tree | done |
-| 3 | The language, cleaned once | |
+| 3 | The language, cleaned once | done |
 | 4 | Values that are set once, and no limit of registers | done |
-| 5 | How the compiler talks to the engine | |
+| 5 | How the compiler talks to the engine | done |
 | 6 | Hot code | |
 
 Steps 4 and 5 change the module. They come out as one break, with one new base APK.
@@ -45,12 +45,12 @@ of `a ?? b` with a long search in it, as it already did for an `if let`.
 
 `drip fix` changes what a machine can change. All changes, each with an example: [What changed in the language](changes.md).
 
-- [ ] Faults that nobody sees: a write that is lost around `Clock.now()`, sums with the number of a theme colour, and looks
+- [x] Faults that nobody sees: a write that is lost around `Clock.now()`, sums with the number of a theme colour, and looks
       that a part ignores
-- [ ] Limits that need a workaround: functions that set state as values, `key` for a view, `else nil`, `[T?]`, numbers as text
+- [x] Limits that need a workaround: functions that set state as values, `key` for a view, `else nil`, `[T?]`, numbers as text
       in a `worker fn`
-- [ ] One vocabulary for the two directions, and one meaning for a drag
-- [ ] The examples, the guide and the spec
+- [x] One vocabulary for the two directions, and one meaning for a drag
+- [x] The examples, the guide and the spec
 
 ## 4. Values that are set once
 
@@ -71,8 +71,11 @@ and can be used in any order.
       rows that stay are lists of numbers, and the names of events are told once for each version
 - [x] The engine says itself [what it can do](shapes.md)
 - [x] A part of a module that an engine doesn't know and doesn't need is skipped
-- [ ] Fewer instructions in the module. The interpreter joins the ones that often follow each other when it loads them
-- [ ] `unsafe` only in small files of its own. Each one says why it's safe, and has tests for its edges
+- [x] Fewer instructions in the module: 19 % fewer for Mate, because a `Tell` has all that it tells in one row and what is the same each time
+      isn't put into registers first. The set of instructions stays. Joined ones, such as an `Add` with a constant, are each under 1 % of
+      Mate, but without them a module would only get larger, and the interpreter joins the common pairs by itself when it loads them
+- [x] `unsafe` only [where it has to be](design.md#instructions), and the compiler refuses it elsewhere. Each file says why it's safe, and has
+      tests for its edges. Only the loop of the interpreter isn't a small one
 
 ## 6. Hot code
 
@@ -89,19 +92,20 @@ After the new instructions, because those change what is hot.
 
 ## Numbers
 
-Mate at `8535201`, on one cloud machine. They compare two versions; a phone is slower.
+Mate at `8535201`, on one cloud machine. They compare two versions; a phone is slower. The times
+are those of both versions in turn, best of three.
 
 | | Before | After |
 |---|---|---|
-| Module | 3,422,761 bytes | |
-| Packed with zstd | 746,775 bytes | |
-| Packed with gzip | 969,269 bytes | |
-| Functions | 8,641 | |
-| Instructions | 273,606 | |
-| Moves among them | 10.6 % | |
-| `drip build` | 4.7 to 5.0 s, 416 MB | |
-| `drip check` | 2.3 s | |
-| Read and checked | 25.9 ms | |
-| Loaded, started and drawn | 12.1 ms | |
+| Module | 3,422,761 bytes | 3,235,026 bytes |
+| Packed with zstd | 746,775 bytes | 688,326 bytes |
+| Packed with gzip | 969,269 bytes | 882,728 bytes |
+| Functions | 8,641 | 8,250 |
+| Instructions | 273,606 | 222,319 |
+| Moves among them | 10.6 % | 9.7 % |
+| `drip build` | 7.0 s, 416 MB | 7.2 s, 439 MB |
+| `drip check` | 3.2 s | 3.5 s |
+| Read and checked | 28.0 ms | 24.5 ms |
+| Loaded, started and drawn | 15.1 ms | 12.6 ms |
 
 `cargo run --release -p drip --example module -- <module>` counts what is in a module and measures the last two.

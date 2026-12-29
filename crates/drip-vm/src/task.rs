@@ -1,10 +1,10 @@
 //! Tasks, and the calls of the engine. `drip_code::border` says what each of them does.
 
-use crate::heap::Kind;
+use crate::heap::{Kind, Values, no_roots};
 use crate::load::load;
-use crate::run::{Halt, MOST_CALLS, go};
+use crate::run::{Halt, MOST_CALLS, clean, go};
 use crate::value::Records;
-use crate::world::{Key, Scope, Spot, StateAt, Version, frames, way_back};
+use crate::world::{Key, Scope, StateAt, Version, frames, way_back};
 use crate::{Failure, Slot, Vm};
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row as Place, Value};
 use drip_code::fits;
@@ -121,15 +121,6 @@ impl Vm {
         task.epoch = self.epoch;
     }
 
-    fn spot(&self, task: &mut Task) -> Spot {
-        Spot {
-            version: self.world.version(task.version),
-            stack: task.stack.as_mut_ptr(),
-            at: task.at,
-            base: task.base,
-        }
-    }
-
     pub(crate) fn recycle(&mut self, mut task: Task) {
         task.began.clear();
         self.spare.push(task);
@@ -143,9 +134,8 @@ impl Vm {
     /// The task has its inputs, or what it waited for, and can run.
     fn ready(&mut self, mut task: Task) {
         task.wait = Wait::Nothing;
-        let spot = self.spot(&mut task);
-        // SAFETY: the task stands between two instructions, as `go` or `new_task` left it.
-        unsafe { self.world.learn(spot) };
+        let spot = self.world.spot(&task);
+        self.world.learn(&task.stack, spot);
         self.world.tasks.push(task);
     }
 
@@ -226,6 +216,7 @@ impl Vm {
         Some(rest)
     }
 
+    #[expect(unsafe_code)]
     fn go(&mut self, task: &mut Task, engine: &mut impl Engine) -> Halt {
         // SAFETY: `new_task` made the stack long enough. The inputs are good because `begin` or `Vm::run` tested them, or they come
         // from registers of the same types. The same goes for each answer. All other registers that are set were so when the
@@ -280,11 +271,10 @@ impl Vm {
         self.failures.push((version, failure));
     }
 
-    fn failure_at(&self, task: &mut Task, bug: Bug) -> Failure {
-        let spot = self.spot(task);
+    fn failure_at(&self, task: &Task, bug: Bug) -> Failure {
+        let spot = self.world.spot(task);
         let version = &self.world.versions[spot.version];
-        // SAFETY: `go` left the place of the task in it.
-        let frames = unsafe { frames(spot) }.take(Failure::MOST);
+        let frames = frames(&task.stack, spot).take(Failure::MOST);
         Failure {
             bug,
             places: frames.map(|(_, at, _)| version.place(at)).collect(),
@@ -315,22 +305,17 @@ impl Vm {
 
     /// What the task still uses moves out of the arena, because something else runs before it goes on.
     fn leave(&mut self, task: &mut Task, engine: &impl Engine) -> Result<(), Bug> {
-        #[cfg(feature = "slow")]
-        let start = if self.slow.active {
-            crate::slow::cpu_ns()
-        } else {
-            0
-        };
-        let spot = self.spot(task);
-        // SAFETY: `go` left the place of the task in it, so `World::roots` and `World::kept` give all that is used.
-        let result = unsafe {
-            self.world.learn(spot);
-            let kept = self.world.kept(engine);
-            self.heap.clean(self.world.roots(spot), &kept, true)
-        };
-        #[cfg(feature = "slow")]
-        self.slow.record_gc(start);
-        result
+        let spot = self.world.spot(task);
+        clean(
+            &mut self.heap,
+            &mut self.world,
+            engine,
+            &mut task.stack,
+            spot,
+            true,
+            #[cfg(feature = "slow")]
+            &mut self.slow,
+        )
     }
 
     /// Does the instruction that the task stands at, as far as that needs no engine. With a bug, nothing has changed.
@@ -358,12 +343,10 @@ impl Vm {
                 } else {
                     0
                 };
-                let spot = self.spot(task);
-                // SAFETY: as in `leave`.
-                let result = unsafe {
-                    self.world.learn(spot);
-                    self.heap.empty_arena(self.world.roots(spot))
-                };
+                let spot = self.world.spot(task);
+                self.world.learn(&task.stack, spot);
+                let mut roots = self.world.roots(&mut task.stack, spot);
+                let result = self.heap.empty_arena(&mut roots);
                 #[cfg(feature = "slow")]
                 self.slow.record_gc(start);
                 result?;
@@ -616,8 +599,8 @@ impl Vm {
         } else {
             0
         };
-        // SAFETY: without roots nothing moves, and what lasts never leads to the arena.
-        let done = unsafe { self.heap.empty_arena(std::iter::empty()) };
+        // Without roots nothing moves, and what lasts never leads to the arena.
+        let done = self.heap.empty_arena(&mut no_roots());
         #[cfg(feature = "slow")]
         self.slow.record_gc(start);
         done.expect("nothing had to move");
@@ -629,8 +612,7 @@ impl Vm {
         let task = self.world.task(task);
         let number = task.version;
         let version = &self.world.versions[self.world.version(number)];
-        // SAFETY: the task stands where its last run left it.
-        let frames = unsafe { frames(self.world.spot(task)) };
+        let frames = frames(&task.stack, self.world.spot(task));
         let places = frames.map(|(_, at, _)| version.place(at));
         let left = Failure::MOST.saturating_sub(failure.places.len());
         failure.places.extend(places.take(left));
@@ -901,8 +883,7 @@ impl Interpreter for Vm {
         }
         let version = &self.world.versions[self.world.version(task.version)];
         let mut scopes = Vec::new();
-        // SAFETY: the task stands where its last run left it.
-        for (base, at, _) in unsafe { frames(self.world.spot(task)) } {
+        for (base, at, _) in frames(&task.stack, self.world.spot(task)) {
             let scope = task.stack[base];
             if version.module.funcs[version.place(at).func].inside && !scopes.contains(&scope) {
                 scopes.push(scope);
@@ -1054,8 +1035,7 @@ impl Interpreter for Vm {
     }
 
     fn clean(&mut self, work: usize, engine: &impl Engine) -> bool {
-        // SAFETY: nothing runs, so `World::kept` gives all that is used.
-        unsafe { self.heap.clean_between(&self.world.kept(engine), work) }
+        self.heap.clean_between(&self.world.kept(engine), work)
     }
 }
 
@@ -1115,16 +1095,9 @@ impl Vm {
             let results = &version.module.funcs[task.func].results;
             let first = FIRST - results.len();
             let kinds = (results.iter()).map(|&ty| version.type_kinds[usize::from(ty)]);
-            let stack = task.stack.as_mut_ptr();
-            // SAFETY: the results are good, right before place `FIRST`, and all that is still used of this task. They may go over
-            // the limit, and then the next run cleans up.
-            let moved = unsafe {
-                let roots = kinds
-                    .enumerate()
-                    .map(|(at, kind)| (kind, stack.add(first + at)));
-                self.heap.empty_arena(roots)
-            };
-            if let Err(bug) = moved {
+            // The results are all that is still used of this task. They may go over the limit, and then the next run cleans up.
+            let mut roots = Values(kinds, &mut task.stack[first..FIRST]);
+            if let Err(bug) = self.heap.empty_arena(&mut roots) {
                 task.wait = Wait::Over;
                 let failure = Failure {
                     bug,

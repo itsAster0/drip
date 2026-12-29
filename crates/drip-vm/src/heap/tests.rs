@@ -42,10 +42,9 @@ fn a_table_gives_back_only_what_was_counted() {
         } else {
             heap.budget.limit = 0;
         }
-        let nothing = std::iter::empty::<(Kind, *mut u64)>();
         while {
-            // SAFETY: there are no roots.
-            unsafe { heap.piece(nothing.clone(), &|_| {}, Some(1 << 20)) }.unwrap();
+            let done = heap.piece(&mut no_roots(), &|_| {}, Some(1 << 20));
+            done.unwrap();
             heap.phase != Phase::Idle
         } {}
         assert_eq!(

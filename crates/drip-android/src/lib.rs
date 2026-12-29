@@ -25,6 +25,7 @@ pub mod engine;
 mod jni;
 #[forbid(unsafe_code)]
 pub mod pressure;
+mod priority;
 #[forbid(unsafe_code)]
 pub mod replay;
 #[cfg(any(test, feature = "edits"))]
@@ -69,18 +70,6 @@ fn find(number: i64) -> Option<Arc<Inbox>> {
 thread_local! {
     /// What the last panic on this thread said, and where it was.
     static PANIC: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
-/// A thread of a worker takes the time that the screen leaves, as Android's own `THREAD_PRIORITY_BACKGROUND` does.
-fn in_background() {
-    #[cfg(any(target_os = "android", target_os = "linux"))]
-    {
-        unsafe extern "C" {
-            fn setpriority(which: i32, who: u32, priority: i32) -> i32;
-        }
-        // SAFETY: it takes three numbers. `PRIO_PROCESS` and 0 are the thread that calls it. If it can't, nothing changes.
-        unsafe { setpriority(0, 0, 10) };
-    }
 }
 
 /// Runs what is behind the border. A panic may not go on into Java, so it becomes an exception there.

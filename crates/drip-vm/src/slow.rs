@@ -1,5 +1,6 @@
 //! Cheap sampling of slow runs while developing. Never compiled into a release build for a store.
 
+pub use crate::clock::cpu_ns;
 use crate::world::{Spot, World, frames};
 use crate::{Place, Vm};
 use drip_code::Op;
@@ -15,40 +16,6 @@ const MOST_SAMPLES: usize = 64;
 
 /// Up to so many caller frames are captured on the first hit of a place.
 const MOST_CALLERS: usize = 8;
-
-/// Thread CPU time in nanoseconds on Android and Linux, excluding OS preemption when the phone is busy.
-#[cfg(all(any(target_os = "android", target_os = "linux"), not(miri)))]
-pub fn cpu_ns() -> u64 {
-    const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
-    #[repr(C)]
-    struct Timespec {
-        tv_sec: std::ffi::c_long,
-        tv_nsec: std::ffi::c_long,
-    }
-    unsafe extern "C" {
-        fn clock_gettime(clock_id: i32, tp: *mut Timespec) -> i32;
-    }
-    let mut ts = Timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid aligned pointer to a `Timespec` matching Linux and Android ABI (`c_long` fields).
-    if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &raw mut ts) } != 0 {
-        return 0;
-    }
-    let sec = u64::try_from(ts.tv_sec).unwrap_or(0);
-    let nsec = u64::try_from(ts.tv_nsec).unwrap_or(0);
-    sec.saturating_mul(1_000_000_000).saturating_add(nsec)
-}
-
-/// Fallback monotonic clock on platforms without Linux/Android `CLOCK_THREAD_CPUTIME_ID`, and under Miri.
-#[cfg(not(all(any(target_os = "android", target_os = "linux"), not(miri))))]
-pub fn cpu_ns() -> u64 {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-    static START: OnceLock<Instant> = OnceLock::new();
-    u64::try_from(START.get_or_init(Instant::now).elapsed().as_nanos()).unwrap_or(u64::MAX)
-}
 
 /// CPU time attributed to one instruction, with its callers captured on first hit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,12 +92,9 @@ impl Slow {
     }
 
     /// Attributes CPU time since `last_cpu` (minus GC) to `spot`.
-    ///
-    /// # Safety
-    /// `spot` points into `world.versions[spot.version]` with a valid stack, as in `World::roots`.
     #[cold]
     #[inline(never)]
-    pub(crate) unsafe fn sample(&mut self, world: &World, spot: Spot) {
+    pub(crate) fn sample(&mut self, world: &World, stack: &[u64], spot: Spot) {
         let now = cpu_ns();
         let dt = now
             .saturating_sub(self.last_cpu)
@@ -140,19 +104,16 @@ impl Slow {
         if dt == 0 {
             return;
         }
-        // SAFETY: caller guarantees `spot` is valid in `world`.
-        unsafe { self.add(world, spot, dt) };
+        self.add(world, stack, spot, dt);
     }
 
     /// Attributes CPU time between `(before_cpu, before_gc)` and now to `spot`.
-    ///
-    /// # Safety
-    /// As for `sample`.
     #[cold]
     #[inline(never)]
-    pub(crate) unsafe fn sample_between(
+    pub(crate) fn sample_between(
         &mut self,
         world: &World,
+        stack: &[u64],
         spot: Spot,
         before_cpu: u64,
         before_gc: u64,
@@ -166,13 +127,10 @@ impl Slow {
         if dt == 0 {
             return;
         }
-        // SAFETY: caller guarantees `spot` is valid in `world`.
-        unsafe { self.add(world, spot, dt) };
+        self.add(world, stack, spot, dt);
     }
 
-    /// # Safety
-    /// As for `sample`.
-    unsafe fn add(&mut self, world: &World, spot: Spot, dt: u64) {
+    fn add(&mut self, world: &World, stack: &[u64], spot: Spot, dt: u64) {
         let of = &world.versions[spot.version];
         let first = of.funcs.first().map_or(usize::MAX, |it| it.start as usize);
         if spot.at < first || spot.at >= of.code.len() {
@@ -190,8 +148,7 @@ impl Slow {
         if self.samples.len() >= MOST_SAMPLES {
             return;
         }
-        // SAFETY: caller guarantees `spot` has a valid frame chain in `world`.
-        let callers = unsafe { frames(spot) }
+        let callers = frames(stack, spot)
             .skip(1)
             .filter(|&(_, at, _)| at >= first && at < of.code.len())
             .take(MOST_CALLERS)

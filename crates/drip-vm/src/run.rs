@@ -71,7 +71,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
     let (ints, nums) = (of.module.ints.as_ptr(), of.module.nums.as_ptr());
     let code = of.code.as_ptr();
     let cases = of.cases.as_ptr();
-    let stack = task.stack.as_mut_ptr();
+    let (stack, size) = (task.stack.as_mut_ptr(), task.stack.len());
     // Calls that may still go inside this one, and steps. Together they take one register, and the loop has few. The other
     // steps are in `later`. When cleanup is due, all of them go there, so that `Call`, `Back`, `Loop` and `Each` find out
     // about it without a second test.
@@ -98,10 +98,16 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
             () => {
                 Spot {
                     version,
-                    stack,
                     at: i.offset_from_unsigned(code),
                     base: r.offset_from_unsigned(stack),
                 }
+            };
+        }
+
+        // The whole stack, for a function that does something else meanwhile. Until it's back nothing here uses a register.
+        macro_rules! stack {
+            () => {
+                std::slice::from_raw_parts_mut(stack, size)
             };
         }
 
@@ -194,6 +200,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             heap,
                             world,
                             engine,
+                            stack!(),
                             spot!(),
                             false,
                             #[cfg(feature = "slow")]
@@ -205,7 +212,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     #[cfg(feature = "slow")]
                     let max_steps = if slow.active {
                         if slow_ran {
-                            slow.sample(world, spot!());
+                            slow.sample(world, stack!(), spot!());
                             slow.steps_left = crate::slow::SAMPLE_STEPS;
                         }
                         slow_ran = true;
@@ -240,7 +247,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 $what;
                 #[cfg(feature = "slow")]
                 if let Some((before_cpu, before_gc)) = big {
-                    slow.sample_between(world, spot!(), before_cpu, before_gc);
+                    slow.sample_between(world, stack!(), spot!(), before_cpu, before_gc);
                     slow.steps_left = crate::slow::SAMPLE_STEPS;
                 }
                 if steps > 0 {
@@ -390,6 +397,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 heap,
                 world,
                 engine,
+                stack!(),
                 spot!(),
                 true,
                 #[cfg(feature = "slow")]
@@ -956,8 +964,17 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     }
                     Do::Tell => {
                         step!();
-                        let row = r.add((*i).row() + 1);
-                        make!(tell(heap, world, engine, spot!(), (*i).k as usize, row));
+                        let spot = spot!();
+                        let row = spot.base + (*i).row() + 1;
+                        make!(tell(
+                            heap,
+                            world,
+                            engine,
+                            stack!(),
+                            spot,
+                            (*i).k as usize,
+                            row
+                        ));
                         made!();
                     }
                     Do::Ask | Do::Single | Do::Together | Do::Open | Do::Forget => {
@@ -981,6 +998,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         heap,
                         world,
                         engine,
+                        stack!(),
                         spot!(),
                         #[cfg(feature = "slow")]
                         slow,
@@ -1011,7 +1029,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     .saturating_sub(slow.last_cpu)
                     .saturating_sub(slow.gc_ns.saturating_sub(slow.gc_at_sample));
                 if tail >= 500_000 {
-                    slow.sample(world, spot);
+                    slow.sample(world, stack!(), spot);
                 }
             }
             (task.at, task.base) = (spot.at, spot.base);
@@ -1148,14 +1166,15 @@ fn add_state(
     Ok(true)
 }
 
-/// # Safety
-/// As for `World::roots`.
+/// Does the cleanup that is due. Every register that `Checked::states` or `Checked::waiting` calls set is a root, and `World::kept`
+/// gives everything else that is used.
 #[cold]
 #[inline(never)]
-unsafe fn clean(
+pub fn clean(
     heap: &mut Heap,
     world: &mut World,
     engine: &impl Engine,
+    stack: &mut [u64],
     spot: Spot,
     ends: bool,
     #[cfg(feature = "slow")] slow: &mut crate::slow::Slow,
@@ -1166,25 +1185,21 @@ unsafe fn clean(
     } else {
         0
     };
-    // SAFETY: a register that `Checked::states` or `Checked::waiting` calls set holds a good value of its type, and
-    // `World::kept` gives everything else that is used. The loop waits while this changes the registers.
-    let result = unsafe {
-        world.learn(spot);
-        heap.clean(world.roots(spot), &world.kept(engine), ends)
-    };
+    world.learn(stack, spot);
+    let result = heap.clean(world.roots(stack, spot), &world.kept(engine), ends);
     #[cfg(feature = "slow")]
     slow.record_gc(start);
     result
 }
 
-/// # Safety
-/// As for `World::roots`.
+/// The same without memory for something.
 #[cold]
 #[inline(never)]
-unsafe fn make_room(
+fn make_room(
     heap: &mut Heap,
     world: &mut World,
     engine: &impl Engine,
+    stack: &mut [u64],
     spot: Spot,
     #[cfg(feature = "slow")] slow: &mut crate::slow::Slow,
 ) -> Result<(), Bug> {
@@ -1194,11 +1209,8 @@ unsafe fn make_room(
     } else {
         0
     };
-    // SAFETY: as in `clean`.
-    let result = unsafe {
-        world.learn(spot);
-        heap.make_room(world.roots(spot), &world.kept(engine))
-    };
+    world.learn(stack, spot);
+    let result = heap.make_room(world.roots(stack, spot), &world.kept(engine));
     #[cfg(feature = "slow")]
     slow.record_gc(start);
     result
