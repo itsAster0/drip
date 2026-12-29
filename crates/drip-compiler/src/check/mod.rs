@@ -216,6 +216,8 @@ pub(crate) struct Ctx {
     pub fetch: Option<Span>,
     /// The `err` of the `else err { }` that this is in.
     pub caught: Option<LocalId>,
+    /// Directly inside the items of a list, map or call (where a comma separates items).
+    pub in_list: bool,
 }
 
 pub(crate) struct Checker<'a> {

@@ -79,7 +79,9 @@ test "an empty course is 0 percent" {
 - Everything is private to its file unless it has `pub`.
 - Modules can't use each other in a circle.
 - A line break ends a statement. A line goes on when it ends with an operator, a comma or an open bracket,
-  or when the next one starts with a dot or `else`. In a `match`, a line that starts with a dot is the next case.
+  or when the next one starts with `.name` (with a small letter), `?.` or `else`. A line that starts with `.Name`
+  (with a capital letter, a case of an `enum`) begins a new item or statement, in lists, calls, maps and blocks as well as `match`.
+  For a `.name` with a small letter (such as `.accent` or `.small`) to begin a new item, end the line above with a `,`.
 - Short statements can share a line, with two spaces between them: `a()  b()`.
 - `//` starts a comment. `///` describes the thing below it, and the editor shows it.
 - Values and functions are `lower_case`. Types, views, screens and effects are `Capital`.

@@ -719,7 +719,9 @@ impl<'a> Checker<'a> {
             }
             Tree::Fail(why, message) => self.fail(why, message.as_deref(), span),
             Tree::Paren(of) => {
+                let was_list = std::mem::replace(&mut self.ctx.in_list, false);
                 let value = self.infer_in(of, choice);
+                self.ctx.in_list = was_list;
                 if self.plain.contains(&(self.ctx.file, value.span)) {
                     self.plain.insert((self.ctx.file, span));
                 }
@@ -1315,7 +1317,9 @@ impl<'a> Checker<'a> {
             let (field, ty) = &case.values[place];
             let ty = ty.fill(id, &of);
             let before = self.errors.len();
+            let was_list = std::mem::replace(&mut self.ctx.in_list, true);
             given[place] = Some(self.value(&value.value, &ty, Role::Input(field, &case.name)));
+            self.ctx.in_list = was_list;
             if let Some(name) = &value.name {
                 self.repair_both(before, name, &value.value);
             }
@@ -1422,6 +1426,31 @@ impl<'a> Checker<'a> {
             },
             Some(Head::Decl(id)) => self.static_member(id, name, span),
             None => {
+                if self.ctx.in_list
+                    && matches!(of.kind, Tree::Dot(_))
+                    && self.texts[self.ctx.file]
+                        .get(of.span.end..name.span.start)
+                        .is_some_and(|gap| gap.contains('\n'))
+                {
+                    let source = self.source(of.span);
+                    self.error(
+                        "E008",
+                        name.span,
+                        format!(
+                            "`.{}` on a new line goes on with `{source}` above it",
+                            name.text
+                        ),
+                        "put a `,` after the line above to begin a new item",
+                    )
+                    .edit(
+                        Span {
+                            start: of.span.end,
+                            end: of.span.end,
+                        },
+                        ",",
+                    );
+                    return wrong(span);
+                }
                 let of = self.plain(of, None);
                 self.probe_member(name.span, &of.ty);
                 self.member_of(of, name, span)
@@ -1770,6 +1799,32 @@ impl<'a> Checker<'a> {
 
     pub fn no_member(&mut self, of: &Expr, name: &tree::Name) {
         let (shown, source) = (self.show(&of.ty), self.source(of.span));
+        let after = &self.texts[self.ctx.file][name.span.end..];
+        if self.ctx.in_list
+            && !after.starts_with('(')
+            && self.texts[self.ctx.file]
+                .get(of.span.end..name.span.start)
+                .is_some_and(|gap| gap.contains('\n'))
+        {
+            self.error(
+                "E008",
+                name.span,
+                format!(
+                    "{} has no `{}`, because a line that starts with `.` goes on with the line above",
+                    capital(&a(&shown)),
+                    name.text
+                ),
+                "put a `,` after the line above to begin a new item",
+            )
+            .edit(
+                Span {
+                    start: of.span.end,
+                    end: of.span.end,
+                },
+                ",",
+            );
+            return;
+        }
         let all: Vec<String> = self
             .members_of(&of.ty)
             .into_iter()
@@ -1930,6 +1985,7 @@ impl<'a> Checker<'a> {
             };
             return expr(ExprKind::List(vec![]), ty, span);
         }
+        let was_list = std::mem::replace(&mut self.ctx.in_list, true);
         let values: Vec<Expr> = match &wanted {
             // A form with a password in it is private as a whole.
             Some(of) => items
@@ -1941,6 +1997,7 @@ impl<'a> Checker<'a> {
                 self.join(values, Role::Item)
             }
         };
+        self.ctx.in_list = was_list;
         let private = makes_private(&values, wanted.as_ref());
         let item = match wanted {
             Some(of) => of,
@@ -2023,6 +2080,7 @@ impl<'a> Checker<'a> {
             };
             return expr(ExprKind::Map(vec![]), ty, span);
         }
+        let was_list = std::mem::replace(&mut self.ctx.in_list, true);
         let (keys, values): (Vec<Expr>, Vec<Expr>) = match &wanted {
             Some((key, value)) => items
                 .iter()
@@ -2041,6 +2099,7 @@ impl<'a> Checker<'a> {
                 (self.join(keys, Role::Key), self.join(values, role))
             }
         };
+        self.ctx.in_list = was_list;
         let (of_keys, of_values) = wanted.as_ref().map(|(k, v)| (k, v)).unzip();
         let private = makes_private(&keys, of_keys) || makes_private(&values, of_values);
         let first = |all: &[Expr]| {

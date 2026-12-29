@@ -997,9 +997,21 @@ impl Reader<'_> {
         loop {
             let ended = matches!(&left.kind, ExprKind::Call { block: Some(_), .. });
             let asks = self.asks_if_there();
+            // `.Name` with a capital letter begins a new item or statement (an enum case), not a chain.
+            let capital_dot = self.raw() == Kind::Dot
+                && self.words.get(self.at + 1).is_some_and(|w| {
+                    w.kind == Kind::Name
+                        && !w.line
+                        && self
+                            .text(self.at + 1)
+                            .starts_with(|c: char| c.is_ascii_uppercase())
+                });
             let kind = match self.kind() {
-                // A line that starts with a dot goes on with the one before.
-                Kind::Line if (self.raw() == Kind::Dot || asks) && !self.limits.dot_line => {
+                // A line that starts with a dot goes on with the one before, unless it's a `.Case`.
+                Kind::Line
+                    if (self.raw() == Kind::Dot && !capital_dot || asks)
+                        && !self.limits.dot_line =>
+                {
                     Kind::Dot
                 }
                 Kind::Question if asks => Kind::Dot,
@@ -1220,9 +1232,17 @@ impl Reader<'_> {
     fn says_twice(&mut self, name: &Name, from: usize, to: usize) {
         let value = self.at;
         let again = self.raw() == Kind::Name && self.text(value) == name.text;
-        // A line that starts with a dot goes on with the one before.
+        // A line that starts with `.name` (small letter) goes on with the one before; `.Name` begins a new item.
+        let next_capital = self.words.get(value + 2).is_some_and(|w| {
+            w.kind == Kind::Name
+                && !w.line
+                && self
+                    .text(value + 2)
+                    .starts_with(|c: char| c.is_ascii_uppercase())
+        });
         let ends = |word: &Word| match word.kind {
             Kind::Comma => true,
+            Kind::Dot if word.line && next_capital => true,
             Kind::Dot | Kind::Question => false,
             kind => word.line || super::closes(kind),
         };

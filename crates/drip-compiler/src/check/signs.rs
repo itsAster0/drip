@@ -826,7 +826,9 @@ impl<'a> Checker<'a> {
             },
         ] = block.statements.as_slice()
         {
+            let was_list = std::mem::replace(&mut self.ctx.in_list, false);
             let value = self.branch_value(value, choice);
+            self.ctx.in_list = was_list;
             return Block {
                 statements: vec![],
                 value: Some(Box::new(value)),
