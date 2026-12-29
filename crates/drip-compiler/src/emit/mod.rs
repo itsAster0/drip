@@ -71,6 +71,7 @@ pub fn module(
     let mut module = Module {
         settings: Default::default(),
         needs: Default::default(),
+        exports: vec![],
         types: vec![],
         records: vec![],
         values: vec![],

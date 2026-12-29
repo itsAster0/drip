@@ -740,10 +740,27 @@ impl ModuleNeeds {
     }
 }
 
+/// A pure `pub fn` exported for calling from outside Drip (such as a Rust server).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Exported {
+    /// Path such as `marks.read_marks`. Sorted and unique.
+    pub name: String,
+    /// Index in [`Module::starts`]. Its function runs the body and passes results to `worker.gave`.
+    pub start: u32,
+    /// Parameter names and their shapes in [`Module::shapes`], in declaration order.
+    pub inputs: Vec<(String, u16)>,
+    /// Shape of the return value in [`Module::shapes`], or `None` for `nil`.
+    pub result: Option<u16>,
+    /// Shape of the error enum in [`Module::shapes`] when the function returns `T!`.
+    pub error: Option<u16>,
+}
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Module {
     pub settings: settings::Settings,
     pub needs: ModuleNeeds,
+    /// Exported pure functions for external callers; empty for normal phone apps.
+    pub exports: Vec<Exported>,
     /// A type only names ones before it, except through a record.
     pub types: Vec<Type>,
     pub records: Vec<Record>,

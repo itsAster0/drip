@@ -2,8 +2,8 @@
 
 use crate::settings::Settings;
 use crate::{
-    Case, Effect, Field, Func, FuncCase, Ins, Is, Module, ModuleNeeds, Of, Op, Part, Place, Record,
-    Refused, Scope, ScopeState, Shape, Source, Start, Turn, Type, Values, Was,
+    Case, Effect, Exported, Field, Func, FuncCase, Ins, Is, Module, ModuleNeeds, Of, Op, Part,
+    Place, Record, Refused, Scope, ScopeState, Shape, Source, Start, Turn, Type, Values, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
@@ -12,6 +12,8 @@ const START: &[u8; 4] = b"DRIP";
 pub const FORMAT: u32 = 18;
 /// Trailing tagged section carrying engine capability needs.
 const TAG_NEEDS: u8 = 1;
+/// Trailing tagged section carrying exported pure functions for external callers.
+const TAG_EXPORTS: u8 = 2;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -292,6 +294,22 @@ pub fn encode(module: &Module) -> Vec<u8> {
         out.extend(fits!(body.len(), u32).to_le_bytes());
         out.extend(body);
     }
+    if !module.exports.is_empty() {
+        let mut body = Vec::new();
+        list(&mut body, &module.exports, |out, exp| {
+            text(out, &exp.name);
+            u32_out(out, &exp.start);
+            list(out, &exp.inputs, |out, (name, shape)| {
+                text(out, name);
+                u16_out(out, shape);
+            });
+            maybe(out, exp.result.as_ref(), u16_out);
+            maybe(out, exp.error.as_ref(), u16_out);
+        });
+        out.push(TAG_EXPORTS);
+        out.extend(fits!(body.len(), u32).to_le_bytes());
+        out.extend(body);
+    }
     out
 }
 
@@ -451,9 +469,11 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
             settings
         },
         needs: ModuleNeeds::default(),
+        exports: Vec::new(),
     };
     let mut module = module;
     let mut seen_needs = false;
+    let mut seen_exports = false;
     while r.at < bytes.len() {
         let [tag] = r.take()?;
         let len = r.u32()? as usize;
@@ -484,6 +504,28 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                     return Err(sub.refused("something follows a section"));
                 }
                 module.needs = ModuleNeeds { whens, looks, caps };
+            }
+            TAG_EXPORTS => {
+                if seen_exports {
+                    return Err(r.refused("a section is there twice"));
+                }
+                seen_exports = true;
+                let exports = sub.list(14, |r| {
+                    Ok(Exported {
+                        name: r.text()?,
+                        start: r.u32()?,
+                        inputs: r.list(6, |r| Ok((r.text()?, r.u16()?)))?,
+                        result: r.maybe(Reader::u16)?,
+                        error: r.maybe(Reader::u16)?,
+                    })
+                })?;
+                if !exports.windows(2).all(|w| w[0].name < w[1].name) {
+                    return Err(sub.refused("exports aren't in order"));
+                }
+                if sub.at != len {
+                    return Err(sub.refused("something follows a section"));
+                }
+                module.exports = exports;
             }
             _ => return Err(r.refused("a section is unknown")),
         }
@@ -660,6 +702,7 @@ mod tests {
         Module {
             settings: Settings::default(),
             needs: ModuleNeeds::default(),
+            exports: Vec::new(),
             types: vec![
                 Type::Int,
                 Type::Num,
@@ -870,6 +913,7 @@ mod tests {
         let module = Module {
             settings: Settings::default(),
             needs: ModuleNeeds::default(),
+            exports: Vec::new(),
             types: vec![Type::Map(3, 0x0102)],
             records: vec![Record {
                 name: "R".into(),
@@ -1165,5 +1209,61 @@ mod tests {
             bytes[at..at + 4].fill(0xff);
             assert_eq!(why(&bytes), "a list is longer than the bytes");
         }
+    }
+
+    #[test]
+    fn exports_section_round_trips_and_validates() {
+        // Empty exports add no bytes to a normal module.
+        let plain = encode(&sample());
+        assert_eq!(decode(&plain).unwrap().exports, vec![]);
+
+        let mut with_exports = sample();
+        with_exports.exports = vec![
+            Exported {
+                name: "marks.parse".into(),
+                start: 0,
+                inputs: vec![("raw".into(), 0)],
+                result: Some(1),
+                error: Some(2),
+            },
+            Exported {
+                name: "marks.reset".into(),
+                start: 1,
+                inputs: vec![],
+                result: None,
+                error: None,
+            },
+        ];
+        let encoded = encode(&with_exports);
+        assert!(encoded.len() > plain.len());
+        assert_eq!(decode(&encoded), Ok(with_exports.clone()));
+
+        // Duplicate exports section is refused.
+        let section = encoded[plain.len()..].to_vec();
+        let mut dup = encoded.clone();
+        dup.extend_from_slice(&section);
+        assert_eq!(why(&dup), "a section is there twice");
+
+        // Out-of-order exports are refused.
+        let bad_order = Module {
+            exports: vec![
+                Exported {
+                    name: "b.f".into(),
+                    start: 0,
+                    inputs: vec![],
+                    result: None,
+                    error: None,
+                },
+                Exported {
+                    name: "a.f".into(),
+                    start: 1,
+                    inputs: vec![],
+                    result: None,
+                    error: None,
+                },
+            ],
+            ..Module::default()
+        };
+        assert_eq!(why(&encode(&bad_order)), "exports aren't in order");
     }
 }

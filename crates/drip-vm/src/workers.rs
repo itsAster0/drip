@@ -131,6 +131,21 @@ pub struct Call {
     /// The start that has the name of the effect.
     pub start: String,
     pub inputs: Result<Box<Packed>, Bug>,
+    /// Optional per-call limits overriding the pool defaults for this call.
+    pub limits: Option<Limits>,
+}
+
+/// Why [`Workers::try_start`] refused a call before it could be queued.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StartError {
+    /// The waiting queue is full.
+    QueueFull,
+    /// The inputs exceed the per-call or shared pool memory limit.
+    Memory,
+    /// No worker thread could be spawned and none are running.
+    NoThread,
+    /// Packing the inputs failed with another bug.
+    Bug(Bug),
 }
 
 pub enum Line {
@@ -229,18 +244,31 @@ impl Workers {
     /// its own.
     pub fn start(&self, call: Call) {
         let number = call.call;
-        if let Err(bug) = self.add(call) {
+        if let Err(err) = self.try_start(call) {
+            let bug = match err {
+                StartError::QueueFull => Bug::Time,
+                StartError::Memory | StartError::NoThread => Bug::Memory,
+                StartError::Bug(bug) => bug,
+            };
             (self.0.sink)(Done::failed(number, without_place(bug)));
         }
     }
 
-    fn add(&self, call: Call) -> Result<(), Bug> {
+    /// Queues a call or returns immediately why it could not be queued.
+    pub fn try_start(&self, call: Call) -> Result<(), StartError> {
         let inner = &self.0;
-        let bytes = call.inputs.as_ref().map_err(|&bug| bug)?.bytes();
-        let room = Room::new(&inner.shared, bytes)?;
+        let bytes = call
+            .inputs
+            .as_ref()
+            .map_err(|&bug| StartError::Bug(bug))?
+            .bytes();
+        if call.limits.is_some_and(|lim| bytes > lim.bytes) {
+            return Err(StartError::Memory);
+        }
+        let room = Room::new(&inner.shared, bytes).map_err(|_| StartError::Memory)?;
         let mut state = inner.lock();
         if state.queue.len() >= inner.config.waiting {
-            return Err(Bug::Time);
+            return Err(StartError::QueueFull);
         }
         state.queue.push_back((call, room));
         if state.queue.len() > state.idle && state.threads < inner.config.threads {
@@ -249,7 +277,7 @@ impl Workers {
                 // The phone gives no thread, and no other one will do it.
                 Err(_) if state.threads == 0 => {
                     state.queue.pop_back();
-                    return Err(Bug::Memory);
+                    return Err(StartError::NoThread);
                 }
                 Err(_) => {}
             }
@@ -424,38 +452,72 @@ impl Ready {
             Ok(inputs) => inputs,
             Err(bug) => return Some(Done::failed(call.call, without_place(bug))),
         };
+        let saved_limits = vm.limits;
+        let effective = call.limits.map(|lim| Limits {
+            steps: lim.steps,
+            depth: lim.depth.min(saved_limits.depth),
+            copies: lim.copies,
+            bytes: lim.bytes.min(saved_limits.bytes),
+            event: lim.event.min(lim.bytes).min(saved_limits.event),
+        });
+        if let Some(lim) = effective {
+            if inputs.bytes() > lim.bytes {
+                return Some(Done::failed(call.call, without_place(Bug::Memory)));
+            }
+            vm.limits = lim;
+            vm.heap.set_limit(lim.bytes);
+            vm.heap.set_event_limit(lim.event);
+            if lim.event < saved_limits.event {
+                vm.clean(usize::MAX);
+            }
+        }
+        let out_limit = effective.map_or(self.shared.limit, |lim| lim.bytes.min(self.shared.limit));
         let result = if vm.begin_packed(TASK, call.version, start, &inputs) {
             drop(inputs);
-            let mut used = 0;
-            let rest = loop {
-                if !is_wanted() {
-                    break None;
+            let result = if effective.is_some_and(|lim| vm.used() > lim.bytes) {
+                Some(Err(without_place(Bug::Memory)))
+            } else {
+                let mut used = 0;
+                let rest = loop {
+                    if !is_wanted() {
+                        break None;
+                    }
+                    if let Some(rest) = vm.run_some(TASK, self.piece, &mut used, &mut log) {
+                        break Some(rest);
+                    }
+                };
+                match rest {
+                    Some(Rest::Ask { effect }) if effect == gave => {
+                        // Records that are shared inside are many outside; `asked_packed` stops at `out_limit`.
+                        Some(
+                            vm.asked_packed(TASK, out_limit)
+                                .map(Box::new)
+                                .map_err(without_place),
+                        )
+                    }
+                    Some(_) => Some(Err(match vm.failures().pop() {
+                        Some((_, failure)) => failure,
+                        None => without_place(Bug::Stop(0)),
+                    })),
+                    None => None,
                 }
-                if let Some(rest) = vm.run_some(TASK, self.piece, &mut used, &mut log) {
-                    break Some(rest);
-                }
-            };
-            let result = match rest {
-                Some(Rest::Ask { effect }) if effect == gave => {
-                    // Records that are shared inside are many outside; `asked_packed` stops at `self.shared.limit`.
-                    Some(
-                        vm.asked_packed(TASK, self.shared.limit)
-                            .map(Box::new)
-                            .map_err(without_place),
-                    )
-                }
-                Some(_) => Some(Err(match vm.failures().pop() {
-                    Some((_, failure)) => failure,
-                    None => without_place(Bug::Stop(0)),
-                })),
-                None => None,
             };
             vm.free(TASK);
+            if effective.is_some() {
+                vm.limits = saved_limits;
+                vm.heap.set_limit(saved_limits.bytes);
+                vm.heap.set_event_limit(saved_limits.event);
+            }
             // Also what is left of the event goes.
             vm.clean(usize::MAX);
             self.changed |= log.changed;
             result?
         } else {
+            if effective.is_some() {
+                vm.limits = saved_limits;
+                vm.heap.set_limit(saved_limits.bytes);
+                vm.heap.set_event_limit(saved_limits.event);
+            }
             Err(without_place(Bug::Stop(0)))
         };
         Some(Done {

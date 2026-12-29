@@ -1,7 +1,7 @@
 use crate::states::{Flow, State, give_away};
 use crate::{
-    Effect, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type, Values,
-    Was,
+    Effect, Exported, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type,
+    Values, Was,
 };
 use std::collections::HashSet;
 
@@ -84,6 +84,11 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
         "capabilities aren't in order",
     )
     .map_err(refused(0, 0))?;
+    need(
+        module.exports.windows(2).all(|w| w[0].name < w[1].name),
+        "exports aren't in order",
+    )
+    .map_err(refused(0, 0))?;
     let most = usize::from(u16::MAX);
     need(module.types.len() <= most, "too many types").map_err(refused(0, module.types.len()))?;
     need(module.records.len() <= most, "too many records")
@@ -153,6 +158,9 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
         start(&module, it).map_err(refused(0, at))?;
         let new = names.insert((0, &*it.name));
         need(new, TWICE).map_err(refused(0, at))?;
+    }
+    for (at, it) in module.exports.iter().enumerate() {
+        exported(&module, it).map_err(refused(0, at))?;
     }
     let mut fetches = HashSet::new();
     for (at, it) in module.sources.iter().enumerate() {
@@ -431,6 +439,88 @@ fn start(m: &Module, start: &Start) -> Rule {
         !(start.after && start.every),
         "a function runs after events and all the time",
     )
+}
+
+fn exported(m: &Module, exp: &Exported) -> Rule {
+    need(!exp.name.is_empty(), "an export has no name")?;
+    let start = m
+        .starts
+        .get(exp.start as usize)
+        .ok_or("an export names an unknown start")?;
+    need(
+        !start.after && !start.every,
+        "an export start runs by itself",
+    )?;
+    let f = func(m, start.func)?;
+    need(
+        !f.inside && f.results.is_empty(),
+        "an export start is inside a scope or has direct results",
+    )?;
+    let mut param_names = HashSet::new();
+    let mut input_slots = Vec::new();
+    for (name, shape) in &exp.inputs {
+        need(!name.is_empty(), "an export input has no name")?;
+        need(param_names.insert(name.as_str()), TWICE)?;
+        input_slots.extend(m.shape(*shape)?);
+    }
+    need(
+        m.same(&f.regs[..usize::from(f.inputs)], &input_slots),
+        "an export's inputs don't match its start",
+    )?;
+    let res_slots = match exp.result {
+        Some(shape) => m.shape(shape)?,
+        None => &[],
+    };
+    let err_slots = match exp.error {
+        Some(shape) => {
+            let entry = m
+                .shapes
+                .get(usize::from(shape))
+                .ok_or("a shape names an unknown shape")?;
+            need(
+                matches!(entry.is, Is::Enum { .. }),
+                "an export's error shape isn't an enum",
+            )?;
+            Some(entry.slots.as_slice())
+        }
+        None => None,
+    };
+    let mut gave = 0usize;
+    for ins in &f.code {
+        if ins.op != Op::Ask {
+            continue;
+        }
+        let Some(effect) = usize::try_from(ins.k).ok().and_then(|k| m.effects.get(k)) else {
+            continue;
+        };
+        if effect.name != crate::needs::WORKER_GAVE {
+            continue;
+        }
+        gave += 1;
+        need(
+            effect.results.is_empty(),
+            "an export's worker.gave has results",
+        )?;
+        match err_slots {
+            Some(err) => {
+                let want_len = 1 + err.len() + res_slots.len();
+                need(
+                    effect.inputs.len() == want_len
+                        && m.types[usize::from(effect.inputs[0])] == Type::Bool
+                        && m.same(&effect.inputs[1..1 + err.len()], err)
+                        && m.same(&effect.inputs[1 + err.len()..], res_slots),
+                    "an export's result doesn't match worker.gave",
+                )?;
+            }
+            None => {
+                need(
+                    m.same(&effect.inputs, res_slots),
+                    "an export's result doesn't match worker.gave",
+                )?;
+            }
+        }
+    }
+    need(gave > 0, "an export start never asks worker.gave")
 }
 
 /// The engine sets these states itself, so they have to hold what it puts there.
@@ -1114,6 +1204,7 @@ mod tests {
         Module {
             settings: Default::default(),
             needs: Default::default(),
+            exports: Vec::new(),
             types: vec![
                 Type::Int,
                 Type::Num,
@@ -2619,5 +2710,98 @@ mod tests {
             ..Module::default()
         };
         assert_eq!(check(shapes).unwrap_err().why, "too many shapes");
+    }
+
+    #[test]
+    fn checks_exported_functions() {
+        use crate::needs::WORKER_GAVE;
+        let i = |op, a, b, k| Ins { op, a, b, c: 0, k };
+        // Function 0: takes Int (reg 0), calls worker.gave(Int) (effect 0) with arg in reg 1.
+        let ok_module = || Module {
+            types: vec![Type::Int, Type::Bool, Type::Text, Type::Opt(2)],
+            shapes: vec![
+                Shape {
+                    slots: vec![0],
+                    is: Is::Plain("int".into()),
+                },
+                Shape {
+                    slots: vec![0, 3],
+                    is: Is::Enum {
+                        name: "Error".into(),
+                        error: true,
+                        cases: vec![crate::Case {
+                            name: "Failed".into(),
+                            values: vec![],
+                        }],
+                    },
+                },
+            ],
+            effects: vec![Effect {
+                name: WORKER_GAVE.into(),
+                tells: false,
+                inputs: vec![0],
+                results: vec![],
+            }],
+            starts: vec![Start {
+                name: "export:math.inc".into(),
+                func: 0,
+                after: false,
+                every: false,
+            }],
+            funcs: vec![Func {
+                inputs: 1,
+                lent: vec![false],
+                results: vec![],
+                regs: vec![0, 0],
+                code: vec![
+                    i(Op::Move, 1, 0, 0),
+                    i(Op::Ask, 0, 0, 0),
+                    i(Op::Ret, 0, 0, 0),
+                ],
+                pauses: true,
+                sets: false,
+                inside: false,
+            }],
+            exports: vec![Exported {
+                name: "math.inc".into(),
+                start: 0,
+                inputs: vec![("x".into(), 0)],
+                result: Some(0),
+                error: None,
+            }],
+            ..Module::default()
+        };
+        assert!(check(ok_module()).is_ok());
+
+        // Out-of-order exports refused.
+        let mut bad = ok_module();
+        bad.exports.push(Exported {
+            name: "a.first".into(),
+            start: 0,
+            inputs: vec![("x".into(), 0)],
+            result: Some(0),
+            error: None,
+        });
+        assert_eq!(check(bad).unwrap_err().why, "exports aren't in order");
+
+        // Unknown start refused.
+        let mut bad = ok_module();
+        bad.exports[0].start = 9;
+        assert!(check(bad).is_err());
+
+        // Input shape mismatch refused.
+        let mut bad = ok_module();
+        bad.exports[0].inputs.clear();
+        assert!(check(bad).is_err());
+
+        // Result shape mismatch refused.
+        let mut bad = ok_module();
+        bad.exports[0].result = None;
+        assert!(check(bad).is_err());
+
+        // Non-enum error shape refused.
+        let mut bad = ok_module();
+        bad.exports[0].error = Some(0);
+        assert!(check(bad).is_err());
     }
 }

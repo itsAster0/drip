@@ -1017,6 +1017,12 @@ impl Heap {
         self.budget.limit = bytes.saturating_add(self.budget.modules);
     }
 
+    pub fn set_event_limit(&mut self, bytes: usize) {
+        if let Space::Event(arena) = &*self.budget.event {
+            arena.set_limit(bytes);
+        }
+    }
+
     // From outside. All of these last
 
     pub fn text_from(&mut self, from: &str) -> Result<u64, Bug> {

@@ -5,6 +5,9 @@
 
 #![forbid(unsafe_code)]
 
+/// Sentinel for `Some` of a zero-encoded reference (empty text, list or map) in `Opt` slots.
+pub const SOME_ZERO: u64 = u64::MAX;
+
 /// One non-empty packed list's slice in [`Packed::words`] (handle `i >= 1` is `lists[i - 1]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListSpan {

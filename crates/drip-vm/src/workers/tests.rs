@@ -135,6 +135,7 @@ fn call(call: u64, start: &str, inputs: &[&str]) -> Call {
         module: works(),
         start: format!("{WORKER}{start}"),
         inputs: Ok(Box::new(pack_texts(inputs))),
+        limits: None,
     }
 }
 
@@ -457,4 +458,76 @@ fn a_release_sets_the_worker_count_memory_and_waiting_calls() {
         ),
         (20 << 20, 1, 9, 15_000_000)
     );
+}
+
+#[test]
+fn per_call_limits_bound_steps_and_memory_and_keep_thread_healthy() {
+    let (workers, hears) = workers(|it| {
+        it.threads = 1;
+        it.limits.steps = 200_000;
+        it.limits.bytes = 4 << 20;
+    });
+    // `makes` loops 300 times; with a 50-step per-call limit it must fail with Bug::Time.
+    let mut tight_steps = call(1, "makes", &[]);
+    tight_steps.limits = Some(Limits {
+        steps: 50,
+        ..LIMITS
+    });
+    assert!(workers.try_start(tight_steps).is_ok());
+    let done = hears.recv().unwrap();
+    assert_eq!((done.call, bug(&done)), (1, Bug::Time));
+    drop(done);
+
+    // Same thread still runs normal calls with default limits afterwards.
+    assert!(workers.try_start(call(2, "makes", &[])).is_ok());
+    let done = hears.recv().unwrap();
+    assert_eq!(done.call, 2);
+    assert!(done.result.is_ok(), "{:?}", done.result.err());
+    drop(done);
+
+    // Per-call memory limit smaller than what `makes` allocates fails with Bug::Memory.
+    let mut tight_mem = call(3, "makes", &[]);
+    tight_mem.limits = Some(Limits {
+        bytes: 4096,
+        event: 4096,
+        ..LIMITS
+    });
+    assert!(workers.try_start(tight_mem).is_ok());
+    let done = hears.recv().unwrap();
+    assert_eq!((done.call, bug(&done)), (3, Bug::Memory));
+    drop(done);
+
+    // Still healthy afterwards.
+    assert!(workers.try_start(call(4, "same", &["ok"])).is_ok());
+    assert!(hears.recv().unwrap().result.is_ok());
+    end(workers, hears);
+}
+
+#[test]
+fn try_start_reports_queue_full_and_memory_distinctly() {
+    let (workers, hears) = workers(|it| {
+        it.threads = 1;
+        it.waiting = 1;
+        it.limits.bytes = 1 << 20;
+    });
+    // Inputs exceeding per-call memory limit fail immediately with StartError::Memory.
+    let mut too_big = call(1, "same", &[&"x".repeat(4096)]);
+    too_big.limits = Some(Limits {
+        bytes: 1024,
+        ..LIMITS
+    });
+    assert_eq!(workers.try_start(too_big), Err(StartError::Memory));
+
+    // Fill thread + 1 waiting slot with `loop`, next call gets QueueFull.
+    assert!(workers.try_start(call(2, "loop", &[])).is_ok());
+    // Wait briefly so worker picks up call 2.
+    thread::sleep(Duration::from_millis(10));
+    assert!(workers.try_start(call(3, "loop", &[])).is_ok());
+    assert_eq!(
+        workers.try_start(call(4, "same", &[])),
+        Err(StartError::QueueFull)
+    );
+    workers.cancel(2);
+    workers.cancel(3);
+    end(workers, hears);
 }

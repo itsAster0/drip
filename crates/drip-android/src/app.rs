@@ -909,6 +909,7 @@ impl App {
                 module: module.clone(),
                 start: without_hosts(&name).0.into(),
                 inputs,
+                limits: None,
             });
         }
     }
@@ -2623,6 +2624,7 @@ pub mod tests {
                         module: spinner.clone(),
                         start: start.clone(),
                         inputs: Ok(Box::new(Packed::empty())),
+                        limits: None,
                     });
                 }
                 // Let all 4 busy workers start spinning.
