@@ -733,8 +733,9 @@ impl<'t> Lower<'t> {
             if let Some((Some(which), ty)) = named("stays") {
                 let mut slots = items;
                 slots.extend(self.expr_as(which, ty));
-                let words = self.call_language("stays_words", &of, slots, &Type::Text);
-                inputs.push((told::list::STAYS, Say::Slot(words[0])));
+                let ty = Type::List(Type::Num.into());
+                let rows = self.call_language("stays_rows", &of, slots, &ty);
+                inputs.push((told::list::STAYS, Say::Slot(rows[0])));
             }
             let key = self.list_key_slot(&of[0]);
             inputs.push((told::list::KEY, Say::Slot(self.int(key))));
@@ -1065,7 +1066,7 @@ impl<'t> Lower<'t> {
         self.shaders.len() - 1
     }
 
-    pub(super) fn shaders_body(&mut self) {
+    pub(super) fn once_body(&mut self) {
         self.gives(&Type::Nil);
         let all: Vec<String> = self.shaders.iter().map(|(_, s)| s.clone()).collect();
         for (idx, agsl) in all.into_iter().enumerate() {
@@ -1073,130 +1074,109 @@ impl<'t> Lower<'t> {
             let src = self.text_of(&agsl);
             self.tell("shader.def", vec![id, src], vec![]);
         }
+        for (at, name) in std::mem::take(&mut self.moves).into_iter().enumerate() {
+            let from = vec![self.int(at as i64), self.text_of(&name)];
+            self.tell("event.def", from, vec![]);
+        }
         self.give(vec![]);
     }
 
-    /// Lowers `shader(f, ..., else: c)` to its spec text `"{idx}\n{fallback}\n{uniforms...}"`.
+    /// The numbers of a `shader(f, ..., else: c)`, as [`uniform`](told::uniform) says.
     pub(super) fn lower_shader_spec(&mut self, call: &'t ShaderCall) -> Slot {
-        let idx = self.shader_index(call.func);
-        let color_ty = Type::Int;
-        let moving_ty = self
-            .types
-            .stored(&Type::Named(self.names["Moving"][0], [].into()));
-
-        // Start spec with `"{idx}\n{fallback_color}"`.
-        let fb = self.expr_as(&call.fallback, &color_ty);
-        let fb_txt = self.act(Op::IntT, Raw::Text, &[fb[0]]);
-        let header = self.text_of(&format!("{idx}\n"));
-        let mut spec = self.act(Op::Join, Raw::Text, &[header, fb_txt]);
-
+        let nums = Type::List(Type::Num.into());
+        let moving = Type::Named(self.names["Moving"][0], [].into());
+        let moving = self.types.stored(&moving);
         let DeclKind::Fn(func) = &self.app.decls[call.func].kind else {
             unreachable!("shader target is a function");
         };
-
+        let program = self.shader_index(call.func);
+        let mut open = vec![self.num(program as f64)];
+        let color = self.expr_as(&call.fallback, &Type::Int)[0];
+        open.extend(self.color_parts(color));
+        // What came before the last input that may be a track.
+        let mut spec: Option<Slot> = None;
         for arg in &call.args {
-            let line = match arg.kind {
-                ShaderUniformKind::Num => match &arg.value {
-                    Some(value) => {
-                        let mov = match self.with_finger(value, &moving_ty) {
-                            Some(own) => own,
-                            None => self.expr_as(value, &moving_ty),
-                        };
-                        let one = self.int(1);
-                        let is_track = self.act(Op::EqI, Raw::Bool, &[mov[0], one]);
-                        self.joined(&Type::Text, |lower, out, done| {
-                            let (yes, no) = (lower.block(), lower.block());
-                            lower.end(End::If {
-                                test: is_track,
-                                yes,
-                                no,
-                            });
-                            lower.begin(yes);
-                            let pre = lower.text_of("\nt:");
-                            let t = lower.act(Op::Join, Raw::Text, &[pre, mov[2]]);
-                            lower.copy(t, out[0]);
-                            lower.jump(done);
-                            lower.begin(no);
-                            let pre = lower.text_of("\nf:");
-                            let num_t = lower.act(Op::NumT, Raw::Text, &[mov[1]]);
-                            let f = lower.act(Op::Join, Raw::Text, &[pre, num_t]);
-                            lower.copy(f, out[0]);
-                            lower.jump(done);
-                        })[0]
+            let ty = match arg.kind {
+                ShaderUniformKind::Num => &Type::Num,
+                ShaderUniformKind::Bool => &Type::Bool,
+                ShaderUniformKind::Int | ShaderUniformKind::Color => &Type::Int,
+            };
+            let value = match (&arg.value, arg.kind) {
+                (Some(value), ShaderUniformKind::Num) => match &value.kind {
+                    // A number that doesn't move.
+                    ExprKind::Case { case: 0, values } if self.finger_of(value).is_none() => {
+                        self.expr_as(&values[0], ty)[0]
                     }
-                    None => {
-                        let def = func.inputs[arg.input]
-                            .default
-                            .get()
-                            .expect("shader default checked");
-                        let val = self.default(def, call.func, &[].into(), &Type::Num);
-                        let pre = self.text_of("\nf:");
-                        let num_t = self.act(Op::NumT, Raw::Text, &[val[0]]);
-                        self.act(Op::Join, Raw::Text, &[pre, num_t])
+                    _ => {
+                        let mut from = vec![self.nums(spec, std::mem::take(&mut open))];
+                        from.extend(match self.with_finger(value, &moving) {
+                            Some(own) => own,
+                            None => self.expr_as(value, &moving),
+                        });
+                        spec = Some(self.call_language("with_moving", &[], from, &nums)[0]);
+                        continue;
                     }
                 },
-                ShaderUniformKind::Int => {
-                    let val = match &arg.value {
-                        Some(v) => self.expr_as(v, &Type::Int),
-                        None => {
-                            let def = func.inputs[arg.input]
-                                .default
-                                .get()
-                                .expect("shader default checked");
-                            self.default(def, call.func, &[].into(), &Type::Int)
-                        }
-                    };
-                    let pre = self.text_of("\ni:");
-                    let int_t = self.act(Op::IntT, Raw::Text, &[val[0]]);
-                    self.act(Op::Join, Raw::Text, &[pre, int_t])
-                }
-                ShaderUniformKind::Bool => {
-                    let val = match &arg.value {
-                        Some(v) => self.expr_as(v, &Type::Bool),
-                        None => {
-                            let def = func.inputs[arg.input]
-                                .default
-                                .get()
-                                .expect("shader default checked");
-                            self.default(def, call.func, &[].into(), &Type::Bool)
-                        }
-                    };
-                    self.joined(&Type::Text, |lower, out, done| {
-                        let (yes, no) = (lower.block(), lower.block());
-                        lower.end(End::If {
-                            test: val[0],
-                            yes,
-                            no,
-                        });
-                        lower.begin(yes);
-                        let t = lower.text_of("\nf:1");
-                        lower.copy(t, out[0]);
-                        lower.jump(done);
-                        lower.begin(no);
-                        let f = lower.text_of("\nf:0");
-                        lower.copy(f, out[0]);
-                        lower.jump(done);
-                    })[0]
-                }
-                ShaderUniformKind::Color => {
-                    let val = match &arg.value {
-                        Some(v) => self.expr_as(v, &color_ty),
-                        None => {
-                            let def = func.inputs[arg.input]
-                                .default
-                                .get()
-                                .expect("shader default checked");
-                            self.default(def, call.func, &[].into(), &color_ty)
-                        }
-                    };
-                    let pre = self.text_of("\nc:");
-                    let int_t = self.act(Op::IntT, Raw::Text, &[val[0]]);
-                    self.act(Op::Join, Raw::Text, &[pre, int_t])
+                (Some(value), _) => self.expr_as(value, ty)[0],
+                (None, _) => {
+                    let default = func.inputs[arg.input].default.get();
+                    let default = default.expect("the checker saw a default");
+                    self.default(default, call.func, &[].into(), ty)[0]
                 }
             };
-            spec = self.act(Op::Join, Raw::Text, &[spec, line]);
+            let (kind, values) = match arg.kind {
+                ShaderUniformKind::Num => (told::uniform::FLOAT, vec![value]),
+                ShaderUniformKind::Int => {
+                    let value = self.act(Op::ToNum, Raw::Num, &[value]);
+                    (told::uniform::INT, vec![value])
+                }
+                ShaderUniformKind::Bool => {
+                    let value = self.joined(&Type::Num, |lower, out, done| {
+                        let (yes, no) = (lower.block(), lower.block());
+                        let test = value;
+                        lower.end(End::If { test, yes, no });
+                        for (block, num) in [(yes, 1.0), (no, 0.0)] {
+                            lower.begin(block);
+                            let num = lower.num(num);
+                            lower.copy(num, out[0]);
+                            lower.jump(done);
+                        }
+                    });
+                    (told::uniform::FLOAT, value)
+                }
+                ShaderUniformKind::Color => (told::uniform::COLOR, self.color_parts(value)),
+            };
+            open.push(self.num(kind as f64));
+            open.extend(values);
         }
-        spec
+        match spec {
+            Some(spec) if open.is_empty() => spec,
+            _ => self.nums(spec, open),
+        }
+    }
+
+    /// The two numbers of a colour in a shader.
+    fn color_parts(&mut self, color: Slot) -> Vec<Slot> {
+        let part = self.int(told::uniform::PART);
+        let parts = [Op::DivI, Op::RemI].map(|op| {
+            let int = self.act(op, Raw::Int, &[color, part]);
+            self.act(Op::ToNum, Raw::Num, &[int])
+        });
+        parts.to_vec()
+    }
+
+    /// A list of these numbers, after those of another one.
+    fn nums(&mut self, before: Option<Slot>, nums: Vec<Slot>) -> Slot {
+        let ty = Type::List(Type::Num.into());
+        let raw = self.slots(&ty)[0];
+        let list = self.fresh(What::Do(Op::NewL), raw, vec![]);
+        for num in nums {
+            self.step(What::Change(Op::Push), Some(list), vec![list, num]);
+        }
+        match before {
+            Some(before) => self.call_language("with_nums", &[], vec![before, list], &ty)[0],
+            None => list,
+        }
     }
 
     /// Lowers `shader(f, ..., else: c)` to `Brush.Shader(spec)` (case 4 of `Brush`).

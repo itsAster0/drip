@@ -67,7 +67,8 @@ and can be used in any order.
 
 ## 5. How the compiler talks to the engine
 
-- [ ] Fixed numbers and types instead of long rows of inputs, and no text that is taken apart again while drawing
+- [x] Fixed numbers and types instead of long rows of inputs, and no text that is taken apart again while drawing. Tracks, shaders and
+      rows that stay are lists of numbers, and the names of events are told once for each version
 - [x] The engine says itself [what it can do](shapes.md)
 - [x] A part of a module that an engine doesn't know and doesn't need is skipped
 - [ ] Fewer instructions in the module. The interpreter joins the ones that often follow each other when it loads them

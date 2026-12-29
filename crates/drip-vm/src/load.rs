@@ -7,6 +7,7 @@ use crate::{Limits, Slot, Vm};
 use drip_code::border::{self, Code};
 use drip_code::fits;
 use drip_code::needs::is_for_a_plugin;
+use drip_code::told::reads_nums;
 use drip_code::{Checked, Func as Accepted, Given, Ins, Op, To, Type};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -382,6 +383,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                 Some(Given::Text(at)) => Comes::Given(texts[at as usize]),
                 Some(Given::Start(at)) => Comes::Start(starts[at as usize]),
             },
+            nums: matches!(tell.to, To::Effect(_)) && reads_nums(name, &module.types, input),
         }));
         let regs = tell.inputs.iter().filter(|it| it.given.is_none()).count();
         tells.push(TellAt {

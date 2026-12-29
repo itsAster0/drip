@@ -148,8 +148,8 @@ pub(crate) enum Key {
     Anchors(Type, Id, Span),
     /// Tells a look or a theme.
     Dress(Id),
-    /// Tells the AGSL source of each shader used by the app.
-    Shaders,
+    /// Tells what the engine hears once for each version: the source of each shader, and the names of events that move something.
+    Once,
     /// `refresh()` of a source, for the button of a `page`.
     Again(Id),
     /// Tells what a word made.
@@ -598,6 +598,8 @@ pub(crate) struct Lower<'t> {
     heard: Vec<Heard>,
     phones: Vec<Shown>,
     followed: Vec<((Id, usize), Place, FuncId)>,
+    /// The names of these events. Each has its place here as its number.
+    moves: Vec<String>,
     assets: Vec<(AssetUse, FuncId)>,
     lets: HashSet<Id>,
     by_build: std::cell::Cell<bool>,
@@ -710,9 +712,9 @@ fn lower_with<'t>(
     while let Some((id, job)) = lower.jobs.pop_front() {
         lower.make(id, job);
     }
-    if !lower.shaders.is_empty() {
-        let func = lower.function(Key::Shaders);
-        lower.start_of(func, "shaders".into());
+    if !lower.shaders.is_empty() || !lower.moves.is_empty() {
+        let func = lower.function(Key::Once);
+        lower.start_of(func, "once".into());
         lower.others.push(func);
         while let Some((id, job)) = lower.jobs.pop_front() {
             lower.make(id, job);
@@ -884,6 +886,7 @@ impl<'t> Lower<'t> {
             heard: vec![],
             phones: vec![],
             followed: vec![],
+            moves: vec![],
             assets: vec![],
             lets: HashSet::new(),
             by_build: std::cell::Cell::new(false),
@@ -1109,9 +1112,9 @@ impl<'t> Lower<'t> {
                 self.start(id, code(decl, [].into(), &[]), app.decls[decl].span);
                 self.dress_body(decl);
             }
-            Job::Key(Key::Shaders) => {
+            Job::Key(Key::Once) => {
                 self.start_own(id);
-                self.shaders_body();
+                self.once_body();
             }
             Job::Key(Key::Again(source)) => {
                 self.start_own(id);

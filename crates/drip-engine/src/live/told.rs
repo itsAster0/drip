@@ -12,7 +12,7 @@ struct Line {
     count: u32,
 }
 
-/// As [`Told`], with a text as its place in `texts`.
+/// As [`Told`], with a text as its place in `texts`, and numbers as theirs in `nums`.
 #[derive(Clone, Copy)]
 enum Own {
     Nil,
@@ -20,6 +20,7 @@ enum Own {
     Num(f64),
     Bool(bool),
     Text(u32, u32),
+    Nums(u32, u32),
     Start(u32),
     Held(Held),
 }
@@ -29,6 +30,7 @@ pub struct Tale {
     lines: Vec<Line>,
     values: Vec<(u16, Own)>,
     texts: String,
+    nums: Vec<u64>,
 }
 
 impl Tale {
@@ -36,6 +38,7 @@ impl Tale {
         self.lines.clear();
         self.values.clear();
         self.texts.clear();
+        self.nums.clear();
     }
 
     pub fn add(&mut self, to: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
@@ -52,6 +55,11 @@ impl Tale {
                     let from = self.texts.len() as u32;
                     self.texts.push_str(text);
                     Own::Text(from, self.texts.len() as u32)
+                }
+                Told::Nums(nums) => {
+                    let from = self.nums.len() as u32;
+                    self.nums.extend(nums);
+                    Own::Nums(from, self.nums.len() as u32)
                 }
             };
             self.values.push((at, own));
@@ -92,6 +100,7 @@ impl Tale {
             Own::Held(value) => Told::Held(value),
             Own::Start(name) => Told::Start(name),
             Own::Text(from, to) => Told::Text(&self.texts[from as usize..to as usize]),
+            Own::Nums(from, to) => Told::Nums(&self.nums[from as usize..to as usize]),
         }
     }
 
@@ -145,6 +154,14 @@ impl Tale {
             Told::Text(text) => text,
             _ => "",
         }
+    }
+
+    pub fn nums(&self, line: usize, at: u16) -> impl Iterator<Item = f64> {
+        let nums = match self.input(line, at) {
+            Told::Nums(nums) => nums,
+            _ => &[],
+        };
+        nums.iter().map(|&bits| f64::from_bits(bits))
     }
 
     pub fn is_true(&self, line: usize, at: u16) -> bool {

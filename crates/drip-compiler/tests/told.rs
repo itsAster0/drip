@@ -689,6 +689,7 @@ pub word fn job(name: text, run: () -> nil!) -> JobSpec { JobSpec { name, run } 
 pub type Pipe { }
 pub effect Ping {
   on heard: text
+  on beat: num
   open<T>(run: (Pipe) -> T!) -> T!
 }
 pub view NativeLeaf(title: text) {
@@ -838,6 +839,7 @@ screen Home() {
           list(["x", "y"], scroll: scroller) { item => text(item) }
           pager(["p1", "p2"], page_at, next => { page_at = next }) { item => text(item) }
           zoom(3.0) { text("z") }
+          box(move_y: Ping.beat.follow([0: 0, 90: 1])) { text("beats") }
           canvas("Chart", width: 40, height: 40) { w, h => [circle(w / 2, h / 2, 10, fill: #2563EB)] }
           labels(at: (w, h) => [anchor(w / 2, h / 2, across: .Center, down: .Center)]) { text("L") }
           arranged(pack, pack) { text("A") }

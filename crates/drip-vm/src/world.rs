@@ -114,6 +114,8 @@ pub struct ToldAt {
     /// Its type in every version.
     pub ty: u16,
     pub from: Comes,
+    /// It's a list whose numbers the engine reads right away.
+    pub nums: bool,
 }
 
 /// Where an input is.

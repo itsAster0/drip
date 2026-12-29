@@ -268,7 +268,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 73] = {
+const MEANS: [(&str, Means); 74] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -329,6 +329,7 @@ const MEANS: [(&str, Means); 73] = {
         ("look", Means::Look(LookKind::Look)),
         ("look.set", Means::Look(LookKind::Set)),
         ("shader.def", Means::Look(LookKind::ShaderDef)),
+        ("event.def", Means::Look(LookKind::EventDef)),
         ("theme.use", Means::Theme),
         ("draw.themed", Means::Themed),
         ("screen.go", Means::Go),

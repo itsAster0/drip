@@ -20,6 +20,8 @@ pub enum Told<'a> {
     Num(f64),
     Bool(bool),
     Text(&'a str),
+    /// The bits of each number of a `[num]`, for an input that is [`Nums`](crate::told::Kind::Nums).
+    Nums(&'a [u64]),
     /// The name of a start.
     Start(u32),
     /// Anything else. All that is for a start comes like this.

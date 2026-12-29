@@ -13,6 +13,8 @@ pub enum Kind {
     Num,
     Bool,
     Text,
+    /// A `[num]` that the engine reads. The interpreter gives it the numbers and doesn't keep the list.
+    Nums,
     /// Which case of an `enum` with so many.
     Case(u8),
     /// When a look counts: a bit for each of [`WHENS`].
@@ -167,7 +169,7 @@ things! {
         /// What something follows it by.
         NUMBER 5, "scroll" Int;
         /// Which rows stay at the top.
-        STAYS 6, "stays" Text;
+        STAYS 6, "stays" Nums;
         /// Which slot of an item has the key for `scroll.show`: -1 is the item itself, and -2 none.
         KEY 7, "" Int;
     }
@@ -187,7 +189,7 @@ things! {
     /// A look for it.
     wears "draw.wears" dressed true { SITE 0, "site" Int; WHEN 1, "" Whens; }
     drag "draw.drag" {
-        SITE 0, "site" Int; NUMBER 1, "" Int; WAY 2, "way" Case(3); REST 3, "rest" Text;
+        SITE 0, "site" Int; NUMBER 1, "" Int; WAY 2, "way" Case(3); REST 3, "rest" Nums;
         PLACED 4, "place" Bool; PLACE 5, "" Num; TICK 6, "tick" Bool;
         SETTLE 7, "settle" Bool; SETTLE_CASE 8, "" Case(2); SETTLE_TIME 9, "" Int; STIFFNESS 10, "" Num; DAMPING 11, "" Num;
     }
@@ -244,6 +246,8 @@ things! {
     theme_view "theme.view" { VIEW 0, "" Text; OWN 1, "" Text; }
     theme_use "theme.use" { THEME 0, "" Text; }
     shader "shader.def" { NUMBER 0, "" Int; SOURCE 1, "" Text; }
+    /// An event of a plugin that moves something.
+    event "event.def" { NUMBER 0, "" Int; NAME 1, "" Text; }
 
     // Screens.
     go "screen.go" { SCREEN 0, "" Kept; }
@@ -293,15 +297,42 @@ pub mod slots {
     pub const SHADOW: &[Kind] = &[Case(2), Num];
     pub const ALIGN: &[Kind] = &[Case(5)];
     pub const MOTION: &[Kind] = &[Case(4)];
-    /// A number, or a track that it goes along.
-    pub const MOVING: &[Kind] = &[Case(2), Num, Text];
+    /// A number, or [a track](super::track) that it goes along.
+    pub const MOVING: &[Kind] = &[Case(2), Num, Nums];
     /// A time in milliseconds, or how stiff a spring is and how it's damped.
     pub const TRANSITION: &[Kind] = &[Case(2), Int, Num, Num];
     /// Name, size, whether it's bold, weight, line height, letter spacing, and whether it's slanted.
     pub const FONT: &[Kind] = &[Text, Num, Bool, Int, Num, Num, Bool];
-    /// A colour, a shader as text, and which case of `Brush`, when only the script knows.
-    pub const FILL: &[Kind] = &[Int, Text, Case(5)];
+    /// A colour, [a shader](super::uniform), and which case of `Brush`, when only the script knows.
+    pub const FILL: &[Kind] = &[Int, Nums, Case(5)];
     pub const KEY: &[Kind] = &[Any];
+}
+
+/// A track is a `[num]`: what it goes along, the number of that, another number to begin again, and 1 when it repeats. Then places and values
+/// in turns. `language.drip` writes it.
+pub mod track {
+    pub const TIME: i64 = 0;
+    /// A list or a scroll.
+    pub const LIST: i64 = 1;
+    /// A drag, in its own way.
+    pub const FINGER: i64 = 2;
+    pub const FINGER_ACROSS: i64 = 3;
+    pub const FINGER_DOWN: i64 = 4;
+    /// What goes along with the scrolls around it.
+    pub const SLIP: i64 = 5;
+    /// An event of a plugin, by its [number](super::event) in this module.
+    pub const EVENT: i64 = 6;
+}
+
+/// A shader is a `[num]`: its number, and the colour for a phone without shaders. Then each input as one of these and its value. A colour is two
+/// numbers, how often [`PART`] is in it and the rest, because one with a name and an opacity is larger than a `num` can hold exactly.
+pub mod uniform {
+    pub const PART: i64 = 4096;
+    pub const FLOAT: i64 = 0;
+    pub const INT: i64 = 1;
+    pub const COLOR: i64 = 2;
+    /// How many numbers its [track](super::track) has, and then these.
+    pub const TRACK: i64 = 3;
 }
 
 /// A field of a look. Its inputs are at [`LOOKS`] + [`SLOTS`] times its number.
@@ -450,13 +481,29 @@ pub fn misfit(module: &Module) -> Option<String> {
     wrong.map(|(thing, it)| format!("input {} of {}", it.at, thing.name))
 }
 
+/// Whether the engine reads the numbers of this input, which is told to an effect with this name.
+pub fn reads_nums(name: &str, types: &[Type], input: &crate::Input) -> bool {
+    is_nums(types, input.ty) && thing(name).and_then(|it| it.kind(input.at)) == Some(Kind::Nums)
+}
+
+fn is_nums(types: &[Type], ty: u16) -> bool {
+    let of = match types.get(usize::from(ty)) {
+        Some(Type::List(of)) => types.get(usize::from(*of)),
+        _ => None,
+    };
+    of == Some(&Type::Num)
+}
+
 impl Kind {
     fn fits(self, module: &Module, input: &crate::Input) -> bool {
         let ty = module.types.get(usize::from(input.ty));
+        if self == Kind::Nums {
+            return is_nums(&module.types, input.ty);
+        }
         let plain = match self {
             Kind::Any => return true,
             Kind::Start => return matches!(input.given, Some(Given::Start(_))),
-            Kind::Kept => {
+            Kind::Nums | Kind::Kept => {
                 return !matches!(
                     ty,
                     None | Some(Type::Int | Type::Num | Type::Bool | Type::Text)

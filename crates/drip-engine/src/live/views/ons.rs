@@ -653,8 +653,7 @@ impl Views {
         if self.axis(v, line) == Axis::Both {
             return Vec::new();
         }
-        let words = self.view(v).tale.text(line as usize, drag::REST).split(' ');
-        words.filter_map(|it| it.parse().ok()).collect()
+        self.view(v).tale.nums(line as usize, drag::REST).collect()
     }
 
     /// Which of these places the script says, if it does: the index of the closest place in `rest`.

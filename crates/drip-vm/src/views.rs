@@ -49,8 +49,8 @@ pub unsafe fn tell(
     }
     // What is the same each time is never in the arena.
     let own = inputs.iter().filter(|it| matches!(it.from, Comes::Row));
-    for (value, &ToldAt { ty, .. }) in row.iter_mut().zip(own) {
-        if tell.starts || is_kept(heap, ty) {
+    for (value, &ToldAt { ty, nums, .. }) in row.iter_mut().zip(own) {
+        if tell.starts || !nums && is_kept(heap, ty) {
             *value = heap.store(heap.kinds[usize::from(ty)], *value)?;
         }
     }
@@ -59,6 +59,7 @@ pub unsafe fn tell(
         let told = match it.from {
             Comes::Start(name) => Told::Start(name),
             _ if tell.starts => Told::Held(Held { ty: it.ty, value }),
+            _ if it.nums => Told::Nums(&heap.lists[place(value)].items),
             _ => told(heap, it.ty, value),
         };
         (it.at, told)

@@ -3,7 +3,7 @@
 
 use super::*;
 use drip_code::told::{
-    SITE, drag, on_change, on_drag, on_every, on_open, on_past, on_sent, on_turned, wears,
+    SITE, drag, on_change, on_drag, on_every, on_open, on_past, on_sent, on_turned, track, wears,
     when as when_bit,
 };
 use drip_code::views::number_of;
@@ -72,11 +72,9 @@ impl<'t> Lower<'t> {
         if let Some(Some(way)) = call.inputs.first() {
             inputs.push((drag::WAY, self.expr(way)));
         }
-        // As words, because a line has no lists.
         if let Some(Some(rest)) = call.inputs.get(1) {
             let places = self.expr_as(rest, &Type::List(Type::Num.into()));
-            let words = self.call_language("rest_words", &[], places, &Type::Text);
-            inputs.push((drag::REST, words));
+            inputs.push((drag::REST, places));
             if let Some(Some(place)) = call.inputs.get(2) {
                 let place = self.expr_as(place, &Type::maybe(Type::Num));
                 inputs.push((drag::PLACED, place));
@@ -151,7 +149,7 @@ impl<'t> Lower<'t> {
         };
         let number = self.drag_number(local);
         let points_ty = self.ty(&points.ty);
-        let mut from = vec![self.int(-4 * number)];
+        let mut from = vec![self.int(number), self.int(track::FINGER)];
         from.extend(self.expr_as(points, &points_ty));
         Some((self.call_language("finger", &[], from, &ty), ty))
     }
@@ -174,7 +172,12 @@ impl<'t> Lower<'t> {
         }
         let ty = Type::Named(self.names["Moving"][0], [].into());
         let name = self.effect_name(effect, at);
-        let mut from = vec![self.text_of(&name)];
+        let number = self.moves.iter().position(|it| *it == name);
+        let number = number.unwrap_or_else(|| {
+            self.moves.push(name);
+            self.moves.len() - 1
+        });
+        let mut from = vec![self.int(number as i64)];
         for points in call.inputs.iter().flatten() {
             let points_ty = self.ty(&points.ty);
             from.extend(self.expr_as(points, &points_ty));
@@ -184,6 +187,20 @@ impl<'t> Lower<'t> {
 
     /// `drag.x` alone in a look, which the renderer moves without a script.
     pub(super) fn with_finger(&mut self, value: &'t Expr, want: &Type) -> Option<Vec<Slot>> {
+        let (local, field) = self.finger_of(value)?;
+        if !matches!(want, Type::Named(id, _) if self.is_language(*id, "Moving")) {
+            return None;
+        }
+        let number = self.drag_number(local);
+        let none = Type::Map(Type::Int.into(), Type::Num.into());
+        let way = [track::FINGER_ACROSS, track::FINGER_DOWN][field];
+        let mut from = vec![self.int(number), self.int(way)];
+        from.extend(self.zeros(&none));
+        Some(self.call_language("finger", &[], from, want))
+    }
+
+    /// The drag and which of its two numbers, for a `drag.x` alone.
+    pub(super) fn finger_of(&mut self, value: &'t Expr) -> Option<(LocalId, usize)> {
         // The checker has made a `Moving.Is` of the number.
         let ExprKind::Case { case: 0, values } = &value.kind else {
             return None;
@@ -192,15 +209,7 @@ impl<'t> Lower<'t> {
             return None;
         };
         let local = self.drag_local(of)?;
-        let moving = matches!(want, Type::Named(id, _) if self.is_language(*id, "Moving"));
-        if !moving || *field > 1 {
-            return None;
-        }
-        let number = self.drag_number(local);
-        let none = Type::Map(Type::Int.into(), Type::Num.into());
-        let mut from = vec![self.int(-4 * number - 1 - *field as i64)];
-        from.extend(self.zeros(&none));
-        Some(self.call_language("finger", &[], from, want))
+        (*field < 2).then_some((local, *field))
     }
 
     /// An `on` in a view or a behaviour. The engine gets its block as a function, and says when to call it.

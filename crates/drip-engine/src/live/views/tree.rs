@@ -16,7 +16,6 @@ use crate::layout::{
 use drip_code::told::{self, field};
 use drip_code::views::{Draws, named, number_of};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 /// In `of` of a `slip`: it was away.
 const AWAY: u32 = 1;
@@ -1521,7 +1520,7 @@ impl Views {
     pub(super) fn send_trails(&mut self, tree: &mut Tree) {
         let mut trails = std::mem::take(&mut self.trails);
         for (trail, _) in trails.iter().flat_map(|it| &it.follows) {
-            if let Trail::Event(name) = trail {
+            if let Trail::Event(name) = *trail {
                 self.number_event(name);
             }
         }
@@ -1539,9 +1538,8 @@ impl Views {
                 let mut way = tree.unit();
                 match *trail {
                     Trail::Time => return Some(follow),
-                    Trail::Event(ref name) => {
-                        let number = self.events.iter().position(|it| it == name)?;
-                        follow.along = Along::Event(number as u32);
+                    Trail::Event(name) => {
+                        follow.along = Along::Event(self.event_number(name)?);
                         return Some(follow);
                     }
                     Trail::List(number) => {
@@ -1680,8 +1678,9 @@ impl Views {
                     SpecUniform::Track(track) => {
                         let resolved_along = match track.along {
                             Trail::Time => Some((Along::Time(track.run), 1.0f32)),
-                            Trail::Event(ref name) => {
-                                Some((Along::Event(self.number_event(name)), 1.0))
+                            Trail::Event(name) => {
+                                self.number_event(name);
+                                self.event_number(name).map(|it| (Along::Event(it), 1.0))
                             }
                             Trail::List(number) => self
                                 .scroll(view, number)
@@ -1738,13 +1737,19 @@ impl Views {
         tree.set_paints(out);
     }
 
-    /// The renderer finds an event of a plugin by a number.
-    fn number_event(&mut self, name: &Rc<str>) -> u32 {
-        let found = self.events.iter().position(|it| it == name);
-        found.unwrap_or_else(|| {
+    /// The renderer finds an event of a plugin by a number that stays the same in the next version.
+    fn number_event(&mut self, event: u32) {
+        if let Some(name) = self.looks.events.get(event as usize)
+            && !self.events.contains(name)
+        {
             self.events.push(name.clone());
-            self.events.len() - 1
-        }) as u32
+        }
+    }
+
+    fn event_number(&self, event: u32) -> Option<u32> {
+        let name = self.looks.events.get(event as usize)?;
+        let number = self.events.iter().position(|it| it == name)?;
+        Some(number as u32)
     }
 
     /// The closest list with this number: in this view, or else in one around it and what that holds.

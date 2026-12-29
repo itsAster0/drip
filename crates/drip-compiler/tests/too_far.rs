@@ -3,7 +3,7 @@
 mod on_phone;
 
 use drip_code::border::{Interpreter, Value};
-use drip_code::check;
+use drip_code::{Ins, Op, check};
 use drip_engine::window::Letters;
 use on_phone::{Phone, window};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -313,18 +313,54 @@ screen Home() {
 }
 fn main() { go(Home()) }
 ";
-    for words in [" 6 1 ", " 7 7 0 ", " 90 3 -1 x "] {
+    for rows in [
+        &[6.0, 1.0][..],
+        &[7.0, 7.0, 0.0],
+        &[90.0, 3.5, -1.0, f64::NAN],
+    ] {
         let mut phone = Phone::with(app, &[], &window(400, false), |module| {
             let mut other = drip_code::Module::clone(&module);
-            let between = other.texts.iter_mut().filter(|it| *it == " ");
-            assert_eq!(between.map(|it| *it = words.into()).count(), 1);
-            check(other).expect("only a text is different")
+            stay(&mut other, rows);
+            check(other).expect("only one loop is different")
         });
         for to in [0, 100, 400, 900, 300, 0] {
             phone.scroll(to);
         }
         assert!(phone.window.shows("row 1"));
     }
+}
+
+/// Puts these rows in the place of the loop that finds the ones that stay. It is the only one that makes numbers for a list.
+fn stay(module: &mut drip_code::Module, rows: &[f64]) {
+    let first = module.nums.len();
+    module.nums.extend(rows);
+    let (func, push) = module
+        .funcs
+        .iter_mut()
+        .find_map(|func| {
+            let is =
+                |it: &[Ins]| it[0].op == Op::ToNum && it[1].op == Op::Push && it[1].b == it[0].a;
+            let at = func.code.windows(2).position(is)?;
+            Some((func, at + 1))
+        })
+        .expect("the loop");
+    let Ins {
+        a: list, b: num, ..
+    } = func.code[push];
+    let new = |it: &Ins| it.op == Op::NewL && it.a == list;
+    let from = func.code.iter().position(new).expect("the list") + 1;
+    let to = push
+        + func.code[push..]
+            .iter()
+            .position(|it| it.op == Op::Each)
+            .expect("its end");
+    let ins = |op, a, b, k| Ins { op, a, b, c: 0, k };
+    let mut each = (first..first + rows.len())
+        .flat_map(|k| [ins(Op::Num, num, 0, k as i32), ins(Op::Push, list, num, 0)]);
+    for place in &mut func.code[from..=to] {
+        *place = each.next().unwrap_or(ins(Op::Num, num, 0, first as i32));
+    }
+    assert!(each.next().is_none(), "the loop is too short for them");
 }
 
 /// The app with other names for what its views tell.

@@ -1815,31 +1815,42 @@ pub enum Transition { Time(time: duration), Spring(stiffness: num, damping: num)
 pub fn spring(stiffness: num = 300, damping: num = 0.8) -> Transition {
   Transition.Spring(stiffness, damping)
 }
-/// A number, or one that moves along a track. The words of a track are for the engine: which list it follows or 0 for the time, what begins it
+/// A number, or one that moves along a track. The numbers of a track are for the engine: what it goes along, the number of that, what begins it
 /// again, whether it repeats, and then places and values in turns.
-pub enum Moving { Is(is: num), On(track: text) }
+pub enum Moving { Is(is: num), On(track: [num]) }
 
-fn track(along: int, again: int, repeat: bool, points: [int: num], unit: num) -> Moving {
-  var words = "{along} {again} {if repeat { 1 } else { 0 }}"
-  for at, value in points { words = "{words} {at * unit} {value}" }
-  return Moving.On(words)
+fn track(along: int, number: int, again: int, repeat: bool, points: [int: num], unit: num) -> Moving {
+  var track: [num] = [along, number, again, if repeat { 1 } else { 0 }]
+  for at, value in points {
+    track.push(at * unit)
+    track.push(value)
+  }
+  return Moving.On(track)
 }
-// `Sensors.roll.follow(points)`. In place of a number, its first word is the event of the plugin.
-fn along_event(event: text, points: [int: num]) -> Moving {
-  var words = "{event} 0 0"
-  for at, value in points { words = "{words} {at} {value}" }
-  return Moving.On(words)
+// `Sensors.roll.follow(points)`. The compiler numbers the events that move something.
+fn along_event(event: int, points: [int: num]) -> Moving { track(6, event, 0, false, points, 1) }
+// For the numbers of a shader: those of two lists, and one more input that may be a track.
+fn with_nums(all: [num], more: [num]) -> [num] {
+  var both = all
+  for it in more { both.push(it) }
+  return both
+}
+fn with_moving(all: [num], value: Moving) -> [num] {
+  match value {
+    .Is(is) => { return with_nums(all, [0, is]) }
+    .On(track) => { return with_nums(with_nums(all, [3, track.len]), track) }
+  }
 }
 /// Changes by itself. The points are in percent of the time. It runs when the part comes, and once more whenever `again` is another number.
 pub fn steps(time: duration, points: [int: num], repeat: bool = false, again: int = 0) -> Moving {
-  track(0, again, repeat, points, time / 1ms / 100)
+  track(0, 0, again, repeat, points, time / 1ms / 100)
 }
 fn same_num(t: num) -> num { t }
 /// Changes by a function, which gets a number from 0 to 1. It is worked out at 64 places before it moves.
 pub fn over(time: duration, of: (num) -> num = same_num, repeat: bool = false, again: int = 0) -> Moving {
   var points: [int: num] = [:]
   for at in 0..65 { points[at] = of(at / 64) }
-  return track(0, again, repeat, points, time / 1ms / 64)
+  return track(0, 0, again, repeat, points, time / 1ms / 64)
 }
 
 type Look {
@@ -2074,7 +2085,7 @@ pub enum Brush {
   Linear(x1: num, y1: num, x2: num, y2: num, colors: [Color]?, stops: [num]?)
   Radial(x: num, y: num, radius: num, colors: [Color]?, stops: [num]?)
   Sweep(x: num, y: num, from: num, by: num, colors: [Color]?, stops: [num]?)
-  Shader(spec: text)
+  Shader(spec: [num])
 }
 /// A gradient from `(x1, y1)` to `(x2, y2)` on a `canvas`. `stops` are positions from 0 to 1 (empty or `nil` spaces `colors` evenly).
 pub fn gradient(x1: num, y1: num, x2: num, y2: num, colors: [Color], stops: [num]? = nil) -> Brush {
@@ -2421,13 +2432,13 @@ pub view loading() {
 /// Makes only the rows that can be seen. A row for which `stays` gives true stays at the top while those after it pass, until the next one
 /// like it comes, such as the day above its classes.
 pub view list<T>(items: [T], scroll: Scrolled? = nil, stays: (T) -> bool = it => false, row: (T) -> view) { }
-// Which rows these are, as words, because a line has no lists.
-fn stays_words<T>(items: [T], stays: (T) -> bool) -> text {
-  var words = ""
+// Which rows these are.
+fn stays_rows<T>(items: [T], stays: (T) -> bool) -> [num] {
+  var rows: [num] = []
   for one, at in items {
-    if stays(one) { words = "{words} {at}" }
+    if stays(one) { rows.push(at) }
   }
-  return words
+  return rows
 }
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
@@ -2763,12 +2774,7 @@ pub fn rested(self: Drag) -> Event<num> { }
 /// A value for each of these places of the finger. Between two of them it's mixed, and outside it stays.
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }
 // The compiler calls this one, with the number that the engine finds the drag by.
-fn finger(drag: int, points: [int: num]) -> Moving { track(drag, 0, false, points, 1) }
-fn rest_words(rest: [num]) -> text {
-  var words = ""
-  for place in rest { words = if words == "" { "{place}" } else { "{words} {place}" } }
-  return words
-}
+fn finger(drag: int, way: int, points: [int: num]) -> Moving { track(way, drag, 0, false, points, 1) }
 /// How far a list is scrolled.
 pub enum Scrolled { At(at: int) }
 /// For the `scroll` of a `list` or a `scroll`.
@@ -2780,7 +2786,7 @@ fn scroll_number(of: Scrolled?) -> int {
   match it { .At(at) => { return at } }
 }
 /// A value for each of these places. Between two of them it's mixed, and outside it stays.
-pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(scroll_number(self), 0, false, points, 1) }
+pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(1, scroll_number(self), 0, false, points, 1) }
 /// Fires once each time the scroll crosses `at` units: `true` past it, `false` back before it.
 pub fn past(self: Scrolled, at: num) -> Event<bool> { }
 /// Fires once each time the user scrolls the other way for a little while: `true` when it goes up, `false` when it goes down. At the top it goes up.
@@ -2790,11 +2796,11 @@ pub type Slip { y: Moving, number: int }
 /// Lets a bar go away while the user reads on, and brings it back with the finger: `let away = slip(74)`. Each upright `scroll` and `list` in the
 /// part around it takes it along, from 0 up to `height`. When nothing moves any more, it goes to the end that's closer. At the top of a page it's there.
 pub fn slip(height: num) -> Slip { }
-// The compiler gives each `slip(..)` a number of its own, as a `drag`. The rest of 4 says which it is.
-fn slip_as(number: int) -> Slip { Slip { y: track(-4 * number - 3, 0, false, [:], 1), number } }
+// The compiler gives each `slip(..)` a number of its own.
+fn slip_as(number: int) -> Slip { Slip { y: track(5, number, 0, false, [:], 1), number } }
 fn slip_number(of: Slip) -> int { of.number }
 /// A value for each of these places. Between two of them it's mixed, and outside it stays.
-pub fn follow(self: Slip, points: [int: num]) -> Moving { track(-4 * self.number - 3, 0, false, points, 1) }
+pub fn follow(self: Slip, points: [int: num]) -> Moving { track(5, self.number, 0, false, points, 1) }
 /// Brings it back, such as after a change of the tab.
 pub fn show(self: Slip) { touched += 1 }
 /// Where in a `scroll` or `list` to put a part when scrolling to it.

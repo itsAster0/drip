@@ -75,7 +75,7 @@ impl<I: Interpreter + Draws> Live<I> {
                         Told::Num(value) => Value::Num(value),
                         Told::Bool(value) => Value::Bool(value),
                         Told::Text(value) => Value::Text(value.to_owned()),
-                        Told::Nil | Told::Start(_) | Told::Held(_) => continue,
+                        Told::Nil | Told::Start(_) | Told::Nums(_) | Told::Held(_) => continue,
                     };
                     if let Some(word) = &mut made {
                         word.fields.push((text(word_field::NAME), value));

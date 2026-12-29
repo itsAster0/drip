@@ -305,8 +305,8 @@ fn main() { open(Home()) }
     let main = app.decls.iter().position(|d| d.name == "main").unwrap();
     let built = build_to_run(&app, &[main]).unwrap();
     assert!(
-        !built.module.starts.iter().any(|s| s.name == "shaders"),
-        "apps without shaders must not emit a `shaders` start"
+        !built.module.starts.iter().any(|s| s.name == "once"),
+        "apps without shaders must not emit a `once` start"
     );
     let phone = Phone::new(text);
     assert!(phone.window.screen.shaders.is_empty());

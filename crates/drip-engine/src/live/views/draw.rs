@@ -1689,10 +1689,8 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.looks = looks;
             self.views.told = told;
         }
-        let shaders_start = self.vm.name("shaders");
-        if self.versions[0].start(shaders_start).is_some()
-            && self.run_told(out, version, shaders_start, APP, &[])
-        {
+        let once = self.vm.name("once");
+        if self.versions[0].start(once).is_some() && self.run_told(out, version, once, APP, &[]) {
             let told = std::mem::take(&mut self.views.told);
             let mut looks = std::mem::take(&mut self.views.looks);
             looks.learn(&told, |effect| match self.views.means(&self.vm, effect) {
@@ -2478,10 +2476,9 @@ impl<I: Interpreter + Draws> Live<I> {
         let rows = self.views.lists[of as usize].as_mut().expect("its rows");
         rows.put_in(part.node);
         let tale = &self.views.all[v as usize].as_ref().expect("it's there");
-        let stays = tale.tale.text(line, told::list::STAYS).split(' ');
         rows.stays.clear();
-        rows.stays
-            .extend(stays.filter_map(|it| it.parse::<usize>().ok()));
+        let stays = tale.tale.nums(line, told::list::STAYS);
+        rows.stays.extend(stays.map(|row| row as usize));
         // They are in order, unless the module is a bad one.
         rows.stays.sort_unstable();
         rows.stays.dedup();
@@ -2603,7 +2600,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 [Told::Num(value), ..] => Value::Num(value),
                 [Told::Bool(value), ..] => Value::Bool(value),
                 [Told::Text(text), ..] => Value::Text(text.into()),
-                [Told::Nil | Told::Start(_), ..] => Value::Nil,
+                [Told::Nil | Told::Start(_) | Told::Nums(_), ..] => Value::Nil,
             };
             values::put(&mut data, &value);
         }
@@ -3112,14 +3109,14 @@ fn item_key(tale: &Tale, line: usize) -> i64 {
             }
             Told::Bool(v) => i64::from(v),
             Told::Text(s) => mix_bytes(0xcbf2_9ce4_8422_2325, s.as_bytes()).cast_signed(),
-            Told::Nil | Told::Start(_) => 0,
+            Told::Nil | Told::Start(_) | Told::Nums(_) => 0,
             Told::Held(h) => h.value.cast_signed(),
         };
     }
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for input in [first].into_iter().chain(second).chain(inputs) {
         hash = match input {
-            Told::Nil | Told::Start(_) => mix_bytes(hash, &[0]),
+            Told::Nil | Told::Start(_) | Told::Nums(_) => mix_bytes(hash, &[0]),
             Told::Int(v) => mix_bytes(hash, &v.to_le_bytes()),
             Told::Num(v) => {
                 let v = if v == 0.0 { 0.0 } else { v };
@@ -3383,10 +3380,14 @@ fn decode_brush(
         return Some((views.looks.color_of(theme, *color), Gradient::None));
     }
     if *tag == 4 {
-        let Value::Text(spec) = spec_val else {
+        let Value::List(spec) = spec_val else {
             return None;
         };
-        return match super::super::looks::ShaderSpec::read(spec) {
+        let mut nums = spec.iter().map(|it| match it {
+            Value::Num(it) => *it,
+            _ => f64::NAN,
+        });
+        return match super::super::looks::ShaderSpec::read(&mut nums) {
             Some(spec) => Some((views.alloc_paint(node, view, theme, spec), Gradient::None)),
             None => Some((Color::None, Gradient::None)),
         };

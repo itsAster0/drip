@@ -30,6 +30,13 @@ let mixed = blend(.accent, #FFFFFF, 0.5)       // before: a wrong colour. Now: a
 text("Hi", .chip)   // `corners` does nothing for a `text`. Put it into a `row` that has this look
 ```
 
+**`body` alone draws nothing.** An input that is a `view` is drawn where it's called.
+
+```
+view Card(body: view) { column { body } }     // before: an empty card. Now: a mistake
+view Card(body: view) { column { body() } }
+```
+
 ## Limits that needed a workaround
 
 **Functions that change something can be kept.** A function that gives nothing, `() -> nil`, may do what an event may: change state, pause, tell a

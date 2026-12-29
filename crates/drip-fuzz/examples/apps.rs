@@ -42,6 +42,7 @@ impl<E: Engine> Hears for Listener<'_, E> {
             Told::Bool(b) => text(&Value::Bool(b)),
             Told::Text(it) => text(&Value::Text(it.into())),
             Told::Start(name) => text(&Value::Int(name.into())),
+            Told::Nums(nums) => format!("{nums:?}"),
             Told::Held(_) => "held".into(),
         });
         self.told.push((effect, inputs.collect()));

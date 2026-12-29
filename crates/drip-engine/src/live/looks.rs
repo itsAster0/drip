@@ -4,7 +4,7 @@
 use super::told::Tale;
 use crate::layout::{Align, Color, Justify, Size};
 use drip_code::told::{
-    self, FILL_CASE, FILL_COLOR, FILL_SHADER, LOOKS, SLOTS, WHENS, field, look_of,
+    self, FILL_CASE, FILL_COLOR, FILL_SHADER, LOOKS, SLOTS, WHENS, field, look_of, track, uniform,
 };
 use drip_code::views::{Told, named, number_of, unpack_named_color};
 use std::rc::Rc;
@@ -85,7 +85,7 @@ pub enum Got {
     Shader(u32),
 }
 
-/// One uniform value parsed from a lowered `Brush.Shader(spec)` string.
+/// One input of a shader.
 #[derive(Clone, PartialEq, Debug)]
 pub enum SpecUniform {
     Float(f64),
@@ -94,7 +94,7 @@ pub enum SpecUniform {
     Track(Track),
 }
 
-/// A shader invocation parsed from `Brush.Shader(spec)`, before resolving theme colors and scroll/drag nodes.
+/// A `Brush.Shader(spec)`, before anybody knows which colours and nodes it means.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ShaderSpec {
     pub program: u32,
@@ -103,28 +103,28 @@ pub struct ShaderSpec {
 }
 
 impl ShaderSpec {
-    /// Parses `"{program}\n{fallback}\n{uniforms...}"`.
-    pub fn read(text: &str) -> Option<ShaderSpec> {
-        let mut lines = text.split('\n');
-        let program = lines.next()?.parse::<u32>().ok()?;
-        let fallback = lines.next()?.parse::<i64>().ok()?;
+    /// Reads [what the compiler wrote](drip_code::told::uniform).
+    pub fn read(nums: &mut dyn Iterator<Item = f64>) -> Option<ShaderSpec> {
+        let program = whole(nums.next()?)? as u32;
+        let color = |nums: &mut dyn Iterator<Item = f64>, more: f64| {
+            let rest = whole(nums.next()?)?;
+            whole(more)?.checked_mul(uniform::PART)?.checked_add(rest)
+        };
+        let more = nums.next()?;
+        let fallback = color(nums, more)?;
         let mut uniforms = Vec::new();
-        for line in lines {
-            if let Some(rest) = line.strip_prefix("f:") {
-                let v = rest.parse::<f64>().unwrap_or(0.0);
-                uniforms.push(SpecUniform::Float(v));
-            } else if let Some(rest) = line.strip_prefix("i:") {
-                let v = rest.parse::<i64>().ok()?;
-                uniforms.push(SpecUniform::Int(v));
-            } else if let Some(rest) = line.strip_prefix("c:") {
-                let v = rest.parse::<i64>().ok()?;
-                uniforms.push(SpecUniform::Color(v));
-            } else if let Some(rest) = line.strip_prefix("t:") {
-                let track = Track::read(rest)?;
-                uniforms.push(SpecUniform::Track(track));
-            } else if !line.is_empty() {
-                return None;
-            }
+        while let Some(kind) = nums.next() {
+            let value = nums.next()?;
+            uniforms.push(match whole(kind)? {
+                uniform::FLOAT => SpecUniform::Float(value),
+                uniform::INT => SpecUniform::Int(whole(value)?),
+                uniform::COLOR => SpecUniform::Color(color(nums, value)?),
+                uniform::TRACK => {
+                    let count = usize::try_from(whole(value)?).ok()?;
+                    SpecUniform::Track(Track::read(&mut nums.take(count))?)
+                }
+                _ => return None,
+            });
         }
         Some(ShaderSpec {
             program,
@@ -132,6 +132,12 @@ impl ShaderSpec {
             uniforms,
         })
     }
+}
+
+/// A number that has no fraction.
+fn whole(num: f64) -> Option<i64> {
+    let int = num as i64;
+    (int as f64 == num).then_some(int)
 }
 
 /// What a track runs along, with the numbers that the compiler gave.
@@ -143,8 +149,8 @@ pub enum Trail {
     Finger(u32, u8),
     /// What goes along with the scrolls around it.
     Slip(u32),
-    /// The number that a plugin sends with this event.
-    Event(Rc<str>),
+    /// The number that a plugin sends with this event, by its place in `Looks::events`.
+    Event(u32),
 }
 
 /// Points that a value goes along.
@@ -159,31 +165,25 @@ pub struct Track {
 }
 
 impl Track {
-    /// Reads what `track` in the file of the language writes.
-    fn read(words: &str) -> Option<Track> {
-        let mut words = words.split(' ');
-        let first = words.next()?;
-        let mut int = || words.next()?.parse::<i64>().ok();
-        let (run, again) = (int()?, int()?);
+    /// Reads [what the script wrote](drip_code::told::track).
+    fn read(nums: &mut dyn Iterator<Item = f64>) -> Option<Track> {
+        let mut int = || whole(nums.next()?);
+        let (along, number, run, again) = (int()?, int()?, int()?, int()?);
         let mut points = Vec::new();
-        while let Some(at) = words.next() {
-            points.push([at.parse().ok()?, words.next()?.parse().ok()?]);
+        while let Some(at) = nums.next() {
+            points.push([at as f32, nums.next()? as f32]);
         }
+        let own = number as u32;
         Some(Track {
-            along: match first.parse::<i64>() {
-                // The name of an event has dots in it.
-                Err(_) if first.contains('.') => Trail::Event(first.into()),
-                Err(_) => return None,
-                Ok(0) => Trail::Time,
-                Ok(along @ 1..) => Trail::List(along as u32),
-                Ok(along) => {
-                    let along = along.unsigned_abs();
-                    let number = (along / 4) as u32;
-                    match along % 4 {
-                        3 => Trail::Slip(number),
-                        way => Trail::Finger(number, way as u8),
-                    }
-                }
+            along: match along {
+                track::TIME => Trail::Time,
+                track::LIST => Trail::List(own),
+                track::FINGER => Trail::Finger(own, 0),
+                track::FINGER_ACROSS => Trail::Finger(own, 1),
+                track::FINGER_DOWN => Trail::Finger(own, 2),
+                track::SLIP => Trail::Slip(own),
+                track::EVENT => Trail::Event(own),
+                _ => return None,
             },
             run: run as u32,
             again: again != 0,
@@ -379,6 +379,8 @@ pub struct Looks {
     learnt: usize,
     /// AGSL source for each shader program in the current version.
     pub shaders: Vec<String>,
+    /// The events of plugins that tracks go along, by their numbers in the module.
+    pub events: Vec<Rc<str>>,
     /// Shader specs referenced by `Got::Shader`.
     specs: Vec<ShaderSpec>,
     /// How many specs belong to looks, and so stay.
@@ -411,6 +413,7 @@ pub enum Kind {
     Look,
     Set,
     ShaderDef,
+    EventDef,
 }
 
 impl Looks {
@@ -421,6 +424,7 @@ impl Looks {
         self.places.clear();
         self.tracks.clear();
         self.shaders.clear();
+        self.events.clear();
         self.specs.clear();
         self.built.clear();
         self.made.clear();
@@ -448,6 +452,12 @@ impl Looks {
                         self.shaders.resize(idx + 1, String::new());
                     }
                     self.shaders[idx] = src;
+                }
+                continue;
+            }
+            if kind == Kind::EventDef {
+                if tale.int(line, told::event::NUMBER) == self.events.len() as i64 {
+                    self.events.push(tale.text(line, told::event::NAME).into());
                 }
                 continue;
             }
@@ -689,7 +699,7 @@ impl Looks {
             field::OPACITY | field::SCALE | field::MOVE_X | field::MOVE_Y | field::ROTATE => {
                 match int(slots[0])? {
                     1 => {
-                        self.tracks.push(Track::read(text(slots[2])?)?);
+                        self.tracks.push(Track::read(&mut nums(slots[2])?)?);
                         Some(Got::Track(self.tracks.len() as u32 - 1))
                     }
                     case => Some(Got::Case(case, num(slots[1])?)),
@@ -698,11 +708,11 @@ impl Looks {
             field::FILL => {
                 let [color, shader, case] =
                     [FILL_COLOR, FILL_SHADER, FILL_CASE].map(|at| slots[usize::from(at)]);
-                let shader = text(shader)?;
-                match (int(case)?, shader) {
-                    (0, "") => Some(Got::Int(int(color)?)),
-                    (0 | 4, words) => {
-                        self.specs.push(ShaderSpec::read(words)?);
+                let mut shader = nums(shader)?.peekable();
+                match (int(case)?, shader.peek()) {
+                    (0, None) => Some(Got::Int(int(color)?)),
+                    (0 | 4, _) => {
+                        self.specs.push(ShaderSpec::read(&mut shader)?);
                         Some(Got::Shader(self.specs.len() as u32 - 1))
                     }
                     _ => None,
@@ -959,6 +969,15 @@ fn text(told: Told<'_>) -> Option<&str> {
     }
 }
 
+fn nums(told: Told<'_>) -> Option<impl Iterator<Item = f64>> {
+    let nums = match told {
+        Told::Nums(nums) => nums,
+        Told::Nil => &[],
+        _ => return None,
+    };
+    Some(nums.iter().map(|&bits| f64::from_bits(bits)))
+}
+
 /// What finds a part again. Two keys of different types are never the same.
 fn key(told: Told) -> Option<String> {
     match told {
@@ -987,37 +1006,79 @@ pub use look::{Found, Placed};
 mod word_tests {
     use super::*;
 
-    /// Whoever changes one of these gives it a new number in `told`.
+    fn spec(nums: &[f64]) -> Option<ShaderSpec> {
+        ShaderSpec::read(&mut nums.iter().copied())
+    }
+
+    fn track(nums: &[f64]) -> Option<Track> {
+        Track::read(&mut nums.iter().copied())
+    }
+
     #[test]
-    fn what_is_told_as_a_text_keeps_its_form() {
-        let spec = ShaderSpec::read("2\n-99\nf:1.5\ni:7\nc:255\nt:0 3 1 0 0 100 1").unwrap();
-        assert_eq!(spec.program, 2);
-        assert_eq!(spec.fallback, -99);
-        assert_eq!(spec.uniforms.len(), 4);
-        assert!(matches!(spec.uniforms[0], SpecUniform::Float(v) if (v - 1.5).abs() < 1e-9));
-        assert_eq!(spec.uniforms[1], SpecUniform::Int(7));
-        assert_eq!(spec.uniforms[2], SpecUniform::Color(255));
-        assert!(matches!(
-            &spec.uniforms[3],
-            SpecUniform::Track(t) if t.along == Trail::Time && t.run == 3 && t.again && t.points == [[0.0, 0.0], [100.0, 1.0]]
-        ));
-        assert!(ShaderSpec::read("2\n0\nx:1").is_none());
+    fn a_shader_is_read_from_its_numbers() {
+        // A colour with a name and an opacity, which a `num` alone can't hold.
+        let named = named("accent") - 127 * (1 << 52);
+        assert_ne!(named as f64 as i64, named);
+        let half = |color: i64| [color / 4096, color % 4096].map(|it| it as f64);
+        let ([a, b], [c, d]) = (half(named), half(-99));
+        let nums = [
+            2.0, c, d, 0.0, 1.5, 1.0, 7.0, 2.0, a, b, 3.0, 8.0, 0.0, 0.0, 3.0, 1.0, 0.0, 0.0,
+            100.0, 1.0, 1.0, 9.0,
+        ];
+        let read = spec(&nums).unwrap();
+        assert_eq!((read.program, read.fallback), (2, -99));
+        let track = Track {
+            along: Trail::Time,
+            run: 3,
+            again: true,
+            points: vec![[0.0, 0.0], [100.0, 1.0]],
+        };
+        let want = [
+            SpecUniform::Float(1.5),
+            SpecUniform::Int(7),
+            SpecUniform::Color(named),
+            SpecUniform::Track(track),
+            SpecUniform::Int(9),
+        ];
+        assert_eq!(read.uniforms, want);
+        assert_eq!(spec(&nums[..3]).unwrap().uniforms, []);
+        // Without its last number, with another kind, and with a colour that no compiler makes.
+        for bad in [
+            &nums[..2],
+            &nums[..4],
+            &nums[..12],
+            &[0.0, 0.0, 0.0, 9.0, 0.0],
+            &[0.0, 1e300, 0.0],
+            &[0.0, f64::NAN, 0.0],
+        ] {
+            assert_eq!(spec(bad), None, "{bad:?}");
+        }
+    }
 
-        let scroll_track = Track::read("5 0 0 0 0 200 1").unwrap();
-        assert_eq!(scroll_track.along, Trail::List(5));
-        assert_eq!(scroll_track.points, [[0.0, 0.0], [200.0, 1.0]]);
-        let event_track = Track::read("sensors.Sensors.roll 0 0 -20 -12 20 12").unwrap();
-        assert_eq!(
-            event_track.along,
-            Trail::Event("sensors.Sensors.roll".into())
-        );
-        assert_eq!(event_track.points, [[-20.0, -12.0], [20.0, 12.0]]);
-        assert!(Track::read("nothing 0 0").is_none());
+    #[test]
+    fn a_track_is_read_from_its_numbers() {
+        let along = |nums: &[f64]| track(nums).map(|it| it.along);
+        assert_eq!(along(&[1.0, 5.0, 0.0, 0.0]), Some(Trail::List(5)));
+        assert_eq!(along(&[2.0, 5.0, 0.0, 0.0]), Some(Trail::Finger(5, 0)));
+        assert_eq!(along(&[3.0, 5.0, 0.0, 0.0]), Some(Trail::Finger(5, 1)));
+        assert_eq!(along(&[4.0, 5.0, 0.0, 0.0]), Some(Trail::Finger(5, 2)));
+        assert_eq!(along(&[5.0, 5.0, 0.0, 0.0]), Some(Trail::Slip(5)));
+        let read = track(&[6.0, 2.0, 0.0, 0.0, -20.0, -12.0, 20.0, 12.0]).unwrap();
+        assert_eq!(read.along, Trail::Event(2));
+        assert_eq!(read.points, [[-20.0, -12.0], [20.0, 12.0]]);
+        // Another way, half a number, and a place without its value.
+        for bad in [
+            &[7.0, 0.0, 0.0, 0.0][..],
+            &[1.0, 0.5, 0.0, 0.0],
+            &[1.0, 5.0, 0.0],
+            &[1.0, 5.0, 0.0, 0.0, 9.0],
+        ] {
+            assert_eq!(track(bad), None, "{bad:?}");
+        }
+    }
 
-        let finger_track = Track::read("-9 2 1 -10 0.5 10 1").unwrap();
-        assert_eq!(finger_track.along, Trail::Finger(2, 1));
-        assert!(finger_track.again);
-
+    #[test]
+    fn a_theme_of_a_script_is_read_from_its_text() {
         let mut looks = Looks::default();
         looks.themes.push(Theme {
             number: number_of("main.Plain"),
@@ -1033,18 +1094,6 @@ mod word_tests {
             looks.value(made, named("accent"), Group::Dark),
             Some(16_711_680.0)
         );
-
-        let stays: Vec<usize> = " 0 3 9"
-            .split_whitespace()
-            .filter_map(|it| it.parse().ok())
-            .collect();
-        assert_eq!(stays, [0, 3, 9]);
-
-        let rests: Vec<f64> = "0 120.5 300"
-            .split(' ')
-            .filter_map(|it| it.parse().ok())
-            .collect();
-        assert_eq!(rests, [0.0, 120.5, 300.0]);
     }
 
     #[test]
