@@ -250,6 +250,40 @@ pub(crate) struct Effect {
     pub starts: Vec<FuncId>,
 }
 
+/// One way to tell the engine or a plugin something.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Tell {
+    pub to: Whom,
+    /// With the number of each, in order.
+    pub inputs: Vec<(u16, Said)>,
+    /// What the engine may run because of it, besides the starts that it names.
+    pub runs: Vec<FuncId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Whom {
+    /// By its place in [`Tables::effects`].
+    Effect(usize),
+    /// A start of the app itself, by its place in [`Tables::starts`].
+    Start(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Said {
+    /// The next value of the step, of this type.
+    Value(u16),
+    /// The name of a start.
+    Start(usize),
+}
+
+/// An input for [`Lower::tell_at`].
+#[derive(Clone, Copy)]
+pub(super) enum Say {
+    Slot(Slot),
+    /// The start of this function.
+    Start(FuncId),
+}
+
 pub(crate) struct Start {
     pub name: String,
     pub func: FuncId,
@@ -270,6 +304,7 @@ pub(crate) struct Export {
 pub(crate) struct Tables {
     pub states: Vec<State>,
     pub effects: Vec<Effect>,
+    pub tells: Vec<Tell>,
     pub starts: Vec<Start>,
     pub sources: Vec<Source>,
     pub groups: Vec<Vec<FuncId>>,
@@ -278,6 +313,14 @@ pub(crate) struct Tables {
 }
 
 impl Tables {
+    /// The name of what a `Tell` is for.
+    pub fn told(&self, tell: &Tell) -> &str {
+        match tell.to {
+            Whom::Effect(at) => &self.effects[at].name,
+            Whom::Start(at) => &self.starts[at].name,
+        }
+    }
+
     /// The functions that this one needs: those that it calls or makes a value of, and those of its states and of what it starts.
     /// Everything that asks what is reached goes by this and [`Tables::funcs`], so there is only one answer.
     pub fn needs<'a>(&'a self, func: &'a Func) -> impl Iterator<Item = FuncId> + 'a {
@@ -312,7 +355,21 @@ impl Tables {
                 all
             }
             Op::Single => vec![self.starts[at].func],
-            Op::Ask | Op::Tell => self.effects[at].starts.clone(),
+            Op::Ask => self.effects[at].starts.clone(),
+            Op::Tell => {
+                let tell = &self.tells[at];
+                let named = tell.inputs.iter().filter_map(|it| match it.1 {
+                    Said::Start(at) => Some(at),
+                    Said::Value(_) => None,
+                });
+                let own = match tell.to {
+                    Whom::Start(at) => Some(at),
+                    Whom::Effect(_) => None,
+                };
+                let starts = own.into_iter().chain(named);
+                let starts = starts.map(|at| self.starts[at].func);
+                starts.chain(tell.runs.iter().copied()).collect()
+            }
             Op::Together => self.groups[at].clone(),
             _ => vec![],
         }
@@ -517,6 +574,7 @@ pub(crate) struct Lower<'t> {
     state_at: HashMap<Hidden, usize>,
     /// By name and inputs, because any function can tell what it gave.
     effect_at: HashMap<(String, Vec<u16>, Vec<u16>), usize>,
+    tell_at: HashMap<Tell, usize>,
     start_at: HashMap<FuncId, usize>,
     source_at: HashMap<Id, usize>,
     /// What the fetch of each source gives, once somebody asked.
@@ -837,6 +895,7 @@ impl<'t> Lower<'t> {
             tables: Tables::default(),
             state_at: HashMap::new(),
             effect_at: HashMap::new(),
+            tell_at: HashMap::new(),
             start_at: HashMap::new(),
             source_at: HashMap::new(),
             given: HashMap::new(),

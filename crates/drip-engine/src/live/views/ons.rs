@@ -5,8 +5,10 @@ use super::super::{Live, Outside, Value};
 use super::*;
 use crate::layout::DragState;
 use drip_code::border::Interpreter;
-use drip_code::needs::without_marks;
-use drip_code::views::{Draws, Told};
+use drip_code::told::{
+    LOOKS, drag, on_change, on_drag, on_every, on_open, on_past, on_sent, on_turned, wears,
+};
+use drip_code::views::Draws;
 
 /// The most values that wait for one `on`. Something that sends faster than its block ends would fill the memory.
 const MOST_WAITING: usize = 1_000;
@@ -32,29 +34,10 @@ pub(super) enum When {
     Back,
 }
 
-/// Where the inputs of each are. The site is the first.
-const TIME: usize = 1;
-const TIMES: usize = 1;
-const AFTER: usize = 2;
-const EFFECT: usize = 1;
-const DRAG: usize = 1;
-const WHICH: usize = 2;
-const PAST_SCROLL: usize = 1;
-const PAST_AT: usize = 2;
+/// The start that calls the block, the block, and what is private in what it gets have the same numbers for each `on`.
+const _: () = assert!(on_open::START == on_drag::START && on_open::RUN == on_drag::RUN);
 /// A finger that trembles turns nothing. In units.
 const TURN: f64 = 24.0;
-/// The same place in the line of the `drag` itself.
-const WAY: usize = 2;
-
-/// Its places to rest, as words.
-const PLACES: usize = 3;
-
-/// Whether the script asks for a place in `rest`, and which place (as a number in units).
-const HAS_PLACE: usize = 4;
-const PLACE: usize = 5;
-const TICK: usize = 6;
-const SETTLE: usize = 7;
-
 /// Which way a `drag` follows the finger.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Axis {
@@ -94,17 +77,6 @@ impl Axis {
 const MOVED: i64 = 1;
 const ENDED: i64 = 2;
 const RESTED: i64 = 3;
-
-impl When {
-    /// Where the name of the start that calls its block is.
-    fn start(self) -> usize {
-        match self {
-            When::Open | When::Back => 1,
-            When::Every | When::Sent | When::Turned => 2,
-            When::Change | When::Drag | When::Past => 3,
-        }
-    }
-}
 
 /// A `drag` in a view that is there.
 struct Dragged {
@@ -158,14 +130,17 @@ impl Views {
     pub(super) fn told_on(&mut self, v: u32, at: usize, when: When, now: i64) {
         let part = self.view(v).parts[at];
         let (tale, line) = (&self.view(v).tale, part.line as usize);
-        let times = tale.int(line, TIMES);
-        let time = tale.int(line, if when == When::Change { AFTER } else { TIME });
+        let times = tale.int(line, on_change::TIMES);
+        let time = match when {
+            When::Change => tale.int(line, on_change::AFTER),
+            _ => tale.int(line, on_every::TIME),
+        };
         if part.of == NONE {
             let first = match when {
                 When::Open => vec![vec![]],
                 _ => vec![],
             };
-            let sent = (when == When::Sent).then(|| tale.text(line, EFFECT).to_owned());
+            let sent = (when == When::Sent).then(|| tale.text(line, on_sent::EVENT).to_owned());
             if let Some(name) = &sent {
                 *self.sent_counts.entry(name.clone()).or_insert(0) += 1;
             }
@@ -185,7 +160,7 @@ impl Views {
             return;
         }
         let changed_sent = if when == When::Sent {
-            let name = tale.text(line, EFFECT);
+            let name = tale.text(line, on_sent::EVENT);
             let on = self.ons[part.of as usize]
                 .as_ref()
                 .expect("its part knows it");
@@ -209,12 +184,14 @@ impl Views {
         }
     }
 
-    /// The start of an `on` for this event, with [`marks`](drip_code::needs::marks). Those of other views take the same.
-    pub fn hearer(&self, event: &str) -> Option<&str> {
+    /// The start of an `on` for this event, and its [`marks`](drip_code::needs::marks). Those of other views take the same.
+    pub fn hearer(&self, event: &str) -> Option<(u32, &str)> {
         let mut ons = self.ons.iter().flatten().filter(|it| it.when == When::Sent);
         ons.find_map(|on| {
             let (tale, line) = (&self.view(on.view).tale, on.line as usize);
-            (tale.text(line, EFFECT) == event).then(|| tale.text(line, on.when.start()))
+            let hears = tale.text(line, on_sent::EVENT) == event;
+            let start = tale.start(line, on_open::START).filter(|_| hears)?;
+            Some((start, tale.text(line, on_open::PRIVATE)))
         })
     }
 
@@ -252,7 +229,7 @@ impl Views {
             if sleeps || view.version != version || busy(on.task) {
                 continue;
             }
-            let every = view.tale.int(line, TIME).max(1);
+            let every = view.tale.int(line, on_every::TIME).max(1);
             let on = self.ons[at].as_mut().expect("it was there");
             if let Some(due) = on.due.filter(|&due| due <= now) {
                 on.due = (on.when == When::Every).then(|| {
@@ -302,8 +279,8 @@ impl Views {
         for (view, line) in lines {
             let tale = &self.all[view as usize].as_ref().expect("it's there").tale;
             let mut set = Set::NOTHING;
-            self.looks.read(&mut tale.inputs(line).skip(2), &mut set);
-            sets.push((tale.int(line, 1), set));
+            self.looks.read(tale.inputs(line, LOOKS), &mut set);
+            sets.push((tale.int(line, wears::WHEN), set));
         }
         sets
     }
@@ -339,17 +316,17 @@ impl Views {
                 continue;
             }
             let (tale, line) = (&self.view(on.view).tale, on.line as usize);
-            let number = tale.int(line, PAST_SCROLL);
+            const _: () = assert!(on_past::NUMBER == on_turned::NUMBER);
+            let number = tale.int(line, on_past::NUMBER);
             let Ok(number) = u32::try_from(number) else {
                 continue;
             };
             let Some(node) = self.scroll(on.view, number) else {
                 continue;
             };
-            let units = match tale.input(line, PAST_AT) {
+            let units = match tale.num(line, on_past::AT) {
                 _ if turns => TURN,
-                Told::Num(n) if n.is_finite() => n.max(0.0),
-                Told::Int(n) => (n.max(0)) as f64,
+                at if at.is_finite() => at.max(0.0),
                 _ => 0.0,
             };
             let px = (units * f64::from(tree.unit()))
@@ -384,13 +361,13 @@ impl Views {
     fn dragged(&self, node: Id) -> Vec<Dragged> {
         let of_node = self.hears.iter().filter(|it| it.0 == node);
         let drags = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Drag);
-        let drag = |&(_, view, line): &(Id, u32, u32)| Dragged {
+        let dragged = |&(_, view, line): &(Id, u32, u32)| Dragged {
             view,
-            number: self.view(view).tale.int(line as usize, DRAG),
+            number: self.view(view).tale.int(line as usize, drag::NUMBER),
             way: self.axis(view, line),
             rests: self.rests(view, line),
         };
-        drags.map(drag).collect()
+        drags.map(dragged).collect()
     }
 }
 
@@ -411,7 +388,7 @@ impl<I: Interpreter + Draws> Live<I> {
             {
                 let view = self.views.view(on.view);
                 let label = match on.when {
-                    When::Sent => view.tale.text(on.line as usize, EFFECT).to_owned(),
+                    When::Sent => view.tale.text(on.line as usize, on_sent::EVENT).to_owned(),
                     _ => self.name_of_view(on.view),
                 };
                 let kind = match on.when {
@@ -426,10 +403,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 };
                 self.last_on = Some((kind, label));
             }
-            let name = on.when.start();
-            let tale = &self.views.view(on.view).tale;
-            let start = without_marks(tale.text(on.line as usize, name)).to_owned();
-            let task = self.call_at(out, place, 0, &start, inputs, quiet);
+            let task = self.call_on(out, place, inputs, quiet);
             if let Some(on) = &mut self.views.ons[at] {
                 on.task = task.unwrap_or(0);
             }
@@ -437,6 +411,19 @@ impl<I: Interpreter + Draws> Live<I> {
             any = true;
         }
         any
+    }
+
+    /// Runs the block of an `on`, and gives its task.
+    pub(super) fn call_on(
+        &mut self,
+        out: &mut impl Outside,
+        (v, line): (u32, u32),
+        inputs: Vec<Value>,
+        quiet: bool,
+    ) -> Option<u64> {
+        let tale = &self.views.view(v).tale;
+        let start = tale.start(line as usize, on_open::START)?;
+        self.call_at(out, (v, line), on_open::RUN, start, inputs, quiet)
     }
 
     #[cfg(feature = "slow")]
@@ -483,7 +470,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let value: Vec<Value> = value.into_iter().collect();
         let hears = |views: &Views, on: &On| {
             let tale = &views.view(on.view).tale;
-            on.when == When::Sent && tale.text(on.line as usize, EFFECT) == effect
+            on.when == When::Sent && tale.text(on.line as usize, on_sent::EVENT) == effect
         };
         self.views.hears_of(hears, &value, false);
         self.run_ons(out);
@@ -595,10 +582,10 @@ impl<I: Interpreter + Draws> Live<I> {
             let hears = |on: &&On| {
                 let (tale, line) = (&self.views.view(on.view).tale, on.line as usize);
                 on.when == When::Drag
-                    && tale.int(line, WHICH) == ENDED
-                    && drags
-                        .iter()
-                        .any(|it| (it.view, it.number) == (on.view, tale.int(line, DRAG)))
+                    && tale.int(line, on_drag::WHICH) == ENDED
+                    && drags.iter().any(|it| {
+                        (it.view, it.number) == (on.view, tale.int(line, on_drag::NUMBER))
+                    })
             };
             let mut ons = self.views.ons.iter().flatten().filter(hears);
             if ons.any(|on| runs(on.task) || !on.waits.is_empty()) {
@@ -643,7 +630,8 @@ impl<I: Interpreter + Draws> Live<I> {
             let (tale, line) = (&views.view(on.view).tale, on.line as usize);
             on.view == drag.view
                 && on.when == When::Drag
-                && (tale.int(line, DRAG), tale.int(line, WHICH)) == (drag.number, which)
+                && tale.int(line, on_drag::NUMBER) == drag.number
+                && tale.int(line, on_drag::WHICH) == which
         };
         self.views.hears_of(hears, value, which == MOVED);
         self.run_ons(out);
@@ -653,7 +641,7 @@ impl<I: Interpreter + Draws> Live<I> {
 impl Views {
     /// The way of the `drag` in this line: 0 across, 1 down, 2 both.
     pub(super) fn way(&self, v: u32, line: u32) -> i64 {
-        self.view(v).tale.int(line as usize, WAY)
+        self.view(v).tale.int(line as usize, drag::WAY)
     }
 
     pub(super) fn axis(&self, v: u32, line: u32) -> Axis {
@@ -665,35 +653,31 @@ impl Views {
         if self.axis(v, line) == Axis::Both {
             return Vec::new();
         }
-        let words = self.view(v).tale.text(line as usize, PLACES).split(' ');
+        let words = self.view(v).tale.text(line as usize, drag::REST).split(' ');
         words.filter_map(|it| it.parse().ok()).collect()
     }
 
     /// Which of these places the script says, if it does: the index of the closest place in `rest`.
     pub(super) fn wants(&self, v: u32, line: u32) -> Option<usize> {
         let tale = &self.view(v).tale;
-        if !matches!(tale.input(line as usize, HAS_PLACE), Told::Bool(true)) {
+        if !tale.is_true(line as usize, drag::PLACED) {
             return None;
         }
-        let target = match tale.input(line as usize, PLACE) {
-            Told::Num(n) if n.is_finite() => n,
-            Told::Int(n) => n as f64,
-            _ => return None,
-        };
+        let target = tale.num(line as usize, drag::PLACE);
+        if !target.is_finite() {
+            return None;
+        }
         closest_rest(&self.rests(v, line), target)
     }
 
     pub(super) fn rest_options(&self, tree: &mut Tree, v: u32, line: u32) -> (bool, u16) {
         let tale = &self.view(v).tale;
-        let tick = matches!(tale.input(line as usize, TICK), Told::Bool(true));
-        (
-            tick,
-            super::tree::settle_motion(tree, tale.inputs(line as usize).skip(SETTLE)),
-        )
+        let settle = super::tree::settle_motion(tree, tale, line as usize, drag::SETTLE);
+        (tale.is_true(line as usize, drag::TICK), settle)
     }
 
     pub(super) fn is_drag(&self, v: u32, line: u32, number: u32) -> bool {
-        self.view(v).tale.int(line as usize, DRAG) == i64::from(number)
+        self.view(v).tale.int(line as usize, drag::NUMBER) == i64::from(number)
     }
 }
 

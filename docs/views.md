@@ -27,7 +27,11 @@ for memory, each time because of a cleanup. `drip-vm/tests/redraw.rs` checks thi
 A part is an effect with the mark `tells`, and the instruction `Tell` is for it. It gives nothing, is no pause and doesn't stop the run.
 So a view that only draws needs neither `pauses` nor `sets`, and the check refuses a part with results.
 
-**What is the same each time is in a table,** `tells`: the effect, and the inputs that are known when the app is built, such as the site, the
+**Each input has a number,** which is in [told.rs](../crates/drip-code/src/told.rs) for the compiler and the engine: the `disabled` of a button is
+always 3, and the `gap` of a look begins at 256 + 8 * 7. So a part brings only what it says. An input that isn't told is 0, `false`, an empty text
+or nothing, and one that is exactly that is left out. A new input gets a new number, so what was there before keeps its meaning.
+
+**What is the same each time is in a table,** `tells`: who hears it, and the inputs that are known when the app is built, such as the site, the
 look and most of the numbers. Only the others lie in registers. In a large app that was 3 of 4 inputs, and more than half of all parts have
 no other. The interpreter keeps them ready, so drawing such a part again sets no registers.
 
@@ -35,7 +39,7 @@ no other. The interpreter keeps them ready, so drawing such a part again sets no
 |---|---|
 | `text(course.name, .title)` | `draw.text`: the site, the look, the text |
 | `column(gap: 8) { .. }` | `draw.column`: the site, the look, the gap. Then what is inside, then `draw.end` |
-| `CourseRow(course)` | `view home.CourseRow`: the site, the course |
+| `CourseRow(course)` | The start `view home.CourseRow`: the site, the course |
 
 - **The site** says which call in the source it was: a number made from the view, what it calls and the how-manieth of these it is. So
   it stays the same when something else in the file changes, and after an update a view finds its state again.
@@ -54,8 +58,7 @@ new one would change the interpreter, the model and the format.
 | In the module | What |
 |---|---|
 | A kind of scope `home.CourseRow` | Only when it has `state`. Its states belong to it, so events, undo and updates treat them as any other |
-| A start `view home.CourseRow` | The body. It takes the scope, then the inputs. The engine keeps the inputs, so it can run this by itself |
-| An effect of the same name | What a view that uses it tells |
+| A start `view home.CourseRow` | The body. It takes the scope, then the inputs. A view that uses it tells this start, and the engine keeps the inputs, so it can run it by itself |
 
 - **Children are drawn after their parent, not inside it.** When the new inputs are the same as before, the child isn't drawn at all. A
   function counts as the same when it's the same code and took the same along.

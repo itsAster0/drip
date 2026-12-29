@@ -554,11 +554,11 @@ fn bounded_inputs_and_logs_do_not_grow_past_the_call() {
         left: 256,
         ..Log::default()
     };
-    log.tells(2, &mut [Told::Text("outer")].into_iter());
-    log.tells(2, &mut [Told::Text(&"x".repeat(512))].into_iter());
+    log.tells(2, &mut [(0, Told::Text("outer"))].into_iter());
+    log.tells(2, &mut [(0, Told::Text(&"x".repeat(512)))].into_iter());
     log.tells(3, &mut std::iter::empty());
     log.tells(3, &mut std::iter::empty());
-    log.tells(1, &mut [Told::Text(&"x".repeat(512))].into_iter());
+    log.tells(1, &mut [(0, Told::Text(&"x".repeat(512)))].into_iter());
     assert!(matches!(&log.lines[..], [Line::Took(name, _)] if name == "outer"));
     assert_eq!(log.left_out, 2);
 }

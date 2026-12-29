@@ -829,12 +829,12 @@ fn describe_effect_wire(module: &drip_code::Checked, eff: &drip_code::Effect) ->
     format!("{kind}({})->({})", inputs.join(","), results.join(","))
 }
 
-/// Pins the lowered module-level wire signature of every internal engine effect (`own_effects()`).
-/// If a lowering change alters slot count, order, or types while keeping the `language.drip` view/fn
-/// signature the same, this test fails so you raise `EFFECT_MEANINGS` before updating the table.
+/// An app that tells the engine everything there is. What it tells has to be what the engine reads by [`drip_code::told`], and what it asks
+/// for keeps its form.
 #[test]
-fn every_own_effect_wire_signature_is_pinned() {
+fn everything_is_told_as_the_engine_reads_it() {
     use drip_code::needs::{WORKER, WORKER_GAVE, without_hosts};
+    use drip_code::told::{THINGS, unknown};
     use drip_engine::live::own_effects;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -1037,8 +1037,13 @@ fn main() {
         .unwrap_or_else(|e| panic!("build: {e:?}"));
 
     let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut told = BTreeSet::new();
     for eff in &built.module.effects {
         let (raw, _) = without_hosts(&eff.name);
+        if eff.tells {
+            told.insert(raw.to_string());
+            continue;
+        }
         let key = if raw.starts_with(WORKER) || raw == WORKER_GAVE {
             "worker".to_string()
         } else {
@@ -1048,224 +1053,83 @@ fn main() {
             .or_default()
             .insert(describe_effect_wire(&built.module, eff));
     }
+    let nothing: BTreeSet<String> = BTreeSet::new();
+    assert_eq!(unknown(&built.module), nothing);
+    let things: BTreeSet<String> = THINGS.iter().map(|it| it.name.to_string()).collect();
+    assert_eq!(told, things);
 
-    let own: BTreeSet<&str> = own_effects().collect();
-    let missing: Vec<&str> = own
-        .iter()
-        .copied()
-        .filter(|name| !seen.contains_key(*name))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "every own_effects() entry must be exercised by this test; missing: {missing:?}"
-    );
-
-    let mut actual: Vec<(String, Vec<String>)> = own
-        .iter()
-        .map(|&name| {
-            let sigs: Vec<String> = seen[name].iter().cloned().collect();
-            (name.to_string(), sigs)
+    let asked = own_effects().filter(|name| !things.contains(*name));
+    let actual: Vec<(&str, Vec<&str>)> = asked
+        .map(|name| {
+            let forms = seen.get(name);
+            let forms = forms.unwrap_or_else(|| panic!("the app has to ask for `{name}`"));
+            (name, forms.iter().map(String::as_str).collect())
         })
         .collect();
+    let mut actual = actual;
     actual.sort();
-
-    const EXPECTED: &[(&str, &[&str])] = &[
-        ("always.begins", &["tell(fn()->())->()"]),
-        ("always.ends", &["tell()->()"]),
-        ("close", &["tell(int)->()"]),
-        ("display.size", &["tell(int)->()"]),
-        (
-            "draw.above",
-            &[
-                "tell(int,int,fn()->(),bool,num,int,int)->()",
-                "tell(int,int,fn()->(),bool,num,int,num,int,int)->()",
-            ],
-        ),
-        ("draw.action", &["tell(int,int,text,fn()->())->()"]),
-        ("draw.anchors", &["tell([Anchor{num,num,int,int}])->()"]),
-        (
-            "draw.arranged",
-            &[
-                "tell(int,int,fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),text)->()",
-            ],
-        ),
-        (
-            "draw.box",
-            &[
-                "tell(int,int)->()",
-                "tell(int,int,int,int,num,int,int,num)->()",
-                "tell(int,int,int,int,num,int,int,num,int,int)->()",
-                "tell(int,int,int,int,num,text)->()",
-                "tell(int,int,int,text)->()",
-            ],
-        ),
-        (
-            "draw.button",
-            &["tell(int,int,text,bool,text,fn()->())->()"],
-        ),
-        (
-            "draw.canvas",
-            &["tell(int,int,text,fn(num,num)->(),text,int,int,num,int,int,num)->()"],
-        ),
-        ("draw.card", &["tell(int,int)->()"]),
-        (
-            "draw.column",
-            &["tell(int,int)->()", "tell(int,int,int,text)->()"],
-        ),
-        (
-            "draw.counting",
-            &["tell(int,int,num,int,bool,int,bool,num,bool,text)->()"],
-        ),
-        ("draw.drag", &["tell(int,int,int,text,bool,num,bool)->()"]),
-        (
-            "draw.dressed",
-            &["tell(int,int,int)->()", "tell(int,int,int,int,num)->()"],
-        ),
-        ("draw.end", &["tell()->()"]),
-        ("draw.grid", &["tell(int,int,int)->()"]),
-        ("draw.hold", &["tell(int,int,fn()->())->()"]),
-        ("draw.holder", &["tell(int,int,text,text,text)->()"]),
-        ("draw.icon", &["tell(int,int,text,text)->()"]),
-        ("draw.image", &["tell(int,int,text,text,int)->()"]),
-        (
-            "draw.input",
-            &[
-                "tell(int,int,text,int,text,bool,int,int,bool,bool,int,bool,bool,text,fn()->(),fn()->(),fn()->(),fn(text)->(),bool,bool,bool)->()",
-            ],
-        ),
-        ("draw.item", &["tell(text)->()"]),
-        ("draw.labels", &["tell(int,int,fn(num,num)->(),text)->()"]),
-        ("draw.link", &["tell(int,int,text,fn()->())->()"]),
-        (
-            "draw.list",
-            &["tell(int,int,[text],fn(text)->(),text,int,text,int)->()"],
-        ),
-        ("draw.loop", &["tell(int)->()"]),
-        (
-            "draw.pages",
-            &["tell(int,int,int,fn(int)->(),bool,bool,int,int,num,num,int,num,int,num)->()"],
-        ),
-        ("draw.paragraph", &["tell(int,int)->()"]),
-        ("draw.phone", &["tell(int,int,text,text,text)->()"]),
-        ("draw.placed", &["tell(Placed{[Place{num,num}],num})->()"]),
-        ("draw.private", &["tell()->()"]),
-        ("draw.row", &["tell(int,int)->()"]),
-        (
-            "draw.says",
-            &["tell(int,int,int,text,text,bool,bool,bool)->()"],
-        ),
-        ("draw.scroll", &["tell(int,int,bool,int)->()"]),
-        (
-            "draw.shapes",
-            &[
-                "tell([Figure{int,num,num,num,num,num,[{int,num,num,num,num,num,num}]?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,num,bool,[num]?}])->()",
-            ],
-        ),
-        ("draw.slip", &["tell(int,int,num)->()"]),
-        ("draw.space", &["tell(int,int,num)->()"]),
-        (
-            "draw.stack",
-            &[
-                "tell(int,int)->()",
-                "tell(int,int,int,int,num,int,int,num)->()",
-            ],
-        ),
-        ("draw.swipe", &["tell(int,int,fn()->())->()"]),
-        ("draw.tap", &["tell(int,int,fn()->())->()"]),
-        (
-            "draw.tap_at",
-            &["tell(int,int,fn(Spot{num,num,num,num})->(),text)->()"],
-        ),
-        ("draw.text", &["tell(int,int,text,bool)->()"]),
-        ("draw.themed", &["tell(int,int,text)->()"]),
-        ("draw.tip", &["tell(int,int,text)->()"]),
-        ("draw.wears", &["tell(int,int,int,int,num,text)->()"]),
-        (
-            "draw.zooms",
-            &["tell(int,int,num,int,int,num,int,int,num)->()"],
-        ),
-        ("every", &["ask(int,text)->()"]),
-        ("kept.begin", &["tell(int,bool)->()"]),
-        ("kept.end", &["tell()->()"]),
-        ("kept.used", &["tell(int)->()"]),
-        ("lock.give", &["tell(text)->()"]),
-        ("lock.take", &["ask(text)->(bool)"]),
-        ("log", &["tell(text)->()"]),
-        ("look", &["tell(int,int)->()"]),
-        (
-            "look.set",
-            &[
-                "tell(int,int,int)->()",
-                "tell(int,int,int,int,num,num)->()",
-                "tell(int,int,int,num)->()",
-                "tell(int,int,int,num,text)->()",
-                "tell(int,int,num)->()",
-                "tell(int,int,text,num,bool,int,num,num,bool)->()",
-            ],
-        ),
-        ("on.back", &["tell(int,text,fn()->())->()"]),
-        ("on.change", &["tell(int,int,int,text,fn()->())->()"]),
-        (
-            "on.drag",
-            &["tell(int,int,int,text,fn(Drag{num,num,num,num},num)->())->()"],
-        ),
-        ("on.every", &["tell(int,int,text,fn()->())->()"]),
-        ("on.open", &["tell(int,text,fn()->())->()"]),
-        ("on.past", &["tell(int,int,num,text,fn(bool)->())->()"]),
-        ("on.sent", &["tell(int,text,text,fn(text)->())->()"]),
-        ("on.turned", &["tell(int,int,text,fn(bool)->())->()"]),
-        ("screen.answer", &["ask()->({bool,bool})"]),
-        ("screen.ask", &["tell(fn()->())->()"]),
-        ("screen.back", &["tell()->()", "tell({bool,bool})->()"]),
+    let want: [(&str, Vec<&str>); 9] = [
+        ("every", vec!["ask(int,text)->()"]),
+        ("lock.take", vec!["ask(text)->(bool)"]),
+        ("screen.answer", vec!["ask()->({bool,bool})"]),
+        ("wait", vec!["ask(int)->()"]),
+        ("wait.until", vec!["ask(bool)->()"]),
+        ("word.done", vec!["ask()->()"]),
+        ("word.failed", vec!["ask(text)->()"]),
+        ("worker", vec!["ask(int)->()", "ask(int)->(int)"]),
         (
             "screen.drawn_still",
-            &["ask()->(StillDrawn{text,text,text,[StillSpot{text,text,Spot{num,num,num,num}}]})"],
+            vec![
+                "ask()->(StillDrawn{text,text,text,[StillSpot{text,text,Spot{num,num,num,num}}]})",
+            ],
         ),
-        ("screen.go", &["tell(fn()->())->()"]),
-        ("screen.open", &["tell(fn()->())->()"]),
-        ("screen.over", &["tell()->()"]),
-        ("screen.still", &["tell(fn()->(),num,num,bool)->()"]),
-        ("screen.toast", &["tell(fn()->())->()"]),
-        ("scroll.show", &["tell(int,text,int,bool)->()"]),
-        ("slip.show", &["tell(int)->()"]),
-        ("shader.def", &["tell(int,text)->()"]),
-        ("span.begins", &["tell(text)->()"]),
-        ("span.ends", &["tell()->()"]),
-        ("theme", &["tell(int,int)->()"]),
-        ("theme.color", &["tell(int,int,bool)->()"]),
-        ("theme.corner", &["tell(int,num)->()"]),
-        (
-            "theme.font",
-            &["tell(int,text,num,bool,int,num,num,bool)->()"],
-        ),
-        ("theme.space", &["tell(int,num)->()"]),
-        ("theme.use", &["tell(text)->()"]),
-        ("theme.view", &["tell(text,text)->()"]),
-        ("wait", &["ask(int)->()"]),
-        ("wait.until", &["ask(bool)->()"]),
-        ("word", &["tell(text,text,text)->()"]),
-        ("word.done", &["ask()->()"]),
-        ("word.failed", &["ask(text)->()"]),
-        ("word.field", &["tell(text,text)->()"]),
-        ("worker", &["ask(int)->()", "ask(int)->(int)"]),
     ];
+    let mut want = want.to_vec();
+    want.sort();
+    assert_eq!(actual, want);
+}
 
-    let expected_map: BTreeMap<&str, &[&str]> = EXPECTED.iter().copied().collect();
-    for (name, sigs) in &actual {
-        let Some(&want) = expected_map.get(name.as_str()) else {
-            panic!(
-                "New own effect `{name}` is missing from EXPECTED in `every_own_effect_wire_signature_is_pinned`. Add it with its wire signature: {sigs:?}"
-            );
-        };
-        let got: Vec<&str> = sigs.iter().map(String::as_str).collect();
-        assert_eq!(
-            got, want,
-            "Wire signature of internal engine effect `{name}` changed (lowering altered its slots/order/types). Raise `{name}` in `drip_code::caps::EFFECT_MEANINGS` before updating this table."
-        );
+/// The numbers of the cases that the engine reads are those of the language.
+#[test]
+fn the_engine_knows_every_case() {
+    use drip_code::told::{Kind, field, thing};
+    let language = include_str!("../src/language.drip");
+    let cases = |name: &str| {
+        let from = language
+            .find(&format!("pub enum {name} {{"))
+            .unwrap_or_else(|| panic!("no {name}"));
+        let body = &language[from..];
+        let body = &body[body.find('{').unwrap() + 1..body.find("\n}").unwrap_or(body.len())];
+        let body = body.split_once('}').map_or(body, |it| it.0);
+        body.lines()
+            .flat_map(|it| it.split("//").next().unwrap().split(','))
+            .filter(|it| !it.trim().is_empty())
+            .count()
+    };
+    for (part, input, name) in [
+        ("draw.input", "keyboard", "Keyboard"),
+        ("draw.input", "purpose", "Purpose"),
+        ("draw.input", "enter", "Enter"),
+        ("draw.image", "fit", "ImageFit"),
+        ("draw.counting", "style", "NumberStyle"),
+        ("draw.says", "role", "Role"),
+        ("draw.drag", "way", "Way"),
+    ] {
+        let thing = thing(part).unwrap();
+        let kind = thing.input(input).and_then(|it| thing.kind(it));
+        assert_eq!(kind, Some(Kind::Case(cases(name) as u8)), "{name}");
     }
-    assert_eq!(
-        expected_map.len(),
-        actual.len(),
-        "EXPECTED has stale entries not in own_effects()"
-    );
+    let slot = |field: u16, slot: usize| drip_code::told::FIELDS[usize::from(field)].slots[slot];
+    for (kind, name) in [
+        (slot(field::WIDTH, 0), "Size"),
+        (slot(field::SHADOW, 0), "Shadow"),
+        (slot(field::ALIGN, 0), "Align"),
+        (slot(field::JUSTIFY, 0), "Justify"),
+        (slot(field::ENTER, 0), "Motion"),
+        (slot(field::SCALE, 0), "Moving"),
+        (slot(field::TRANSITION, 0), "Transition"),
+        (slot(field::FILL, 2), "Brush"),
+    ] {
+        assert_eq!(kind, Kind::Case(cases(name) as u8), "{name}");
+    }
 }

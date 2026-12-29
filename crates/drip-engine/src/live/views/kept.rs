@@ -7,6 +7,7 @@
 
 use super::super::Live;
 use super::*;
+use drip_code::told::{kept_begin, kept_used};
 use drip_code::views::{Draws, Told};
 
 pub(super) const EFFECTS: [&str; 3] = ["kept.begin", "kept.end", "kept.used"];
@@ -58,16 +59,22 @@ impl Views {
     pub(super) fn told_kept(
         &mut self,
         effect: u32,
-        inputs: &mut dyn Iterator<Item = Told<'_>>,
+        inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>,
     ) -> bool {
         let [begin, end, used] = self.works.effects;
-        let mut number = || match inputs.next() {
-            Some(Told::Int(number)) => number,
-            _ => 0,
-        };
+        if ![begin, end, used].contains(&effect) {
+            return false;
+        }
+        const _: () = assert!(kept_begin::NUMBER == kept_used::NUMBER);
+        let (mut number, mut from_inputs) = (0, false);
+        for input in inputs {
+            match input {
+                (kept_begin::NUMBER, Told::Int(value)) => number = value,
+                (kept_begin::INPUTS, Told::Bool(value)) => from_inputs = value,
+                _ => {}
+            }
+        }
         if effect == begin {
-            let number = number();
-            let from_inputs = inputs.next() == Some(Told::Bool(true));
             self.works.open.push((number, from_inputs));
             self.reads.begin_part();
         } else if effect == end {
@@ -75,16 +82,13 @@ impl Views {
                 let reads = self.reads.end_part();
                 self.works.done.push((number, inputs, reads));
             }
-        } else if effect == used {
-            let number = number();
+        } else {
             // It counts as if the view had read all that again.
             let done = self.works.done.iter().rfind(|it| it.0 == number);
             let view = self.all.get(self.drawing as usize).and_then(Option::as_ref);
             let kept = view.and_then(|view| view.kept.iter().find(|it| it.number == number));
             let reads = done.map(|it| &it.2).or(kept.map(|it| &it.reads));
             self.reads.again(reads.map_or(&[], |it| it));
-        } else {
-            return false;
         }
         true
     }

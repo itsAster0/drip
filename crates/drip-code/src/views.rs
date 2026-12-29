@@ -11,7 +11,7 @@ pub struct Held {
     pub value: u64,
 }
 
-/// An input of an effect that [tells](crate::Effect::tells).
+/// An input of a [`Tell`](crate::Tell).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Told<'a> {
     /// An `Opt` without a value.
@@ -20,7 +20,9 @@ pub enum Told<'a> {
     Num(f64),
     Bool(bool),
     Text(&'a str),
-    /// Anything else. When a start has the name of the effect, all inputs come like this, because they are for that start.
+    /// The name of a start.
+    Start(u32),
+    /// Anything else. All that is for a start comes like this.
     Held(Held),
 }
 
@@ -45,11 +47,12 @@ pub trait Hears {
     /// Comes after [`Engine::changes`](crate::border::Engine::changes), when the cell gets something else than it had. A list or a map that
     /// changed is another one.
     fn differs(&mut self, _: Cell) {}
-    /// The task asks for an effect that tells. The run goes on right after it.
-    fn tells(&mut self, _effect: u32, _inputs: &mut dyn Iterator<Item = Told<'_>>) {}
+    /// The task tells an effect or a start with this name something, and goes on right after it. Each input comes with its
+    /// [number](crate::Input::at), in order.
+    fn tells(&mut self, _to: u32, _inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {}
     /// The same for one that is a plugin's work, which [`is_for_a_plugin`](crate::needs::is_for_a_plugin) says. It gets copies, because
     /// the script goes on with its records. `scope` is the one that told it: that of the last function which is inside of one, or the app.
-    fn tells_plugin(&mut self, _effect: u32, _scope: u64, _inputs: Vec<Value>) {}
+    fn tells_plugin(&mut self, _to: u32, _scope: u64, _inputs: Vec<Value>) {}
     /// The clock and the random numbers for a [`Op::Now`](crate::Op::Now). Without one, the clock is 0 and each number the least one.
     fn host(&mut self) -> Option<&mut Host> {
         None
@@ -107,57 +110,6 @@ pub fn unpack_named_color(value: i64) -> (i64, u8) {
     let inv_alpha = (-(value.div_euclid(SPAN)) - 1).clamp(0, 255) as u8;
     (base, 255 - inv_alpha)
 }
-
-/// What a look can set, in the order of `Look` in the file of the language. A part tells the place here, and then the value: a colour, a
-/// whole number, and which case of an `enum` as `Int`, the number in a case as `Num`, and of a font its name, size, whether it's bold,
-/// weight, line height, letter spacing and whether it's slanted.
-pub const LOOK: [&str; 45] = [
-    "pad",
-    "pad_x",
-    "pad_y",
-    "pad_start",
-    "pad_end",
-    "pad_top",
-    "pad_bottom",
-    "gap",
-    "width",
-    "height",
-    "align",
-    "justify",
-    "fill",
-    "gradient",
-    "gradient_angle",
-    "opacity",
-    "blur",
-    "corners",
-    "corners_top",
-    "corners_bottom",
-    "corners_start",
-    "corners_end",
-    "corners_top_start",
-    "corners_top_end",
-    "corners_bottom_start",
-    "corners_bottom_end",
-    "border",
-    "border_dash",
-    "shadow",
-    "clip",
-    "ink",
-    "font",
-    "text_align",
-    "lines",
-    "enter",
-    "exit",
-    "transition",
-    "scale",
-    "move_x",
-    "move_y",
-    "rotate",
-    "least_width",
-    "least_height",
-    "most_width",
-    "most_height",
-];
 
 /// How the name of the state ends in which a view has the scope for what is `saved` in it. That scope stays for as long as the view.
 pub const PLACE: &str = " saved in";

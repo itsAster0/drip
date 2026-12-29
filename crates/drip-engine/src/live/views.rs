@@ -15,6 +15,7 @@ use super::told::Tale;
 use super::way::{Step, Way};
 use crate::layout::{self, Content, Follow, Id, Places, Rest, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter, Value};
+use drip_code::told::{self, above, action, button, hold, input, link, pages, swipe, tap, tap_at};
 use drip_code::views::Held;
 use kept::{Kept, Works};
 use list::Rows;
@@ -37,15 +38,14 @@ struct Native {
     functions: Vec<Function>,
 }
 
-#[derive(Clone, Copy)]
 struct Function {
     /// What the native view calls it. No other function ever has it, so one from before does nothing.
     number: i64,
     held: Held,
     /// The start that calls it.
     start: u32,
-    /// The same with what is private, as the script told it.
-    told: u32,
+    /// What is private in what it gets, as [`marks`](drip_code::needs::marks), or nothing.
+    private: String,
     /// The last one that it began.
     task: u64,
 }
@@ -231,6 +231,21 @@ enum Means {
 }
 
 impl Means {
+    /// The number of the function that a part calls when somebody taps it, holds it or pulls it away.
+    fn function(self) -> u16 {
+        const _: () = assert!(tap::RUN == tap_at::RUN && tap::RUN == hold::RUN);
+        match self {
+            Means::Link => link::RUN,
+            Means::Action => action::RUN,
+            Means::Button => button::RUN,
+            Means::Above => above::CLOSE,
+            Means::Swipe => swipe::CLOSE,
+            Means::Input => input::SUBMIT,
+            Means::Pages => pages::SET,
+            _ => tap::RUN,
+        }
+    }
+
     fn holds(self) -> bool {
         use Means::*;
         matches!(
@@ -342,27 +357,18 @@ fn means(name: &str) -> Means {
 
 /// What a module may ask for or tell without an effect in the source, because the engine itself does it.
 pub fn own_effects() -> impl Iterator<Item = &'static str> {
-    let others = [
+    let asked = [
         "wait",
         "every",
         super::LOCK,
         super::always::UNTIL,
-        super::always::BEGINS,
-        super::always::ENDS,
-        "word",
-        "word.field",
         "word.done",
         "word.failed",
         "worker",
         "screen.answer",
         "screen.drawn_still",
-        "draw.private",
-        "log",
-        "span.begins",
-        "span.ends",
     ];
-    let others = others.into_iter().chain(kept::EFFECTS);
-    MEANS.iter().map(|it| it.0).chain(others)
+    told::THINGS.iter().map(|it| it.name).chain(asked)
 }
 
 /// One line of what a view told, and what became of it. Those inside it come right after it.
@@ -975,12 +981,13 @@ impl Views {
         Some(list.scroll_for(self.tree.as_ref()?, top))
     }
 
-    /// The functions that a native view can call: what it calls each, and the name of its start, with [`marks`](drip_code::needs::marks).
-    pub fn functions(&self, node: Id) -> Vec<(i64, u32)> {
+    /// The functions that a native view can call: what it calls each, and the name of its start, and its [`marks`](drip_code::needs::marks).
+    pub fn functions(&self, node: Id) -> Vec<(i64, u32, String)> {
         let mut natives = self.natives.iter().flatten();
         let native = natives.find(|it| it.node == node);
         let functions = native.map_or(&[][..], |it| &it.functions);
-        functions.iter().map(|it| (it.number, it.told)).collect()
+        let function = |it: &Function| (it.number, it.start, it.private.clone());
+        functions.iter().map(function).collect()
     }
 
     /// The size of a node, and what it shows.
@@ -1372,3 +1379,29 @@ mod look;
 pub use look::Laid;
 #[cfg(feature = "slow")]
 mod slow;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_that_can_be_told_means_something() {
+        // These never come to a view.
+        let others = [
+            "log",
+            "span.begins",
+            "span.ends",
+            "word",
+            "word.field",
+            "draw.private",
+            super::super::always::BEGINS,
+            super::super::always::ENDS,
+        ];
+        let known = MEANS.iter().map(|it| it.0).chain(others);
+        let mut known: Vec<&str> = known.chain(kept::EFFECTS).collect();
+        let mut things: Vec<&str> = told::THINGS.iter().map(|it| it.name).collect();
+        known.sort_unstable();
+        things.sort_unstable();
+        assert_eq!(known, things);
+    }
+}

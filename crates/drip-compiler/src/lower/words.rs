@@ -1,6 +1,7 @@
 //! `job CheckForChanges(every: 2h) { }`: what a word makes, and how the engine finds all of them. `docs/events.md` says what for.
 
 use super::*;
+use drip_code::told::word;
 
 /// The record that a word made: which one, with the types it's made of, and its fields.
 type Fields<'t> = (Id, Rc<[Type]>, &'t [Input]);
@@ -76,10 +77,14 @@ impl<'t> Lower<'t> {
             },
             _ => String::new(),
         };
-        let runs = self.word_runs(decl).map(|_| self.word_start(decl));
-        let from = [word, self.types.path(decl), runs.unwrap_or_default()];
-        let from = from.iter().map(|it| self.text_of(it)).collect();
-        self.tell("word", from, vec![]);
+        let (word, name) = (self.text_of(&word), self.text_of(&self.types.path(decl)));
+        let mut inputs = vec![(word::WORD, Say::Slot(word)), (word::NAME, Say::Slot(name))];
+        if self.word_runs(decl).is_some() {
+            let runs = self.function(Key::Runs(decl));
+            self.start_of(runs, self.word_start(decl));
+            inputs.push((word::START, Say::Start(runs)));
+        }
+        self.tell_at("word", inputs, vec![]);
         let fields = self.word_fields(decl).map_or(&[][..], |it| it.2);
         for (at, field) in fields.iter().enumerate() {
             // A private value stays inside the scripts.

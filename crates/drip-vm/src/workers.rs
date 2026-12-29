@@ -6,7 +6,9 @@ use crate::{Failure, Limits, Vm};
 use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row};
 use drip_code::needs::{WORKER, WORKER_GAVE};
 use drip_code::pack::Packed;
+use drip_code::told::{log, span_begins};
 use drip_code::views::{Hears, Told};
+
 use drip_code::{Bug, Checked};
 use std::collections::VecDeque;
 use std::io;
@@ -587,6 +589,8 @@ fn without_place(bug: Bug) -> Failure {
     Failure { bug, places }
 }
 
+const _: () = assert!(log::TEXT == span_begins::TEXT);
+
 /// The engine of a worker: it has no state, and only `log` and `span` get out.
 #[derive(Default)]
 struct Log {
@@ -601,7 +605,7 @@ struct Log {
 }
 
 impl Hears for Log {
-    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
         let [log, begins, ends] = self.names;
         if effect == ends {
             if self.skipped > 0 {
@@ -616,7 +620,7 @@ impl Hears for Log {
             return;
         }
         let text = match inputs.next() {
-            Some(Told::Text(text)) => text,
+            Some((log::TEXT, Told::Text(text))) => text,
             _ => "",
         };
         let cost = size_of::<Line>() + text.len();

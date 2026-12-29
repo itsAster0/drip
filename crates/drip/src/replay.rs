@@ -702,7 +702,11 @@ impl<'a> Run<'a> {
                 },
                 None => News::Happened { event, inputs },
             };
-            let slots = self.kinds.event(self.app.views(), of, count(rest));
+            let hearer = || {
+                let (start, marks) = self.app.views().hearer(of)?;
+                Some((self.app.name(start), marks))
+            };
+            let slots = self.kinds.event(of, count(rest), hearer);
             // Nothing waited for it on the phone either, or its values would be there.
             if slots.is_none() && rest.split(' ').all(|it| it == "hidden") {
                 return Ok((news(event, vec![]), 0));
@@ -827,15 +831,15 @@ impl<'a> Run<'a> {
                 let (which, rest) = rest.split_once(' ').unwrap_or((rest, ""));
                 let functions = self.app.views().functions(node);
                 let function = which.parse().ok().and_then(|it: usize| functions.get(it));
-                let Some(&(number, start)) = function else {
+                let Some((number, start, marks)) = function else {
                     return (
                         What::Other,
                         says,
                         Some(there("this part has no such function")),
                     );
                 };
-                let start = self.app.name(start).to_string();
-                let slots = self.kinds.call(&start).unwrap_or_default();
+                let start = self.app.name(*start).to_string();
+                let slots = self.kinds.call(&start, marks).unwrap_or_default();
                 match values(&self.kinds, &slots.0, rest) {
                     Ok((values, hidden)) => {
                         bytes.extend(number.to_le_bytes());

@@ -4,11 +4,7 @@ use super::super::{Live, Outside};
 use super::ons::When;
 use super::*;
 use drip_code::border::Interpreter;
-use drip_code::needs::without_marks;
 use drip_code::views::Draws;
-
-/// Where the name of the start of an `on back` is in its line.
-const START: usize = 1;
 
 /// The last press of back, until its `on back` is over.
 #[derive(Default)]
@@ -158,8 +154,6 @@ impl<I: Interpreter + Draws> Live<I> {
             if self.tasks.iter().any(|it| it.number == last) {
                 continue;
             }
-            let tale = &self.views.view(place.0).tale;
-            let start = without_marks(tale.text(place.1 as usize, START)).to_owned();
             // It can end before the call is over.
             (self.views.press.task, self.views.press.screen) =
                 (self.next, self.views.screen_of(place.0));
@@ -169,7 +163,7 @@ impl<I: Interpreter + Draws> Live<I> {
             {
                 self.last_on = Some(("back", self.name_of_view(place.0)));
             }
-            let task = self.call_at(out, place, 0, &start, Vec::new(), false);
+            let task = self.call_on(out, place, Vec::new(), false);
             let Some(task) = task else { continue };
             if let Some(on) = &mut self.views.ons[number as usize] {
                 on.ran(task);
@@ -177,7 +171,7 @@ impl<I: Interpreter + Draws> Live<I> {
             return;
         }
         match self.views.on_top() {
-            Some(node) => self.call_part(out, node, 0),
+            Some(node) => self.call_part(out, node),
             None => self.go_back(out, 0, None),
         }
     }

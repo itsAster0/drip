@@ -94,14 +94,14 @@ pub struct Version {
 /// One of `Module::tells`.
 #[derive(Clone, Copy)]
 pub struct TellAt {
-    /// The name of its effect.
-    pub effect: u32,
+    /// The name of the effect or the start that it's for.
+    pub to: u32,
     /// Its inputs in `Version::told`, up to those of the next one.
     pub first: u32,
     pub count: u16,
     /// How many of them are in registers.
     pub regs: u16,
-    /// A start has the name of the effect.
+    /// It's for a start.
     pub starts: bool,
     /// Only a plugin hears it.
     pub outside: bool,
@@ -110,10 +110,21 @@ pub struct TellAt {
 /// An input of a `Tell`.
 #[derive(Clone, Copy)]
 pub struct ToldAt {
+    pub at: u16,
     /// Its type in every version.
     pub ty: u16,
-    /// What it is each time. Without it, it's in the next register.
-    pub given: Option<u64>,
+    pub from: Comes,
+}
+
+/// Where an input is.
+#[derive(Clone, Copy)]
+pub enum Comes {
+    /// In the next register.
+    Row,
+    /// It's this each time.
+    Given(u64),
+    /// The name of a start.
+    Start(u32),
 }
 
 impl Version {

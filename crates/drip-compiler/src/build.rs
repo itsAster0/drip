@@ -15,7 +15,7 @@ use crate::ssa::{self, End, What};
 use crate::typed::{App, Call, Decl, DeclKind, Event, ExprKind, Id, On, Target, Type};
 use drip_code::host::Now;
 use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, heard, is_for_a_plugin, without_hosts};
-use drip_code::{Checked, Ins, ModuleNeeds, Op};
+use drip_code::{Checked, Ins, ModuleNeeds, Op, To};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -224,13 +224,22 @@ pub fn build_exports<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<E
         for (ins_idx, ins) in func.code.iter().enumerate() {
             match ins.op {
                 Op::Ask | Op::Tell => {
-                    let effect_idx = built.module.asks(*ins).expect("it was checked");
-                    let raw = &built.module.effects[effect_idx].name;
+                    let start = match built.module.tells.get(ins.k as usize) {
+                        Some(tell) if ins.op == Op::Tell => match tell.to {
+                            To::Start(at) => built.module.starts.get(at as usize),
+                            To::Effect(_) => None,
+                        },
+                        _ => None,
+                    };
+                    let effect = built.module.asks(*ins);
+                    let effect = effect.map(|at| &built.module.effects[at].name);
+                    let raw = start.map(|it| &it.name).or(effect);
+                    let raw = raw.map_or("", String::as_str);
                     let clean = without_hosts(raw).0;
                     if matches!(clean, WORKER_GAVE | "log" | "span.begins" | "span.ends") {
                         continue;
                     }
-                    if seen_effects.insert(effect_idx) {
+                    if seen_effects.insert(raw) {
                         let place = place_of(func_idx, ins_idx);
                         let message = if clean.starts_with(WORKER) {
                             format!(
@@ -718,6 +727,10 @@ fn build_all<'t>(
     let (needs, look_places, when_places) =
         collect_needs(app, &module, &numbers, &chosen, language)?;
     module.needs = needs;
+    if cfg!(debug_assertions) {
+        let unknown = drip_code::told::unknown(&module);
+        assert!(unknown.is_empty(), "the engine doesn't know {unknown:?}");
+    }
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
             .get(refused.func)
@@ -804,7 +817,7 @@ fn may(made: &Made, funcs: &HashMap<FuncId, ssa::Func>, values: bool) -> HashMap
                 own.pauses |= step.what.pauses();
                 own.sets |= step.what.sets();
                 own.tells |= matches!(step.what, What::Tell(at)
-                    if is_for_a_plugin(&made.tables.effects[at as usize].name));
+                    if is_for_a_plugin(made.tables.told(&made.tables.tells[at as usize])));
                 let starts = match step.what {
                     What::Call(to) => vec![to as FuncId],
                     What::Single(at) => made.tables.funcs(Op::Single, at as usize),

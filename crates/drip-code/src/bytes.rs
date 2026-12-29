@@ -2,9 +2,9 @@
 
 use crate::settings::Settings;
 use crate::{
-    Case, Effect, Exported, Field, Func, FuncCase, Given, Ins, Is, Module, ModuleNeeds, Of, Op,
-    Part, Place, Record, Refused, Scope, ScopeState, Shape, Source, Start, Tell, Turn, Type,
-    Values, Was,
+    Case, Effect, Exported, Field, Func, FuncCase, Given, Input, Ins, Is, Module, ModuleNeeds, Of,
+    Op, Part, Place, Record, Refused, Scope, ScopeState, Shape, Source, Start, Tell, To, Turn,
+    Type, Values, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
@@ -234,29 +234,40 @@ pub fn encode(module: &Module) -> Vec<u8> {
         list(out, &effect.results, u16_out);
     });
     list(&mut out, &module.tells, |out, tell| {
-        u32_out(out, &tell.effect);
-        list(out, &tell.given, |out, (at, given)| {
-            u16_out(out, at);
-            match given {
-                Given::Zero => out.push(0),
-                Given::Bool(is) => out.push(1 + u8::from(*is)),
-                Given::Int(n) => match i32::try_from(*n) {
+        let (kind, at) = match tell.to {
+            To::Effect(at) => (0, at),
+            To::Start(at) => (1, at),
+        };
+        out.push(kind);
+        u32_out(out, &at);
+        list(out, &tell.inputs, |out, input| {
+            u16_out(out, &input.at);
+            u16_out(out, &input.ty);
+            match input.given {
+                None => out.push(0),
+                Some(Given::Zero) => out.push(1),
+                Some(Given::Bool(is)) => out.push(2 + u8::from(is)),
+                Some(Given::Int(n)) => match i32::try_from(n) {
                     Ok(n) => {
-                        out.push(3);
-                        out.extend(n.to_le_bytes());
-                    }
-                    Err(_) => {
                         out.push(4);
                         out.extend(n.to_le_bytes());
                     }
+                    Err(_) => {
+                        out.push(5);
+                        out.extend(n.to_le_bytes());
+                    }
                 },
-                Given::Num(n) => {
-                    out.push(5);
+                Some(Given::Num(n)) => {
+                    out.push(6);
                     out.extend(n.to_bits().to_le_bytes());
                 }
-                Given::Text(at) => {
-                    out.push(6);
-                    u32_out(out, at);
+                Some(Given::Text(at)) => {
+                    out.push(7);
+                    u32_out(out, &at);
+                }
+                Some(Given::Start(at)) => {
+                    out.push(8);
+                    u32_out(out, &at);
                 }
             }
         });
@@ -444,10 +455,16 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 results: r.list(2, Reader::u16)?,
             })
         })?,
-        tells: r.list(8, |r| {
+        tells: r.list(9, |r| {
             Ok(Tell {
-                effect: r.u32()?,
-                given: r.list(3, |r| Ok((r.u16()?, r.given()?)))?,
+                to: r.to()?,
+                inputs: r.list(5, |r| {
+                    Ok(Input {
+                        at: r.u16()?,
+                        ty: r.u16()?,
+                        given: r.given()?,
+                    })
+                })?,
             })
         })?,
         starts: r.list(10, |r| {
@@ -667,13 +684,24 @@ impl Reader<'_> {
         })
     }
 
-    fn given(&mut self) -> Result<Given, Refused> {
+    fn to(&mut self) -> Result<To, Refused> {
         let [kind] = self.take()?;
-        Ok(match kind {
-            0 => Given::Zero,
-            1 | 2 => Given::Bool(kind == 2),
-            3 => Given::Int(i32::from_le_bytes(self.take()?).into()),
-            4 => {
+        let at = self.u32()?;
+        match kind {
+            0 => Ok(To::Effect(at)),
+            1 => Ok(To::Start(at)),
+            _ => Err(self.refused("something is told to nobody known")),
+        }
+    }
+
+    fn given(&mut self) -> Result<Option<Given>, Refused> {
+        let [kind] = self.take()?;
+        Ok(Some(match kind {
+            0 => return Ok(None),
+            1 => Given::Zero,
+            2 | 3 => Given::Bool(kind == 3),
+            4 => Given::Int(i32::from_le_bytes(self.take()?).into()),
+            5 => {
                 let n = i64::from_le_bytes(self.take()?);
                 // Each value has one form, so that the same module has the same bytes.
                 if i32::try_from(n).is_ok() {
@@ -681,10 +709,11 @@ impl Reader<'_> {
                 }
                 Given::Int(n)
             }
-            5 => Given::Num(f64::from_bits(u64::from_le_bytes(self.take()?))),
-            6 => Given::Text(self.u32()?),
+            6 => Given::Num(f64::from_bits(u64::from_le_bytes(self.take()?))),
+            7 => Given::Text(self.u32()?),
+            8 => Given::Start(self.u32()?),
             _ => return Err(self.refused("an input is of an unknown kind")),
-        })
+        }))
     }
 
     fn is(&mut self) -> Result<Is, Refused> {
@@ -825,20 +854,30 @@ mod tests {
             }],
             tells: vec![
                 Tell {
-                    effect: 0x0102_0304,
-                    given: vec![
-                        (0, Given::Zero),
-                        (1, Given::Int(-5)),
-                        (2, Given::Int(i64::MIN)),
-                        (0x0102, Given::Num(-0.5)),
-                        (0x0103, Given::Bool(false)),
-                        (0x0104, Given::Bool(true)),
-                        (0x0105, Given::Text(0x0102_0304)),
-                    ],
+                    to: To::Effect(0x0102_0304),
+                    inputs: [
+                        None,
+                        Some(Given::Zero),
+                        Some(Given::Int(-5)),
+                        Some(Given::Int(i64::MIN)),
+                        Some(Given::Num(-0.5)),
+                        Some(Given::Bool(false)),
+                        Some(Given::Bool(true)),
+                        Some(Given::Text(0x0102_0304)),
+                        Some(Given::Start(0x0102_0304)),
+                    ]
+                    .into_iter()
+                    .zip(0x0102..)
+                    .map(|(given, at)| Input {
+                        at,
+                        ty: 0x0304,
+                        given,
+                    })
+                    .collect(),
                 },
                 Tell {
-                    effect: 0,
-                    given: vec![],
+                    to: To::Start(5),
+                    inputs: vec![],
                 },
             ],
             starts: vec![
@@ -1036,11 +1075,23 @@ mod tests {
                 results: vec![2],
             }],
             tells: vec![Tell {
-                effect: 7,
-                given: vec![
-                    (1, Given::Bool(true)),
-                    (2, Given::Int(-2)),
-                    (3, Given::Text(1)),
+                to: To::Start(7),
+                inputs: vec![
+                    Input {
+                        at: 1,
+                        ty: 2,
+                        given: Some(Given::Bool(true)),
+                    },
+                    Input {
+                        at: 3,
+                        ty: 4,
+                        given: Some(Given::Int(-2)),
+                    },
+                    Input {
+                        at: 5,
+                        ty: 6,
+                        given: None,
+                    },
                 ],
             }],
             starts: vec![Start {
@@ -1112,8 +1163,8 @@ mod tests {
             b"\0\0\0\0\x05\x01\0\0\0E\x01\x01\0\0\0",
             b"\x01\0\0\0C\x01\0\0\0\x05\0\x02\0\0\0\x02\x03",
             b"\x01\0\0\0\x01\0\0\0e\0\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
-            b"\x01\0\0\0\x07\0\0\0\x03\0\0\0",
-            b"\x01\0\x02\x02\0\x03\xfe\xff\xff\xff\x03\0\x06\x01\0\0\0",
+            b"\x01\0\0\0\x01\x07\0\0\0\x03\0\0\0",
+            b"\x01\0\x02\0\x03\x03\0\x04\0\x04\xfe\xff\xff\xff\x05\0\x06\0\0",
             b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01\0",
             b"\x01\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05\0\0\0",
             b"\x07\0\0\0",

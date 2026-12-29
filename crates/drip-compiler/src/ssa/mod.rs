@@ -86,6 +86,16 @@ pub enum Const {
     Text(u32),
 }
 
+impl Const {
+    /// Whether all of its bits are zero. An empty [`Text`](Self::Text) is too, but only [`Texts`] knows.
+    pub fn is_zero(self) -> bool {
+        matches!(
+            self,
+            Const::Zero | Const::Int(0) | Const::Num(0) | Const::Bool(false)
+        )
+    }
+}
+
 /// Where a value comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Def {

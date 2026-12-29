@@ -1,6 +1,6 @@
 //! State, scopes and effects: what docs/events.md says each of them becomes, and what they do when they run.
 
-use drip_code::{Module, Op};
+use drip_code::{Module, Op, To};
 use drip_compiler::improve::without;
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build, build_for, build_to_run, check};
@@ -169,10 +169,11 @@ fn text(module: &Module) -> String {
                 Op::GetS | Op::SetS | Op::AddS => {
                     format!(" {:?} {}", ins.op, module.states[k].name)
                 }
-                Op::Ask | Op::Tell => {
-                    let effect = module.asks(*ins).unwrap();
-                    format!(" {:?} {}", ins.op, module.effects[effect].name)
-                }
+                Op::Ask => format!(" Ask {}", module.effects[k].name),
+                Op::Tell => match module.tells[k].to {
+                    To::Effect(at) => format!(" Tell {}", module.effects[at as usize].name),
+                    To::Start(at) => format!(" Tell {}", module.starts[at as usize].name),
+                },
                 Op::Single => format!(" Single {}", module.starts[k].name),
                 Op::Open | Op::Forget | Op::Current => {
                     format!(" {:?} {}", ins.op, kind(ins.k as u16))

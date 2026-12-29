@@ -3,14 +3,17 @@
 
 use super::told::Tale;
 use crate::layout::{Align, Color, Justify, Size};
-use drip_code::caps::{
-    LOOK_DYNAMIC_FILL, LOOK_FIELD_COUNT, LOOK_MARK, LOOK_SHADER_FILL, LOOK_SHARED, WHENS_BITS,
-    look_by_id, look_by_name,
-};
+use drip_code::caps::WHENS_BITS;
+use drip_code::told::{self, FILL_CASE, FILL_COLOR, FILL_SHADER, LOOKS, SLOTS, field, look_of};
 use drip_code::views::{Told, named, number_of, unpack_named_color};
 use std::rc::Rc;
 
-const FIELDS: usize = LOOK_FIELD_COUNT;
+/// The fields of a look. The two after them are no part of it.
+const FIELDS: usize = field::SHARED as usize;
+const _: () = assert!(FIELDS + 2 == told::FIELDS.len());
+
+/// What was told for one field, with `Nil` where nothing was.
+type Slots<'t> = [Told<'t>; SLOTS as usize];
 
 /// The bits of `WHENS_BITS`.
 pub const PRESSED: i64 = 1;
@@ -188,67 +191,51 @@ impl Track {
     }
 }
 
-/// What is set, by the place in [`LOOK`].
+/// What is set, by the numbers in [`field`].
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Set(pub [Option<Got>; FIELDS]);
 
 impl Set {
     pub const NOTHING: Set = Set([None; FIELDS]);
 
-    pub fn got(&self, name: &str) -> Option<Got> {
-        let at = usize::from(
-            look_by_name(name)
-                .and_then(|it| it.slot)
-                .expect("a field of `Look`"),
-        );
-        self.0[at]
+    pub fn got(&self, field: u16) -> Option<Got> {
+        self.0[usize::from(field)]
     }
 
     /// Expands `pad`, `pad_x` and `pad_y` of this layer into the four sides, keeping more specific sides from the same layer.
     fn expand_pad(&mut self) {
-        let at = |name| {
-            usize::from(
-                look_by_name(name)
-                    .and_then(|it| it.slot)
-                    .expect("a field of `Look`"),
-            )
-        };
-        let all = self.0[at("pad")].take();
-        let x = self.0[at("pad_x")].take().or(all);
-        let y = self.0[at("pad_y")].take().or(all);
-        for (name, fallback) in [
-            ("pad_start", x),
-            ("pad_end", x),
-            ("pad_top", y),
-            ("pad_bottom", y),
+        let [all, x, y] =
+            [field::PAD, field::PAD_X, field::PAD_Y].map(|at| self.0[usize::from(at)].take());
+        let (x, y) = (x.or(all), y.or(all));
+        for (field, fallback) in [
+            (field::PAD_START, x),
+            (field::PAD_END, x),
+            (field::PAD_TOP, y),
+            (field::PAD_BOTTOM, y),
         ] {
-            let slot = &mut self.0[at(name)];
-            *slot = slot.or(fallback);
+            let side = &mut self.0[usize::from(field)];
+            *side = side.or(fallback);
         }
     }
 
     /// Expands `corners` and its four side pairs of this layer into the four corners, keeping more specific ones from the same layer.
     fn expand_corners(&mut self) {
-        let at = |name| {
-            usize::from(
-                look_by_name(name)
-                    .and_then(|it| it.slot)
-                    .expect("a field of `Look`"),
-            )
-        };
-        let all = self.0[at("corners")].take();
-        let top = self.0[at("corners_top")].take();
-        let bottom = self.0[at("corners_bottom")].take();
-        let start = self.0[at("corners_start")].take();
-        let end = self.0[at("corners_end")].take();
-        for (name, first, second) in [
-            ("corners_top_start", top, start),
-            ("corners_top_end", top, end),
-            ("corners_bottom_start", bottom, start),
-            ("corners_bottom_end", bottom, end),
+        let [all, top, bottom, start, end] = [
+            field::CORNERS,
+            field::CORNERS_TOP,
+            field::CORNERS_BOTTOM,
+            field::CORNERS_START,
+            field::CORNERS_END,
+        ]
+        .map(|at| self.0[usize::from(at)].take());
+        for (field, first, second) in [
+            (field::CORNERS_TOP_START, top, start),
+            (field::CORNERS_TOP_END, top, end),
+            (field::CORNERS_BOTTOM_START, bottom, start),
+            (field::CORNERS_BOTTOM_END, bottom, end),
         ] {
-            let slot = &mut self.0[at(name)];
-            *slot = slot.or(first).or(second).or(all);
+            let corner = &mut self.0[usize::from(field)];
+            *corner = corner.or(first).or(second).or(all);
         }
     }
 
@@ -266,8 +253,8 @@ impl Set {
         }
     }
 
-    fn num(&self, name: &str) -> Option<f64> {
-        match self.got(name)? {
+    fn num(&self, field: u16) -> Option<f64> {
+        match self.got(field)? {
             Got::Num(value) => Some(value),
             // Also a `Moving` that stands still.
             Got::Case(0, value) => Some(value),
@@ -275,26 +262,26 @@ impl Set {
         }
     }
 
-    pub fn int(&self, name: &str) -> Option<i64> {
-        match self.got(name)? {
+    pub fn int(&self, field: u16) -> Option<i64> {
+        match self.got(field)? {
             Got::Int(value) | Got::Case(value, _) => Some(value),
             _ => None,
         }
     }
 
-    pub fn bool(&self, name: &str) -> Option<bool> {
-        match self.got(name)? {
+    pub fn bool(&self, field: u16) -> Option<bool> {
+        match self.got(field)? {
             Got::Bool(value) => Some(value),
             _ => None,
         }
     }
 
-    pub fn plain(&self, name: &str) -> Option<f32> {
-        self.num(name).map(|it| it as f32)
+    pub fn plain(&self, field: u16) -> Option<f32> {
+        self.num(field).map(|it| it as f32)
     }
 
-    pub fn size(&self, name: &str) -> Option<Size> {
-        match self.got(name)? {
+    pub fn size(&self, field: u16) -> Option<Size> {
+        match self.got(field)? {
             Got::Case(0, points) => Some(Size::Fixed(points as f32)),
             Got::Case(1, _) => Some(Size::Fill(1.0)),
             Got::Case(3, part) => Some(Size::Part(part as f32)),
@@ -302,8 +289,8 @@ impl Set {
         }
     }
 
-    pub fn align(&self, name: &str) -> Option<Align> {
-        match self.int(name)? {
+    pub fn align(&self, field: u16) -> Option<Align> {
+        match self.int(field)? {
             0 => Some(Align::Start),
             1 => Some(Align::Centre),
             2 => Some(Align::End),
@@ -313,7 +300,7 @@ impl Set {
     }
 
     pub fn justify(&self) -> Justify {
-        match self.int("justify") {
+        match self.int(field::JUSTIFY) {
             Some(1) => Justify::Centre,
             Some(2) => Justify::End,
             Some(3 | 4) => Justify::Between,
@@ -443,18 +430,19 @@ impl Looks {
     /// Reads all that one start told, which `kind` knows the lines of.
     pub fn learn(&mut self, tale: &Tale, mut kind: impl FnMut(u32) -> Option<Kind>) {
         for line in 0..tale.len() {
-            let Some(kind) = kind(tale.effect(line)) else {
+            let Some(kind) = kind(tale.to(line)) else {
                 continue;
             };
             if kind == Kind::View {
                 let theme = self.themes.last().map_or(0, |it| it.number);
-                let [view, own] = [0, 1].map(|at| tale.text(line, at).to_owned());
+                let [view, own] = [told::theme_view::VIEW, told::theme_view::OWN]
+                    .map(|at| tale.text(line, at).to_owned());
                 self.told.push((theme, view, own));
                 continue;
             }
             if kind == Kind::ShaderDef {
-                if let Ok(idx) = usize::try_from(tale.int(line, 0)) {
-                    let src = tale.text(line, 1).to_owned();
+                if let Ok(idx) = usize::try_from(tale.int(line, told::shader::NUMBER)) {
+                    let src = tale.text(line, told::shader::SOURCE).to_owned();
                     if self.shaders.len() <= idx {
                         self.shaders.resize(idx + 1, String::new());
                     }
@@ -462,46 +450,63 @@ impl Looks {
                 }
                 continue;
             }
-            let number = tale.int(line, 0);
             if kind == Kind::Look {
                 self.looks.push(Look {
-                    theme: number,
-                    number: tale.int(line, 1),
+                    theme: tale.int(line, told::look::THEME),
+                    number: tale.int(line, told::look::NUMBER),
                     sets: Vec::new(),
                 });
-            } else if kind == Kind::Theme {
+                continue;
+            }
+            if kind == Kind::Theme {
                 self.themes.push(Theme {
-                    number,
-                    from: tale.int(line, 1),
+                    number: tale.int(line, told::theme::NUMBER),
+                    from: tale.int(line, told::theme::FROM),
                     ..Theme::default()
                 });
-            } else if kind == Kind::Set {
+                continue;
+            }
+            if kind == Kind::Set {
                 let mut set = Set::NOTHING;
-                self.read(&mut tale.inputs(line).skip(1), &mut set);
+                self.read(tale.inputs(line, LOOKS), &mut set);
+                let when = tale.int(line, told::look_set::WHEN);
                 if let Some(look) = self.looks.last_mut() {
                     let all = set.0.iter().enumerate();
                     look.sets
-                        .extend(all.filter_map(|(at, got)| Some((number, at, (*got)?))));
+                        .extend(all.filter_map(|(at, got)| Some((when, at, (*got)?))));
                 }
-            } else if kind == Kind::Font {
-                let font = self.font(&mut tale.inputs(line).skip(1));
+                continue;
+            }
+            // Each value of a theme begins with its name.
+            const _: () = assert!(
+                told::theme_color::NAME == told::theme_space::NAME
+                    && told::theme_color::NAME == told::theme_corner::NAME
+                    && told::theme_color::NAME == told::theme_font::NAME
+            );
+            let name = tale.int(line, told::theme_color::NAME);
+            if kind == Kind::Font {
+                let first = told::theme_font::FONT;
+                let font = self.font(&std::array::from_fn(|at| {
+                    tale.input(line, first + at as u16)
+                }));
                 if let (Some(theme), Some(font)) = (self.themes.last_mut(), font) {
-                    theme.fonts.push((number, font));
+                    theme.fonts.push((name, font));
                 }
-            } else if let Some(theme) = self.themes.last_mut() {
-                let value = match tale.input(line, 1) {
-                    Told::Int(value) => value as f64,
-                    Told::Num(value) => value,
-                    _ => continue,
-                };
-                let dark = tale.input(line, 2) == Told::Bool(true);
-                let group = match kind {
-                    Kind::Color if dark => Group::Dark,
-                    Kind::Color => Group::Color,
-                    Kind::Corner => Group::Corner,
-                    _ => Group::Space,
-                };
-                theme.values.push((group, number, value));
+                continue;
+            }
+            let (group, value) = match kind {
+                Kind::Color if tale.is_true(line, told::theme_color::DARK) => {
+                    (Group::Dark, tale.int(line, told::theme_color::VALUE) as f64)
+                }
+                Kind::Color => (
+                    Group::Color,
+                    tale.int(line, told::theme_color::VALUE) as f64,
+                ),
+                Kind::Corner => (Group::Corner, tale.num(line, told::theme_corner::VALUE)),
+                _ => (Group::Space, tale.num(line, told::theme_space::VALUE)),
+            };
+            if let Some(theme) = self.themes.last_mut() {
+                theme.values.push((group, name, value));
             }
         }
         self.learnt = self.tracks.len();
@@ -615,36 +620,10 @@ impl Looks {
         self.room = self.made.len() * 2;
     }
 
-    fn font<'t>(&mut self, inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
-        let (family, size, bold, weight, line_height, letter_spacing, slanted) = (
-            inputs.next()?,
-            inputs.next()?,
-            inputs.next()?,
-            inputs.next()?,
-            inputs.next()?,
-            inputs.next()?,
-            inputs.next()?,
-        );
-        let (
-            Told::Text(family),
-            Told::Num(size),
-            Told::Bool(bold),
-            Told::Int(weight),
-            Told::Num(line_height),
-            Told::Num(letter_spacing),
-            Told::Bool(slanted),
-        ) = (
-            family,
-            size,
-            bold,
-            weight,
-            line_height,
-            letter_spacing,
-            slanted,
-        )
-        else {
-            return None;
-        };
+    fn font(&mut self, slots: &Slots) -> Option<Got> {
+        let (size, line_height, letter_spacing) = (num(slots[1])?, num(slots[4])?, num(slots[5])?);
+        let (bold, slanted) = (is_true(slots[2])?, is_true(slots[6])?);
+        let (family, weight) = (text(slots[0])?, int(slots[3])?);
         if size < 0.0 && family.is_empty() {
             return Some(Got::NamedFont(size as i64));
         }
@@ -671,120 +650,70 @@ impl Looks {
         }))
     }
 
-    /// Reads fields with their values, until something doesn't fit. Gives `(shared, mark)` keys when present.
+    /// Reads the fields among these inputs. One whose value has another type isn't set. Gives the keys for `shared` and `mark` when they are there.
     pub fn read<'t>(
         &mut self,
-        inputs: &mut impl Iterator<Item = Told<'t>>,
+        inputs: impl Iterator<Item = (u16, Told<'t>)>,
         set: &mut Set,
     ) -> (Option<String>, Option<String>) {
-        let (mut shared, mut mark) = (None, None);
-        while let Some(Told::Int(field)) = inputs.next() {
-            let Ok(id) = u16::try_from(field) else {
-                set.expand_pad();
-                set.expand_corners();
-                return (shared, mark);
-            };
-            if id == LOOK_SHARED || id == LOOK_MARK {
-                let target = if id == LOOK_SHARED {
-                    &mut shared
-                } else {
-                    &mut mark
-                };
-                match inputs.next() {
-                    Some(Told::Text(text)) if !text.is_empty() => {
-                        *target = Some(format!("t:{text}"));
-                    }
-                    Some(Told::Text(_)) => {}
-                    Some(Told::Int(number)) => {
-                        *target = Some(format!("i:{number}"));
-                    }
-                    _ => return (shared, mark),
-                }
+        let mut keys = (None, None);
+        let mut slots: Slots = [Told::Nil; SLOTS as usize];
+        let mut inputs = inputs
+            .filter_map(|(at, told)| Some((look_of(at)?, told)))
+            .peekable();
+        while let Some(((field, slot), told)) = inputs.next() {
+            slots[usize::from(slot)] = told;
+            if (inputs.peek()).is_some_and(|((next, _), _)| next.id == field.id) {
                 continue;
             }
-            if id == LOOK_SHADER_FILL || id == LOOK_DYNAMIC_FILL {
-                let fill_at = usize::from(
-                    look_by_name("fill")
-                        .and_then(|it| it.slot)
-                        .expect("a field of `Look`"),
-                );
-                let got = if id == LOOK_SHADER_FILL {
-                    match inputs.next() {
-                        Some(Told::Text(spec)) => ShaderSpec::read(spec).map(|spec| {
-                            self.specs.push(spec);
-                            Got::Shader(self.specs.len() as u32 - 1)
-                        }),
-                        _ => None,
-                    }
-                } else {
-                    match (inputs.next(), inputs.next(), inputs.next()) {
-                        (Some(Told::Int(0)), Some(Told::Int(color)), Some(Told::Text(_))) => {
-                            Some(Got::Int(color))
-                        }
-                        (Some(Told::Int(4)), Some(Told::Int(_)), Some(Told::Text(spec))) => {
-                            ShaderSpec::read(spec).map(|spec| {
-                                self.specs.push(spec);
-                                Got::Shader(self.specs.len() as u32 - 1)
-                            })
-                        }
-                        (Some(Told::Int(1..=3)), Some(Told::Int(_)), Some(Told::Text(_))) => {
-                            continue;
-                        }
-                        _ => None,
-                    }
-                };
-                if got.is_none() {
-                    set.expand_pad();
-                    set.expand_corners();
-                    return (shared, mark);
-                }
-                set.0[fill_at] = got;
-                continue;
+            match field.id {
+                field::SHARED => keys.0 = key(slots[0]),
+                field::MARK => keys.1 = key(slots[0]),
+                id => set.0[usize::from(id)] = self.value_of(id, &slots),
             }
-            let Some(def) = look_by_id(id) else {
-                set.expand_pad();
-                set.expand_corners();
-                return (shared, mark);
-            };
-            let Some(at) = def.slot.map(usize::from) else {
-                set.expand_pad();
-                set.expand_corners();
-                return (shared, mark);
-            };
-            let name = def.name;
-            let got = match name {
-                "font" => self.font(inputs),
-                "width" | "height" | "shadow" => case(inputs),
-                "transition" => transition(inputs),
-                "opacity" | "scale" | "move_x" | "move_y" | "rotate" => {
-                    let is = case(inputs);
-                    match (is, inputs.next()) {
-                        (Some(Got::Case(1, _)), Some(Told::Text(words))) => {
-                            Track::read(words).map(|track| {
-                                self.tracks.push(track);
-                                Got::Track(self.tracks.len() as u32 - 1)
-                            })
-                        }
-                        (is, _) => is,
-                    }
-                }
-                _ => match inputs.next() {
-                    Some(Told::Int(value)) => Some(Got::Int(value)),
-                    Some(Told::Num(value)) => Some(Got::Num(value)),
-                    Some(Told::Bool(value)) => Some(Got::Bool(value)),
-                    _ => None,
-                },
-            };
-            if got.is_none() {
-                set.expand_pad();
-                set.expand_corners();
-                return (shared, mark);
-            }
-            set.0[at] = got;
+            slots.fill(Told::Nil);
         }
         set.expand_pad();
         set.expand_corners();
-        (shared, mark)
+        keys
+    }
+
+    fn value_of(&mut self, field: u16, slots: &Slots) -> Option<Got> {
+        match field {
+            field::FONT => self.font(slots),
+            field::WIDTH | field::HEIGHT | field::SHADOW => {
+                Some(Got::Case(int(slots[0])?, num(slots[1])?))
+            }
+            field::TRANSITION => transition([slots[0], slots[1], slots[2], slots[3]]),
+            field::OPACITY | field::SCALE | field::MOVE_X | field::MOVE_Y | field::ROTATE => {
+                match int(slots[0])? {
+                    1 => {
+                        self.tracks.push(Track::read(text(slots[2])?)?);
+                        Some(Got::Track(self.tracks.len() as u32 - 1))
+                    }
+                    case => Some(Got::Case(case, num(slots[1])?)),
+                }
+            }
+            field::FILL => {
+                let [color, shader, case] =
+                    [FILL_COLOR, FILL_SHADER, FILL_CASE].map(|at| slots[usize::from(at)]);
+                let shader = text(shader)?;
+                match (int(case)?, shader) {
+                    (0, "") => Some(Got::Int(int(color)?)),
+                    (0 | 4, words) => {
+                        self.specs.push(ShaderSpec::read(words)?);
+                        Some(Got::Shader(self.specs.len() as u32 - 1))
+                    }
+                    _ => None,
+                }
+            }
+            _ => match slots[0] {
+                Told::Int(value) => Some(Got::Int(value)),
+                Told::Num(value) => Some(Got::Num(value)),
+                Told::Bool(value) => Some(Got::Bool(value)),
+                _ => None,
+            },
+        }
     }
 
     /// The themes that count for this one: itself, and those that it comes from. The first one of all is that of the language, for names that
@@ -860,15 +789,15 @@ impl Looks {
         })
     }
 
-    pub fn space(&self, theme: i64, set: &Set, field: &str) -> f32 {
+    pub fn space(&self, theme: i64, set: &Set, field: u16) -> f32 {
         self.length(theme, set, field, Group::Space)
     }
 
-    pub fn corner(&self, theme: i64, set: &Set, field: &str) -> f32 {
+    pub fn corner(&self, theme: i64, set: &Set, field: u16) -> f32 {
         self.length(theme, set, field, Group::Corner)
     }
 
-    fn length(&self, theme: i64, set: &Set, field: &str, group: Group) -> f32 {
+    fn length(&self, theme: i64, set: &Set, field: u16, group: Group) -> f32 {
         let value = set.num(field).unwrap_or(0.0);
         let value = if value < 0.0 {
             self.value(theme, value as i64, group).unwrap_or(0.0)
@@ -880,7 +809,7 @@ impl Looks {
 
     /// The colour that was set, as itself or as its place in the table.
     /// For a shader fill on a part that only takes a plain colour, returns the shader's fallback colour.
-    pub fn color(&mut self, theme: i64, set: &Set, field: &str) -> Color {
+    pub fn color(&mut self, theme: i64, set: &Set, field: u16) -> Color {
         match set.got(field) {
             Some(Got::Int(value) | Got::Case(value, _)) => self.color_of(theme, value),
             Some(Got::Shader(at)) => {
@@ -995,24 +924,54 @@ impl Looks {
     }
 }
 
-fn case<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
-    match (inputs.next()?, inputs.next()?) {
-        (Told::Int(case), Told::Num(value)) => Some(Got::Case(case, value)),
+// What a slot has. Nothing when it has another type, and 0 when it wasn't told.
+
+fn int(told: Told) -> Option<i64> {
+    match told {
+        Told::Int(value) => Some(value),
+        Told::Nil => Some(0),
         _ => None,
     }
 }
 
-pub(super) fn transition<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
-    match (
-        inputs.next()?,
-        inputs.next()?,
-        inputs.next()?,
-        inputs.next()?,
-    ) {
-        (Told::Int(0), Told::Int(ms), Told::Num(_), Told::Num(_)) => Some(Got::Int(ms)),
-        (Told::Int(1), Told::Int(_), Told::Num(stiffness), Told::Num(damping)) => {
-            Some(Got::Spring(stiffness, damping))
-        }
+fn num(told: Told) -> Option<f64> {
+    match told {
+        Told::Num(value) => Some(value),
+        Told::Nil => Some(0.0),
+        _ => None,
+    }
+}
+
+fn is_true(told: Told) -> Option<bool> {
+    match told {
+        Told::Bool(value) => Some(value),
+        Told::Nil => Some(false),
+        _ => None,
+    }
+}
+
+fn text(told: Told<'_>) -> Option<&str> {
+    match told {
+        Told::Text(value) => Some(value),
+        Told::Nil => Some(""),
+        _ => None,
+    }
+}
+
+/// What finds a part again. Two keys of different types are never the same.
+fn key(told: Told) -> Option<String> {
+    match told {
+        Told::Text(text) if !text.is_empty() => Some(format!("t:{text}")),
+        Told::Int(number) => Some(format!("i:{number}")),
+        _ => None,
+    }
+}
+
+/// A `Transition`, from its four slots.
+pub(super) fn transition(slots: [Told; 4]) -> Option<Got> {
+    match int(slots[0])? {
+        0 => Some(Got::Int(int(slots[1])?)),
+        1 => Some(Got::Spring(num(slots[2])?, num(slots[3])?)),
         _ => None,
     }
 }

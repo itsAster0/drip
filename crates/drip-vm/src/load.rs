@@ -2,12 +2,12 @@ use crate::heap::{Heap, Kind};
 use crate::many::many;
 use crate::run::END;
 use crate::task::FIRST;
-use crate::world::{Known, ScopeKind, StateAt, TellAt, ToldAt, ValueAt, Version, World};
+use crate::world::{Comes, Known, ScopeKind, StateAt, TellAt, ToldAt, ValueAt, Version, World};
 use crate::{Limits, Slot, Vm};
 use drip_code::border::{self, Code};
 use drip_code::fits;
 use drip_code::needs::is_for_a_plugin;
-use drip_code::{Checked, Func as Accepted, Given, Ins, Op, Type};
+use drip_code::{Checked, Func as Accepted, Given, Ins, Op, To, Type};
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -365,29 +365,32 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
     let mut told = vec![];
     let mut tells = Vec::with_capacity(module.tells.len());
     for tell in &module.tells {
-        let effect = &module.effects[tell.effect as usize];
+        let (to, name) = match tell.to {
+            To::Effect(at) => (effects[at as usize], &module.effects[at as usize].name),
+            To::Start(at) => (starts[at as usize], &module.starts[at as usize].name),
+        };
         let first = told.len();
-        told.extend(effect.inputs.iter().map(|&ty| ToldAt {
-            ty: types[usize::from(ty)],
-            given: None,
+        told.extend(tell.inputs.iter().map(|input| ToldAt {
+            at: input.at,
+            ty: types[usize::from(input.ty)],
+            from: match input.given {
+                None => Comes::Row,
+                Some(Given::Zero) => Comes::Given(0),
+                Some(Given::Int(n)) => Comes::Given(n.cast_unsigned()),
+                Some(Given::Num(n)) => Comes::Given(n.to_bits()),
+                Some(Given::Bool(is)) => Comes::Given(is.into()),
+                Some(Given::Text(at)) => Comes::Given(texts[at as usize]),
+                Some(Given::Start(at)) => Comes::Start(starts[at as usize]),
+            },
         }));
-        for &(at, given) in &tell.given {
-            told[first + usize::from(at)].given = Some(match given {
-                Given::Zero => 0,
-                Given::Int(n) => n.cast_unsigned(),
-                Given::Num(n) => n.to_bits(),
-                Given::Bool(is) => is.into(),
-                Given::Text(at) => texts[at as usize],
-            });
-        }
-        let name = effects[tell.effect as usize];
+        let regs = tell.inputs.iter().filter(|it| it.given.is_none()).count();
         tells.push(TellAt {
-            effect: name,
+            to,
             first: fits!(first, u32),
-            count: fits!(effect.inputs.len(), u16),
-            regs: fits!(effect.inputs.len() - tell.given.len(), u16),
-            starts: starts.contains(&name),
-            outside: is_for_a_plugin(&effect.name),
+            count: fits!(tell.inputs.len(), u16),
+            regs: fits!(regs, u16),
+            starts: matches!(tell.to, To::Start(_)),
+            outside: is_for_a_plugin(name),
         });
     }
     let code = Code {

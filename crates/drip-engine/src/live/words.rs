@@ -2,6 +2,7 @@
 
 use super::{Live, Outside, Value};
 use drip_code::border::Interpreter;
+use drip_code::told::{word, word_field};
 use drip_code::views::{Draws, Told};
 
 /// Something that the app made with a word.
@@ -55,36 +56,35 @@ impl<I: Interpreter + Draws> Live<I> {
     /// The word that a start just told.
     fn told_word(&mut self, scope: u64) -> Option<Word> {
         let told = std::mem::take(&mut self.views.told);
-        let mut word = None;
+        let mut made = None;
         for line in 0..told.len() {
             let text = |at| told.text(line, at).to_owned();
-            match self.vm.text(told.effect(line)) {
+            match self.vm.text(told.to(line)) {
                 "word" => {
-                    let start = Some(text(2)).filter(|it| !it.is_empty());
-                    word = Some(Word {
-                        word: text(0),
-                        name: text(1),
+                    made = Some(Word {
+                        word: text(word::WORD),
+                        name: text(word::NAME),
                         scope,
-                        start: start.map(|it| self.vm.name(&it)),
+                        start: told.start(line, word::START),
                         fields: Vec::new(),
                     });
                 }
                 "word.field" => {
-                    let value = match told.input(line, 1) {
+                    let value = match told.input(line, word_field::VALUE) {
                         Told::Int(value) => Value::Int(value),
                         Told::Num(value) => Value::Num(value),
                         Told::Bool(value) => Value::Bool(value),
                         Told::Text(value) => Value::Text(value.to_owned()),
-                        Told::Nil | Told::Held(_) => continue,
+                        Told::Nil | Told::Start(_) | Told::Held(_) => continue,
                     };
-                    if let Some(word) = &mut word {
-                        word.fields.push((text(0), value));
+                    if let Some(word) = &mut made {
+                        word.fields.push((text(word_field::NAME), value));
                     }
                 }
                 _ => {}
             }
         }
         self.views.told = told;
-        word
+        made
     }
 }

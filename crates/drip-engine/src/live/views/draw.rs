@@ -2,7 +2,6 @@
 
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::list::Seek;
-use super::tree::{FOCUSES, LEAVES, SUBMITS};
 use super::*;
 use crate::layout::{
     Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, LabelAnchor, Look,
@@ -11,16 +10,9 @@ use crate::layout::{
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
 use drip_code::host::Host;
-use drip_code::needs::without_marks;
+use drip_code::told::{self, EACH_VALUE, VALUES};
 use drip_code::views::{Draws, Hears, Told, named};
-use std::borrow::Cow;
 use std::cell::RefCell;
-
-/// Which of its functions a field has for the enter key, for leaving, for gaining focus, and for each change.
-const SUBMIT: usize = 0;
-const LEAVE: usize = 1;
-const FOCUS: usize = 2;
-const TYPE: usize = 3;
 
 /// From how many units across a window is wide.
 const WIDE_FROM: f32 = 600.0;
@@ -65,7 +57,7 @@ impl Hears for Drawing<'_> {
         self.0.views.reads.note_rows(column, count, rows);
     }
 
-    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
         if !self.0.views.told_kept(effect, inputs) {
             self.0.tells(effect, inputs);
         }
@@ -118,7 +110,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let (version, from) = (task.version, task.screen);
         let told = std::mem::take(&mut self.views.told);
         for line in 0..told.len() {
-            let means = self.views.means(&self.vm, told.effect(line));
+            let means = self.views.means(&self.vm, told.to(line));
             match means {
                 // Nobody is there who could answer.
                 Means::Ask if self.views.screens.is_empty() => self.views.asked = Some(0),
@@ -134,7 +126,7 @@ impl<I: Interpreter + Draws> Live<I> {
                         let last = self.views.screens.len() - 1;
                         self.close_screen(out, last, None);
                     }
-                    let new = self.new_screen(told.held(line, 0), version);
+                    let new = self.new_screen(told.held(line, told::go::SCREEN), version);
                     self.views.screens.extend(new);
                     if means == Means::Ask {
                         self.views.asked = Some(new.map_or(0, |it| it.number));
@@ -142,16 +134,18 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 Means::Toast => {
                     self.end_toast(out);
-                    let new = self.new_screen(told.held(line, 0), version);
+                    let new = self.new_screen(told.held(line, told::go::SCREEN), version);
                     self.views.toast = new.map(|new| (new, self.sources.now + TOAST));
                 }
                 Means::Still => self.views.asks_still(&told, line, version),
                 Means::Theme => {
-                    self.views.looks.ask(told.text(line, 0));
+                    self.views
+                        .looks
+                        .ask(told.text(line, told::theme_use::THEME));
                     self.views.dress = true;
                 }
                 Means::DisplaySize => {
-                    let width = match told.int(line, 0) {
+                    let width = match told.int(line, told::display::SIZE) {
                         1 => 452,
                         2 => 412,
                         3 => 372,
@@ -162,18 +156,21 @@ impl<I: Interpreter + Draws> Live<I> {
                         self.queue_wide();
                     }
                 }
-                Means::Back => self.go_back(out, from, told.held(line, 0)),
-                Means::Unlock => self.unlock(task.number, Some(told.text(line, 0))),
-                Means::Close => self.close_open(out, told.int(line, 0) as u64),
+                Means::Back => self.go_back(out, from, told.held(line, told::back::ANSWER)),
+                Means::Unlock => {
+                    self.unlock(task.number, Some(told.text(line, told::unlock::NAME)))
+                }
+                Means::Close => self.close_open(out, told.int(line, told::close::HANDLE) as u64),
                 Means::ScrollShow => {
-                    let scroll = u32::try_from(told.int(line, 0)).unwrap_or(0);
-                    let key = match told.input(line, 1) {
+                    let scroll =
+                        u32::try_from(told.int(line, told::scroll_show::NUMBER)).unwrap_or(0);
+                    let key = match told.input(line, told::scroll_show::KEY) {
                         Told::Text(text) if !text.is_empty() => format!("t:{text}"),
                         Told::Int(number) => format!("i:{number}"),
                         _ => String::new(),
                     };
-                    let at = told.int(line, 2).clamp(0, 2) as u8;
-                    let is_private = told.is_true(line, 3);
+                    let at = told.int(line, told::scroll_show::AT).clamp(0, 2) as u8;
+                    let is_private = told.is_true(line, told::scroll_show::PRIVATE);
                     let req = ScrollShow {
                         view: task.view,
                         screen: from,
@@ -188,7 +185,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     self.views.scroll_shows.push(req);
                 }
                 Means::SlipShow => {
-                    let show = (task.view, told.int(line, 0));
+                    let show = (task.view, told.int(line, told::slip_show::NUMBER));
                     self.views.slip_shows.push(show);
                 }
                 _ => {}
@@ -666,8 +663,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let size = tree.size(node).unwrap_or_default().map(|it| it as f32);
         let spot = [at[0], at[1], size[0], size[1]].map(|it| f64::from(it / unit));
         self.views.spot = spot;
-        // The only function that it was told.
-        self.call_part(out, node, 0);
+        self.call_part(out, node);
     }
 
     /// Whether something that began with this node still runs.
@@ -682,13 +678,17 @@ impl<I: Interpreter + Draws> Live<I> {
         if self.is_busy(node) {
             return;
         }
-        let task = line.and_then(|line| self.call_at(out, line, 0, CALL, Vec::new(), false));
+        let start = self.vm.name(CALL);
+        let task = line.and_then(|(v, line)| {
+            let function = self.views.means_of(v, line).function();
+            self.call_at(out, (v, line), function, start, Vec::new(), false)
+        });
         self.views.busy.extend(task.map(|task| (node, task)));
         self.settle(out);
     }
 
-    /// Calls a function without inputs that a part was told, the `which`th one. It takes no second one while that runs.
-    pub(super) fn call_part(&mut self, out: &mut impl Outside, node: Id, which: usize) {
+    /// Calls what a part does when it's tapped. It takes no second tap while that runs.
+    pub(super) fn call_part(&mut self, out: &mut impl Outside, node: Id) {
         if self.is_busy(node) {
             return;
         }
@@ -696,19 +696,21 @@ impl<I: Interpreter + Draws> Live<I> {
         for at in 0.. {
             // One of them can close the screen that the others are on.
             let place = self.views.all_heard_by(node).nth(at);
-            let Some(place) = place else { break };
-            let (start, inputs) = if self.views.means_of(place.0, place.1) == Means::TapAt {
-                let tale = &self.views.view(place.0).tale;
+            let Some((v, line)) = place else { break };
+            let means = self.views.means_of(v, line);
+            let (start, inputs) = if means == Means::TapAt {
                 let spot = self.views.spot.map(Value::Num).to_vec();
-                (
-                    Cow::Owned(tale.text(place.1 as usize, tree::SPOT).to_owned()),
-                    vec![Value::Record(spot)],
-                )
+                let start = self
+                    .views
+                    .view(v)
+                    .tale
+                    .start(line as usize, told::tap_at::START);
+                (start.unwrap_or(0), vec![Value::Record(spot)])
             } else {
-                // Without a copy, because a tap that is warm asks for no memory.
-                (Cow::Borrowed(CALL), Vec::new())
+                (self.vm.name(CALL), Vec::new())
             };
-            if let Some(task) = self.call_at(out, place, which, &start, inputs, false) {
+            if let Some(task) = self.call_at(out, (v, line), means.function(), start, inputs, false)
+            {
                 self.views.busy.push((node, task));
             }
         }
@@ -724,7 +726,8 @@ impl<I: Interpreter + Draws> Live<I> {
             let Some(place) = self.views.long_by(node).nth(at) else {
                 break;
             };
-            let task = self.call_at(out, place, 0, CALL, Vec::new(), false);
+            let start = self.vm.name(CALL);
+            let task = self.call_at(out, place, told::hold::RUN, start, Vec::new(), false);
             self.views.busy.extend(task.map(|task| (node, task)));
         }
         self.settle(out);
@@ -733,9 +736,12 @@ impl<I: Interpreter + Draws> Live<I> {
     /// The enter key. When a field does nothing with it, the user is done typing.
     fn submit(&mut self, out: &mut impl Outside, field: Id) {
         let line = self.views.heard_by(field);
-        if line.is_some_and(|(v, line, _)| self.views.view(v).tale.is_true(line as usize, SUBMITS))
-        {
-            return self.call_part(out, field, SUBMIT);
+        let submits = |(v, line, _): (u32, u32, _)| {
+            let tale = &self.views.view(v).tale;
+            tale.held(line as usize, told::input::SUBMIT).is_some()
+        };
+        if line.is_some_and(submits) {
+            return self.call_part(out, field);
         }
         let tree = self.views.tree.as_mut().expect("it's there between frames");
         tree.set_focus(WINDOW).expect("the window is always there");
@@ -744,9 +750,10 @@ impl<I: Interpreter + Draws> Live<I> {
     /// The field shows it already. Its block hears of each change, also while the one before it still runs.
     fn typed(&mut self, out: &mut impl Outside, node: Id, value: String) {
         let heard = self.views.heard_by(node);
+        let start = self.vm.name(TYPED);
         let task = heard.and_then(|(v, line, _)| {
             let value = vec![Value::Text(value)];
-            self.call_at(out, (v, line), TYPE, TYPED, value, false)
+            self.call_at(out, (v, line), told::input::SET, start, value, false)
         });
         self.views.typing.extend(task.map(|task| (node, task)));
         self.settle(out);
@@ -764,10 +771,12 @@ impl<I: Interpreter + Draws> Live<I> {
         };
         if means == Means::Pages {
             let page = vec![Value::Int(i64::from(place))];
-            self.call_at(out, (v, line), 0, PAGED, page, false);
+            let start = self.vm.name(PAGED);
+            self.call_at(out, (v, line), told::pages::SET, start, page, false);
             self.settle(out);
         } else if place > 0 {
-            self.call_at(out, (v, line), 0, CALL, Vec::new(), false);
+            let (start, close) = (self.vm.name(CALL), told::swipe::CLOSE);
+            self.call_at(out, (v, line), close, start, Vec::new(), false);
             self.settle(out);
             // A sheet that stays after all comes back. One that is gone hears nothing of this.
             let tree = self.views.tree.as_mut().expect("it's there between frames");
@@ -798,30 +807,31 @@ impl<I: Interpreter + Draws> Live<I> {
         let Some((v, line, _)) = heard.filter(|it| it.2 == Means::Input) else {
             return;
         };
-        let (flag, which) = if on {
-            (FOCUSES, FOCUS)
+        let function = if on {
+            told::input::FOCUS
         } else {
-            (LEAVES, LEAVE)
+            told::input::LEAVE
         };
-        if self.views.view(v).tale.is_true(line as usize, flag) {
-            self.call_at(out, (v, line), which, CALL, Vec::new(), false);
+        let start = self.vm.name(CALL);
+        // Most fields have neither.
+        let task = self.call_at(out, (v, line), function, start, Vec::new(), false);
+        if task.is_some() {
             self.settle(out);
         }
     }
 
-    /// Starts an event with a function that this line of a view told, and gives its task. With `quiet`, what it changes starts no
+    /// Starts an event with the function that this line of a view told with this number, and gives its task. With `quiet`, what it changes starts no
     /// `on change` of a file.
     pub(super) fn call_at(
         &mut self,
         out: &mut impl Outside,
         (v, line): (u32, u32),
-        which: usize,
-        start: &str,
+        function: u16,
+        start: u32,
         inputs: Vec<Value>,
         quiet: bool,
     ) -> Option<u64> {
-        let function = self.views.view(v).tale.passed(line as usize).nth(which)?;
-        let start = self.vm.name(start);
+        let function = self.views.view(v).tale.held(line as usize, function)?;
         self.begin_call(out, v, function, start, inputs, quiet)
     }
 
@@ -857,17 +867,20 @@ impl<I: Interpreter + Draws> Live<I> {
         let found = natives.find_map(|(at, it)| {
             let native = it.as_ref().filter(|it| it.node == node)?;
             let which = native.functions.iter().position(|it| it.number == number)?;
-            Some((at, which, native.view, native.functions[which]))
+            let Function {
+                held, start, task, ..
+            } = native.functions[which];
+            Some((at, which, native.view, held, start, task))
         });
-        let Some((at, which, v, function)) = found else {
+        let Some((at, which, v, held, start, last)) = found else {
             return;
         };
         // Like that of a button, one that takes nothing runs once at a time. One that hears of values gets them all.
         let runs = |task: u64| self.tasks.iter().any(|it| it.number == task);
-        if inputs.is_empty() && runs(function.task) {
+        if inputs.is_empty() && runs(last) {
             return;
         }
-        let task = self.begin_call(out, v, function.held, function.start, inputs, false);
+        let task = self.begin_call(out, v, held, start, inputs, false);
         // It can have closed the screen.
         let native = self.views.natives[at].as_mut();
         let function = native.and_then(|it| it.functions.get_mut(which));
@@ -1631,10 +1644,10 @@ impl<I: Interpreter + Draws> Live<I> {
         if !self.run_told(out, version, call, APP, &inputs) || self.views.told.len() == 0 {
             return None;
         }
-        let start = self.views.told.effect(0);
+        let start = self.views.told.to(0);
         let inputs = self.views.told.passed(0).collect();
         let over = self.views.told.len() > 1
-            && self.views.means(&self.vm, self.views.told.effect(1)) == Means::Over;
+            && self.views.means(&self.vm, self.views.told.to(1)) == Means::Over;
         let view = self.views.view_mut(v);
         (view.start, view.inputs, view.over) = (start, inputs, over);
         let version = self.versions.iter().find(|it| it.number == version)?;
@@ -1717,7 +1730,7 @@ impl<I: Interpreter + Draws> Live<I> {
     fn begins_again(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32, at: usize) -> bool {
         let view = self.views.view(v);
         let part = view.parts[at];
-        let told = view.tale.effect(part.line as usize);
+        let told = view.tale.to(part.line as usize);
         let child = self.views.view(part.of);
         let start = self.views.looks.builds(child.worn.theme, told);
         let start = start.unwrap_or(told);
@@ -2190,8 +2203,8 @@ impl<I: Interpreter + Draws> Live<I> {
             by_key: None,
         });
         for line in 0..self.views.told.len() as u32 {
-            let effect = self.views.told.effect(line as usize);
-            let means = self.views.means(&self.vm, effect);
+            let to = self.views.told.to(line as usize);
+            let means = self.views.means(&self.vm, to);
             let at = fresh.len() as u32;
             match means {
                 Means::End => {
@@ -2269,7 +2282,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 let mut was = top.from;
                 while was < top.to {
                     let part = old[was as usize];
-                    if part.site == site && tale.effect(part.line as usize) == effect {
+                    if part.site == site && tale.to(part.line as usize) == to {
                         break;
                     }
                     was = part.end;
@@ -2311,16 +2324,19 @@ impl<I: Interpreter + Draws> Live<I> {
                     let now = line as usize;
                     match means {
                         Means::Holder(layout::Kind::Scroll { .. }) => {
-                            let across = self.views.told.is_true(now, 2);
-                            if tale.is_true(was, 2) == across {
+                            let across = self.views.told.is_true(now, told::scroll::ACROSS);
+                            if tale.is_true(was, told::scroll::ACROSS) == across {
                                 let mut to = [0; 2];
                                 to[usize::from(!across)] = part.of as i32;
                                 tree.scroll_to(part.node, to, false).expect("new scroll");
                             }
                             part.of = NONE;
                         }
-                        Means::Pages if tale.int(was, 2) != self.views.told.int(now, 2) => {
-                            part.of = NONE
+                        Means::Pages => {
+                            let at = |tale: &Tale, line| tale.int(line, told::pages::AT);
+                            if at(tale, was) != at(&self.views.told, now) {
+                                part.of = NONE;
+                            }
                         }
                         _ => {}
                     }
@@ -2334,7 +2350,8 @@ impl<I: Interpreter + Draws> Live<I> {
                     let _ = tree.comes(part.node);
                 }
             }
-            let focuses = |tale: &Tale, line: u32| tale.is_true(line as usize, tree::AUTOFOCUS);
+            let focuses =
+                |tale: &Tale, line: u32| tale.is_true(line as usize, told::input::AUTOFOCUS);
             if means == Means::Input
                 && focuses(&self.views.told, line)
                 && !before.is_some_and(|it| focuses(tale, it.line))
@@ -2343,7 +2360,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 tree.set_focus(field).expect("it was just made");
             }
             if means == Means::View {
-                self.told_view(v, &mut part, effect);
+                self.told_view(v, &mut part, to);
             }
             if means == Means::Wears && before.is_none() {
                 self.views.wearing += 1;
@@ -2443,12 +2460,15 @@ impl<I: Interpreter + Draws> Live<I> {
         let part = self.views.view(v).parts[at];
         let tale = &self.views.view(v).tale;
         let line = part.line as usize;
-        let (Some(told), Some(function)) = (tale.held(line, 2), tale.held(line, 3)) else {
+        let (Some(told), Some(function)) = (
+            tale.held(line, told::list::ITEMS),
+            tale.held(line, told::list::ROW),
+        ) else {
             return;
         };
         let new = part.of == NONE;
         if new {
-            let start = self.vm.name(tale.text(line, 4));
+            let start = tale.start(line, told::list::START).unwrap_or(0);
             let worn = self.views.view(v).worn;
             let rows = Rows::new(v, part.node, start, function, told, worn);
             self.views.lists.push(Some(rows));
@@ -2458,14 +2478,14 @@ impl<I: Interpreter + Draws> Live<I> {
         let rows = self.views.lists[of as usize].as_mut().expect("its rows");
         rows.put_in(part.node);
         let tale = &self.views.all[v as usize].as_ref().expect("it's there");
-        let stays = tale.tale.text(line, tree::STAYS).split(' ');
+        let stays = tale.tale.text(line, told::list::STAYS).split(' ');
         rows.stays.clear();
         rows.stays
             .extend(stays.filter_map(|it| it.parse::<usize>().ok()));
         // They are in order, unless the module is a bad one.
         rows.stays.sort_unstable();
         rows.stays.dedup();
-        rows.key_slot = tale.tale.int(line, tree::LIST_KEY_SLOT) as i32;
+        rows.key_slot = tale.tale.int(line, told::list::KEY) as i32;
         let other = !self.vm.alike(rows.function, function);
         if other {
             rows.function = function;
@@ -2534,22 +2554,19 @@ impl<I: Interpreter + Draws> Live<I> {
         let view = self.views.all[v as usize].as_ref();
         let tale = &view.expect("a view that is there").tale;
         let (mut data, mut reads, mut good) = (Vec::new(), Vec::new(), true);
-        let starts = tale.text(line, tree::STARTS).split_terminator('\n');
-        values::put_count(&mut data, starts.clone().count());
+        // Each value comes with the start that calls it when it's a function, and what is private in what that gets.
+        let mut inputs = tale.inputs(line, VALUES).peekable();
+        let count = tale.inputs(line, VALUES).last();
+        let count = count.map_or(0, |it| (it.0 - VALUES) / EACH_VALUE + 1);
+        values::put_count(&mut data, count.into());
         let mut which = 0;
-        for (start, told) in starts.zip(tale.inputs(line).skip(tree::STARTS + 1)) {
-            let value = match told {
-                Told::Nil => Value::Nil,
-                Told::Int(value) => Value::Int(value),
-                Told::Num(value) => Value::Num(value),
-                Told::Bool(value) => Value::Bool(value),
-                Told::Text(text) => Value::Text(text.into()),
-                Told::Held(held) if start.is_empty() => {
-                    let copy = self.vm.copied(held, &mut |cell| reads.push(cell));
-                    good &= copy.is_some();
-                    copy.unwrap_or(Value::Nil)
-                }
-                Told::Held(held) => {
+        for first in (0..count).map(|it| VALUES + it * EACH_VALUE) {
+            let mut value = [Told::Nil; EACH_VALUE as usize];
+            while let Some((at, told)) = inputs.next_if(|it| it.0 < first + EACH_VALUE) {
+                value[usize::from(at - first)] = told;
+            }
+            let value = match value {
+                [Told::Held(held), Told::Start(start), private] => {
                     let old = functions.get(which);
                     let (same, task) = old.map_or((None, 0), |it| {
                         let same = self.vm.alike(it.held, held);
@@ -2559,11 +2576,15 @@ impl<I: Interpreter + Draws> Live<I> {
                         self.views.functions += 1;
                         self.views.functions
                     });
+                    let private = match private {
+                        Told::Text(marks) => marks.to_owned(),
+                        _ => String::new(),
+                    };
                     let new = Function {
                         number,
                         held,
-                        start: self.vm.name(without_marks(start)),
-                        told: self.vm.name(start),
+                        start,
+                        private,
                         task,
                     };
                     match functions.get_mut(which) {
@@ -2573,12 +2594,23 @@ impl<I: Interpreter + Draws> Live<I> {
                     which += 1;
                     Value::Int(number)
                 }
+                [Told::Held(held), ..] => {
+                    let copy = self.vm.copied(held, &mut |cell| reads.push(cell));
+                    good &= copy.is_some();
+                    copy.unwrap_or(Value::Nil)
+                }
+                [Told::Int(value), ..] => Value::Int(value),
+                [Told::Num(value), ..] => Value::Num(value),
+                [Told::Bool(value), ..] => Value::Bool(value),
+                [Told::Text(text), ..] => Value::Text(text.into()),
+                [Told::Nil | Told::Start(_), ..] => Value::Nil,
             };
             values::put(&mut data, &value);
         }
+        drop(inputs);
         functions.truncate(which);
         let content = Content::Phone {
-            name: tale.text(line, 2).to_owned(),
+            name: tale.text(line, told::phone::CLASS).to_owned(),
             data,
         };
         if good {
@@ -2600,14 +2632,17 @@ impl<I: Interpreter + Draws> Live<I> {
         let part = self.views.view(v).parts[at];
         let (line, version) = (part.line as usize, self.versions[0].number);
         let tale = &self.views.view(v).tale;
-        let (Some(across), Some(down)) = (tale.held(line, 2), tale.held(line, 3)) else {
+        let (Some(across), Some(down)) = (
+            tale.held(line, told::arranged::ACROSS),
+            tale.held(line, told::arranged::DOWN),
+        ) else {
             return;
         };
         let new = Arranged {
             node: part.node,
             view: v,
             functions: [across, down],
-            start: self.vm.name(tale.text(line, tree::ARRANGES)),
+            start: tale.start(line, told::arranged::START).unwrap_or(0),
             version,
             reads: Vec::new(),
         };
@@ -2674,7 +2709,7 @@ impl<I: Interpreter + Draws> Live<I> {
             keep_reads(&mut read, &mut one.reads);
         }
         let told = if good && self.views.told.len() > 0 {
-            self.views.told.held(0, 0)
+            self.views.told.held(0, told::placed::PLACED)
         } else {
             None
         };
@@ -2702,10 +2737,10 @@ impl<I: Interpreter + Draws> Live<I> {
         let part = self.views.view(v).parts[at];
         let (line, version) = (part.line as usize, self.versions[0].number);
         let tale = &self.views.view(v).tale;
-        let Some(function) = tale.held(line, tree::CANVAS_DRAW) else {
+        let Some(function) = tale.held(line, told::canvas::DRAW) else {
             return;
         };
-        let start = self.vm.name(tale.text(line, tree::PAINTS));
+        let start = tale.start(line, told::canvas::START).unwrap_or(0);
         let theme = self.views.view(v).worn.theme;
         if part.of == NONE {
             let new = Canvas {
@@ -2746,14 +2781,14 @@ impl<I: Interpreter + Draws> Live<I> {
         let part = self.views.view(v).parts[at];
         let (line, version) = (part.line as usize, self.versions[0].number);
         let tale = &self.views.view(v).tale;
-        let Some(function) = tale.held(line, tree::LABELS_AT) else {
+        let Some(function) = tale.held(line, told::labels::AT) else {
             return;
         };
         let new = Labels {
             node: part.node,
             view: v,
             function,
-            start: self.vm.name(tale.text(line, tree::ANCHORS)),
+            start: tale.start(line, told::labels::START).unwrap_or(0),
             version,
             reads: Vec::new(),
         };
@@ -2803,7 +2838,7 @@ impl<I: Interpreter + Draws> Live<I> {
             keep_reads(&mut read, &mut one.reads);
         }
         let told = if good && self.views.told.len() > 0 {
-            self.views.told.held(0, 0)
+            self.views.told.held(0, told::anchors::ANCHORS)
         } else {
             None
         };
@@ -2903,7 +2938,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 keep_reads(&mut read, &mut one.reads);
             }
             let told = if good && self.views.told.len() > 0 {
-                self.views.told.held(0, 0)
+                self.views.told.held(0, told::shapes::FIGURES)
             } else {
                 None
             };
@@ -3063,7 +3098,7 @@ fn close_open(open: Open, old: &[Part], gone: &mut Vec<(u32, u32)>) {
 
 /// Computes the 64-bit matching key for one `draw.item` line.
 fn item_key(tale: &Tale, line: usize) -> i64 {
-    let mut inputs = tale.inputs(line);
+    let mut inputs = tale.inputs(line, 0).map(|it| it.1);
     let Some(first) = inputs.next() else {
         return 0;
     };
@@ -3077,14 +3112,14 @@ fn item_key(tale: &Tale, line: usize) -> i64 {
             }
             Told::Bool(v) => i64::from(v),
             Told::Text(s) => mix_bytes(0xcbf2_9ce4_8422_2325, s.as_bytes()).cast_signed(),
-            Told::Nil => 0,
+            Told::Nil | Told::Start(_) => 0,
             Told::Held(h) => h.value.cast_signed(),
         };
     }
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for input in [first].into_iter().chain(second).chain(inputs) {
         hash = match input {
-            Told::Nil => mix_bytes(hash, &[0]),
+            Told::Nil | Told::Start(_) => mix_bytes(hash, &[0]),
             Told::Int(v) => mix_bytes(hash, &v.to_le_bytes()),
             Told::Num(v) => {
                 let v = if v == 0.0 { 0.0 } else { v };

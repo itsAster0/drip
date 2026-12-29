@@ -16,8 +16,8 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, `key` as a list of `u16`, and `many` as `u8` |
 | `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as 0 or as 1 and a `u16`, `private` as `u8`, `place` as `u8` (`Files` 0, `Device` 1, `Cache` 2), and `first` as `u32` |
 | `shapes` | A list. Each is its `slots` as a list of `u16`, the number of its case as `u8`, and then the parts below |
-| `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), `tells` as `u8`, then `inputs` and `results` as lists of `u16` |
-| `tells` | A list of the ways to tell an effect something. Each is its `effect` as `u32`, and `given` as a list: the place of an input as `u16`, then what it always is, as a `u8` and more. That is zero 0, `false` 1, `true` 2, a whole number 3 and `i32`, a larger one 4 and `i64`, a decimal 5 and its 64 bits, or a text 6 and its place as `u32` |
+| `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), `tells` as `u8`, then `inputs` and `results` as lists of `u16`. One that only tells has neither: each `tells` says itself what it brings |
+| `tells` | A list of the ways to tell somebody something. Each is who hears it: 0 and an effect, or 1 and a start, as `u32`. Then its inputs as a list, by rising numbers: the number as `u16`, the type as `u16`, and what it always is, as a `u8` and more. That is nothing 0, when it lies in a register, zero 1, `false` 2, `true` 3, a whole number 4 and `i32`, a larger one 5 and `i64`, a decimal 6 and its 64 bits, a text 7 and its place as `u32`, or a start 8 and its place as `u32` |
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` and `every` as `u8`. **The first one is the `main` of the app**, so the phone has to know no name |
 | `sources` | A list. Each is `fetch`, `value`, `updated`, `old`, `loading` and `error` as `u32`, then `fresh` and `keep` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
 | `groups` | A list of lists of `u32` |
@@ -61,7 +61,7 @@ Its results end with an `Int`, which the engine fills in: the number of the call
 number, and [the engine cancels the call](events.md#what-is-open).
 
 **An effect of a plugin that is only told**, such as `Track.event(name)`, has `tell ` before its name: `tell track.Track.event`. When a plugin
-does its work in Drip, that is `answer ` and the path of the function, `answer own_track.Track.event`, and a start has the same name. The interpreter
+does its work in Drip, that is `answer ` and the path of the function, `answer own_track.Track.event`, which is the name of a start. The interpreter
 gives the engine [copies](../crates/drip-code/src/views.rs) of the inputs of both, where the call is. A call that is waited for and answered in Drip
 is only a `Call`, and in no table.
 

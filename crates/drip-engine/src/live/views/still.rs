@@ -57,12 +57,13 @@ pub(super) struct Still {
 impl Views {
     /// Another picture. The task that told it asks for it next.
     pub(super) fn asks_still(&mut self, told: &Tale, line: usize, version: u64) {
-        if let Some(shows) = told.held(line, 0) {
+        use drip_code::told::still::{DARK, HEIGHT, SCREEN, WIDTH};
+        if let Some(shows) = told.held(line, SCREEN) {
             self.stills.push(Asked {
                 shows,
                 version,
-                size: [told.num(line, 1), told.num(line, 2)],
-                dark: told.is_true(line, 3),
+                size: [told.num(line, WIDTH), told.num(line, HEIGHT)],
+                dark: told.is_true(line, DARK),
                 call: None,
             });
         }

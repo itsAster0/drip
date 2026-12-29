@@ -10,15 +10,26 @@ mod slots;
 
 use crate::improve::{Improvement, is_on};
 use crate::ir::{self, FuncId, Place};
-use crate::lower::Tables;
 use crate::lower::types::{BOOL, INT, Types};
+use crate::lower::{Said, Tables, Whom};
 use crate::ssa::{self, B, Texts, V};
-use drip_code::{Given, Ins, Module, Of, Op, Tell, Turn, Type as Raw, Was};
+use drip_code::{Given, Input, Ins, Module, Of, Op, Tell, To, Turn, Type as Raw, Was, told};
 use far::{Apart, FAR};
 use live::{Inputs, Live, can_lend};
 use registers::Registers;
 use select::{K, Selected};
 use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// A way to tell something: to whom, and each input with its number and type.
+type Way = (To, Vec<(u16, u16, Says)>);
+
+/// Where an input of a `Tell` comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Says {
+    Row,
+    Known(ssa::Const),
+    Start(u32),
+}
 
 /// The tables of constants, each in there once.
 #[derive(Default)]
@@ -29,9 +40,9 @@ pub struct Consts {
     int_at: HashMap<i64, i32>,
     num_at: HashMap<u64, i32>,
     text_at: HashMap<String, i32>,
-    /// Each names its effect by the place in [`Tables`], until [`used_entries`].
+    /// Each names effects and starts by their places in [`Tables`], until [`used_entries`].
     tells: Vec<Tell>,
-    tell_at: HashMap<(u32, Vec<(u16, ssa::Const)>), i32>,
+    tell_at: HashMap<Way, i32>,
 }
 
 impl Consts {
@@ -59,27 +70,72 @@ impl Consts {
         at
     }
 
-    /// The way to tell this effect something with these inputs the same each time.
-    fn tell(&mut self, effect: u32, known: Vec<(u16, ssa::Const)>, texts: &Texts) -> i32 {
-        let key = (effect, known);
-        if let Some(&at) = self.tell_at.get(&key) {
-            return at;
-        }
-        let given = |&(place, of): &(u16, ssa::Const)| {
-            let given = match of {
-                ssa::Const::Zero => Given::Zero,
-                ssa::Const::Int(value) => Given::Int(value),
-                ssa::Const::Num(bits) => Given::Num(f64::from_bits(bits)),
-                ssa::Const::Bool(is) => Given::Bool(is),
-                ssa::Const::Text(at) => Given::Text(self.text(texts.get(at)) as u32),
-            };
-            (place, given)
+    /// The way to do this `Tell` with these values, and those that need a register. What is known goes into the table, and what says no more
+    /// than nothing is left out.
+    fn tell(
+        &mut self,
+        tables: &Tables,
+        at: usize,
+        func: &ssa::Func,
+        from: &[V],
+        texts: &Texts,
+    ) -> (i32, Vec<V>) {
+        let tell = &tables.tells[at];
+        let (to, thing) = match tell.to {
+            Whom::Effect(at) => (To::Effect(at as u32), told::thing(&tables.effects[at].name)),
+            Whom::Start(at) => (To::Start(at as u32), None),
         };
-        let given = key.1.iter().map(given).collect();
-        self.tells.push(Tell { effect, given });
+        let (mut from, mut row, mut inputs) = (from.iter(), vec![], vec![]);
+        let mut before = None;
+        for &(at, said) in &tell.inputs {
+            let (ty, says) = match said {
+                Said::Start(start) => (INT, Says::Start(start as u32)),
+                Said::Value(ty) => {
+                    let v = *from.next().expect("each has a value");
+                    match func.as_const(v) {
+                        Some(of) => (ty, Says::Known(of)),
+                        None => {
+                            row.push(v);
+                            (ty, Says::Row)
+                        }
+                    }
+                }
+            };
+            let nothing = match says {
+                Says::Known(ssa::Const::Text(text)) => texts.get(text).is_empty(),
+                Says::Known(of) => of.is_zero(),
+                Says::Row | Says::Start(_) => false,
+            };
+            if nothing && thing.is_some_and(|it| it.may_leave_out(at, before)) {
+                continue;
+            }
+            before = Some(at);
+            inputs.push((at, ty, says));
+        }
+        let key = (to, inputs);
+        if let Some(&at) = self.tell_at.get(&key) {
+            return (at, row);
+        }
+        let inputs = key.1.iter().map(|&(at, ty, says)| Input {
+            at,
+            ty,
+            given: match says {
+                Says::Row => None,
+                Says::Start(at) => Some(Given::Start(at)),
+                Says::Known(of) => Some(match of {
+                    ssa::Const::Zero => Given::Zero,
+                    ssa::Const::Int(value) => Given::Int(value),
+                    ssa::Const::Num(bits) => Given::Num(f64::from_bits(bits)),
+                    ssa::Const::Bool(is) => Given::Bool(is),
+                    ssa::Const::Text(at) => Given::Text(self.text(texts.get(at)) as u32),
+                }),
+            },
+        });
+        let inputs = inputs.collect();
+        self.tells.push(Tell { to, inputs });
         let at = self.tells.len() as i32 - 1;
         self.tell_at.insert(key, at);
-        at
+        (at, row)
     }
 }
 
@@ -222,7 +278,7 @@ impl Chosen {
         self.code.lows.iter().flat_map(|low| match low.k {
             K::Func(id) | K::Made(id) => vec![id],
             K::Number(at) => tables.funcs(low.op, at as usize),
-            K::Tell { effect, .. } => tables.funcs(low.op, effect),
+            K::Tell { of, .. } => tables.funcs(low.op, of),
             // It calls none that nothing makes a value of.
             K::Values(_) | K::Block(_) => vec![],
         })
@@ -570,7 +626,10 @@ fn used_entries(
     let states = after_needs(&states, |at| reads(tables.states[at].first));
     let tells = used(&[Op::Tell]);
     let mut effects = used(&[Op::Ask]);
-    effects.extend(tells.iter().map(|&at| module.tells[at].effect as usize));
+    effects.extend(tells.iter().filter_map(|&at| match module.tells[at].to {
+        To::Effect(effect) => Some(effect as usize),
+        To::Start(_) => None,
+    }));
     effects.sort_unstable();
     effects.dedup();
     let groups = used(&[Op::Together]);
@@ -660,8 +719,19 @@ fn used_entries(
         .iter()
         .map(|&at| {
             let mut tell = module.tells[at].clone();
-            let new = effects.binary_search(&(tell.effect as usize));
-            tell.effect = new.expect("each that is told something is there") as u32;
+            let place = |all: &[usize], at: u32| {
+                let place = all.iter().position(|&it| it == at as usize);
+                place.expect("whatever a `Tell` names is there") as u32
+            };
+            tell.to = match tell.to {
+                To::Effect(at) => To::Effect(place(&effects, at)),
+                To::Start(at) => To::Start(place(&starts, at)),
+            };
+            for input in &mut tell.inputs {
+                if let Some(Given::Start(at)) = &mut input.given {
+                    *at = place(&starts, *at);
+                }
+            }
             tell
         })
         .collect();
@@ -754,6 +824,8 @@ fn used_types(
     for effect in &module.effects {
         left.extend(effect.inputs.iter().chain(&effect.results));
     }
+    let told = module.tells.iter().flat_map(|tell| &tell.inputs);
+    left.extend(told.map(|input| input.ty));
     left.extend(module.shapes.iter().flat_map(|shape| &shape.slots));
     let mut kinds: Vec<u16> = module.states.iter().map(|state| state.scope).collect();
     // The others leave a scope in a register.
@@ -891,6 +963,9 @@ fn used_types(
         for of in &mut shape.slots {
             *of = ty(*of);
         }
+    }
+    for input in module.tells.iter_mut().flat_map(|tell| &mut tell.inputs) {
+        input.ty = ty(input.ty);
     }
     for effect in &mut module.effects {
         for of in effect.inputs.iter_mut().chain(&mut effect.results) {

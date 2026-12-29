@@ -1,9 +1,8 @@
 //! Values in a recording: as text, by their types, and without what is private.
 
 use drip_code::border::Value;
-use drip_code::needs::{hidden, without_marks};
+use drip_code::needs::hidden;
 use drip_code::{Checked, Type};
-use drip_engine::live::Views;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -71,17 +70,26 @@ impl Kinds {
     }
 
     /// What a function of the app takes that a native view or an `on` in a view calls.
-    pub fn call(&self, start: &str) -> Option<Slots> {
-        let types = self.calls.get(without_marks(start))?;
-        Some((types.clone(), hidden(start).unwrap_or_default()))
+    pub fn call(&self, start: &str, marks: &str) -> Option<Slots> {
+        let types = self.calls.get(start)?;
+        Some((types.clone(), hidden(marks).unwrap_or_default()))
     }
 
     /// What an event of a plugin brings, by an `on` of a file or one in a view that is there. Several values are one record in a view.
-    pub fn event(&self, views: &Views, event: &str, count: usize) -> Option<Slots> {
+    /// `hearer` gives the start of such a one, and its marks.
+    pub fn event<'a>(
+        &self,
+        event: &str,
+        count: usize,
+        hearer: impl FnOnce() -> Option<(&'a str, &'a str)>,
+    ) -> Option<Slots> {
         if let Some(own) = self.events.get(event) {
             return Some(own.clone());
         }
-        let (types, hides) = self.call(views.hearer(event)?)?;
+        let (types, hides) = {
+            let (start, marks) = hearer()?;
+            self.call(start, marks)?
+        };
         match (count, &types[..]) {
             (0 | 1, _) => Some((types, hides)),
             (_, &[one]) if let Type::Record(record) = self.inside(one) => {

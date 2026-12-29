@@ -6,6 +6,7 @@
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, More, Rest, Row, Source, Start, State, Value,
 };
+use drip_code::told;
 use drip_code::views::{Draws, Held, Told};
 use drip_code::{
     Checked, Field, Func, Is, Op, Place, Record, Scope, ScopeState, Shape, Type, check,
@@ -479,7 +480,7 @@ impl Toy {
                         })
                     });
                     let effect = self.name(what.name());
-                    engine.tells(effect, &mut std::iter::once(input));
+                    engine.tells(effect, &mut std::iter::once((told::go::SCREEN, input)));
                 }
                 Ins::Quit => return Rest::Stopped,
             }
@@ -491,7 +492,7 @@ impl Toy {
         let (version, view) = match *draw {
             Draw::Names(view) => {
                 let effect = self.name(&format!("view {view}"));
-                return engine.tells(effect, &mut std::iter::once(Told::Int(0)));
+                return engine.tells(effect, &mut std::iter::once((told::SITE, Told::Int(0))));
             }
             Draw::View(version, view) => (version, view),
         };
@@ -504,7 +505,10 @@ impl Toy {
             }
         }
         let name = format!("page {}", view.name);
-        let text = [Told::Int(-1), Told::Nil, Told::Text(&name)];
+        let text = [
+            (told::SITE, Told::Int(-1)),
+            (told::text::VALUE, Told::Text(&name)),
+        ];
         engine.tells(self.name("draw.text"), &mut text.into_iter());
         for &func in &view.buttons {
             let held = Told::Held(Held {
@@ -512,7 +516,11 @@ impl Toy {
                 value: func.into(),
             });
             let name = format!("button {func}");
-            let button = [Told::Int(func.into()), held, Told::Text(&name)];
+            let button = [
+                (told::SITE, Told::Int(func.into())),
+                (told::button::LABEL, Told::Text(&name)),
+                (told::button::RUN, held),
+            ];
             engine.tells(self.name("draw.button"), &mut button.into_iter());
         }
     }

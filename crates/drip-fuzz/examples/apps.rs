@@ -34,13 +34,14 @@ struct Listener<'a, E> {
 }
 
 impl<E: Engine> Hears for Listener<'_, E> {
-    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        let inputs = inputs.map(|input| match input {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
+        let inputs = inputs.map(|(_, input)| match input {
             Told::Nil => text(&Value::Nil),
             Told::Int(n) => text(&Value::Int(n)),
             Told::Num(x) => text(&Value::Num(x)),
             Told::Bool(b) => text(&Value::Bool(b)),
             Told::Text(it) => text(&Value::Text(it.into())),
+            Told::Start(name) => text(&Value::Int(name.into())),
             Told::Held(_) => "held".into(),
         });
         self.told.push((effect, inputs.collect()));

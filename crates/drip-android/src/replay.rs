@@ -313,8 +313,8 @@ impl Recorder {
                 let functions = live.views.functions(node);
                 // One from before, which nobody hears.
                 let which = functions.iter().position(|it| it.0 == number)?;
-                let start = live.vm.text(functions[which].1);
-                let (types, hides) = self.kinds.call(start)?;
+                let (_, start, marks) = &functions[which];
+                let (types, hides) = self.kinds.call(live.vm.text(*start), marks)?;
                 _ = write!(line.rest, " {which}");
                 put_all(&mut line.rest, &self.kinds, &types, &hides, &values);
             }
@@ -402,7 +402,11 @@ impl Recorder {
                     News::Wakes { most, .. } => format!("wakes {event} {}", most.as_millis()),
                     _ => format!("happened {event}"),
                 };
-                match self.kinds.event(&live.views, event, inputs.len()) {
+                let hearer = || {
+                    let (start, marks) = live.views.hearer(event)?;
+                    Some((live.vm.text(start), marks))
+                };
+                match self.kinds.event(event, inputs.len(), hearer) {
                     Some((types, hides)) => put_all(&mut line, &self.kinds, &types, &hides, inputs),
                     // Nothing says what is private in it.
                     None => line += &" hidden".repeat(inputs.len()),

@@ -2,7 +2,7 @@ use crate::host::Now;
 use crate::states::{Flow, State, give_away};
 use crate::{
     Effect, Exported, Func, Given, Ins, Is, Module, Of, Op, REGISTERS, Scope, ScopeState, Shape,
-    Source, Start, Tell, Type, Values, Was,
+    Source, Start, Tell, To, Type, Values, Was,
 };
 use std::collections::HashSet;
 
@@ -284,25 +284,50 @@ fn kind(m: &Module, at: usize, scope: &Scope) -> Rule {
 }
 
 fn tell(m: &Module, tell: &Tell) -> Rule {
-    let effect = m.effects.get(tell.effect as usize);
-    let effect = effect.ok_or("it tells an unknown effect something")?;
-    need(effect.tells, "it tells something to an effect that answers")?;
-    let places = tell.given.windows(2).all(|two| two[0].0 < two[1].0);
-    need(places, "what is told isn't in order")?;
-    tell.given.iter().try_for_each(|&(at, given)| {
-        let ty = effect.inputs.get(usize::from(at));
-        let ty = m.types[usize::from(*ty.ok_or("an effect has no such input")?)];
-        need(
-            match given {
-                Given::Zero => true,
-                Given::Int(_) => ty == Type::Int,
-                Given::Num(_) => ty == Type::Num,
-                Given::Bool(_) => ty == Type::Bool,
-                Given::Text(text) => ty == Type::Text && (text as usize) < m.texts.len(),
-            },
-            "an input that is the same each time has another type",
-        )
-    })
+    let order = tell.inputs.windows(2).all(|two| two[0].at < two[1].at);
+    need(order, "what is told isn't in order")?;
+    for input in &tell.inputs {
+        let ty = m.types.get(usize::from(input.ty));
+        let ty = *ty.ok_or("it tells something of an unknown type")?;
+        let fits = input.given.is_none_or(|given| match given {
+            Given::Zero => true,
+            Given::Int(_) => ty == Type::Int,
+            Given::Num(_) => ty == Type::Num,
+            Given::Bool(_) => ty == Type::Bool,
+            Given::Text(at) => ty == Type::Text && (at as usize) < m.texts.len(),
+            Given::Start(at) => ty == Type::Int && (at as usize) < m.starts.len(),
+        });
+        need(fits, "an input that is the same each time has another type")?;
+    }
+    match tell.to {
+        To::Effect(at) => {
+            let effect = m.effects.get(at as usize);
+            let effect = effect.ok_or("it tells an unknown effect something")?;
+            need(effect.tells, "it tells something to an effect that answers")
+        }
+        To::Start(at) => {
+            let start = m.starts.get(at as usize);
+            let start = start.ok_or("it tells an unknown start something")?;
+            let f = func(m, start.func)?;
+            need(
+                !start.after && !start.every,
+                "a function that runs by itself is told something",
+            )?;
+            let own = &f.regs[usize::from(f.inside)..usize::from(f.inputs)];
+            let site = usize::from(tell.inputs.first().is_some_and(|it| it.at == 0));
+            let (site, told) = tell.inputs.split_at(site);
+            need(
+                site.iter()
+                    .all(|it| m.types[usize::from(it.ty)] == Type::Int),
+                "the number for the engine is no Int",
+            )?;
+            let fits = told.len() == own.len()
+                && (told.iter().zip(own).zip(1..)).all(|((it, &ty), at)| {
+                    it.at == at && m.types[usize::from(it.ty)] == m.types[usize::from(ty)]
+                });
+            need(fits, "a start is told other inputs than its function has")
+        }
+    }
 }
 
 fn func(m: &Module, k: u32) -> Rule<&Func> {
@@ -464,8 +489,8 @@ fn asked(m: &Module, effect: &Effect) -> Rule {
     let known = all.copied().all(|t| usize::from(t) < m.types.len());
     need(known, "an effect has an unknown type")?;
     need(effect.results.len() <= 8, "more than 8 results")?;
-    let quiet = !effect.tells || effect.results.is_empty();
-    need(quiet, "an effect that only tells has results")
+    let quiet = !effect.tells || (effect.inputs.is_empty() && effect.results.is_empty());
+    need(quiet, "an effect that only tells has inputs or results")
 }
 
 fn start(m: &Module, start: &Start) -> Rule {
@@ -1154,7 +1179,7 @@ mod tests {
     use super::*;
     use crate::Place;
     use crate::states::NOT_SET;
-    use crate::{Case, Field, FuncCase, OPS, Part, Record, Row, Was};
+    use crate::{Case, Field, FuncCase, Input, OPS, Part, Record, Row, Was};
 
     fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
         Ins { op, a, b, c, k }
@@ -1246,6 +1271,10 @@ mod tests {
         ]
     }
 
+    fn told(at: u16, ty: u16, given: Option<Given>) -> Input {
+        Input { at, ty, given }
+    }
+
     /// How many functions there are in `with`.
     const FUNCS: u32 = 8;
 
@@ -1315,14 +1344,19 @@ mod tests {
                 Effect {
                     name: "draw.text".into(),
                     tells: true,
-                    inputs: vec![0, 3, 2, 4],
+                    inputs: vec![],
                     results: vec![],
                 },
             ],
             // Only the Text and the list are in registers.
             tells: vec![Tell {
-                effect: 1,
-                given: vec![(0, Given::Int(7)), (2, Given::Bool(true))],
+                to: To::Effect(1),
+                inputs: vec![
+                    told(0, 0, Some(Given::Int(7))),
+                    told(1, 3, None),
+                    told(5, 2, Some(Given::Bool(true))),
+                    told(300, 4, None),
+                ],
             }],
             starts: vec![Start {
                 name: "sign_in".into(),
@@ -2484,46 +2518,103 @@ mod tests {
         let mut m = with(ins(Op::Tell, TELL, 0, 0, 0));
         m.funcs[0].pauses = false;
         assert!(check(m.clone()).is_ok());
-        m.effects[1].results = vec![0];
-        assert_eq!(why(m), "an effect that only tells has results");
+        let quiet = "an effect that only tells has inputs or results";
+        let mut gives = m.clone();
+        gives.effects[1].results = vec![0];
+        assert_eq!(why(gives), quiet);
+        m.effects[1].inputs = vec![0];
+        assert_eq!(why(m), quiet);
         let m = with(ins(Op::Ask, TELL, 0, 0, 1));
         assert_eq!(why(m), "it waits for an effect that only tells");
     }
 
+    /// Why a module with this `Tell` isn't good, when nothing uses it.
+    fn telling(to: To, inputs: &[Input]) -> Option<&'static str> {
+        let mut m = with(ins(Op::Jump, 0, 0, 0, NEXT));
+        let inputs = inputs.to_vec();
+        m.tells[0] = Tell { to, inputs };
+        check(m).err().map(|refused| refused.why)
+    }
+
     #[test]
-    fn what_is_told_each_time_fits_the_effect() {
-        let given = |given: &[(u16, Given)]| {
+    fn what_is_told_has_a_number_and_a_type() {
+        let of = |inputs: &[Input]| telling(To::Effect(1), inputs);
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[told(0, 3, None), told(u16::MAX, 4, None)]), None);
+        let order = Some("what is told isn't in order");
+        assert_eq!(of(&[told(1, 0, None), told(1, 0, None)]), order);
+        assert_eq!(of(&[told(1, 0, None), told(0, 0, None)]), order);
+        let unknown = Some("it tells something of an unknown type");
+        assert_eq!(of(&[told(1, 99, None)]), unknown);
+        assert_eq!(of(&[told(1, 99, Some(Given::Zero))]), unknown);
+        // By the types of the module: Int, Num, Bool, Text, and a list.
+        let good = [
+            (0, Given::Int(1)),
+            (1, Given::Num(1.0)),
+            (2, Given::Bool(true)),
+            (3, Given::Text(0)),
+            (0, Given::Start(0)),
+        ];
+        let other = Some("an input that is the same each time has another type");
+        for (own, given) in good {
+            for ty in 0..5 {
+                let fits = if ty == own { None } else { other };
+                assert_eq!(of(&[told(0, ty, Some(given))]), fits, "{given:?} as {ty}");
+                assert_eq!(of(&[told(0, ty, Some(Given::Zero))]), None);
+            }
+        }
+        assert_eq!(of(&[told(0, 3, Some(Given::Text(1)))]), other);
+        assert_eq!(of(&[told(0, 0, Some(Given::Start(1)))]), other);
+    }
+
+    #[test]
+    fn it_tells_somebody_who_listens() {
+        let to = |to| telling(to, &[]);
+        let answers = Some("it tells something to an effect that answers");
+        assert_eq!(to(To::Effect(0)), answers);
+        let unknown = Some("it tells an unknown effect something");
+        assert_eq!(to(To::Effect(2)), unknown);
+        let unknown = Some("it tells an unknown start something");
+        assert_eq!(to(To::Start(1)), unknown);
+    }
+
+    #[test]
+    fn a_start_is_told_what_its_function_takes() {
+        // Inside a scope, with an Int and a Text.
+        let of = |inputs: &[Input]| {
             let mut m = with(ins(Op::Jump, 0, 0, 0, NEXT));
-            m.tells[0].given = given.to_vec();
+            m.starts[0].func = m.funcs.len() as u32;
+            m.funcs.push(Func {
+                inputs: 3,
+                lent: vec![false; 3],
+                results: vec![],
+                regs: vec![11, 0, 3],
+                code: vec![ins(Op::Ret, 0, 0, 0, 0)],
+                pauses: false,
+                sets: false,
+                inside: true,
+            });
+            let inputs = inputs.to_vec();
+            let to = To::Start(0);
+            m.tells[0] = Tell { to, inputs };
             check(m).err().map(|refused| refused.why)
         };
-        assert_eq!(given(&[]), None);
-        assert_eq!(given(&[(1, Given::Text(0)), (3, Given::Zero)]), None);
-        assert_eq!(given(&[0, 1, 2, 3].map(|at| (at, Given::Zero))), None);
-        let order = Some("what is told isn't in order");
-        assert_eq!(given(&[(1, Given::Zero), (1, Given::Zero)]), order);
-        assert_eq!(given(&[(1, Given::Zero), (0, Given::Zero)]), order);
-        let none = Some("an effect has no such input");
-        assert_eq!(given(&[(4, Given::Zero)]), none);
-        let other = Some("an input that is the same each time has another type");
+        let (int, text) = (told(1, 0, None), told(2, 3, Some(Given::Text(0))));
+        assert_eq!(of(&[int, text]), None);
+        assert_eq!(of(&[told(0, 0, Some(Given::Int(4))), int, text]), None);
+        let site = Some("the number for the engine is no Int");
+        assert_eq!(of(&[told(0, 3, None), int, text]), site);
+        let other = Some("a start is told other inputs than its function has");
         for bad in [
-            (0, Given::Num(1.0)),
-            (0, Given::Bool(true)),
-            (0, Given::Text(0)),
-            (1, Given::Int(1)),
-            (1, Given::Text(1)),
-            (2, Given::Int(1)),
-            (3, Given::Text(0)),
+            &[][..],
+            &[int],
+            &[text],
+            &[int, text, told(3, 0, None)],
+            &[int, told(2, 0, None)],
+            &[int, told(3, 3, None)],
         ] {
-            assert_eq!(given(&[bad]), other, "{bad:?}");
+            assert_eq!(of(bad), other, "{bad:?}");
         }
-        let of = |effect| {
-            let mut m = with(ins(Op::Jump, 0, 0, 0, NEXT));
-            m.tells[0].effect = effect;
-            why(m)
-        };
-        assert_eq!(of(0), "it tells something to an effect that answers");
-        assert_eq!(of(2), "it tells an unknown effect something");
     }
 
     #[test]

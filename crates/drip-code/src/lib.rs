@@ -180,6 +180,7 @@ pub mod needs;
 pub mod pack;
 pub mod settings;
 mod states;
+pub mod told;
 pub mod views;
 
 pub use bytes::{FORMAT, OPS, decode, encode, is_older};
@@ -752,20 +753,40 @@ pub struct Part {
 pub struct Effect {
     /// With the web addresses that it may reach, when it has to do with those: see [`needs`].
     pub name: String,
-    /// The engine only hears of it, in the middle of a run: a part of a screen, or `go`. It has no results, and asking for it is no pause.
+    /// Somebody only hears of it, in the middle of a run: a part of a screen, or `go`. Telling it is no pause. It has no results, and what
+    /// it gets is in each [`Tell`].
     pub tells: bool,
     pub inputs: Vec<u16>,
     /// At most 8. A `T!` is whether it failed, then the error, then the value.
     pub results: Vec<u16>,
 }
 
-/// One way to tell an effect something. The inputs that are the same each time are in here, and the others in registers.
+/// One way to tell something. The inputs that are the same each time are in here, and the others in registers.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Tell {
-    /// Index in [`Module::effects`]. It [tells](Effect::tells).
-    pub effect: u32,
-    /// The places of these inputs among all of the effect, in their order.
-    pub given: Vec<(u16, Given)>,
+    pub to: To,
+    /// In the order of their numbers, each at most once.
+    pub inputs: Vec<Input>,
+}
+
+/// Who a [`Tell`] is for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum To {
+    /// Index in [`Module::effects`]. It [tells](Effect::tells). For the engine, [`told`] says which inputs there are. A plugin has the first
+    /// one at 0.
+    Effect(u32),
+    /// Index in [`Module::starts`]: the engine begins it, now or later, such as for a view of the app. The inputs of its function are at 1
+    /// and after it, all of them. At 0 there can be an `Int` that is for the engine alone.
+    Start(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Input {
+    /// Its number, by which it's known.
+    pub at: u16,
+    pub ty: u16,
+    /// What it is each time. Without it, it's in the next register.
+    pub given: Option<Given>,
 }
 
 /// An input that is the same each time.
@@ -778,6 +799,8 @@ pub enum Given {
     Bool(bool),
     /// Index in [`Module::texts`].
     Text(u32),
+    /// Index in [`Module::starts`], where an `Int` is. Whoever hears it gets the name.
+    Start(u32),
 }
 
 /// A function that the engine can start as a task: an event, a fetch or a `single fn`.
@@ -922,14 +945,11 @@ impl Module {
                 }
             }
             Op::Tell => {
-                let tell = self.tells.get(k)?;
-                let mut given = tell.given.iter().map(|it| usize::from(it.0)).peekable();
-                let inputs = types(&self.effects.get(tell.effect as usize)?.inputs);
-                let inputs = inputs.into_iter().enumerate();
-                let own = inputs.filter(|(at, _)| given.next_if_eq(at).is_none());
+                let inputs = self.tells.get(k)?.inputs.iter();
+                let own = inputs.filter(|it| it.given.is_none());
                 Row {
                     results: Vec::new(),
-                    inputs: own.map(|it| it.1).collect(),
+                    inputs: own.map(|it| self.types[usize::from(it.ty)]).collect(),
                 }
             }
             Op::Together => {
@@ -957,12 +977,15 @@ impl Module {
         })
     }
 
-    /// Which effect an `Ask` or a `Tell` is for. Nothing for another instruction.
+    /// Which effect an `Ask` or a `Tell` is for. Nothing for another instruction, and for a `Tell` that is for a start.
     pub fn asks(&self, ins: Ins) -> Option<usize> {
         let k = usize::try_from(ins.k).ok()?;
         match ins.op {
             Op::Ask => Some(k),
-            Op::Tell => Some(self.tells.get(k)?.effect as usize),
+            Op::Tell => match self.tells.get(k)?.to {
+                To::Effect(effect) => Some(effect as usize),
+                To::Start(_) => None,
+            },
             _ => None,
         }
     }

@@ -13,85 +13,17 @@ use crate::layout::{
     Rest, Role, Saying, ShaderFill, ShaderTrack, ShaderUniform, Size, Style, TextAlign, Values,
     Way, Ways, fits, hears,
 };
-use drip_code::views::{Draws, Told, named, number_of};
+use drip_code::told::{self, field};
+use drip_code::views::{Draws, named, number_of};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Where the inputs of a field are.
-const VALUE: usize = 2;
-const KEYBOARD: usize = 3;
-const HINT: usize = 4;
-const SECRET: usize = 5;
-/// Whether the app gave it a `submit`, a `leave` and a `focus`. Each is true or not, after all other inputs.
-pub(super) const SUBMITS: usize = 18;
-pub(super) const LEAVES: usize = 19;
-pub(super) const FOCUSES: usize = 20;
-const PURPOSE: usize = 6;
-const MOST: usize = 7;
-const CORRECTS: usize = 8;
-const CAPITALS: usize = 9;
-const ENTER: usize = 10;
-const IS_DISABLED: usize = 11;
-pub(super) const AUTOFOCUS: usize = 12;
-const ABOUT: usize = 13;
-
-/// Where a scroll and a list have the number that something follows them by.
-const SCROLL_NUMBER: usize = 3;
-const LIST_NUMBER: usize = 5;
-/// The number that something finds a `slip` by, and how far it goes. Then, in `of` of its part, that it was away.
-const SLIP_NUMBER: usize = 1;
-const SLIP_HEIGHT: usize = 2;
+/// In `of` of a `slip`: it was away.
 const AWAY: u32 = 1;
-/// Which rows of a list stay at the top, as words.
-pub(super) const STAYS: usize = 6;
-/// Which slot of each list item holds its key for `scroll.show`.
-pub(super) const LIST_KEY_SLOT: usize = STAYS + 1;
-
-/// Whether something that lies over the screen stands next to the part before it, and how dark its shade is.
-const BESIDE: usize = 3;
-const SHADE_ALPHA: usize = 4;
-
-/// Where a button says that it's off, and what a screen reader calls it.
-const IS_OFF: usize = 3;
-const CALLED: usize = 4;
-
-/// The words of a text and a link, and the name of an action.
-const WORDS: usize = 2;
-/// The start for the block of a `tap_at`, after the block.
-pub(super) const SPOT: usize = 3;
-
-/// The start that calls the two functions of an `arranged`, which come before it.
-pub(super) const ARRANGES: usize = 4;
-/// Where a `canvas` has its function and the start that calls it.
-pub(super) const CANVAS_DRAW: usize = 3;
-pub(super) const PAINTS: usize = 4;
-/// Where a `labels` has its function and the start that calls it.
-pub(super) const LABELS_AT: usize = 2;
-pub(super) const ANCHORS: usize = 3;
-
-/// Whether a text is bold.
-const BOLD: usize = 3;
-
-/// Where the inputs of `counting` are. The digits and `from` have before them whether they are there.
-const COUNT_VALUE: usize = 2;
-const PERCENT: usize = 3;
-const DIGITS: usize = 4;
-const FROM: usize = 6;
-const COUNT_BOLD: usize = 8;
-/// What `counting_words` gives.
-const COUNT_WORDS: usize = 9;
 
 /// A `counting` that has shown a number counts to the next one, and one that comes back or into sight shows it at once.
 const COUNTS: u32 = 0;
 pub(super) const RESTS: u32 = 1;
-
-/// Where the inputs of `says` are.
-const ROLE: usize = 2;
-const LABEL: usize = 3;
-const SAID: usize = 4;
-const ON: usize = 5;
-const OFF: usize = 6;
-const LIVE: usize = 7;
 
 /// Those of docs/screen.md, in the order of the cases of `Role`.
 const ROLES: [Role; 11] = [
@@ -159,32 +91,12 @@ const ENTERS: [Enter; 6] = [
     Enter::Send,
 ];
 
-/// What is in the slots of a native view that come after this: a line for each, with the start that calls it when it's a function.
-pub(super) const STARTS: usize = 3;
-
-/// How many inputs a part has before what is written of its look. The first two are the site and the look.
-fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
-    match means {
-        Means::Phone | Means::PhoneHolder => {
-            STARTS + 1 + tale.text(line, STARTS).matches('\n').count()
-        }
-        Means::Text | Means::Link | Means::Icon => 4,
-        Means::Image => 5,
-        Means::Counting => COUNT_WORDS + 1,
-        Means::Zoom | Means::Space | Means::Tap | Means::Hold | Means::Themed | Means::Dressed => 3,
-        Means::Above => SHADE_ALPHA + 1,
-        Means::Holder(Kind::Grid(_)) => 3,
-        Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
-        Means::Pages => 10,
-        Means::Arranged => ARRANGES + 1,
-        Means::Canvas => PAINTS + 1,
-        Means::Labels => ANCHORS + 1,
-        Means::Button => 6,
-        Means::List => LIST_KEY_SLOT + 1,
-        Means::Input => FOCUSES + 1,
-        _ => 2,
-    }
-}
+/// What a text, a button and a link say has the same number.
+const WORDS: u16 = told::text::VALUE;
+const _: () = assert!(told::button::LABEL == WORDS && told::link::LABEL == WORDS);
+/// So have the names of an icon and an image, and what a screen reader says about them.
+const _: () =
+    assert!(told::icon::NAME == told::image::FROM && told::icon::ABOUT == told::image::ABOUT);
 
 fn part_name(means: Means) -> &'static str {
     match means {
@@ -360,7 +272,7 @@ impl Views {
         let mut used = Vec::new();
         for view in self.all.iter().flatten() {
             for part in view.parts.iter().filter(|it| it.means == Means::Themed) {
-                let words = view.tale.text(part.line as usize, 2);
+                let words = view.tale.text(part.line as usize, told::themed::THEME);
                 used.push(self.looks.number(words));
             }
         }
@@ -471,32 +383,29 @@ impl Views {
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
         let mut own = Set::NOTHING;
-        let (shared_key, mark_key) = looks.read(
-            &mut tale.inputs(line).skip(inputs(tale, line, part.means)),
-            &mut own,
-        );
+        let (shared_key, mark_key) = looks.read(tale.inputs(line, told::LOOKS), &mut own);
         if let Some(mark_key) = mark_key {
             self.part_marks.insert(part.node, mark_key);
         } else {
             self.part_marks.remove(&part.node);
         }
         let kind = match part.means {
-            Means::Dressed => tale.int(line, 2),
+            Means::Dressed => tale.int(line, told::around::PART),
             means => number_of(part_name(means)),
         };
-        let name = tale.int(line, 1);
+        let name = tale.int(line, told::NAMED);
         let mut now = looks.now | worn.when;
         let on = |is: bool, bit| if is { bit } else { 0 };
         if part.means == Means::Input {
-            now |= on(tale.is_true(line, IS_DISABLED), DISABLED);
+            now |= on(tale.is_true(line, told::input::DISABLED), DISABLED);
         }
         now |= on(self.lit.contains(&part.node), FOCUSED);
         if part.means == Means::Button {
-            now |= on(tale.is_true(line, IS_OFF), DISABLED);
+            now |= on(tale.is_true(line, told::button::DISABLED), DISABLED);
         }
         if let Some(says) = says(view, part) {
-            now |= on(tale.is_true(says, ON), SELECTED);
-            now |= on(tale.is_true(says, OFF), DISABLED);
+            now |= on(tale.is_true(says, told::says::ON), SELECTED);
+            now |= on(tale.is_true(says, told::says::DISABLED), DISABLED);
         }
         let of = |looks: &Looks, now| {
             // What is written here counts first, then what the behaviours say, and then the look of the part.
@@ -508,20 +417,20 @@ impl Views {
         let (set, pressed) = (of(looks, now), of(looks, now | PRESSED));
         let mut inside = Worn {
             theme: worn.theme,
-            ink: set.int("ink").unwrap_or(worn.ink),
-            font: set.got("font").or(worn.font),
+            ink: set.int(field::INK).unwrap_or(worn.ink),
+            font: set.got(field::FONT).or(worn.font),
             when: now & (SELECTED | DISABLED),
             symbol: worn.symbol
-                || ["width", "height"]
+                || [field::WIDTH, field::HEIGHT]
                     .iter()
-                    .all(|it| matches!(set.size(it), Some(Size::Fixed(size)) if size < SYMBOL)),
+                    .all(|&it| matches!(set.size(it), Some(Size::Fixed(size)) if size < SYMBOL)),
         };
         if part.means == Means::Themed {
             // Nothing from the theme around it goes on inside.
-            inside = Worn::of(looks.number(tale.text(line, 2)));
+            inside = Worn::of(looks.number(tale.text(line, told::themed::THEME)));
         }
         if part.means == Means::Canvas {
-            let about = tale.text(line, 2);
+            let about = tale.text(line, told::canvas::ABOUT);
             let good = if about.is_empty() {
                 tree.set_says(part.node, None)
             } else {
@@ -549,12 +458,12 @@ impl Views {
         let font_scale = if inside.symbol { 1.0 } else { self.font_scale };
         match part.means {
             Means::Holder(Kind::Grid(_)) => {
-                let columns = tale.int(line, 2).clamp(1, 1000) as u16;
+                let columns = tale.int(line, told::grid::COLUMNS).clamp(1, 1000) as u16;
                 let kind = Kind::Grid(Columns::Count(columns));
                 tree.set_kind(part.node, kind).expect("it's a grid");
             }
             Means::Holder(Kind::Scroll { .. }) => {
-                let across = tale.is_true(line, 2);
+                let across = tale.is_true(line, told::scroll::ACROSS);
                 let kind = Kind::Scroll { across };
                 tree.set_kind(part.node, kind).expect("it's a scroll");
             }
@@ -576,39 +485,39 @@ impl Views {
         let mut values = Values {
             pad: [
                 [
-                    looks.space(worn.theme, &set, "pad_start"),
-                    looks.space(worn.theme, &set, "pad_end"),
+                    looks.space(worn.theme, &set, field::PAD_START),
+                    looks.space(worn.theme, &set, field::PAD_END),
                 ],
                 [
-                    looks.space(worn.theme, &set, "pad_top"),
-                    looks.space(worn.theme, &set, "pad_bottom"),
+                    looks.space(worn.theme, &set, field::PAD_TOP),
+                    looks.space(worn.theme, &set, field::PAD_BOTTOM),
                 ],
             ],
-            gap: looks.space(worn.theme, &set, "gap"),
-            size: ["width", "height"].map(|it| set.size(it).unwrap_or(usual)),
-            smallest: ["least_width", "least_height"]
+            gap: looks.space(worn.theme, &set, field::GAP),
+            size: [field::WIDTH, field::HEIGHT].map(|it| set.size(it).unwrap_or(usual)),
+            smallest: [field::LEAST_WIDTH, field::LEAST_HEIGHT]
                 .map(|it| looks.space(worn.theme, &set, it).max(0.0)),
-            largest: ["most_width", "most_height"].map(|it| {
+            largest: [field::MOST_WIDTH, field::MOST_HEIGHT].map(|it| {
                 if set.got(it).is_some() {
                     looks.space(worn.theme, &set, it).max(0.0)
                 } else {
                     f32::INFINITY
                 }
             }),
-            align: set.align("align"),
+            align: set.align(field::ALIGN),
             justify: set.justify(),
         };
-        if part.means == Means::Button && set.got("align").is_none() {
+        if part.means == Means::Button && set.got(field::ALIGN).is_none() {
             values.align = Some(Align::Centre);
         }
-        if part.means == Means::Space
-            && let Told::Num(size) = tale.input(line, 2)
-            && size != 0.0
-        {
-            values.size = [Size::Fixed(size as f32); 2];
+        if part.means == Means::Space {
+            let size = tale.num(line, told::space::SIZE);
+            if size != 0.0 {
+                values.size = [Size::Fixed(size as f32); 2];
+            }
         }
         tree.set_values(part.node, values).expect("it's there");
-        let motion = transition_motion(tree, set.got("transition"));
+        let motion = transition_motion(tree, set.got(field::TRANSITION));
         tree.set_motion(part.node, motion).expect("it's there");
         let way = |name| match set.int(name) {
             Some(1) if now & LESS_MOTION == 0 => Way::Fade,
@@ -617,8 +526,8 @@ impl Views {
             _ => Way::None,
         };
         let mut ways = Ways {
-            enter: way("enter"),
-            exit: way("exit"),
+            enter: way(field::ENTER),
+            exit: way(field::EXIT),
             motion: 0,
         };
         if ways != Ways::default() {
@@ -631,7 +540,7 @@ impl Views {
         tree.set_ways(part.node, ways).expect("it's there");
         if part.means == Means::Pages {
             // Drawn again with the same page, it stays where the finger has brought it.
-            let at = tale.int(line, 2);
+            let at = tale.int(line, told::pages::AT);
             let saved = part.of;
             let told = self.paged.iter_mut().find(|it| it.0 == part.node);
             let same = told.as_ref().is_some_and(|it| it.1 == at);
@@ -639,8 +548,8 @@ impl Views {
                 Some(told) => told.1 = at,
                 None => self.paged.push((part.node, at)),
             }
-            let tick = matches!(tale.input(line, 4), Told::Bool(true));
-            let settle = settle_motion(tree, tale.inputs(line).skip(5));
+            let tick = tale.is_true(line, told::pages::TICK);
+            let settle = settle_motion(tree, tale, line, told::pages::SETTLE);
             let old = tree.rest(part.node);
             if !same || old.is_some_and(|it| it.tick != tick || it.settle != settle) {
                 let rest = Rest {
@@ -662,19 +571,19 @@ impl Views {
         if matches!(part.means, Means::Text | Means::Button) {
             let words = Words {
                 text: tale.text(line, WORDS),
-                bold: part.means == Means::Text && tale.is_true(line, BOLD),
+                bold: part.means == Means::Text && tale.is_true(line, told::text::BOLD),
                 set: &set,
                 worn: inside,
                 behind: match part.means {
-                    Means::Text => looks.color(worn.theme, &set, "fill"),
+                    Means::Text => looks.color(worn.theme, &set, field::FILL),
                     // The fill of a button is on its box.
                     _ => Color::None,
                 },
             };
             let mut node = part.node;
             if part.means == Means::Button {
-                let off = tale.is_true(line, IS_OFF);
-                let called = tale.text(line, CALLED);
+                let off = tale.is_true(line, told::button::DISABLED);
+                let called = tale.text(line, told::button::ABOUT);
                 let says = Saying {
                     role: Role::Button,
                     state: if off { state::DISABLED } else { 0 },
@@ -692,10 +601,10 @@ impl Views {
         }
         if part.means == Means::Counting {
             let mut own = style(looks, tree.unit() * font_scale, inside);
-            if tale.is_true(line, COUNT_BOLD) {
+            if tale.is_true(line, told::counting::BOLD) {
                 own.weight = own.weight.max(700);
             }
-            own.behind = looks.color(worn.theme, &set, "fill");
+            own.behind = looks.color(worn.theme, &set, field::FILL);
             own.lines = Style::SAME_WIDTH;
             let motion = if now & LESS_MOTION != 0 { 0 } else { motion };
             let (text, count) = count(tale, line, part.of, tree.count_of(part.node), motion);
@@ -735,26 +644,29 @@ impl Views {
                 }
                 let line = piece.line as usize;
                 let mut set = Set::NOTHING;
-                looks.read(
-                    &mut tale.inputs(line).skip(inputs(tale, line, piece.means)),
-                    &mut set,
-                );
+                looks.read(tale.inputs(line, told::LOOKS), &mut set);
                 let kind = number_of(part_name(piece.means));
-                looks.fill(&mut set, inside.theme, kind, tale.int(line, 1), now);
+                looks.fill(
+                    &mut set,
+                    inside.theme,
+                    kind,
+                    tale.int(line, told::NAMED),
+                    now,
+                );
                 let worn = Worn {
-                    ink: set.int("ink").unwrap_or(inside.ink),
-                    font: set.got("font").or(inside.font),
+                    ink: set.int(field::INK).unwrap_or(inside.ink),
+                    font: set.got(field::FONT).or(inside.font),
                     ..inside
                 };
                 let mut style = style(looks, scale, worn);
-                style.behind = looks.color(inside.theme, &set, "fill");
+                style.behind = looks.color(inside.theme, &set, field::FILL);
                 let mut link = 0;
                 if piece.means == Means::Link {
                     links += 1;
                     link = links;
                     // Not everyone sees the colour.
                     style.lines = Style::UNDERLINE;
-                } else if tale.is_true(line, BOLD) {
+                } else if tale.is_true(line, told::text::BOLD) {
                     style.weight = style.weight.max(700);
                 }
                 pieces.push(Piece {
@@ -782,40 +694,40 @@ impl Views {
             let value = if typing {
                 &old.value
             } else {
-                tale.text(line, VALUE)
+                tale.text(line, told::input::VALUE)
             };
-            let kind = usize::try_from(tale.int(line, KEYBOARD)).unwrap_or(0);
-            let purpose = usize::try_from(tale.int(line, PURPOSE)).unwrap_or(0);
+            let kind = usize::try_from(tale.int(line, told::input::KEYBOARD)).unwrap_or(0);
+            let purpose = usize::try_from(tale.int(line, told::input::PURPOSE)).unwrap_or(0);
             let purpose = PURPOSES.get(purpose).copied().unwrap_or_default();
             // The keyboard would learn a name or a code, and offer it somewhere else.
-            let plain = purpose != Purpose::Any || !tale.is_true(line, CORRECTS);
+            let plain = purpose != Purpose::Any || !tale.is_true(line, told::input::CORRECTS);
             let bit = |is: bool, bit| if is { bit } else { 0 };
-            let bits = bit(tale.is_true(line, SECRET), Input::HIDDEN)
+            let bits = bit(tale.is_true(line, told::input::SECRET), Input::HIDDEN)
                 | bit(plain, Input::PLAIN)
-                | bit(tale.is_true(line, CAPITALS), Input::CAPITALS);
-            let enter = usize::try_from(tale.int(line, ENTER)).unwrap_or(0);
+                | bit(tale.is_true(line, told::input::CAPITALS), Input::CAPITALS);
+            let enter = usize::try_from(tale.int(line, told::input::ENTER)).unwrap_or(0);
             let enter = match ENTERS.get(enter).copied().unwrap_or_default() {
                 // Only a field that does nothing with it leads to the next one.
-                Enter::Auto if tale.is_true(line, SUBMITS) => Enter::Done,
+                Enter::Auto if tale.held(line, told::input::SUBMIT).is_some() => Enter::Done,
                 enter => enter,
             };
             let input = Input {
                 run: old.run,
                 value: value.to_owned(),
-                hint: tale.text(line, HINT).to_owned(),
+                hint: tale.text(line, told::input::HINT).to_owned(),
                 style: style(looks, tree.unit() * font_scale, inside),
                 hint_color: looks.color_of(worn.theme, named("hint")),
                 kind: KEYBOARDS.get(kind).copied().unwrap_or_default(),
-                lines: set.int("lines").unwrap_or(1).clamp(0, 1000) as u16,
-                on: !tale.is_true(line, IS_DISABLED),
+                lines: set.int(field::LINES).unwrap_or(1).clamp(0, 1000) as u16,
+                on: !tale.is_true(line, told::input::DISABLED),
                 purpose,
                 bits,
-                most: tale.int(line, MOST).clamp(0, 65_535) as u16,
+                most: tale.int(line, told::input::MOST).clamp(0, 65_535) as u16,
                 enter,
             };
             let good = tree.set_content(field, Content::Input(input));
             good.expect("it's a field");
-            let label = tale.text(line, ABOUT);
+            let label = tale.text(line, told::input::ABOUT);
             let says = (!label.is_empty()).then_some(Saying {
                 role: Role::None,
                 state: 0,
@@ -829,7 +741,7 @@ impl Views {
             good.expect("it's a field");
         }
         if matches!(part.means, Means::Icon | Means::Image) {
-            let name = tale.text(line, 2);
+            let name = tale.text(line, told::icon::NAME);
             let corners = corners(looks, tree.unit(), tree.right_to_left(), worn.theme, &set);
             let picture = if part.means == Means::Icon {
                 Content::Image {
@@ -839,7 +751,7 @@ impl Views {
                     corners,
                 }
             } else {
-                let fit = match tale.int(line, 4) {
+                let fit = match tale.int(line, told::image::FIT) {
                     1 => Fit::Fit,
                     2 => Fit::Stretch,
                     _ => Fit::Fill,
@@ -854,7 +766,7 @@ impl Views {
             };
             tree.set_content(part.node, picture)
                 .expect("it's a picture");
-            let about = tale.text(line, 3);
+            let about = tale.text(line, told::icon::ABOUT);
             let good = if about.is_empty() {
                 tree.set_says(part.node, None)
             } else {
@@ -867,28 +779,6 @@ impl Views {
                 tree.say(part.node, says)
             };
             good.expect("it's a picture");
-        }
-        if part.means == Means::Canvas {
-            let about = tale.text(line, 2);
-            let good = if about.is_empty() {
-                tree.set_says(part.node, None)
-            } else {
-                let says = Saying {
-                    role: Role::Image,
-                    state: 0,
-                    label: about,
-                    value: "",
-                };
-                tree.say(part.node, says)
-            };
-            good.expect("it's a canvas");
-            if part.of != NONE
-                && let Some(canvas) = self.canvases[part.of as usize].as_mut()
-                && canvas.theme != worn.theme
-            {
-                canvas.theme = worn.theme;
-                canvas.stale = true;
-            }
         }
         if part.means == Means::Above {
             let says = Saying {
@@ -927,30 +817,21 @@ impl Views {
                     follows,
                 }),
             }
-            let fill_spec = match set.got("fill") {
+            let fill_spec = match set.got(field::FILL) {
                 Some(Got::Shader(at)) => Some(looks.spec(at).clone()),
                 _ => None,
             };
-            let pressed_spec = match pressed.got("fill") {
+            let pressed_spec = match pressed.got(field::FILL) {
                 Some(Got::Shader(at)) => Some(looks.spec(at).clone()),
                 _ => None,
             };
-            let zoom_most = if part.means == Means::Zoom {
-                match tale.input(line, 2) {
-                    Told::Num(most) => Some(most as f32),
-                    _ => Some(1.0),
-                }
-            } else {
-                None
-            };
-            let above_shade = if part.means == Means::Above && !tale.is_true(line, BESIDE) {
-                Some(match tale.input(line, SHADE_ALPHA) {
-                    Told::Num(n) if n.is_finite() => n.clamp(0.0, 1.0),
-                    _ => 0.4,
-                })
-            } else {
-                None
-            };
+            let zoom_most =
+                (part.means == Means::Zoom).then(|| tale.num(line, told::zooms::MOST) as f32);
+            let shades = part.means == Means::Above && !tale.is_true(line, told::above::BESIDE);
+            let above_shade = shades.then(|| match tale.num(line, told::above::SHADE) {
+                shade if shade.is_finite() => shade.clamp(0.0, 1.0),
+                _ => 0.4,
+            });
             let mut look = look(
                 looks,
                 tree.unit(),
@@ -976,8 +857,8 @@ impl Views {
                         fill: pfill,
                     });
                     press.fill = pfill;
-                } else if set.got("fill") != pressed.got("fill") {
-                    let pfill = self.looks.color(worn.theme, &pressed, "fill");
+                } else if set.got(field::FILL) != pressed.got(field::FILL) {
+                    let pfill = self.looks.color(worn.theme, &pressed, field::FILL);
                     let press = look.pressed.get_or_insert(Pressed {
                         opacity: look.opacity,
                         scale: look.scale,
@@ -1008,7 +889,7 @@ impl Views {
             if let Some(shade) = above_shade {
                 if shade > 0.0 {
                     let base_fill = match look.fill {
-                        Color::Shader(_) => self.looks.color(worn.theme, &set, "fill"),
+                        Color::Shader(_) => self.looks.color(worn.theme, &set, field::FILL),
                         other => other,
                     };
                     let scaled = |argb: u32| {
@@ -1036,7 +917,7 @@ impl Views {
             let shared = shared_key.map(|key| {
                 let shared_motion = if now & LESS_MOTION != 0 {
                     0
-                } else if set.got("transition").is_none() {
+                } else if set.got(field::TRANSITION).is_none() {
                     self::motion(tree, USUAL)
                 } else {
                     motion
@@ -1059,7 +940,7 @@ impl Views {
                     follows,
                 }),
             }
-            let opacity = set.plain("opacity").unwrap_or(1.0);
+            let opacity = set.plain(field::OPACITY).unwrap_or(1.0);
             let look = (opacity != 1.0).then(|| Look {
                 opacity,
                 ..Look::default()
@@ -1189,25 +1070,27 @@ impl Views {
     /// What a `says` of this view tells a screen reader.
     pub(super) fn said(&self, v: u32, line: u32) -> Saying<'_> {
         let (tale, line) = (&self.view(v).tale, line as usize);
-        let role = usize::try_from(tale.int(line, ROLE)).ok();
+        let role = usize::try_from(tale.int(line, told::says::ROLE)).ok();
         let role = role.and_then(|at| ROLES.get(at).copied());
         let role = role.unwrap_or(Role::None);
         let is = |at, bit| if tale.is_true(line, at) { bit } else { 0 };
-        let mut state = is(OFF, state::DISABLED) | is(LIVE, state::LIVE);
+        let mut state =
+            is(told::says::DISABLED, state::DISABLED) | is(told::says::LIVE, state::LIVE);
         match role {
             // With words of its own it has something to say.
-            Role::None if state & state::LIVE != 0 || !tale.text(line, LABEL).is_empty() => {}
+            Role::None
+                if state & state::LIVE != 0 || !tale.text(line, told::says::LABEL).is_empty() => {}
             Role::None => state |= state::HIDDEN,
             Role::Switch | Role::Checkbox | Role::Radio => {
-                state |= state::CAN_BE_ON | is(ON, state::ON);
+                state |= state::CAN_BE_ON | is(told::says::ON, state::ON);
             }
-            _ => state |= is(ON, state::SELECTED),
+            _ => state |= is(told::says::ON, state::SELECTED),
         }
         Saying {
             role,
             state,
-            label: tale.text(line, LABEL),
-            value: tale.text(line, SAID),
+            label: tale.text(line, told::says::LABEL),
+            value: tale.text(line, told::says::VALUE),
         }
     }
 
@@ -1216,13 +1099,15 @@ impl Views {
         let view = self.view(v);
         let part = view.parts[at];
         if part.means == Means::Button {
-            return view.tale.is_true(part.line as usize, IS_OFF);
+            return view
+                .tale
+                .is_true(part.line as usize, told::button::DISABLED);
         }
         let says = match around(&view.parts, at) {
             Some(holder) => says(view, view.parts[holder]),
             None => says_among(view, 0, view.parts.len()),
         };
-        if says.is_some_and(|line| view.tale.is_true(line, OFF)) {
+        if says.is_some_and(|line| view.tale.is_true(line, told::says::DISABLED)) {
             return true;
         }
         // A behaviour is in the part around it, which another view told.
@@ -1468,7 +1353,8 @@ impl Views {
 
     /// Their names, for the renderer.
     pub(super) fn offers(&self, node: Id) -> Vec<String> {
-        let name = |(v, line): (u32, u32)| self.view(v).tale.text(line as usize, WORDS);
+        let name =
+            |(v, line): (u32, u32)| self.view(v).tale.text(line as usize, told::action::NAME);
         self.actions(node).map(|it| name(it).to_owned()).collect()
     }
 
@@ -1487,7 +1373,7 @@ impl Views {
             return;
         };
         let mut tree = self.tree.take().expect("it's there between frames");
-        let value = self.view(v).tale.text(line as usize, VALUE);
+        let value = self.view(v).tale.text(line as usize, told::input::VALUE);
         if let Some(Content::Input(input)) = tree.content_of(field)
             && input.value != value
         {
@@ -1545,7 +1431,7 @@ impl Views {
                 continue;
             }
             let node = first_tapped(tree, node).unwrap_or(node);
-            let words = self.view(v).tale.text(line as usize, WORDS);
+            let words = self.view(v).tale.text(line as usize, told::tip::ABOUT);
             if tree.set_tip(node, words).is_ok() {
                 old.retain(|it| *it != node);
                 self.tipped.push(node);
@@ -1564,7 +1450,7 @@ impl Views {
                 continue;
             }
             let view = self.view(v);
-            let height = view.tale.num(line as usize, SLIP_HEIGHT) as f32 * tree.unit();
+            let height = view.tale.num(line as usize, told::slip::HEIGHT) as f32 * tree.unit();
             let away = view.parts.iter().any(|it| it.line == line && it.of == AWAY);
             if tree.set_slip(node, height, away).is_ok() {
                 old.retain(|it| *it != node);
@@ -1582,7 +1468,10 @@ impl Views {
     }
 
     fn is_slip(&self, slip: &(Id, u32, u32), number: i64) -> bool {
-        self.view(slip.1).tale.int(slip.2 as usize, SLIP_NUMBER) == number
+        self.view(slip.1)
+            .tale
+            .int(slip.2 as usize, told::slip::NUMBER)
+            == number
     }
 
     /// The part with this `slip`: of this view or the closest one around it, or else the last one that there is.
@@ -1884,8 +1773,8 @@ impl Views {
         let view = self.view(v);
         view.parts.iter().find_map(|part| {
             let at = match part.means {
-                Means::List => LIST_NUMBER,
-                Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER,
+                Means::List => told::list::NUMBER,
+                Means::Holder(Kind::Scroll { .. }) => told::scroll::NUMBER,
                 Means::View if part.of != NONE => return self.scroll_in(part.of, number),
                 _ => return None,
             };
@@ -1934,14 +1823,14 @@ impl Views {
             screen_look,
             self.looks.now,
         );
-        let way = match set.int("enter") {
+        let way = match set.int(field::ENTER) {
             Some(1) => Way::Fade,
             Some(2) => Way::SlideEnd,
             Some(3) => Way::Grow,
             _ => Way::None,
         };
         let motion = set
-            .got("transition")
+            .got(field::TRANSITION)
             .map(|got| transition_motion(tree, Some(got)));
         (way, motion)
     }
@@ -2031,7 +1920,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let Some(&panel) = tree.kids(node).first() else {
                 continue;
             };
-            if !view.tale.is_true(line as usize, BESIDE) {
+            if !view.tale.is_true(line as usize, told::above::BESIDE) {
                 continue;
             }
             let of = |pad| Values {
@@ -2158,21 +2047,19 @@ fn transition_motion(tree: &mut Tree, got: Option<Got>) -> u16 {
     }
 }
 
-/// Zero selects the usual spring. An explicit zero duration needs its own entry.
-pub(super) fn settle_motion<'t>(
-    tree: &mut Tree,
-    mut inputs: impl Iterator<Item = Told<'t>>,
-) -> u16 {
-    if !matches!(inputs.next(), Some(Told::Bool(true))) {
+/// A `settle` that begins at this number: whether there is one, and then as in a look. Zero selects the usual spring. An explicit zero
+/// duration needs its own entry.
+pub(super) fn settle_motion(tree: &mut Tree, tale: &Tale, line: usize, first: u16) -> u16 {
+    if !tale.is_true(line, first) {
         return 0;
     }
-    let got = super::super::looks::transition(&mut inputs);
-    match got {
+    let slots = [1, 2, 3, 4].map(|at| tale.input(line, first + at));
+    match super::super::looks::transition(slots) {
         Some(Got::Int(ms)) if ms <= 0 => tree.motion_for(Motion::Time {
             ms: 0.0,
             curve: [0.25, 0.1, 0.25, 1.0],
         }),
-        _ => transition_motion(tree, got),
+        got => transition_motion(tree, got),
     }
 }
 
@@ -2195,19 +2082,16 @@ fn count<'t>(
     old: Option<(&Count, Reach)>,
     motion: u16,
 ) -> (&'t str, Count) {
-    let mut told = tale.text(line, COUNT_WORDS).split('|');
-    let mut next = || told.next().unwrap_or_default();
-    let words = next();
+    use told::counting::{BEGINS, DIGITS, FROM, HOW_MANY, STYLE, VALUE, WORDS};
+    let mut words = tale.text(line, WORDS).split('|');
+    let mut next = || words.next().unwrap_or_default();
+    let shown = next();
     let [digits, point, group, groups, minus, percent] = [(); 6].map(|()| next().to_owned());
-    let is_percent = tale.int(line, PERCENT) == 1;
-    let number = |at| match tale.input(line, at) {
-        Told::Num(n) if is_percent => n * 100.0,
-        Told::Num(n) => n,
-        _ => 0.0,
-    };
-    let to = number(COUNT_VALUE);
+    let is_percent = tale.int(line, STYLE) == 1;
+    let number = |at| tale.num(line, at) * if is_percent { 100.0 } else { 1.0 };
+    let to = number(VALUE);
     let exactly = tale.is_true(line, DIGITS);
-    let mut decimals = match tale.int(line, DIGITS + 1) {
+    let mut decimals = match tale.int(line, HOW_MANY) {
         most if exactly => most.clamp(0, 18) as u8,
         _ if is_percent => 0,
         _ => 3,
@@ -2226,7 +2110,7 @@ fn count<'t>(
             (old.from, old.run, if motion == 0 { 0 } else { old.motion })
         }
         Some((old, _)) if of == COUNTS => (old.to, old.run.wrapping_add(1), motion),
-        _ if of == NONE && tale.is_true(line, FROM) => (number(FROM + 1), 0, motion),
+        _ if of == NONE && tale.is_true(line, FROM) => (number(BEGINS), 0, motion),
         _ => (to, 0, 0),
     };
     // A spring can go past its goal by as much as the whole way.
@@ -2254,15 +2138,15 @@ fn count<'t>(
         before: before.to_owned(),
         after: after.to_owned(),
     };
-    (words, count)
+    (shown, count)
 }
 
 fn corners(looks: &Looks, unit: f32, right_to_left: bool, theme: i64, set: &Set) -> [f32; 4] {
     let [ts, te, bs, be] = [
-        "corners_top_start",
-        "corners_top_end",
-        "corners_bottom_start",
-        "corners_bottom_end",
+        field::CORNERS_TOP_START,
+        field::CORNERS_TOP_END,
+        field::CORNERS_BOTTOM_START,
+        field::CORNERS_BOTTOM_END,
     ]
     .map(|it| looks.corner(theme, set, it) * unit);
     if right_to_left {
@@ -2281,42 +2165,42 @@ fn look(
     set: &Set,
     pressed: &Set,
 ) -> Look {
-    let border = set.plain("border").unwrap_or(0.0) * unit;
-    let shadow = match set.got("shadow") {
+    let border = set.plain(field::BORDER).unwrap_or(0.0) * unit;
+    let shadow = match set.got(field::SHADOW) {
         Some(Got::Case(0, depth)) => depth as f32 * unit,
         _ => 0.0,
     };
     let mut look = Look {
-        fill: looks.color(theme, set, "fill"),
-        gradient: looks.color(theme, set, "gradient"),
+        fill: looks.color(theme, set, field::FILL),
+        gradient: looks.color(theme, set, field::GRADIENT),
         corners: corners(looks, unit, right_to_left, theme, set),
         border,
         shadow,
         shadow_down: shadow / 2.0,
-        opacity: set.plain("opacity").unwrap_or(1.0),
-        scale: set.plain("scale").unwrap_or(1.0),
-        shift: ["move_x", "move_y"].map(|it| set.plain(it).unwrap_or(0.0) * unit),
-        turn: set.plain("rotate").unwrap_or(0.0),
-        blur: set.plain("blur").unwrap_or(0.0) * unit,
-        cut_off: set.bool("clip").unwrap_or(false),
+        opacity: set.plain(field::OPACITY).unwrap_or(1.0),
+        scale: set.plain(field::SCALE).unwrap_or(1.0),
+        shift: [field::MOVE_X, field::MOVE_Y].map(|it| set.plain(it).unwrap_or(0.0) * unit),
+        turn: set.plain(field::ROTATE).unwrap_or(0.0),
+        blur: set.plain(field::BLUR).unwrap_or(0.0) * unit,
+        cut_off: set.bool(field::CLIP).unwrap_or(false),
         ..Look::default()
     };
     if look.gradient != Color::None {
         // Down, as a gradient does in CSS when nobody says more.
-        look.angle = set.plain("gradient_angle").unwrap_or(180.0);
+        look.angle = set.plain(field::GRADIENT_ANGLE).unwrap_or(180.0);
     }
     if border > 0.0 {
-        look.border_color = looks.color_of(theme, set.int("ink").unwrap_or(named("ink")));
-        let dash = set.plain("border_dash").unwrap_or(0.0).max(0.0) * unit;
+        look.border_color = looks.color_of(theme, set.int(field::INK).unwrap_or(named("ink")));
+        let dash = set.plain(field::BORDER_DASH).unwrap_or(0.0).max(0.0) * unit;
         look.border_dash = if dash * 2.0 < 1.0 { 0.0 } else { dash };
     }
     if shadow > 0.0 {
         look.shadow_color = Color::Is(0x4000_0000);
     }
     let press = Pressed {
-        opacity: pressed.plain("opacity").unwrap_or(1.0),
-        scale: pressed.plain("scale").unwrap_or(1.0),
-        fill: looks.color(theme, pressed, "fill"),
+        opacity: pressed.plain(field::OPACITY).unwrap_or(1.0),
+        scale: pressed.plain(field::SCALE).unwrap_or(1.0),
+        fill: looks.color(theme, pressed, field::FILL),
     };
     if (press.opacity, press.scale, press.fill) != (look.opacity, look.scale, look.fill) {
         look.pressed = Some(press);
@@ -2327,14 +2211,14 @@ fn look(
 /// What moves in this look, and along what. The list or the drag may only come later, so its number isn't looked up yet.
 fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Follow)> {
     let all = [
-        ("opacity", Changes::Opacity, 1.0),
-        ("scale", Changes::Scale, 1.0),
-        ("move_x", Changes::Across, unit * mirror),
-        ("move_y", Changes::Down, unit),
-        ("rotate", Changes::Turn, 1.0),
+        (field::OPACITY, Changes::Opacity, 1.0),
+        (field::SCALE, Changes::Scale, 1.0),
+        (field::MOVE_X, Changes::Across, unit * mirror),
+        (field::MOVE_Y, Changes::Down, unit),
+        (field::ROTATE, Changes::Turn, 1.0),
     ];
-    let one = |(name, what, value): (&str, Changes, f32)| {
-        let Some(Got::Track(place)) = set.got(name) else {
+    let one = |(at, what, value): (u16, Changes, f32)| {
+        let Some(Got::Track(place)) = set.got(at) else {
             return None;
         };
         let track = looks.track(place);
@@ -2362,7 +2246,7 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Foll
 
 /// Only the opacity track of a leaf part (`text`, `counting`, `paragraph`, `link`, `canvas`).
 fn opacity_follow(looks: &Looks, set: &Set) -> Vec<(Trail, Follow)> {
-    let Some(Got::Track(place)) = set.got("opacity") else {
+    let Some(Got::Track(place)) = set.got(field::OPACITY) else {
         return Vec::new();
     };
     let track = looks.track(place);
@@ -2396,7 +2280,7 @@ fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {
 }
 
 fn text_align(set: &Set) -> TextAlign {
-    match set.int("text_align") {
+    match set.int(field::TEXT_ALIGN) {
         Some(1) => TextAlign::Centre,
         Some(2) => TextAlign::End,
         _ => TextAlign::Start,
@@ -2404,7 +2288,7 @@ fn text_align(set: &Set) -> TextAlign {
 }
 
 fn text_lines(set: &Set) -> u16 {
-    set.int("lines").unwrap_or(0).clamp(0, 1000) as u16
+    set.int(field::LINES).unwrap_or(0).clamp(0, 1000) as u16
 }
 
 fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, words: &Words) {

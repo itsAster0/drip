@@ -1,7 +1,7 @@
 use drip_code::host::Now;
 use drip_code::{
-    Effect, Func, FuncCase, Given, Ins, Module, Op, Place, Record, Scope, ScopeState, Source,
-    Start, State, Tell, Type, Values,
+    Effect, Func, FuncCase, Given, Input, Ins, Module, Op, Place, Record, Scope, ScopeState,
+    Source, Start, State, Tell, To, Type, Values,
 };
 
 use crate::Rng;
@@ -139,47 +139,14 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
                 .map(|_| rng.below(any) as u16)
                 .collect()
         };
-        let (mut inputs, results): (Vec<u16>, _) = (some(4), some(4));
+        let (inputs, results) = (some(4), some(4));
         let tells = rng.percent(40);
-        if tells {
-            // The engine can look at numbers and texts, and only keeps the rest.
-            inputs.retain(|_| rng.percent(60));
-            inputs.extend((0..rng.below(3)).map(|_| rng.below(4) as u16));
-        }
         m.effects.push(Effect {
-            // As a view, whose name is that of its start too
-            name: if tells && rng.percent(20) {
-                "start 0".into()
-            } else {
-                format!("effect {at}")
-            },
+            name: format!("effect {at}"),
             tells,
-            inputs,
+            inputs: if tells { vec![] } else { inputs },
             results: if tells { vec![] } else { results },
         });
-    }
-    // Each has one or two ways to tell it something.
-    for (at, effect) in m.effects.iter().enumerate().filter(|it| it.1.tells) {
-        for _ in 0..1 + rng.below(2) {
-            let mut given = vec![];
-            for (place, &ty) in (0u16..).zip(&effect.inputs) {
-                if rng.percent(50) {
-                    continue;
-                }
-                let value = match m.types[usize::from(ty)] {
-                    Type::Int => Given::Int(rng.below(9) as i64 - 4),
-                    Type::Num => Given::Num(rng.below(9) as f64 / 2.0),
-                    Type::Bool => Given::Bool(rng.percent(50)),
-                    Type::Text => Given::Text(rng.below(m.texts.len()) as u32),
-                    _ => Given::Zero,
-                };
-                given.push((place, value));
-            }
-            m.tells.push(Tell {
-                effect: at as u32,
-                given,
-            });
-        }
     }
     m.starts = (0..tasks)
         .map(|func| Start {
@@ -243,6 +210,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             (start.after, start.every) = (when == 0, when == 1);
         }
     }
+    tells(&mut rng, &mut m, &sigs);
     let mut shapes = Shapes::new(&mut rng, &m.types, &m.records, sigs.len());
     for state in &mut m.states {
         state.saved = shapes.of(&sigs[state.first as usize].results);
@@ -268,6 +236,59 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         m.funcs.push(func);
     }
     m
+}
+
+/// Each effect that tells has one or two ways to tell it something, and so do some starts, as the views of an app.
+fn tells(rng: &mut Rng, m: &mut Module, sigs: &[Sig]) {
+    let effects = (0..).zip(&m.effects).filter(|it| it.1.tells);
+    let mut whom: Vec<To> = effects.map(|it| To::Effect(it.0)).collect();
+    whom.extend(
+        (0..)
+            .zip(&m.starts)
+            .filter(|(_, start)| !start.after && !start.every && rng.percent(20))
+            .map(|it| To::Start(it.0)),
+    );
+    for to in whom {
+        for _ in 0..1 + rng.below(2) {
+            let types: Vec<(u16, u16)> = match to {
+                To::Effect(_) => {
+                    // The engine can look at numbers and texts, and only keeps the rest.
+                    let some = (0..rng.below(6)).map(|_| match rng.percent(50) {
+                        true => rng.below(4),
+                        false => rng.below(m.types.len()),
+                    });
+                    let some: Vec<usize> = some.collect();
+                    let mut at = 0;
+                    let some = some.into_iter().map(|ty| {
+                        at += 1 + rng.below(300) as u16;
+                        (at, ty as u16)
+                    });
+                    some.collect()
+                }
+                To::Start(at) => {
+                    let sig = &sigs[m.starts[at as usize].func as usize];
+                    let own = &sig.inputs[usize::from(sig.inside.is_some())..];
+                    let site = rng.percent(50).then_some((0, INT));
+                    let own = (1..).zip(own.iter().copied());
+                    site.into_iter().chain(own).collect()
+                }
+            };
+            let inputs = types.into_iter().map(|(at, ty)| {
+                let given = match m.types[usize::from(ty)] {
+                    Type::Int if rng.percent(20) => Given::Start(rng.below(m.starts.len()) as u32),
+                    Type::Int => Given::Int(rng.below(9) as i64 - 4),
+                    Type::Num => Given::Num(rng.below(9) as f64 / 2.0),
+                    Type::Bool => Given::Bool(rng.percent(50)),
+                    Type::Text => Given::Text(rng.below(m.texts.len()) as u32),
+                    _ => Given::Zero,
+                };
+                let given = rng.percent(50).then_some(given);
+                Input { at, ty, given }
+            });
+            let inputs = inputs.collect();
+            m.tells.push(Tell { to, inputs });
+        }
+    }
 }
 
 /// The kinds of scopes.
@@ -304,11 +325,14 @@ pub fn moved(mut m: Module) -> Module {
     let funcs = funcs.flat_map(|func| func.regs.iter_mut().chain(&mut func.results));
     let effects = m.effects.iter_mut();
     let effects = effects.flat_map(|it| it.inputs.iter_mut().chain(&mut it.results));
+    let tells = m.tells.iter_mut().flat_map(|it| &mut it.inputs);
+    let tells = tells.map(|it| &mut it.ty);
     let records = m.records.iter_mut().flat_map(|it| &mut it.fields);
     let scopes = m.scopes.iter_mut().flat_map(|it| &mut it.key);
     let shapes = m.shapes.iter_mut().flat_map(|it| &mut it.slots);
     funcs
         .chain(effects)
+        .chain(tells)
         .chain(records)
         .chain(scopes)
         .chain(shapes)
@@ -1584,11 +1608,9 @@ impl<'a> Body<'a> {
             Op::Call => return (self.sigs[k].inputs.clone(), self.sigs[k].lent.clone()),
             Op::Ask => self.m.effects[k].inputs.clone(),
             Op::Tell => {
-                let tell = &self.m.tells[k];
-                let inputs = self.m.effects[tell.effect as usize].inputs.iter();
-                let own = (0u16..).zip(inputs);
-                own.filter(|(at, _)| tell.given.iter().all(|it| it.0 != *at))
-                    .map(|it| *it.1)
+                let own = self.m.tells[k].inputs.iter();
+                own.filter(|it| it.given.is_none())
+                    .map(|it| it.ty)
                     .collect()
             }
             Op::Single => self.sigs[self.m.starts[k].func as usize].inputs.clone(),
@@ -1794,9 +1816,8 @@ impl<'a> Body<'a> {
                 if !self.m.effects[k].tells {
                     self.ask(Op::Ask, k);
                 } else {
-                    let of = |tell: &Tell| tell.effect as usize == k;
-                    let k = self.m.tells.iter().position(of);
-                    self.ask(Op::Tell, k.expect("each has one"));
+                    let k = self.rng.below(self.m.tells.len());
+                    self.ask(Op::Tell, k);
                 }
             }
             86..92 if self.me + 1 < tasks => {

@@ -4,7 +4,7 @@ use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO, func_parts};
 use crate::place;
 use crate::value::Records;
-use crate::world::{Spot, ToldAt, World, frames};
+use crate::world::{Comes, Spot, ToldAt, World, frames};
 use drip_code::border::{APP, Cell, Engine, Value};
 use drip_code::fits;
 use drip_code::views::{Draws, Held, Told};
@@ -31,45 +31,52 @@ pub unsafe fn tell(
     // SAFETY: the caller promises that these are there, and `load` counted them.
     let row = unsafe { std::slice::from_raw_parts_mut(row, tell.regs.into()) };
     if tell.outside {
+        // At 0 a start has the number that is for the engine alone.
+        let inputs = || all(inputs, row).filter(|(it, _)| !tell.starts || it.at != 0);
         let mut left = heap.copies;
-        for (value, ty) in all(inputs, row) {
-            heap.measure(value, ty, Records::Copied, 0, &mut left)?;
+        for (it, value) in inputs() {
+            heap.measure(value, it.ty, Records::Copied, 0, &mut left)?;
         }
         heap.copies = left;
-        let copied = all(inputs, row).map(|(value, ty)| heap.value(value, ty, Records::Copied));
+        let copied = inputs().map(|(it, value)| heap.value(value, it.ty, Records::Copied));
         // SAFETY: the caller promises the same.
         let mut frames = unsafe { frames(spot) };
         let scoped = frames.find(|&(_, at, _)| of.module.funcs[of.place(at).func].inside);
         // SAFETY: the first register of a function inside a scope holds that scope.
         let scope = scoped.map_or(APP, |(base, ..)| unsafe { *spot.stack.add(base) });
-        engine.tells_plugin(tell.effect, scope, copied.collect());
+        engine.tells_plugin(tell.to, scope, copied.collect());
         return Ok(());
     }
     // What is the same each time is never in the arena.
-    let own = inputs.iter().filter(|it| it.given.is_none());
+    let own = inputs.iter().filter(|it| matches!(it.from, Comes::Row));
     for (value, &ToldAt { ty, .. }) in row.iter_mut().zip(own) {
         if tell.starts || is_kept(heap, ty) {
             *value = heap.store(heap.kinds[usize::from(ty)], *value)?;
         }
     }
     let heap = &*heap;
-    let mut told = all(inputs, row).map(|(value, ty)| {
-        if tell.starts {
-            Told::Held(Held { ty, value })
-        } else {
-            told(heap, ty, value)
-        }
+    let mut told = all(inputs, row).map(|(it, value)| {
+        let told = match it.from {
+            Comes::Start(name) => Told::Start(name),
+            _ if tell.starts => Told::Held(Held { ty: it.ty, value }),
+            _ => told(heap, it.ty, value),
+        };
+        (it.at, told)
     });
-    engine.tells(tell.effect, &mut told);
+    engine.tells(tell.to, &mut told);
     Ok(())
 }
 
-/// Every input with its type: what the `Tell` has itself, and between that the registers of the row.
-fn all<'r>(inputs: &'r [ToldAt], row: &'r [u64]) -> impl Iterator<Item = (u64, u16)> + 'r {
+/// Every input and its value: what the `Tell` has itself, and between that the registers of the row.
+fn all<'r>(inputs: &'r [ToldAt], row: &'r [u64]) -> impl Iterator<Item = (&'r ToldAt, u64)> + 'r {
     let mut row = row.iter();
-    inputs.iter().map(move |input| {
-        let value = input.given.or_else(|| row.next().copied());
-        (value.expect("the row has all others"), input.ty)
+    inputs.iter().map(move |it| {
+        let value = match it.from {
+            Comes::Row => *row.next().expect("the row has all others"),
+            Comes::Given(value) => value,
+            Comes::Start(name) => name.into(),
+        };
+        (it, value)
     })
 }
 
@@ -314,7 +321,7 @@ mod tests {
     use crate::Limits;
     use drip_code::border::{Interpreter, Kept, More, Rest, Row};
     use drip_code::views::Hears;
-    use drip_code::{Effect, Func, Given, Ins, Module, Op, Scope, Start, Tell, check};
+    use drip_code::{Effect, Func, Given, Input, Ins, Module, Op, Scope, Start, Tell, To, check};
 
     const INT: u16 = 0;
     const TEXT: u16 = 1;
@@ -329,11 +336,14 @@ mod tests {
     }
 
     impl Hears for Screen {
-        fn tells(&mut self, _: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-            for input in inputs {
+        fn tells(&mut self, _: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
+            for (at, input) in inputs {
                 match input {
+                    Told::Held(held) if at == 0 && held.value == 77 => {
+                        self.told.push("the site".into());
+                    }
                     Told::Held(held) => self.kept.push(held),
-                    input => self.told.push(format!("{input:?}")),
+                    input => self.told.push(format!("{at}: {input:?}")),
                 }
             }
         }
@@ -358,17 +368,25 @@ mod tests {
     }
 
     /// A function inside of a scope calls one that isn't. That one tells a text and nothing, keeps a list, begins the start `more` with
-    /// what it made, and tells a plugin.
+    /// what it made, tells a plugin and a start that works for one, and names a start.
     fn module() -> Module {
         let i = |op, a, b, c, k| Ins { op, a, b, c, k };
         // The inputs come right after this register.
         let ask = |row, tell| i(Op::Tell, row, 0, 0, tell);
-        let effect = |name: &str, inputs: &[u16]| Effect {
+        let effect = |name: &str| Effect {
             name: name.into(),
             tells: true,
-            inputs: inputs.into(),
+            inputs: vec![],
             results: vec![],
         };
+        let tell = |to, inputs: &[(u16, u16, Option<Given>)]| Tell {
+            to,
+            inputs: (inputs.iter())
+                .map(|&(at, ty, given)| Input { at, ty, given })
+                .collect(),
+        };
+        let text = |to, first, second| tell(to, &[(1, TEXT, first), (300, MAYBE, second)]);
+        let zero = Some(Given::Zero);
         let start = |name: &str, func| Start {
             name: name.into(),
             func,
@@ -404,12 +422,18 @@ mod tests {
             i(Op::NewL, 5, 0, 0, 0),
             i(Op::Push, 5, 3, 0, 0),
             ask(4, 1),
-            i(Op::NewL, 5, 0, 0, 0),
-            i(Op::Push, 5, 3, 0, 0),
-            ask(4, 2),
+            i(Op::Int, 6, 0, 0, 77),
+            i(Op::NewL, 7, 0, 0, 0),
+            i(Op::Push, 7, 3, 0, 0),
+            ask(5, 2),
             i(Op::NewL, 5, 0, 0, 0),
             i(Op::Push, 5, 3, 0, 0),
             ask(4, 3),
+            i(Op::Int, 6, 0, 0, 77),
+            i(Op::NewL, 7, 0, 0, 0),
+            i(Op::Push, 7, 3, 0, 0),
+            ask(5, 8),
+            ask(0, 7),
             ret,
         ];
         Module {
@@ -427,27 +451,35 @@ mod tests {
                 many: false,
             }],
             effects: vec![
-                effect("draw.text", &[TEXT, MAYBE]),
-                effect("list", &[TEXTS]),
-                effect("more", &[TEXTS]),
-                effect(&format!("{}Log.say", drip_code::needs::TELL), &[TEXTS]),
-                effect("draw.link", &[TEXT, MAYBE]),
+                effect("draw.text"),
+                effect("list"),
+                effect(&format!("{}Log.say", drip_code::needs::TELL)),
             ],
-            tells: [0, 1, 2, 3]
-                .map(|effect| (effect, vec![]))
-                .into_iter()
-                .chain([
-                    (4, vec![(1, Given::Zero)]),
-                    (4, vec![(0, Given::Text(1))]),
-                    (4, vec![(0, Given::Text(0)), (1, Given::Zero)]),
-                ])
-                .map(|(effect, given)| Tell { effect, given })
-                .collect(),
-            starts: vec![start("page", 0), start("more", 2)],
+            tells: vec![
+                text(To::Effect(0), None, None),
+                tell(To::Effect(1), &[(0, TEXTS, None)]),
+                // The number at 0 is in the register before the list.
+                tell(To::Start(1), &[(0, INT, None), (1, TEXTS, None)]),
+                tell(To::Effect(2), &[(0, TEXTS, None)]),
+                text(To::Effect(0), None, zero),
+                text(To::Effect(0), Some(Given::Text(1)), None),
+                text(To::Effect(0), Some(Given::Text(0)), zero),
+                tell(To::Effect(0), &[(5, INT, Some(Given::Start(1)))]),
+                tell(To::Start(2), &[(0, INT, None), (1, TEXTS, None)]),
+            ],
+            starts: vec![
+                start("page", 0),
+                start("more", 2),
+                start(&format!("{}Log.keep", drip_code::needs::ANSWER), 2),
+            ],
             texts: vec!["a longer text, ".into(), "and its end".into()],
             funcs: vec![
                 func(&[ACCOUNT], &[INT], &[i(Op::Call, 1, 0, 0, 1), ret]),
-                func(&[], &[INT, TEXT, MAYBE, TEXT, TEXT, TEXTS], &tells),
+                func(
+                    &[],
+                    &[INT, TEXT, MAYBE, TEXT, TEXT, TEXTS, INT, TEXTS],
+                    &tells,
+                ),
                 func(&[TEXTS], &[], &[ret]),
             ],
             ..Module::default()
@@ -480,19 +512,23 @@ mod tests {
                 vm.free(task);
                 while Interpreter::clean(&mut vm, 100, &screen) {}
             }
-            let text = "a longer text, and its end";
-            assert_eq!(screen.told[0], format!("Text({text:?})"));
-            assert_eq!(screen.told[1], "Nil");
-            let begin = "a longer text, ";
-            assert_eq!(screen.told[2], format!("Text({begin:?})"));
-            assert_eq!(screen.told[3], "Nil");
-            assert_eq!(screen.told[4..6], ["Text(\"and its end\")", "Nil"]);
-            assert_eq!(
-                screen.told[6..8],
-                [format!("Text({begin:?})"), "Nil".into()]
-            );
-            assert_eq!(screen.told[8], format!("in 9: [List([Text({text:?})])]"));
-            assert_eq!((screen.told.len(), screen.kept.len()), (27, 6));
+            let outside = "in 9: [List([Text(\"a longer text, and its end\")])]";
+            let first = [
+                "1: Text(\"a longer text, and its end\")",
+                "300: Nil",
+                "1: Text(\"a longer text, \")",
+                "300: Nil",
+                "1: Text(\"and its end\")",
+                "300: Nil",
+                "1: Text(\"a longer text, \")",
+                "300: Nil",
+                "the site",
+                outside,
+                outside,
+                &format!("5: Start({})", vm.name("more")),
+            ];
+            assert_eq!(screen.told[..first.len()], first);
+            assert_eq!((screen.told.len(), screen.kept.len()), (3 * 12, 6));
             // All of them are still good, and those that say the same are alike.
             let more = vm.name("more");
             for held in screen.kept.clone() {

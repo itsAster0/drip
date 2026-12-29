@@ -6,6 +6,9 @@ use crate::native::{content, named_inputs};
 use drip_code::caps::{
     LOOK_DYNAMIC_FILL, LOOK_MARK, LOOK_SHADER_FILL, LOOK_SHARED, look_id, when_bit,
 };
+use drip_code::told::{
+    self, EACH_VALUE, FILL_CASE, FILL_COLOR, FILL_SHADER, NAMED, SITE, VALUES, field,
+};
 use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
@@ -167,8 +170,8 @@ impl<'t> Lower<'t> {
             let from = vec![site, self.int(-1), self.int(number_of(&part))];
             self.tell("draw.dressed", from, vec![]);
         }
-        let (starts, name) = self.view_start(panel, &[].into());
-        self.tell(name, vec![site, open, close, body], starts);
+        let funcs = self.view_start(panel, &[].into());
+        self.tell_start(funcs, Some(site), vec![open, close, body]);
         if dressed {
             self.tell("draw.end", vec![], vec![]);
         }
@@ -213,37 +216,74 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
-    /// Tells the engine something. That gives nothing and is no pause. `starts` are the functions that the engine runs because of it.
-    pub(super) fn tell(&mut self, name: impl Into<String>, from: Vec<Slot>, starts: Vec<FuncId>) {
-        let at = self.effect(name.into(), true, &from, vec![]);
-        // Whoever tells the same with other functions needs only its own, but the engine may start any of them.
-        let all = &mut self.tables.effects[at].starts;
-        for start in starts {
-            if !all.contains(&start) {
-                all.push(start);
-            }
-        }
+    /// Tells the engine something. That gives nothing and is no pause. The inputs have their numbers in this order, from 0 on. `runs` are
+    /// the functions that the engine runs because of it.
+    pub(super) fn tell(&mut self, name: impl Into<String>, from: Vec<Slot>, runs: Vec<FuncId>) {
+        let inputs = (0..).zip(from).map(|(at, it)| (at, Say::Slot(it)));
+        self.tell_at(name, inputs.collect(), runs);
+    }
+
+    /// The same with the number of each input, by [`drip_code::told`].
+    pub(super) fn tell_at(
+        &mut self,
+        name: impl Into<String>,
+        inputs: Vec<(u16, Say)>,
+        runs: Vec<FuncId>,
+    ) {
+        let to = Whom::Effect(self.effect(name.into(), true, &[], vec![]));
+        self.tell_whom(to, inputs, runs);
+    }
+
+    /// Tells the engine to begin the start of the first function, now or later. The others have the names of starts that it can take instead.
+    /// Without a `site` it's no view.
+    pub(super) fn tell_start(&mut self, funcs: Vec<FuncId>, site: Option<Slot>, from: Vec<Slot>) {
+        let to = Whom::Start(self.start_at[&funcs[0]]);
+        let site = site.into_iter().map(|site| (0, Say::Slot(site)));
+        let from = (1..).zip(from).map(|(at, it)| (at, Say::Slot(it)));
+        self.tell_whom(to, site.chain(from).collect(), funcs[1..].to_vec());
+    }
+
+    fn tell_whom(&mut self, to: Whom, mut inputs: Vec<(u16, Say)>, runs: Vec<FuncId>) {
+        inputs.sort_by_key(|it| it.0);
+        let mut from = vec![];
+        let inputs = inputs.into_iter().map(|(at, say)| {
+            let said = match say {
+                Say::Slot(slot) => {
+                    from.push(slot);
+                    Said::Value(self.f.func.slots[slot])
+                }
+                Say::Start(func) => Said::Start(self.start_at[&func]),
+            };
+            (at, said)
+        });
+        let inputs: Vec<_> = inputs.collect();
+        debug_assert!(inputs.windows(2).all(|two| two[0].0 < two[1].0));
+        let tell = Tell { to, inputs, runs };
+        let next = self.tables.tells.len();
+        let at = *self.tell_at.entry(tell).or_insert_with_key(|tell| {
+            self.tables.tells.push(tell.clone());
+            next
+        });
         self.step(What::Tell(at), None, from);
     }
 
-    /// The start that draws a screen or a view, with those that a theme has for it, and the name of the first.
-    pub(super) fn view_start(&mut self, id: Id, of: &Rc<[Type]>) -> (Vec<FuncId>, String) {
-        let (func, name) = self.one_view(id, of);
-        let mut all = vec![func];
+    /// The function that draws a screen or a view, and those that a theme has for it. Each has a start.
+    pub(super) fn view_start(&mut self, id: Id, of: &Rc<[Type]>) -> Vec<FuncId> {
+        let mut all = vec![self.one_view(id, of)];
         for at in 0..self.built.get(&id).map_or(0, Vec::len) {
             let built = self.built[&id][at];
-            all.push(self.one_view(built, of).0);
+            all.push(self.one_view(built, of));
         }
-        (all, name)
+        all
     }
 
-    fn one_view(&mut self, id: Id, of: &Rc<[Type]>) -> (FuncId, String) {
+    fn one_view(&mut self, id: Id, of: &Rc<[Type]>) -> FuncId {
         let func = self.function(Key::View(id, of.clone()));
         // The engine finds the kind of scope for its state by this name.
         let kind = self.types.view(id, of);
         let name = format!("view {}", self.types.path(kind));
-        self.start_of(func, name.clone());
-        (func, name)
+        self.start_of(func, name);
+        func
     }
 
     /// The start that calls a function which the engine kept, with the other inputs of its type.
@@ -274,23 +314,29 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
-    /// A function of an `arranged` as the engine calls it: one that tells what the other gives. And the start for it.
-    fn arranges(
+    /// A function of an `arranged`, a `canvas` or a `labels` as the engine calls it: one that looks at what the other gives and tells it. And
+    /// the one whose start calls it.
+    fn checked_function(
         &mut self,
-        call: &'t Call,
-        at: usize,
+        part: &str,
+        given: Option<&'t Expr>,
         ty: &Type,
         id: Id,
         span: Span,
     ) -> (Slot, FuncId) {
-        let own = match call.inputs.get(at) {
-            Some(Some(value)) => self.expr_as(value, ty),
-            _ => self.zeros(ty),
+        let own = match given {
+            Some(value) => self.expr_as(value, ty),
+            None => self.zeros(ty),
         };
         let told = told_only(ty);
-        // It has a place of its own, for a layout that gives something that can't be used.
-        let tells = self.function(Key::Arranges(ty.clone(), self.f.code.owner, span));
-        let called = format!("arranged {}", self.types.path(id));
+        // It has a place of its own, for one that gives something that can't be used.
+        let (ty, owner) = (ty.clone(), self.f.code.owner);
+        let tells = self.function(match part {
+            "arranged" => Key::Arranges(ty, owner, span),
+            "canvas" => Key::Paints(ty, owner, span),
+            _ => Key::Anchors(ty, owner, span),
+        });
+        let called = format!("{part} {}", self.types.path(id));
         (
             self.closure(tells, &told, own, called),
             self.call_start(&told),
@@ -332,28 +378,6 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
-    /// The function of a `canvas` as the engine calls it: one that checks the limits and tells the figures.
-    fn paints(
-        &mut self,
-        call: &'t Call,
-        at: usize,
-        ty: &Type,
-        id: Id,
-        span: Span,
-    ) -> (Slot, FuncId) {
-        let own = match call.inputs.get(at) {
-            Some(Some(value)) => self.expr_as(value, ty),
-            _ => self.zeros(ty),
-        };
-        let told = told_only(ty);
-        let tells = self.function(Key::Paints(ty.clone(), self.f.code.owner, span));
-        let called = format!("canvas {}", self.types.path(id));
-        (
-            self.closure(tells, &told, own, called),
-            self.call_start(&told),
-        )
-    }
-
     pub(super) fn paints_body(&mut self, ty: &Type) {
         self.gives(&Type::Nil);
         let Type::Fn(inputs, result) = ty else {
@@ -386,28 +410,6 @@ impl<'t> Lower<'t> {
         }
         self.tell("draw.shapes", figures, vec![]);
         self.give(vec![]);
-    }
-
-    /// The function of a `labels` as the engine calls it: checks the limit and tells the anchors.
-    fn anchors(
-        &mut self,
-        call: &'t Call,
-        at: usize,
-        ty: &Type,
-        id: Id,
-        span: Span,
-    ) -> (Slot, FuncId) {
-        let own = match call.inputs.get(at) {
-            Some(Some(value)) => self.expr_as(value, ty),
-            _ => self.zeros(ty),
-        };
-        let told = told_only(ty);
-        let tells = self.function(Key::Anchors(ty.clone(), self.f.code.owner, span));
-        let called = format!("labels {}", self.types.path(id));
-        (
-            self.closure(tells, &told, own, called),
-            self.call_start(&told),
-        )
     }
 
     pub(super) fn anchors_body(&mut self, ty: &Type) {
@@ -522,17 +524,14 @@ impl<'t> Lower<'t> {
                 None => self.int(-1),
             };
             let part = self.types.path(id);
-            let mut from = vec![site, look, self.int(number_of(&part))];
-            for (field, value) in &call.looks {
-                from.extend(self.look_value(*field, value));
-            }
-            if let Some(shared) = &call.shared {
-                from.extend(self.shared_value(shared));
-            }
-            if let Some(mark) = &call.mark {
-                from.extend(self.mark_value(mark));
-            }
-            self.tell("draw.dressed", from, vec![]);
+            let part = self.int(number_of(&part));
+            let mut inputs = vec![
+                (SITE, Say::Slot(site)),
+                (NAMED, Say::Slot(look)),
+                (told::around::PART, Say::Slot(part)),
+            ];
+            self.looks_of(call, &mut inputs);
+            self.tell_at("draw.dressed", inputs, vec![]);
         }
         self.view_told(id, function, call, site);
         if dressed {
@@ -550,9 +549,27 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.view_type(id, ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let given = self.given(id, &function.inputs, &call.inputs, &types, &of);
-        let (starts, name) = self.view_start(id, &of);
-        let from = std::iter::once(site).chain(given.concat()).collect();
-        self.tell(name, from, starts);
+        let funcs = self.view_start(id, &of);
+        self.tell_start(funcs, Some(site), given.concat());
+    }
+
+    /// What a call says about the look of its part.
+    fn looks_of(&mut self, call: &'t Call, inputs: &mut Vec<(u16, Say)>) {
+        for (field, value) in &call.looks {
+            inputs.extend(self.look_value(*field, value));
+        }
+        let keys = [
+            (&call.shared, field::SHARED, LOOK_SHARED),
+            (&call.mark, field::MARK, LOOK_MARK),
+        ];
+        for (value, field, noted) in keys {
+            if let Some(value) = value {
+                let ty = self.types.stored(&value.ty);
+                self.note_look(noted, value.span);
+                let slots = self.expr_as(value, &ty);
+                inputs.extend(look_slots(field, slots));
+            }
+        }
     }
 
     /// A view that holds `saved` values, or calls one with a type of its own, keeps its exact types (`date` vs `int`).
@@ -579,45 +596,59 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let body = function.inputs.iter().position(|it| it.ty == Type::View);
-        // Goes as a number, which the engine finds again in what follows it.
-        let scroll = matches!(name, "list" | "scroll").then_some(1);
-        let stays = (name == "list").then_some(2);
-        let inputs: Vec<usize> = (0..types.len())
-            .filter(|&at| ![body, scroll, stays].contains(&Some(at)))
-            .collect();
         let site = self.site(span);
         let look = match &call.look {
             Some(look) => self.expr(look)[0],
             None => self.int(-1),
         };
+        let thing = told::thing(&format!("draw.{name}")).expect("the engine knows each part");
+        let mut inputs = vec![(SITE, Say::Slot(site)), (NAMED, Say::Slot(look))];
+        let mut runs = vec![];
         // What is written comes first, and then the defaults.
-        let mut values = vec![];
-        let mut starts = vec![];
-        for &at in &inputs {
-            let ty = &types[at];
-            if name == "arranged" && matches!(ty, Type::Fn(..)) {
-                let (function, start) = self.arranges(call, at, ty, id, span);
-                starts.push(start);
-                values.push(vec![function]);
+        let mut items = vec![];
+        let mut counts = vec![];
+        for (at, ty) in types.iter().enumerate() {
+            let input = &function.inputs[at];
+            // The body draws right after it. These two go as numbers and words.
+            if Some(at) == body
+                || matches!(
+                    (name, &*input.name),
+                    ("list" | "scroll", "scroll") | ("list", "stays")
+                )
+            {
                 continue;
             }
-            if name == "canvas" && matches!(ty, Type::Fn(..)) {
-                let (function, start) = self.paints(call, at, ty, id, span);
-                starts.push(start);
-                values.push(vec![function]);
-                continue;
+            let given = call.inputs.get(at).and_then(Option::as_ref);
+            let place = thing
+                .input(&input.name)
+                .expect("the engine knows each input");
+            if let Type::Fn(..) = ty {
+                // The engine can't see that `nothing` does nothing.
+                if name == "input" && given.is_none() && input.default.get().is_some() {
+                    continue;
+                }
+                match name {
+                    "arranged" | "canvas" | "labels" => {
+                        let (function, start) = self.checked_function(name, given, ty, id, span);
+                        inputs.push((place, Say::Slot(function)));
+                        let at = match name {
+                            "arranged" => told::arranged::START,
+                            "canvas" => told::canvas::START,
+                            _ => told::labels::START,
+                        };
+                        // Both of an `arranged` have the same one.
+                        if inputs.iter().all(|it| it.0 != at) {
+                            inputs.push((at, Say::Start(start)));
+                        }
+                        continue;
+                    }
+                    "list" => inputs.push((told::list::START, Say::Start(self.call_start(ty)))),
+                    "tap_at" => inputs.push((told::tap_at::START, Say::Start(self.call_start(ty)))),
+                    _ => runs.push(self.call_start(ty)),
+                }
             }
-            if name == "labels" && matches!(ty, Type::Fn(..)) {
-                let (function, start) = self.anchors(call, at, ty, id, span);
-                starts.push(start);
-                values.push(vec![function]);
-                continue;
-            }
-            if matches!(ty, Type::Fn(..)) {
-                starts.push(self.call_start(ty));
-            }
-            values.push(match call.inputs.get(at) {
-                Some(Some(value)) => {
+            let slots = match given {
+                Some(value) => {
                     let slots = self.expr_as(value, ty);
                     if self.app.stills && is_private(self.app, self.f.code.file, value) {
                         self.tell("draw.private", vec![], vec![]);
@@ -629,122 +660,92 @@ impl<'t> Lower<'t> {
                         self.veiled(value, slots)
                     }
                 }
-                _ => match function.inputs[at].default.get() {
+                None => match input.default.get() {
                     Some(body) => self.default(body, id, &of, ty),
                     None => self.zeros(ty),
                 },
-            });
+            };
+            match name {
+                "list" if &*input.name == "items" => items.clone_from(&slots),
+                "counting" if counts.len() < 4 => counts.extend(&slots),
+                _ => {}
+            }
+            inputs.extend((place..).zip(slots.into_iter().map(Say::Slot)));
         }
+        let first = call.inputs.first().and_then(Option::as_ref);
         if name == "counting" {
-            let shown = values[..3].concat();
-            let shown = self.call_language("counting_words", &[], shown, &Type::Text);
-            values.push(match call.inputs.first() {
-                Some(Some(value)) => self.veiled(value, shown),
-                _ => shown,
-            });
-        }
-        if name == "arranged" {
-            let ty = self.types.means(&told_only(&types[0]), &mut vec![]);
-            values.push(vec![self.text_of(&format!("call {ty}"))]);
-        }
-        if name == "canvas" {
-            let ty = self.types.means(&told_only(&types[1]), &mut vec![]);
-            values.push(vec![self.text_of(&format!("call {ty}"))]);
-        }
-        if name == "labels" {
-            let ty = self.types.means(&told_only(&types[0]), &mut vec![]);
-            values.push(vec![self.text_of(&format!("call {ty}"))]);
-        }
-        if name == "tap_at" {
-            let ty = self.types.means(&types[0], &mut vec![]);
-            let start = self.text_of(&format!("call {ty}"));
-            values.push(vec![start]);
+            let shown = self.call_language("counting_words", &[], counts, &Type::Text);
+            let shown = match first {
+                Some(value) => self.veiled(value, shown),
+                None => shown,
+            };
+            inputs.push((told::counting::WORDS, Say::Slot(shown[0])));
         }
         if name == "icon" {
-            self.note_asset(
-                AssetKind::Icon,
-                call.inputs.first().and_then(Option::as_ref),
-                span,
-            );
+            self.note_asset(AssetKind::Icon, first, span);
         }
         if name == "phone" {
             // Two plugins can have a class with the same name.
-            let class = call.inputs.first().and_then(Option::as_ref);
-            let class = class.and_then(written).unwrap_or_default();
+            let class = first.and_then(written).unwrap_or_default();
             let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
-            values[0] = vec![self.text_of(&class)];
-            // The engine has to know which of the slots are functions, and what calls them. So it gets a line for each: the name of the
-            // start that calls it and which of its inputs are private, or nothing for a value.
-            let mut lines = String::new();
-            let mut slots = vec![];
+            inputs.retain(|it| it.0 != told::phone::CLASS);
+            inputs.push((told::phone::CLASS, Say::Slot(self.text_of(&class))));
+            let mut at = VALUES;
             for (_, value) in named_inputs(call) {
                 let ty = self.ty(&value.ty);
-                let from = self.expr_as(value, &ty);
-                let is_fn = matches!(ty, Type::Fn(..));
-                for _ in &from {
-                    if is_fn {
-                        lines += &format!("call {}", self.types.means(&ty, &mut vec![]));
-                        lines += &self.types.input_marks(&self.filled(&value.ty));
+                let calls = matches!(ty, Type::Fn(..)).then(|| {
+                    let marks = self.types.input_marks(&self.filled(&value.ty));
+                    (self.call_start(&ty), marks)
+                });
+                for slot in self.expr_as(value, &ty) {
+                    inputs.push((at, Say::Slot(slot)));
+                    if let Some((start, marks)) = &calls {
+                        inputs.push((at + 1, Say::Start(*start)));
+                        if !marks.is_empty() {
+                            inputs.push((at + 2, Say::Slot(self.text_of(marks))));
+                        }
                     }
-                    lines.push('\n');
+                    at += EACH_VALUE;
                 }
-                if is_fn {
-                    starts.push(self.call_start(&ty));
-                }
-                slots.extend(from);
             }
-            values.extend([vec![self.text_of(&lines)], slots]);
             let place = Place {
                 span,
                 ..self.f.place
             };
             self.phones.push((class, place, self.f.place));
         }
-        let mut from = vec![site, look];
-        from.extend(values.iter().flatten());
-        if name == "list" {
-            let ty = self.types.means(&types[3], &mut vec![]);
-            from.push(self.text_of(&format!("call {ty}")));
-        }
-        if let Some(at) = scroll {
-            let slots = match call.inputs.get(at) {
-                Some(Some(value)) => self.expr_as(value, &types[at]),
-                _ => self.zeros(&types[at]),
+        let named = |name| {
+            let at = function.inputs.iter().position(|it| &*it.name == name);
+            at.map(|at| (call.inputs.get(at).and_then(Option::as_ref), &types[at]))
+        };
+        if let ("list" | "scroll", Some((given, ty))) = (name, named("scroll")) {
+            // The engine finds this number again in what follows it.
+            let slots = match given {
+                Some(value) => self.expr_as(value, ty),
+                None => self.zeros(ty),
             };
-            from.extend(self.call_language("scroll_number", &[], slots, &Type::Int));
+            let number = self.call_language("scroll_number", &[], slots, &Type::Int);
+            let at = if name == "list" {
+                told::list::NUMBER
+            } else {
+                told::scroll::NUMBER
+            };
+            inputs.push((at, Say::Slot(number[0])));
         }
-        if let Some(at) = stays {
-            from.extend(match call.inputs.get(at) {
-                Some(Some(which)) => {
-                    let mut slots = values[0].clone();
-                    slots.extend(self.expr_as(which, &types[at]));
-                    self.call_language("stays_words", &of, slots, &Type::Text)
-                }
-                _ => vec![self.text_of("")],
-            });
-            let key_slot = self.list_key_slot(&of[0]);
-            from.push(self.int(key_slot));
-        }
-        if name == "input" {
-            // The engine can't see that `nothing` does nothing.
-            for name in ["submit", "leave", "focus"] {
-                let at = function.inputs.iter().position(|it| it.name == name);
-                let has = at.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
-                from.push(self.bool(has));
+        if name == "list" {
+            if let Some((Some(which), ty)) = named("stays") {
+                let mut slots = items;
+                slots.extend(self.expr_as(which, ty));
+                let words = self.call_language("stays_words", &of, slots, &Type::Text);
+                inputs.push((told::list::STAYS, Say::Slot(words[0])));
             }
+            let key = self.list_key_slot(&of[0]);
+            inputs.push((told::list::KEY, Say::Slot(self.int(key))));
         }
-        for (field, value) in &call.looks {
-            from.extend(self.look_value(*field, value));
-        }
-        if let Some(shared) = &call.shared {
-            from.extend(self.shared_value(shared));
-        }
-        if let Some(mark) = &call.mark {
-            from.extend(self.mark_value(mark));
-        }
+        self.looks_of(call, &mut inputs);
         let holds = name == "phone" && content(call).is_some();
         let name = if holds { "holder" } else { name };
-        self.tell(format!("draw.{name}"), from, starts);
+        self.tell_at(format!("draw.{name}"), inputs, runs);
         let Some(body) = body.filter(|_| name != "phone") else {
             return;
         };
@@ -929,30 +930,11 @@ impl<'t> Lower<'t> {
 
     fn page_view(&mut self, name: &str, site: Slot, with: Vec<Slot>) {
         let id = self.names[name][0];
-        let (starts, name) = self.view_start(id, &[].into());
-        let from = std::iter::once(site).chain(with).collect();
-        self.tell(name, from, starts);
+        let funcs = self.view_start(id, &[].into());
+        self.tell_start(funcs, Some(site), with);
     }
 
     // Looks.
-
-    /// The look field and value slot for `shared: key`.
-    fn shared_value(&mut self, value: &'t Expr) -> Vec<Slot> {
-        let ty = self.types.stored(&value.ty);
-        self.note_look(LOOK_SHARED, value.span);
-        let mut slots = vec![self.int(i64::from(LOOK_SHARED))];
-        slots.extend(self.expr_as(value, &ty));
-        slots
-    }
-
-    /// The look field and value slot for `mark: key`.
-    fn mark_value(&mut self, value: &'t Expr) -> Vec<Slot> {
-        let ty = self.types.stored(&value.ty);
-        self.note_look(LOOK_MARK, value.span);
-        let mut slots = vec![self.int(i64::from(LOOK_MARK))];
-        slots.extend(self.expr_as(value, &ty));
-        slots
-    }
 
     /// Which slot of a `list` item holds its key for `scroll.show`: `-1` for the item itself, `>= 0` for a record's `key` slot, `-2` for none.
     fn list_key_slot(&mut self, item_ty: &Type) -> i64 {
@@ -981,8 +963,8 @@ impl<'t> Lower<'t> {
         }
     }
 
-    /// Which field of a look this is, and its value as the engine wants it.
-    pub(super) fn look_value(&mut self, field: usize, value: &'t Expr) -> Vec<Slot> {
+    /// The value for a field of a look, with the numbers that it has there.
+    pub(super) fn look_value(&mut self, field: usize, value: &'t Expr) -> Vec<(u16, Say)> {
         let look = self.names["Look"][0];
         let DeclKind::Record { fields, .. } = &self.app.decls[look].kind else {
             unreachable!("the language says what a look can set");
@@ -990,20 +972,21 @@ impl<'t> Lower<'t> {
         let field_name = &*fields[field].name;
         let id =
             look_id(field_name).expect("every `Look` field has a permanent ID in `caps::LOOK_IDS`");
+        let at = told::field_named(field_name).expect("the engine knows each field");
+        let at = told::slot(at.id, 0);
         if field_name == "fill" {
             // Plain colour: emit the single `Int` slot so apps without shaders pay 0 extra bytes.
             if let ExprKind::Case { case: 0, values } = &value.kind
                 && values.len() == 1
             {
                 self.note_look(id, value.span);
-                let mut slots = vec![self.int(i64::from(id))];
-                slots.extend(self.expr_as(&values[0], &Type::Int));
-                return slots;
+                let color = self.expr_as(&values[0], &Type::Int)[0];
+                return vec![(at + FILL_COLOR, Say::Slot(color))];
             }
             if let ExprKind::Shader(shader) = &value.kind {
                 self.note_look(LOOK_SHADER_FILL, value.span);
                 let spec = self.lower_shader_spec(shader);
-                return vec![self.int(i64::from(LOOK_SHADER_FILL)), spec];
+                return vec![(at + FILL_SHADER, Say::Slot(spec))];
             }
             self.note_look(LOOK_DYNAMIC_FILL, value.span);
             let ty = self.types.stored(&fields[field].ty);
@@ -1017,20 +1000,18 @@ impl<'t> Lower<'t> {
             let color_at = usize::from(cases.values[0][0].1[0]);
             let spec_at = usize::from(cases.values[4][0].1[0]);
             return vec![
-                self.int(i64::from(LOOK_DYNAMIC_FILL)),
-                open[0],
-                open[color_at],
-                open[spec_at],
+                (at + FILL_COLOR, Say::Slot(open[color_at])),
+                (at + FILL_SHADER, Say::Slot(open[spec_at])),
+                (at + FILL_CASE, Say::Slot(open[0])),
             ];
         }
         self.note_look(id, value.span);
         let ty = self.types.stored(&fields[field].ty);
-        let mut slots = vec![self.int(i64::from(id))];
         let own = match self.with_finger(value, &ty) {
             Some(own) => own,
             None => self.expr_as(value, &ty),
         };
-        match field_name {
+        let slots = match field_name {
             "font" => {
                 let Type::Named(id, of) = &ty else {
                     unreachable!("a font is a record");
@@ -1041,11 +1022,11 @@ impl<'t> Lower<'t> {
                     .iter()
                     .map(|&at| self.types.records[usize::from(row.record)][usize::from(at)])
                     .collect();
-                slots.extend(self.fields(own[0], &all, &types));
+                self.fields(own[0], &all, &types)
             }
-            _ => slots.extend(own),
-        }
-        slots
+            _ => own,
+        };
+        (at..).zip(slots.into_iter().map(Say::Slot)).collect()
     }
 
     /// `.title` where the look of a part goes.
@@ -1360,9 +1341,9 @@ impl<'t> Lower<'t> {
         for entry in entries {
             match entry {
                 Entry::Value(field, value) => {
-                    let mut from = vec![self.int(when)];
-                    from.extend(self.look_value(*field, value));
-                    self.tell("look.set", from, vec![]);
+                    let mut inputs = vec![(told::look_set::WHEN, Say::Slot(self.int(when)))];
+                    inputs.extend(self.look_value(*field, value));
+                    self.tell_at("look.set", inputs, vec![]);
                 }
                 Entry::When(name, entries) => {
                     let bit = when_bit(name).expect("the checker knows the same names");
@@ -1405,10 +1386,9 @@ impl<'t> Lower<'t> {
         self.gives(&Type::Nil);
         let types = self.input_types(id, &function.inputs, of);
         let given: Vec<Slot> = types.iter().flat_map(|ty| self.input(ty)).collect();
-        let (starts, name) = self.view_start(id, of);
+        let funcs = self.view_start(id, of);
         let site = self.int(0);
-        let from = std::iter::once(site).chain(given).collect();
-        self.tell(name, from, starts);
+        self.tell_start(funcs, Some(site), given);
         if function.over.is_some() {
             self.tell("screen.over", vec![], vec![]);
         }
@@ -1917,6 +1897,11 @@ impl<'t> Lower<'t> {
         self.jump(done);
         self.begin(done);
     }
+}
+
+/// The numbers of the slots of a field.
+fn look_slots(field: u16, slots: Vec<Slot>) -> impl Iterator<Item = (u16, Say)> {
+    (told::slot(field, 0)..).zip(slots.into_iter().map(Say::Slot))
 }
 
 /// A function with the same inputs that gives nothing.

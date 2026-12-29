@@ -39,7 +39,7 @@ impl<'t> Lower<'t> {
             DeclKind::Let(_) => self.function(Key::Let(id)),
             DeclKind::Screen(_) | DeclKind::View(_) => {
                 self.dress();
-                self.view_start(id, &[].into()).0[0]
+                self.view_start(id, &[].into())[0]
             }
             _ => {
                 let func = self.function(Key::Decl(id, [].into()));
@@ -1230,18 +1230,18 @@ impl<'t> Lower<'t> {
             (it, self.function(Key::Decl(it, [].into())))
         });
         if self.is_told(id, at) {
-            let (name, starts) = match answer {
+            match answer {
                 Some((decl, function)) => {
                     let name = self.told_start(id, at, decl);
-                    self.start_of(function, name.clone());
-                    (name, vec![function])
+                    self.start_of(function, name);
+                    self.tell_start(vec![function], None, given.concat());
                 }
                 None => {
                     let name = drip_code::needs::TELL.to_string() + &name;
-                    (self.with_hosts(&name, id, at, span), vec![])
+                    let name = self.with_hosts(&name, id, at, span);
+                    self.tell(name, given.concat(), vec![]);
                 }
-            };
-            self.tell(name, given.concat(), starts);
+            }
             return (vec![], result);
         }
         if let Some((_, function)) = answer {

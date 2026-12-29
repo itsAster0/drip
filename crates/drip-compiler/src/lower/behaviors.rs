@@ -3,6 +3,9 @@
 
 use super::*;
 use drip_code::caps::when_bit;
+use drip_code::told::{
+    SITE, drag, on_change, on_drag, on_every, on_open, on_past, on_sent, on_turned, wears,
+};
 use drip_code::views::number_of;
 
 /// What an `on drag.end` and the like hear, in the order in which the engine counts them.
@@ -22,9 +25,10 @@ impl<'t> Lower<'t> {
         for entry in entries {
             match entry {
                 Entry::Value(field, value) => {
-                    let mut from = vec![self.own_site("look"), self.int(when)];
-                    from.extend(self.look_value(*field, value));
-                    self.tell("draw.wears", from, vec![]);
+                    let (site, when) = (self.own_site("look"), self.int(when));
+                    let mut inputs = vec![(SITE, Say::Slot(site)), (wears::WHEN, Say::Slot(when))];
+                    inputs.extend(self.look_value(*field, value));
+                    self.tell_at("draw.wears", inputs, vec![]);
                 }
                 Entry::When(name, entries) => {
                     let bit = when_bit(name).expect("the checker knows the same names");
@@ -64,30 +68,30 @@ impl<'t> Lower<'t> {
         }
         let number = self.drag_number(local);
         let site = self.own_site("drag");
-        let mut from = vec![site, self.int(number)];
+        let number = self.int(number);
+        let mut inputs = vec![(SITE, vec![site]), (drag::NUMBER, vec![number])];
         if let Some(Some(way)) = call.inputs.first() {
-            from.extend(self.expr(way));
+            inputs.push((drag::WAY, self.expr(way)));
         }
         // As words, because a line has no lists.
         if let Some(Some(rest)) = call.inputs.get(1) {
             let places = self.expr_as(rest, &Type::List(Type::Num.into()));
-            from.extend(self.call_language("rest_words", &[], places, &Type::Text));
-            match call.inputs.get(2) {
-                Some(Some(place)) => from.extend(self.expr_as(place, &Type::maybe(Type::Num))),
-                _ => {
-                    from.push(self.bool(false));
-                    from.push(self.num(0.0));
-                }
+            let words = self.call_language("rest_words", &[], places, &Type::Text);
+            inputs.push((drag::REST, words));
+            if let Some(Some(place)) = call.inputs.get(2) {
+                let place = self.expr_as(place, &Type::maybe(Type::Num));
+                inputs.push((drag::PLACED, place));
             }
-            match call.inputs.get(3) {
-                Some(Some(tick)) => from.extend(self.expr_as(tick, &Type::Bool)),
-                _ => from.push(self.bool(false)),
+            if let Some(Some(tick)) = call.inputs.get(3) {
+                inputs.push((drag::TICK, self.expr_as(tick, &Type::Bool)));
             }
             if let Some(Some(settle)) = call.inputs.get(4) {
-                from.extend(self.expr(settle));
+                inputs.push((drag::SETTLE, self.expr(settle)));
             }
         }
-        self.tell("draw.drag", from, vec![]);
+        let inputs = inputs.into_iter();
+        let inputs = inputs.flat_map(|(at, all)| (at..).zip(all.into_iter().map(Say::Slot)));
+        self.tell_at("draw.drag", inputs.collect(), vec![]);
     }
 
     /// `slip(74)`. Its value only has the number that the engine finds it by, because where it is only the renderer knows.
@@ -211,12 +215,12 @@ impl<'t> Lower<'t> {
         let name = names.first().copied();
         let value = match event {
             Event::Open => {
-                let from = vec![self.own_site("open")];
-                return self.tell_on("on.open", from, vec![], &[], body, "");
+                let site = self.own_site("open");
+                return self.tell_on("on.open", site, vec![], vec![], &[], body, "");
             }
             Event::Back => {
-                let from = vec![self.own_site("back")];
-                return self.tell_on("on.back", from, vec![], &[], body, "");
+                let site = self.own_site("back");
+                return self.tell_on("on.back", site, vec![], vec![], &[], body, "");
             }
             Event::Effect(effect, at) => {
                 if !self.has(*effect, Some(*at)) {
@@ -231,7 +235,7 @@ impl<'t> Lower<'t> {
                 let ty = self.ty(&whole);
                 let site = self.own_site("sent");
                 let called = self.effect_name(*effect, *at);
-                let from = vec![site, self.text_of(&called)];
+                let own = vec![(on_sent::EVENT, self.text_of(&called))];
                 let (names, types): (&[_], Vec<_>) = if ty == Type::Nil {
                     (&[], vec![])
                 } else {
@@ -239,14 +243,14 @@ impl<'t> Lower<'t> {
                 };
                 let gives = Type::Fn([whole].into(), Type::Nil.into());
                 let marks = self.types.input_marks(&gives);
-                return self.tell_on("on.sent", from, types, names, body, &marks);
+                return self.tell_on("on.sent", site, own, types, names, body, &marks);
             }
             Event::Value(value) => value,
         };
         if let Some(time) = self.repeating(value) {
-            let mut from = vec![self.own_site("every")];
-            from.extend(self.expr(time));
-            return self.tell_on("on.every", from, vec![], &[], body, "");
+            let site = self.own_site("every");
+            let own = vec![(on_every::TIME, self.expr(time)[0])];
+            return self.tell_on("on.every", site, own, vec![], &[], body, "");
         }
         if let Some(of) = self.changing(value) {
             return self.on_change(value, of, body, span);
@@ -258,18 +262,17 @@ impl<'t> Lower<'t> {
             let scroll_slots = self.expr_as(scrolled, &scroll_ty);
             let number = self.call_language("scroll_number", &[], scroll_slots, &Type::Int);
             let at_slots = self.expr_as(at, &Type::Num);
-            let mut from = vec![self.own_site("past")];
-            from.extend(number);
-            from.extend(at_slots);
-            return self.tell_on("on.past", from, vec![Type::Bool], &[name], body, "");
+            let site = self.own_site("past");
+            let own = vec![(on_past::NUMBER, number[0]), (on_past::AT, at_slots[0])];
+            return self.tell_on("on.past", site, own, vec![Type::Bool], &[name], body, "");
         }
         if let Some(scrolled) = self.event_input(value, "turned", 0) {
             let scroll_ty = Type::maybe(self.ty(&scrolled.ty));
             let scroll_slots = self.expr_as(scrolled, &scroll_ty);
             let number = self.call_language("scroll_number", &[], scroll_slots, &Type::Int);
-            let mut from = vec![self.own_site("turned")];
-            from.extend(number);
-            return self.tell_on("on.turned", from, vec![Type::Bool], &[name], body, "");
+            let site = self.own_site("turned");
+            let own = vec![(on_turned::NUMBER, number[0])];
+            return self.tell_on("on.turned", site, own, vec![Type::Bool], &[name], body, "");
         }
         for (which, called) in DRAGS.iter().enumerate() {
             let Some(drag) = self.event_input(value, called, 0) else {
@@ -281,9 +284,12 @@ impl<'t> Lower<'t> {
             let ty = self.ty(&drag.ty);
             let site = self.own_site("drag");
             let number = self.drag_number(local);
-            let from = vec![site, self.int(number), self.int(which as i64)];
+            let own = vec![
+                (on_drag::NUMBER, self.int(number)),
+                (on_drag::WHICH, self.int(which as i64)),
+            ];
             let names = [Some(local), name];
-            return self.tell_on("on.drag", from, vec![ty, Type::Num], &names, body, "");
+            return self.tell_on("on.drag", site, own, vec![ty, Type::Num], &names, body, "");
         }
         self.cannot(
             value.span,
@@ -292,11 +298,14 @@ impl<'t> Lower<'t> {
         );
     }
 
-    /// Tells an `on` with its block, which takes values of these types. `marks` say what is private in them.
+    /// Tells an `on` with its block, which takes values of these types. `marks` say what is private in them. All of these have the same
+    /// numbers for what they have in common.
+    #[allow(clippy::too_many_arguments)]
     fn tell_on(
         &mut self,
         name: &str,
-        mut from: Vec<Slot>,
+        site: Slot,
+        own: Vec<(u16, Slot)>,
         types: Vec<Type>,
         names: &[Option<LocalId>],
         body: &'t Block,
@@ -304,10 +313,14 @@ impl<'t> Lower<'t> {
     ) {
         let ty = Type::Fn(types.into(), Type::Nil.into());
         let start = self.call_start(&ty);
-        let called = self.types.means(&ty, &mut vec![]);
-        from.push(self.text_of(&format!("call {called}{marks}")));
-        from.push(self.small(names.to_vec(), body, &ty));
-        self.tell(name, from, vec![start]);
+        let mut inputs = vec![(SITE, Say::Slot(site)), (on_open::START, Say::Start(start))];
+        if !marks.is_empty() {
+            inputs.push((on_open::PRIVATE, Say::Slot(self.text_of(marks))));
+        }
+        let run = self.small(names.to_vec(), body, &ty);
+        inputs.push((on_open::RUN, Say::Slot(run)));
+        inputs.extend(own.into_iter().map(|(at, slot)| (at, Say::Slot(slot))));
+        self.tell_at(name, inputs, vec![]);
     }
 
     /// Counts how often the value was another one while drawing. The engine runs the block when that number changes.
@@ -353,13 +366,11 @@ impl<'t> Lower<'t> {
         self.write_state(&times, scope, vec![more]);
         self.jump(done);
         self.begin(done);
-        let mut from = vec![site];
-        from.extend(self.state_in(&times, scope));
-        from.extend(match self.event_input(event, "change", 1) {
-            Some(after) => self.expr(after),
-            None => vec![self.int(0)],
-        });
-        self.tell_on("on.change", from, vec![], &[], body, "");
+        let mut own = vec![(on_change::TIMES, self.state_in(&times, scope)[0])];
+        if let Some(after) = self.event_input(event, "change", 1) {
+            own.push((on_change::AFTER, self.expr(after)[0]));
+        }
+        self.tell_on("on.change", site, own, vec![], &[], body, "");
     }
 
     /// The type of what an `on change` in a view keeps, and what it's called.

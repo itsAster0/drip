@@ -2,8 +2,8 @@
 
 use super::Consts;
 use crate::ir::{FuncId, Place};
+use crate::lower::Tables;
 use crate::lower::types::Types;
-use crate::lower::{State, Tables};
 use crate::ssa::*;
 use drip_code::{Op, Type as Raw};
 use std::collections::HashMap;
@@ -37,10 +37,10 @@ pub enum K {
     Made(FuncId),
     /// The type of the value that it calls, by its place in `Types::functions`.
     Values(usize),
-    /// The way to tell this effect something, by its place in `Consts`.
+    /// The way to tell something, by its place in `Consts`, for this one of the `Tables`.
     Tell {
         at: i32,
-        effect: usize,
+        of: usize,
     },
 }
 
@@ -153,7 +153,7 @@ impl Low {
 struct Select<'f> {
     func: &'f mut Func,
     raw: &'f [Raw],
-    states: &'f [State],
+    tables: &'f Tables,
     consts: &'f mut Consts,
     texts: &'f Texts,
     /// How often each value is read.
@@ -176,7 +176,7 @@ pub fn select(
     let mut select = Select {
         func,
         raw: &types.raw,
-        states: &tables.states,
+        tables,
         consts,
         texts,
         reads,
@@ -494,7 +494,7 @@ impl Select<'_> {
                 ..Low::new(Op::GetS, place)
             },
             What::SetState(at) => {
-                let scoped = usize::from(self.states[at as usize].scope.is_some());
+                let scoped = usize::from(self.tables.states[at as usize].scope.is_some());
                 let (values, scope) = from.split_at(from.len() - scoped);
                 Low {
                     b: scope.first().map(|&scope| self.read(scope, place)),
@@ -523,19 +523,11 @@ impl Select<'_> {
                 ..Low::new(Op::Close, place)
             },
             What::Undo => Low::new(Op::Undo, place),
-            What::Tell(effect) => {
-                // What is known goes into the table and needs no register.
-                let (mut given, mut row) = (vec![], vec![]);
-                for (place, &v) in (0u16..).zip(&from) {
-                    match self.func.as_const(v) {
-                        Some(of) => given.push((place, of)),
-                        None => row.push(v),
-                    }
-                }
-                let at = self.consts.tell(effect, given, self.texts);
-                let effect = effect as usize;
+            What::Tell(of) => {
+                let of = of as usize;
+                let (at, row) = (self.consts).tell(self.tables, of, self.func, &from, self.texts);
                 Low {
-                    k: K::Tell { at, effect },
+                    k: K::Tell { at, of },
                     row,
                     ..Low::new(Op::Tell, place)
                 }

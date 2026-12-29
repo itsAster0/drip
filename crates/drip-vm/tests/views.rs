@@ -3,8 +3,8 @@
 use drip_code::border::{self, Cell, Engine, Interpreter, More, Rest};
 use drip_code::views::{Draws, Hears, Held, Told};
 use drip_code::{
-    Effect, Func, FuncCase, Ins, Module, Op, Place, Record, ScopeState, Start, Tell, Type, Values,
-    check,
+    Effect, Func, FuncCase, Input, Ins, Module, Op, Place, Record, ScopeState, Start, Tell, To,
+    Type, Values, check,
 };
 use drip_vm::{Limits, Vm};
 
@@ -32,19 +32,25 @@ fn func(inputs: u8, results: &[u16], regs: &[u16], code: &[Ins]) -> Func {
     }
 }
 
-fn all_in_registers(effect: u32) -> Tell {
+/// All of the inputs are in registers.
+fn tell(effect: u32, types: &[u16]) -> Tell {
+    let input = |(&ty, at)| Input {
+        at,
+        ty,
+        given: None,
+    };
     Tell {
-        effect,
-        given: vec![],
+        to: To::Effect(effect),
+        inputs: types.iter().zip(0..).map(input).collect(),
     }
 }
 
 /// A list with one row: it tells its name, and a function that took the course along.
 fn module() -> Module {
-    let effect = |name: &str, inputs: &[u16]| Effect {
+    let effect = |name: &str| Effect {
         name: name.into(),
         tells: true,
-        inputs: inputs.into(),
+        inputs: vec![],
         results: vec![],
     };
     let start = |name: &str, func| Start {
@@ -100,12 +106,17 @@ fn module() -> Module {
             first: 0,
         }],
         effects: vec![
-            effect("draw.text", &[INT, TEXT]),
-            effect("draw.button", &[FUNCTION]),
-            effect("list", &[COURSES]),
-            effect("names", &[NAMES]),
+            effect("draw.text"),
+            effect("draw.button"),
+            effect("list"),
+            effect("names"),
         ],
-        tells: (0..4).map(all_in_registers).collect(),
+        tells: vec![
+            tell(0, &[INT, TEXT]),
+            tell(1, &[FUNCTION]),
+            tell(2, &[COURSES]),
+            tell(3, &[NAMES]),
+        ],
         starts: vec![
             start("list", 1),
             start("row", 2),
@@ -209,12 +220,12 @@ impl Hears for Screen {
     fn reads(&mut self, cell: Cell) {
         self.read.push(cell);
     }
-    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        for input in inputs {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
+        for (at, input) in inputs {
             if let Told::Held(kept) = input {
                 self.kept.push(kept);
             } else {
-                self.told.push((effect, format!("{input:?}")));
+                self.told.push((effect, format!("{at}: {input:?}")));
             }
         }
     }
@@ -270,7 +281,10 @@ fn a_row_is_told_without_a_pause() {
     screen.read.clear();
     draw(&mut vm, &mut screen, "row", &[rows[1].0]);
     let name = vm.name("draw.text");
-    let told = [(name, "Int(5)".into()), (name, "Text(\"Maths!\")".into())];
+    let told = [
+        (name, "0: Int(5)".into()),
+        (name, "1: Text(\"Maths!\")".into()),
+    ];
     assert_eq!(screen.told, told);
     let row = rows[1].0.value as u32;
     assert_eq!(screen.read, [Cell::Field { column: 0, row }]);
@@ -358,10 +372,10 @@ fn a_row_that_leads_to_itself_has_a_number() {
     module.effects = vec![Effect {
         name: "list".into(),
         tells: true,
-        inputs: vec![NODES],
+        inputs: vec![],
         results: vec![],
     }];
-    module.tells.truncate(1);
+    module.tells = vec![tell(0, &[NODES])];
     module.starts.truncate(1);
     module.starts[0].func = 0;
     let node = |n| {

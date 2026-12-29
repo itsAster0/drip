@@ -27,6 +27,7 @@ use drip_code::border::{
 use drip_code::host::Host;
 use drip_code::needs::{ANSWER, WORKER, has_block};
 use drip_code::pack::Packed;
+use drip_code::told as numbers;
 use drip_code::views::{Draws, Hears, Held, PLACE, Told, open_in};
 use drip_code::{Bug, Checked, Of, Was};
 use notes::{Did, Last, Notes};
@@ -379,7 +380,7 @@ struct Here<'a> {
 }
 
 impl Hears for Here<'_> {
-    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
         let Lines {
             log,
             begins,
@@ -389,7 +390,7 @@ impl Hears for Here<'_> {
             private,
         } = self.lines;
         if effect == always_begins {
-            if let Some(Told::Held(run)) = inputs.next() {
+            if let Some((numbers::always_begins::RUN, Told::Held(run))) = inputs.next() {
                 self.views.always.begins(run);
             }
             return;
@@ -407,7 +408,7 @@ impl Hears for Here<'_> {
             return;
         }
         let text = match inputs.next() {
-            Some(Told::Text(text)) => text.to_owned(),
+            Some((numbers::log::TEXT, Told::Text(text))) => text.to_owned(),
             _ => String::new(),
         };
         let task = self.task.as_ref().map_or(0, |task| task.number);
