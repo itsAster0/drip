@@ -23,7 +23,7 @@ use drip_code::told::{FIELDS, field};
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::core_tree::Call;
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
-use drip_compiler::native::phones;
+use drip_compiler::native::{done, phones};
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id, opens};
 use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
 use drip_engine::release::{
@@ -637,6 +637,14 @@ impl<'a> Scripts<'a> {
                 problems.extend(why);
             }
         }
+        // What a plugin does in Drip needs the same of the phone as in native code.
+        let files: BTreeSet<usize> = done(typed).into_iter().map(|it| it.1).collect();
+        for file in files {
+            let native = needs::native(app, file).filter(|_| !code.folders.contains_key(&file));
+            if let Some(Err(why)) = native.map(|it| scripts.wants(file, &it, manifest)) {
+                problems.extend(why);
+            }
+        }
         if problems.is_empty() {
             // `drip native` has no manifest to look at yet.
             if !manifest.app.is_empty() {
@@ -648,8 +656,8 @@ impl<'a> Scripts<'a> {
         }
     }
 
-    /// Reads what one plugin brings.
-    fn plugin(&mut self, file: usize, native: &Path, manifest: &Manifest) -> Result<()> {
+    /// Reads what one plugin says that it needs: the oldest Android, and permissions for what it does.
+    fn wants(&mut self, file: usize, native: &Path, manifest: &Manifest) -> Result<Option<u32>> {
         let name = &self.app.files[file].name;
         let (path, plugin) = needs::read(native).map_err(one)?;
         if let Some(oldest) = plugin.oldest.filter(|&it| it > manifest.oldest) {
@@ -658,6 +666,23 @@ impl<'a> Scripts<'a> {
                 manifest.oldest
             )));
         }
+        for (part, permission) in needs::uses(self.typed, file, &path, &plugin).map_err(one)? {
+            let all = self.permissions.entry(part).or_default();
+            // The app runs on no phone where it's needed.
+            if permission
+                .up_to
+                .is_none_or(|newest| newest >= manifest.oldest)
+            {
+                all.push(permission.listed());
+            }
+        }
+        Ok(plugin.oldest)
+    }
+
+    /// Reads what one plugin with native code brings.
+    fn plugin(&mut self, file: usize, native: &Path, manifest: &Manifest) -> Result<()> {
+        let oldest = self.wants(file, native, manifest)?;
+        let name = &self.app.files[file].name;
         if let Some((at, part)) = native::manifest_of(native).map_err(one)? {
             let permissions = part.permissions.iter().filter(|it| !manifest.has(it));
             let parts = part.parts.difference(&manifest.parts);
@@ -674,17 +699,7 @@ impl<'a> Scripts<'a> {
             }
             self.brought.extend(part.permissions);
         }
-        for (part, permission) in needs::uses(self.typed, file, &path, &plugin).map_err(one)? {
-            let all = self.permissions.entry(part).or_default();
-            // The app runs on no phone where it's needed.
-            if permission
-                .up_to
-                .is_none_or(|newest| newest >= manifest.oldest)
-            {
-                all.push(permission.listed());
-            }
-        }
-        let mut all = format!("oldest {:?}\n", plugin.oldest);
+        let mut all = format!("oldest {oldest:?}\n");
         for file in native::files_in(native).map_err(one)? {
             let name = file
                 .strip_prefix(native)
@@ -959,6 +974,11 @@ impl<'a> Scripts<'a> {
                 native::shown_part(self.typed, effect, part),
                 place,
             ));
+        }
+        // The module does these itself, so they are nothing that the app build has to have. Their permissions are.
+        for ((effect, part), place) in built.answered() {
+            let name = native::shown_part(self.typed, effect, part);
+            all.push((Needs::Part(effect, part), name, place));
         }
         let mut needs = vec![];
         for (what, name, place) in all {

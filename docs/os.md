@@ -241,7 +241,8 @@ Android starts only what stands in the APK. So a service, a receiver and a job h
   phone slept
 - [x] One of each in the APK, which wake the app and pass on what Android says
 - [x] The answers of a plugin in Drip can send its events, such as `Notices.pressed`
-- [ ] `notices` and `background` on it. `audio` and `downloads` keep the part in Kotlin that moves bytes
+- [x] `notices` on it, with the same interface and the same tests as in Kotlin
+- [ ] `background` on it. `audio` and `downloads` keep the part in Kotlin that moves bytes
 
 It needs a new base APK once.
 
@@ -254,6 +255,8 @@ It needs a new base APK once.
 All of them say `on Os.woken { it => }`, with who woke the app, the name and the extras. The app stays for as long as this runs, within the time that Android
 gives. `android/demo/awake.drip` has one of each of the first two.
 
+- [A recording](replay.md) has what Android gave a script. A secret has to be asked for with `os.hide(..)`, and is `hidden` there.
+- A press on a notice can take it away at once, before the script runs: with a text `takes` in the `Intent`, `Waking` cancels the notice with this tag and the number 1.
 - An alarm that comes while the phone sleeps can be late, because Android decides when. In the trial, one for 20 seconds came after 33.
 - The numbers of jobs are the script's own, except `0x44724f73`, which `Waking` uses.
 - Not tried yet: `Staying`, a restart of the phone, and phones older than the one in the emulator.

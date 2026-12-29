@@ -94,7 +94,7 @@ internal val replayTests: List<Pair<String, World.() -> Unit>> = listOf(
         val used = File(shots(), "report-used.replay").readText()
         val woken = File(shots(), "report-woken.replay").readText()
         for (kind in listOf(" tap ", " typed ", " scrolled ", " answer ", " happened ", " background", " active", " renderer")) check(kind in used) { "no$kind in $used" }
-        for (kind in listOf(" job report.Refresh ", " wakes notices.Notices.pressed ", " renderer")) check(kind in woken) { "no$kind in $woken" }
+        for (kind in listOf(" job report.Refresh ", " wakes os.Os.woken ", " renderer")) check(kind in woken) { "no$kind in $woken" }
         check(SECRET !in used + woken) { "something private is written down" }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },

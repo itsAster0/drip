@@ -524,6 +524,81 @@ fn what_the_phone_had_kept() {
     assert_eq!(code, 0, "{said}");
 }
 
+/// As with `Os.run`: an app goes its way by what it got, and only one case of that is private.
+#[test]
+fn an_answer_with_a_private_case_leads_the_same_way() {
+    let app = r#"use campus
+state shown = ""
+state signed = false
+screen Home() {
+  text("{shown} {signed}")
+  button("Ask") {
+    for it in campus.Campus.ask() {
+      match it {
+        .Words(all) => { shown = all }
+        .Secret(_) => { signed = true }
+        .Many(all) => { shown = "{shown} and {all.len}" }
+        _ => { }
+      }
+    }
+    if shown == "oak and 2" { campus.Campus.lock() }
+  }
+  button("Last") {
+    let all = [1]
+    if shown == "oak and 2" { log("{all[2]}") }
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let plugin = r#"pub enum Value { No, Words(text), Secret(private text), Many([Value]), Call(Do) }
+pub type Do { on: Value, name: text }
+pub effect Campus {
+  ask() -> [Value]
+  lock() -> private Value
+}
+answer Campus
+"#;
+    let mut runs = Runs::of("case", app, plugin);
+    // The case, a text, a list and a call.
+    let value = |case: i64, words: &str, all: Vec<Value>, call: Value| {
+        Value::Record(vec![
+            Value::Int(case),
+            Value::Text(words.into()),
+            Value::List(all),
+            call,
+        ])
+    };
+    let words = || value(1, "oak", vec![], Value::Nil);
+    let secret = || value(2, SECRET, vec![], Value::Nil);
+    let call = Value::Record(vec![secret(), Value::Text("open".into())]);
+    let call = value(4, "", vec![], call);
+    runs.press("Ask");
+    let many = value(3, "", vec![secret(), call], Value::Nil);
+    runs.answers(vec![Value::List(vec![words(), secret(), many])]);
+    runs.answers(vec![words()]);
+    runs.press("Last");
+    let text = runs.ends();
+    assert!(!text.contains(SECRET), "{text}");
+    let secret = "(2, hidden, [], nil)";
+    let call = format!("(4, \"\", [], ({secret}, \"open\"))");
+    let many = format!("(3, \"\", [{secret}, {call}], nil)");
+    let answer = format!("answer campus.Campus.ask 1 [(1, \"oak\", [], nil), {secret}, {many}]");
+    assert!(text.contains(&answer), "{text}");
+    assert!(
+        text.contains("answer campus.Campus.lock 1 hidden"),
+        "{text}"
+    );
+    let said = runs.replay(&[]);
+    assert!(
+        said.contains("asks Campus.lock, hidden on the phone"),
+        "{said}"
+    );
+    assert!(said.contains("There is no item at this place"), "{said}");
+    assert!(!said.contains("isn't the same as on the phone"), "{said}");
+    let shown = runs.replay(&["4"]);
+    assert!(shown.contains("\"oak and 2 true\""), "{shown}");
+}
+
 /// The phone shows other rows than this computer, because its letters have another size.
 #[test]
 fn a_row_far_down_in_a_list() {
@@ -946,6 +1021,7 @@ fn what_a_phone_wrote_down_can_still_be_read() {
         "plugins/background_android",
         "plugins/notices.drip",
         "plugins/notices_android",
+        "plugins/os",
         "crates/drip-compiler/tests/plugins/http.drip",
         "crates/drip-compiler/tests/plugins/captcha.drip",
         "android/demo/plugins/stand_in",

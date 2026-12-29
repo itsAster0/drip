@@ -537,34 +537,120 @@ fn nobody_can_count_what_is_hidden() {
     assert_eq!(typed(9, &["1", "1", "2", "1"]), want);
 }
 
+/// Such as an answer of `Os.run`. Its cases share their places, so the same place is private in one of them and not in the next.
 #[test]
-fn a_type_that_has_itself_inside_hides_all_of_that() {
+fn only_the_private_case_of_an_enum_is_hidden() {
+    let files = Pretend::new(0);
     let plugin = r#"
-        pub enum Tree { Leaf(it: private text), Fork(name: text, all: [Tree]) }
-        pub effect Trees { get() -> Tree }
+        pub enum Tree { No, Leaf(it: private text), Fork(name: text, all: [Tree]), By(all: [text: Tree]) }
+        pub type Grown { by: text, tree: Tree }
+        pub effect Trees {
+          get() -> [Tree]
+          tries() -> [Tree]!
+          locked() -> private Tree
+          on grown: Grown
+          on tree: Tree
+        }
     "#;
     let app = r#"
         use more
+        saved kept: [more.Tree] = []
+        saved one: more.Tree = .No
         state shown = ""
+        on more.Trees.grown { it => shown = it.by }
+        on more.Trees.tree { it => one = it }
         screen Home() {
-          button("Get {shown}") {
-            let tree = more.Trees.get()
-            shown = match tree {
-              .Fork(name, _) => name
-              _ => ""
-            }
-          }
+          text("{shown} {one == .No}")
+          button("Get") { kept = more.Trees.get() }
+          button("Try") { kept = more.Trees.tries() else { return } }
+          button("Lock") { let it = more.Trees.locked() }
+          button("Key") { kept = [.Fork("a", all: [.Leaf("s3cr3t")])] }
+          button("Plain") { kept = [.Fork("a", all: [.No])] }
         }
         fn main() { open(Home()) }
     "#;
     let module = load(&module_with(app, plugin)).unwrap();
-    let get = module
-        .effects
-        .iter()
-        .find(|it| it.name.contains("get"))
-        .unwrap();
-    // It's a record for each, so there is nothing smaller to hide.
-    assert_eq!((&*get.name, get.results.len()), ("more.Trees.get ~0", 1));
+    let effects = module.effects.iter().map(|it| &*it.name);
+    let named = |name: &str| effects.clone().find(|it| it.contains(name)).unwrap();
+    assert_eq!(named("get"), "more.Trees.get ~");
+    assert_eq!(named("locked"), "more.Trees.locked ~0");
+    let mut it = runs(app, plugin, &files);
+    let text = |it: &str| Value::Text(it.into());
+    // Which case, a text, a list and a map.
+    let tree = |case: i64, words: &str, all: Vec<Value>, by: Vec<(Value, Value)>| {
+        Value::Record(vec![
+            Value::Int(case),
+            text(words),
+            Value::List(all),
+            Value::Map(by),
+        ])
+    };
+    let leaf = || tree(1, SECRET, vec![], vec![]);
+    let fork = || tree(2, "oak", vec![leaf(), tree(0, "", vec![], vec![])], vec![]);
+    let by = || {
+        tree(
+            3,
+            "",
+            vec![],
+            vec![(text("a"), leaf()), (text("b"), fork())],
+        )
+    };
+    let (leaf_is, fork_is) = (
+        "(1, hidden, [], [])",
+        "(2, \"oak\", [(1, hidden, [], []), (0, \"\", [], [])], [])",
+    );
+    let by_is = format!("(3, \"\", [], [\"a\": {leaf_is}, \"b\": {fork_is}])");
+    it.press("Get");
+    it.answers("more.Trees.get", &[Value::List(vec![leaf(), fork(), by()])]);
+    it.press("Try");
+    let tried = [
+        Value::Bool(true),
+        Value::Int(0),
+        Value::Nil,
+        text(""),
+        Value::List(vec![fork()]),
+    ];
+    it.answers("more.Trees.tries", &tried);
+    it.press("Lock");
+    it.answers("more.Trees.locked", &[fork()]);
+    for (event, value) in [
+        ("grown", Value::Record(vec![text("Ada"), fork()])),
+        ("tree", leaf()),
+    ] {
+        it.hear(News::Happened {
+            event: format!("more.Trees.{event}"),
+            inputs: vec![value],
+        });
+    }
+    it.press("Key");
+    it.press("Plain");
+    it.app.flush(&mut it.phone);
+    let said = it.app.recorded(0).to_string();
+    assert!(!said.contains(SECRET), "{said}");
+    let all = lines(&mut it);
+    for want in [
+        format!("5000 answer more.Trees.get 1 [{leaf_is}, {fork_is}, {by_is}]"),
+        format!("5000 answer more.Trees.tries 1 true 0 nil \"\" [{fork_is}]"),
+        "5000 answer more.Trees.locked 1 hidden".into(),
+        format!("5000 happened more.Trees.grown (\"Ada\", {fork_is})"),
+        format!("5000 happened more.Trees.tree {leaf_is}"),
+        // It may be a key of a PIN pad.
+        "5000 tap hidden".into(),
+    ] {
+        assert!(all.contains(&want), "{want}\n{all:#?}");
+    }
+    assert_eq!(all.last().unwrap(), "5000 tap AT 500 500");
+    drop(it);
+    let mut it = runs(app, plugin, &files);
+    let said = it.app.recorded(0).to_string();
+    assert!(!said.contains(SECRET), "{said}");
+    let mut all = lines(&mut it);
+    all.sort();
+    let want = [
+        "saved main.kept [(2, \"a\", [(0, \"\", [], [])], [])]",
+        "saved main.one (1, hidden, [], [])",
+    ];
+    assert_eq!(all, want);
 }
 
 #[test]

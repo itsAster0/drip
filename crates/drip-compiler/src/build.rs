@@ -1106,6 +1106,13 @@ impl<'t> Built<'t> {
             .collect()
     }
 
+    /// The parts of effects that the module does itself, because a plugin answers them in Drip, and where they are called.
+    pub fn answered(&self) -> Vec<((Id, usize), Place)> {
+        let calls = self.made.in_drip.iter();
+        let calls = calls.filter(|it| self.reached.contains(&it.2));
+        calls.map(|it| (it.0, it.1)).collect()
+    }
+
     /// The native views that something in the module shows, such as `maps.Map`, and where.
     pub fn phones(&self) -> Vec<(&str, Place)> {
         let mut told = self.told("draw.phone");

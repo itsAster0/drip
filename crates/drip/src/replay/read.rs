@@ -324,13 +324,14 @@ struct Fills<'a> {
 impl Fills<'_> {
     fn value(&mut self, ty: u16, raw: &Raw) -> Result<Value, String> {
         let ty = match (self.kinds.types[usize::from(ty)], raw) {
-            (Type::Opt(_), Raw::Nil) => return Ok(Value::Nil),
+            // A record in an `enum` whose case has none.
+            (Type::Opt(_) | Type::Record(_), Raw::Nil) => return Ok(Value::Nil),
             _ => self.kinds.inside(ty),
         };
         Ok(match (ty, raw) {
             (ty, Raw::Hidden) => {
                 self.hidden += 1;
-                self.instead(ty, 0)?
+                self.instead(ty, &mut vec![])?
             }
             (Type::Int, Raw::Int(value)) => Value::Int(*value),
             (Type::Num, Raw::Int(value)) => Value::Num(*value as f64),
@@ -388,8 +389,8 @@ impl Fills<'_> {
         Ok(Value::Kept(own as u32))
     }
 
-    /// What stands in the place of something hidden. It has nothing in it that isn't needed.
-    fn instead(&mut self, ty: Type, depth: usize) -> Result<Value, String> {
+    /// What stands in the place of something hidden. It has nothing in it that isn't needed. `inside` are the records that this is a part of.
+    fn instead(&mut self, ty: Type, inside: &mut Vec<u16>) -> Result<Value, String> {
         Ok(match ty {
             Type::Int => Value::Int(0),
             Type::Num => Value::Num(0.0),
@@ -397,18 +398,21 @@ impl Fills<'_> {
             Type::Text => Value::Text("hidden".into()),
             Type::List(_) => Value::List(vec![]),
             Type::Map(..) => Value::Map(vec![]),
-            Type::Opt(_) => Value::Nil,
-            Type::Record(record) if depth < DEEPEST => {
+            Type::Record(record) if !inside.contains(&record) => {
                 let kinds = self.kinds;
+                inside.push(record);
                 let types = kinds.records[usize::from(record)].0.iter();
-                let fields = types.map(|&ty| self.instead(kinds.types[usize::from(ty)], depth + 1));
+                let fields = types.map(|&ty| self.instead(kinds.types[usize::from(ty)], inside));
                 let fields = fields.collect::<Result<_, _>>()?;
+                inside.pop();
                 if !self.is_saved {
                     return Ok(Value::Record(fields));
                 }
                 self.rows.push(fields);
                 Value::Kept(self.rows.len() as u32 - 1)
             }
+            // Only an `enum` has itself inside without a `?` or a list, and its first case needs none.
+            Type::Record(_) | Type::Opt(_) => Value::Nil,
             _ => return Err("there is nothing to put in the place of `hidden`".into()),
         })
     }

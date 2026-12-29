@@ -166,7 +166,7 @@ const SPECS: &[Spec] = &[
     Spec {
         name: "notices",
         about: "Notifications with channels, buttons and lock-screen privacy",
-        deps: &[],
+        deps: &["os"],
         extras: &[],
         notes: &["Needs an Application class implementing Home (see docs/native.md)"],
     },

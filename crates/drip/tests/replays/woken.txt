@@ -1,33 +1,43 @@
 drip replay 1
 release none
-module 37d6ed65e44f87dcddee2e1cf80bb804a86ae27831ca67b38b8a659262a68a3b
-clock 1798560735025
-random 8615791675982526156
+module 8ea2fd8d2f0cd31f4252188e0d6be3b97ac53114080f28cbc42dbb086138af40
+clock 1798567109703
+random 620269221242351544
 before
-51 start
+14 start
 saved report.login @0 | ("reader 7", hidden)
 saved report.pressed
 saved report.helps true
+saved notices_android.told
 saved report.seen ["Course 138", "Course 138"]
-52 job report.Refresh 540000
+16 job report.Refresh 540000
 > ask http.Http.get 1
-116 answer http.Http.get 1 false 0 nil "" ("Course 1|7\nCourse 2|14\nCourse 3|21\nCourse 4|28\nCourse 5|35\nCourse 6|42\nCourse 7|49\nCourse 8|56\nCourse 9|63\nCourse 10|70\nCourse 11|77\nCourse 12|84\nCourse 13|91\nCourse 14|98\nCourse 15|5\nCourse 16|12\nCourse 17|19\nCourse 18|26\nCourse 19|33\nCourse 20|40\nCourse 21|47\nCourse 22|54\nCourse 23|61\nCourse 24|68\nCourse 25|75\nCourse 26|82\nCourse 27|89\nCourse 28|96\nCourse 29|3\nCourse 30|10\nCourse 31|17\nCourse 32|24\nCourse 33|31\nCourse 34|38\nCourse 35|45\nCourse 36|52\nCourse 37|59\nCourse 38|66\nCourse 39|73\nCourse 40|80\nCourse 41|87\nCourse 42|94\nCourse 43|1\nCourse 44|8\nCourse 45|15\nCourse 46|22\nCourse 47|29\nCourse 48|36\nCourse 49|43\nCourse 50|50\nCourse 51|57\nCourse 52|64\nCourse 53|71\nCourse 54|78\nCourse 55|85\nCourse 56|92\nCourse 57|99\nCourse 58|6\nCourse 59|13\nCourse 60|20\nCourse 61|27\nCourse 62|34\nCourse 63|41\nCourse 64|48\nCourse 65|55\nCourse 66|62\nCourse 67|69\nCourse 68|76\nCourse 69|83\nCourse 70|90\nCourse 71|97\nCourse 72|4\nCourse 73|11\nCourse 74|18\nCourse 75|25\nCourse 76|32\nCourse 77|39\nCourse 78|46\nCourse 79|53\nCourse 80|60\nCourse 81|67\nCourse 82|74\nCourse 83|81\nCourse 84|88\nCourse 85|95\nCourse 86|2\nCourse 87|9\nCourse 88|16\nCourse 89|23\nCourse 90|30\nCourse 91|37\nCourse 92|44\nCourse 93|51\nCourse 94|58\nCourse 95|65\nCourse 96|72\nCourse 97|79\nCourse 98|86\nCourse 99|93\nCourse 100|0\nCourse 101|7\nCourse 102|14\nCourse 103|21\nCourse 104|28\nCourse 105|35\nCourse 106|42\nCourse 107|49\nCourse 108|56\nCourse 109|63\nCourse 110|70\nCourse 111|77\nCourse 112|84\nCourse 113|91\nCourse 114|98\nCourse 115|5\nCourse 116|12\nCourse 117|19\nCourse 118|26\nCourse 119|33\nCourse 120|40\nCourse 121|47\nCourse 122|54\nCourse 123|61\nCourse 124|68\nCourse 125|75\nCourse 126|82\nCourse 127|89\nCourse 128|96\nCourse 129|3\nCourse 130|10\nCourse 131|17\nCourse 132|24\nCourse 133|31\nCourse 134|38\nCourse 135|45\nCourse 136|52\nCourse 137|59\nCourse 138|66\nCourse 139|73\nCourse 140|80\nCourse 141|87\nCourse 142|94\nCourse 143|1\nCourse 144|8\nCourse 145|15\nCourse 146|22\nCourse 147|29\nCourse 148|36\nCourse 149|43\nCourse 150|50", 200, hidden, "")
+67 answer http.Http.get 1 false 0 nil "" ("Course 1|7\nCourse 2|14\nCourse 3|21\nCourse 4|28\nCourse 5|35\nCourse 6|42\nCourse 7|49\nCourse 8|56\nCourse 9|63\nCourse 10|70\nCourse 11|77\nCourse 12|84\nCourse 13|91\nCourse 14|98\nCourse 15|5\nCourse 16|12\nCourse 17|19\nCourse 18|26\nCourse 19|33\nCourse 20|40\nCourse 21|47\nCourse 22|54\nCourse 23|61\nCourse 24|68\nCourse 25|75\nCourse 26|82\nCourse 27|89\nCourse 28|96\nCourse 29|3\nCourse 30|10\nCourse 31|17\nCourse 32|24\nCourse 33|31\nCourse 34|38\nCourse 35|45\nCourse 36|52\nCourse 37|59\nCourse 38|66\nCourse 39|73\nCourse 40|80\nCourse 41|87\nCourse 42|94\nCourse 43|1\nCourse 44|8\nCourse 45|15\nCourse 46|22\nCourse 47|29\nCourse 48|36\nCourse 49|43\nCourse 50|50\nCourse 51|57\nCourse 52|64\nCourse 53|71\nCourse 54|78\nCourse 55|85\nCourse 56|92\nCourse 57|99\nCourse 58|6\nCourse 59|13\nCourse 60|20\nCourse 61|27\nCourse 62|34\nCourse 63|41\nCourse 64|48\nCourse 65|55\nCourse 66|62\nCourse 67|69\nCourse 68|76\nCourse 69|83\nCourse 70|90\nCourse 71|97\nCourse 72|4\nCourse 73|11\nCourse 74|18\nCourse 75|25\nCourse 76|32\nCourse 77|39\nCourse 78|46\nCourse 79|53\nCourse 80|60\nCourse 81|67\nCourse 82|74\nCourse 83|81\nCourse 84|88\nCourse 85|95\nCourse 86|2\nCourse 87|9\nCourse 88|16\nCourse 89|23\nCourse 90|30\nCourse 91|37\nCourse 92|44\nCourse 93|51\nCourse 94|58\nCourse 95|65\nCourse 96|72\nCourse 97|79\nCourse 98|86\nCourse 99|93\nCourse 100|0\nCourse 101|7\nCourse 102|14\nCourse 103|21\nCourse 104|28\nCourse 105|35\nCourse 106|42\nCourse 107|49\nCourse 108|56\nCourse 109|63\nCourse 110|70\nCourse 111|77\nCourse 112|84\nCourse 113|91\nCourse 114|98\nCourse 115|5\nCourse 116|12\nCourse 117|19\nCourse 118|26\nCourse 119|33\nCourse 120|40\nCourse 121|47\nCourse 122|54\nCourse 123|61\nCourse 124|68\nCourse 125|75\nCourse 126|82\nCourse 127|89\nCourse 128|96\nCourse 129|3\nCourse 130|10\nCourse 131|17\nCourse 132|24\nCourse 133|31\nCourse 134|38\nCourse 135|45\nCourse 136|52\nCourse 137|59\nCourse 138|66\nCourse 139|73\nCourse 140|80\nCourse 141|87\nCourse 142|94\nCourse 143|1\nCourse 144|8\nCourse 145|15\nCourse 146|22\nCourse 147|29\nCourse 148|36\nCourse 149|43\nCourse 150|50", 200, hidden, "")
 > ask Permission.state 1
 + answer Permission.state 1 0
-> ask notices.Notices.show 1
-166 answer notices.Notices.show 1 false 0 nil ""
-181 wakes notices.Notices.pressed 540000 ("news", "later")
-270 renderer
-273 active
-370 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
-1181 wake
-1607 tap 263379c2.0 500 496
+> ask os.Os.run 1
+71 answer os.Os.run 1 false 0 nil "" [(2, false, 0, 0.0, "", [], [], nil, nil, nil), (4, false, 0, 0.0, "Drip demo", [], [], nil, nil, nil), (3, false, 0, 2.625, "", [], [], nil, nil, nil)]
+> ask os.Os.run 2
+79 answer os.Os.run 2 false 0 nil "" [(16, false, 0, 0.0, "", [], [], nil, nil, nil), (0, false, 0, 0.0, "", [], [], nil, nil, nil), (0, false, 0, 0.0, "", [], [], nil, nil, nil), (0, false, 0, 0.0, "", [], [], nil, nil, nil), (0, false, 0, 0.0, "", [], [], nil, nil, nil), (3, false, 0, -52.6025390625, "", [], [], nil, nil, nil), (3, false, 0, 13.8427734375, "", [], [], nil, nil, nil)]
+> ask os.Os.run 3
+81 answer os.Os.run 3 false 0 nil "" [(16, false, 0, 0.0, "", [], [], nil, nil, nil), (0, false, 0, 0.0, "", [], [], nil, nil, nil), (16, false, 0, 0.0, "", [], [], nil, nil, nil), (0, false, 0, 0.0, "", [], [], nil, nil, nil), (0, false, 0, 0.0, "", [], [], nil, nil, nil)]
+> ask os.Os.run 4
+84 answer os.Os.run 4 false 0 nil "" [(0, false, 0, 0.0, "", [], [], nil, nil, nil), (2, false, 3, 0.0, "", [], [], nil, nil, nil), (1, true, 0, 0.0, "", [], [], nil, nil, nil), (6, false, 0, 0.0, "", [], [], nil, nil, nil), (16, false, 0, 0.0, "", [], [], nil, nil, nil)]
+> ask os.Os.run 5
+99 answer os.Os.run 5 false 0 nil "" [(0, false, 0, 0.0, "", [], [], nil, nil, nil)]
+148 renderer
+151 active
+166 wakes os.Os.woken 540000 (0, "plugin.notices.pressed", "press:news#later", ["button": (4, false, 0, 0.0, "later", [], [], nil, nil, nil), "notice": (4, false, 0, 0.0, "news", [], [], nil, nil, nil), "takes": (4, false, 0, 0.0, "news", [], [], nil, nil, nil)])
+> tell happen:notices.Notices.pressed
+185 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
+1166 wake
+1275 tap 263379c2.0 500 496
 > ask http.Http.get 2
-1662 answer http.Http.get 2 false 0 nil "" ("Course 1|7\nCourse 2|14\nCourse 3|21\nCourse 4|28\nCourse 5|35\nCourse 6|42\nCourse 7|49\nCourse 8|56\nCourse 9|63\nCourse 10|70\nCourse 11|77\nCourse 12|84\nCourse 13|91\nCourse 14|98\nCourse 15|5\nCourse 16|12\nCourse 17|19\nCourse 18|26\nCourse 19|33\nCourse 20|40\nCourse 21|47\nCourse 22|54\nCourse 23|61\nCourse 24|68\nCourse 25|75\nCourse 26|82\nCourse 27|89\nCourse 28|96\nCourse 29|3\nCourse 30|10\nCourse 31|17\nCourse 32|24\nCourse 33|31\nCourse 34|38\nCourse 35|45\nCourse 36|52\nCourse 37|59\nCourse 38|66\nCourse 39|73\nCourse 40|80\nCourse 41|87\nCourse 42|94\nCourse 43|1\nCourse 44|8\nCourse 45|15\nCourse 46|22\nCourse 47|29\nCourse 48|36\nCourse 49|43\nCourse 50|50\nCourse 51|57\nCourse 52|64\nCourse 53|71\nCourse 54|78\nCourse 55|85\nCourse 56|92\nCourse 57|99\nCourse 58|6\nCourse 59|13\nCourse 60|20\nCourse 61|27\nCourse 62|34\nCourse 63|41\nCourse 64|48\nCourse 65|55\nCourse 66|62\nCourse 67|69\nCourse 68|76\nCourse 69|83\nCourse 70|90\nCourse 71|97\nCourse 72|4\nCourse 73|11\nCourse 74|18\nCourse 75|25\nCourse 76|32\nCourse 77|39\nCourse 78|46\nCourse 79|53\nCourse 80|60\nCourse 81|67\nCourse 82|74\nCourse 83|81\nCourse 84|88\nCourse 85|95\nCourse 86|2\nCourse 87|9\nCourse 88|16\nCourse 89|23\nCourse 90|30\nCourse 91|37\nCourse 92|44\nCourse 93|51\nCourse 94|58\nCourse 95|65\nCourse 96|72\nCourse 97|79\nCourse 98|86\nCourse 99|93\nCourse 100|0\nCourse 101|7\nCourse 102|14\nCourse 103|21\nCourse 104|28\nCourse 105|35\nCourse 106|42\nCourse 107|49\nCourse 108|56\nCourse 109|63\nCourse 110|70\nCourse 111|77\nCourse 112|84\nCourse 113|91\nCourse 114|98\nCourse 115|5\nCourse 116|12\nCourse 117|19\nCourse 118|26\nCourse 119|33\nCourse 120|40\nCourse 121|47\nCourse 122|54\nCourse 123|61\nCourse 124|68\nCourse 125|75\nCourse 126|82\nCourse 127|89\nCourse 128|96\nCourse 129|3\nCourse 130|10\nCourse 131|17\nCourse 132|24\nCourse 133|31\nCourse 134|38\nCourse 135|45\nCourse 136|52\nCourse 137|59\nCourse 138|66\nCourse 139|73\nCourse 140|80\nCourse 141|87\nCourse 142|94\nCourse 143|1\nCourse 144|8\nCourse 145|15\nCourse 146|22\nCourse 147|29\nCourse 148|36\nCourse 149|43\nCourse 150|50", 200, hidden, "")
+1327 answer http.Http.get 2 false 0 nil "" ("Course 1|7\nCourse 2|14\nCourse 3|21\nCourse 4|28\nCourse 5|35\nCourse 6|42\nCourse 7|49\nCourse 8|56\nCourse 9|63\nCourse 10|70\nCourse 11|77\nCourse 12|84\nCourse 13|91\nCourse 14|98\nCourse 15|5\nCourse 16|12\nCourse 17|19\nCourse 18|26\nCourse 19|33\nCourse 20|40\nCourse 21|47\nCourse 22|54\nCourse 23|61\nCourse 24|68\nCourse 25|75\nCourse 26|82\nCourse 27|89\nCourse 28|96\nCourse 29|3\nCourse 30|10\nCourse 31|17\nCourse 32|24\nCourse 33|31\nCourse 34|38\nCourse 35|45\nCourse 36|52\nCourse 37|59\nCourse 38|66\nCourse 39|73\nCourse 40|80\nCourse 41|87\nCourse 42|94\nCourse 43|1\nCourse 44|8\nCourse 45|15\nCourse 46|22\nCourse 47|29\nCourse 48|36\nCourse 49|43\nCourse 50|50\nCourse 51|57\nCourse 52|64\nCourse 53|71\nCourse 54|78\nCourse 55|85\nCourse 56|92\nCourse 57|99\nCourse 58|6\nCourse 59|13\nCourse 60|20\nCourse 61|27\nCourse 62|34\nCourse 63|41\nCourse 64|48\nCourse 65|55\nCourse 66|62\nCourse 67|69\nCourse 68|76\nCourse 69|83\nCourse 70|90\nCourse 71|97\nCourse 72|4\nCourse 73|11\nCourse 74|18\nCourse 75|25\nCourse 76|32\nCourse 77|39\nCourse 78|46\nCourse 79|53\nCourse 80|60\nCourse 81|67\nCourse 82|74\nCourse 83|81\nCourse 84|88\nCourse 85|95\nCourse 86|2\nCourse 87|9\nCourse 88|16\nCourse 89|23\nCourse 90|30\nCourse 91|37\nCourse 92|44\nCourse 93|51\nCourse 94|58\nCourse 95|65\nCourse 96|72\nCourse 97|79\nCourse 98|86\nCourse 99|93\nCourse 100|0\nCourse 101|7\nCourse 102|14\nCourse 103|21\nCourse 104|28\nCourse 105|35\nCourse 106|42\nCourse 107|49\nCourse 108|56\nCourse 109|63\nCourse 110|70\nCourse 111|77\nCourse 112|84\nCourse 113|91\nCourse 114|98\nCourse 115|5\nCourse 116|12\nCourse 117|19\nCourse 118|26\nCourse 119|33\nCourse 120|40\nCourse 121|47\nCourse 122|54\nCourse 123|61\nCourse 124|68\nCourse 125|75\nCourse 126|82\nCourse 127|89\nCourse 128|96\nCourse 129|3\nCourse 130|10\nCourse 131|17\nCourse 132|24\nCourse 133|31\nCourse 134|38\nCourse 135|45\nCourse 136|52\nCourse 137|59\nCourse 138|66\nCourse 139|73\nCourse 140|80\nCourse 141|87\nCourse 142|94\nCourse 143|1\nCourse 144|8\nCourse 145|15\nCourse 146|22\nCourse 147|29\nCourse 148|36\nCourse 149|43\nCourse 150|50", 200, hidden, "")
 > ask stand_in.Desk.cards 1
 + answer stand_in.Desk.cards 1 hidden
 + happened stand_in.Desk.used hidden
-1942 tap 35077c16.0#1/695e298c.0 500 496
-2166 wake
-2237 tap 42caf3a.0 500 496
-2437 wake
+1552 tap 35077c16.0#1/695e298c.0 500 496
+1842 tap 42caf3a.0 500 496
+2042 wake
+2099 wake

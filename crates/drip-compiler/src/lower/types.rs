@@ -584,6 +584,7 @@ impl<'t> Types<'t> {
                 let value = self.hides(of, inside);
                 [vec![false], error, value].concat()
             }
+            // An item with several slots is a record that has no name of its own to say which.
             Type::List(of) => vec![any(self.hides(of, inside))],
             Type::Map(key, of) => {
                 let key = any(self.hides(key, inside));
@@ -593,21 +594,21 @@ impl<'t> Types<'t> {
                 DeclKind::New(core) => self.hides(&core.fill(*id, of), inside),
                 // Its own name says the rest. What is filled in isn't in that name, because a `Box<private text>` runs as a `Box<text>`.
                 DeclKind::Record { .. } => vec![of.iter().any(|ty| self.holds_private(ty))],
-                DeclKind::Enum { cases: own, .. } => {
+                DeclKind::Enum { .. } => {
                     let count = self.count(ty);
                     let stored = of.iter().map(|ty| self.stored(ty)).collect();
-                    let cases = self.cases(*id, &stored);
-                    if cases.record.is_some() || inside.contains(id) {
+                    if self.cases(*id, &stored).record.is_some() {
+                        // As for a record.
+                        return vec![of.iter().any(|ty| self.holds_private(ty)); count];
+                    }
+                    if inside.contains(id) {
                         return vec![self.holds_private(ty); count];
                     }
                     inside.push(*id);
                     let mut all = vec![false; count];
-                    for (case, values) in own.iter().zip(&cases.values) {
-                        for ((_, ty), (_, places)) in case.values.iter().zip(values) {
-                            let hides = self.hides(&ty.fill(*id, of), inside);
-                            for (&at, hides) in places.iter().zip(hides) {
-                                all[usize::from(at)] |= hides;
-                            }
+                    for case in self.hides_in_cases(*id, of, inside) {
+                        for (all, hides) in all.iter_mut().zip(case) {
+                            *all |= hides;
                         }
                     }
                     inside.pop();
@@ -617,6 +618,26 @@ impl<'t> Types<'t> {
             },
             _ => vec![false; self.count(ty)],
         }
+    }
+
+    /// The same for the slots of an `enum`, for each of its cases.
+    fn hides_in_cases(&mut self, id: Id, of: &Rc<[Type]>, inside: &mut Vec<Id>) -> Vec<Vec<bool>> {
+        let app = self.app;
+        let DeclKind::Enum { cases: own, .. } = &app.decls[id].kind else {
+            return vec![];
+        };
+        let stored = of.iter().map(|ty| self.stored(ty)).collect();
+        let cases = self.cases(id, &stored);
+        let mut all = vec![vec![false; cases.slots.len()]; own.len()];
+        for ((case, values), all) in own.iter().zip(&cases.values).zip(&mut all) {
+            for ((_, ty), (_, places)) in case.values.iter().zip(values) {
+                let hides = self.hides(&ty.fill(id, of), inside);
+                for (&at, hides) in places.iter().zip(hides) {
+                    all[usize::from(at)] |= hides;
+                }
+            }
+        }
+        all
     }
 
     fn count(&mut self, ty: &Type) -> usize {
@@ -1010,12 +1031,19 @@ impl<'t> Types<'t> {
         let named: Vec<(Key, u16)> = self.named.iter().map(|it| (it.0.clone(), *it.1)).collect();
         for ((id, of), record) in named {
             let mut name = self.name_of(id, &of);
-            if let DeclKind::Record { fields, .. } = &self.app.decls[id].kind {
-                let types: Vec<Type> = fields.iter().map(|it| it.ty.fill(id, &of)).collect();
-                if types.iter().any(|ty| self.holds_private(ty)) {
-                    let all = types.iter().flat_map(|ty| self.hides(ty, &mut vec![]));
-                    name += &drip_code::needs::marks(&all.collect::<Vec<_>>());
+            match &self.app.decls[id].kind {
+                DeclKind::Record { fields, .. } => {
+                    let types: Vec<Type> = fields.iter().map(|it| it.ty.fill(id, &of)).collect();
+                    if types.iter().any(|ty| self.holds_private(ty)) {
+                        let all = types.iter().flat_map(|ty| self.hides(ty, &mut vec![]));
+                        name += &drip_code::needs::marks(&all.collect::<Vec<_>>());
+                    }
                 }
+                DeclKind::Enum { .. } if self.holds_private(&Type::Named(id, of.clone())) => {
+                    let all = self.hides_in_cases(id, &of, &mut vec![id]);
+                    name += &drip_code::needs::case_marks(&all);
+                }
+                _ => {}
             }
             if let Some(own) = self.names.get_mut(usize::from(record)) {
                 *own = name;

@@ -1,0 +1,215 @@
+//! Android itself, from Drip. A script describes what to do as a value, and Kotlin only passes it on. See docs/os.md.
+
+/// Something of Android, or how to get it. It can be made while drawing, compared by the bridge, and looked at in a test.
+pub enum Value {
+  Nothing
+  Yes(bool)
+  Whole(int)
+  Part(num)
+  Words(text)
+  /// Stays out of logs and traces.
+  Secret(private text)
+  Many([Value])
+  Pairs([text: Value])
+  /// The `Context` of the whole app
+  App
+  /// The `Context` of the view that it's for, or the open screen
+  Here
+  /// The open screen, as an `Activity`. Without one, such as in a job, the step is `.Denied`.
+  Screen
+  /// What Android gave to a function of a listener, counted from 0
+  Input(int)
+  /// A class itself, such as for `getSystemService(java.lang.Class)`
+  Type(text)
+  Call(Do)
+  Kept(Keep)
+  Hears(Listener)
+  /// Something of Android that can't go to a script, as an answer of `Os.run`. It's there, and that's all.
+  Thing
+}
+
+/// A call. `name` has the class and the types of the inputs, as in `android.webkit.WebView.loadUrl(java.lang.String)`. A constructor is called
+/// `new`. Without `( )` it's a field, and with `=` at its end that field is set. A `static` one is called on `.Nothing`. With `@33` at its end it's
+/// only done on Android API 33 and newer. On an older phone it does nothing and gives nothing.
+pub type Do { on: Value, name: text, inputs: [Value] = [] }
+
+/// Made the first time, and the same one under this name after that. With `anew` it's made each time and takes the place of the last.
+pub type Keep { name: text, make: Value = .Nothing, anew: bool = false }
+
+/// A class or an interface of Android that the app fills in. What isn't in `calls` does what Android does by itself.
+pub type Listener { type: text, name: text = "", calls: [Reply] }
+
+/// What happens when Android calls `to`, such as `onPageFinished(android.webkit.WebView,java.lang.String)`. One that only has `hear` does what
+/// Android does besides. Of several for the same function, the first one counts whose `only_if` is true or that has none.
+pub type Reply {
+  to: text
+  /// Done right there
+  then: [Value] = []
+  /// What the script gets to hear, worked out right there. With `nil` it hears nothing.
+  hear: [Value]? = nil
+  /// What Android gets back
+  give: Value? = nil
+  /// So long Android waits for `Os.reply` before it gets `give`. On the main thread nothing on the screen moves meanwhile, so keep it short.
+  ask: duration = 0ms
+  /// Worked out first, from what Android gave
+  only_if: Value? = nil
+}
+
+/// What a `Reply` does, without the function that it's for. The files that `drip android` writes take one.
+pub type Does {
+  then: [Value] = []
+  hear: [Value]? = nil
+  give: Value? = nil
+  ask: duration = 0ms
+  only_if: Value? = nil
+}
+
+/// What a listener heard. `number` is for `Os.reply`, and 0 when Android doesn't wait.
+pub type Heard { name: text, call: text, values: [Value], number: int }
+
+/// Who has started the app, or told the running one
+pub enum Waker {
+  /// `plugin.os.Waking`, a `BroadcastReceiver`: a `PendingIntent`, an alarm, or what the manifest lets the system tell it. When the `Intent` has a
+  /// text `takes`, the notice with this tag and the number 1 goes at once, so the user sees that a button worked before the script runs.
+  Broadcast
+  /// `plugin.os.Works`, a `JobService`
+  Job
+  /// `plugin.os.Staying`, a `Service` whose time is over
+  Service
+}
+
+/// What Android started the app for. `name` is the action of an `Intent`, or `name` in the extras of a `JobInfo`. `data` is the address of an `Intent`.
+pub type Woken { by: Waker, name: text, data: text, extras: [text: Value] }
+
+pub settings {
+  /// What all files of the app may use of Android without `needs`, such as `android.webkit, android.content.Intent`, or `all`. It's a part of the
+  /// APK. So it's also for what a later update will need.
+  allow: text = "" from 0 to 4000
+}
+
+/// A file says which packages and classes it names, with one line for each: `needs Os("android.content.Intent")`.
+pub effect Os(part: text) {
+  /// Does the steps in order on the main thread, or `apart` from it, and gives what each one gave. It stops at the first that fails.
+  run(steps: [Value], apart: bool = false) -> [Value]!
+  /// The same without waiting. What fails is told to the developer, and the next step goes on.
+  tell(steps: [Value], apart: bool = false)
+  /// Does the steps, and waits for the first thing that a listener in them hears. For what Android answers later. Put a `timeout` around it when
+  /// Android may never answer.
+  hear(steps: [Value], apart: bool = false) -> [Value]!
+  /// Opens a screen of Android or of another app with this `Intent`. When it closes, `then` is done and gives what each one gave: `.Input(0)` is the
+  /// number of the answer, which is -1 when all went well, and `.Input(1)` its `Intent`, or nothing. An answer that leads to a file of this app
+  /// itself is taken as none, because another app wrote it.
+  open(intent: Value, then: [Value] = []) -> [Value]!
+  /// The answer that a `Reply` with `ask` waits for
+  reply(number: int, give: Value)
+  /// What a listener heard that no view has made
+  on heard: Heard
+  /// Android has started a part of the app, also while it was closed. The app may take some minutes for it. When Android stops it in the middle, the
+  /// same comes again. Who wants another try later plans another job.
+  on woken: Woken
+}
+
+answer Os
+
+fn quiet(it: Heard) { }
+
+/// Whose a finger on a view of Android is
+pub enum Touch {
+  /// A scroll around it takes the finger when it goes its way.
+  Shared
+  /// All of it is the view's.
+  Own
+  /// It's the view's, but one that pulls down while the view is at its top goes to what is around it, such as a `refresh`.
+  Pulls
+}
+
+/// A view of Android. `steps` run when it's made, and later each step that wasn't there before. `gone` runs when it leaves the screen. Another
+/// `turn` makes it anew.
+pub view place(
+  root: Value
+  steps: [Value] = []
+  gone: [Value] = []
+  touch: Touch = .Shared
+  turn: int = 0
+  heard: (Heard) -> nil = quiet
+) {
+  phone("Place", root:, steps:, gone:, touch:, turn:, heard:, width: .fill, height: .fill)
+}
+
+/// Something that was kept under this name
+pub fn kept(name: text) -> Value { .Kept(Keep { name }) }
+pub fn keep(name: text, make: Value) -> Value { .Kept(Keep { name, make }) }
+/// Takes the place of what was kept there
+pub fn renew(name: text, make: Value) -> Value { .Kept(Keep { name, make, anew: true }) }
+/// Forgets it. Android frees it when nobody else has it.
+pub fn drop(name: text) -> Value { own("drop", [.Words(name)]) }
+
+pub fn call(on: Value, name: text, inputs: [Value] = []) -> Value { .Call(Do { on, name, inputs }) }
+/// A constructor or a `static` function
+pub fn make(name: text, inputs: [Value] = []) -> Value { .Call(Do { on: .Nothing, name, inputs }) }
+pub fn words(all: [text]) -> Value { .Many(all.map(it => Value.Words(it))) }
+
+/// A text that may be missing
+pub fn maybe(it: text?) -> Value {
+  if let words = it { return .Words(words) }
+  return .Nothing
+}
+pub fn reply_to(to: text, does: Does) -> Reply {
+  Reply { to, then: does.then, hear: does.hear, give: does.give, ask: does.ask, only_if: does.only_if }
+}
+
+/// One of two, worked out by the bridge. Only the one that is picked is looked at.
+pub fn pick(test: Value, yes: Value, no: Value) -> Value { own("pick", [test, yes, no]) }
+pub fn isnt(it: Value) -> Value { own("isnt", [it]) }
+pub fn same(a: Value, b: Value) -> Value { own("same", [a, b]) }
+pub fn among(all: Value, one: Value) -> Value { own("among", [all, one]) }
+/// One of a list or an array, counted from 0
+pub fn item(all: Value, at: int) -> Value { own("item", [all, .Whole(at)]) }
+/// What `make` gives for each one of a list or an array, where `.Input(0)` is the one: `os.each(all, os.call(.Input(0), ".."))`
+pub fn each(all: Value, make: Value) -> Value { own("each", [all, make]) }
+/// For the way to a script: it arrives as `.Secret`. Everything secret needs it, because the rest of an answer is in the recordings of `Replay`.
+pub fn hide(it: Value) -> Value { own("hide", [it]) }
+
+fn own(name: text, inputs: [Value]) -> Value { .Call(Do { on: .Nothing, name, inputs }) }
+
+/// The text of an answer, or `nil` when it's something else
+pub fn as_text(it: Value) -> text? {
+  match it {
+    .Words(all) => all
+    _ => nil
+  }
+}
+
+pub fn as_int(it: Value) -> int? {
+  match it {
+    .Whole(n) => n
+    _ => nil
+  }
+}
+
+pub fn as_bool(it: Value) -> bool? {
+  match it {
+    .Yes(yes) => yes
+    _ => nil
+  }
+}
+
+/// What an app told Android, for tests
+pub state told: [Value] = []
+
+test answer Os {
+  run(steps: [Value], apart: bool) -> [Value]! {
+    for step in steps { told.push(step) }
+    return steps.map(_ => Value.Nothing)
+  }
+  tell(steps: [Value], apart: bool) { for step in steps { told.push(step) } }
+  hear(steps: [Value], apart: bool) -> [Value]! {
+    for step in steps { told.push(step) }
+    return [.Nothing]
+  }
+  open(intent: Value, then: [Value]) -> [Value]! {
+    told.push(intent)
+    return then.map(_ => Value.Nothing)
+  }
+  reply(number: int, give: Value) { told.push(give) }
+}

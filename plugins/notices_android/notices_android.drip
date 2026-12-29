@@ -1,2 +1,408 @@
+// Shows notifications, over `os`. docs/phone.md says why they are like this.
 use notices
-answer Notices
+use os
+needs Os("android.app.Notification")
+needs Os("android.app.NotificationChannel")
+needs Os("android.app.NotificationManager")
+needs Os("android.app.PendingIntent")
+needs Os("android.content.Context")
+needs Os("android.content.Intent")
+needs Os("android.content.pm.ApplicationInfo")
+needs Os("android.content.pm.PackageManager")
+needs Os("android.content.res.Resources")
+needs Os("android.graphics.Bitmap")
+needs Os("android.graphics.Canvas")
+needs Os("android.graphics.Paint")
+needs Os("android.graphics.drawable.Icon")
+needs Os("android.service.notification.StatusBarNotification")
+needs Os("android.util.DisplayMetrics")
+
+type Told { key name: text, news: text }
+
+// Which news each notice told last, the longest ago first. Not in a backup, because another phone hasn't shown them.
+saved(in: .device) told: [Told] = []
+state showing = false
+state has_icon = false
+
+// What a press on a button is called on its way through Android
+let PRESSED = "plugin.notices.pressed"
+// `FLAG_IMMUTABLE` and `FLAG_UPDATE_CURRENT`: no other app can change it on its way.
+let SEALED = 201326592
+// All have the same number, because their names keep them apart.
+let ID = 1
+
+answer Notices {
+  show(notice: notices.Notice, remember: int) -> nil! {
+    // One after the other, so a second one with the same news knows of the first.
+    wait(until: !showing)
+    showing = true
+    always { showing = false }
+    draw_icon() else fail
+    let found = Os.run(
+      [
+        os.call(
+          manager(),
+          "android.app.NotificationManager.createNotificationChannel(android.app.NotificationChannel)",
+          [channel(notice.channel)]
+        )
+        os.call(
+          os.call(
+            manager(),
+            "android.app.NotificationManager.getNotificationChannel(java.lang.String)",
+            [.Words(notice.channel.id)]
+          ),
+          "android.app.NotificationChannel.getImportance()"
+        )
+        os.call(manager(), "android.app.NotificationManager.areNotificationsEnabled()")
+        os.each(active(), os.call(.Input(0), "android.service.notification.StatusBarNotification.getTag()"))
+        os.call(
+          place(notice.link),
+          "android.content.Intent.resolveActivity(android.content.pm.PackageManager)",
+          [packages()]
+        )
+      ],
+      apart: true
+    ) else fail
+    if found[1] == .Whole(0) || found[2] != .Yes(true) { fail(.Denied) }
+    let old = is_old(notice)
+    // The user has seen it, and took it away.
+    if old && !all_in(found[3]).has(.Words(notice.name)) { return }
+    let links = notice.link != "" && found[4] != .Nothing
+    if notice.link != "" && !links {
+      log("the link of a notice can't work without an `on Links.opened` in the app")
+    }
+    Os.run(
+      [os.call(
+        manager(),
+        "android.app.NotificationManager.notify(java.lang.String,int,android.app.Notification)",
+        [.Words(notice.name), .Whole(ID), made(notice, old, links)]
+      )],
+      apart: true
+    ) else fail
+    // After it: if the app is stopped in between, the same one takes its place later, and none is lost.
+    if old { return }
+    let others = told.filter(it => it.name != notice.name)
+    // An app can make up a name for each message.
+    told = others.slice(max(others.len - remember + 1, 0), others.len)
+    told.push(Told { name: notice.name, news: notice.news })
+  }
+  take(name: text) {
+    Os.tell([os.call(
+      manager(),
+      "android.app.NotificationManager.cancel(java.lang.String,int)",
+      [.Words(name), .Whole(ID)]
+    )])
+  }
+  there() -> [notices.Shown] {
+    let shown = os.call(.Input(0), "android.service.notification.StatusBarNotification.getNotification()")
+    let extras = os.call(shown, "android.app.Notification.extras")
+    let found = Os.run(
+      [os.each(
+        active(),
+        .Many([
+          os.call(.Input(0), "android.service.notification.StatusBarNotification.getPostTime()")
+          os.call(.Input(0), "android.service.notification.StatusBarNotification.getId()")
+          os.call(.Input(0), "android.service.notification.StatusBarNotification.getTag()")
+          said(extras, "drip.title")
+          said(extras, "drip.body")
+          said(extras, "drip.link")
+        ])
+      )],
+      apart: true
+    ) else { return [] }
+    let mine = all_in(found[0])
+      .map(it => all_in(it))
+      .filter(it => os.as_int(it[1]) == ID && word(it[2]) != "")
+    return mine.sort(it => os.as_int(it[0]) ?? 0)
+      .map(it => notices.Shown {
+        name: word(it[2]),
+        title: word(it[3]),
+        body: word(it[4]),
+        link: word(it[5])
+      })
+  }
+}
+
+// The notice went at once, with `takes` in the `Intent`.
+on Os.woken { it =>
+  if it.name == PRESSED {
+    happen(
+      Notices.pressed,
+      notices.Press {
+        notice: word(it.extras["notice"] ?? .Nothing),
+        button: word(it.extras["button"] ?? .Nothing)
+      }
+    )
+  }
+}
+
+fn is_old(notice: notices.Notice) -> bool {
+  let last = told.find(notice.name) else { return false }
+  return last.news == notice.news
+}
+
+fn all_in(it: os.Value) -> [os.Value] {
+  match it {
+    .Many(all) => all
+    _ => []
+  }
+}
+fn word(it: os.Value) -> text { os.as_text(it) ?? "" }
+
+fn manager() -> os.Value {
+  os.call(.App, "android.content.Context.getSystemService(java.lang.String)", [.Words("notification")])
+}
+fn packages() -> os.Value { os.call(.App, "android.content.Context.getPackageManager()") }
+fn package() -> os.Value { os.call(.App, "android.content.Context.getPackageName()") }
+fn active() -> os.Value { os.call(manager(), "android.app.NotificationManager.getActiveNotifications()") }
+fn said(extras: os.Value, name: text) -> os.Value {
+  os.call(
+    extras,
+    "android.os.Bundle.getString(java.lang.String,java.lang.String)",
+    [.Words(name), .Words("")]
+  )
+}
+
+fn channel(it: notices.Channel) -> os.Value {
+  let loudness = match it.loudness {
+    .Quiet => 2
+    .Urgent => 4
+    _ => 3
+  }
+  return os.make(
+    "android.app.NotificationChannel.new(java.lang.String,java.lang.CharSequence,int)",
+    [.Words(it.id), .Words(it.title), .Whole(loudness)]
+  )
+}
+
+fn made(notice: notices.Notice, old: bool, links: bool) -> os.Value {
+  let all: private text = if notice.secret == "" {
+    notice.body
+  } else if notice.body == "" {
+    notice.secret
+  } else {
+    "{notice.body}\n{notice.secret}"
+  }
+  var it = begun(notice, all)
+  it = os.call(it, "android.app.Notification$Builder.setOnlyAlertOnce(boolean)", [.Yes(old)])
+  it = os.call(it, "android.app.Notification$Builder.setAutoCancel(boolean)", [.Yes(true)])
+  it = os.call(
+    it,
+    "android.app.Notification$Builder.setContentIntent(android.app.PendingIntent)",
+    [os.make(
+      "android.app.PendingIntent.getActivity(android.content.Context,int,android.content.Intent,int)",
+      [.App, .Whole(0), if links { place(notice.link) } else { start() }, .Whole(SEALED)]
+    )]
+  )
+  it = os.call(
+    it,
+    "android.app.Notification$Builder.setStyle(android.app.Notification$Style)",
+    [os.call(
+      os.make("android.app.Notification$BigTextStyle.new()"),
+      "android.app.Notification$BigTextStyle.bigText(java.lang.CharSequence)",
+      [.Secret(all)]
+    )]
+  )
+  var kept = os.make("android.content.Intent.new()")
+  kept = with(kept, "drip.title", notice.title)
+  kept = with(kept, "drip.body", notice.body)
+  kept = with(kept, "drip.link", notice.link)
+  it = os.call(
+    it,
+    "android.app.Notification$Builder.addExtras(android.os.Bundle)",
+    [os.call(kept, "android.content.Intent.getExtras()")]
+  )
+  // Without a word about it, the user's own setting says what the lock screen shows.
+  if notice.secret != "" {
+    it = if notice.on_lock_screen {
+      os.call(
+        it,
+        "android.app.Notification$Builder.setPublicVersion(android.app.Notification)",
+        [os.call(begun(notice, notice.body), "android.app.Notification$Builder.build()")]
+      )
+    } else {
+      // `VISIBILITY_SECRET`
+      os.call(it, "android.app.Notification$Builder.setVisibility(int)", [.Whole(-1)])
+    }
+  }
+  for button in notice.buttons {
+    let action = os.make(
+      "android.app.Notification$Action$Builder.new(android.graphics.drawable.Icon,java.lang.CharSequence,android.app.PendingIntent)",
+      [.Nothing, .Words(button.title), presses(notice.name, button.id)]
+    )
+    it = os.call(
+      it,
+      "android.app.Notification$Builder.addAction(android.app.Notification$Action)",
+      [os.call(action, "android.app.Notification$Action$Builder.build()")]
+    )
+  }
+  return os.call(it, "android.app.Notification$Builder.build()")
+}
+
+fn begun(notice: notices.Notice, words: private text) -> os.Value {
+  let begun = os.make(
+    "android.app.Notification$Builder.new(android.content.Context,java.lang.String)",
+    [.App, .Words(notice.channel.id)]
+  )
+  let small = os.call(
+    begun,
+    "android.app.Notification$Builder.setSmallIcon(android.graphics.drawable.Icon)",
+    [os.kept("notices.icon")]
+  )
+  return os.call(
+    os.call(
+      small,
+      "android.app.Notification$Builder.setContentTitle(java.lang.CharSequence)",
+      [.Words(notice.title)]
+    ),
+    "android.app.Notification$Builder.setContentText(java.lang.CharSequence)",
+    [.Secret(words)]
+  )
+}
+
+fn with(intent: os.Value, name: text, value: text) -> os.Value {
+  os.call(
+    intent,
+    "android.content.Intent.putExtra(java.lang.String,java.lang.String)",
+    [.Words(name), .Words(value)]
+  )
+}
+
+// A place in the app. The plugin for links takes the address.
+fn place(link: text) -> os.Value {
+  let view = os.make(
+    "android.content.Intent.new(java.lang.String,android.net.Uri)",
+    [
+      .Words("android.intent.action.VIEW"),
+      os.make("android.net.Uri.parse(java.lang.String)", [.Words("drip-app:/{link}")])
+    ]
+  )
+  let own = os.call(view, "android.content.Intent.setPackage(java.lang.String)", [package()])
+  // `FLAG_ACTIVITY_NEW_TASK`
+  return os.call(own, "android.content.Intent.addFlags(int)", [.Whole(268435456)])
+}
+
+// The app, as from the home screen
+fn start() -> os.Value {
+  let opens = os.call(
+    packages(),
+    "android.content.pm.PackageManager.getLaunchIntentForPackage(java.lang.String)",
+    [package()]
+  )
+  return os.pick(os.same(opens, .Nothing), os.make("android.content.Intent.new()"), opens)
+}
+
+fn presses(notice: text, button: text) -> os.Value {
+  var it = os.make("android.content.Intent.new(java.lang.String)", [.Words(PRESSED)])
+  it = os.call(
+    it,
+    "android.content.Intent.setClassName(java.lang.String,java.lang.String)",
+    [package(), .Words("plugin.os.Waking")]
+  )
+  // Android keeps two of these apart by the address and not by what else is in them.
+  it = os.call(
+    it,
+    "android.content.Intent.setData(android.net.Uri)",
+    [os.make(
+      "android.net.Uri.fromParts(java.lang.String,java.lang.String,java.lang.String)",
+      [.Words("press"), .Words(notice), .Words(button)]
+    )]
+  )
+  it = with(with(with(it, "takes", notice), "notice", notice), "button", button)
+  return os.make(
+    "android.app.PendingIntent.getBroadcast(android.content.Context,int,android.content.Intent,int)",
+    [.App, .Whole(0), it, .Whole(SEALED)]
+  )
+}
+
+// The one that the manifest names, or else the first letter of the app: Android wants a shape in one colour, which the app's icon isn't.
+fn draw_icon() -> nil! {
+  if has_icon { return }
+  // `GET_META_DATA`
+  let info = os.call(
+    packages(),
+    "android.content.pm.PackageManager.getApplicationInfo(java.lang.String,int)",
+    [package(), .Whole(128)]
+  )
+  let more = os.call(info, "android.content.pm.ApplicationInfo.metaData")
+  let screen = os.call(
+    os.call(.App, "android.content.Context.getResources()"),
+    "android.content.res.Resources.getDisplayMetrics()"
+  )
+  let found = Os.run(
+    [
+      os.pick(
+        os.same(more, .Nothing),
+        .Whole(0),
+        os.call(more, "android.os.Bundle.getInt(java.lang.String)", [.Words("drip.notice_icon")])
+      )
+      os.call(
+        packages(),
+        "android.content.pm.PackageManager.getApplicationLabel(android.content.pm.ApplicationInfo)",
+        [info]
+      )
+      os.call(screen, "android.util.DisplayMetrics.density")
+    ],
+    apart: true
+  ) else fail
+  let named = os.as_int(found[0]) ?? 0
+  if named != 0 {
+    let icon = os.make(
+      "android.graphics.drawable.Icon.createWithResource(android.content.Context,int)",
+      [.App, .Whole(named)]
+    )
+    Os.run([os.renew("notices.icon", icon)], apart: true) else fail
+    has_icon = true
+    return
+  }
+  // Android's size for this icon, and one letter that fills it
+  let size = round(24 * part(found[2]))
+  let letter = word(found[1]).slice(0, 1).upper()
+  let paint = os.kept("notices.paint")
+  let center = os.make("android.graphics.Paint$Align.CENTER")
+  let high = Os.run(
+    [
+      os.renew("notices.paint", os.make("android.graphics.Paint.new(int)", [.Whole(1)]))
+      os.call(paint, "android.graphics.Paint.setColor(int)", [.Whole(-1)])
+      os.call(paint, "android.graphics.Paint.setTextSize(float)", [.Part(size * 0.9)])
+      os.call(paint, "android.graphics.Paint.setTextAlign(android.graphics.Paint$Align)", [center])
+      os.call(paint, "android.graphics.Paint.setFakeBoldText(boolean)", [.Yes(true)])
+      os.call(paint, "android.graphics.Paint.ascent()")
+      os.call(paint, "android.graphics.Paint.descent()")
+    ],
+    apart: true
+  ) else fail
+  let line = (size - part(high[5]) - part(high[6])) / 2
+  let picture = os.make(
+    "android.graphics.Bitmap.createBitmap(int,int,android.graphics.Bitmap$Config)",
+    [.Whole(size), .Whole(size), os.make("android.graphics.Bitmap$Config.ARGB_8888")]
+  )
+  Os.run(
+    [
+      os.renew("notices.picture", picture)
+      os.call(
+        os.make("android.graphics.Canvas.new(android.graphics.Bitmap)", [os.kept("notices.picture")]),
+        "android.graphics.Canvas.drawText(java.lang.String,float,float,android.graphics.Paint)",
+        [.Words(letter), .Part(size / 2), .Part(line), paint]
+      )
+      os.renew(
+        "notices.icon",
+        os.make(
+          "android.graphics.drawable.Icon.createWithBitmap(android.graphics.Bitmap)",
+          [os.kept("notices.picture")]
+        )
+      )
+      os.drop("notices.paint")
+      os.drop("notices.picture")
+    ],
+    apart: true
+  ) else fail
+  has_icon = true
+}
+
+fn part(it: os.Value) -> num {
+  match it {
+    .Part(n) => n
+    _ => 0.0
+  }
+}

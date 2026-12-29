@@ -79,17 +79,63 @@ pub fn marks(hides: &[bool]) -> String {
     format!("{HIDDEN}{}", all.join(","))
 }
 
-/// The places after a name that has [`marks`], and nothing for one where nothing is private. Marks that nobody can read hide everything.
-pub fn hidden(name: &str) -> Option<Vec<bool>> {
-    let marks = name.rsplit_once(HIDDEN)?.1;
-    let mut all = Vec::new();
-    for at in marks.split(',').filter(|it| !it.is_empty()) {
-        let at = at.parse().unwrap_or(usize::MAX);
-        if at >= MOST_VALUES {
-            return Some(vec![true; MOST_VALUES]);
+/// The same for the record of an `enum`, whose cases share their places: ` ~4:1` says that the second value is private in the case 4, which
+/// the first value tells. `cases` has the places of each.
+pub fn case_marks(cases: &[Vec<bool>]) -> String {
+    let mut all = vec![];
+    for (case, hides) in cases.iter().enumerate() {
+        let own = hides.iter().enumerate().filter(|it| *it.1);
+        all.extend(own.map(|(at, _)| format!("{case}:{at}")));
+    }
+    format!("{HIDDEN}{}", all.join(","))
+}
+
+/// Which values are private, as in [`marks`] and [`case_marks`].
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Hides {
+    always: Vec<bool>,
+    /// A case and a place.
+    cases: Vec<(i64, usize)>,
+}
+
+impl Hides {
+    /// Everything, for values that nobody knows more about.
+    pub fn all() -> Self {
+        Hides {
+            always: vec![true; MOST_VALUES],
+            cases: vec![],
         }
-        all.resize(all.len().max(at + 1), false);
-        all[at] = true;
+    }
+
+    /// Whether the one at this place is private. `first` is the first of them. When it doesn't say which case it is, it may be any.
+    pub fn at(&self, at: usize, first: Option<&Value>) -> bool {
+        let is_it = |case: i64| !matches!(first, Some(Value::Int(it)) if *it != case);
+        self.always.get(at).copied().unwrap_or(false)
+            || self.cases.iter().any(|it| it.1 == at && is_it(it.0))
+    }
+
+    pub fn any(&self) -> bool {
+        self.always.contains(&true) || !self.cases.is_empty()
+    }
+}
+
+/// The places after a name that has marks, and nothing for one where nothing is private. Marks that nobody can read hide everything.
+pub fn hidden(name: &str) -> Option<Hides> {
+    let marks = name.rsplit_once(HIDDEN)?.1;
+    let mut all = Hides::default();
+    for mark in marks.split(',').filter(|it| !it.is_empty()) {
+        let (case, at) = match mark.split_once(':') {
+            Some((case, at)) => (Some(case.parse()), at),
+            None => (None, mark),
+        };
+        match (case, at.parse()) {
+            (None, Ok(at)) if at < MOST_VALUES => {
+                all.always.resize(all.always.len().max(at + 1), false);
+                all.always[at] = true;
+            }
+            (Some(Ok(case)), Ok(at)) if at < MOST_VALUES => all.cases.push((case, at)),
+            _ => return Some(Hides::all()),
+        }
     }
     Some(all)
 }
@@ -262,13 +308,37 @@ mod tests {
         let name = with_hosts("http.Http.get", &["a.com"]) + &marks(&[false, true, false, true]);
         assert_eq!(name, "http.Http.get a.com ~1,3");
         assert_eq!(without_hosts(&name), ("http.Http.get", vec!["a.com"]));
-        assert_eq!(hidden(&name), Some(vec![false, true, false, true]));
+        let places = |name: &str, first: i64| {
+            let all = hidden(name).unwrap();
+            let is_hidden = |at: &usize| all.at(*at, Some(&Value::Int(first)));
+            (0..256).filter(is_hidden).collect::<Vec<_>>()
+        };
+        assert_eq!(places(&name, 0), [1, 3]);
         // Only in a record inside.
         assert_eq!(marks(&[false]), " ~");
-        assert_eq!(hidden("main.now ~"), Some(vec![]));
+        assert_eq!(hidden("main.now ~"), Some(Hides::default()));
         assert_eq!(hidden("http.Http.get a.com"), None);
-        for damaged in ["x ~1,a", "x ~-1", "x ~99999999999", "x ~256"] {
-            assert_eq!(hidden(damaged), Some(vec![true; 256]), "{damaged}");
+        // In some cases of an `enum`.
+        let way = case_marks(&[vec![], vec![false, false, true], vec![false, true, true]]);
+        assert_eq!(way, " ~1:2,2:1,2:2");
+        assert_eq!(places(&way, 0), []);
+        assert_eq!(places(&way, 1), [2]);
+        assert_eq!(places(&way, 2), [1, 2]);
+        for unknown in [None, Some(&Value::Nil), Some(&Value::Text("1".into()))] {
+            let all = hidden(&way).unwrap();
+            assert!(!all.at(0, unknown) && all.at(1, unknown) && all.at(2, unknown));
+        }
+        for damaged in [
+            "x ~1,a",
+            "x ~-1",
+            "x ~99999999999",
+            "x ~256",
+            "x ~1:a",
+            "x ~a:1",
+            "x ~1:256",
+            "x ~1:2:3",
+        ] {
+            assert_eq!(hidden(damaged), Some(Hides::all()), "{damaged}");
         }
     }
 

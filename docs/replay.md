@@ -91,7 +91,7 @@ The build knows what is [`private`](spec.md), so nobody has to think of it here:
 
 | What | What the file has |
 |---|---|
-| A private part of an answer, of an event or of a `saved` | `hidden`. Whether there is a value at all is told |
+| A private part of an answer, of an event or of a `saved` | `hidden`. Whether there is a value at all is told, and of an `enum` in a list or one that contains itself, which case it is |
 | Text in a field that is `secret` or shows something private | `typed .. hidden`, once for all letters after each other, so nobody can count them |
 | A tap, a drag or a choice that gave something private a value at once, such as a key of an app's own PIN pad | `hidden`, without where it was, and once for all that come after each other |
 | An event of a plugin that nothing in the app listens to | Its name, and `hidden` for each value |
@@ -102,7 +102,8 @@ A replay puts something in place of what is hidden: `"hidden"`, 0, `false` or an
 write it into the file. A tap that is hidden does nothing in the replay until a part is written there.
 
 What isn't `private` is in the file, such as the name in an answer. So a type that holds a password or a session has to say `private`, as for
-[`log`](native.md#the-log-and-bugs) and the files of `saved`.
+[`log`](native.md#the-log-and-bugs) and the files of `saved`. What Android gives a script over the [bridge](os.md) is `.Words` for the build, so a script that asks for a
+secret has to ask with `os.hide(..)`. Then it's `.Secret`, and hidden.
 
 ## Where it is, and what it costs
 
@@ -186,7 +187,7 @@ the same step, so a comment is also where there were more. The last line is a `c
 | The window has one pixel for each unit in the replay | Places are the numbers of the source then, as in `drip show`, and not those of one phone |
 | Text, and not bytes | A user can see what is sent, and a developer can change it. It's a third larger, and nobody sends many |
 | `>` lines, although they follow from the rest | Without them, a replay couldn't say that it differs |
-| Marks for private values are in names in the module: ` ~2` after the name of an effect, a record or a state is its third place | The format of a module stays, and so does what is proved about it. An engine that knows no marks doesn't look at them |
+| Marks for private values are in names in the module: ` ~2` after the name of an effect, a record or a state is its third place, and ` ~4:1` after that of an `enum` the second place in its case 4 | The format of a module stays, and so does what is proved about it. An engine that knows no marks doesn't look at them |
 | A tap that sets something private is hidden, also when it's harmless | A PIN pad of the app itself looks like any other buttons. Whether a tap says something can only be seen by what it did. One that only empties something is told, so "Sign out" is there |
 | Inputs of effects aren't written down | They are the largest part and often what a user typed, and the replay has them anyway |
 | 2 MB, and the beginning stays, not the end | A replay from the middle is none. It's a day of taps or some forty large pages |

@@ -8,7 +8,7 @@ pub mod values;
 use crate::app::Now;
 use crate::values::News;
 use drip_code::border::{Cell, Interpreter, Value};
-use drip_code::needs::{hidden, without_hosts};
+use drip_code::needs::{Hides, hidden, without_hosts};
 use drip_code::{Bug, Checked, Type};
 use drip_engine::layout::{Content, Id};
 use drip_engine::live::Live;
@@ -510,8 +510,8 @@ impl Recorder {
             {
                 let mut rows = Rows::new(&kept.rows);
                 for (at, (&ty, value)) in types.iter().zip(&kept.values).enumerate() {
-                    let hides = hides.get(at).copied().unwrap_or(false);
                     lines.push(' ');
+                    let hides = hides.at(at, None);
                     put(&mut lines, &self.kinds, ty, value, hides, &mut rows);
                 }
                 rows.put(&mut lines, &self.kinds);
@@ -565,7 +565,7 @@ fn take<const N: usize>(from: &mut &[u8]) -> Option<[u8; N]> {
     Some(*own)
 }
 
-fn put_all(line: &mut String, kinds: &Kinds, types: &[u16], hides: &[bool], values: &[Value]) {
+fn put_all(line: &mut String, kinds: &Kinds, types: &[u16], hides: &Hides, values: &[Value]) {
     // From a plugin that gives something else than it promised. The app doesn't take it.
     if types.len() != values.len() {
         *line += &" hidden".repeat(values.len());
@@ -573,7 +573,7 @@ fn put_all(line: &mut String, kinds: &Kinds, types: &[u16], hides: &[bool], valu
     }
     for (at, (&ty, value)) in types.iter().zip(values).enumerate() {
         line.push(' ');
-        let hides = hides.get(at).copied().unwrap_or(false);
+        let hides = hides.at(at, None);
         put(line, kinds, ty, value, hides, &mut Rows::new(&[]));
     }
 }
@@ -583,7 +583,7 @@ fn put_all(line: &mut String, kinds: &Kinds, types: &[u16], hides: &[bool], valu
 fn gives_private(kinds: &Kinds, vm: &Vm, set: &[Cell]) -> bool {
     let mut seen = HashSet::new();
     set.iter().any(|&cell| {
-        let (hides, at, ty, value) = match cell {
+        let (is_hidden, at, ty, values) = match cell {
             Cell::State { scope, value } => {
                 let Some((state, at)) = vm.state_of(value) else {
                     return true;
@@ -593,7 +593,7 @@ fn gives_private(kinds: &Kinds, vm: &Vm, set: &[Cell]) -> bool {
                 };
                 let values = vm.state_values(scope, value - at as u32);
                 let ty = kinds.states.get(&state.name).and_then(|it| it.0.get(at));
-                (hides, at, ty, values.and_then(|it| it.get(at).cloned()))
+                (hides.at(at, None), at, ty, values)
             }
             Cell::Field { column, row } => {
                 let (name, at) = vm.field_of(column);
@@ -603,12 +603,12 @@ fn gives_private(kinds: &Kinds, vm: &Vm, set: &[Cell]) -> bool {
                 let record = vm.record(column);
                 let values = vm.row_values(drip_code::border::Row { record, row });
                 let ty = kinds.fields.get(name).and_then(|it| it.get(at));
-                (hides, at, ty, values.and_then(|it| it.get(at).cloned()))
+                let first = values.as_ref().and_then(|it| it.first());
+                (hides.at(at, first), at, ty, values)
             }
         };
-        let is_hidden = hides.get(at).copied().unwrap_or(false);
-        match (ty, value) {
-            (Some(&ty), Some(value)) => holds(kinds, vm, ty, &value, is_hidden, &mut seen),
+        match (ty, values.as_ref().and_then(|it| it.get(at))) {
+            (Some(&ty), Some(value)) => holds(kinds, vm, ty, value, is_hidden, &mut seen),
             // It's gone already, or from another version. It may have been.
             _ => true,
         }
@@ -649,11 +649,9 @@ fn holds(
             }
             let (types, hides) = &kinds.records[usize::from(record)];
             let fields = vm.row_values(*row).unwrap_or_default();
+            let first = fields.first();
             let mut fields = types.iter().zip(&fields).enumerate();
-            fields.any(|(at, (&ty, value))| {
-                let hides = hides.get(at).copied().unwrap_or(false);
-                holds(kinds, vm, ty, value, hides, seen)
-            })
+            fields.any(|(at, (&ty, value))| holds(kinds, vm, ty, value, hides.at(at, first), seen))
         }
         _ => false,
     }

@@ -364,6 +364,7 @@ screen WhyWeAsk(want: Want) -> bool {
   that needs a yes, and neither can a screen that it asks: it would wait for itself. `drip build` refuses that.
 - **What the user can refuse has to be able to fail.** `drip build` refuses a function without `!` that `plugin.drip` names for such a
   permission. The build knows which ones Android asks about.
+- It's the same when the plugin [answers in Drip](spec.md#effects). What that one asks of `os` is only the work.
 - An event or a native view asks nothing by itself, because there's no call that could wait. The script asks before, with a function of
   an effect that needs the same permission.
 - In a test nothing is asked. `answer(Camera.scan, fail(.Denied))` stands for the no, and `answer(Permission.ask, false)` for a screen that asks early.

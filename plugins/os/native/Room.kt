@@ -159,6 +159,14 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
                     else -> if (!all.javaClass.isArray) throw Step(it.name, Wrong("it needs a list")) else if (at in 0 until Arrays.getLength(all)) Arrays.get(all, at) else null
                 }
             }
+            "each" -> {
+                val each = { one: Any? -> work(it.inputs[1], arrayOf(one)) }
+                when (val all = one(0)) {
+                    null -> null
+                    is List<*> -> Listed(all.map(each))
+                    else -> if (!all.javaClass.isArray) throw Step(it.name, Wrong("it needs a list")) else Listed(List(Arrays.getLength(all)) { at -> each(Arrays.get(all, at)) })
+                }
+            }
             "hide" -> Hidden(one(0))
             "drop" -> drop(one(0) as String)
             else -> throw Step(it.name, Wrong("the bridge has no such word"))

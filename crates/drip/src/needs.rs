@@ -1,8 +1,8 @@
-//! What the native code of a plugin needs from the phone, as its `plugin.drip` says.
+//! What a plugin needs from the phone, as its `plugin.drip` says.
 
 use crate::app;
 use crate::native::shown_part;
-use drip_compiler::native::{answered, phones};
+use drip_compiler::native::{done, phones};
 use drip_compiler::settings::Literal;
 use drip_compiler::typed::{App, DeclKind, EffectKind, Id, Type};
 use drip_compiler::{Error, asks_for_parts, parts_needed, texts_said};
@@ -29,6 +29,17 @@ pub fn read(native: &Path) -> Result<(PathBuf, Plugin), String> {
     let bytes = fs::read(&path).map_err(|error| wrong(error.to_string()))?;
     let plugin = Plugin::read(&String::from_utf8_lossy(&bytes)).map_err(wrong)?;
     Ok((path, plugin))
+}
+
+/// Where the native code of a plugin is, or would be when it has none. A plugin of a single file has no place for it.
+pub fn native(app: &app::App, file: usize) -> Option<PathBuf> {
+    // The file of the language isn't one of the app.
+    let file = app.files.get(file)?;
+    let path = Path::new(&file.path);
+    let own = path
+        .parent()
+        .is_some_and(|folder| folder.ends_with(&file.name));
+    own.then(|| path.with_file_name("native"))
 }
 
 /// What the scripts may name of Android, when a plugin lets them.
@@ -192,7 +203,7 @@ fn could(typed: &App, file: usize, name: &str) -> bool {
 /// `Camera.scan`, or `Camera` for all of it, when this plugin does it. Or its native view with this name.
 fn parts(typed: &App, file: usize, name: &str) -> Vec<Needs> {
     let (effect, part) = name.split_once('.').unwrap_or((name, ""));
-    let mine = answered(typed).into_iter();
+    let mine = done(typed).into_iter();
     let mine = mine.filter(|&(id, doer)| doer == file && typed.decls[id].name == effect);
     let all = mine.flat_map(|(id, _)| parts_of(typed, id));
     let all = all.filter(|&(id, at)| part.is_empty() || shown_part(typed, id, at) == name);
@@ -215,17 +226,15 @@ pub fn parts_of(typed: &App, effect: Id) -> Vec<(Id, usize)> {
 
 /// The functions that the user has to allow, with the permissions that Android asks about.
 pub fn asked(app: &app::App, typed: &App) -> Result<HashMap<(Id, usize), String>, Vec<String>> {
-    let files: BTreeSet<usize> = answered(typed).into_iter().map(|it| it.1).collect();
+    let files: BTreeSet<usize> = done(typed).into_iter().map(|it| it.1).collect();
     let mut all: HashMap<(Id, usize), Vec<&str>> = HashMap::new();
     let mut wrong = vec![];
     let mut plugins = vec![];
     for file in files {
-        let (path, name) = (Path::new(&app.files[file].path), &app.files[file].name);
-        // A plugin of a single file has no place for it.
-        if !path.parent().is_some_and(|folder| folder.ends_with(name)) {
+        let Some(native) = native(app, file) else {
             continue;
-        }
-        match read(&path.with_file_name("native")) {
+        };
+        match read(&native) {
             Ok((path, plugin)) => plugins.push((file, path, plugin)),
             Err(why) => wrong.push(why),
         }

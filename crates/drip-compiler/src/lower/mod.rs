@@ -524,9 +524,11 @@ pub struct Made<'t> {
     pub(crate) heard: Vec<Heard>,
     /// The native views, such as `maps.Map`, and where.
     pub(crate) phones: Vec<Shown>,
-    /// Bundled fonts, pictures and icons used by each lowered function.
     /// The events that something follows, and in which function that is said.
     pub(crate) followed: Vec<((Id, usize), Place, FuncId)>,
+    /// The calls of effects that are answered in Drip, and in which function they are.
+    pub(crate) in_drip: Vec<((Id, usize), Place, FuncId)>,
+    /// Bundled fonts, pictures and icons used by each lowered function.
     pub(crate) assets: Vec<(AssetUse, FuncId)>,
     /// Each `let` of a file that isn't written as a plain value.
     pub(crate) lets: HashSet<Id>,
@@ -598,6 +600,7 @@ pub(crate) struct Lower<'t> {
     heard: Vec<Heard>,
     phones: Vec<Shown>,
     followed: Vec<((Id, usize), Place, FuncId)>,
+    in_drip: Vec<((Id, usize), Place, FuncId)>,
     /// The names of these events. Each has its place here as its number.
     moves: Vec<String>,
     assets: Vec<(AssetUse, FuncId)>,
@@ -749,6 +752,7 @@ fn lower_with<'t>(
         heard: lower.heard,
         phones: lower.phones,
         followed: lower.followed,
+        in_drip: lower.in_drip,
         assets: lower.assets,
         lets: lower.lets,
         by_build: lower.by_build.get(),
@@ -886,6 +890,7 @@ impl<'t> Lower<'t> {
             heard: vec![],
             phones: vec![],
             followed: vec![],
+            in_drip: vec![],
             moves: vec![],
             assets: vec![],
             lets: HashSet::new(),

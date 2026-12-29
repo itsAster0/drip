@@ -1,49 +1,50 @@
 drip replay 1
 release none
-module 37d6ed65e44f87dcddee2e1cf80bb804a86ae27831ca67b38b8a659262a68a3b
-clock 1798560720303
-random 18204896725271644993
-1 start
+module 8ea2fd8d2f0cd31f4252188e0d6be3b97ac53114080f28cbc42dbb086138af40
+clock 1798567097885
+random 14711868765093845001
+2 start
 saved report.login
 saved report.pressed
 saved report.helps true
+saved notices_android.told
 saved report.seen
-65 active
-149 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
-1309 focus 7903bc1c.0+0 1
-1512 typed 7903bc1c.0+0 "r"
-1563 typed 7903bc1c.0+0 "re"
-1604 typed 7903bc1c.0+0 "rea"
-1645 typed 7903bc1c.0+0 "read"
-1730 typed 7903bc1c.0+0 "reade"
-1814 typed 7903bc1c.0+0 "reader"
-1901 typed 7903bc1c.0+0 "reader "
-2004 typed 7903bc1c.0+0 "reader 7"
-2335 focus 7903bc1c.0+0 0
-+ focus 3c5be8fb.0+0 1
-2601 typed 3c5be8fb.0+0 hidden
-2988 tap hidden
-3191 window 1080 2400 2.625 1.0 0 136 0 63 883 0 0 0 1080
-4065 tap hidden
-4600 tap 79fb1212.0 500 496
+50 active
+66 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
+1197 focus 7903bc1c.0+0 1
+1333 typed 7903bc1c.0+0 "r"
+1380 typed 7903bc1c.0+0 "re"
+1400 typed 7903bc1c.0+0 "rea"
+1433 typed 7903bc1c.0+0 "read"
+1474 typed 7903bc1c.0+0 "reade"
+1524 typed 7903bc1c.0+0 "reader"
+1578 typed 7903bc1c.0+0 "reader "
+1634 typed 7903bc1c.0+0 "reader 7"
+1901 focus 7903bc1c.0+0 0
+1902 focus 3c5be8fb.0+0 1
+2164 typed 3c5be8fb.0+0 hidden
+2414 tap hidden
+2622 window 1080 2400 2.625 1.0 0 136 0 63 883 0 0 0 1080
+3626 tap hidden
+3905 tap 79fb1212.0 500 496
 > ask http.Http.post 1
-4662 answer http.Http.post 1 false 0 nil "" ("welcome", 200, hidden, "")
-4782 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
-4922 tap 263379c2.0 500 496
+3957 answer http.Http.post 1 false 0 nil "" ("welcome", 200, hidden, "")
+4004 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
+4186 tap 263379c2.0 500 496
 > ask http.Http.get 1
-4985 answer http.Http.get 1 false 0 nil "" ("Course 1|7\nCourse 2|14\nCourse 3|21\nCourse 4|28\nCourse 5|35\nCourse 6|42\nCourse 7|49\nCourse 8|56\nCourse 9|63\nCourse 10|70\nCourse 11|77\nCourse 12|84\nCourse 13|91\nCourse 14|98\nCourse 15|5\nCourse 16|12\nCourse 17|19\nCourse 18|26\nCourse 19|33\nCourse 20|40\nCourse 21|47\nCourse 22|54\nCourse 23|61\nCourse 24|68\nCourse 25|75\nCourse 26|82\nCourse 27|89\nCourse 28|96\nCourse 29|3\nCourse 30|10\nCourse 31|17\nCourse 32|24\nCourse 33|31\nCourse 34|38\nCourse 35|45\nCourse 36|52\nCourse 37|59\nCourse 38|66\nCourse 39|73\nCourse 40|80\nCourse 41|87\nCourse 42|94\nCourse 43|1\nCourse 44|8\nCourse 45|15\nCourse 46|22\nCourse 47|29\nCourse 48|36\nCourse 49|43\nCourse 50|50\nCourse 51|57\nCourse 52|64\nCourse 53|71\nCourse 54|78\nCourse 55|85\nCourse 56|92\nCourse 57|99\nCourse 58|6\nCourse 59|13\nCourse 60|20\nCourse 61|27\nCourse 62|34\nCourse 63|41\nCourse 64|48\nCourse 65|55\nCourse 66|62\nCourse 67|69\nCourse 68|76\nCourse 69|83\nCourse 70|90\nCourse 71|97\nCourse 72|4\nCourse 73|11\nCourse 74|18\nCourse 75|25\nCourse 76|32\nCourse 77|39\nCourse 78|46\nCourse 79|53\nCourse 80|60\nCourse 81|67\nCourse 82|74\nCourse 83|81\nCourse 84|88\nCourse 85|95\nCourse 86|2\nCourse 87|9\nCourse 88|16\nCourse 89|23\nCourse 90|30\nCourse 91|37\nCourse 92|44\nCourse 93|51\nCourse 94|58\nCourse 95|65\nCourse 96|72\nCourse 97|79\nCourse 98|86\nCourse 99|93\nCourse 100|0\nCourse 101|7\nCourse 102|14\nCourse 103|21\nCourse 104|28\nCourse 105|35\nCourse 106|42\nCourse 107|49\nCourse 108|56\nCourse 109|63\nCourse 110|70\nCourse 111|77\nCourse 112|84\nCourse 113|91\nCourse 114|98\nCourse 115|5\nCourse 116|12\nCourse 117|19\nCourse 118|26\nCourse 119|33\nCourse 120|40\nCourse 121|47\nCourse 122|54\nCourse 123|61\nCourse 124|68\nCourse 125|75\nCourse 126|82\nCourse 127|89\nCourse 128|96\nCourse 129|3\nCourse 130|10\nCourse 131|17\nCourse 132|24\nCourse 133|31\nCourse 134|38\nCourse 135|45\nCourse 136|52\nCourse 137|59\nCourse 138|66\nCourse 139|73\nCourse 140|80\nCourse 141|87\nCourse 142|94\nCourse 143|1\nCourse 144|8\nCourse 145|15\nCourse 146|22\nCourse 147|29\nCourse 148|36\nCourse 149|43\nCourse 150|50", 200, hidden, "")
+4237 answer http.Http.get 1 false 0 nil "" ("Course 1|7\nCourse 2|14\nCourse 3|21\nCourse 4|28\nCourse 5|35\nCourse 6|42\nCourse 7|49\nCourse 8|56\nCourse 9|63\nCourse 10|70\nCourse 11|77\nCourse 12|84\nCourse 13|91\nCourse 14|98\nCourse 15|5\nCourse 16|12\nCourse 17|19\nCourse 18|26\nCourse 19|33\nCourse 20|40\nCourse 21|47\nCourse 22|54\nCourse 23|61\nCourse 24|68\nCourse 25|75\nCourse 26|82\nCourse 27|89\nCourse 28|96\nCourse 29|3\nCourse 30|10\nCourse 31|17\nCourse 32|24\nCourse 33|31\nCourse 34|38\nCourse 35|45\nCourse 36|52\nCourse 37|59\nCourse 38|66\nCourse 39|73\nCourse 40|80\nCourse 41|87\nCourse 42|94\nCourse 43|1\nCourse 44|8\nCourse 45|15\nCourse 46|22\nCourse 47|29\nCourse 48|36\nCourse 49|43\nCourse 50|50\nCourse 51|57\nCourse 52|64\nCourse 53|71\nCourse 54|78\nCourse 55|85\nCourse 56|92\nCourse 57|99\nCourse 58|6\nCourse 59|13\nCourse 60|20\nCourse 61|27\nCourse 62|34\nCourse 63|41\nCourse 64|48\nCourse 65|55\nCourse 66|62\nCourse 67|69\nCourse 68|76\nCourse 69|83\nCourse 70|90\nCourse 71|97\nCourse 72|4\nCourse 73|11\nCourse 74|18\nCourse 75|25\nCourse 76|32\nCourse 77|39\nCourse 78|46\nCourse 79|53\nCourse 80|60\nCourse 81|67\nCourse 82|74\nCourse 83|81\nCourse 84|88\nCourse 85|95\nCourse 86|2\nCourse 87|9\nCourse 88|16\nCourse 89|23\nCourse 90|30\nCourse 91|37\nCourse 92|44\nCourse 93|51\nCourse 94|58\nCourse 95|65\nCourse 96|72\nCourse 97|79\nCourse 98|86\nCourse 99|93\nCourse 100|0\nCourse 101|7\nCourse 102|14\nCourse 103|21\nCourse 104|28\nCourse 105|35\nCourse 106|42\nCourse 107|49\nCourse 108|56\nCourse 109|63\nCourse 110|70\nCourse 111|77\nCourse 112|84\nCourse 113|91\nCourse 114|98\nCourse 115|5\nCourse 116|12\nCourse 117|19\nCourse 118|26\nCourse 119|33\nCourse 120|40\nCourse 121|47\nCourse 122|54\nCourse 123|61\nCourse 124|68\nCourse 125|75\nCourse 126|82\nCourse 127|89\nCourse 128|96\nCourse 129|3\nCourse 130|10\nCourse 131|17\nCourse 132|24\nCourse 133|31\nCourse 134|38\nCourse 135|45\nCourse 136|52\nCourse 137|59\nCourse 138|66\nCourse 139|73\nCourse 140|80\nCourse 141|87\nCourse 142|94\nCourse 143|1\nCourse 144|8\nCourse 145|15\nCourse 146|22\nCourse 147|29\nCourse 148|36\nCourse 149|43\nCourse 150|50", 200, hidden, "")
 > ask stand_in.Desk.cards 1
 + answer stand_in.Desk.cards 1 hidden
 + happened stand_in.Desk.used hidden
-9174 scrolled 35077c16.0 row 133 70
-10216 tap 35077c16.0#137/695e298c.0 500 496
-10523 tap 42caf3a.0 500 496
-10723 wake
-11775 background
-11797 active
-12181 renderer
-12199 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
-12546 tap 37a764aa.0 500 496
-12569 scrolled 35077c16.0 row 133 70
-13089 tap 35077c16.0#137/695e298c.0 500 496
-13393 tap 42caf3a.0 500 496
+7854 scrolled 35077c16.0 row 133 70
+8789 tap 35077c16.0#137/695e298c.0 500 496
+9073 tap 42caf3a.0 500 496
+9273 wake
+9809 background
+9852 active
+10016 renderer
+10019 window 1080 2400 2.625 1.0 0 136 0 63 0 0 0 0 1080
+10352 tap 37a764aa.0 500 496
+10370 scrolled 35077c16.0 row 133 70
+10837 tap 35077c16.0#137/695e298c.0 500 496
+11119 tap 42caf3a.0 500 496

@@ -1,6 +1,7 @@
 package plugin.os
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.Service
 import android.app.job.JobInfo
 import android.app.job.JobParameters
@@ -24,6 +25,8 @@ import drip.plugin.Home
 /** For a `PendingIntent` or an alarm, and for what the manifest of the app or of a plugin lets the system tell it. */
 open class Waking : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // The user sees that the button of a notice worked, before the script runs.
+        intent.getStringExtra("takes")?.let { context.getSystemService(NotificationManager::class.java).cancel(it, 1) }
         // The script may need longer than Android gives a receiver.
         val jobs = context.getSystemService(JobScheduler::class.java)
         val item = JobWorkItem(intent)
@@ -66,14 +69,21 @@ internal class Works : JobService() {
 
     private fun next(params: JobParameters) {
         // Without one, Android ends the job.
-        val item = (if (params.jobId in running) params.dequeueWork() else null) ?: return
+        val item = (if (params.jobId in running) unlessOver { params.dequeueWork() } else null) ?: return
         val wakes = (application as Home).wakes
         OsEvents.woken(wakes, woken(Waker.Broadcast, item.intent)) {
             main.post {
-                if (params.jobId in running) params.completeWork(item)
+                if (params.jobId in running) unlessOver { params.completeWork(item) }
                 next(params)
             }
         }
+    }
+
+    /** Android has ended the job already, and tells it only after this. What is left comes again with the next one. */
+    private fun <T> unlessOver(run: () -> T): T? = try {
+        run()
+    } catch (_: SecurityException) {
+        null
     }
 }
 

@@ -196,7 +196,7 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 | [html](../plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
 | [share_android](../plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
 
-The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, `notices_android` sends an event to an app that is closed, and `links_android` has an activity.
+The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, `notices_android` sends an event to an app that is closed and is all in Drip, over [`os`](os.md), and `links_android` has an activity.
 
 ### Headers, forms in parts, and where an answer came from
 

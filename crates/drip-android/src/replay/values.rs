@@ -1,13 +1,13 @@
 //! Values in a recording: as text, by their types, and without what is private.
 
 use drip_code::border::Value;
-use drip_code::needs::hidden;
+use drip_code::needs::{Hides, hidden};
 use drip_code::{Checked, Type};
 use std::collections::HashMap;
 use std::fmt::Write;
 
 /// The types of what is in a module, and which values of it are private.
-type Slots = (Vec<u16>, Vec<bool>);
+type Slots = (Vec<u16>, Hides);
 
 pub struct Kinds {
     pub types: Vec<Type>,
@@ -42,14 +42,13 @@ impl Kinds {
                 let types = func.regs[1..usize::from(func.inputs)].to_vec();
                 calls.insert(start.name.clone(), types);
             }
-            // Such as `main.on 1 camera.Camera.code(text)`.
+            // Such as `main.on 1 camera.Camera.code(text)`, and then its marks.
             let mut words = start.name.splitn(3, ' ');
             if words.next().is_some_and(|first| first.ends_with(".on"))
-                && let Some((event, inputs)) = words.nth(1).and_then(|it| it.split_once('('))
+                && let Some((event, _)) = words.nth(1).and_then(|it| it.split_once('('))
             {
                 let types = func.regs[usize::from(func.inside)..usize::from(func.inputs)].to_vec();
-                let hides = vec![inputs.contains("private "); types.len()];
-                events.insert(event.to_string(), (types, hides));
+                events.insert(event.to_string(), (types, hides(&start.name)));
             }
         }
         Kinds {
@@ -94,8 +93,7 @@ impl Kinds {
             (0 | 1, _) => Some((types, hides)),
             (_, &[one]) if let Type::Record(record) = self.inside(one) => {
                 let (types, own) = self.records[usize::from(record)].clone();
-                let all = vec![true; types.len()];
-                Some((types, if hides.contains(&true) { all } else { own }))
+                Some((types, if hides.any() { Hides::all() } else { own }))
             }
             _ => None,
         }
@@ -149,8 +147,7 @@ fn put_fields(out: &mut String, kinds: &Kinds, record: u16, fields: &[Value], ro
         if at > 0 {
             out.push_str(", ");
         }
-        let hides = hides.get(at).copied().unwrap_or(false);
-        put(out, kinds, ty, value, hides, rows);
+        put(out, kinds, ty, value, hides.at(at, fields.first()), rows);
     }
     out.push(')');
 }

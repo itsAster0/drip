@@ -274,7 +274,8 @@ test "a reminder, and the button on it" {
   nobody, and gets `.Denied` until the user has said yes in the app.
 - **A job that shows something ends well without it:** `else { return }`. With `else fail` Android would try the whole job again.
 - **A tap opens the app, or the place that its `link` names**, from the plugin [`links`](#links): `link: mark_link.write(mark.course)`.
-- A pressed button takes the notice away at once. Then the app has nine minutes for each `on Notices.pressed`, such as to send something.
+- A pressed button takes the notice away at once, before the script runs. Then the app has some minutes for each `on Notices.pressed`, such as to send something. Since Android 12 it
+  gets at least one, and the press comes again when Android stopped the app before the end.
 
 ### What the lock screen shows
 
@@ -289,6 +290,7 @@ test "a reminder, and the button on it" {
 |---|---|
 | `news` has no default | Whoever leaves it out would find out from annoyed users: either each run of a job makes a sound, or the second reminder never comes. Only the app knows what is new |
 | Which news was told is kept by the plugin, and not by the script | What a script saves and what the phone shows are two steps, and the phone can stop the app between them |
+| The plugin is all in Drip, over [`os`](os.md) | What a notice looks like and does can change over the air. The APK only has what a press wakes |
 | It's noted after it was shown | The other way round a notice could be lost. Shown twice, the second takes the place of the first in silence |
 | Channels are in the `Notice`, and made at the first one | Nothing has to be set up in `main`, and one that is never used isn't in Android's settings |
 | `.Denied` also when the user turned off only this channel | For the app it's the same: nobody will see it |

@@ -28,7 +28,7 @@ fn the_app_and_its_plugins_pass_their_own_tests() {
     assert!(good(&["test", "once.drip"]).ends_with("3 tests: 3 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "16 files checked, no mistakes\n"
+        "17 files checked, no mistakes\n"
     );
 }
 
@@ -38,7 +38,7 @@ fn every_effect_has_its_code_and_its_permission() {
     let _ = fs::remove_dir_all(&out);
     let to = out.to_str().unwrap();
     let said = good(&["native", "main.drip", to, "AndroidManifest.xml"]);
-    assert!(said.ends_with("9 effects, 0 native views\n"), "{said}");
+    assert!(said.ends_with("9 effects, 1 native view\n"), "{said}");
     let plugins = fs::read_to_string(out.join("kotlin/Plugins.kt")).unwrap();
     for class in [
         "http_android.HttpAnswer",
@@ -46,7 +46,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "http_android.PicturesAnswer",
         "share_android.ShareAnswer",
         "background_android.JobsAnswer",
-        "notices_android.NoticesAnswer",
+        "os.OsAnswer",
         "links_android.LinksAnswer",
         "downloads_android.DownloadsAnswer",
         "downloads_android.FilesAnswer",
@@ -70,7 +70,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "android.permission.INTERNET",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.POST_NOTIFICATIONS",
-        "plugin.notices_android.PressService",
+        "plugin.os.Waking",
         "plugin.links_android.OwnLinks",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "plugin.downloads_android.LoadsService",

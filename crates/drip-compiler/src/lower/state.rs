@@ -17,6 +17,7 @@ impl<'t> Lower<'t> {
                 Event::Effect(effect, at) => {
                     let effect_name = self.effect_name(*effect, *at);
                     let ty = self.sent(*effect, *at).clone();
+                    let marks = self.types.marks(&ty);
                     let ty = self.types.means(&ty, &mut vec![]);
                     let name = if ["Window", "Lock"]
                         .iter()
@@ -25,7 +26,7 @@ impl<'t> Lower<'t> {
                         // The engine looks for it.
                         effect_name
                     } else {
-                        format!("{} {effect_name}({ty})", self.on_name(id))
+                        format!("{} {effect_name}({ty}){marks}", self.on_name(id))
                     };
                     let func = self.function(Key::On(id));
                     self.start_of(func, name);
@@ -1233,6 +1234,13 @@ impl<'t> Lower<'t> {
             }
             (it, self.function(Key::Decl(it, [].into())))
         });
+        if answer.is_some() {
+            let place = Place {
+                span,
+                ..self.f.place
+            };
+            self.in_drip.push(((id, at), place, self.f.id));
+        }
         if self.is_told(id, at) {
             match answer {
                 Some((decl, function)) => {
@@ -1249,7 +1257,9 @@ impl<'t> Lower<'t> {
             return (vec![], result);
         }
         if let Some((_, function)) = answer {
-            let slots = self.call_function(function, given.concat(), &result);
+            let slots = self.when_allowed(id, at, &result, |lower| {
+                lower.call_function(function, given.concat(), &result)
+            });
             return (slots, result);
         }
         let marks = self.types.marks(self.effect_parts(id, at).1);

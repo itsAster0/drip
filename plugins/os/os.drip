@@ -69,7 +69,8 @@ pub type Heard { name: text, call: text, values: [Value], number: int }
 
 /// Who has started the app, or told the running one
 pub enum Waker {
-  /// `plugin.os.Waking`, a `BroadcastReceiver`: a `PendingIntent`, an alarm, or what the manifest lets the system tell it
+  /// `plugin.os.Waking`, a `BroadcastReceiver`: a `PendingIntent`, an alarm, or what the manifest lets the system tell it. When the `Intent` has a
+  /// text `takes`, the notice with this tag and the number 1 goes at once, so the user sees that a button worked before the script runs.
   Broadcast
   /// `plugin.os.Works`, a `JobService`
   Job
@@ -164,7 +165,9 @@ pub fn same(a: Value, b: Value) -> Value { own("same", [a, b]) }
 pub fn among(all: Value, one: Value) -> Value { own("among", [all, one]) }
 /// One of a list or an array, counted from 0
 pub fn item(all: Value, at: int) -> Value { own("item", [all, .Whole(at)]) }
-/// For the way to a script: it arrives as `.Secret`
+/// What `make` gives for each one of a list or an array, where `.Input(0)` is the one: `os.each(all, os.call(.Input(0), ".."))`
+pub fn each(all: Value, make: Value) -> Value { own("each", [all, make]) }
+/// For the way to a script: it arrives as `.Secret`. Everything secret needs it, because the rest of an answer is in the recordings of `Replay`.
 pub fn hide(it: Value) -> Value { own("hide", [it]) }
 
 fn own(name: text, inputs: [Value]) -> Value { .Call(Do { on: .Nothing, name, inputs }) }

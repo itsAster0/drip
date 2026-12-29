@@ -203,6 +203,34 @@ fn a_plugin_can_say_why_first() {
     assert_eq!(app.answer(ALLOWED), ["camera.Camera.scan"]);
 }
 
+/// The question is about what the effect does, and not about who does it.
+#[test]
+fn an_answer_in_drip_waits_for_the_question_too() {
+    let written = "
+pub effect Lens { see() -> text! }
+answer Lens
+pub effect Camera { scan() -> text! }
+answer Camera { scan() -> text! {
+  let code = Lens.see() else fail
+  return code
+} }
+";
+    let mut app = App::new(MAIN, &[("camera", written)], true);
+    assert_eq!(app.said(), ["Permission.state CAMERA"]);
+    for _ in 0..2 {
+        assert_eq!(app.answer(NOT_YET), ["Permission.state CAMERA"]);
+    }
+    assert_eq!(app.answer(NOT_YET), ["Permission.ask CAMERA"]);
+    assert_eq!(app.answer(YES), ["camera.Lens.see"]);
+
+    let mut app = App::new(MAIN, &[("camera", written)], true);
+    app.said();
+    for _ in 0..3 {
+        app.answer(NOT_YET);
+    }
+    assert_eq!(app.answer(NO), ["main.Say.it no: true"]);
+}
+
 /// A job runs while the app is closed, and would wait there for an answer that nobody can give.
 #[test]
 fn without_a_screen_nobody_is_asked() {
