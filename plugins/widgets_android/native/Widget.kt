@@ -11,6 +11,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -61,20 +62,25 @@ internal class DrawService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val wakes = (application as? Home)?.wakes ?: return false
         Shelf.later.execute {
-            val shelf = Shelf.of(this)
-            busy = true
-            fun next(names: List<String>) {
-                val name = names.firstOrNull()
-                if (name == null) {
-                    busy = false
-                    // Something came while it was at it.
-                    if (again.also { again = false }) shelf.drawSoon()
-                    return jobFinished(params, false)
+            try {
+                val shelf = Shelf.of(this)
+                busy = true
+                fun next(names: List<String>) {
+                    val name = names.firstOrNull()
+                    if (name == null) {
+                        busy = false
+                        // Something came while it was at it.
+                        if (again.also { again = false }) shelf.drawSoon()
+                        return jobFinished(params, false)
+                    }
+                    // With a bug or without the network, the last picture stays until the next reason to draw.
+                    wakes.job(name) { next(names.drop(1)) }
                 }
-                // With a bug or without the network, the last picture stays until the next reason to draw.
-                wakes.job(name) { next(names.drop(1)) }
+                next(shelf.placed())
+            } catch (_: Exception) {
+                busy = false
+                runCatching { jobFinished(params, false) }
             }
-            next(shelf.placed())
         }
         return true
     }
@@ -94,9 +100,23 @@ internal class DrawService : JobService() {
 /** A tap on a part that runs something. */
 internal class Pressed : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val segments = intent.data?.pathSegments
+        if (segments == null || segments.size < 2) return
         // The app may need longer than Android gives a receiver, such as to send something.
-        val job = JobInfo.Builder(Shelf.JOB + 1, ComponentName(context, PressService::class.java)).setOverrideDeadline(0).build()
-        context.getSystemService(JobScheduler::class.java).enqueue(job, JobWorkItem(intent))
+        val jobs = context.getSystemService(JobScheduler::class.java)
+        val service = ComponentName(context, PressService::class.java)
+        val item = JobWorkItem(intent)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val hurried = runCatching {
+                val job = JobInfo.Builder(Shelf.JOB + 1, service).setExpedited(true).build()
+                jobs.enqueue(job, item) == JobScheduler.RESULT_SUCCESS
+            }
+            if (hurried.getOrDefault(false)) return
+        }
+        runCatching {
+            val job = JobInfo.Builder(Shelf.JOB + 1, service).setOverrideDeadline(0).build()
+            jobs.enqueue(job, item)
+        }
     }
 }
 
@@ -118,12 +138,17 @@ internal class PressService : JobService() {
 
     private fun next(params: JobParameters) {
         // Without one, Android ends the job.
-        val item = (if (stopped) null else params.dequeueWork()) ?: return
-        val (widget, button) = item.intent.data!!.pathSegments
-        val wakes = (application as? Home)?.wakes ?: return params.completeWork(item)
+        val item = (if (stopped) null else runCatching { params.dequeueWork() }.getOrNull()) ?: return
+        val segments = item.intent.data?.pathSegments
+        val wakes = (application as? Home)?.wakes
+        if (segments == null || segments.size < 2 || wakes == null) {
+            runCatching { params.completeWork(item) }
+            return next(params)
+        }
+        val (widget, button) = segments
         WidgetsEvents.pressed(wakes, Press(widget, button)) {
             main.post {
-                if (!stopped) params.completeWork(item)
+                if (!stopped) runCatching { params.completeWork(item) }
                 next(params)
             }
         }

@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <application>
     <service android:name="plugin.widgets_android.DrawService" android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
@@ -7,6 +8,8 @@
     <receiver android:name="plugin.widgets_android.Pressed" android:exported="false" />
     <receiver android:name="plugin.widgets_android.Turns" android:exported="false">
       <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
         <action android:name="android.intent.action.TIME_SET" />
         <action android:name="android.intent.action.TIMEZONE_CHANGED" />
         <action android:name="android.intent.action.LOCALE_CHANGED" />

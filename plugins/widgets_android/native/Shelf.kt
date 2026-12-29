@@ -24,6 +24,7 @@ import org.json.JSONObject
 import plugin.widgets.Picture
 import plugin.widgets.Place
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -116,8 +117,14 @@ internal class Shelf private constructor(private val context: Context) {
         }
         val list = list(name)
         val out = list.startWrite()
-        out.write(JSONObject().put("drawn", System.currentTimeMillis()).put("rest", rest).put("pictures", new).toString().encodeToByteArray())
-        list.finishWrite(out)
+        try {
+            out.write(JSONObject().put("drawn", System.currentTimeMillis()).put("rest", rest).put("pictures", new).toString().encodeToByteArray())
+            list.finishWrite(out)
+        } catch (error: IOException) {
+            list.failWrite(out)
+            copied.values.forEach { File(folder, it).delete() }
+            throw error
+        }
         val used = copied.values.toSet()
         folder.listFiles { it -> it.name.startsWith("${id(name)}-") && it.name !in used }?.forEach(File::delete)
         show(name)
@@ -128,9 +135,9 @@ internal class Shelf private constructor(private val context: Context) {
 
     private fun read(name: String): JSONObject? = runCatching { JSONObject(list(name).readFully().decodeToString()) }.getOrNull()
 
-    private fun kept(name: String): List<Kept> {
+    private fun kept(name: String): List<Kept> = runCatching {
         val all = read(name)?.getJSONArray("pictures") ?: return emptyList()
-        return List(all.length()) { at ->
+        List(all.length()) { at ->
             all.getJSONObject(at).run {
                 val taps = getJSONArray("taps")
                 val each = List(taps.length()) { tap ->
@@ -140,7 +147,7 @@ internal class Shelf private constructor(private val context: Context) {
                 Kept(Place(getDouble("width"), getDouble("height"), getBoolean("dark")), getLong("from"), getString("file"), getString("words"), each)
             }
         }
-    }
+    }.getOrDefault(emptyList())
 
     /** None of them is on the home screen any more. */
     @Synchronized
@@ -148,6 +155,7 @@ internal class Shelf private constructor(private val context: Context) {
         if (ids(name).isNotEmpty()) return
         list(name).delete()
         folder.listFiles { it -> it.name.startsWith("${id(name)}-") }?.forEach(File::delete)
+        waits()
     }
 
     /** Puts what is right now on the home screen, and waits for the next scene. */
@@ -187,7 +195,8 @@ internal class Shelf private constructor(private val context: Context) {
         fun bytes(sizes: List<SizeF>) = sizes.sumOf { (it.width * metrics.density).toLong() * (it.height * metrics.density).toLong() * 4 }
         val both = Build.VERSION.SDK_INT >= 31 && bytes(sizes) * 2 <= room
         val some = if (bytes(sizes) <= room) sizes else sizes.take(1)
-        val smaller = if (bytes(some) <= room) 1 else 2
+        var smaller = 1
+        while (bytes(some) / (smaller.toLong() * smaller) > room) smaller *= 2
         val each = some.map { one(name, all, it, both, smaller) }
         return when {
             each.size == 1 -> each[0]
@@ -211,11 +220,13 @@ internal class Shelf private constructor(private val context: Context) {
         views.setOnClickPendingIntent(root, opens(""))
         val taps = resource("id", "drip_widget_taps")
         views.removeAllViews(taps)
-        for (tap in it.taps) views.addView(taps, box(name, tap, it.place))
+        for (tap in it.taps) box(name, tap, it.place)?.let { views.addView(taps, it) }
         return views
     }
 
-    private fun box(name: String, tap: Tap, on: Place): RemoteViews {
+    private fun box(name: String, tap: Tap, on: Place): RemoteViews? {
+        val parts = tap.mark.split(' ', limit = 2)
+        if (parts.size != 2) return null
         fun pixels(units: Double) = (units * metrics.density).roundToInt().coerceAtLeast(0)
         val box = RemoteViews(context.packageName, resource("layout", "drip_widget_tap"))
         val right = on.width - tap.x - tap.width
@@ -223,7 +234,7 @@ internal class Shelf private constructor(private val context: Context) {
         box.setViewPadding(resource("id", "drip_widget_place"), pixels(tap.x), pixels(tap.y), pixels(right), pixels(bottom))
         val inside = resource("id", "drip_widget_tap")
         box.setContentDescription(inside, tap.words)
-        val (does, what) = tap.mark.split(' ', limit = 2)
+        val (does, what) = parts
         box.setOnClickPendingIntent(inside, if (does == "opens") opens(what) else presses(name, what))
         return box
     }
@@ -239,7 +250,7 @@ internal class Shelf private constructor(private val context: Context) {
     private fun opens(link: String): PendingIntent {
         val place = Intent(Intent.ACTION_VIEW, Uri.parse("drip-app:/$link")).setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val good = link != "" && place.resolveActivity(context.packageManager) != null
-        val intent = if (good) place else context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
+        val intent = if (good) place else context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent().setPackage(context.packageName)
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -257,7 +268,14 @@ internal class Shelf private constructor(private val context: Context) {
             context, 0, Intent(context, Turns::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         if (next == null) return alarms.cancel(alarm)
-        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) return alarms.setExact(AlarmManager.RTC, next, alarm)
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+            try {
+                alarms.setExact(AlarmManager.RTC, next, alarm)
+                return
+            } catch (_: SecurityException) {
+                // Permission was revoked between the check and scheduling; fall back to an inexact window.
+            }
+        }
         // Android wants ten minutes to choose from. It mostly takes the end of them, so they end when the scene begins, if there is time for that.
         val first = if (next - now > WINDOW) next - WINDOW else next
         alarms.setWindow(AlarmManager.RTC, first, WINDOW, alarm)
@@ -282,7 +300,7 @@ internal class Shelf private constructor(private val context: Context) {
         // Another one with this number would take the place of one that comes sooner.
         if (wait > 0 && jobs.getPendingJob(JOB) != null) return
         val job = JobInfo.Builder(JOB, ComponentName(context, DrawService::class.java)).setMinimumLatency(wait).setOverrideDeadline(wait).build()
-        jobs.schedule(job)
+        runCatching { jobs.schedule(job) }
     }
 
     companion object {

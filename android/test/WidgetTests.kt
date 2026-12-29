@@ -183,4 +183,32 @@ internal val widgetTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), widgetFiles(), "what is kept")
         same(0, scheduler.allPendingJobs.count { "widgets_android" in it.service.className }, "jobs")
     },
+
+    "homes: corrupt metadata, app update broadcast, malformed press and alarm cleanup" to {
+        // 1) Malformed Pressed broadcast without data does not crash or enqueue work.
+        activity.sendBroadcast(Intent().setClassName(activity, "plugin.widgets_android.Pressed"))
+        SystemClock.sleep(300)
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "malformed press troubles")
+
+        // 2) Manifest registers Turns for reboot and app updates.
+        for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+            val found = activity.packageManager.queryBroadcastReceivers(Intent(action).setPackage(activity.packageName), 0)
+            check(found.any { it.activityInfo.name == "plugin.widgets_android.Turns" }) { "Turns missing $action in manifest" }
+        }
+
+        // 3) Corrupt widget JSON does not crash Turns, and a broadcast with an action triggers redraw.
+        home {
+            until("the first picture") { words().firstOrNull() == "More, Physics 0" }
+            val json = File(activity.noBackupFilesDir, "widgets/homes_Next.json")
+            json.writeText("""{"pictures":[{"bad":1}]}""")
+            // Without runCatching in kept(), Turns crashes on JSONException.
+            activity.sendBroadcast(Intent("drip.test.RECOVER").setClassName(activity, "plugin.widgets_android.Turns"))
+            until("redrawn after corrupt json") { words().firstOrNull() == "More, Physics 0" && json.readText().contains("More") }
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "corrupt json troubles")
+        }
+        // 4) Removing the last widget cancels the scheduled Turns alarm too.
+        fun pendingAlarms() = shell("dumpsys alarm").substringBefore("LazyAlarmStore").substringBefore("Broadcast ref count").substringBefore("Past-due").substringBefore("App Alarm history")
+        until("files removed") { widgetFiles().isEmpty() }
+        until("alarm cancelled") { "widgets_android.Turns" !in pendingAlarms() }
+    },
 )

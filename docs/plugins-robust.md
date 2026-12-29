@@ -68,14 +68,14 @@ Audit of the ten Kotlin plugins against Android behaviour changes (API 26–36) 
 
 ## 6. widgets
 
-| Known problem | Reference | In ours? | Plan |
+| Known problem | Reference | In ours? | Done |
 |---|---|---|---|
-| Scene alarms are lost after device reboot or app update | [home_widget](https://github.com/ABausG/home_widget/blob/main/CHANGELOG.md), [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`widgets_android/native/AndroidManifest.xml:9-15`) — `Turns` lacks `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` | Add `RECEIVE_BOOT_COMPLETED` and both actions to `Turns` |
-| `AlarmManager.setExact()` throws `SecurityException` on TOCTOU permission revoke | [Android 14 exact alarms](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`widgets_android/native/Shelf.kt:252`) | Catch `SecurityException` and fall back to `setWindow` |
-| `Shelf.put()` skips `AtomicFile.failWrite(out)` on `IOException` and leaks temp PNGs | [Glance](https://developer.android.com/jetpack/androidx/releases/glance) | Yes (`widgets_android/native/Shelf.kt:107-125`) | Call `failWrite(out)` and delete newly created PNGs on error |
-| `Shelf.forgets()` does not cancel the scene alarm when the last widget is removed | [home_widget](https://github.com/ABausG/home_widget/blob/main/CHANGELOG.md) | Yes (`widgets_android/native/Shelf.kt:148-152`) | Call `waits()` after removing widget files |
-| `PressService` `dequeueWork()`/`completeWork()` `SecurityException`, null `intent.data`, and non-expedited Doze delay | [Android b/63622293](https://issuetracker.google.com/issues/63622293) | Yes (`widgets_android/native/Widget.kt:99,121-128`) | Guard `dequeueWork`, `completeWork`, `enqueue`, check `pathSegments.size >= 2`, try `setExpedited(true)` on API 31+ |
-| `kept()` crashes on corrupt JSON; `views()` downscales only 2×; `DrawService` leaks `busy = true` on error; `jobs.schedule` unguarded | [Glance](https://developer.android.com/jetpack/androidx/releases/glance) | Yes (`widgets_android/native/Shelf.kt:129-143,181,275`, `Widget.kt:65-80`) | Guard `kept()` in `runCatching`, compute power-of-2 `inSampleSize`, reset `busy` in `try/finally`, guard `jobs.schedule`, check `box()` mark split and non-implicit `opens()` |
+| Scene alarms are lost after device reboot or app update | [home_widget](https://github.com/ABausG/home_widget/blob/main/CHANGELOG.md), [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`widgets_android/native/AndroidManifest.xml:9-15`) — `Turns` lacked `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` | Fixed: added `RECEIVE_BOOT_COMPLETED` and both actions to `Turns`; tested |
+| `AlarmManager.setExact()` throws `SecurityException` on TOCTOU permission revoke | [Android 14 exact alarms](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`widgets_android/native/Shelf.kt:252`) | Fixed: catch `SecurityException` and fall back to `setWindow` |
+| `Shelf.put()` skips `AtomicFile.failWrite(out)` on `IOException` and leaks temp PNGs | [Glance](https://developer.android.com/jetpack/androidx/releases/glance) | Yes (`widgets_android/native/Shelf.kt:107-125`) | Fixed: call `failWrite(out)` and remove newly created PNGs on error |
+| `Shelf.forgets()` does not cancel the scene alarm when the last widget is removed | [home_widget](https://github.com/ABausG/home_widget/blob/main/CHANGELOG.md) | Yes (`widgets_android/native/Shelf.kt:148-152`) | Fixed: call `waits()` in `forgets()`; tested |
+| `PressService` `dequeueWork()`/`completeWork()` `SecurityException`, null `intent.data`, and non-expedited Doze delay | [Android b/63622293](https://issuetracker.google.com/issues/63622293) | Yes (`widgets_android/native/Widget.kt:99,121-128`) | Fixed: guard `dequeueWork`, `completeWork`, `enqueue`, check `pathSegments.size >= 2`, try `setExpedited(true)` on API 31+; tested |
+| `kept()` crashes on corrupt JSON; `views()` downscales only 2×; `DrawService` leaks `busy = true` on error; `jobs.schedule` unguarded | [Glance](https://developer.android.com/jetpack/androidx/releases/glance) | Yes (`widgets_android/native/Shelf.kt:129-143,181,275`, `Widget.kt:65-80`) | Fixed: guard `kept()`, power-of-2 `inSampleSize`, reset `busy` on error, guard `jobs.schedule`, check `box()` mark split and non-implicit `opens()`; tested |
 
 ## 7. http
 
