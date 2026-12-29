@@ -2215,7 +2215,10 @@ impl<'a> Checker<'a> {
             let ty = all[at].ty.fill(id, &opens);
             let role = Role::Field(&name.text, &shown);
             let before = self.errors.len();
-            let value = self.value(&field.value, &ty, role);
+            let value = match self.known(&ty) {
+                Type::View => self.view_given(&field.value, role),
+                _ => self.value(&field.value, &ty, role),
+            };
             self.repair_both(before, name, &field.value);
             given.push((at, value));
         }
@@ -2258,6 +2261,27 @@ impl<'a> Checker<'a> {
             Some(rules) => self.kept_to(&rules, record, opens),
             None => record,
         }
+    }
+
+    /// A view that is given to something else is drawn where that calls it, like a block. A name has one already.
+    pub(super) fn view_given(&mut self, tree: &'a tree::Expr, role: Role) -> Expr {
+        if matches!(tree.kind, Tree::Name(_)) {
+            return self.value(tree, &Type::View, role);
+        }
+        let (drawing, depth) = (self.ctx.drawing, self.ctx.depth);
+        (self.ctx.drawing, self.ctx.depth) = (true, depth + 1);
+        let value = self.value(tree, &Type::View, role);
+        (self.ctx.drawing, self.ctx.depth) = (drawing, depth);
+        let body = Block {
+            statements: vec![],
+            value: Some(Box::new(value)),
+            span: tree.span,
+        };
+        let kind = ExprKind::Small {
+            inputs: vec![],
+            body,
+        };
+        expr(kind, Type::View, tree.span)
     }
 
     /// The function that looks at the rules of a type gets each new record of it. In a `let` of a file, a broken rule is a mistake that the

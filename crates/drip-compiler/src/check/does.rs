@@ -554,6 +554,13 @@ impl<'t> Scan<'_, '_, 't> {
             ExprKind::Call(call) => return self.call(value, call, place),
             // Only its name, for `Permission.ask`.
             ExprKind::Fn(Target::Effect(..)) if value.ty == Type::Text => {}
+            // What a word makes is known to the engine, which runs its function later, as an event of its own.
+            ExprKind::Small { .. } | ExprKind::Fn(_) if place == Place::Word => {
+                let calls = std::mem::take(&mut self.calls);
+                self.function(value, Place::Event);
+                self.calls = calls;
+                return;
+            }
             ExprKind::Small { .. } | ExprKind::Fn(_) => return self.function(value, Place::Kept),
             ExprKind::Local(id) if matches!(value.ty.open().0, Type::Fn(..)) => {
                 if self.bound.contains_key(id) {

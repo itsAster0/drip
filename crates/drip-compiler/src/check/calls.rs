@@ -1618,22 +1618,8 @@ impl<'a> Checker<'a> {
                             ..body
                         }
                     }
-                    // A view that is passed in is drawn where it's called, like a block.
-                    (Arg::Tree(tree), Type::View) if !matches!(tree.kind, Tree::Name(_)) => {
-                        let (drawing, depth) = (self.ctx.drawing, self.ctx.depth);
-                        (self.ctx.drawing, self.ctx.depth) = (true, depth + 1);
-                        let value = self.value(tree, &want, Role::Input(&input.name, shown));
-                        (self.ctx.drawing, self.ctx.depth) = (drawing, depth);
-                        let body = Block {
-                            statements: vec![],
-                            value: Some(Box::new(value)),
-                            span: tree.span,
-                        };
-                        let kind = ExprKind::Small {
-                            inputs: vec![],
-                            body,
-                        };
-                        expr(kind, Type::View, tree.span)
+                    (Arg::Tree(tree), Type::View) => {
+                        self.view_given(tree, Role::Input(&input.name, shown))
                     }
                     (Arg::Tree(tree), _) => {
                         self.value(tree, &want, Role::Input(&input.name, shown))

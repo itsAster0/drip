@@ -1134,6 +1134,7 @@ let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
 
 - **The name that the word gets is the whole one**, with the file: `main.CheckForChanges`. So `CheckForChanges.name` is what the phone knows it by, and two files can have the same.
 
+- **The function that it keeps may do more than the block it got**, such as `run: () => draw(name, scenes)`. The engine runs it later as an event of its own, so it may pause.
 - **Every new word has this one shape:** `word Name(inputs) { body }`. A plugin can't change how code is
   read, so the editor, the formatter and the build understand it without running the plugin.
 - A new variable always starts with `let` or `var`. So `job Something` can't be one, and `let job = 1` still
@@ -1460,7 +1461,6 @@ conversions, global names, and hooks that change state when a value changes.
 
 - How much one app may save, and what happens when the phone is full.
 - Two scopes of the same kind open at once.
-- Widgets and the lock screen: what to show at which time, worked out before.
 - How a plugin's own view, such as a web page, scrolls and clips inside our parts.
 - Animation, drags and sheets. All of them as built-in functions and inputs, without new words. The owner's proposal is in
   [later.md](later.md#motion).
