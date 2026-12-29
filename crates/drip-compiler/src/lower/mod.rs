@@ -59,6 +59,8 @@ pub(crate) enum Tells {
     All,
     /// Only the start for each.
     Results,
+    /// Pure exported functions wrapped for external callers (`worker.gave`).
+    Exports,
 }
 
 /// Whether the app build that the module is for has this part of an effect.
@@ -156,6 +158,8 @@ pub(crate) enum Key {
     Runs(Id),
     /// The start that runs a `worker fn` on its own thread and gives back its results via `worker.gave`.
     Worker(Id, Rc<[Type]>),
+    /// The start that runs an exported pure `pub fn` and hands its results to `worker.gave`.
+    Export(Id),
 }
 
 /// A state of the module. Only `Own` is one that the source names.
@@ -197,6 +201,8 @@ pub(crate) struct State {
     pub name: String,
     pub means: String,
     pub scope: Option<Id>,
+    /// True only for a file-level `let`, which is read-only after startup.
+    pub is_let: bool,
     /// The names of a `saved` in older releases.
     pub was: Vec<Old>,
     /// The shape of a `saved`. There once its first values are.
@@ -249,6 +255,14 @@ pub(crate) struct Start {
     pub every: bool,
 }
 
+pub(crate) struct Export {
+    pub name: String,
+    pub start: usize,
+    pub inputs: Vec<(String, u16)>,
+    pub result: Option<u16>,
+    pub error: Option<u16>,
+}
+
 /// What the module has besides functions. Only what is used gets into it.
 #[derive(Default)]
 pub(crate) struct Tables {
@@ -258,6 +272,7 @@ pub(crate) struct Tables {
     pub sources: Vec<Source>,
     pub groups: Vec<Vec<FuncId>>,
     pub shapes: shapes::Shapes,
+    pub exports: Vec<Export>,
 }
 
 impl Tables {
@@ -606,7 +621,11 @@ fn lower_with<'t>(
             lower.skip = None;
         }
     }
-    let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
+    let mut ids: Vec<(FuncId, String)> = if tells == Tells::Exports {
+        roots.iter().map(|&id| lower.export_root(id)).collect()
+    } else {
+        roots.iter().map(|&id| lower.root(id)).collect()
+    };
     if matches!(tells, Tells::All | Tells::Results) {
         for (at, &id) in roots.iter().enumerate() {
             if let Some((func, name)) = lower.run_start(id) {
@@ -1023,6 +1042,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Word(decl)) => self.word_body(id, decl),
             Job::Key(Key::Runs(decl)) => self.runs_body(id, decl),
             Job::Key(Key::Worker(decl, of)) => self.worker_wrapper(id, decl, of),
+            Job::Key(Key::Export(decl)) => self.export_wrapper(id, decl),
             Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),

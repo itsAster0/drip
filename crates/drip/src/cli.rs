@@ -287,9 +287,13 @@ pub enum Command {
     ///
     /// Targets that can do the same get one module together. The file with `.lines` next to it is for `drip bug`. It has the sources in it,
     /// so it stays on this computer.
+    ///
+    /// With --export it builds a pure module with only the named `pub fn`s, for calling from Rust (`drip-embed`). No `fn main()` or screen
+    /// is needed.
     #[command(after_help = "Examples:
   drip build main.drip out/app
-  drip build main.drip out/app --target android-arm64")]
+  drip build main.drip out/app --target android-arm64
+  drip build marks.drip out/marks --export read_marks")]
     Build {
         #[command(flatten)]
         app: App,
@@ -299,6 +303,9 @@ pub enum Command {
         /// Only for one target
         #[arg(long, value_parser = NonEmptyStringValueParser::new(), add = crate::complete::targets())]
         target: Option<String>,
+        /// Export a pure `pub fn` (repeatable; e.g. `read_marks` or `marks.read_marks`)
+        #[arg(long = "export", value_name = "fn", value_parser = NonEmptyStringValueParser::new())]
+        exports: Vec<String>,
         #[command(flatten)]
         strict: Strict,
     },

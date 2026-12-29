@@ -74,6 +74,313 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
     )
 }
 
+/// Builds a pure module exporting these `pub fn`s for calling from outside Drip (such as a Rust server).
+///
+/// Refuses any function that is not a non-generic `pub fn`/`pub worker fn` outside scopes, uses
+/// non-transferable types, or reaches effects, screens, `state`, `saved`, `source`, scopes, or `else undo`.
+pub fn build_exports<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
+    if wanted.is_empty() {
+        return Err(vec![Error {
+            message: "No functions were named to export".into(),
+            ..Error::default()
+        }]);
+    }
+    let mut errors = Vec::new();
+    let mut seen_ids = HashSet::new();
+    for &id in wanted {
+        if !seen_ids.insert(id) {
+            let decl = &app.decls[id];
+            errors.push(Error {
+                file: decl.file,
+                span: decl.span,
+                message: format!("`{}` was named twice to export", app.path(id)),
+                ..Error::default()
+            });
+            continue;
+        }
+        let decl = &app.decls[id];
+        let path = app.path(id);
+        let DeclKind::Fn(function) = &decl.kind else {
+            errors.push(Error {
+                file: decl.file,
+                span: decl.span,
+                message: format!("`{path}` isn't a function; only a `pub fn` can be exported"),
+                ..Error::default()
+            });
+            continue;
+        };
+        if !decl.public {
+            errors.push(Error {
+                file: decl.file,
+                span: decl.span,
+                message: format!("`{path}` isn't `pub`, so it can't be exported"),
+                fix: Some("write `pub fn`".into()),
+                ..Error::default()
+            });
+        }
+        if !function.generics.is_empty() {
+            errors.push(Error {
+                file: decl.file,
+                span: decl.span,
+                message: format!("`{path}` has type parameters and can't be exported"),
+                ..Error::default()
+            });
+        }
+        if decl.scope.is_some() {
+            errors.push(Error {
+                file: decl.file,
+                span: decl.span,
+                message: format!("`{path}` runs in a scope and can't be exported"),
+                ..Error::default()
+            });
+        }
+        if !matches!(
+            function.kind,
+            crate::tree::FnKind::Plain | crate::tree::FnKind::Worker
+        ) {
+            errors.push(Error {
+                file: decl.file,
+                span: decl.span,
+                message: format!(
+                    "`{path}` can't be exported; only a plain or `worker` `pub fn` can"
+                ),
+                ..Error::default()
+            });
+        }
+        for input in function.inputs.iter() {
+            let mut visited = HashSet::new();
+            if let Err(why) = check_export_type(app, &input.ty, false, &mut visited) {
+                errors.push(Error {
+                    file: decl.file,
+                    span: input.span,
+                    message: format!(
+                        "Input `{}` of `{path}` can't be exported: {why}",
+                        input.name
+                    ),
+                    ..Error::default()
+                });
+            }
+        }
+        let mut visited = HashSet::new();
+        if let Err(why) = check_export_type(app, &function.result, true, &mut visited) {
+            errors.push(Error {
+                file: decl.file,
+                span: decl.span,
+                message: format!("Result of `{path}` can't be exported: {why}"),
+                ..Error::default()
+            });
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let built = build_all(
+        app,
+        wanted,
+        Tells::Exports,
+        lower::ALL,
+        &|_| true,
+        &|_| true,
+        true,
+    )?;
+
+    for run in &built.runs {
+        if let Err(errs) = &run.func {
+            errors.extend(errs.iter().cloned());
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let language = app.files.len().saturating_sub(1);
+    let place_of = |func_idx: usize, ins_idx: usize| -> Place {
+        let mut place = built.places[func_idx][ins_idx];
+        let sites = &built.sites[func_idx];
+        while place.file == language && place.site > 0 {
+            let Some(site) = sites.get(place.site as usize - 1) else {
+                break;
+            };
+            place = site.call;
+        }
+        place
+    };
+
+    // Map each emitted state name to whether it is a read-only file-level `let`.
+    let let_names: HashSet<&str> = built
+        .made
+        .tables
+        .states
+        .iter()
+        .filter(|s| s.is_let && s.scope.is_none() && s.saved.is_none())
+        .map(|s| s.name.as_str())
+        .collect();
+
+    let mut seen_effects = HashSet::new();
+    let mut seen_states = HashSet::new();
+    for (func_idx, func) in built.module.funcs.iter().enumerate() {
+        for (ins_idx, ins) in func.code.iter().enumerate() {
+            match ins.op {
+                Op::Ask => {
+                    let effect_idx = ins.k as usize;
+                    let raw = &built.module.effects[effect_idx].name;
+                    let clean = without_hosts(raw).0;
+                    if matches!(clean, WORKER_GAVE | "log" | "span.begins" | "span.ends") {
+                        continue;
+                    }
+                    if seen_effects.insert(effect_idx) {
+                        let place = place_of(func_idx, ins_idx);
+                        let message = if clean.starts_with(WORKER) {
+                            format!(
+                                "Exported function can't call worker `{}`",
+                                clean.trim_start_matches(WORKER)
+                            )
+                        } else if clean.starts_with("view ") {
+                            "Exported function can't use screens or views".into()
+                        } else {
+                            format!(
+                                "Exported function can't use effect `{clean}` (only pure code, `log` and `span` are allowed)"
+                            )
+                        };
+                        errors.push(Error {
+                            file: place.file,
+                            span: place.span,
+                            message,
+                            ..Error::default()
+                        });
+                    }
+                }
+                Op::GetS | Op::SetS | Op::AddS => {
+                    let state_idx = ins.k as usize;
+                    let state = &built.module.states[state_idx];
+                    let allowed_read = ins.op == Op::GetS
+                        && state.scope == 0
+                        && state.saved.is_none()
+                        && let_names.contains(state.name.as_str());
+                    if !allowed_read && seen_states.insert(state_idx) {
+                        let place = place_of(func_idx, ins_idx);
+                        errors.push(Error {
+                            file: place.file,
+                            span: place.span,
+                            message: format!(
+                                "Exported function can't use state `{}` (only pure code and file-level `let`s are allowed)",
+                                state.name
+                            ),
+                            ..Error::default()
+                        });
+                    }
+                }
+                Op::Open
+                | Op::Close
+                | Op::Forget
+                | Op::Current
+                | Op::Outer
+                | Op::KeyS
+                | Op::Single
+                | Op::Together
+                | Op::Undo
+                | Op::Quit => {
+                    let place = place_of(func_idx, ins_idx);
+                    errors.push(Error {
+                        file: place.file,
+                        span: place.span,
+                        message: "Exported function can't use scopes, `single`, `together` or `else undo`".into(),
+                        ..Error::default()
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !built.module.scopes.is_empty() || !built.module.sources.is_empty() {
+        errors.push(Error {
+            message: "Exported module can't contain scopes or sources".into(),
+            ..Error::default()
+        });
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(built)
+}
+
+/// Checks whether a Drip type can cross the host border of an exported function.
+fn check_export_type(
+    app: &App,
+    ty: &Type,
+    allow_top_result: bool,
+    seen: &mut HashSet<(Id, Vec<Type>)>,
+) -> Result<(), String> {
+    match ty {
+        Type::Private(of) => check_export_type(app, of, allow_top_result, seen),
+        Type::Nil if allow_top_result => Ok(()),
+        Type::Nil => Err("`nil` isn't a value type here".into()),
+        Type::Int
+        | Type::Num
+        | Type::Bool
+        | Type::Text
+        | Type::Date
+        | Type::Time
+        | Type::Duration => Ok(()),
+        Type::List(of) | Type::Maybe(of) => check_export_type(app, of, false, seen),
+        Type::Map(k, v) => {
+            check_export_type(app, k, false, seen)?;
+            check_export_type(app, v, false, seen)
+        }
+        Type::OrError(ok, err_id) if allow_top_result => {
+            let ok_plain = ok.open().0;
+            if *ok_plain != Type::Nil {
+                check_export_type(app, ok_plain, false, seen)?;
+            }
+            check_export_type(app, &Type::named(*err_id, &[]), false, seen)
+        }
+        Type::OrError(..) => Err("a fallible `T!` can only be the top-level result".into()),
+        Type::Fn(..) => Err("functions can't cross the host border".into()),
+        Type::View => Err("views can't cross the host border".into()),
+        Type::Look(_) => Err("looks can't cross the host border".into()),
+        Type::Named(id, args) => {
+            let key = (*id, args.to_vec());
+            if !seen.insert(key) {
+                return Ok(());
+            }
+            match &app.decls[*id].kind {
+                DeclKind::New(inner) => check_export_type(app, inner, false, seen),
+                DeclKind::Record { fields, .. } => {
+                    for field in fields.iter() {
+                        let filled = field.ty.fill(*id, args);
+                        check_export_type(app, &filled, false, seen)?;
+                    }
+                    Ok(())
+                }
+                DeclKind::Enum { cases, .. } => {
+                    for case in cases.iter() {
+                        for (_, part_ty) in case.values.iter() {
+                            let filled = part_ty.fill(*id, args);
+                            check_export_type(app, &filled, false, seen)?;
+                        }
+                    }
+                    Ok(())
+                }
+                DeclKind::Handle(_) => Err(format!(
+                    "handle `{}` can't cross the host border",
+                    app.path(*id)
+                )),
+                DeclKind::Scope { .. } | DeclKind::Source { .. } => Err(format!(
+                    "scope `{}` can't cross the host border",
+                    app.path(*id)
+                )),
+                _ => Err(format!("`{}` can't cross the host border", app.path(*id))),
+            }
+        }
+        Type::Generic(..) | Type::Open(_) | Type::Wrong | Type::Never => {
+            Err("unresolved type can't be exported".into())
+        }
+    }
+}
+
 /// The same, for an app build that has only some parts of the effects. `has X { }` is worked out here, and nothing of the other
 /// branch gets into the module. An `on` for something that the build lacks is left out, because it can never happen there.
 /// [`Built::asks`] says what is still used.

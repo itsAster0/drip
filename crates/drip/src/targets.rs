@@ -216,6 +216,86 @@ pub fn build(file: &String, to: &str, only: Option<&str>, deny_missing: bool) ->
     done.is_ok()
 }
 
+/// `drip build marks.drip out/marks --export read_marks`: builds a pure module exporting named `pub fn`s.
+pub fn build_exports(
+    file: &String,
+    to: &str,
+    exports: &[String],
+    only_target: Option<&str>,
+    deny_missing: bool,
+) -> bool {
+    let done = build_exports_all(file, to, exports, only_target, deny_missing);
+    if let Err(errors) = &done {
+        errors.iter().for_each(paint::err);
+    }
+    done.is_ok()
+}
+
+fn build_exports_all(
+    file: &String,
+    to: &str,
+    exports: &[String],
+    only_target: Option<&str>,
+    deny_missing: bool,
+) -> Result<(), Vec<String>> {
+    let one = |why| vec![why];
+    if only_target.is_some() {
+        return Err(one(
+            "`--export` can't be combined with `--target` (exported pure modules are target-independent)".into(),
+        ));
+    }
+    let app = &only(file).ok_or(vec![])?;
+    let typed =
+        crate::run::checked_with(app, drip_compiler::environment::Mode::Build, deny_missing)
+            .ok_or(vec![])?;
+
+    let mut ids = Vec::with_capacity(exports.len());
+    let mut errors = Vec::new();
+    for req in exports {
+        let found = if req.contains('.') {
+            typed.decls.iter().enumerate().find_map(|(id, decl)| {
+                (typed.files[decl.file].from != From::Language && typed.path(id) == *req)
+                    .then_some(id)
+            })
+        } else {
+            typed
+                .decls
+                .iter()
+                .enumerate()
+                .find_map(|(id, decl)| (decl.file == 0 && decl.name == *req).then_some(id))
+        };
+        match found {
+            Some(id) => ids.push(id),
+            None => errors.push(format!(
+                "There is no `{req}` to export\n  Fix: name a `pub fn` in {} or a loaded file such as `marks.read_marks`",
+                app.files[0].path
+            )),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let built = drip_compiler::build_exports(&typed, &ids).map_err(|errs| {
+        errs.iter()
+            .map(|err| crate::older::shown(app, err).trim_end().to_string())
+            .collect::<Vec<_>>()
+    })?;
+    let shown = app.shown();
+    let bytes = drip_code::encode(&built.module);
+    let lines = built.lines(&shown).encode();
+    let size = count(bytes.len(), "byte");
+    write_module(to, &(bytes, lines)).map_err(one)?;
+    let names: Vec<&str> = built
+        .module
+        .exports
+        .iter()
+        .map(|it| it.name.as_str())
+        .collect();
+    println!("{to}: {size} ({})", names.join(", "));
+    Ok(())
+}
+
 /// Mistakes in the app are shown already, and then the list is empty.
 fn build_all(
     file: &String,

@@ -268,3 +268,66 @@ fn one_release_is_for_all_targets() {
     let builds: Vec<_> = folders.filter(|it| !it.ends_with("files")).collect();
     assert_eq!(builds.len(), 1, "{builds:?}");
 }
+
+#[test]
+fn build_with_export_makes_pure_module_without_main_or_screen() {
+    let project = Project::new("exports");
+    project.write(
+        "marks.drip",
+        "pub type Mark { name: text, score: int }\n\
+         pub fn read_marks(raw: text) -> [Mark]! {\n\
+           var out: [Mark] = []\n\
+           for line in raw.split(\"\\n\") {\n\
+             let p = line.split(\",\")\n\
+             if p.len != 2 { fail(\"bad line\") }\n\
+             let s = p[1].int() else { fail(\"bad score\") }\n\
+             out.push(Mark { name: p[0], score: s })\n\
+           }\n\
+           return out\n\
+         }\n\
+         pub fn impure() -> time { Clock.now() }\n",
+    );
+    // Standalone file without `fn main()` builds cleanly with `--export`.
+    project.good(&["build", "marks.drip", "out/marks", "--export", "read_marks"]);
+    let bytes = project.bytes("out/marks");
+    let module = drip_code::decode(&bytes).unwrap();
+    let checked = drip_code::check(module).unwrap();
+    assert_eq!(checked.exports.len(), 1);
+    assert_eq!(checked.exports[0].name, "marks.read_marks");
+
+    // Impure function is refused.
+    let said = project.wrong(&["build", "marks.drip", "out/bad", "--export", "impure"]);
+    assert!(
+        said.contains("Clock") || said.contains("pure") || said.contains("effect"),
+        "{said}"
+    );
+
+    // Combining `--export` and `--target` is refused.
+    let said = project.wrong(&[
+        "build",
+        "marks.drip",
+        "out/bad",
+        "--export",
+        "read_marks",
+        "--target",
+        "android-arm64",
+    ]);
+    assert!(said.contains("--target"), "{said}");
+
+    // Multi-file app: export by dotted path `marks.read_marks`, while normal app build has no exports.
+    project.write("main.drip", &format!("use marks\n{HOME}"));
+    project.good(&[
+        "build",
+        "main.drip",
+        "out/parsers",
+        "--export",
+        "marks.read_marks",
+    ]);
+    let parsed = drip_code::decode(&project.bytes("out/parsers")).unwrap();
+    assert_eq!(parsed.exports.len(), 1);
+    assert_eq!(parsed.exports[0].name, "marks.read_marks");
+
+    project.good(&["build", "main.drip", "out/app"]);
+    let app_mod = drip_code::decode(&project.bytes("out/app")).unwrap();
+    assert!(app_mod.exports.is_empty());
+}

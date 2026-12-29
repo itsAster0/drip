@@ -113,8 +113,15 @@ fn run(command: Command) -> ExitCode {
             app,
             to,
             target,
+            exports,
             strict,
-        } => targets::build(&app.file, &to, target.as_deref(), strict.on()),
+        } => {
+            if exports.is_empty() {
+                targets::build(&app.file, &to, target.as_deref(), strict.on())
+            } else {
+                targets::build_exports(&app.file, &to, &exports, target.as_deref(), strict.on())
+            }
+        }
         Command::Native { app, to, manifest } => native::write(&app.file, &to, manifest.as_ref()),
         Command::Keys(app) => release::keys(&app.file),
         Command::Release(it) => release::command(it),

@@ -645,11 +645,13 @@ impl<'t> Lower<'t> {
             _ => vec![],
         };
         let was = was.into_iter().map(|name| Old { name, turn: None });
+        let is_let = matches!(state, Hidden::Own(id) if matches!(self.app.decls[*id].kind, DeclKind::Let(_)));
         self.tables.states.push(State {
             was: was.collect(),
             name,
             means,
             scope,
+            is_let,
             saved: None,
             private,
             place: saved.unwrap_or_default(),
@@ -1508,6 +1510,59 @@ impl<'t> Lower<'t> {
         let packed = self.packed(given, &result);
         self.ask(drip_code::needs::WORKER_GAVE.into(), packed, &Type::Nil);
         self.give(vec![]);
+    }
+
+    /// Creates the start wrapper for an exported pure function.
+    pub(super) fn export_root(&mut self, decl: Id) -> (FuncId, String) {
+        let wrapper = self.function(Key::Export(decl));
+        let start_name = format!("export:{}", self.app.path(decl));
+        self.start_of(wrapper, start_name.clone());
+        (wrapper, start_name)
+    }
+
+    /// Wrapper start that runs an exported `pub fn` and hands its flat result slots to `worker.gave`.
+    pub(super) fn export_wrapper(&mut self, id: FuncId, decl: Id) {
+        let DeclKind::Fn(function) = &self.app.decls[decl].kind else {
+            unreachable!("only a function can be exported");
+        };
+        self.start_own(id);
+        self.gives(&Type::Nil);
+        let result_raw = function.result.clone();
+        let result = self.types.stored(&result_raw);
+        let inputs = self.input_types(decl, &function.inputs, &[].into());
+        let from: Vec<Slot> = inputs.iter().flat_map(|ty| self.input(ty)).collect();
+        let body_fn = self.function(Key::Decl(decl, [].into()));
+        let given = self.call_function(body_fn, from, &result);
+        self.ask(drip_code::needs::WORKER_GAVE.into(), given, &Type::Nil);
+        self.give(vec![]);
+
+        let input_shapes = function
+            .inputs
+            .iter()
+            .map(|inp| (inp.name.clone(), self.shape_for_export(&inp.ty)))
+            .collect();
+        let (result_shape, error_shape) = match result_raw.open().0 {
+            Type::OrError(ok, err_id) => {
+                let ok_plain = ok.open().0;
+                let res = if *ok_plain == Type::Nil {
+                    None
+                } else {
+                    Some(self.shape_for_export(ok))
+                };
+                let err = Some(self.shape_for_export(&Type::named(*err_id, &[])));
+                (res, err)
+            }
+            Type::Nil => (None, None),
+            _ => (Some(self.shape_for_export(&result_raw)), None),
+        };
+        let start = self.start_at[&id];
+        self.tables.exports.push(Export {
+            name: self.app.path(decl),
+            start,
+            inputs: input_shapes,
+            result: result_shape,
+            error: error_shape,
+        });
     }
 
     // Several things at once.

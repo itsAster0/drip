@@ -7,8 +7,8 @@ use drip_code::{Field, Is, Shape};
 #[derive(Default)]
 pub(crate) struct Shapes {
     pub all: Vec<Shape>,
-    /// By type, and whether it's the key of a map.
-    at: HashMap<(Type, bool), u16>,
+    /// By type, whether it's the key of a map, and whether record field defaults are emitted.
+    at: HashMap<(Type, bool, bool), u16>,
 }
 
 impl Shapes {
@@ -68,8 +68,8 @@ pub(crate) fn defaults(is: &mut Is) -> Vec<&mut u32> {
     }
 }
 
-/// Shapes that are only numbers so far: the type of each, and whether it's the key of a map.
-type Left = Vec<(u16, Type, bool)>;
+/// Shapes that are only numbers so far: the type of each, whether it's a map key, and whether defaults are emitted.
+type Left = Vec<(u16, Type, bool, bool)>;
 
 impl<'t> Lower<'t> {
     /// Gives a `saved` its shape, and those that it had in older releases.
@@ -133,33 +133,44 @@ impl<'t> Lower<'t> {
         self.give(nothing);
     }
 
+    /// The shape of an exported parameter, result or error type, without record field defaults.
+    pub(super) fn shape_for_export(&mut self, ty: &Type) -> u16 {
+        self.shape_of_with(ty, false).0
+    }
+
     /// The shape of a type, and the functions for its fields.
     fn shape_of(&mut self, ty: &Type) -> (u16, Vec<FuncId>) {
+        self.shape_of_with(ty, true)
+    }
+
+    fn shape_of_with(&mut self, ty: &Type, with_defaults: bool) -> (u16, Vec<FuncId>) {
         // Types can lead to each other in a long chain, so this isn't done by calling itself.
         let mut left = vec![];
-        let root = self.shape(ty, false, &mut left);
-        while let Some((at, ty, key)) = left.pop() {
+        let root = self.shape(ty, false, with_defaults, &mut left);
+        while let Some((at, ty, key, emit_defaults)) = left.pop() {
             if too_many_parts(&ty) {
                 self.types.cannot =
                     Some("A type in here needs itself for a new type each time".into());
                 break;
             }
-            let is = self.what_it_is(&ty, key, &mut left);
+            let is = self.what_it_is(&ty, key, emit_defaults, &mut left);
             self.tables.shapes.all[usize::from(at)].is = is;
         }
         self.report_type();
         let mut all = vec![];
-        for shape in self.tables.shapes.reached(root) {
-            let is = &mut self.tables.shapes.all[usize::from(shape)].is;
-            all.extend(defaults(is).into_iter().map(|func| *func as FuncId));
+        if with_defaults {
+            for shape in self.tables.shapes.reached(root) {
+                let is = &mut self.tables.shapes.all[usize::from(shape)].is;
+                all.extend(defaults(is).into_iter().map(|func| *func as FuncId));
+            }
         }
         (root, all)
     }
 
     /// The number of a shape. A new one goes into `left` with its type, to say what it is.
-    fn shape(&mut self, ty: &Type, key: bool, left: &mut Left) -> u16 {
+    fn shape(&mut self, ty: &Type, key: bool, emit_defaults: bool, left: &mut Left) -> u16 {
         let ty = plain(ty);
-        if let Some(&at) = self.tables.shapes.at.get(&(ty.clone(), key)) {
+        if let Some(&at) = self.tables.shapes.at.get(&(ty.clone(), key, emit_defaults)) {
             return at;
         }
         let stored = self.types.stored(&ty);
@@ -174,29 +185,34 @@ impl<'t> Lower<'t> {
         };
         let is = Is::Plain(String::new());
         self.tables.shapes.all.push(Shape { slots, is });
-        self.tables.shapes.at.insert((ty.clone(), key), at);
-        left.push((at, ty, key));
+        self.tables
+            .shapes
+            .at
+            .insert((ty.clone(), key, emit_defaults), at);
+        left.push((at, ty, key, emit_defaults));
         at
     }
 
-    fn what_it_is(&mut self, ty: &Type, key: bool, left: &mut Left) -> Is {
+    fn what_it_is(&mut self, ty: &Type, key: bool, emit_defaults: bool, left: &mut Left) -> Is {
         let name = match ty {
             Type::Named(id, _) => self.types.path(*id),
             _ => self.types.means(ty, &mut vec![]),
         };
         let app = self.app;
         match &self.types.core(ty).clone() {
-            Type::List(of) => Is::List(self.shape(of, false, left)),
-            Type::Map(key, of) => Is::Map(self.shape(key, true, left), self.shape(of, false, left)),
-            Type::Maybe(of) => Is::Maybe(self.shape(of, false, left)),
+            Type::List(of) => Is::List(self.shape(of, false, emit_defaults, left)),
+            Type::Map(key, of) => Is::Map(
+                self.shape(key, true, emit_defaults, left),
+                self.shape(of, false, emit_defaults, left),
+            ),
+            Type::Maybe(of) => Is::Maybe(self.shape(of, false, emit_defaults, left)),
             Type::Named(id, of) => match &app.decls[*id].kind {
                 DeclKind::Record { fields, .. } => {
                     let own: Rc<[Type]> = of.iter().map(|ty| self.types.stored(ty)).collect();
                     let fields = fields.iter().enumerate().map(|(at, field)| Field {
                         name: field.name.clone(),
-                        shape: self.shape(&field.ty.fill(*id, of), false, left),
-                        default: field
-                            .has_default
+                        shape: self.shape(&field.ty.fill(*id, of), false, emit_defaults, left),
+                        default: (emit_defaults && field.has_default)
                             .then(|| self.function(Key::Default(*id, own.clone(), at)) as u32),
                     });
                     let fields = fields.collect();
@@ -209,7 +225,7 @@ impl<'t> Lower<'t> {
                     let cases = cases.iter().zip(&places.values).map(|(case, places)| {
                         let values = case.values.iter().zip(places);
                         let values = values.map(|((_, ty), (_, slots))| drip_code::Part {
-                            shape: self.shape(&ty.fill(*id, of), false, left),
+                            shape: self.shape(&ty.fill(*id, of), false, emit_defaults, left),
                             // With more slots than this the module is refused.
                             slots: slots.iter().map(|&slot| slot as u8).collect(),
                         });

@@ -486,7 +486,28 @@ fn used_entries(
             first: func(state.first),
         })
         .collect();
-    module.shapes = shapes::used(&tables.shapes, &mut module.states, &mut module.was, func);
+    module.exports = tables
+        .exports
+        .iter()
+        .filter_map(|exp| {
+            let start = starts.iter().position(|&it| it == exp.start)? as u32;
+            Some(drip_code::Exported {
+                name: exp.name.clone(),
+                start,
+                inputs: exp.inputs.clone(),
+                result: exp.result,
+                error: exp.error,
+            })
+        })
+        .collect();
+    module.exports.sort_by(|a, b| a.name.cmp(&b.name));
+    module.shapes = shapes::used(
+        &tables.shapes,
+        &mut module.states,
+        &mut module.was,
+        &mut module.exports,
+        func,
+    );
     module.effects = effects
         .iter()
         .map(|&at| &tables.effects[at])
