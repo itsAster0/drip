@@ -288,7 +288,7 @@ fn it_offers_the_values_of_a_theme() {
     assert!(fits(group).contains(&"space: { name: Space }".to_string()));
     let name = format!("{theme}theme Dark from Base {{ colors {{ @ }} }}\n");
     assert_eq!(wants(&name).as_deref(), Some("a name in `colors`"));
-    assert!(fits(&name).contains(&"soon: Color".to_string()));
+    assert!(fits(&name).contains(&"soon: Rgb".to_string()));
 }
 
 /// As everywhere else, the value of a source with a list is there from the start.

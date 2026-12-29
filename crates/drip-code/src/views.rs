@@ -99,6 +99,15 @@ pub fn named(name: &str) -> i64 {
     -1 - number_of(name)
 }
 
+/// Splits a negative theme colour into its base [`named`] number and its opacity byte (`0..=255`, with `255` meaning unchanged).
+/// Plain theme colours sit in `-2^52..=-1`; `with_alpha` stores `255 - alpha` in the bits above `2^52`.
+pub fn unpack_named_color(value: i64) -> (i64, u8) {
+    const SPAN: i64 = 1 << 52;
+    let base = value.rem_euclid(SPAN) - SPAN;
+    let inv_alpha = (-(value.div_euclid(SPAN)) - 1).clamp(0, 255) as u8;
+    (base, 255 - inv_alpha)
+}
+
 /// What a look can set, in the order of `Look` in the file of the language. A part tells the place here, and then the value: a colour, a
 /// whole number, and which case of an `enum` as `Int`, the number in a case as `Num`, and of a font its name, size, whether it's bold,
 /// weight, line height, letter spacing and whether it's slanted.
@@ -163,3 +172,33 @@ pub const WHENS: [&str; 7] = [
     "wide",
     "less_motion",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpack_named_color_round_trips_base_and_alpha() {
+        const SPAN: i64 = 1 << 52;
+        for name in ["accent", "page", "ink", "card", "on_accent", "hint", "line"] {
+            let base = named(name);
+            assert!((-SPAN..0).contains(&base));
+            assert_eq!(unpack_named_color(base), (base, 255));
+            for alpha in [0u8, 1, 51, 128, 254, 255] {
+                let encoded = base - i64::from(255 - alpha) * SPAN;
+                assert!(encoded < 0);
+                assert_eq!(unpack_named_color(encoded), (base, alpha));
+                // Re-applying with_alpha replaces the earlier opacity cleanly.
+                let base_again = encoded.rem_euclid(SPAN) - SPAN;
+                assert_eq!(base_again, base);
+            }
+        }
+        // Extreme boundaries of the 52-bit hash range (-1 and -2^52) and forged i64::MIN.
+        for base in [-1i64, -SPAN] {
+            assert_eq!(unpack_named_color(base), (base, 255));
+            let zero = base - 255 * SPAN;
+            assert_eq!(unpack_named_color(zero), (base, 0));
+        }
+        assert_eq!(unpack_named_color(i64::MIN), (-SPAN, 0));
+    }
+}

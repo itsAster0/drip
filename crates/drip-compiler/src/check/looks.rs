@@ -273,7 +273,7 @@ impl<'a> Checker<'a> {
 
     fn group_type(&self, group: &str) -> Type {
         let id = match group {
-            "colors" | "dark" => self.known.color,
+            "colors" | "dark" => self.known.rgb,
             "space" => self.known.space,
             "corners" => self.known.corner,
             _ => self.known.font,

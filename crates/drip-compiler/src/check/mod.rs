@@ -14,6 +14,7 @@ pub(crate) mod marks;
 mod names;
 mod old;
 mod open;
+mod part_looks;
 mod renamed;
 mod signs;
 mod statements;
@@ -149,6 +150,8 @@ pub(crate) struct Known {
     pub event: Id,
     pub screen: Id,
     pub color: Id,
+    pub rgb: Id,
+    pub with_alpha: Id,
     pub brush: Id,
     pub moving: Id,
     pub space: Id,
@@ -704,6 +707,7 @@ impl<'a> Checker<'a> {
         self.who_answers();
         self.unused_looks();
         self.hard_to_read();
+        self.ignored_looks();
         self.what_it_does();
         self.check_shaders();
         self.answer_circles();
@@ -794,6 +798,7 @@ impl<'a> Checker<'a> {
             &self.decls,
             self.language,
             self.known.color,
+            self.known.rgb,
             &self.shader_uses,
         );
         self.shaders = shaders;

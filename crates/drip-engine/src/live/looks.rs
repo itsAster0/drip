@@ -7,7 +7,7 @@ use drip_code::caps::{
     LOOK_DYNAMIC_FILL, LOOK_FIELD_COUNT, LOOK_MARK, LOOK_SHADER_FILL, LOOK_SHARED, WHENS_BITS,
     look_by_id, look_by_name,
 };
-use drip_code::views::{Told, named, number_of};
+use drip_code::views::{Told, named, number_of, unpack_named_color};
 use std::rc::Rc;
 
 const FIELDS: usize = LOOK_FIELD_COUNT;
@@ -366,6 +366,8 @@ struct Place {
     /// 0 is the one that the app has now.
     theme: i64,
     name: i64,
+    /// Opacity multiplier in `0..=255` (`255` leaves the theme's own opacity as is).
+    alpha: u8,
 }
 
 /// Resolved font values in units (before `unit * font_scale`).
@@ -893,9 +895,10 @@ impl Looks {
         if value >= 0 {
             return Color::Is(decode_argb(value));
         }
+        let (name, alpha) = unpack_named_color(value);
         // The app's own theme can change, and then only the table does.
         let theme = if theme == self.theme { 0 } else { theme };
-        let place = Place { theme, name: value };
+        let place = Place { theme, name, alpha };
         let at = self.places.iter().position(|it| *it == place);
         let gone = || self.places.iter().position(|it| it.theme == GONE);
         let at = at.or_else(gone).unwrap_or(self.places.len());
@@ -906,31 +909,38 @@ impl Looks {
         Color::Named(at as u32)
     }
 
+    /// Resolves one theme colour place against the active light/dark mode, multiplying any `with_alpha` opacity.
+    fn resolve(&self, place: Place) -> u32 {
+        let dark = self.now & DARK != 0;
+        let of = |group| self.value(place.theme, place.name, group);
+        // A dark one is only there when it's another one.
+        let value = dark.then(|| of(Group::Dark)).flatten();
+        let argb = decode_argb(value.or_else(|| of(Group::Color)).unwrap_or(0.0) as i64);
+        if place.alpha == 255 {
+            argb
+        } else {
+            let a = ((argb >> 24) * u32::from(place.alpha) + 127) / 255;
+            (a << 24) | (argb & 0x00ff_ffff)
+        }
+    }
+
     /// The table for the renderer.
     pub fn colors(&self) -> impl Iterator<Item = u32> + Clone {
-        let dark = self.now & DARK != 0;
-        let color = move |place: &Place| {
-            let of = |group| self.value(place.theme, place.name, group);
-            // A dark one is only there when it's another one.
-            let value = dark.then(|| of(Group::Dark)).flatten();
-            decode_argb(value.or_else(|| of(Group::Color)).unwrap_or(0.0) as i64)
-        };
-        self.places.iter().map(color)
+        self.places.iter().map(|place| self.resolve(*place))
     }
 
     /// Whether the page of the app is light, as an eye sees it.
     /// What is behind the bars is in `color`, or else it's the page of the theme.
     pub fn is_light(&self, color: Option<Color>) -> bool {
         let dark = self.now & DARK != 0;
-        let of = |group| self.value(0, named("page"), group);
         let page = || {
-            let v = dark
-                .then(|| of(Group::Dark))
-                .flatten()
-                .or_else(|| of(Group::Color))
-                .unwrap_or(0.0) as i64;
+            let argb = self.resolve(Place {
+                theme: 0,
+                name: named("page"),
+                alpha: 255,
+            });
             let backdrop = if dark { 0xff00_0000 } else { 0xffff_ffff };
-            blend_over(decode_argb(v), backdrop)
+            blend_over(argb, backdrop)
         };
         let color = match color {
             Some(Color::Is(argb)) => blend_over(argb, page()),
@@ -1082,5 +1092,64 @@ mod mini_protocol_tests {
             .filter_map(|it| it.parse().ok())
             .collect();
         assert_eq!(rests, [0.0, 120.5, 300.0]);
+    }
+
+    #[test]
+    fn named_color_with_alpha_multiplies_theme_alpha_in_light_dark_and_nested() {
+        const SPAN: i64 = 1 << 52;
+        let encode = |name: &str, alpha: u8| named(name) - i64::from(255 - alpha) * SPAN;
+        let mut looks = Looks::default();
+        let base_id = number_of("main.Base");
+        let nested_id = number_of("main.Nested");
+        looks.themes.push(Theme {
+            number: base_id,
+            from: 0,
+            values: vec![
+                // Opaque blue in light, opaque orange in dark.
+                (Group::Color, named("accent"), f64::from(0x0010_2030u32)),
+                (Group::Dark, named("accent"), f64::from(0x00F0_8040u32)),
+                // 50% translucent red in light (inv_a = 127 => alpha = 128).
+                (
+                    Group::Color,
+                    named("tint"),
+                    f64::from((127u32 << 24) | 0x00FF_0000),
+                ),
+            ],
+            ..Theme::default()
+        });
+        looks.themes.push(Theme {
+            number: nested_id,
+            from: base_id,
+            values: vec![
+                (Group::Color, named("accent"), f64::from(0x0022_8844u32)),
+                (Group::Dark, named("accent"), f64::from(0x0044_CC88u32)),
+            ],
+            ..Theme::default()
+        });
+        looks.choose();
+
+        let Color::Named(base_half) = looks.color_of(0, encode("accent", 128)) else {
+            panic!("expected Color::Named");
+        };
+        let Color::Named(tint_half) = looks.color_of(0, encode("tint", 128)) else {
+            panic!("expected Color::Named");
+        };
+        let Color::Named(nested_quarter) = looks.color_of(nested_id, encode("accent", 64)) else {
+            panic!("expected Color::Named");
+        };
+
+        // Light mode.
+        let light: Vec<u32> = looks.colors().collect();
+        assert_eq!(light[base_half as usize], 0x8010_2030);
+        // 128 * 128 / 255 = 64 (0x40).
+        assert_eq!(light[tint_half as usize], 0x40FF_0000);
+        assert_eq!(light[nested_quarter as usize], 0x4022_8844);
+
+        // Dark mode switches without changing indices.
+        looks.now |= DARK;
+        let dark: Vec<u32> = looks.colors().collect();
+        assert_eq!(dark[base_half as usize], 0x80F0_8040);
+        assert_eq!(dark[tint_half as usize], 0x40FF_0000);
+        assert_eq!(dark[nested_quarter as usize], 0x4044_CC88);
     }
 }

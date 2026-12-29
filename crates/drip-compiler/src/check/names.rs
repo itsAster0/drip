@@ -819,6 +819,8 @@ impl<'a> Checker<'a> {
             event: id("Event"),
             screen: id("Screen"),
             color: id("Color"),
+            rgb: id("Rgb"),
+            with_alpha: id("with_alpha"),
             brush: id("Brush"),
             moving: id("Moving"),
             space: id("Space"),

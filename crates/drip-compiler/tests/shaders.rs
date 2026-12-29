@@ -114,7 +114,7 @@ impl Phone {
 #[test]
 fn box_look_and_canvas_shaders_wire_and_dark_mode() {
     let text = r#"
-fn shimmer(u: num, v: num, t: num, base: Color, glow: Color, boost: int = 1, active: bool = true) -> Color {
+fn shimmer(u: num, v: num, t: num, base: Rgb, glow: Rgb, boost: int = 1, active: bool = true) -> Rgb {
   let wave = smoothstep(0.0, 0.25, 0.25 - abs(u - t))
   let k = if active { wave * (boost * 0.5) } else { 0.0 }
   return blend(base, glow, clamp(k, 0.0, 1.0))
@@ -321,7 +321,7 @@ fn ring_weight(dx: num, dy: num, radius: num) -> num {
   return 1.0 - smoothstep(0.0, radius, abs(d - radius))
 }
 
-fn rings(x: num, y: num, u: num, v: num, width: num, height: num, base: Color) -> Color {
+fn rings(x: num, y: num, u: num, v: num, width: num, height: num, base: Rgb) -> Rgb {
   var acc = 0.0
   for i in 1..5 {
     let r = i * 0.1
@@ -616,7 +616,7 @@ screen H() { box(fill: shader(s, else: .card)) { } }
 #[test]
 fn odd_numbers_in_interpreter_and_shader_do_not_crash() {
     let text = r#"
-fn odd(u: num, v: num) -> Color {
+fn odd(u: num, v: num) -> Rgb {
   let inf = 1.0 / 0.0
   let nan = 0.0 / 0.0
   let huge = 10000000000000000000.0 * 10000000000000000000.0
@@ -715,7 +715,7 @@ fn many_random_shaders_translate_cleanly_without_leaking_names() {
             String::new()
         };
         source.push_str(&format!(
-            "fn {secret_fn}(x: num, y: num, u: num, v: num, width: num, height: num, t: num, {secret_param}: Color) -> Color {{\n\
+            "fn {secret_fn}(x: num, y: num, u: num, v: num, width: num, height: num, t: num, {secret_param}: Rgb) -> Rgb {{\n\
              \x20 var {secret_var} = {op}\n\
              {body_loop}{body_if}\
              \x20 let q = clamp({secret_var} + (x + y) / max(width + height, 1.0) * 0.1, 0.0, 1.0)\n\
@@ -747,7 +747,7 @@ fn many_random_shaders_translate_cleanly_without_leaking_names() {
 #[test]
 fn dynamic_brush_on_look_fill_and_mixed_canvas_gradient_and_shader() {
     let source = r#"
-fn wave(u: num, c: Color) -> Color {
+fn wave(u: num, c: Rgb) -> Rgb {
   blend(c, #FFFFFF, u * 0.5)
 }
 
@@ -954,8 +954,8 @@ fn main() { open(Home()) }
 #[test]
 fn ota_update_rebuilds_unchanged_shader_box_and_canvas_same_frame() {
     let v1 = r#"
-fn s_box(u: num, a: Color) -> Color { blend(a, #FFFFFF, u * 0.5) }
-fn s_ring(u: num, b: Color) -> Color { blend(b, #000000, u * 0.5) }
+fn s_box(u: num, a: Rgb) -> Rgb { blend(a, #FFFFFF, u * 0.5) }
+fn s_ring(u: num, b: Rgb) -> Rgb { blend(b, #000000, u * 0.5) }
 
 view Card(title: text) {
   box(width: 120, height: 60, fill: shader(s_box, a: .accent, else: .card)) {
@@ -980,9 +980,9 @@ fn main() { open(Home()) }
 "#;
     // v2 shifts shader order (adds s_extra first) and updates shader bodies; Card("Keep") and Ring(1) keep identical inputs.
     let v2 = r#"
-fn s_extra(u: num) -> Color { rgb(0.1, u, 0.9) }
-fn s_box(u: num, a: Color) -> Color { blend(a, #112233, u * 0.25) }
-fn s_ring(u: num, b: Color) -> Color { blend(b, #445566, u * 0.75) }
+fn s_extra(u: num) -> Rgb { rgb(0.1, u, 0.9) }
+fn s_box(u: num, a: Rgb) -> Rgb { blend(a, #112233, u * 0.25) }
+fn s_ring(u: num, b: Rgb) -> Rgb { blend(b, #445566, u * 0.75) }
 
 view Card(title: text) {
   box(width: 120, height: 60, fill: shader(s_box, a: .accent, else: .card)) {
@@ -1186,7 +1186,7 @@ fn shader_preserves_left_to_right_eval_order_on_mutation() {
     let source = r#"
 fn pair(a: num, b: num) -> num { a * 0.5 + b * 0.5 }
 
-fn eval_order(u: num, v: num) -> Color {
+fn eval_order(u: num, v: num) -> Rgb {
   // Right-hand `if` expressions emit statements; LHS and earlier args are saved in temporaries first,
   // and `&&`/`||` short-circuit so an early `return` on the RHS does not execute when skipped.
   let skip_and = false && if u >= 0.0 { return #000000 } else { true }

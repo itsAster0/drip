@@ -2,9 +2,9 @@
 
 fn h_mix(a: num, b: num, t: num) -> num { mix(a, b, clamp(t, 0.0, 1.0)) }
 fn h_wave(x: num, k: int) -> num { 0.5 + 0.5 * sin(x * (k + 1)) }
-fn h_tint(c: Color, k: num) -> Color { with_alpha(blend(c, rgba(k, 1.0 - k, 0.5, 1.0), 0.4), 1.0) }
+fn h_tint(c: Rgb, k: num) -> Rgb { with_alpha(blend(c, rgba(k, 1.0 - k, 0.5, 1.0), 0.4), 1.0) }
 
-fn rf_0(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_0(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   var b = cos(v * 6.283 - t)
   for j in 1..2 {
@@ -19,13 +19,13 @@ fn rf_0(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int,
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_1(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_1(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   var b = min(max(u, 0.1), max(v, 0.2))
   a = abs(-a + 0.5)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_2(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_2(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   for j in 2..6 {
@@ -33,7 +33,7 @@ fn rf_2(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int,
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_3(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_3(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = h_mix(u, v, t)
   for j in 2..4 {
@@ -41,7 +41,7 @@ fn rf_3(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int,
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_4(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_4(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = smoothstep(0.1, 0.9, fract(u + v + t))
   for j in 1..3 {
@@ -49,14 +49,14 @@ fn rf_4(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int,
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_5(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_5(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   var b = cos(v * 6.283 - t)
   let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
   a = clamp(a + odd, 0.0, 1.0)
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_6(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_6(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sqrt(abs(u - v))
   var b = h_wave(u + v, k)
   a = abs(-a + 0.5)
@@ -71,7 +71,7 @@ fn rf_6(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int,
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_7(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_7(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   for j in 0..4 {
@@ -79,7 +79,7 @@ fn rf_7(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int,
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_8(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_8(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_wave(u + v, k)
   var b = sqrt(abs(u - v))
   if !flag {
@@ -91,13 +91,13 @@ fn rf_8(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int,
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_9(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_9(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = h_mix(u, v, t)
   a = abs(-a + 0.5)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_10(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_10(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   if !flag {
@@ -109,7 +109,7 @@ fn rf_10(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_11(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_11(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = sin(u * 6.283 + t)
   if !flag {
@@ -121,7 +121,7 @@ fn rf_11(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_12(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_12(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   var b = h_mix(u, v, t)
   a = abs(-a + 0.5)
@@ -136,12 +136,12 @@ fn rf_12(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_13(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_13(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = cos(v * 6.283 - t)
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_14(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_14(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = sqrt(abs(u - v))
   a = abs(-a + 0.5)
@@ -157,14 +157,14 @@ fn rf_14(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_15(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_15(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_16(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_16(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   var b = smoothstep(0.1, 0.9, fract(u + v + t))
   if !flag {
@@ -176,13 +176,13 @@ fn rf_16(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_17(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_17(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = cos(v * 6.283 - t)
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   a = abs(-a + 0.5)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_18(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_18(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sqrt(abs(u - v))
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   for j in 1..4 {
@@ -199,14 +199,14 @@ fn rf_18(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_19(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_19(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = h_wave(u + v, k)
   let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_20(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_20(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = smoothstep(0.1, 0.9, fract(u + v + t))
   for j in 0..2 {
@@ -221,7 +221,7 @@ fn rf_20(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_21(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_21(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   if !flag {
@@ -233,7 +233,7 @@ fn rf_21(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_22(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_22(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = sin(u * 6.283 + t)
   if !flag {
@@ -245,7 +245,7 @@ fn rf_22(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_23(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_23(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   a = abs(-a + 0.5)
@@ -254,7 +254,7 @@ fn rf_23(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_24(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_24(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_wave(u + v, k)
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   for j in 0..2 {
@@ -269,7 +269,7 @@ fn rf_24(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_25(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_25(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   var b = sin(u * 6.283 + t)
   a = abs(-a + 0.5)
@@ -278,7 +278,7 @@ fn rf_25(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_26(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_26(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = min(max(u, 0.1), max(v, 0.2))
   a = abs(-a + 0.5)
@@ -293,7 +293,7 @@ fn rf_26(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_27(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_27(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = min(max(u, 0.1), max(v, 0.2))
   for j in 0..5 {
@@ -301,7 +301,7 @@ fn rf_27(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_28(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_28(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = cos(v * 6.283 - t)
   a = abs(-a + 0.5)
@@ -314,7 +314,7 @@ fn rf_28(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_29(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_29(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   a = abs(-a + 0.5)
@@ -327,25 +327,25 @@ fn rf_29(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_30(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_30(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = cos(v * 6.283 - t)
   a = abs(-a + 0.5)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_31(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_31(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sqrt(abs(u - v))
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_32(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_32(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   var b = h_mix(u, v, t)
   let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_33(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_33(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   var b = sin(u * 6.283 + t)
   for j in 2..5 {
@@ -360,7 +360,7 @@ fn rf_33(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_34(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_34(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = sin(u * 6.283 + t)
   a = abs(-a + 0.5)
@@ -375,12 +375,12 @@ fn rf_34(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_35(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_35(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_36(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_36(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   if !flag {
@@ -392,7 +392,7 @@ fn rf_36(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_37(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_37(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   a = abs(-a + 0.5)
@@ -405,7 +405,7 @@ fn rf_37(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_38(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_38(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   a = abs(-a + 0.5)
@@ -414,7 +414,7 @@ fn rf_38(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_39(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_39(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   a = abs(-a + 0.5)
@@ -427,7 +427,7 @@ fn rf_39(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_40(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_40(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   a = abs(-a + 0.5)
@@ -436,7 +436,7 @@ fn rf_40(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_41(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_41(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = smoothstep(0.1, 0.9, fract(u + v + t))
   for j in 0..2 {
@@ -453,7 +453,7 @@ fn rf_41(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_42(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_42(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   a = abs(-a + 0.5)
@@ -461,7 +461,7 @@ fn rf_42(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_43(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_43(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = sqrt(abs(u - v))
   a = abs(-a + 0.5)
@@ -474,7 +474,7 @@ fn rf_43(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_44(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_44(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = cos(v * 6.283 - t)
   for j in 1..4 {
@@ -484,7 +484,7 @@ fn rf_44(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_45(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_45(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sqrt(abs(u - v))
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   if !flag {
@@ -496,12 +496,12 @@ fn rf_45(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_46(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_46(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = cos(v * 6.283 - t)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_47(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_47(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   a = abs(-a + 0.5)
@@ -514,7 +514,7 @@ fn rf_47(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_48(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_48(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   a = abs(-a + 0.5)
@@ -532,7 +532,7 @@ fn rf_48(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_49(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_49(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = smoothstep(0.1, 0.9, fract(u + v + t))
   for j in 2..3 {
@@ -549,7 +549,7 @@ fn rf_49(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_50(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_50(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   var b = min(max(u, 0.1), max(v, 0.2))
   a = abs(-a + 0.5)
@@ -558,7 +558,7 @@ fn rf_50(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_51(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_51(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   for j in 2..4 {
@@ -566,7 +566,7 @@ fn rf_51(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_52(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_52(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   if !flag {
@@ -578,18 +578,18 @@ fn rf_52(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_53(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_53(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   a = abs(-a + 0.5)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_54(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_54(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_55(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_55(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = cos(v * 6.283 - t)
   if !flag {
@@ -601,7 +601,7 @@ fn rf_55(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_56(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_56(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   a = abs(-a + 0.5)
@@ -617,7 +617,7 @@ fn rf_56(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_57(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_57(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   if !flag {
@@ -629,12 +629,12 @@ fn rf_57(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_58(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_58(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = h_mix(u, v, t)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_59(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_59(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   for j in 0..2 {
@@ -642,7 +642,7 @@ fn rf_59(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_60(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_60(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = h_wave(u + v, k)
   for j in 2..5 {
@@ -650,7 +650,7 @@ fn rf_60(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_61(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_61(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_wave(u + v, k)
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   for j in 2..3 {
@@ -658,7 +658,7 @@ fn rf_61(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_62(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_62(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   if !flag {
@@ -672,12 +672,12 @@ fn rf_62(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_63(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_63(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = sin(u * 6.283 + t)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_64(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_64(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = cos(v * 6.283 - t)
   var b = h_wave(u + v, k)
   for j in 1..2 {
@@ -692,7 +692,7 @@ fn rf_64(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_65(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_65(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   var b = smoothstep(0.1, 0.9, fract(u + v + t))
   a = abs(-a + 0.5)
@@ -708,7 +708,7 @@ fn rf_65(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_66(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_66(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = sqrt(abs(u - v))
   a = abs(-a + 0.5)
@@ -724,7 +724,7 @@ fn rf_66(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_67(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_67(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sqrt(abs(u - v))
   var b = min(max(u, 0.1), max(v, 0.2))
   a = abs(-a + 0.5)
@@ -735,7 +735,7 @@ fn rf_67(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_68(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_68(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_wave(u + v, k)
   var b = cos(v * 6.283 - t)
   for j in 0..3 {
@@ -743,7 +743,7 @@ fn rf_68(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_69(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_69(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   if !flag {
@@ -755,17 +755,17 @@ fn rf_69(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_70(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_70(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = cos(v * 6.283 - t)
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_71(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_71(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_72(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_72(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   var b = h_wave(u + v, k)
   for j in 2..5 {
@@ -780,12 +780,12 @@ fn rf_72(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_73(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_73(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_74(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_74(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = sqrt(abs(u - v))
   for j in 2..4 {
@@ -800,7 +800,7 @@ fn rf_74(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_75(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_75(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   a = abs(-a + 0.5)
@@ -816,7 +816,7 @@ fn rf_75(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_76(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_76(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = smoothstep(0.1, 0.9, fract(u + v + t))
   if !flag {
@@ -828,7 +828,7 @@ fn rf_76(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_77(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_77(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = sin(u * 6.283 + t)
   if !flag {
@@ -840,7 +840,7 @@ fn rf_77(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_78(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_78(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = sqrt(abs(u - v))
   a = abs(-a + 0.5)
@@ -856,7 +856,7 @@ fn rf_78(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_79(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_79(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = sqrt(abs(u - v))
   a = abs(-a + 0.5)
@@ -865,7 +865,7 @@ fn rf_79(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_80(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_80(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   if !flag {
@@ -877,7 +877,7 @@ fn rf_80(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_81(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_81(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sqrt(abs(u - v))
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   for j in 1..5 {
@@ -892,7 +892,7 @@ fn rf_81(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_82(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_82(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = cos(v * 6.283 - t)
   if !flag {
@@ -904,7 +904,7 @@ fn rf_82(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_83(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_83(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   a = abs(-a + 0.5)
@@ -917,7 +917,7 @@ fn rf_83(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_84(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_84(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = cos(v * 6.283 - t)
   var b = min(max(u, 0.1), max(v, 0.2))
   for j in 0..1 {
@@ -934,12 +934,12 @@ fn rf_84(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_85(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_85(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = min(max(u, 0.1), max(v, 0.2))
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_86(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_86(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
   var b = h_mix(u, v, t)
   for j in 0..4 {
@@ -954,13 +954,13 @@ fn rf_86(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_87(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_87(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = smoothstep(0.1, 0.9, fract(u + v + t))
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   a = abs(-a + 0.5)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_88(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_88(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = cos(v * 6.283 - t)
   if !flag {
@@ -974,7 +974,7 @@ fn rf_88(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   a = clamp(a + odd, 0.0, 1.0)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_89(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_89(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   a = abs(-a + 0.5)
@@ -983,7 +983,7 @@ fn rf_89(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_90(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_90(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = h_mix(u, v, t)
   var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
   for j in 0..4 {
@@ -998,7 +998,7 @@ fn rf_90(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_91(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_91(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = sin(u * 6.283 + t)
   for j in 2..4 {
@@ -1013,7 +1013,7 @@ fn rf_91(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_92(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_92(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   var b = cos(v * 6.283 - t)
   a = abs(-a + 0.5)
@@ -1022,13 +1022,13 @@ fn rf_92(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_93(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_93(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = min(max(u, 0.1), max(v, 0.2))
   a = abs(-a + 0.5)
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_94(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_94(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
   a = abs(-a + 0.5)
@@ -1044,7 +1044,7 @@ fn rf_94(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_95(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_95(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = min(max(u, 0.1), max(v, 0.2))
   for j in 2..3 {
@@ -1059,7 +1059,7 @@ fn rf_95(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_96(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_96(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   a = abs(-a + 0.5)
@@ -1068,7 +1068,7 @@ fn rf_96(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_97(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_97(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
   var b = h_wave(u + v, k)
   for j in 0..1 {
@@ -1083,7 +1083,7 @@ fn rf_97(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
 }
-fn rf_98(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_98(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = sin(u * 6.283 + t)
   var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
   for j in 1..2 {
@@ -1091,7 +1091,7 @@ fn rf_98(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int
   }
   return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
 }
-fn rf_99(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+fn rf_99(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Rgb) -> Rgb {
   var a = cos(v * 6.283 - t)
   var b = h_wave(u + v, k)
   a = abs(-a + 0.5)

@@ -54,7 +54,7 @@ impl fmt::Display for Role<'_> {
 
 /// `a` or `an`, for a type in a message.
 pub(crate) fn a(shown: &str) -> String {
-    let article = if shown.starts_with(['i', 'a', 'e', 'E', 'A', 'I', 'O', 'o']) {
+    let article = if shown == "Rgb" || shown.starts_with(['i', 'a', 'e', 'E', 'A', 'I', 'O', 'o']) {
         "an"
     } else {
         "a"
@@ -171,6 +171,15 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether `got` is `Rgb` and `want` is `Color` (zero-cost widening).
+    pub(super) fn is_rgb_to_color(&self, got: &Type, want: &Type) -> bool {
+        matches!(
+            (got, want),
+            (Type::Named(from, _), Type::Named(to, _))
+                if *from == self.known.rgb && *to == self.known.color
+        )
+    }
+
     /// The value as another type, or the value back when that isn't possible.
     #[expect(
         clippy::result_large_err,
@@ -238,6 +247,10 @@ impl<'a> Checker<'a> {
             (Type::Maybe(got), Type::Maybe(of)) if (&**got, &**of) == (&Type::Int, &Type::Num) => {
                 Ok(expr(ExprKind::ToNum(Box::new(value)), want.clone(), span))
             }
+            (Type::Maybe(got), Type::Maybe(of)) if self.is_rgb_to_color(got, of) => Ok(Expr {
+                ty: want.clone(),
+                ..value
+            }),
             (Type::Maybe(_), Type::Maybe(_)) => Err(value),
             (_, Type::Maybe(of)) => {
                 let of = (**of).clone();
@@ -260,12 +273,29 @@ impl<'a> Checker<'a> {
                 ))
             }
             (Type::Named(from, _), Type::Named(to, _))
-                if *from == self.known.color && *to == self.known.brush =>
+                if *from == self.known.rgb && *to == self.known.color =>
             {
+                Ok(Expr {
+                    ty: want.clone(),
+                    ..value
+                })
+            }
+            (Type::Named(from, _), Type::Named(to, _))
+                if (*from == self.known.color || *from == self.known.rgb)
+                    && *to == self.known.brush =>
+            {
+                let inner = if *from == self.known.rgb {
+                    Expr {
+                        ty: Type::named(self.known.color, &[]),
+                        ..value
+                    }
+                } else {
+                    value
+                };
                 Ok(expr(
                     ExprKind::Case {
                         case: 0,
-                        values: vec![value],
+                        values: vec![inner],
                     },
                     want.clone(),
                     span,
@@ -283,6 +313,12 @@ impl<'a> Checker<'a> {
             (got, want) if got.is_wrong() || want.is_wrong() => true,
             (Type::Int, Type::Num) | (Type::Nil, Type::Maybe(_)) => true,
             (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => true,
+            (Type::Named(from, _), Type::Named(to, _))
+                if *from == self.known.rgb
+                    && (*to == self.known.color || *to == self.known.brush) =>
+            {
+                true
+            }
             (Type::Named(from, _), Type::Named(to, _))
                 if *from == self.known.color && *to == self.known.brush =>
             {
@@ -409,6 +445,20 @@ impl<'a> Checker<'a> {
                         capital(&named)
                     ),
                     fix,
+                );
+                return;
+            }
+            (Type::Named(from, _), Type::Named(to, _))
+                if *from == self.known.color && *to == self.known.rgb =>
+            {
+                self.error(
+                    "E010",
+                    span,
+                    format!(
+                        "{} is a `Color` — a colour of the theme isn't known here",
+                        capital(&named)
+                    ),
+                    "use `with_alpha`, or put the mix into the theme",
                 );
                 return;
             }
@@ -665,7 +715,7 @@ impl<'a> Checker<'a> {
             Tree::Duration(value) => expr(ExprKind::Duration(*value), Type::Duration, span),
             Tree::Color(value) => expr(
                 ExprKind::Color(*value),
-                Type::named(self.known.color, &[]),
+                Type::named(self.known.rgb, &[]),
                 span,
             ),
             Tree::Text(pieces) => self.text(pieces, span),
@@ -1127,6 +1177,18 @@ impl<'a> Checker<'a> {
             Some(want @ Type::Named(id, _)) => {
                 if let Some(group) = self.theme_group(want) {
                     return self.theme_value(group, name, want, span);
+                }
+                if *id == self.known.rgb
+                    && values.is_empty()
+                    && self.theme_names("colors").contains(&text.as_str())
+                {
+                    self.error(
+                        "E010",
+                        span,
+                        format!("`.{text}` is a colour of the theme, so it isn't known here"),
+                        "use `with_alpha`, or put the mix into the theme",
+                    );
+                    return wrong(span);
                 }
                 if *id == self.known.brush
                     && values.is_empty()
@@ -2110,12 +2172,25 @@ impl<'a> Checker<'a> {
                     want = ty.clone();
                 }
                 (Type::Named(from, _), Type::Named(to, _))
+                    if *from == self.known.rgb
+                        && (*to == self.known.color || *to == self.known.brush) =>
+                {
+                    want = ty.clone();
+                }
+                (Type::Named(from, _), Type::Named(to, _))
                     if *from == self.known.color && *to == self.known.brush =>
                 {
                     want = ty.clone();
                 }
                 (Type::Maybe(of), Type::Num) if **of == Type::Int => want = Type::maybe(Type::Num),
-                (of, Type::Maybe(ty)) if **ty == *of || **ty == Type::Num && *of == Type::Int => {
+                (Type::Maybe(of), ty) if self.is_rgb_to_color(of, ty) => {
+                    want = Type::maybe(ty.clone());
+                }
+                (of, Type::Maybe(ty))
+                    if **ty == *of
+                        || **ty == Type::Num && *of == Type::Int
+                        || self.is_rgb_to_color(of, ty) =>
+                {
                     want = Type::Maybe(ty.clone());
                 }
                 _ => {}

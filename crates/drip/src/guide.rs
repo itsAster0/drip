@@ -196,7 +196,7 @@ pub fn topic_of(name: &str, view: bool) -> Option<&'static str> {
         "Text" | "Num" | "List" | "Map" | "Zone" | "NumberStyle" | "DateStyle" | "Random" => {
             "types"
         }
-        "Color" | "Space" | "Corner" | "Font" | "Size" | "Shadow" | "Align" | "Justify"
+        "Color" | "Rgb" | "Space" | "Corner" | "Font" | "Size" | "Shadow" | "Align" | "Justify"
         | "Motion" | "Transition" | "Moving" | "Track" | "Along" | "Theme" | "Look" | "Whens"
         | "spring" | "steps" | "over" => "looks",
         "go" | "open" | "ask" | "toast" | "press_long" | "press_back" | "drag" | "Drag"

@@ -24,7 +24,7 @@ state folded = false
 screen Main() {
   let where = scrolled()
 
-  scroll(width: .fill, height: .fill, fill: #FBF9F9, scroll: where) {
+  scroll(width: .fill, height: .fill, scroll: where) {
     column(width: .fill, pad: 16, gap: 12) {
       row(gap: 8) {
         button("Week") { week = !week }

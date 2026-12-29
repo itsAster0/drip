@@ -23,7 +23,7 @@ fn gauge_cy(h: num) -> num { h * 0.56 }
 fn gauge_r(w: num, h: num) -> num { min(w / 2 - 26, h * 0.44) }
 
 screen Overview() {
-  scroll(width: .fill, height: .fill, fill: .page) {
+  scroll(width: .fill, height: .fill) {
     column(width: .fill, pad: 16, gap: 16) {
       row(width: .fill, justify: .between, align: .center) {
         text("Charts", .title)
