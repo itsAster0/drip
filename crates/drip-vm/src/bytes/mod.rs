@@ -19,10 +19,6 @@ use plain as selected;
 ))]
 use vector as selected;
 
-#[allow(unused_imports)]
-pub(crate) use plain::ascii;
-#[allow(unused_imports)]
-pub(crate) use selected::any;
 pub(crate) use selected::{byte_of, count_chars, find};
 
 #[cfg(any(
@@ -58,23 +54,6 @@ mod vector {
         }
         (from..bytes.len() - far)
             .find(|&at| bytes[at] == needle[0] && bytes[at..].starts_with(needle))
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn any(text: &[u8], set: &[u8]) -> Option<usize> {
-        if text.len() < 16 || set.len() > 4 {
-            return plain::any(text, set);
-        }
-        let mut keys = [*set.first()?; 4];
-        keys[..set.len()].copy_from_slice(set);
-        let (blocks, tail) = text.as_chunks::<16>();
-        for (i, block) in blocks.iter().enumerate() {
-            let mask = simd::matches(block, &keys);
-            if mask != 0 {
-                return Some(i * 16 + mask.trailing_zeros() as usize);
-            }
-        }
-        plain::any(tail, set).map(|at| blocks.len() * 16 + at)
     }
 
     pub(crate) fn count_chars(text: &[u8]) -> usize {
@@ -121,16 +100,12 @@ mod tests {
                     continue;
                 }
                 let bytes = &mut data[start..start + len];
-                assert_eq!(any(bytes, b""), None);
                 for at in 0..=len {
                     if cfg!(miri) && at % 16 > 1 && at + 1 < len {
                         continue;
                     }
                     if at < len {
                         bytes[at] = b'b';
-                    }
-                    for set in [b"b".as_slice(), b"xb", b"xyb", b"xyzb"] {
-                        assert_eq!(any(bytes, set), plain::any(bytes, set));
                     }
                     let text = std::str::from_utf8(bytes).unwrap();
                     for part in [
@@ -175,7 +150,6 @@ mod tests {
                     rest = &mut rest[size..];
                 }
                 let text = std::str::from_utf8(bytes).unwrap();
-                assert_eq!(ascii(bytes), bytes.iter().all(|&b| b < 128));
                 assert_eq!(count_chars(bytes), plain::count_chars(bytes));
                 for place in (0..=len as u64 + 1).chain([u64::MAX]) {
                     assert_eq!(byte_of(text, place), plain::byte_of(text, place));
@@ -183,10 +157,6 @@ mod tests {
                 for (at, c) in text.char_indices() {
                     let part = &text[at..at + c.len_utf8()];
                     assert_eq!(find(text, part), plain::find(text, part));
-                    assert_eq!(
-                        any(bytes, part.as_bytes()),
-                        plain::any(bytes, part.as_bytes())
-                    );
                 }
             }
         }

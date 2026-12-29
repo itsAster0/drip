@@ -18,16 +18,6 @@ pub(super) fn candidates(a: &[u8; 16], b: &[u8; 16], first: u8, last: u8) -> u32
 }
 
 #[inline]
-pub(super) fn matches(bytes: &[u8; 16], set: &[u8; 4]) -> u32 {
-    // SAFETY: x86-64 guarantees SSE2.
-    unsafe {
-        let block = load(bytes);
-        let [a, b, c, d] = set.map(|x| _mm_cmpeq_epi8(block, _mm_set1_epi8(x as i8)));
-        _mm_movemask_epi8(_mm_or_si128(_mm_or_si128(a, b), _mm_or_si128(c, d))) as u32
-    }
-}
-
-#[inline]
 pub(super) fn starts(bytes: &[u8; 16]) -> usize {
     // SAFETY: x86-64 guarantees SSE2. Only continuation bytes are below -64.
     unsafe {

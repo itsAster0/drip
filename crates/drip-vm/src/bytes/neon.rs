@@ -33,16 +33,6 @@ pub(super) fn candidates(a: &[u8; 16], b: &[u8; 16], first: u8, last: u8) -> u32
 }
 
 #[inline]
-pub(super) fn matches(bytes: &[u8; 16], set: &[u8; 4]) -> u32 {
-    // SAFETY: this module is compiled only with NEON enabled.
-    unsafe {
-        let block = load(bytes);
-        let [a, b, c, d] = set.map(|x| vceqq_u8(block, vdupq_n_u8(x)));
-        mask(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d)))
-    }
-}
-
-#[inline]
 pub(super) fn starts(bytes: &[u8; 16]) -> usize {
     // SAFETY: this module is compiled only with NEON enabled.
     unsafe {
