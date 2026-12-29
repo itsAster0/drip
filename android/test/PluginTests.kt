@@ -51,7 +51,6 @@ import plugin.apps_android.AppsAnswer
 import plugin.background_android.Plans
 import plugin.battery.ChargeKind
 import plugin.battery_android.BatteryAnswer
-import plugin.clipboard_android.ClipboardAnswer
 import plugin.unlock_android.UnlockAnswer
 import plugin.downloads.Place
 import plugin.downloads.Limits as LoadLimits
@@ -778,26 +777,63 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("geo:0,0?q=Park%20%26%20Lake", sent[3].dataString)
         same("failed 4 No app on this phone can do that", ask { apps.map(it, "Park", 100) })
     },
-    "clipboard_android reads only text with a focused screen and hides a secret preview" to {
-        val script = Script(this)
-        val clipboard = ClipboardAnswer(script.app)
+    "small: clipboard reads only text with a focused screen and hides a secret preview" to {
         val manager = activity.getSystemService(ClipboardManager::class.java)
-        fun read() = script.ask(Kinds.maybe(Kinds.text)) { clipboard.read(it, 50) }
-        same("failed 2", read())
-        script.app.activity = activity
+        val app = activity.engine.plugins!!.app
         until("focus") { activity.hasWindowFocus() }
+        main { app.activity = null }
+        try {
+            press("Clip read")
+            shows("clip read denied")
+        } finally {
+            main { app.activity = activity }
+        }
+        // Unfocused screen is also denied without reading the clipboard.
+        val unfocused = main {
+            object : Activity() {
+                override fun hasWindowFocus() = false
+            }
+        }
+        main { app.activity = unfocused }
+        try {
+            press("Clip read")
+            shows("clip read denied")
+        } finally {
+            main { app.activity = activity }
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             manager.clearPrimaryClip()
-            same("null", read())
+            press("Clip read")
+            shows("clip read:nil")
         }
         manager.setPrimaryClip(ClipData.newRawUri("", Uri.parse("content://in.example/file")))
-        same("null", read())
-        same("failed 4 Too much text to copy", script.ask(Kinds.bool) { clipboard.copy(it, "x".repeat(51), false, 50) })
-        same((Build.VERSION.SDK_INT < 33).toString(), script.ask(Kinds.bool) { clipboard.copy(it, "hi 🌙", true, 50) })
-        same("hi 🌙", read())
+        press("Clip read")
+        shows("clip read:nil")
+        press("Clip copy long")
+        shows("clip copy long failed:Too much text to copy")
+        press("Clip copy secret")
+        shows("clip copy secret:${Build.VERSION.SDK_INT < 33}")
+        press("Clip read")
+        shows("clip read:hi 🌙")
         if (Build.VERSION.SDK_INT >= 33) check(manager.primaryClipDescription!!.extras!!.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        press("Clip copy plain")
+        shows("clip copy plain:${Build.VERSION.SDK_INT < 33}")
+        press("Clip read")
+        shows("clip read:plain text")
+        if (Build.VERSION.SDK_INT >= 33) check(manager.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) != true)
+        // Spans are dropped and invalid UTF-16 surrogates are refused.
+        val spanned = android.text.SpannableString("bold").apply {
+            setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, 4, 0)
+        }
+        manager.setPrimaryClip(ClipData.newPlainText("", spanned))
+        press("Clip read")
+        shows("clip read:bold")
+        manager.setPrimaryClip(ClipData.newPlainText("", "bad\uD800"))
+        press("Clip read")
+        shows("clip read failed:Invalid clipboard text")
         manager.setPrimaryClip(ClipData.newPlainText("", "x".repeat(51)))
-        same("failed 4 Too much text to paste", read())
+        press("Clip read")
+        shows("clip read failed:Too much text to paste")
         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip()
     },
     "pick_android previews a JPEG with an EXIF quarter turn" to {

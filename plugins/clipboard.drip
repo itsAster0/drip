@@ -1,3 +1,14 @@
+use os
+needs Os("android.app.Activity")
+needs Os("android.content.ClipData")
+needs Os("android.content.ClipDescription")
+needs Os("android.content.ClipboardManager")
+needs Os("android.content.Context")
+needs Os("android.os.PersistableBundle")
+needs Os("java.nio.charset.Charset")
+needs Os("java.nio.charset.CharsetEncoder")
+needs Os("java.nio.charset.StandardCharsets")
+
 pub settings {
   /// The longest text, both ways. Android itself can't take more than about a million bytes.
   most: int = 100000 from 1 to 400000
@@ -8,6 +19,129 @@ pub effect Clipboard {
   copy(words: text, secret: bool = false, most: int = settings.most) -> bool!
   /// Ask only on a tap. Nothing or a non-text item gives nil.
   read(most: int = settings.most) -> text?!
+}
+
+fn too_long(words: text, most: int) -> bool {
+  if words.len > most { return true }
+  if words.len * 2 <= most { return false }
+  var units = words.len
+  for code in words.codes() {
+    if code >= 65536 { units += 1 }
+  }
+  return units > most
+}
+
+fn manager() -> os.Value {
+  os.call(
+    .Screen,
+    "android.content.Context.getSystemService(java.lang.Class)",
+    [.Type("android.content.ClipboardManager")]
+  )
+}
+
+answer Clipboard {
+  copy(words: text, secret: bool, most: int) -> bool! {
+    if too_long(words, most) { fail("Too much text to copy") }
+    if !secret {
+      let clip = os.make(
+        "android.content.ClipData.newPlainText(java.lang.CharSequence,java.lang.CharSequence)",
+        [.Words(""), .Words(words)]
+      )
+      let got = Os.run([
+        os.call(
+          manager(),
+          "android.content.ClipboardManager.setPrimaryClip(android.content.ClipData)",
+          [clip]
+        ),
+        os.make("android.os.Build$VERSION.SDK_INT")
+      ]) else fail
+      return (os.as_int(got[1]) ?? 0) < 33
+    }
+    let bundle = os.kept("clipboard.bundle")
+    let desc = os.kept("clipboard.desc")
+    let item = os.make("android.content.ClipData$Item.new(java.lang.CharSequence)", [.Secret(words)])
+    let clip = os.make(
+      "android.content.ClipData.new(android.content.ClipDescription,android.content.ClipData$Item)",
+      [desc, item]
+    )
+    let got = Os.run([
+      .Screen,
+      os.renew("clipboard.bundle", os.make("android.os.PersistableBundle.new()")),
+      os.call(
+        bundle,
+        "android.os.PersistableBundle.putBoolean(java.lang.String,boolean)@33",
+        [os.make("android.content.ClipDescription.EXTRA_IS_SENSITIVE@33"), .Yes(true)]
+      ),
+      os.renew(
+        "clipboard.desc",
+        os.make(
+          "android.content.ClipDescription.new(java.lang.CharSequence,java.lang.String[])",
+          [.Words(""), .Many([.Words("text/plain")])]
+        )
+      ),
+      os.call(desc, "android.content.ClipDescription.setExtras(android.os.PersistableBundle)@33", [bundle]),
+      os.call(manager(), "android.content.ClipboardManager.setPrimaryClip(android.content.ClipData)", [clip]),
+      os.drop("clipboard.bundle"),
+      os.drop("clipboard.desc"),
+      os.make("android.os.Build$VERSION.SDK_INT")
+    ]) else fail
+    return (os.as_int(got[8]) ?? 0) < 33
+  }
+
+  read(most: int) -> text?! {
+    let focused = os.kept("clipboard.focus")
+    let clip = os.kept("clipboard.clip")
+    let words = os.kept("clipboard.text")
+    let has_clip = os.isnt(os.same(clip, .Nothing))
+    let has_item = os.isnt(os.same(os.call(clip, "android.content.ClipData.getItemCount()"), .Whole(0)))
+    let first_text = os.call(
+      os.call(clip, "android.content.ClipData.getItemAt(int)", [.Whole(0)]),
+      "android.content.ClipData$Item.getText()"
+    )
+    let has_text = os.isnt(os.same(words, .Nothing))
+    let over = os.same(
+      os.make(
+        "java.lang.Integer.compare(int,int)",
+        [os.call(words, "java.lang.CharSequence.length()"), .Whole(most)]
+      ),
+      .Whole(1)
+    )
+    let encoder = os.call(
+      os.make("java.nio.charset.StandardCharsets.UTF_8"),
+      "java.nio.charset.Charset.newEncoder()"
+    )
+    let valid = os.call(encoder, "java.nio.charset.CharsetEncoder.canEncode(java.lang.CharSequence)", [words])
+    let too_long_step = os.pick(has_text, over, .Yes(false))
+    let valid_step = os.pick(has_text, os.pick(over, .Yes(true), valid), .Yes(true))
+    let out_step = os.pick(has_text, os.pick(over, .Nothing, os.pick(valid, words, .Nothing)), .Nothing)
+    let got = Os.run([
+      os.drop("clipboard.clip"),
+      os.drop("clipboard.text"),
+      os.renew("clipboard.focus", os.call(.Screen, "android.app.Activity.hasWindowFocus()")),
+      os.same(
+        os.pick(
+          focused,
+          os.renew("clipboard.clip", os.call(manager(), "android.content.ClipboardManager.getPrimaryClip()")),
+          .Nothing
+        ),
+        .Nothing
+      ),
+      os.same(
+        os.pick(has_clip, os.pick(has_item, os.renew("clipboard.text", first_text), .Nothing), .Nothing),
+        .Nothing
+      ),
+      too_long_step,
+      valid_step,
+      out_step,
+      os.drop("clipboard.focus"),
+      os.drop("clipboard.clip"),
+      os.drop("clipboard.text")
+    ]) else fail
+    if !(os.as_bool(got[2]) ?? false) { fail(.Denied) }
+    if os.as_bool(got[5]) ?? false { fail("Too much text to paste") }
+    if !(os.as_bool(got[6]) ?? true) { fail("Invalid clipboard text") }
+    return os.as_text(got[7])
+  }
 }
 
 state copied: text? = nil

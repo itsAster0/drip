@@ -1,4 +1,5 @@
 // Small plugins running in Drip over the bridge `os`, for emulator tests.
+use clipboard
 use share
 
 state out = ""
@@ -38,6 +39,34 @@ screen Home() {
         return
       }
       out = "share emoji ok"
+    }
+    button("Clip read") {
+      let got = Clipboard.read(most: 50) else err {
+        out = "clip read {kind(err)}"
+        return
+      }
+      out = if let words = got { "clip read:{words}" } else { "clip read:nil" }
+    }
+    button("Clip copy long") {
+      let tell = Clipboard.copy("x".repeat(51), most: 50) else err {
+        out = "clip copy long {kind(err)}"
+        return
+      }
+      out = "clip copy long:{tell}"
+    }
+    button("Clip copy secret") {
+      let tell = Clipboard.copy("hi 🌙", secret: true, most: 50) else err {
+        out = "clip copy secret {kind(err)}"
+        return
+      }
+      out = "clip copy secret:{tell}"
+    }
+    button("Clip copy plain") {
+      let tell = Clipboard.copy("plain text", most: 50) else err {
+        out = "clip copy plain {kind(err)}"
+        return
+      }
+      out = "clip copy plain:{tell}"
     }
   }
 }

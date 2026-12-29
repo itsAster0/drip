@@ -748,7 +748,7 @@ fn clipboard_on_the_phone_and_in_tests() {
         good(&dir, &["native", "main.drip", "out"]);
         fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
     };
-    assert!(!native().contains("ClipboardAnswer"));
+    assert!(!native().contains("OsAnswer"));
     fs::write(
         dir.join("main.drip"),
         format!(
@@ -766,7 +766,7 @@ fn clipboard_on_the_phone_and_in_tests() {
     .unwrap();
     good(&dir, &["test", "main.drip"]);
     good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
-    assert!(native().contains("ClipboardAnswer.kt"));
+    assert!(native().contains("OsAnswer.kt"));
 }
 
 #[test]

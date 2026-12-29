@@ -58,7 +58,7 @@ const SPECS: &[Spec] = &[
     Spec {
         name: "clipboard",
         about: "Copy text and paste it on a tap",
-        deps: &[],
+        deps: &["os"],
         extras: &[],
         notes: &[],
     },
