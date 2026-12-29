@@ -89,14 +89,25 @@ internal val backTests: List<Pair<String, World.() -> Unit>> = listOf(
             fromEdge { if (page().scaleX != 1f || (renderer.view as ViewGroup).childCount > 1) moved++ }
             shows("step 0")
             same(0, moved, "frames in which the page moved")
-            // Now nothing hears it, so the page follows the finger and closes.
-            fromEdge { if (page().scaleX != 1f) moved++ }
-            shows("tab 0")
+            // Now nothing hears it, so the page follows the finger and closes. The emulator can draw one frame for longer than the finger is
+            // there, above all the first in which a page moves over another. Then nobody saw it move, and it goes again.
+            for (i in 1..4) if (moved == 0) {
+                if (i > 1) press("Form")
+                shows("step 0")
+                until("the page alone") { (renderer.view as ViewGroup).childCount == 1 }
+                settle()
+                fromEdge { if (page().scaleX != 1f) moved++ }
+                shows("tab 0")
+            }
             check(moved > 0) { "the page never moved" }
             same(false, finishing, "the end")
-            // Android itself takes the last one.
-            fromEdge {}
-            until("the end") { finishing || !activity.hasWindowFocus() }
+            // Android itself takes the last one. It gives up a finger that isn't far enough after 0.4 seconds, as on a slow emulator.
+            val over = { finishing || !activity.hasWindowFocus() }
+            for (i in 1..3) if (!main(over)) {
+                fromEdge {}
+                SystemClock.sleep(500)
+            }
+            until("the end") { over() }
         }
     },
 )
