@@ -169,6 +169,21 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         moving?.finishNow()
     }
 
+    /** Hands a just-cleared position follow (`move`/`move_down`) into a `PLACE` motion in the same block. */
+    internal fun takeHandedShift(out: FloatArray) {
+        out[0] = 0f
+        out[1] = 0f
+        if (handedBlock != screen.blockId || handed == 0) return
+        if (handed and (1 shl Follow.ACROSS) != 0) {
+            out[0] = handedFrom[Follow.ACROSS]
+            handed = handed and (1 shl Follow.ACROSS).inv()
+        }
+        if (handed and (1 shl Follow.DOWN) != 0) {
+            out[1] = handedFrom[Follow.DOWN]
+            handed = handed and (1 shl Follow.DOWN).inv()
+        }
+    }
+
     private fun applyLook(cur: FloatArray, done: Boolean) {
         animDone = done
         colourPart = if (done) 1f else cur[now.size]
@@ -688,6 +703,15 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     // Taps. Android's own code decides what is one, waits with the press inside a scroll, and answers a keyboard and a screen
     // reader as well.
 
+    private fun isExiting(): Boolean {
+        var step: Any? = this
+        while (step is View) {
+            if ((step as? Part)?.access?.exiting == true) return true
+            step = step.parent
+        }
+        return false
+    }
+
     fun hears(bits: Int) {
         isClickable = bits and TAP != 0
         hearsLong = bits and LONG != 0
@@ -699,7 +723,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         val axes = bits and (DRAG_ACROSS or DRAG_DOWN)
         isNestedScrollingEnabled = axes != 0
         if (axes != drag?.axes) {
-            drag?.stop()
+            if (axes == 0 && isExiting()) drag?.freeze() else drag?.stop()
             drag = if (axes == 0) null else Drag(this, screen, axes)
             resting?.let { drag?.rest(it) }
         }

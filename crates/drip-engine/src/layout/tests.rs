@@ -4229,3 +4229,90 @@ fn text_and_canvas_support_opacity_look_and_follow() {
     assert_eq!(screen.nodes[&faded_text].follows, vec![follow.clone()]);
     assert_eq!(screen.nodes[&faded_canvas].follows, vec![follow]);
 }
+
+#[test]
+fn an_exiting_dragged_part_clears_follow_before_place_and_hears() {
+    let mut tree = window(400, 800);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    tree.set_motions(vec![QUICK]);
+    let sheet = put(
+        &mut tree,
+        WINDOW,
+        Kind::Box,
+        Values {
+            size: [Size::Fixed(400.0), Size::Fixed(300.0)],
+            ..Values::default()
+        },
+    );
+    tree.set_hears(sheet, hears::DRAG_DOWN | hears::AFTER_SCROLLS)
+        .unwrap();
+    tree.set_places(
+        sheet,
+        Some(Rest {
+            places: Places::At(vec![0.0, 300.0]),
+            at: 0,
+            tick: false,
+            settle: 0,
+        }),
+    )
+    .unwrap();
+    tree.set_follows(
+        sheet,
+        vec![Follow {
+            what: Changes::Down,
+            along: Along::FingerDown(sheet),
+            again: false,
+            points: vec![[-10_000.0, -10_000.0], [10_000.0, 10_000.0]],
+        }],
+    )
+    .unwrap();
+    tree.set_ways(
+        sheet,
+        Ways {
+            enter: Way::None,
+            exit: Way::Slide,
+            motion: 1,
+        },
+    )
+    .unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&sheet].follows.len(), 1);
+
+    tree.goes(sheet).unwrap();
+    tree.remove(sheet).unwrap();
+    let exit_block = tree.present(ruler).unwrap();
+    screen.apply(&exit_block).unwrap();
+    // Follow is cleared on exit so the renderer hands off the live drag offset into the exit slide.
+    assert!(screen.nodes[&sheet].follows.is_empty());
+    assert_eq!(screen.nodes[&sheet].hears, 0);
+    assert_eq!(screen.nodes[&sheet].place, [0, 300, 400, 300]);
+    // Verify wire order: FOLLOW (19) comes before PLACE (4), which comes before HEARS (12).
+    let mut order = Vec::new();
+    let mut i = 1;
+    while i < exit_block.len() {
+        let kind = exit_block[i];
+        order.push(kind);
+        match kind {
+            change::FOLLOW => i += 1 + 4 + 1, // count = 0
+            change::PLACE => i += 1 + 4 + 16 + 2,
+            change::HEARS => i += 1 + 4 + 1,
+            change::SAYS => {
+                // id(4) + role(1) + state(1) + label(4+len) + value(4+len)
+                i += 1 + 4 + 1 + 1;
+                let l1 = u32::from_le_bytes(exit_block[i..i + 4].try_into().unwrap()) as usize;
+                i += 4 + l1;
+                let l2 = u32::from_le_bytes(exit_block[i..i + 4].try_into().unwrap()) as usize;
+                i += 4 + l2;
+            }
+            other => panic!("unexpected change {other} in exit block"),
+        }
+    }
+    let pos_follow = order.iter().position(|&k| k == change::FOLLOW).unwrap();
+    let pos_place = order.iter().position(|&k| k == change::PLACE).unwrap();
+    let pos_hears = order.iter().position(|&k| k == change::HEARS).unwrap();
+    assert!(
+        pos_follow < pos_place && pos_place < pos_hears,
+        "order {order:?}"
+    );
+}

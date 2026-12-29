@@ -1770,6 +1770,52 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "a dragged sheet slides out from where the finger let go" to {
+        show {
+            motions(1).timed(350f, 0f, 0f, 1f, 1f)
+            box(0, 1, 0, 0, 600, 1000, 720, filled(BLUE)).hears(1, 40)
+            rest(1, listOf(0f, 720f), 0)
+            follows(1, 1).follow(3, 2, 1, listOf(-10_000f to -10_000f, 10_000f to 10_000f))
+        }
+        val tops = java.util.concurrent.CopyOnWriteArrayList<Float>()
+        var releasedAt = 0f
+        var exited = false
+        val watch = android.view.ViewTreeObserver.OnPreDrawListener {
+            val sheet = find(1)
+            if (exited && sheet != null) tops += sheet.top + sheet.translationY
+            true
+        }
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watch) }
+        answer = { event ->
+            if (event.startsWith("rests 1 ") && !exited) {
+                exited = true
+                // Mirror what Tree::write_exit sends when `on drag.end { close() }` removes the sheet.
+                val block = Writer.block().apply {
+                    follows(1, 0)
+                    place(1, 0, 1320, 1000, 720, 1)
+                    says(1, 0, 24)
+                    hears(1, 0)
+                }.take()
+                onEngine { renderer.present(block) }
+            }
+        }
+        // Drag the sheet down by ~360 px (to visual top ~960), then let go.
+        down(500, 800)
+        move(500, 800, 500, 1180, steps = 12, rest = true)
+        releasedAt = main { find(1)!!.let { it.top + it.translationY } }
+        check(releasedAt > 900f) { "sheet did not follow finger before release: $releasedAt" }
+        up(500, 1180)
+        until("sheet slid out to bottom") {
+            exited && find(1)!!.let { it.top == 1320 && abs(it.translationY) < 1f }
+        }
+        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watch) }
+        check(tops.size >= 2) { "too few exit frames recorded: $tops" }
+        val minTop = tops.minOrNull()!!
+        check(minTop >= releasedAt - 30f) {
+            "sheet jumped back up from $releasedAt to $minTop on exit (frames: $tops)"
+        }
+    },
+
     "back" to {
         show { takesBack(true) }
         key(KeyEvent.KEYCODE_BACK)

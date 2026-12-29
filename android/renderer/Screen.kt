@@ -359,11 +359,14 @@ internal class Screen(
             return
         }
         // The view gets its new place now and is moved back to where it was seen. Only its size needs a layout on the way.
+        val handedShift = if (view is BoxPart) FloatArray(2).also(view::takeHandedShift) else null
+        val hx = handedShift?.get(0) ?: 0f
+        val hy = handedShift?.get(1) ?: 0f
         val from = if (prev != null && !prev.done) {
-            floatArrayOf(prev.now[0], prev.now[1], maxOf(0f, prev.now[2]), maxOf(0f, prev.now[3]))
+            floatArrayOf(prev.now[0] + hx, prev.now[1] + hy, maxOf(0f, prev.now[2]), maxOf(0f, prev.now[3]))
         } else {
-            val fromX = view.left + if (view is BoxPart) view.shiftX else view.translationX
-            val fromY = view.top + if (view is BoxPart) view.shiftY else view.translationY
+            val fromX = view.left + (if (view is BoxPart) view.shiftX else view.translationX) + hx
+            val fromY = view.top + (if (view is BoxPart) view.shiftY else view.translationY) + hy
             floatArrayOf(fromX, fromY, view.width.toFloat(), view.height.toFloat())
         }
         val speed = if (prev != null && !prev.done) {

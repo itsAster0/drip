@@ -125,12 +125,18 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private fun limited(place: Float) = if (places.isEmpty()) place else place.coerceIn(places.first(), places.last())
 
     fun stop() {
+        freeze()
+        put(0f, 0f)
+    }
+
+    /** Stops further motion without resetting where it stood, for a part that is leaving. */
+    fun freeze() {
         goes = false
+        on = false
         sidewaysScroll = null
         uprightScroll = null
         backX.stop()
         backY.stop()
-        put(0f, 0f)
     }
 
     /** Sees each event before the parts inside do. True once the drag has begun. */

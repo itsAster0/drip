@@ -184,7 +184,7 @@ impl Tree {
         }
         let page_exit = paint.page_exit;
         let root = self.nodes[n].id;
-        let mut longest = 0;
+        let mut exiting = Vec::new();
         let mut left = vec![root];
         while let Some(id) = left.pop() {
             let n = slot(id);
@@ -193,47 +193,53 @@ impl Tree {
                 continue;
             }
             left.extend(&self.paint[n].kids);
+            exiting.push(id);
+        }
+        let mut longest = 0;
+        for &id in &exiting {
+            let n = slot(id);
             if !page_exit || id == root {
                 let Ways { exit, motion, .. } = self.paint[n].ways;
                 if exit != Way::None {
-                    if page_exit && matches!(exit, Way::SlideEnd | Way::Grow) {
-                        let had_follows = self.paint[n]
-                            .moves
-                            .as_ref()
-                            .is_some_and(|m| !m.follows_sent.is_empty());
-                        if had_follows {
-                            start(out, change::FOLLOW, id);
-                            0u8.put(out);
-                            if let Some(moves) = &mut self.paint[n].moves {
-                                moves.follows_sent.clear();
-                            }
-                            // For SlideEnd after a back gesture, smoothly restore scale alongside sliding off.
-                            if exit == Way::SlideEnd {
-                                let look = self.paint[n]
-                                    .look
-                                    .now
-                                    .as_deref()
-                                    .cloned()
-                                    .unwrap_or_default();
-                                self.colors_used = self.colors_used.max(look.colors());
-                                start(out, change::LOOK, id);
-                                look.put(out);
-                                self.in_table(motion).put(out);
-                            }
+                    let (had_follows, has_other_follows) =
+                        self.paint[n].moves.as_ref().map_or((false, false), |m| {
+                            (
+                                !m.follows_sent.is_empty(),
+                                m.follows_sent.iter().any(|it| {
+                                    !matches!(
+                                        it.what,
+                                        super::Changes::Across | super::Changes::Down
+                                    )
+                                }),
+                            )
+                        });
+                    if had_follows
+                        && matches!(exit, Way::Slide | Way::SlideEnd | Way::Fade | Way::Grow)
+                    {
+                        start(out, change::FOLLOW, id);
+                        0u8.put(out);
+                        if let Some(moves) = &mut self.paint[n].moves {
+                            moves.follows_sent.clear();
                         }
                     }
                     self.write_far(n, exit, motion, out);
+                    if had_follows
+                        && has_other_follows
+                        && matches!(exit, Way::Slide | Way::SlideEnd)
+                    {
+                        let look = self.paint[n]
+                            .look
+                            .now
+                            .as_deref()
+                            .cloned()
+                            .unwrap_or_default();
+                        self.colors_used = self.colors_used.max(look.colors());
+                        start(out, change::LOOK, id);
+                        look.put(out);
+                        self.in_table(motion).put(out);
+                    }
                     longest = longest.max(self.length(motion));
                 }
-            }
-            // What is behind it can be used right away.
-            if self.paint[n].hears.now != 0 {
-                start(out, change::HEARS, id);
-                0u8.put(out);
-            }
-            if self.typing == Some(id) {
-                self.typing = None;
-                start(out, change::FOCUS, 0);
             }
         }
         if longest == 0 {
@@ -248,6 +254,18 @@ impl Tree {
             value: String::new(),
         }
         .put(out);
+        // Stop input after follows and exit motions so dragged parts leave from where the finger let go.
+        for &id in &exiting {
+            let n = slot(id);
+            if self.paint[n].hears.now != 0 {
+                start(out, change::HEARS, id);
+                0u8.put(out);
+            }
+            if self.typing == Some(id) {
+                self.typing = None;
+                start(out, change::FOCUS, 0);
+            }
+        }
         self.paint[n].leaving = true;
         self.leaving.push((root, self.now + longest));
         true
