@@ -318,6 +318,12 @@ struct Look {
     sets: Vec<(i64, usize, Got)>,
 }
 
+impl Look {
+    fn key(&self) -> (i64, i64) {
+        (self.theme, self.number)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     Color,
@@ -371,6 +377,7 @@ pub struct FontOut<'a> {
 
 #[derive(Default)]
 pub struct Looks {
+    /// By their themes and numbers, and those that share both as they came. An app has hundreds, and each part asks for its own.
     looks: Vec<Look>,
     themes: Vec<Theme>,
     families: Vec<String>,
@@ -520,6 +527,7 @@ impl Looks {
                 theme.values.push((group, name, value));
             }
         }
+        self.looks.sort_by_key(Look::key);
         self.learnt = self.tracks.len();
         self.learnt_specs = self.specs.len();
     }
@@ -761,9 +769,11 @@ impl Looks {
     }
 
     fn fill_from(&self, set: &mut Set, theme: i64, number: i64, when: i64) {
+        let key = (theme, number);
+        let looks = &self.looks[self.looks.partition_point(|it| it.key() < key)..];
+        let looks = &looks[..looks.iter().take_while(|it| it.key() == key).count()];
         for only_sometimes in [true, false] {
-            let looks = self.looks.iter().rev();
-            for look in looks.filter(|it| it.theme == theme && it.number == number) {
+            for look in looks.iter().rev() {
                 for &(needs, field, got) in look.sets.iter().rev() {
                     if (needs != 0) == only_sometimes && needs & when == needs {
                         set.0[field].get_or_insert(got);
