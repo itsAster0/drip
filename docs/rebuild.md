@@ -81,13 +81,14 @@ and can be used in any order.
 
 After the new instructions, because those change what is hot.
 
-- [ ] Measure first where the time goes: search and counting in texts, HTML and JSON, sums over lists, colours, layout, reading
-      a module
+- [x] Measure first where the time goes. In Mate, searching texts, HTML, sums and layout hardly show. The start does, and so did finding the look
+      of each part among hundreds
+- [x] A function is only made ready at its first call, so most of an app costs a start nothing
 - [ ] SIMD for ARM64 and x86-64 where it wins, each in a file of its own. The plain version stays, and tests compare the two
       at every length, at places that aren't aligned, and at the edges
 - [ ] A drawing that changes little takes almost no new memory: what a frame needs lives in buffers that the next one uses
       again, in the engine, the interpreter and `drip-embed`
-- [ ] One buffer for each frame goes to Android, and writes of saved data that come together are one write
+- [x] One buffer for each frame goes to Android, without a copy, and writes of saved data that come together are one write. Both were so already
 - [ ] What doesn't win in a measurement goes out again
 
 ## Numbers
@@ -105,7 +106,7 @@ are those of both versions in turn: the best of three for the commands, of six f
 | Moves among them | 10.6 % | 9.7 % |
 | `drip build` | 7.0 s, 416 MB | 7.2 s, 439 MB |
 | `drip check` | 3.2 s | 3.5 s |
-| Read and checked | 21.3 ms | 12.0 ms |
-| Loaded, started and drawn | 10.3 ms | 9.8 ms |
+| Read and checked | 18.0 ms | 10.9 ms |
+| Loaded, started and drawn | 8.8 ms | 5.5 ms |
 
 `cargo run --release -p drip --example module -- <module>` counts what is in a module and measures the last two.

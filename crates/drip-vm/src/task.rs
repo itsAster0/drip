@@ -203,6 +203,7 @@ impl Vm {
             }
             Halt::Gone => Ok(Rest::Stopped),
             Halt::Asks => self.ask(task, engine),
+            Halt::Unready => unreachable!("`go` makes it ready"),
             Halt::Bug(bug) => Err(bug),
         };
         let rest = rest.unwrap_or_else(|bug| {

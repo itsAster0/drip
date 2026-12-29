@@ -1,5 +1,5 @@
 use crate::heap::Kind;
-use crate::load::Do;
+use crate::load::{Do, Step, ready};
 use crate::{Failure, Limits, Place, Results, Vm};
 use drip_code::{Bug, Checked, Func, Ins, Module, Op, Record, Type, check};
 
@@ -230,16 +230,30 @@ fn run_way(
     result
 }
 
-/// Undoes what `load` joined, so that the last of the `WAYS` compares both.
+/// Makes the code of all functions, which else happens at the first call of each. Whether it has such a step then.
+fn has_step(vm: &mut Vm, op: Do) -> bool {
+    let version = &mut vm.world.versions[0];
+    for func in 0..version.funcs.len() {
+        let start = version.funcs[func].start as usize;
+        if version.code[start].get().op == Do::Unready {
+            ready(version, &vm.heap, start);
+        }
+    }
+    version.code.iter().any(|step| step.get().op == op)
+}
+
+/// Undoes what `ready` joined, so that the last of the `WAYS` compares both.
 fn take_apart(vm: &mut Vm) {
-    for step in &mut vm.world.versions[0].code {
-        step.op = match step.op {
+    assert!(!has_step(vm, Do::Unready));
+    for step in &vm.world.versions[0].code {
+        let op = match step.get().op {
             Do::AddRet => Do::AddI,
             Do::AddCall => Do::AddIK,
             Do::LtRet => Do::JumpLtIK,
             Do::EachF => Do::Each,
             op => op,
         };
+        step.set(Step { op, ..step.get() });
     }
 }
 
@@ -665,8 +679,8 @@ fn joined_steps() {
 
     // Each of these is really joined, and with nothing in between.
     let joined = |code: &[Ins], op: Do| {
-        let vm = plain_vm(vec![func(1, Some(INT), &[INT; 4], code)], LIMITS);
-        vm.world.versions[0].code.iter().any(|step| step.op == op)
+        let mut vm = plain_vm(vec![func(1, Some(INT), &[INT; 4], code)], LIMITS);
+        has_step(&mut vm, op)
     };
     let add = i(Op::AddI, 1, 0, 0, 0);
     assert!(joined(&[add, i(Op::Ret, 1, 0, 0, 0)], Do::AddRet));
@@ -2992,8 +3006,8 @@ fn loops_over_many_rows() {
             &[INTS, INT, INT, INT, INT, INT, INT],
             &code,
         )];
-        let vm = plain_vm(funcs.clone(), LIMITS);
-        let is = |op: Do| vm.world.versions[0].code.iter().any(|it| it.op == op);
+        let mut vm = plain_vm(funcs.clone(), LIMITS);
+        let mut is = |op: Do| has_step(&mut vm, op);
         assert!(is(Do::EachMany) && is(Do::LoopMany));
         let module = checked(module(funcs));
         for &way in ways() {
@@ -3391,7 +3405,7 @@ fn many_rows_do_not_wrap() {
         // A new one each time, because a loop also decides by how the last ones went whether it takes many.
         let run = |func, from: i64| {
             let mut vm = Vm::new(checked(module.clone()), LIMITS);
-            let is = |op: Do| vm.world.versions[0].code.iter().any(|it| it.op == op);
+            let mut is = |op: Do| has_step(&mut vm, op);
             assert!(is(Do::EachMany) && is(Do::LoopMany));
             let slot = vm.add_slot(INTS);
             let filled = vm.run(2, &[]).unwrap()[0];

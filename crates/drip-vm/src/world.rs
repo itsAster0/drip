@@ -63,8 +63,8 @@ pub struct StateAt {
 pub struct Version {
     pub number: u64,
     pub module: Checked,
-    /// The code of all functions, one after the other, as `load` rewrote it.
-    pub code: Vec<Step>,
+    /// The code of all functions, one after the other, as `ready` rewrote it. That happens while others run, so it's in cells.
+    pub code: Vec<std::cell::Cell<Step>>,
     pub funcs: Vec<Func>,
     /// The loops of all functions that can take many rows at a time.
     pub many: Vec<Many>,

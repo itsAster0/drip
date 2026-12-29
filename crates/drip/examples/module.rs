@@ -104,6 +104,20 @@ fn main() {
         time
     });
     println!("read and checked in {reads:.2} ms, then loaded, started and drawn in {starts:.2} ms");
+    let only_read = middle(|| {
+        let start = Instant::now();
+        std::hint::black_box(decode(&bytes).ok());
+        since(start)
+    });
+    let loads = middle(|| {
+        let module = module.clone();
+        let start = Instant::now();
+        let live = Live::new(Vm::empty(LIMITS), module, None, &mut Quiet);
+        let time = since(start);
+        drop(live);
+        time
+    });
+    println!("of these, only to read {only_read:.2} ms, and only to load {loads:.2} ms");
     println!(
         "the first screen has {} texts: {:?}",
         texts.len(),

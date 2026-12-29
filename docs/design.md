@@ -76,6 +76,10 @@ The check refuses a module with a wrong type, a jump to a wrong place, or a func
 doesn't have. All instructions are in [drip-code](../crates/drip-code/src/lib.rs). After it, the interpreter skips those checks. It still checks
 overflow, `div` by zero, the ends of lists, and the limits on time, memory and depth of calls.
 
+**The whole module is checked before anything runs, and each function is made ready at its first call.** Making it ready puts what the types say into
+its instructions, joins some that come together, and finds loops that can take many rows at a time. A start needs few of an app's functions, so
+the others cost it nothing.
+
 **The interpreter uses Rust's `unsafe` where that makes it faster, so a hole in the check is a hole in the app.** Four
 things guard against one:
 

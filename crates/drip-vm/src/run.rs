@@ -1,5 +1,5 @@
 use crate::heap::{Heap, Phase, ROW, SOME_ZERO, func_parts, func_value, of_int, of_num};
-use crate::load::{Do, Step};
+use crate::load::{Do, Step, ready};
 use crate::many;
 use crate::place;
 use crate::task::Task;
@@ -48,6 +48,8 @@ pub enum Halt {
     Gone,
     /// It stands at an instruction that `Vm::ask` does.
     Asks,
+    /// It stands at the start of a function whose code isn't there yet. `go` makes that and goes on, so nobody else sees this one.
+    Unready,
     Bug(Bug),
 }
 
@@ -69,7 +71,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
     let version = world.version(task.version);
     let of = &world.versions[version];
     let (ints, nums) = (of.module.ints.as_ptr(), of.module.nums.as_ptr());
-    let code = of.code.as_ptr();
+    let code = of.code.as_ptr().cast::<Step>();
     let cases = of.cases.as_ptr();
     let (stack, size) = (task.stack.as_mut_ptr(), task.stack.len());
     // Calls that may still go inside this one, and steps. Together they take one register, and the loop has few. The other
@@ -83,13 +85,14 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
 
     // SAFETY: only `check` makes a `Checked`, and its rules promise that
     // - `i` stays in the code: jumps lead into the same function, and its last instruction never goes on. The second of two
-    //   that `load` joined is the next one or the one that the first jumps to;
+    //   that `ready` joined is the next one or the one that the first jumps to;
     // - registers are below the number that the function has, and constants, functions and fields exist;
     // - a register is only read where its state isn't `Unset`, and then it holds a value of its type. So what it points
     //   to is in its table. Cleanup keeps that, because it starts from all registers that are set (see "Cleanup").
     // `Version::stack` counts how far the frame of a called function is after that of its caller at most, and a `Call` past
-    // `limits.depth` is a bug, so the stack has room for all of them. Nothing else uses the stack, the code,
-    // the constants or the functions while this runs.
+    // `limits.depth` is a bug, so the stack has room for all of them. Nothing else uses the stack,
+    // the constants or the functions while this runs. The code is in cells, and only `ready` changes it: that of a function that nobody
+    // is in, because each begins at its first instruction.
     unsafe {
         let mut i = code.add(task.at);
         // The register before the first one says where the caller goes on.
@@ -424,7 +427,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 // end of each. There is something before every function, at least `END`.
                 i = i.add(1);
                 #[cfg(feature = "profile")]
-                if EACH {
+                if EACH && (*i).op != Do::Unready {
                     crate::profile::step(i.offset_from_unsigned(code));
                 }
                 match (*i).op {
@@ -432,7 +435,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     Do::IntK => a!() = (*ints.add((*i).k as usize)).cast_unsigned(),
                     Do::Num => set_num!(*nums.add((*i).k as usize)),
                     Do::Bool => a!() = (*i).k as u64,
-                    // `load` put its place here.
+                    // `ready` put its place here.
                     Do::Text => a!() = (*i).k as u64,
                     Do::Move => {
                         let value = b!();
@@ -615,6 +618,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         call!()
                     }
                     Do::End => break Halt::Done,
+                    Do::Unready => break Halt::Unready,
                     Do::Stop => break Halt::Bug(Bug::Stop((*i).k)),
 
                     Do::New => {
@@ -984,6 +988,13 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     Do::Close | Do::Undo | Do::Quit => break Halt::Asks,
                 }
             };
+            // `code` was made from cells, so it may change under these pointers. No step was taken yet.
+            if matches!(halt, Halt::Unready) {
+                let at = i.offset_from_unsigned(code);
+                ready(&mut world.versions[version], heap, at);
+                i = i.sub(1);
+                continue;
+            }
             // Without memory it cleans up and does the instruction again. Until that is done it changes no register, and in
             // memory only what doesn't matter.
             if matches!(halt, Halt::Bug(Bug::Memory)) {

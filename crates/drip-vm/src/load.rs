@@ -9,6 +9,7 @@ use drip_code::fits;
 use drip_code::needs::is_for_a_plugin;
 use drip_code::told::reads_nums;
 use drip_code::{Checked, Func as Accepted, Given, Ins, Op, To, Type};
+use std::cell::Cell;
 use std::collections;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 
@@ -45,6 +46,8 @@ macro_rules! steps {
             AddCall,
             /// After the first function.
             End,
+            /// The code of this function isn't there yet. The first call makes it.
+            Unready,
         }
 
         impl From<Op> for Do {
@@ -515,7 +518,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         known: Known::default(),
         module,
     };
-    rewrite_all(&mut version, heap, vm.limits);
+    lay_out(&mut version, heap, vm.limits);
     heap.loaded();
     world.versions.push(version);
     code
@@ -569,22 +572,45 @@ fn add_state(world: &mut World, heap: &Heap, kind: u16, holds: &[u16]) {
     }
 }
 
-fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
-    let mut code = END.to_vec();
-    let mut funcs = Vec::new();
+/// Gives each function its place. Most of an app never runs in a start, so the code of a function is only made by [`ready`].
+fn lay_out(version: &mut Version, heap: &Heap, limits: Limits) {
+    let mut end = END.len();
+    // Each new frame starts this many registers after that of its caller at most, and the last one needs all of its own.
+    let (mut step, mut last) = (0, 0);
     for func in &version.module.funcs {
-        funcs.push(Func {
-            start: fits!(code.len(), u32),
+        version.funcs.push(Func {
+            start: fits!(end, u32),
         });
-        let rewrite = |(at, ins)| rewrite(ins, at, func, version, heap);
-        code.extend((0..).zip(func.code.iter().copied()).map(rewrite));
+        end += func.code.len();
+        last = last.max(func.regs.len());
+        let calls = func.code.iter().filter_map(|ins| {
+            let before = match ins.op {
+                Op::Call => version.module.funcs[ins.k as usize].before_inputs(),
+                Op::CallF => version.module.values[ins.k as usize].before_inputs(),
+                _ => return None,
+            };
+            Some(ins.row().expect("it has a row") + before)
+        });
+        step = calls.fold(step, usize::max);
     }
-    for (at, step) in code.iter_mut().enumerate() {
-        if step.op == Do::Call {
-            step.k = funcs[step.k as usize].start as i32 - fits!(at, i32) - 1;
-        }
+    // The way back of a call holds a place in bytes in 32 bits.
+    assert!(
+        u32::try_from(end * size_of::<Step>()).is_ok(),
+        "the module is too large"
+    );
+    // At least one, because `run_alone` also hands the scope to a first value that takes nothing.
+    version.stack = (limits.depth as usize)
+        .saturating_mul(step)
+        .saturating_add(FIRST + last.max(1));
+    let unready = Step {
+        op: Do::Unready,
+        ..END[0]
+    };
+    version.code = vec![Cell::new(unready); end];
+    for (step, end) in version.code.iter().zip(END) {
+        step.set(end);
     }
-    let mut cases = Vec::new();
+    let cases = &mut version.cases;
     for (of, &number) in version.module.values.iter().zip(&version.values) {
         let known = &heap.cases[usize::from(number)];
         cases.resize(cases.len().max(known.end as usize), CaseAt::default());
@@ -594,7 +620,7 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
                 .takes(at as usize)
                 .map(|it| &heap.tables[usize::from(it)]);
             cases[at as usize] = CaseAt {
-                start: funcs[case.func as usize].start,
+                start: version.funcs[case.func as usize].start,
                 first: table.map_or(0, |it| fits!(it.first, u32)),
                 takes: table.map_or(0, |it| fits!(it.width, u16)),
                 inputs: fits!(of.inputs.len(), u16),
@@ -602,38 +628,48 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
             };
         }
     }
-    version.cases = cases;
-    for (func, own) in version.module.funcs.iter().zip(&funcs) {
-        let own = own.start as usize..own.start as usize + func.code.len();
-        for at in own.clone() {
-            let each = code[at];
-            let start = at as i64 + i64::from(each.k) + 1;
-            if !matches!(each.op, Do::Each | Do::Loop) || start < own.start as i64 {
-                continue;
-            }
-            let body = fits!(start, usize)..at;
-            let is = |step: &Step| match step.op {
-                Do::IntK => version.module.ints[step.k as usize].cast_unsigned(),
-                Do::Num => version.module.nums[step.k as usize].to_bits(),
-                Do::Int => i64::from(step.k).cast_unsigned(),
-                _ => step.k as u64,
+}
+
+/// Makes the code of the function that starts here.
+#[cold]
+#[inline(never)]
+pub fn ready(version: &mut Version, heap: &Heap, start: usize) {
+    let own = version.place(start).func;
+    let func = &version.module.funcs[own];
+    let rewrite = |(at, ins)| rewrite(ins, at, func, version, heap);
+    let all = (0..).zip(func.code.iter().copied()).map(rewrite);
+    let mut code: Vec<Step> = all.collect();
+    for (at, step) in code.iter_mut().enumerate() {
+        if step.op == Do::Call {
+            let to = version.funcs[step.k as usize].start;
+            step.k = to as i32 - fits!(start + at, i32) - 1;
+        }
+    }
+    let mut found = Vec::new();
+    for at in 0..code.len() {
+        let each = code[at];
+        let first = at as i64 + i64::from(each.k) + 1;
+        if !matches!(each.op, Do::Each | Do::Loop) || first < 0 {
+            continue;
+        }
+        let first = fits!(first, usize);
+        let is = |step: &Step| match step.op {
+            Do::IntK => version.module.ints[step.k as usize].cast_unsigned(),
+            Do::Num => version.module.nums[step.k as usize].to_bits(),
+            Do::Int => i64::from(step.k).cast_unsigned(),
+            _ => step.k as u64,
+        };
+        let place = version.many.len() + found.len();
+        if place < 1 << 24
+            && let Some(it) = many(&code[first..at], each, func.regs.len(), is)
+        {
+            found.push(it);
+            code[at].op = match each.op {
+                Do::Loop => Do::LoopMany,
+                _ if code[first].op == Do::GetF && code[first].b == each.a => Do::EachManyF,
+                _ => Do::EachMany,
             };
-            let place = version.many.len();
-            if place < 1 << 24
-                && let Some(it) = many(&code[body.clone()], each, func.regs.len(), is)
-            {
-                version.many.push(it);
-                code[at].op = match each.op {
-                    Do::Loop => Do::LoopMany,
-                    _ if code[fits!(start, usize)].op == Do::GetF
-                        && code[fits!(start, usize)].b == each.a =>
-                    {
-                        Do::EachManyF
-                    }
-                    _ => Do::EachMany,
-                };
-                code[at].k = each.k << 24 | fits!(place, i32);
-            }
+            code[at].k = each.k << 24 | fits!(place, i32);
         }
     }
     // Two in one. The second one stays where it is, because something else may lead to it.
@@ -648,24 +684,10 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
             op => op,
         };
     }
-    // The way back of a call holds a place in bytes in 32 bits.
-    assert!(
-        u32::try_from(code.len() * size_of::<Step>()).is_ok(),
-        "the module is too large"
-    );
-    // Each new frame starts this many registers after that of its caller at most, and the last one needs all of its own.
-    let calls = code
-        .iter()
-        .filter(|it| matches!(it.op, Do::Call | Do::CallF));
-    let step = calls.map(|it| it.row() + 1).max().unwrap_or(0);
-    let regs = version.module.funcs.iter().map(|f| f.regs.len());
-    // At least one, because `run_alone` also hands the scope to a first value that takes nothing.
-    let last = regs.max().unwrap_or(0).max(1);
-    version.stack = (limits.depth as usize)
-        .saturating_mul(step)
-        .saturating_add(FIRST + last);
-    version.code = code;
-    version.funcs = funcs;
+    for (to, step) in version.code[start..].iter().zip(code) {
+        to.set(step);
+    }
+    version.many.extend(found);
 }
 
 /// Lets `Step::row` be the last register before the inputs, which come `before` registers after the start of the row.

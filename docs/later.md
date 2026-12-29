@@ -120,6 +120,8 @@ them stays as it is, and nothing before them waits for them or gets another shap
 
 - **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
+- **Checking a function at its first call too.** It would take about 8 of the 16 ms from a start of Mate on a cloud machine. But then a broken update
+  fails while somebody uses it, and not before anyone sees it. It would need a whole check once, when an update arrives.
 - **[Changing a list in place](#changing-a-list-in-place)** when it's in a state or a record.
 - **[A memory limit for each scope](#a-memory-limit-for-each-scope)**, and memory of its own for each. Tried and left out on 25 December 2026.
 - **[More proofs](#more-proofs).** The owner put them here on 26 December 2026.
