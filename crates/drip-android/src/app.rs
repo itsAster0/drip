@@ -9,6 +9,7 @@ use crate::replay::{Recorder, Replays};
 use crate::slow::SlowWatch;
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
+use drip_code::host::{Host, Rolled};
 #[cfg(any(test, feature = "edits"))]
 use drip_code::needs::WORKER;
 use drip_code::needs::{ANSWER, allow, for_plugin, heard, without_hosts};
@@ -147,7 +148,6 @@ pub struct App {
     visible: bool,
     /// Events currently reported as `listening(..., true)` to plugins.
     listening: BTreeSet<String>,
-    random: u64,
     has_window: bool,
     /// The last bug.
     bug: Option<String>,
@@ -332,8 +332,14 @@ impl App {
         let mut vm = Vm::empty(LIMITS.for_app(module.settings));
         #[cfg(any(test, feature = "edits"))]
         slow.begin_startup(&mut vm);
-        let mut live = Live::new(vm, module, saved, &mut said);
+        let is_kept = replays.recorder.as_ref().is_some_and(|it| !it.has_file());
         let random = random.unwrap_or_else(|| RandomState::new().hash_one(now.clock));
+        let mut host = Host::new(now.clock, random);
+        // A test that `drip replay` writes needs the numbers.
+        if is_kept {
+            host.keep();
+        }
+        let mut live = Live::with_host(vm, module, saved, host, &mut said);
         live.set_backoff_seed(random);
         #[cfg(any(test, feature = "edits"))]
         {
@@ -357,7 +363,6 @@ impl App {
             timers: Timers::default(),
             now,
             calls: Vec::new(),
-            random,
             has_window: false,
             bug: None,
             main_bug: None,
@@ -927,11 +932,7 @@ impl App {
                     })
             }
             ("Memory.used", _) => Value::Int(self.live.vm.used() as i64),
-            ("Clock.now", _) => Value::Int(self.now.clock),
             ("Clock.zone", _) => Value::Record(Vec::new()),
-            ("Random.int", &[Value::Int(from), Value::Int(to)]) => Value::Int(self.int(from, to)),
-            // As many bits as a `num` has.
-            ("Random.num", _) => Value::Num((self.bits() >> 11) as f64 / (1u64 << 53) as f64),
             ("Replay.now" | "Replay.before", _) => {
                 let text = self.replays.text(name == "Replay.now");
                 text.map_or(Value::Nil, Value::Text)
@@ -970,11 +971,6 @@ impl App {
                 return;
             }
         };
-        if let Some(recorder) = &mut self.replays.recorder
-            && name.starts_with("Random.")
-        {
-            recorder.number(name, &own);
-        }
         self.live.answer(&mut self.said, call, vec![own]);
     }
 
@@ -1010,26 +1006,6 @@ impl App {
         if !own.is_some_and(|it| it.plugins.asked(0, effect, inputs)) {
             phone.say(&Say::Tell { effect, inputs });
         }
-    }
-
-    /// SplitMix64. Games and lists need nothing better, and what has to be secret comes from a plugin.
-    fn bits(&mut self) -> u64 {
-        self.random = self.random.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut bits = self.random;
-        bits = (bits ^ bits >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        bits = (bits ^ bits >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
-        bits ^ bits >> 31
-    }
-
-    /// From `from` to before `to`, as in `for i in from..to`.
-    fn int(&mut self, from: i64, to: i64) -> i64 {
-        if to <= from {
-            return from;
-        }
-        let count = to.abs_diff(from);
-        // The high half of the product. It favours no number by more than 1 in 2^64 / `count`.
-        let part = ((u128::from(self.bits()) * u128::from(count)) >> 64) as u64;
-        from.wrapping_add_unsigned(part)
     }
 
     /// Shows what changed. An app that a bug has left without a screen is over, because nobody could do anything in it.
@@ -1125,9 +1101,8 @@ impl App {
     }
 
     /// What the random numbers were since the last look, in a replay.
-    pub fn random(&mut self) -> Vec<(String, Value)> {
-        let recorder = self.replays.recorder.as_mut();
-        recorder.map_or_else(Vec::new, |it| std::mem::take(&mut it.numbers))
+    pub fn random(&mut self) -> Vec<Rolled> {
+        self.live.host.rolled()
     }
 
     /// What the script calls something, such as the start of a function in [`Views::functions`].

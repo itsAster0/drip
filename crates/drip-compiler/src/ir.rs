@@ -6,6 +6,7 @@
 use crate::error::Span;
 use crate::typed::Id;
 use drip_code::Op;
+use drip_code::host::Now;
 use std::rc::Rc;
 
 /// Index in [`Func::slots`].
@@ -132,6 +133,8 @@ pub enum What {
     /// The scope of this kind for one set of inputs of a source, which is made when it isn't there. Nobody sees that.
     Place(u16),
     Close,
+    /// Reads the clock or a random number, whose range is in `from`. No pause. Two of them are never one.
+    Now(Now),
     Ask(usize),
     /// The same for an effect that only tells: it gives nothing and is no pause.
     Tell(usize),

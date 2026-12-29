@@ -13,8 +13,9 @@ use crate::lower::{
     self, Has, HasAsset, HasCap, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked,
 };
 use crate::typed::{App, Call, Decl, DeclKind, Event, ExprKind, Id, On, Target, Type};
+use drip_code::host::Now;
 use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, heard, is_for_a_plugin, without_hosts};
-use drip_code::{Checked, ModuleNeeds, Op};
+use drip_code::{Checked, Ins, ModuleNeeds, Op};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -270,6 +271,18 @@ pub fn build_exports<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<E
                             ..Error::default()
                         });
                     }
+                }
+                Op::Now => {
+                    let place = place_of(func_idx, ins_idx);
+                    let name = reads(ins).map_or("", Now::name);
+                    errors.push(Error {
+                        file: place.file,
+                        span: place.span,
+                        message: format!(
+                            "Exported function can't use `{name}` (only pure code, `log` and `span` are allowed)"
+                        ),
+                        ..Error::default()
+                    });
                 }
                 Op::Open
                 | Op::Close
@@ -973,6 +986,14 @@ impl<'t> Built<'t> {
         let mut asks = vec![];
         for (func, places) in self.module.funcs.iter().zip(&self.places) {
             for (ins, &place) in func.code.iter().zip(places) {
+                if let Some(now) = reads(ins) {
+                    asks.push(Ask {
+                        name: now.name().into(),
+                        of: known.get(now.name()).copied(),
+                        hosts: vec![],
+                        place,
+                    });
+                }
                 if ins.op == Op::Ask {
                     let name = &self.module.effects[ins.k as usize].name;
                     // A view of the app and an answer in Drip are in the module itself.
@@ -1254,6 +1275,11 @@ impl Made<'_> {
     }
 }
 
+/// What this instruction reads from the phone without a pause.
+fn reads(ins: &Ins) -> Option<Now> {
+    (ins.op == Op::Now).then(|| Now::of(ins.k)).flatten()
+}
+
 /// Whether an effect name is an internal/test-runner synthetic hook rather than an engine capability.
 fn is_synthetic_effect(raw_without_tell: &str) -> bool {
     raw_without_tell.starts_with("view ")
@@ -1274,6 +1300,7 @@ fn is_synthetic_effect(raw_without_tell: &str) -> bool {
                 | "screen.shows"
         )
         || raw_without_tell.starts_with(crate::ANSWERED)
+        || raw_without_tell.starts_with(crate::READS)
         || raw_without_tell.starts_with(crate::SIM_MISSING)
         || raw_without_tell.starts_with(crate::SIM_ERROR)
         || raw_without_tell.starts_with(crate::SIM_EVENT)

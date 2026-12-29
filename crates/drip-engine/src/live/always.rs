@@ -180,6 +180,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 sources: Some(&mut self.sources),
                 task: Some(task),
                 lines: self.lines,
+                host: &mut self.host,
                 out: Some(out),
             };
             let end = match self.vm.run(number, &mut used, &mut here) {

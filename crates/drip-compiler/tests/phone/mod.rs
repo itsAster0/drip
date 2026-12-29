@@ -4,6 +4,7 @@
 
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
+use drip_code::host::Host;
 use drip_compiler::{GAVE, Source, build_to_run, check};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::saved::{Folders, Saved, ToyVault};
@@ -106,8 +107,13 @@ impl App {
     pub fn new(text: &str, saved: Option<Saved>, now: i64) -> Self {
         let mut said = Said::default();
         let (module, starts) = module(text);
+        // Other numbers each time, also after a new start of the app.
+        let host = Host::new(
+            now,
+            CHANCE.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed),
+        );
         let mut app = App {
-            live: Live::new(Vm::empty(LIMITS), module, saved, &mut said),
+            live: Live::with_host(Vm::empty(LIMITS), module, saved, host, &mut said),
             starts,
             now,
             asked: vec![],
@@ -179,16 +185,6 @@ impl App {
                         let what = format!("post {path} {}", named("text"));
                         self.asked.push((call, what));
                         self.posted.push((named("id"), named("text")));
-                    }
-                    ("Clock.now", []) => {
-                        let now = Value::Int(self.now);
-                        self.does(|live, out| live.answer(out, call, vec![now]));
-                    }
-                    ("Random.int", &[Value::Int(from), Value::Int(to)]) => {
-                        // Another one each time, also after a new start of the app.
-                        let next = CHANCE.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
-                        let number = from + ((next >> 20) as i64) % (to - from + 1);
-                        self.does(|live, out| live.answer(out, call, vec![Value::Int(number)]));
                     }
                     ("wait", [Value::Int(0)]) => self.waits.push(call),
                     (name, inputs) => panic!("{name} {inputs:?}"),

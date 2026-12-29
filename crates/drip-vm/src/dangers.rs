@@ -4,6 +4,7 @@ use crate::heap::Kind;
 use crate::task::Wait;
 use crate::{Limits, Vm};
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, More, Rest, Value};
+use drip_code::host::{Host, Now};
 use drip_code::{
     Bug, Effect, Func, Ins, Module, Op, Record, Scope, ScopeState, Start, State, Type, check,
 };
@@ -22,9 +23,14 @@ const LIMITS: Limits = Limits {
 struct Notes {
     notes: Vec<(Cell, u64)>,
     open: Vec<(u64, u32, u64)>,
+    host: Option<Host>,
 }
 
-impl drip_code::views::Hears for Notes {}
+impl drip_code::views::Hears for Notes {
+    fn host(&mut self) -> Option<&mut Host> {
+        self.host.as_mut()
+    }
+}
 
 impl Engine for Notes {
     fn changes(&mut self, cell: Cell, old: u64, _: Option<More>) {
@@ -640,6 +646,45 @@ fn a_scope_is_only_taken_as_its_own_kind() {
     assert_eq!(app.vm.inside(task), [2]);
     app.close(2);
     assert_eq!(app.begin_in(3, 2, one()), None);
+}
+
+/// The clock and random numbers are there in the middle of a run, and only a pause lets the clock go on.
+#[test]
+fn the_clock_and_random_numbers_need_no_pause() {
+    let read = |a, now| i(Op::Now, a, 2, 3, now as i32);
+    let shows = [
+        i(Op::NewL, 5, 0, 0, 0),
+        read(0, Now::Clock),
+        i(Op::Push, 5, 0, 0, 0),
+        read(0, Now::Int),
+        i(Op::Push, 5, 0, 0, 0),
+        read(0, Now::Clock),
+        i(Op::Push, 5, 0, 0, 0),
+        i(Op::Ask, 4, 0, 0, 1),
+    ];
+    let range = [i(Op::Int, 2, 0, 0, 3), i(Op::Int, 3, 0, 0, 1000)];
+    let code = [&range[..], &shows, &shows, &[RET]].concat();
+    let mut app = App::of(vec![func(
+        &[],
+        &[],
+        &[INT, INT, INT, INT, INT, INTS],
+        &code,
+    )]);
+    // Without a phone, each gives the least.
+    let task = app.begin(0);
+    assert_eq!(app.asks(task, "show"), [list(&[0, 3, 0])]);
+
+    let mut same = Host::new(70, 9);
+    app.notes.host = Some(same.clone());
+    let task = app.begin(0);
+    let first = same.int(3, 1000);
+    assert_eq!(app.asks(task, "show"), [list(&[70, first, 70])]);
+    app.notes.host.as_mut().unwrap().clock = 90;
+    assert!(app.vm.answer(task, vec![]));
+    let second = same.int(3, 1000);
+    assert_eq!(app.asks(task, "show"), [list(&[90, second, 90])]);
+    let host = app.notes.host.as_ref().unwrap();
+    assert_eq!((host.reads(Now::Clock), host.reads(Now::Int)), (4, 2));
 }
 
 #[test]

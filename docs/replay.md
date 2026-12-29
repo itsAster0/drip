@@ -79,7 +79,8 @@ saved main.name "Ada"
   what else ran on the phone is, with its places in the worker: `worked worker:main.parse(text) 1 Memory 12:34`, or `Time` when too many calls waited.
 - `saved` is what the phone had kept, when the app read it. Without a value there was nothing. Its records come at the end: `@0 | ("Ada", 3)`.
 - `before` in the first lines says that the app also has the start before.
-- `clock` comes again when the user changed the time of the phone. Random numbers all come from the one after `random`.
+- `clock` comes again when the user changed the time of the phone. Random numbers all come from the one after `random`. The script reads both without a pause,
+  and its clock only moves between two runs, so a replay gives it the same times and numbers.
 
 **What isn't in it:** what an effect was asked with, `log` lines, the size of any text, and how the screen looked. The first is known again in the
 replay, and the last two would say something about a private text.

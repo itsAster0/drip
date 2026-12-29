@@ -216,7 +216,8 @@ fn verify_pure(module: &Checked) -> Result<(), LoadError> {
                 | Op::Single
                 | Op::Together
                 | Op::Undo
-                | Op::Quit => {
+                | Op::Quit
+                | Op::Now => {
                     return Err(LoadError::NotPure(format!(
                         "module uses impure instruction `{:?}`",
                         ins.op

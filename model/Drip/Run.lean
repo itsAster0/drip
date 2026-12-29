@@ -89,6 +89,10 @@ structure World where
   states : Std.HashMap (Nat × Nat) (Array Value) := ∅
   /-- What the engine says: the open scope of this kind right inside that one. It can be anything. -/
   current : Nat → Path → Option Nat := fun _ _ => none
+  /-- Milliseconds since 1970. It stands still while a task runs. -/
+  clock : Int64 := 0
+  /-- The bits of a random number that is read with so many steps left. They can be anything. -/
+  chance : Nat → UInt64 := fun _ => 0
   /-- Newest first -/
   notes : List Note := []
 
@@ -174,6 +178,10 @@ abbrev Run := Except End
 @[inline] def whole (n : Int) : Run Int64 :=
   let fits := Int64.ofInt n
   if fits.toInt = n then .ok fits else bug .Overflow
+
+/-- The random number from `x` to before `y` that these bits give, or `x` when there is none -/
+def between (x y : Int64) (bits : UInt64) : Int64 :=
+  Int64.ofInt (x.toInt + bits.toNat * (y.toInt - x.toInt).toNat / 2 ^ 64)
 
 /-- What `AddF` and `AddS` put in place of `old` -/
 def sum (old more : Value) (less : Bool) : Run Value :=
@@ -672,6 +680,13 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
         | some x => if x.path = path then some k else none
         | none => none
       s.putRow i.a.toNat #[.bool found.isSome, .scope (found.getD 0)]
+    | .Now => do
+      let s ← s.useSteps 1
+      (match i.at with
+      | 0 => s.put i.a (.int s.world.clock)
+      | 1 => do s.put i.a (.int (between (← s.int i.b) (← s.int i.c) (s.world.chance s.steps)))
+      -- As many bits as a `num` has
+      | _ => s.put i.a (.num (Float.ofNat ((s.world.chance s.steps).toNat / 2 ^ 11) / 9007199254740992.0)))
     | .Close => do
       let n ← s.scope i.a
       let _ ← s.use n

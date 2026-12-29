@@ -261,6 +261,11 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
     | some kind => m.ofKind f i.b kind.parent && a == some .bool &&
       m.reg f (i.a.toNat + 1) == some (.scope i.at.toUInt16)
     | none => false)
+  | .Now => 0 ≤ i.k && (match i.at with
+    | 0 => a == some .int
+    | 1 => a == some .int && b == some .int && c == some .int
+    | 2 => a == some .num
+    | _ => false)
   | .Close => (a matches some (.scope _)) && f.sets
   | .Undo | .Quit => f.sets
   | .Ask | .Single | .Together | .Open | .Forget => 0 ≤ i.k && a.isSome && (match m.row i with
@@ -342,6 +347,7 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
       if (state.scope = 0 || isSet st b) && Nat.all types.size fun j _ => isSet st (a + j) then some [next] else none
     | none => none
   | .KeyS | .Outer => if isSet st b then some [put] else none
+  | .Now => if i.at != 1 || isSet st b && isSet st c then some [put] else none
   | .Current => match m.kind? i.at with
     | some kind => if kind.parent = 0 || isSet st b then some [(pc + 1, rowState st a 2)] else none
     | none => none

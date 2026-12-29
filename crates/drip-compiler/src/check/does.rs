@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Act {
     Pause,
-    /// A pause during which others can run. The clock and random numbers answer at once.
+    /// A pause during which others can run.
     Wait,
     Change,
     /// Uses state or a source.
@@ -27,9 +27,11 @@ pub(crate) enum Act {
     Tell,
     /// Opens, closes or forgets a scope, or navigates with `back()`.
     Scope,
+    /// Reads the clock or a random number, which is no pause. But it's another value each time.
+    Now,
 }
 
-const ACTS: [Act; 8] = [
+const ACTS: [Act; 9] = [
     Act::Pause,
     Act::Wait,
     Act::Change,
@@ -38,6 +40,7 @@ const ACTS: [Act; 8] = [
     Act::Undo,
     Act::Tell,
     Act::Scope,
+    Act::Now,
 ];
 
 /// Where something happens, which decides what is allowed.
@@ -48,12 +51,16 @@ enum Place {
     /// An event, a test or a fetch, where everything is allowed.
     Event,
     Always,
+    /// The answer of a test for the clock or a random number, which nobody waits for.
+    AtOnce,
     OnChange,
     Draw,
     Let,
     Build,
     Theme,
     First,
+    /// What starts a state again when it changes.
+    Again,
     /// What makes a `saved` from one that had another type.
     Turn,
     /// A rule of a type, and its text, which is only made when the rule is broken.
@@ -82,6 +89,7 @@ impl Place {
             Place::Build => "here, because the build works this out",
             Place::Theme => "in a theme",
             Place::First => "in the first value of a state",
+            Place::Again => "in what starts a state again",
             Place::Turn => "in what makes the new value from the old one",
             Place::Rule => "in a rule",
             Place::RuleText => "in the text of a rule",
@@ -93,6 +101,7 @@ impl Place {
             Place::Kept | Place::IfKept(..) => "in a function that is kept in a value",
             Place::OnChange => "in `on change`",
             Place::Always => "in an `always` block",
+            Place::AtOnce => "in this answer, because the clock and random numbers answer at once",
             Place::Word => "in a `word fn`",
             Place::Worker => "in a `worker fn`, which runs on its own thread",
             Place::Here | Place::Event => "here",
@@ -107,12 +116,15 @@ impl Place {
             (Place::Worker, act) => act != Act::Change,
             (Place::End, act) => matches!(act, Act::Pause | Act::Undo | Act::Scope),
             (Place::Until, act) => act != Act::Read,
+            (Place::AtOnce, act) => act == Act::Pause,
             (_, Act::Undo) => false,
             (_, Act::Scope) => false,
             (Place::OnChange, act) => act == Act::Change,
+            // It's worked out once, when the state begins.
+            (Place::First, Act::Now) => false,
             (Place::Let | Place::Turn | Place::Rule, Act::Read) => true,
             (Place::Build | Place::Theme | Place::Word, Act::Read) => true,
-            (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell),
+            (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell | Act::Now),
         }
     }
 
@@ -121,7 +133,11 @@ impl Place {
             (Place::Draw, Act::Pause) => {
                 "keep the answer in a `source` or a `state`, and show that"
             }
+            (Place::Draw, Act::Now) => {
+                "keep it in a `state`, which can start with it, and set that again in an event or `on every(..)`"
+            }
             (Place::Draw, _) => "do it in an event, such as `button(..) { }` or `on open { }`",
+            (Place::AtOnce, _) => "work the answer out before, and use the name of the value here",
             (Place::First, _) => {
                 "pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`"
             }
@@ -132,6 +148,11 @@ impl Place {
             // What is made once is never looked at again.
             (Place::Rule | Place::RuleText, _) => {
                 "a rule is about the fields alone. Look at anything else where the record is made"
+            }
+            (Place::Let, Act::Now) => "use a `state`, which can start with it",
+            (Place::Default, Act::Now) => "leave out the default, and give it where this is used",
+            (Place::Again, Act::Now) => {
+                "keep it in another `state` that an event sets, and use that"
             }
             (Place::Let, _) => {
                 "use a `state` and set it in an event, or write a function that works it out"
@@ -153,6 +174,9 @@ impl Place {
             (Place::Word, _) => "do it in the block that the word gets",
             (Place::Worker, Act::Pause) => {
                 "do what waits before or after calling the worker, and pass the value in"
+            }
+            (Place::Worker, Act::Now) => {
+                "the answer of a worker comes from its inputs alone. Read it before calling the worker, and pass it in"
             }
             (Place::Worker, Act::Undo) => {
                 "give the error back with `else fail`, and use `else undo` where the worker is called"
@@ -696,12 +720,13 @@ impl<'t> Scan<'_, '_, 't> {
     /// A call of an effect.
     fn asks(&mut self, id: Id, at: usize, span: Span, place: Place) {
         self.unit.asks.push((id, at, span));
+        if self.c.reads_now(id, at) {
+            return self.step(Some(Act::Now), None, span, place);
+        }
         if self.c.is_told(id, at) {
             return self.step(Some(Act::Tell), None, span, place);
         }
-        if self.c.is_waiting(id) {
-            self.step(Some(Act::Wait), None, span, place);
-        }
+        self.step(Some(Act::Wait), None, span, place);
         self.step(Some(Act::Pause), None, span, place);
     }
 
@@ -746,7 +771,13 @@ impl<'t> Scan<'_, '_, 't> {
                 // The call that is answered doesn't happen here.
                 if let Some(Some(with)) = call.inputs.get(1) {
                     if matches!(with.ty, Type::Fn(..)) {
-                        self.function(with, Place::Event);
+                        let at_once = matches!(
+                            call.inputs.first(),
+                            Some(Some(Expr { kind: ExprKind::Fn(Target::Effect(id, at)), .. }))
+                                if self.c.reads_now(*id, *at)
+                        );
+                        let place = if at_once { Place::AtOnce } else { Place::Event };
+                        self.function(with, place);
                     } else {
                         self.value(with, place);
                     }
@@ -755,7 +786,15 @@ impl<'t> Scan<'_, '_, 't> {
                     self.value(after, place);
                 }
             }
-            Target::Calls => {}
+            // Whoever runs the test counts how often these were read.
+            Target::Calls => {
+                if let Some(Some(of)) = call.inputs.first()
+                    && let ExprKind::Fn(Target::Effect(id, at)) = &of.kind
+                    && self.c.reads_now(*id, *at)
+                {
+                    self.step(Some(Act::Pause), None, span, place);
+                }
+            }
             // The test waits until all that comes of it is done.
             Target::Happen(..) => {
                 self.values(call, place);
@@ -894,7 +933,8 @@ impl<'t> Scan<'_, '_, 't> {
             DeclKind::State { value, restart, .. } => {
                 self.body(&value.body, Place::First);
                 self.unit.first = self.unit.steps.len();
-                one(self, restart, Place::First);
+                // It's looked at again after each change.
+                one(self, restart, Place::Again);
             }
             DeclKind::Source {
                 inputs,
@@ -1215,6 +1255,7 @@ impl Checker<'_> {
                 (Act::Change, None) => "is state that changes here",
                 (Act::Scope, _) => "changes a scope or screen",
                 (Act::Tell, _) => "tells a plugin something",
+                (Act::Now, _) => "reads the clock or a random number",
                 (Act::Undo, _) => "ends the whole event",
                 _ if to.is_some() => "uses state",
                 _ => "is state",
@@ -1335,6 +1376,12 @@ impl Checker<'_> {
                 }
                 (Act::Tell, true) => {
                     format!("`{name}` tells a plugin something here, at `{}`", step.name)
+                }
+                (Act::Now, true) => {
+                    format!(
+                        "`{name}` reads the clock or a random number here, at `{}`",
+                        step.name
+                    )
                 }
                 (Act::Read, true) => format!("`{name}` uses the state `{}` here", step.name),
                 (Act::Save, true) => format!("`{name}` keeps a `saved` value here"),

@@ -16,6 +16,7 @@ use drip_android::replay::{EVENTS, Recorder, Replays};
 use drip_android::values::{Job, News, Say};
 use drip_code::Bug;
 use drip_code::border::Value;
+use drip_code::host::Rolled;
 use drip_code::needs::without_hosts;
 use drip_compiler::typed::App as Typed;
 use drip_compiler::{Built, quoted};
@@ -215,7 +216,7 @@ struct Went {
     /// What the app did then, as a recording has it.
     did: Vec<String>,
     /// The random numbers that it got.
-    random: Vec<(String, Value)>,
+    random: Vec<Rolled>,
 }
 
 /// What a test can do too.

@@ -67,7 +67,7 @@ steps! {
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
     FindT CutT SplitT CharT CodesT ReadN GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
-    Forget NewF CallF AddF AddS
+    Forget NewF CallF AddF AddS Now
 }
 
 /// An instruction, with what `run` would have to look up in the types.

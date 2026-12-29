@@ -44,7 +44,12 @@ while [ $round -lt "$rounds" ]; do
   .lake/build/bin/drip-model < $out/modules > $out/model
   wait
   $rust make 20000 $((seed + round * 100000)) | .lake/build/bin/drip-model share > $out/share
-  if ! head -n 20000 $out/model | cmp - $out/share; then echo "The model gives another answer when it changes lists in place"; exit 1; fi
+  # It leaves out what reads the clock or a random number, which is about a fourth.
+  if ! head -n 20000 $out/model | paste -d '\n' - $out/share | awk 'NR % 2 {model = $0; next} $0 == "left out" {next} {same++} $0 != model {
+    print "module " NR / 2 - 1 ": the model says " model ", and in place " $0; bad = 1; exit } END {exit bad || same < 10000}'; then
+    echo "The model gives another answer when it changes lists in place"
+    exit 1
+  fi
   if ! cmp $out/rust $out/full; then echo "A full event gives another answer"; exit 1; fi
   if ! cmp $out/rust $out/pieces; then echo "Cleanup gives another answer"; exit 1; fi
   # The model has no limit on memory.

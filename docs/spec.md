@@ -983,6 +983,11 @@ A theme can change three things, from small to large: **values**, **looks** and 
 
 - `Http.get(url)` starts with a capital because the script may pause there. Other events go on. State can
   be different afterwards.
+- **`Clock.now()`, `Random.int(1, 7)` and `Random.num()` give their answer at once.** They are no pause, so nothing else runs in between.
+  - `Clock.now()` stays the same until the script pauses. Read twice in one go, it gives the same time, however long the work in between took.
+  - They work in events, functions, `on`, `always { }` and the first value of a `state`, as in `state opened = Clock.now()`.
+  - They don't build where a value has to come from what is written there alone: while drawing, in a `let` of a file, a theme, a rule, a default,
+    `wait(until: ..)`, a `word fn` or a `worker fn`, and in a function that is kept in a value. Read them before, and pass them in.
 - **The build warns when an old value is written back after a pause:**
 
 ```drip W01
@@ -1318,8 +1323,8 @@ test "old courses are fetched again" {
 
 `answer(Http.get, url => page(url))` can [leave off inputs with defaults](#a-stand-in-for-tests).
 
-`answer` works for effects, and for any function that may pause. Effects without an answer fail the test. Time and random numbers are effects too, so a test always gives
-the same result.
+`answer` works for effects, and for any function that may pause. Effects without an answer fail the test. So do random numbers, and the clock of a test starts at 0,
+so a test always gives the same result. Only the states of the app get their first values before a test can answer: their random numbers are the same in every run.
 
 ```
 test "a like without network goes back" {
@@ -1343,7 +1348,7 @@ test "a like without network goes back" {
 - `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
   `every` or `at`, or that a [stand-in](#a-stand-in-for-tests) planned with `Clock.wake`. One that fails is tried again after 30 seconds, and then after twice as long each time, as Android does it.
   An `at` is a time of day, and the days of a test are in UTC. Each tick of an active `on every` runs during `Clock.move` because it can change state, so moving over years hits the wait limit; move the clock before opening the screen with `on every`, or use `answer(Clock.now, ..)` for a fixed time.
-- `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
+- `after:` says how long an answer takes. `answer(Clock.now, ..)` and `answer(Random.int, ..)` have none, and their function can't pause. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 - In a test, `check` accepts a `private bool`. When a comparison is private the report keeps neither side, since even the other side can identify the value.
   A list of private items can count with a private condition. The count stays private.
 - **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and

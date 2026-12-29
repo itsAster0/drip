@@ -68,7 +68,7 @@
 //!
 //! | Instruction | Steps |
 //! |---|---|
-//! | `Back`, `Loop`, `Each`, `Call`, `CallF`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
+//! | `Back`, `Loop`, `Each`, `Call`, `CallF`, `Ask`, `Single`, `Together`, `Open`, `Forget`, `Now` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `SortL` | With n items: n · log₂(n), rounded down before and after that, / 64, rounded down. For texts, their bytes · log₂(n) / 512 more, the same way |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
@@ -136,6 +136,12 @@
 //!
 //! An `Ask` of an effect that [tells](Effect::tells) goes on right away, and its inputs stay in the interpreter.
 //! See [`views::Hears::tells`].
+//!
+//! # Reading the phone
+//!
+//! `Now` reads the clock or a random number. It's no pause, so nothing else runs before the task goes on, and it changes nothing that others
+//! see. The clock stands still until the task pauses. See [`host::Host`], which the engine lends to each run.
+//! What draws doesn't use it, because no screen would know when to draw again. The compiler looks at that.
 
 #![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
 
@@ -158,6 +164,7 @@ mod check;
 pub mod exports;
 #[cfg(test)]
 mod ghost;
+pub mod host;
 mod more;
 pub mod needs;
 pub mod pack;
@@ -450,10 +457,14 @@ pub enum Op {
     AddF,
     /// The value of state k of the scope in b = itself + a, or - a when c is 1. c is 0 or 1. The state has one value, an Int or a Num
     AddS,
+
+    // Reading the phone. See "Reading the phone" above
+    /// a = what [`host::Now`] number k is now. Of a random Int, b and c are its range. Uses a step
+    Now,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::AddS as u8 + 1;
+    pub const COUNT: u8 = Op::Now as u8 + 1;
 }
 
 /// At most 256 registers. The first `inputs` ones are the inputs.

@@ -34,6 +34,7 @@ inductive Op where
   | Ask | Single | Together | Undo | Quit | Forget
   | NewF | CallF
   | AddF | AddS
+  | Now
   deriving DecidableEq, Repr, Inhabited
 
 /-- Each operation at its number in the module file. -/
@@ -53,7 +54,8 @@ def Op.all : Array Op := #[
   .GetS, .SetS, .KeyS, .Outer, .Current, .Open, .Close,
   .Ask, .Single, .Together, .Undo, .Quit, .Forget,
   .NewF, .CallF,
-  .AddF, .AddS]
+  .AddF, .AddS,
+  .Now]
 
 structure Ins where
   op : Op

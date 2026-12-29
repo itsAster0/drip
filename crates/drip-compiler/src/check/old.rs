@@ -14,6 +14,7 @@ use super::{Checker, Node, needed_first};
 use crate::error::{Note, Span};
 use crate::tree::FnKind;
 use crate::typed::*;
+use drip_code::host::Now;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -564,7 +565,7 @@ impl<'t> Follow<'_, '_, 't> {
             Target::Effect(id, at) => {
                 let args: Vec<&Expr> = call.inputs.iter().flatten().collect();
                 self.values(&args);
-                if self.c.is_waiting(*id) && !self.c.is_told(*id, *at) {
+                if self.c.is_waiting(*id, *at) {
                     self.pause(span, None);
                 }
                 vec![]
@@ -627,7 +628,7 @@ impl<'t> Follow<'_, '_, 't> {
                 vec![]
             }
             ExprKind::Fn(Target::Effect(id, at)) => {
-                if self.c.is_waiting(*id) && !self.c.is_told(*id, *at) {
+                if self.c.is_waiting(*id, *at) {
                     self.pause(function.span, None);
                 }
                 vec![]
@@ -822,7 +823,6 @@ fn all_from(mut left: Vec<Id>, to: &[Vec<Id>]) -> HashSet<Id> {
 }
 
 impl Checker<'_> {
-    /// Whether others can run while this effect is asked. The clock and random numbers answer at once.
     /// It has no `->`, so nobody waits for it.
     pub(super) fn is_told(&self, effect: Id, part: usize) -> bool {
         let DeclKind::Effect { calls, .. } = &self.decls[effect].kind else {
@@ -831,8 +831,19 @@ impl Checker<'_> {
         matches!(calls[part].kind, EffectKind::Call { told: true, .. })
     }
 
-    pub(super) fn is_waiting(&self, effect: Id) -> bool {
-        self.decls[effect].file != self.language || self.decls[effect].name == "Engine"
+    /// It reads the clock or a random number, which has its answer at once.
+    pub(super) fn reads_now(&self, effect: Id, part: usize) -> bool {
+        let decl = &self.decls[effect];
+        let DeclKind::Effect { calls, .. } = &decl.kind else {
+            return false;
+        };
+        decl.file == self.language
+            && Now::named(&format!("{}.{}", decl.name, calls[part].name)).is_some()
+    }
+
+    /// Whether others can run while this part of an effect is asked.
+    pub(super) fn is_waiting(&self, effect: Id, part: usize) -> bool {
+        !self.is_told(effect, part) && !self.reads_now(effect, part)
     }
 
     fn follow(&self, id: Id, body: &Body, inputs: usize, shared: &mut Shared) -> Summary {

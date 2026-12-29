@@ -364,10 +364,10 @@ fn main() -> int { bad.sum(1) }
 pub fn sum<T>(of: T) -> int made by summer
 fn summer(shape: Shape) -> text { "return {Random.int(1, 6)}" }
 --- gives
-bad:1:37: E051: `summer` may pause, so it can't be used here, because the build works this out
+bad:1:37: E053: `summer` reads the clock or a random number, so it can't be used here, because the build works this out
   1 | pub fn sum<T>(of: T) -> int made by summer
     |                                     ^^^^^^
-  bad:2:44: `summer` pauses here, at `Random.int`
+  bad:2:44: `summer` reads the clock or a random number here, at `Random.int`
   2 | fn summer(shape: Shape) -> text { "return {Random.int(1, 6)}" }
     |                                            ^^^^^^^^^^^^^^^^
   Fix: use only constants and functions that work something out

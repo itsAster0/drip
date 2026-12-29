@@ -207,8 +207,6 @@ pub struct Recorder {
     calls: HashMap<u64, (String, usize)>,
     /// How often each effect was asked for.
     asked: HashMap<String, usize>,
-    /// The random numbers of the app, which a test needs that `drip replay` writes. Only without a file.
-    pub numbers: Vec<(String, Value)>,
 }
 
 impl Recorder {
@@ -239,7 +237,6 @@ impl Recorder {
             did: String::new(),
             calls: HashMap::new(),
             asked: HashMap::new(),
-            numbers: vec![],
         };
         let release = if release.is_empty() { "none" } else { release };
         it.write(&format!(
@@ -464,10 +461,9 @@ impl Recorder {
         names.map(String::from).collect()
     }
 
-    pub fn number(&mut self, effect: String, value: &Value) {
-        if self.file.is_none() {
-            self.numbers.push((effect, value.clone()));
-        }
+    /// Whether the phone writes it down. A replay does that only in memory.
+    pub fn has_file(&self) -> bool {
+        self.file.is_some()
     }
 
     pub fn cancels(&mut self, call: u64) {

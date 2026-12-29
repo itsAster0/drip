@@ -5,14 +5,15 @@ use super::rng::Rng;
 use super::trace::{
     CallChoice, CallOutcome, Fault, FaultKind, Injected, Perturb, Schedule, Stats, Step,
 };
-use crate::live::{Asker, in_file, pressure::Pressure, settle_pressure};
+use crate::live::{Asker, in_file, pressure::Pressure, reads, settle_pressure};
 use drip_code::border::{APP, Interpreter, Value};
+use drip_code::host::{Host, Now};
 use drip_code::needs::{TELL, heard, without_hosts};
 use drip_code::pack::Packed;
 use drip_code::{Bug, Checked};
 use drip_compiler::{
-    ANSWERED, CAME, EVENT, GAVE, HAPPEN, Lines, OLDER, ORIGINAL, SIM_ERROR, SIM_EVENT, SIM_MISSING,
-    Spot,
+    ANSWERED, CAME, EVENT, GAVE, HAPPEN, Lines, OLDER, ORIGINAL, READS, SIM_ERROR, SIM_EVENT,
+    SIM_MISSING, Spot,
 };
 use drip_engine::layout::{Id, hears};
 use drip_engine::live::{End, Live, Out, Outside, Word, take_older};
@@ -618,6 +619,11 @@ fn run_with_probe(
                             results: inputs[1..].to_vec(),
                         });
                     }
+                    // A phone reads its own clock and numbers, not the answer of a test.
+                    let answered = name
+                        .strip_prefix(TELL)
+                        .and_then(|it| it.strip_prefix(ANSWERED));
+                    log.non_replayable |= answered.and_then(Now::named).is_some();
                 }
             }
         }
@@ -700,10 +706,9 @@ fn run_with_probe(
                             }
                             sim.live.answer(&mut sim.said, call, vec![]);
                         }
-                        ("Clock.now", _) => {
-                            let clock = sim.clock();
-                            sim.live
-                                .answer(&mut sim.said, call, vec![Value::Int(clock)]);
+                        (name, _) if name.starts_with(READS) => {
+                            let reads = reads(&sim.live.host, name);
+                            sim.live.answer(&mut sim.said, call, vec![reads]);
                         }
                         (LANGUAGE | "Phone.zone", _) => {
                             if let [Value::Text(pick), ..] = &*inputs
@@ -1509,10 +1514,12 @@ impl SimState {
         let mut said = Said::default();
         let hears = plan.hears.clone();
         let beside = plan.worker_module.clone().map(Beside::new);
-        let mut live = Live::new(
+        let clock = clock_offset + now.as_millis() as i64;
+        let mut live = Live::with_host(
             Vm::empty(LIMITS.for_app(plan.module.settings)),
             plan.module.clone(),
             Some(saved),
+            Host::new(clock, seed),
             &mut said,
         );
         live.set_backoff_seed(seed);
@@ -1529,7 +1536,6 @@ impl SimState {
             .collect();
         let hears_background: Vec<u32> = plan.bg_names.iter().map(|it| live.vm.name(it)).collect();
         let phone = Window::begins();
-        let clock = clock_offset + now.as_millis() as i64;
         let mut jobs = Jobs::default();
         let own = if !said.outs.iter().any(is_bad_saved) {
             live.tick(&mut said, clock);
@@ -2315,10 +2321,11 @@ fn run_clean_prefix(
     let mut said = Said::default();
     let module = &plan.module;
     let mut pressure = Pressure::new(module.settings);
-    let mut live = Live::new(
+    let mut live = Live::with_host(
         Vm::empty(LIMITS.for_app(module.settings)),
         module.clone(),
         Some(saved),
+        Host::new(clock_offset + now.as_millis() as i64, 0),
         &mut said,
     );
     let mut timers = Timers::default();
@@ -2366,9 +2373,9 @@ fn run_clean_prefix(
                         }
                         return true;
                     }
-                    ("Clock.now", _) => {
-                        let clock = clock_offset + now.as_millis() as i64;
-                        live.answer(&mut said, call, vec![Value::Int(clock)]);
+                    (name, _) if name.starts_with(READS) => {
+                        let reads = reads(&live.host, name);
+                        live.answer(&mut said, call, vec![reads]);
                     }
                     (LANGUAGE | "Phone.zone", _) => {
                         live.answer(&mut said, call, vec![Value::List(vec![])]);

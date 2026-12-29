@@ -6,6 +6,7 @@ use crate::app::App as Files;
 use crate::live::whole;
 use drip_android::replay::values::Kinds;
 use drip_code::border::Value;
+use drip_code::host::{Now, Rolled};
 use drip_code::needs::without_hosts;
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Built, duration, format, quoted, read_once, tree::ItemKind};
@@ -45,7 +46,7 @@ pub fn write(
         _ => None,
     });
     let effects = effects.flatten();
-    let clock = built.asks().iter().any(|it| it.name == "Clock.now");
+    let clock = built.asks().iter().any(|it| it.name == Now::Clock.name());
     let mut test = Test {
         effects: effects
             .map(|(id, at)| (typed.effect_name(id, at), (id, at)))
@@ -169,17 +170,15 @@ impl Test<'_, '_> {
                 continue;
             }
             self.answer(it, &came);
-            for (name, value) in &it.random {
-                let value = match value {
-                    Value::Num(value) => value.to_string(),
-                    Value::Int(value) => value.to_string(),
-                    _ => continue,
-                };
-                self.gives(name, value, "");
+            for number in &it.random {
+                match number {
+                    Rolled::Int(value) => self.gives(Now::Int.name(), value.to_string(), ""),
+                    Rolled::Num(value) => self.gives(Now::Num.name(), value.to_string(), ""),
+                }
             }
             if clock {
                 let now = format!("Clock.epoch() + {} * 1ms", it.clock);
-                self.gives("Clock.now", now, "");
+                self.gives(Now::Clock.name(), now, "");
             }
             if it.ms > at {
                 self.says(format!("Clock.move({})", duration((it.ms - at) as i64)));

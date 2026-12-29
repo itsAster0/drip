@@ -8,6 +8,7 @@ use crate::world::{Spot, StateAt, World, caller, way_back};
 use drip_code::Bug;
 use drip_code::border::{APP, Cell, Engine, More};
 use drip_code::fits;
+use drip_code::host::Now;
 use drip_code::views::open_in;
 use std::ptr;
 
@@ -938,6 +939,13 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         a!() = u64::from(scope.is_some());
                         *r.add(usize::from((*i).a) + 1) = scope.unwrap_or(0);
                     }
+                    Do::Now => {
+                        step!();
+                        a!() = match Now::of((*i).k) {
+                            Some(Now::Int) => read_int(engine, int!(b!()), int!(c!())),
+                            other => read_phone(engine, other == Some(Now::Clock)),
+                        };
+                    }
                     Do::Tell => {
                         step!();
                         // Without results, the inputs come after the one register that is kept free for them.
@@ -1006,6 +1014,26 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
             return halt;
         }
     }
+}
+
+/// The clock, or a random Num.
+#[cold]
+#[inline(never)]
+fn read_phone(engine: &mut impl Engine, clock: bool) -> u64 {
+    match (engine.host(), clock) {
+        (Some(host), true) => host.clock().cast_unsigned(),
+        (Some(host), false) => host.num().to_bits(),
+        // 0 and 0.0 have the same bits.
+        (None, _) => 0,
+    }
+}
+
+/// A random Int from `from` to before `to`.
+#[cold]
+#[inline(never)]
+fn read_int(engine: &mut impl Engine, from: i64, to: i64) -> u64 {
+    let int = engine.host().map_or(from, |host| host.int(from, to));
+    int.cast_unsigned()
 }
 
 /// Whether an item with this `Kind::code` goes into a list as it is. A number needs nothing but the first test.

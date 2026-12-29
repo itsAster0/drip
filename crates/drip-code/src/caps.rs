@@ -485,7 +485,7 @@ op_defs! {
     80 => CharT, 81 => CodesT, 82 => ReadN,
     83 => GetS, 84 => SetS, 85 => KeyS, 86 => Outer, 87 => Current, 88 => Open, 89 => Close,
     90 => Ask, 91 => Single, 92 => Together, 93 => Undo, 94 => Quit, 95 => Forget,
-    96 => NewF, 97 => CallF, 98 => AddF, 99 => AddS,
+    96 => NewF, 97 => CallF, 98 => AddF, 99 => AddS, 100 => Now,
 }
 
 /// String/list mini-protocols whose grammar isn't visible in Drip types. Raise on any grammar change.

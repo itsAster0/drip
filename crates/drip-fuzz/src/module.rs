@@ -1,3 +1,4 @@
+use drip_code::host::Now;
 use drip_code::{
     Effect, Func, FuncCase, Ins, Module, Op, Place, Record, Scope, ScopeState, Source, Start,
     State, Type, Values,
@@ -1022,10 +1023,22 @@ impl<'a> Body<'a> {
         self.blocks -= 1;
     }
 
+    /// Reads the clock or a random number.
+    fn now(&mut self) {
+        let k = self.rng.below(Now::ALL.len());
+        let ty = if k == Now::Num as usize { NUM } else { INT };
+        let (b, c) = (self.src(INT), self.src(INT));
+        let a = self.dst(ty);
+        self.emit(Op::Now, a, b, c, k as i32);
+    }
+
     fn statement(&mut self) {
         self.left = self.left.saturating_sub(1);
         if self.asks && self.rng.percent(35) {
             return self.scoped();
+        }
+        if self.rng.percent(2) {
+            return self.now();
         }
         match self.rng.below(48) {
             0..=5 => self.int(),

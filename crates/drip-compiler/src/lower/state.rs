@@ -1,6 +1,9 @@
 //! State, scopes, effects and what the engine starts. `docs/events.md` says what each becomes.
 
 use super::*;
+use drip_code::host::Now;
+
+const NO_ANSWER: &str = "This effect has no answer. Give it one with `answer(..)`";
 
 impl<'t> Lower<'t> {
     // What the engine starts.
@@ -169,6 +172,10 @@ impl<'t> Lower<'t> {
     pub(super) fn run_body(&mut self, id: FuncId, decl: Id, part: usize) {
         self.start_own(id);
         self.gives(&Type::Nil);
+        if self.test && !self.app.sim {
+            let yes = self.bool(true);
+            self.write_state(&Hidden::Begun, None, vec![yes]);
+        }
         let given = match &self.app.decls[decl].kind {
             DeclKind::Fn(function) => {
                 let result = self.ty(&function.result);
@@ -532,6 +539,7 @@ impl<'t> Lower<'t> {
             Hidden::Changes(on) => self.changes_type(*on),
             Hidden::Count(_) | Hidden::Late(_) => Type::Int,
             Hidden::Event => Type::Fn([].into(), Type::Nil.into()),
+            Hidden::Begun => Type::Bool,
             Hidden::Older(_, ty) => ty.clone(),
             Hidden::View(id, local, keeps) => self.kept_type(*id, *local, keeps).0,
             Hidden::Watched(id, at, last) => self.watched(*id, *at, last.as_ref()).0,
@@ -573,6 +581,7 @@ impl<'t> Lower<'t> {
             }
             Hidden::Late(asked) => (format!("time for {}", self.asked_name(asked)), None),
             Hidden::Event => ("event".into(), None),
+            Hidden::Begun => ("begun".into(), None),
             // Two tests can give one name values of two types.
             Hidden::Older(name, ty) => {
                 let means = self.types.means(ty, &mut vec![]);
@@ -1210,6 +1219,9 @@ impl<'t> Lower<'t> {
         if matches!(&*name, "Clock.move" | "Clock.wake") {
             self.cannot(span, format!("`{name}` works only in a test"), "");
         }
+        if let Some(now) = Now::named(&name) {
+            return (self.now(now, given.concat(), &result), result);
+        }
         let answer = self.app.answer_of(id, at);
         let answer = answer.map(|it| {
             // All the arguments have run, including any the answer leaves out.
@@ -1243,6 +1255,13 @@ impl<'t> Lower<'t> {
             lower.ask(name, given.concat(), &result)
         });
         (slots, result)
+    }
+
+    /// Reads the clock or a random number.
+    fn now(&mut self, now: Now, from: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        let out = self.new_slots(result);
+        self.step(What::Now(now), out.clone(), from);
+        out
     }
 
     /// Lets the user say yes first where the phone wants that. A no is the failure of the call.
@@ -1786,6 +1805,11 @@ impl<'t> Lower<'t> {
 
     pub(super) fn calls(&mut self, call: &'t Call, span: Span) -> Vec<Slot> {
         match self.asked(call, span) {
+            // Whoever runs the test counts these, because reading them changes nothing.
+            Some(asked) if self.reads(&asked).is_some() => {
+                let name = crate::READS.to_string() + &self.asked_name(&asked);
+                self.ask(name, vec![], &Type::Int)
+            }
             Some(asked) => self.read_state(&Hidden::Count(asked), None),
             None => vec![self.int(0)],
         }
@@ -1886,8 +1910,57 @@ impl<'t> Lower<'t> {
         self.start(id, code, Span::default());
     }
 
+    /// What an effect reads that answers at once.
+    fn reads(&self, asked: &Asked) -> Option<Now> {
+        match asked {
+            Asked::Effect(..) => Now::named(&self.asked_name(asked)),
+            Asked::Decl(..) => None,
+        }
+    }
+
+    /// The clock or a random number in a test. The first value of a state can read it too, so this neither pauses nor changes anything.
+    fn read_body(&mut self, asked: &Asked, now: Now, ty: &Type) {
+        let Type::Fn(types, result) = ty else {
+            unreachable!("whatever can be asked is a function");
+        };
+        self.gives(result);
+        let inputs: Vec<Slot> = types.iter().flat_map(|ty| self.input(ty)).collect();
+        // Also with an answer, because this is what counts it.
+        let read = self.now(now, inputs.clone(), result);
+        let answer = self.read_state(&Hidden::Answer(asked.clone()), None);
+        let (there, missing) = (self.block(), self.block());
+        let mut from = self.is_there(&answer, &Type::maybe(ty.clone()), there, missing);
+        self.begin(there);
+        let (name, shown) = self.told_of(asked, &inputs);
+        self.tell(drip_code::needs::TELL.to_string() + &name, shown, vec![]);
+        from.extend(&inputs);
+        let at = self.types.function(ty);
+        let slots = self.call_value_of(at, from, result);
+        self.give(slots);
+
+        self.begin(missing);
+        // The time belongs to whoever runs the test, and `drip sim` has numbers of its own.
+        if now != Now::Clock && !self.app.sim {
+            // The states of the app get their first values before a test can answer.
+            let (begun, before) = (self.block(), self.block());
+            let test = self.read_state(&Hidden::Begun, None)[0];
+            self.end(End::If {
+                test,
+                yes: begun,
+                no: before,
+            });
+            self.begin(begun);
+            self.stop(NO_ANSWER);
+            self.begin(before);
+        }
+        self.give(read);
+    }
+
     pub(super) fn asked_body(&mut self, id: FuncId, asked: &Asked) {
         self.start_own(id);
+        if let Some(now) = self.reads(asked) {
+            return self.read_body(asked, now, &self.asked_type(asked));
+        }
         let screen = |id: Id| matches!(self.app.decls[id].kind, DeclKind::Screen(_));
         if let Asked::Decl(decl, _) = asked
             && !screen(*decl)
@@ -1987,8 +2060,8 @@ impl<'t> Lower<'t> {
             }
             Asked::Effect(..) => match &*self.asked_name(asked) {
                 // The time belongs to whoever runs the test. So does the app itself, which has no update there and never starts anew.
-                name @ ("Memory.used" | "Clock.now" | "Clock.move" | "Updates.check"
-                | "Updates.restart" | "Updates.channel" | "Updates.join") => {
+                name @ ("Memory.used" | "Clock.move" | "Updates.check" | "Updates.restart"
+                | "Updates.channel" | "Updates.join") => {
                     let given = self.ask(name.into(), inputs, result);
                     self.give(given);
                 }
@@ -2000,9 +2073,9 @@ impl<'t> Lower<'t> {
                     if let Type::OrError(of, kind) = result.as_ref() {
                         self.sim_fail_before(cmd[0], *kind, of, None);
                     }
-                    self.stop("This effect has no answer. Give it one with `answer(..)`");
+                    self.stop(NO_ANSWER);
                 }
-                _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
+                _ => self.stop(NO_ANSWER),
             },
             Asked::Decl(decl, _) if self.is_language(*decl, "wait") => {
                 self.ask("wait".into(), inputs, &Type::Nil);

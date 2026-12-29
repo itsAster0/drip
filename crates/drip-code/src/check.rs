@@ -1,3 +1,4 @@
+use crate::host::Now;
 use crate::states::{Flow, State, give_away};
 use crate::{
     Effect, Exported, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type,
@@ -969,6 +970,11 @@ impl Place<'_> {
                 self.of_kind(b, m.scope(kind).ok_or(OUTSIDE)?.parent)?;
                 self.all_of(a.into(), &[Bool, Type::Scope(kind)])
             }
+            Op::Now => match Now::of(k).ok_or(OUTSIDE)? {
+                Now::Clock => self.is(a, Int),
+                Now::Int => self.all(&[a, b, c], Int),
+                Now::Num => self.is(a, Num),
+            },
             Op::Close => {
                 self.may(false, true)?;
                 self.scope(a).map(drop)
@@ -1463,6 +1469,9 @@ mod tests {
             (ins(Op::CallF, CALLF, 0, 0, 0), "a"),
             (ins(Op::AddF, REC, INT, 1, 0), "ab"),
             (ins(Op::AddS, INT, 0, 0, 1), "a"),
+            (ins(Op::Now, INT, 0, 0, 0), "a"),
+            (ins(Op::Now, INT, INT, INT2, 1), "abc"),
+            (ins(Op::Now, NUM, 0, 0, 2), "a"),
         ]
     }
 
@@ -1474,6 +1483,8 @@ mod tests {
         }
         let mut found: Vec<_> = good.iter().map(|(one, _)| one.op as u8).collect();
         found.sort();
+        // `Now` is there once for each thing that it reads.
+        found.dedup();
         assert_eq!(found, Vec::from_iter(0..OPS.len() as u8));
     }
 
@@ -1558,6 +1569,7 @@ mod tests {
             (Op::SetS, TEXT, ACCOUNT, [-1, 2]),
             (Op::AddS, INT, ACCOUNT, [-1, 2]),
             (Op::KeyS, TEXT, ACCOUNT, [-1, 2]),
+            (Op::Now, INT, INT, [-1, 3]),
             (Op::Current, FOUND, ACCOUNT, [0, 3]),
             (Op::Current, FOUND, ACCOUNT, [-1, 1 << 16 | 2]),
             (Op::Open, OPENED, 0, [0, 3]),

@@ -628,6 +628,16 @@ def tests : Array (String × ByteArray) := #[
   ("refused", one #[] #[0, 3] #[i .ReadN 0 1, ret]),
   ("refused", one #[] #[1, 0] #[i .ReadN 0 1, ret]),
   ("refused", one #[] #[4, 10] #[i .Append 0 1, ret]),
+  -- The clock is at 0 here, and each random number is the least one.
+  ("0", one #[0] #[0] #[i .Now 0, ret]),
+  ("-3", one #[0] #[0, 0, 0] #[i .Int 1 (k := -3), i .Int 2 (k := 5), i .Now 0 1 2 (k := 1), ret]),
+  ("5", one #[0] #[0, 0, 0] #[i .Int 1 (k := 5), i .Int 2 (k := -3), i .Now 0 1 2 (k := 1), ret]),
+  ("0x0000000000000000", one #[1] #[1] #[i .Now 0 (k := 2), ret]),
+  ("refused", one #[] #[1] #[i .Now 0, ret]),
+  ("refused", one #[] #[0] #[i .Now 0 (k := 2), ret]),
+  ("refused", one #[] #[0, 0, 1] #[i .Now 0 1 2 (k := 1), ret]),
+  ("refused", one #[] #[0] #[i .Now 0 (k := 3), ret]),
+  ("refused", one #[] #[0] #[i .Now 0 (k := -1), ret]),
   -- Shapes of functions
   ("none", input #[true] #[4] #[ret]),
   ("none", input #[true] #[14] #[ret]),
