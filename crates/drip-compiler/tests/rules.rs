@@ -301,3 +301,153 @@ fn read(a: bool) -> int! {
         mistakes("fn f(a: bool) -> int! { fail(if a { \"one\" } else { .Offline }, \"extra\") }");
     assert!(wrong.contains("E010") && wrong.contains("Error"), "{wrong}");
 }
+
+#[test]
+fn fix_renames_old_direction_and_move_words() {
+    let before = "\
+look card.shifted {
+  move: 4
+  move_down: 8
+  pressed { move: 6  move_down: 10 }
+  dark { move_down: 12 }
+}
+
+fn label(w: Way) -> text {
+  match w {
+    .Sideways => \"across\"
+    .Upright => \"down\"
+    _ => \"other\"
+  }
+}
+
+behavior SlideA() {
+  let a = drag(.Sideways)
+  action(\"A\") { }
+  look {
+    move: a.x
+    pressed { move: a.x }
+  }
+}
+
+behavior SlideB() {
+  let b = drag(.sideways)
+  action(\"B\") { }
+  look { move: b.x }
+}
+
+behavior SlideC() {
+  let c = drag(.Upright)
+  action(\"C\") { }
+  look {
+    move_down: c.y
+    pressed { move_down: c.y }
+  }
+}
+
+behavior SlideD() {
+  let d = drag(.upright)
+  action(\"D\") { }
+  look { move_down: d.y }
+}
+
+screen Home() {
+  let w1 = Way.Sideways
+  let w2 = Way.Upright
+  let ok = has look.move && has look.move_down
+  let where = scrolled()
+  column {
+    text(\"{label(w1)} {label(w2)} {ok}\")
+    box(move: 10, move_down: where.follow([0: 0, 100: -20])) {
+      SlideA()
+      SlideC()
+      text(\"Card\")
+    }
+    box {
+      SlideB()
+      SlideD()
+      text(\"More\")
+    }
+    card(.shifted, move: over(300ms, at => at * 12), move_down: 5) { text(\"Moved\") }
+  }
+}
+
+fn main() { go(Home()) }
+";
+    let expected = "\
+look card.shifted {
+  move_x: 4
+  move_y: 8
+  pressed { move_x: 6  move_y: 10 }
+  dark { move_y: 12 }
+}
+
+fn label(w: Way) -> text {
+  match w {
+    .Across => \"across\"
+    .Down => \"down\"
+    _ => \"other\"
+  }
+}
+
+behavior SlideA() {
+  let a = drag(.Across)
+  action(\"A\") { }
+  look {
+    move_x: a.x
+    pressed { move_x: a.x }
+  }
+}
+
+behavior SlideB() {
+  let b = drag(.Across)
+  action(\"B\") { }
+  look { move_x: b.x }
+}
+
+behavior SlideC() {
+  let c = drag(.Down)
+  action(\"C\") { }
+  look {
+    move_y: c.y
+    pressed { move_y: c.y }
+  }
+}
+
+behavior SlideD() {
+  let d = drag(.Down)
+  action(\"D\") { }
+  look { move_y: d.y }
+}
+
+screen Home() {
+  let w1 = Way.Across
+  let w2 = Way.Down
+  let ok = has look.move_x && has look.move_y
+  let where = scrolled()
+  column {
+    text(\"{label(w1)} {label(w2)} {ok}\")
+    box(move_x: 10, move_y: where.follow([0: 0, 100: -20])) {
+      SlideA()
+      SlideC()
+      text(\"Card\")
+    }
+    box {
+      SlideB()
+      SlideD()
+      text(\"More\")
+    }
+    card(.shifted, move_x: over(300ms, at => at * 12), move_y: 5) { text(\"Moved\") }
+  }
+}
+
+fn main() { go(Home()) }
+";
+    let after = fix(&sources(before));
+    assert_eq!(after[0], expected);
+    let errors: Vec<_> = check(&sources(&after[0]))
+        .errors
+        .into_iter()
+        .filter(|it| !it.warning)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}

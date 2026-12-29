@@ -25,9 +25,9 @@ pub effect Torch {
 pub type Job { name: text, every: duration, run: () -> nil! }
 pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
 pub behavior Swipe(away: () -> nil) {
-  let drag = drag(.sideways)
+  let drag = drag(.Across)
   action("Remove") { away() }
-  look { move: drag.x }
+  look { move_x: drag.x }
   on drag.end { if abs(drag.x) > 120 { away() } }
 }
 ```
@@ -48,7 +48,7 @@ pub behavior Swipe(away: () -> nil) {
   a `[UseWarning]`. `of.inputs[0].value` is what is written there, such as `.Text("YYYY")`, or `.Unknown`. `UseWarning { code: 1, input: "pattern", message: "No year", write: "\"yyyy\"" }`
   marks that input, and `drip fix` puts `write` there. The app turns it off with `ignore dates/1` in `app.drip`.
 - A `pub fn` that takes `[ScreenPart]` and gives `[ScreenWarning]` is a check of its own in `drip check --ui`. It gets each screen as a list of its parts, and says which `part` is wrong.
-- A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With `move: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
+- A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With `move_x: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.
 - `arranged(across, down) { body() }` asks two functions [where its parts go](../layout.md#a-layout-of-ones-own), first across and then down. Each gives one `Place { at, size }` for each part, in units from where
   reading begins:

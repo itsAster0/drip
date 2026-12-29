@@ -35,8 +35,8 @@ fn tests(text: &str) -> Vec<Option<String>> {
 /// A screen that can't run yet, and what the test before the good one uses first.
 const BAD: &str = r#"
 behavior Pull() {
-  let drag = drag(.Upright)
-  look { move_down: if drag.y > 0 { drag.y } else { 0 } }
+  let drag = drag(.Down)
+  look { move_y: if drag.y > 0 { drag.y } else { 0 } }
 }
 view Pulled() {
   column {

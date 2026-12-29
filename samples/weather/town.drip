@@ -433,8 +433,8 @@ view Tram() {
   let far = 6.9 * UNIT
   box(
     width: .fill,
-    move: over(16s, at => ride(at) * far * 0.866, repeat: true),
-    move_down: over(16s, at => ride(at) * far * 0.5, repeat: true)
+    move_x: over(16s, at => ride(at) * far * 0.866, repeat: true),
+    move_y: over(16s, at => ride(at) * far * 0.5, repeat: true)
   ) {
     canvas(width: .fill, height: HIGH) { w, h => tram(w) }
   }
@@ -458,8 +458,8 @@ view Walker(shirt: Color, time: duration, from: num, by: num) {
   let begin = UNIT * from
   box(
     width: .fill
-    move: over(time, at => (begin + (0.5 + 0.5 * sky.wave(at)) * far) * 0.866, repeat: true)
-    move_down: over(time, at => (begin + (0.5 + 0.5 * sky.wave(at)) * far) * 0.5, repeat: true)
+    move_x: over(time, at => (begin + (0.5 + 0.5 * sky.wave(at)) * far) * 0.866, repeat: true)
+    move_y: over(time, at => (begin + (0.5 + 0.5 * sky.wave(at)) * far) * 0.5, repeat: true)
   ) { canvas(width: .fill, height: HIGH) { w, h => walker(w, shirt) } }
 }
 
@@ -470,8 +470,8 @@ view Smoke(late: num) {
   Spot(5.4, 4.1, 5.5, 22, 20) {
     box(
       opacity: over(5s, at => 0.55 * sky.wave(puff(at, late) / 2), repeat: true)
-      move: over(5s, at => 16 * puff(at, late), repeat: true)
-      move_down: over(5s, at => -44 * puff(at, late), repeat: true)
+      move_x: over(5s, at => 16 * puff(at, late), repeat: true)
+      move_y: over(5s, at => -44 * puff(at, late), repeat: true)
     ) {
       canvas(width: 22, height: 20) { w, h =>
         let color = sky.painted(sky.WHITE, sky.light.above)
@@ -489,8 +489,8 @@ view Smoke(late: num) {
 /// the phone blends each of them with what is behind it.
 view Spot(x: num, y: num, z: num, wide: num, high: num, body: view) {
   box(
-    move: (x - y) * 0.866 * UNIT,
-    move_down: GROUND + ((x + y) * 0.5 - z) * UNIT - high / 2,
+    move_x: (x - y) * 0.866 * UNIT,
+    move_y: GROUND + ((x + y) * 0.5 - z) * UNIT - high / 2,
     width: wide,
     height: high
   ) { body() }
@@ -522,7 +522,7 @@ view Halos() {
 
 /// The dark under it all grows when the town comes down.
 view Under() {
-  box(move_down: HIGH - 42, scale: over(6s, at => 1 + 0.04 * sky.wave(at), repeat: true)) {
+  box(move_y: HIGH - 42, scale: over(6s, at => 1 + 0.04 * sky.wave(at), repeat: true)) {
     Soft(264, 42, #1C2350, 0.5 + 0.25 * sky.light.night)
   }
 }
@@ -535,7 +535,7 @@ pub view Town() {
       width: .fill,
       height: HIGH,
       align: .center,
-      move_down: over(6s, at => 4 * sky.wave(at), repeat: true)
+      move_y: over(6s, at => 4 * sky.wave(at), repeat: true)
     ) {
       canvas(width: .fill, height: HIGH) { w, h => ground(w) }
       box(width: .fill, opacity: 0.2 * (1 - sky.light.night) * (1 - 0.8 * sky.cloud)) {

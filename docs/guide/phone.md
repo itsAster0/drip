@@ -70,6 +70,6 @@ screen Level() {
 }
 ```
 
-To move something with the phone, let it follow the number, without a script: `box(move: Sensors.roll.follow([-20: -12, 20: 12])) { text("Card") }`.
+To move something with the phone, let it follow the number, without a script: `box(move_x: Sensors.roll.follow([-20: -12, 20: 12])) { text("Card") }`.
 
 Check hardware with `Sensors.has(.Tilt)`. How far its top is up is `pitch`. Also `light`, `near`, `pressure`, `shaken`, `heading`, `steps`, `Sensors.allow_steps()` and `Sensors.total_steps()`. See [sensors.md](../sensors.md).

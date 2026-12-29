@@ -53,7 +53,7 @@ impl<'t> Lower<'t> {
         is.then_some(call)
     }
 
-    /// `let drag = drag(.Sideways)`. Only the renderer knows where the finger is, so there is no value while drawing.
+    /// `let drag = drag(.Across)`. Only the renderer knows where the finger is, so there is no value while drawing.
     pub(super) fn drag(&mut self, local: LocalId, call: &'t Call, span: Span) {
         if !self.f.view {
             return self.cannot(

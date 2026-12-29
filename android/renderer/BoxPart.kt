@@ -169,7 +169,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         moving?.finishNow()
     }
 
-    /** Hands a just-cleared position follow (`move`/`move_down`) into a `PLACE` motion in the same block. */
+    /** Hands a just-cleared position follow (`move_x`/`move_y`) into a `PLACE` motion in the same block. */
     internal fun takeHandedShift(out: FloatArray) {
         out[0] = 0f
         out[1] = 0f

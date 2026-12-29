@@ -11,7 +11,7 @@ fn shine(u: num, at: num) -> Color {
 }
 
 view Card() {
-  box(move: Sensors.roll.follow([-20: -40, 20: 40]), move_down: Sensors.pitch.follow([20: -40, 80: 40]), pad: .medium) {
+  box(move_x: Sensors.roll.follow([-20: -40, 20: 40]), move_y: Sensors.pitch.follow([20: -40, 80: 40]), pad: .medium) {
     text("Card")
   }
 }

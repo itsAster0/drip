@@ -65,7 +65,7 @@ screen Main() {
       }
       if tab == 4 { text("Nothing to scroll") }
     }
-    box(move_down: away.y) {
+    box(move_y: away.y) {
       says(.None, "Bar")
       Bar()
     }

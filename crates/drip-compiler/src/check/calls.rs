@@ -1522,6 +1522,21 @@ impl<'a> Checker<'a> {
                             looks.push((at, value));
                         }
                     }
+                    None if sig.view.is_some()
+                        && super::renamed::look_field(&name.text).is_some() =>
+                    {
+                        good = false;
+                        let new = super::renamed::look_field(&name.text).expect("checked above");
+                        let error = self.error(
+                            "E020",
+                            name.span,
+                            format!("`{shown}` has no input `{}` (it is now `{new}`)", name.text),
+                            format!("write `{new}`"),
+                        );
+                        if !name.is_all(&arg.value) {
+                            error.edit(name.span, new);
+                        }
+                    }
                     None if of_phone => {
                         if more.iter().any(|it| it.0 == name.text) {
                             good = false;

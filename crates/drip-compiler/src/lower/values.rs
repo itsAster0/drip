@@ -188,7 +188,7 @@ impl<'t> Lower<'t> {
                     self.cannot(
                         value.span,
                         "What a finger does isn't known while drawing",
-                        "write `move: drag.x` or `drag.follow([0: 1, 100: 0])` in a look",
+                        "write `move_x: drag.x` or `drag.follow([0: 1, 100: 0])` in a look",
                     );
                     self.zeros(&ty)
                 }

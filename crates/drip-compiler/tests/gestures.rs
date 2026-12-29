@@ -545,7 +545,7 @@ fn too_early(away: Slip) -> int! {
   fail("not now")
 }
 view Bar(away: Slip) {
-  box(move_down: away.y, opacity: away.follow([0: 1, 74: 0])) { text("Bar") }
+  box(move_y: away.y, opacity: away.follow([0: 1, 74: 0])) { text("Bar") }
   button("Inside") { away.show() }
 }
 screen Home() {
@@ -642,7 +642,7 @@ fn a_script_brings_a_bar_back() {
 /// The bar would have nothing to go along with, and nobody would find out why it never moves.
 #[test]
 fn a_slip_belongs_into_a_view() {
-    let text = "fn far() -> Slip { return slip(74) }\nscreen Home() {\n  let it = far()\n  box(move_down: it.y) { text(\"x\") }\n}\nfn main() { go(Home()) }\n";
+    let text = "fn far() -> Slip { return slip(74) }\nscreen Home() {\n  let it = far()\n  box(move_y: it.y) { text(\"x\") }\n}\nfn main() { go(Home()) }\n";
     let app = check(&[Source {
         name: "main",
         text,

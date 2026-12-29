@@ -1705,7 +1705,7 @@ screen Home() {
   let where = scrolled()
   box(opacity: where.follow([0: 1, 120: 0]), rotate: 15) { text("Title") }
   box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: count)) { text("{count}") }
-  box(rotate: over(600ms, lean, repeat: true), move: 8) { text("Bell") }
+  box(rotate: over(600ms, lean, repeat: true), move_x: 8) { text("Bell") }
   button("More") { count += 1 }
   button("Open") { asks = true }
   Inside(where)
@@ -2129,13 +2129,13 @@ fn a_finger_pulls_a_sheet_away() {
 const PULLS: &str = r#"
 state said = ""
 behavior Pull(name: text) {
-  let drag = drag(.Upright, rest: [0, 320, 640])
-  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
+  let drag = drag(.Down, rest: [0, 320, 640])
+  look { move_y: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
   on drag.end { place => said = "{name} at {place} and {drag.y}" }
 }
 behavior Swipe() {
-  let drag = drag(.Sideways)
-  look { move: drag.x  rotate: drag.x }
+  let drag = drag(.Across)
+  look { move_x: drag.x  rotate: drag.x }
   on drag.end { by => said = "went {by}" }
 }
 screen Home() {
@@ -2924,7 +2924,7 @@ type Saw { opened: int = 0, ticks: int = 0, told: text = "", taps: text = "", en
 state saw = Saw { }
 
 behavior Swipe(away: () -> nil) {
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   state far = false
   look { fill: if far { #00AA00 } else { #112233 }  corners: 7 }
   on drag.moved { far = abs(drag.x) > 120 }
@@ -2934,7 +2934,7 @@ behavior Swipe(away: () -> nil) {
   }
 }
 behavior Lift(called: text) {
-  let drag = drag(.Upright)
+  let drag = drag(.Down)
   tap { saw.taps = "{saw.taps}{called}" }
   on drag.end { by => saw.ended = by }
   look { border: 3 }
@@ -3624,7 +3624,7 @@ state said = "nothing"
 state items = ["Milk", "Bread"]
 state off = false
 behavior Swipe(name: text, away: () -> nil) {
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   action(name) { away() }
   on drag.end { far => if abs(far) > 120 { away() } }
 }
@@ -3866,9 +3866,9 @@ const GESTURES: &str = r#"
 state said = ""
 state stars = 0
 behavior Swipe() {
-  let drag = drag(.Sideways, rest: [0, 100])
+  let drag = drag(.Across, rest: [0, 100])
   action("Aside") { said = "aside" }
-  look { move: drag.x }
+  look { move_x: drag.x }
   on drag.end { place => said = "{said}goes to {place} " }
   on drag.rested { place => said = "{said}is at {place} " }
 }
@@ -4129,9 +4129,9 @@ fn custom_panel_with_own_shade_place_size_look_motion_finger_and_dialog_look_ove
         }
         state answer = "none"
         behavior PullDown(close: () -> nil) {
-          let drag = drag(.Upright, rest: [0, 260])
+          let drag = drag(.Down, rest: [0, 260])
           action("Close") { close() }
-          look { move_down: drag.y }
+          look { move_y: drag.y }
           on drag.end { at => if at > 0 { close() } }
         }
         look CustomPanel.box {
@@ -4966,7 +4966,7 @@ fn clip_cuts_off_children_in_look_state_roller_and_width_transition() {
 
           // 1. Digit roller: fixed-size clipped box around a shifting column.
           box(width: 40, height: 52, clip: true) {
-            column(move_down: -52 * digit, transition: 400ms) {
+            column(move_y: -52 * digit, transition: 400ms) {
               for n in 0..10 {
                 box(height: 52) { text("d{n}") }
               }
@@ -5097,8 +5097,8 @@ screen Home() {
     box(
       opacity: if dim { 0.6 } else { 1 },
       scale: if dim { 0.9 } else { 1 },
-      move: if dim { -12 } else { 0 },
-      move_down: custom ?? if dim { 8.5 } else { 0 },
+      move_x: if dim { -12 } else { 0 },
+      move_y: custom ?? if dim { 8.5 } else { 0 },
       rotate: match pose { .Flat => 0, .Tilted => 45.5, .Spin => steps(200ms, [0: 0, 100: 90]) },
     ) {
       text("target")

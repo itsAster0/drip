@@ -522,7 +522,7 @@ fn pack(area: Area) -> Placed { Placed { size: area.room ?? 0.0, parts: [] } }
 
 view Slipping() {
   let away = slip(74)
-  box(move_down: away.y) { text(\"bar\") }
+  box(move_y: away.y) { text(\"bar\") }
   button(\"Show\") { away.show() }
 }
 view TurnWatcher(s: Scrolled) {

@@ -390,7 +390,7 @@ screen Side() {
 }
 screen Drawer() {
   stack(height: .fill) {
-    box(move: 0 - 300, height: 900) { text(\"Menu\") }
+    box(move_x: 0 - 300, height: 900) { text(\"Menu\") }
   }
 }
 fn main() { open(Home()) }

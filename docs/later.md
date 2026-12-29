@@ -576,7 +576,7 @@ the usual messages. The names are examples:
 |---|---|
 | Steps | `scale: steps(400ms, [0: 0.0, 60: 1.2, 100: 1.0])`, in percent of the time |
 | Scrolling | `opacity: follow(scroll.y, [0: 1.0, 120: 0.0])` |
-| A finger | `move: drag.x`, as now |
+| A finger | `move_x: drag.x`, as now |
 | A function of your own | `rotate: over(600ms, wobble)` |
 
 What a track can't do is a value that depends on two moving things at once, or on how fast the finger was. For the second there are
@@ -595,7 +595,7 @@ nearest one in the direction of the finger, moves there with a spring, and says 
 | The proposal | Against | Way out |
 |---|---|---|
 | `0%:` in a list of steps, `0..120 -> 1..0`, `go(..) with .shared(..)` | The spec wants no new words here. `0..120` leaves out 120, and `->` stands before a result | Functions with named inputs |
-| `look header` reads `scroll.offset` | A theme can't know which list is meant | Only in a view or a [behaviour](spec.md#behaviours), as `move: drag.x` now |
+| `look header` reads `scroll.offset` | A theme can't know which list is meant | Only in a view or a [behaviour](spec.md#behaviours), as `move_x: drag.x` now |
 | `look icon` calls `wobble` | A theme [holds no code](spec.md#themes-and-looks), and can come from a user | The points of a track, worked out when the app is built |
 | Only `opacity`, `move`, `scale`, rotation and colour change | `place` has a motion for width and height too, and a card that opens needs it | The engine works out the last layout once. Only the edge of the part moves, and what is inside doesn't break its lines anew |
 | `rotate` | No look and no byte has it | Both get it together with tracks |

@@ -14,6 +14,7 @@ pub(crate) mod marks;
 mod names;
 mod old;
 mod open;
+mod renamed;
 mod signs;
 mod statements;
 mod texts;

@@ -454,7 +454,7 @@ view Found(name: text, query: text) {
 
 ```
 pub behavior Swipe(away: () -> nil) {
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   action("Remove") { away() }
   state far = false
   look { fill: if far { .accent } else { .card } }
@@ -470,7 +470,7 @@ state, updates and closing work as for any view, and there is little that is new
 |---|---|
 | `tap { }` | The part around it takes taps, as with a `tap` in the view itself |
 | `look { }` | One line for each value. It counts after what the view writes at the part, and before the look of the part. The behaviour written last comes first |
-| `drag(.Sideways)` | The part around it hears a finger that goes this way |
+| `drag(.Across)` | The part around it hears a finger that goes this way |
 | `hold { }` | The part around it takes a long press. See [below](#a-long-press) |
 | `tap_at { spot => .. }` | As `tap`, for a block that needs the place: `spot.x` and `spot.y`, and how large the part is. For five stars or a colour to pick. It works in any view |
 | `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
@@ -484,7 +484,7 @@ state, updates and closing work as for any view, and there is little that is new
 - `drag` gives how far the finger went and how large the part is. When something else takes the finger, such as a scroll, it's back at 0. With `rest` it's
   where the part is, and `on drag.end` hears the place where it comes to rest, also after a scroll took the finger. `on drag.moved`
   runs in the frame of the finger. When its block still waits, only the newest place is kept for it.
-- **`move: drag.x` follows the finger [without a script](#tracks).** Anything worked out from it, such as `drag.x * 2`, doesn't build, because nobody knows the
+- **`move_x: drag.x` follows the finger [without a script](#tracks).** Anything worked out from it, such as `drag.x * 2`, doesn't build, because nobody knows the
   value while drawing: `drag.follow([0: 0, 100: 200])` says the same as data.
 - At the top of a row or a screen, a behaviour hears the finger, but its look has no part to go to. Put a `box` there.
 
@@ -835,7 +835,7 @@ of the compiler.
 
 ### Tracks
 
-Motion is data, [written with normal functions](later.md#motion). They give a `Moving`, and `opacity`, `scale`, `move`, `move_down` and `rotate` in a
+Motion is data, [written with normal functions](later.md#motion). They give a `Moving`, and `opacity`, `scale`, `move_x`, `move_y` and `rotate` in a
 look take one. A number still stands for itself, as `width: 8` does.
 
 ```
@@ -857,9 +857,9 @@ screen Stops(names: [text]) {
 }
 
 pub behavior Sheet(closed: () -> nil) {
-  let drag = drag(.Upright, rest: [0, 320, 640])
+  let drag = drag(.Down, rest: [0, 320, 640])
   action("Close") { closed() }
-  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
+  look { move_y: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
   on drag.end { place => if place == 640 { closed() } }
 }
 ```
@@ -871,8 +871,8 @@ pub behavior Sheet(closed: () -> nil) {
 | `repeat: true` | For both: it begins again at its end. `loading` and `skeleton` use it |
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
 | `scrolled()`, `scroll.follow(points)` | A track over how far a `list` or a `scroll` with `scroll: scroll` is scrolled |
-| `drag.follow(points)`, `move: drag.x`, `move_down: drag.y` | A track over how far the finger went, and the way of the finger itself |
-| `slip(74)`, `move_down: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it |
+| `drag.follow(points)`, `move_x: drag.x`, `move_y: drag.y` | A track over how far the finger went, and the way of the finger itself |
+| `slip(74)`, `move_y: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it |
 | `Sensors.roll.follow(points)` | A track over the number that [an event of a plugin](#what-moves-with-the-phone) brings |
 | `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
@@ -881,7 +881,7 @@ pub behavior Sheet(closed: () -> nil) {
 
 - **[The renderer does the rest](screen.md#what-moves-without-the-engine)**, so nothing runs in a frame, and a test on the emulator counts that. `less_motion` leaves out
   all but what follows a finger.
-- `move` is towards the end of a line and `move_down` is down, because a card can do both. `rotate` is in degrees around the middle, clockwise. They
+- `move_x` is towards the end of a line and `move_y` is down, because a card can do both. `rotate` is in degrees around the middle, clockwise. They
   move only what is seen: the others keep their places.
 - **A box has all of these; a `text` or `canvas` also has `opacity`.** Put a `text` or `canvas` into a `box` for `move`, `scale` or `rotate`.
 - **`scrolled()` is a number that the compiler gives to this call**, and no state. What follows it takes the closest list with that number: in its own view,
@@ -911,7 +911,7 @@ pub behavior Sheet(closed: () -> nil) {
 use sensors
 
 view Card() {
-  box(move: Sensors.roll.follow([-20: -12, 20: 12]), move_down: Sensors.pitch.follow([20: -12, 80: 12])) { text("Card") }
+  box(move_x: Sensors.roll.follow([-20: -12, 20: 12]), move_y: Sensors.pitch.follow([20: -12, 80: 12])) { text("Card") }
 }
 ```
 
@@ -1065,7 +1065,7 @@ screen Shop() {
   let away = slip(74)
   stack(height: .fill) {
     if tab == 0 { Feed("Offer") } else { Feed("Order") }
-    box(move_down: away.y, opacity: away.follow([0: 1, 74: 0])) {
+    box(move_y: away.y, opacity: away.follow([0: 1, 74: 0])) {
       tab_bar(["Offers", "Orders"], tab) { at =>
         tab = at
         away.show()

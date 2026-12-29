@@ -39,8 +39,8 @@ fn a_behaviour_in_a_part_that_hears_nothing() {
             let app = format!(
                 "state taps = 0
 behavior Held() {{
-  let drag = drag(.Upright)
-  look {{ move_down: drag.y }}
+  let drag = drag(.Down)
+  look {{ move_y: drag.y }}
   action(\"less\") {{ }}
 }}
 view Pressed() {{ tap {{ }} }}
@@ -201,8 +201,8 @@ state turn = 0
 state words = ""
 fn shut() { turn += 1 }
 behavior Held() {
-  let drag = drag(.Upright, rest: [0, 100])
-  look { move_down: drag.y }
+  let drag = drag(.Down, rest: [0, 100])
+  look { move_y: drag.y }
   action("less") { turn += 1 }
 }
 look card.high { fill: #2B6CFF  corners: 4  pad: 8  enter: .fade  exit: .slide }

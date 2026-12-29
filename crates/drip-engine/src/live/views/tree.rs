@@ -2290,7 +2290,7 @@ fn look(
         shadow_down: shadow / 2.0,
         opacity: set.plain("opacity").unwrap_or(1.0),
         scale: set.plain("scale").unwrap_or(1.0),
-        shift: ["move", "move_down"].map(|it| set.plain(it).unwrap_or(0.0) * unit),
+        shift: ["move_x", "move_y"].map(|it| set.plain(it).unwrap_or(0.0) * unit),
         turn: set.plain("rotate").unwrap_or(0.0),
         blur: set.plain("blur").unwrap_or(0.0) * unit,
         cut_off: set.bool("clip").unwrap_or(false),
@@ -2324,8 +2324,8 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Foll
     let all = [
         ("opacity", Changes::Opacity, 1.0),
         ("scale", Changes::Scale, 1.0),
-        ("move", Changes::Across, unit * mirror),
-        ("move_down", Changes::Down, unit),
+        ("move_x", Changes::Across, unit * mirror),
+        ("move_y", Changes::Down, unit),
         ("rotate", Changes::Turn, 1.0),
     ];
     let one = |(name, what, value): (&str, Changes, f32)| {

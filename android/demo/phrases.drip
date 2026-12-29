@@ -6,9 +6,9 @@ state found = "ea"
 state late = false
 
 behavior Swipe(name: text, away: () -> nil) {
-  let drag = drag(.Sideways)
+  let drag = drag(.Across)
   action(name) { away() }
-  look { move: drag.x }
+  look { move_x: drag.x }
   on drag.end { far => if abs(far) > 120 { away() } }
 }
 

@@ -2854,7 +2854,7 @@ pub mod tests {
               button("Shows") { shows = !shows }
               button("Hears") { hears = !hears }
               button("Cover") { go(Cover()) }
-              if shows { box(move: Pulse.beat.follow([-20: -12, 20: 12])) { text("Card") } }
+              if shows { box(move_x: Pulse.beat.follow([-20: -12, 20: 12])) { text("Card") } }
               if hears { Ear() }
             }
             fn main() { open(Home()) }

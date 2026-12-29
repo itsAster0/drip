@@ -811,7 +811,7 @@ fn wave(u: num, a: num, b: num, c: num) -> Color {
 }
 
 behavior Slide() {
-  let d = drag(.Sideways)
+  let d = drag(.Across)
   action("Slide") { }
   look {
     fill: shader(
