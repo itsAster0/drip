@@ -59,7 +59,8 @@ internal class Look(
     val cutOff: Boolean,
     val pressed: Pressed?,
 ) {
-    class Pressed(val opacity: Float, val scale: Float, val fill: Long)
+    /** The numbers are those from [CORNERS] on, and from [RIGHT] to [TURN]. */
+    class Pressed(val opacity: Float, val scale: Float, val fill: Long, val corners: FloatArray, val moves: FloatArray)
 
     companion object {
         const val ANGLE = 0
@@ -109,7 +110,10 @@ internal fun Reader.look(): Look {
     length(Look.BEHIND, "a blur")
     val cutOff = bool()
     val pressed = if (bool()) {
-        Look.Pressed(f32(0f, 1f, "an opacity"), f32(0f, 1000f, "a scale"), brush())
+        Look.Pressed(
+            f32(0f, 1f, "an opacity"), f32(0f, 1000f, "a scale"), brush(),
+            FloatArray(4) { f32(0f, 100_000f, "a corner") }, FloatArray(3) { f32(-Look.FAR, Look.FAR, "a move") },
+        )
     } else {
         null
     }

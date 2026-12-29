@@ -73,7 +73,7 @@ A box doesn't cut off its children unless its look says so. A scroll always does
 
 **Look**: fill colour, second colour `gradient` and its angle `f32` in degrees as in CSS (180 goes down), corners 4 × `f32` (top left, top right, bottom right, bottom
 left), border width `f32`, colour and dash length `f32` (0 is solid), shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, to the right and down from its place 2 × `f32`, turned clockwise in degrees `f32`, blur behind `f32`, cut
-off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a finger is on it follow. So a press shows at once,
+off `bool`. Then `pressed` `bool`: when 1, the opacity, scale, fill, corners, place and turn while a finger is on it follow, as above. So a press shows at once,
 without asking the engine.
 
 **Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), and a

@@ -516,6 +516,9 @@ records! {
         opacity: f32 = 0.0 to 1.0,
         scale: f32 = 0.0 to 1000.0,
         fill: Color,
+        corners: [f32; 4] = 0.0 to 100_000.0,
+        shift: [f32; 2] = -1_000_000.0 to 1_000_000.0,
+        turn: f32 = -1_000_000.0 to 1_000_000.0,
     }
 
     /// How a box is drawn. Lengths are pixels.

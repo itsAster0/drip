@@ -30,8 +30,8 @@ const TRANSFORM: u32 = 1 << 18;
 const BOX_VISUAL: u32 = FILL | GRADIENT | OPACITY | BLUR | CORNERS | BOX_EDGE | SCALE | TRANSFORM;
 const BOX_BASE: u32 = PAD | SIZE | BOX_VISUAL | INK | FONT | WAYS | TRANSITION;
 const CONTAINER: u32 = BOX_BASE | GAP | ALIGN | JUSTIFY;
-/// Fields that `pressed { .. }` animates on a box (`tree.rs:2309-2314`).
-const PRESSED_FIELDS: u32 = OPACITY | SCALE | FILL;
+/// Fields that `pressed { .. }` changes on a box: those of `Pressed` in `layout/wire.rs`.
+const PRESSED_FIELDS: u32 = OPACITY | SCALE | FILL | CORNERS | TRANSFORM;
 
 fn field_group(name: &str) -> u32 {
     match name {
@@ -756,7 +756,7 @@ impl Checker<'_> {
             return;
         }
 
-        // Case 1: field inside `pressed { .. }` on a box part, where only `opacity`, `scale`, `fill` animate.
+        // Case 1: field inside `pressed { .. }` on a box part, where only `PRESSED_FIELDS` change.
         if in_pressed && rule.pressed && (group & PRESSED_FIELDS) == 0 {
             let (span, note) = target_span(origin, value.span, field_name);
             let key = (file, span.start, span.end, format!("pressed:{field_name}"));
@@ -776,7 +776,7 @@ impl Checker<'_> {
                     file,
                     span,
                     message,
-                    fix: "`pressed` only changes `opacity`, `scale` and `fill`".to_string(),
+                    fix: "`pressed` only changes `opacity`, `scale`, `fill`, `corners`, `move_x`, `move_y` and `rotate`".to_string(),
                     note,
                 });
             }

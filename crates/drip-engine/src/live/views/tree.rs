@@ -840,44 +840,28 @@ impl Views {
                 &pressed,
             );
             self.release_paints(part.node);
-            if let Some(spec) = fill_spec {
-                let same_as_pressed = pressed_spec.as_ref() == Some(&spec);
-                let fill_color = self.alloc_paint(part.node, v, worn.theme, spec);
-                look.fill = fill_color;
-                if same_as_pressed {
-                    if let Some(p) = &mut look.pressed {
-                        p.fill = fill_color;
-                    }
-                } else if let Some(pspec) = pressed_spec {
-                    let pfill = self.alloc_paint(part.node, v, worn.theme, pspec);
-                    let press = look.pressed.get_or_insert(Pressed {
-                        opacity: look.opacity,
-                        scale: look.scale,
-                        fill: pfill,
-                    });
-                    press.fill = pfill;
-                } else if set.got(field::FILL) != pressed.got(field::FILL) {
-                    let pfill = self.looks.color(worn.theme, &pressed, field::FILL);
-                    let press = look.pressed.get_or_insert(Pressed {
-                        opacity: look.opacity,
-                        scale: look.scale,
-                        fill: pfill,
-                    });
-                    press.fill = pfill;
+            if let Some(press) = &mut look.pressed {
+                let same = pressed_spec == fill_spec;
+                if let Some(spec) = fill_spec {
+                    look.fill = self.alloc_paint(part.node, v, worn.theme, spec);
                 }
-            } else if let Some(pspec) = pressed_spec {
-                let pfill = self.alloc_paint(part.node, v, worn.theme, pspec);
-                let press = look.pressed.get_or_insert(Pressed {
+                match pressed_spec {
+                    Some(_) if same => press.fill = look.fill,
+                    Some(spec) => press.fill = self.alloc_paint(part.node, v, worn.theme, spec),
+                    None => {}
+                }
+                press.shift[0] *= mirror;
+                let usual = Pressed {
                     opacity: look.opacity,
                     scale: look.scale,
-                    fill: pfill,
-                });
-                press.fill = pfill;
-            }
-            if let Some(ref press) = look.pressed
-                && (press.opacity, press.scale, press.fill) == (look.opacity, look.scale, look.fill)
-            {
-                look.pressed = None;
+                    fill: look.fill,
+                    corners: look.corners,
+                    shift: [look.shift[0] * mirror, look.shift[1]],
+                    turn: look.turn,
+                };
+                if *press == usual {
+                    look.pressed = None;
+                }
             }
             look.shift[0] *= mirror;
             if let Some(most) = zoom_most {
@@ -2161,7 +2145,7 @@ fn corners(looks: &Looks, unit: f32, right_to_left: bool, theme: i64, set: &Set)
     }
 }
 
-/// How a box is drawn, also while a finger is on it.
+/// How a box is drawn, and always also how it is while a finger is on it.
 fn look(
     looks: &mut Looks,
     unit: f32,
@@ -2175,6 +2159,8 @@ fn look(
         Some(Got::Case(0, depth)) => depth as f32 * unit,
         _ => 0.0,
     };
+    let shift =
+        |set: &Set| [field::MOVE_X, field::MOVE_Y].map(|it| set.plain(it).unwrap_or(0.0) * unit);
     let mut look = Look {
         fill: looks.color(theme, set, field::FILL),
         gradient: looks.color(theme, set, field::GRADIENT),
@@ -2184,7 +2170,7 @@ fn look(
         shadow_down: shadow / 2.0,
         opacity: set.plain(field::OPACITY).unwrap_or(1.0),
         scale: set.plain(field::SCALE).unwrap_or(1.0),
-        shift: [field::MOVE_X, field::MOVE_Y].map(|it| set.plain(it).unwrap_or(0.0) * unit),
+        shift: shift(set),
         turn: set.plain(field::ROTATE).unwrap_or(0.0),
         blur: set.plain(field::BLUR).unwrap_or(0.0) * unit,
         cut_off: set.bool(field::CLIP).unwrap_or(false),
@@ -2202,14 +2188,14 @@ fn look(
     if shadow > 0.0 {
         look.shadow_color = Color::Is(0x4000_0000);
     }
-    let press = Pressed {
+    look.pressed = Some(Pressed {
         opacity: pressed.plain(field::OPACITY).unwrap_or(1.0),
         scale: pressed.plain(field::SCALE).unwrap_or(1.0),
         fill: looks.color(theme, pressed, field::FILL),
-    };
-    if (press.opacity, press.scale, press.fill) != (look.opacity, look.scale, look.fill) {
-        look.pressed = Some(press);
-    }
+        corners: corners(looks, unit, right_to_left, theme, pressed),
+        shift: shift(pressed),
+        turn: pressed.plain(field::ROTATE).unwrap_or(0.0),
+    });
     look
 }
 

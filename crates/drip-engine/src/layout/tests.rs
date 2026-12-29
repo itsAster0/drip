@@ -2591,6 +2591,9 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         opacity: 0.5,
         scale: 1.0,
         fill: Color::Is(7),
+        corners: [1.0; 4],
+        shift: [0.0, 1.0],
+        turn: 0.5,
     };
     tree.set_look(
         card,
@@ -2648,6 +2651,11 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &half,
         &one,
         &[1, 7, 0, 0, 0],
+        // Its corners, how far it moved, and how it's turned.
+        &[one; 4].concat(),
+        &[0; 4],
+        &one,
+        &half,
         &[0, 0],
     ]);
     add(&[&[12, 1, 0, 0, 0, 3]]);

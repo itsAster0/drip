@@ -453,9 +453,9 @@ view V() {
         got[0]
     );
 
-    // `pressed` only animates opacity, scale, fill on boxes, and nothing on plain parts.
+    // `pressed` only changes some fields of boxes, and nothing on plain parts.
     let pressed = r#"
-look card.bad_press { pressed { border: 2  scale: 0.96 } }
+look card.bad_press { pressed { border: 2  scale: 0.96  corners: 8  move_y: 2  rotate: 3 } }
 look text.bad_press { pressed { opacity: 0.5 } }
 view V() {
   card(.bad_press) { text("x", .bad_press) }

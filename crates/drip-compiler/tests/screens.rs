@@ -1323,6 +1323,51 @@ fn main() { open(Plan()) }
     assert!(day == 400 - 120 && time < day, "{}", phone.window.screen);
 }
 
+/// The phone gets how a box is while a finger is on it with its look, and only when it's another one.
+#[test]
+fn a_press_changes_corners_place_and_turn() {
+    let text = r#"
+look card.moves { corners: 4  move_x: 1  pressed { corners: 8  move_x: 3  move_y: 2  rotate: 5 } }
+look card.stays { corners: 4  move_x: 1  opacity: 0.5  pressed { corners: 4  move_x: 1 } }
+look card.fades { corners: 4  move_x: 1  pressed { opacity: 0.5 } }
+screen Home() {
+  card(.moves) { text("moves") }
+  card(.stays) { text("stays") }
+  card(.fades) { text("fades") }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    let looks = |phone: &Phone| -> Vec<_> {
+        let nodes = phone.window.screen.nodes.values();
+        let mut boxes: Vec<_> = nodes
+            .filter(|it| it.look.corners == [4.0; 4])
+            .map(|it| (it.place[1], it.look.clone()))
+            .collect();
+        boxes.sort_by_key(|it| it.0);
+        boxes.into_iter().map(|it| it.1).collect()
+    };
+    for mirror in [1.0, -1.0] {
+        let [moves, stays, fades] = &looks(&phone)[..] else {
+            panic!("{}", phone.window.screen)
+        };
+        let press = moves.pressed.as_ref().unwrap();
+        assert_eq!(moves.shift, [mirror, 0.0]);
+        assert_eq!(press.corners, [8.0; 4]);
+        assert_eq!(press.shift, [3.0 * mirror, 2.0]);
+        assert_eq!(press.turn, 5.0);
+        assert_eq!(stays.pressed, None);
+        let press = fades.pressed.as_ref().unwrap();
+        assert_eq!((press.opacity, press.corners), (0.5, [4.0; 4]));
+        assert_eq!(press.shift, fades.shift);
+
+        let mut event = Window::begins();
+        event[39] = 1;
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+    }
+}
+
 #[test]
 fn the_way_back_answers_nothing() {
     let text = r#"

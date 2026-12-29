@@ -141,6 +141,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             to[Look.OPACITY] = it.opacity
             to[Look.SCALE] = it.scale
             toColours[Look.FILL] = it.fill
+            it.corners.copyInto(to, Look.CORNERS)
+            it.moves.copyInto(to, Look.RIGHT)
         }
         syncShaderTracks()
         if (motion == null || !ValueAnimator.areAnimatorsEnabled()) {
