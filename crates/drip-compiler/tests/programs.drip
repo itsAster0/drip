@@ -1215,3 +1215,13 @@ fn main() -> [text] {
   let n = one(true) else err { return [err.message, said(.Two), said(.Three), said(.Four)] }
   return ["{n}"]
 }
+
+// Whether a function is there, and a `T` without `Equal`.
+// = [true, false, false, true, true]
+type Job { run: (() -> int)? }
+fn none<T>(v: T?) -> bool { v == nil }
+fn main() -> [bool] {
+  let one = Job { run: nil }
+  let two = Job { run: () => 1 }
+  return [one.run == nil, two.run == nil, nil != one.run, none(one.run), none(one.run) && !none(2)]
+}

@@ -3,6 +3,14 @@
 use super::*;
 use drip_code::border::Value;
 
+/// The type for a comparison. Whether something is `nil` can be told without comparing what is inside, so also for a function.
+pub(super) fn as_nil(side: &Expr, ty: Type) -> Type {
+    match side.kind {
+        ExprKind::Nil => Type::Nil,
+        _ => ty,
+    }
+}
+
 impl<'t> Lower<'t> {
     pub(super) fn own_mistake(&mut self, span: Span, what: &str) {
         self.error(
@@ -303,6 +311,7 @@ impl<'t> Lower<'t> {
                 let (l, r) = (self.ty(&left.ty), self.ty(&right.ty));
                 let both = self.operands(&[(left, &l), (right, &r)]);
                 let [a, b] = <[_; 2]>::try_from(both).expect("two went in");
+                let (l, r) = (as_nil(left, l), as_nil(right, r));
                 self.sign(*with, (a, &l), (b, &r), &ty)
             }
             ExprKind::Range(from, to) => {

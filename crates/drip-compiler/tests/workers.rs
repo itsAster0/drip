@@ -167,7 +167,7 @@ fn a_worker_has_functions_of_its_own() {
             "worker fn bad() -> int {\n  let f = () => { n += 1 }\n  f()\n  return 1\n}",
         ),
         (
-            "E053",
+            "E051",
             "fn bump() { n += 1 }\nlet runs = [bump]\nworker fn bad() -> int {\n  runs[0]()\n  return 1\n}",
         ),
         (
@@ -191,7 +191,7 @@ fn a_worker_has_functions_of_its_own() {
             "fn make() -> () -> int { () => n }\nlet read = make()\nfn call() -> int { read() }\nworker fn bad() -> int { call() }",
         ),
         (
-            "E053",
+            "E051",
             "let go = () => { back() }\nworker fn bad() -> int {\n  go()\n  return 1\n}",
         ),
     ];

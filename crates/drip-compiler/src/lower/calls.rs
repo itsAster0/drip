@@ -1,5 +1,6 @@
 //! Calls, functions as values and what they take along, and what the language does itself.
 
+use super::values::as_nil;
 use super::*;
 use crate::tree::FnKind;
 use drip_code::views::number_of;
@@ -657,6 +658,7 @@ impl<'t> Lower<'t> {
             ) if with.compares() => {
                 let (l, r) = (self.ty(&left.ty), self.ty(&right.ty));
                 let both = self.operands(&[(left, &l), (right, &r)]);
+                let (l, r) = (as_nil(left, l), as_nil(right, r));
                 let same = self.sign(
                     *with,
                     (both[0].clone(), &l),

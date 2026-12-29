@@ -212,8 +212,6 @@ pub type Connected<T> { }
 fn connection<T>() -> Connected<T> { }
 /// Gives the source its whole new value.
 pub fn give<T>(self: Connected<T>, value: T) {
-  // It doesn't really wait. But a function that may wait can't be kept, so neither can one that uses this.
-  Engine.wait()
   touched += 1
 }
 

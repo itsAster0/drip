@@ -766,3 +766,58 @@ test "back goes one step back before it closes the screen" {
   press_back()
   check(shows("Blue"))
 }
+
+type Choice { name: text, run: () -> nil }
+state choices: [Choice] = []
+state done: [text] = []
+fn of_the_app(name: text) -> Choice { Choice { name, run: () => { wait(10ms)  done.push(name) } } }
+
+screen Keeps() {
+  state asked = 0
+  text("Asked {asked}")
+  button("Keep") {
+    choices = [
+      Choice { name: "mine", run: () => { done.push("before")  asked += 1  done.push("after {asked}") } }
+      Choice { name: "slow", run: () => { done.push("slow")  wait(10ms)  done.push("over") } }
+      of_the_app("app")
+    ]
+  }
+  button("Ask") { for choice in choices { choice.run() } }
+}
+
+// Making one and passing it on is fine while drawing. Only an event calls it.
+view Chosen(choice: Choice) {
+  let run = choice.run
+  button("Do {choice.name}") { run() }
+}
+
+screen Chooses() {
+  for choice in choices { Chosen(choice) }
+}
+
+test "a kept function changes the state of its view" {
+  open(Chooses())
+  go(Keeps())
+  press("Keep")
+  press("Ask")
+  Clock.move(1s)
+  check(shows("Asked 1"))
+  check(done == ["before", "after 1", "slow", "over", "app"])
+}
+
+test "a kept function whose view is gone ends the event that calls it" {
+  open(Chooses())
+  go(Keeps())
+  press("Keep")
+  press_back()
+  press("Do mine")
+  Clock.move(1s)
+  check(done == ["before"])
+  press("Do slow")
+  Clock.move(1s)
+  check(done == ["before", "slow"])
+  // One that wasn't made in the view goes on.
+  press("Do app")
+  Clock.move(1s)
+  check(done == ["before", "slow", "app"])
+}

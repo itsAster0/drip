@@ -692,7 +692,7 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 - `on back { }` takes the phone's back while it's there, also in an `if` of a screen or a view. See [the phone's back](views.md#the-phones-back).
 - At the top of a file, `on` works for as long as the app runs. In a screen or view, it works while that is
   shown, and what it waits for is cancelled after that.
-- A tap runs to its end, also when its screen has closed. Changes to state that is gone are dropped.
+- A tap runs to its end, also when its screen has closed. The state of that screen stays until then.
 - `on open` runs once, when the screen or view first shows.
 - `wait` counts from the moment that `Clock.now()` gives, and that stays the same until the script waits. So after work that took 30 ms,
   `wait(50ms)` needs only 20 more.
@@ -783,7 +783,25 @@ After the dot it finds:
 
 - **A function that gets another one takes on what that one does.** `items.map(f)` may pause when `f` may. The compiler
   works this out for every call and refuses it where pausing or changing state isn't allowed, such as while drawing.
-- A function kept in a record, a list or a state can only work things out. It can't pause or change state.
+- **A function that gives nothing may do what an event may, and one that gives a value only works something out.** So a `() -> nil`, an `(int) -> nil` or
+  a `() -> nil!` may change state, pause and use effects. All of them can be kept in a variable, a record, a list, a map, an `enum` or a state, passed on,
+  given back and called later.
+
+  ```
+  type Choice { name: text, run: () -> nil }
+  let choices = [Choice { name: "Remove", run: () => { items.clear() } }]
+  view Menu(all: [Choice]) { for choice in all { button(choice.name) { choice.run() } } }
+  ```
+
+- **Calling a kept one that gives nothing counts as all of that**, because nobody knows which function it is. So it isn't allowed while drawing, in the first
+  value of a state, in a `worker fn` or in a function that gives a value and is kept. A read from before the call is old after it. Making one and passing it on is
+  fine everywhere, also while drawing.
+- One that gives a value may do more only where it's given right to a `fn` that calls it, as in `timeout(5s) { fetch_marks(id) }`. Then it counts as a part of
+  that call.
+- **A function belongs to the screen, view or scope that it's written in.** When that is gone, the event that calls it ends as soon as it uses state from there
+  or pauses. What the event changed before stays, and its `always` blocks run. A tap is different only in that its own view keeps its state until the tap is
+  over. A function that has to go on is written outside of the view: `fn remover(id: ItemId) -> Choice { Choice { name: "Remove", run: () => { remove(id) } } }`.
+- It can't take along [something that has to be closed](#effects), such as the `camera` of `Camera.open`: that is closed by the time it's called.
 - For a `pub fn`, the editor shows whether it may pause or change state. A release of a plugin can't change that
   without a new major version.
 

@@ -830,3 +830,87 @@ test "each one that waits sees what the one before changed" {
   wait(1ms)
   check(line == ["a", "b"])
 }
+
+// Functions that give nothing may do what an event may, wherever they are kept.
+type Choice { name: text, run: () -> nil }
+enum Press { Nothing, Does(run: (int) -> nil) }
+state choices: [Choice] = []
+state by_key: [text: () -> nil!] = [:]
+state on_press: Press = .Nothing
+state when_done: (() -> nil)? = nil
+state clicks = 0
+fn add_choice(name: text, run: () -> nil) { choices.push(Choice { name, run }) }
+fn choose(name: text) {
+  for choice in choices {
+    if choice.name == name { choice.run() }
+  }
+}
+fn run_twice(run: () -> nil) { run()  run() }
+fn give_back(run: () -> nil) -> () -> nil { run }
+fn click() { clicks += 1 }
+test "a kept function changes state" {
+  add_choice("one", () => { clicks += 1 })
+  add_choice("ten", () => { clicks += 10 })
+  choices.push(Choice { name: "click", run: click })
+  check(clicks == 0)
+  choose("one")
+  choose("ten")
+  choose("click")
+  check(clicks == 12)
+  run_twice(choices[1].run)
+  check(clicks == 32)
+  give_back(click)()
+  check(clicks == 33)
+}
+test "a kept function pauses and fails" {
+  by_key["slow"] = () => {
+    clicks += 1
+    wait(20ms)
+    clicks += 4
+  }
+  by_key["bad"] = () => { wait(1ms)  fail("no") }
+  let slow = by_key["slow"] else { return check(false) }
+  slow() else fail
+  check(clicks == 5)
+  let bad = by_key["bad"] else { return check(false) }
+  bad() else err {
+    check(err.message == "no")
+    return
+  }
+  check(false)
+}
+test "a kept function in an enum and in an optional state" {
+  on_press = .Does(n => { clicks += n })
+  if let .Does(run) = on_press { run(4) }
+  check(clicks == 4)
+  when_done = () => { clicks = 0  when_done = nil }
+  if let done = when_done { done() }
+  check(clicks == 0)
+  check(when_done == nil)
+}
+test "else undo in a kept function takes back the whole event" {
+  add_choice("undo", () => { clicks = 7  odd(1) else undo })
+  let ended = event {
+    clicks = 3
+    choose("undo")
+    clicks = 9
+  }
+  Clock.move(1s)
+  check(!ended)
+  check(clicks == 0)
+}
+test "a kept function whose scope is closed ends the event that calls it" {
+  let account = Account.open("me")
+  add_choice("rename", () => { account.name = "new" })
+  choose("rename")
+  check(account.name == "new")
+  Account.close()
+  let ended = event {
+    clicks = 1
+    choose("rename")
+    clicks = 2
+  }
+  // What came before stays, as with any event whose scope closes.
+  check(!ended)
+  check(clicks == 1)
+}
