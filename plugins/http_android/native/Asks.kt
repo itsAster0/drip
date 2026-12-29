@@ -12,6 +12,7 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.ScheduledExecutorService
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
+import kotlin.concurrent.thread
 
 /** [cookies] has those that the script gave and those that came. [url] is the last one that was asked. */
 internal class Answered(val status: Int, val type: String, val body: ByteArray, val cookies: String, val url: String)
@@ -81,11 +83,23 @@ internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: S
         Answered(status, connection.contentType ?: "", bytes.toByteArray(), jar.text, "$at")
     }
 
+private fun Throwable.noSpace() = generateSequence(this) { it.cause }.any {
+    it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC
+}
+
 /** Streams a `GET` answer straight into [into] when its status is 200, and returns the status. */
 internal fun askInto(call: Tries<*>, url: String, most: Int, into: File, connect: Int, wait: Int, redirects: Int): Int =
     fetch(call, url, null, "", connect, wait, redirects) { connection, _, status, _ ->
         if (status == 200) {
-            val ok = into.outputStream().use { out -> connection.copyBody(status, most, out) }
+            val ok = try {
+                into.outputStream().use { out -> connection.copyBody(status, most, out) }
+            } catch (error: IOException) {
+                if (error.noSpace()) {
+                    connection.disconnect()
+                    throw Broken(Error.Full)
+                }
+                throw error
+            }
             if (!ok) throw Broken(Error.Failed("The answer is too long"))
         } else {
             connection.disconnect()
@@ -110,9 +124,13 @@ private fun <T> fetch(
     val gone = AtomicBoolean()
     call.onCancel {
         gone.set(true)
-        open.get()?.disconnect()
+        open.get()?.let { active -> thread(isDaemon = true) { runCatching { active.disconnect() } } }
     }
-    var at = URL(url)
+    var at = try {
+        URL(url)
+    } catch (_: MalformedURLException) {
+        throw Broken(Error.Failed("This address can't be used"))
+    }
     var body = initialBody
     var reached = false
     val jar = Cookies(cookies)
@@ -143,6 +161,9 @@ private fun <T> fetch(
         }
         try {
             connection.connect()
+        } catch (error: SocketTimeoutException) {
+            if (!gone.get() && !reached) call.serverAnswered(false)
+            throw Broken(Error.TimedOut)
         } catch (error: SSLException) {
             throw Broken(Error.Failed("The connection to the server isn't safe"))
         } catch (error: IOException) {

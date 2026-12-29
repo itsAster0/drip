@@ -6,6 +6,7 @@ import drip.plugin.Image
 import drip.plugin.Tries
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import plugin.pictures.Pictures
 
 /**
@@ -22,6 +23,7 @@ class PicturesAnswer(app: App) : Pictures {
 
     /** Cleans leftovers from earlier runs before the first picture. */
     private var tidied = false
+    private val seq = AtomicLong()
 
     override fun load(call: Tries<Image>, url: String, each: Long, room: Long, connect: Long, wait: Long, redirects: Long, fresh: Long) = call.work {
         synchronized(lock) {
@@ -30,10 +32,10 @@ class PicturesAnswer(app: App) : Pictures {
         }
         val name = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
         val old = synchronized(lock) {
-            folder.listFiles { file -> file.name.startsWith(name) }?.maxByOrNull { it.lastModified() }?.also { given += it }
+            folder.listFiles { file -> file.name.startsWith(name) && file.isFile }?.maxByOrNull { it.lastModified() }?.also { given += it }
         }
         val now = System.currentTimeMillis()
-        if (old != null && now - old.lastModified() in 0 until fresh) return@work call.done(Image(old))
+        if (old != null && old.isFile && now - old.lastModified() in 0 until fresh) return@work call.done(Image(old))
         folder.mkdirs()
         // It gets its name when all of it is there, because the app can end at any time.
         val half = synchronized(lock) {
@@ -45,15 +47,14 @@ class PicturesAnswer(app: App) : Pictures {
                 askInto(call, url, each.toInt(), half, connect.toInt(), wait.toInt(), redirects.toInt())
             } catch (error: Broken) {
                 // Yesterday's picture is better than none.
-                return@work if (old != null) call.done(Image(old)) else call.fail(error.why)
+                return@work if (old != null && old.isFile) call.done(Image(old)) else call.fail(error.why)
             }
             if (status != 200) return@work call.fail(Error.Failed("There is no picture here ($status)"))
-            if (old != null && sameBytes(old, half)) {
+            if (old != null && runCatching { sameBytes(old, half) }.getOrDefault(false)) {
                 old.setLastModified(now)
                 return@work call.done(Image(old))
             }
-            var new = File(folder, "$name-$now")
-            if (new == old) new = File(folder, "$name-${now + 1}")
+            val new = File(folder, "$name-$now-${seq.incrementAndGet()}")
             synchronized(lock) { given += new }
             if (!half.renameTo(new)) return@work call.fail(Error.Full)
             kept = true

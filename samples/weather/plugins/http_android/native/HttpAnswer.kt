@@ -191,7 +191,7 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
 
     /** The server says how it wrote the text. One that this phone doesn't know is read as UTF-8. */
     private fun Answered.page(): Page {
-        val name = type.substringAfter("charset=", "").substringBefore(';').trim(' ', '"')
+        val name = CHARSET.find(type)?.groupValues?.get(1) ?: ""
         val charset = runCatching { Charset.forName(name) }.getOrDefault(Charsets.UTF_8)
         return Page(String(body, charset), status.toLong(), cookies, url)
     }
@@ -256,6 +256,7 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         const val HEX_LOWER = "0123456789abcdef"
         val CRLF = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte())
         val MIME = Regex("[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*")
+        val CHARSET = Regex("""(?:^|;)\s*charset\s*=\s*"?([^";\s]+)""", RegexOption.IGNORE_CASE)
         val RANDOM = SecureRandom()
 
         fun validMime(value: String) = value.length <= 127 && MIME.matches(value) // fixed: no registered type is longer

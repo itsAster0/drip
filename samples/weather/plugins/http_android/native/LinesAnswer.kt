@@ -7,10 +7,13 @@ import drip.plugin.Tries
 import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
+import kotlin.concurrent.thread
 import plugin.lines.Line
 import plugin.lines.Lines
 
@@ -22,32 +25,46 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
     private val all = ConcurrentHashMap<Long, Messages>()
 
     override fun open(call: Tries<Unit>, url: String, cookies: String, quiet: Long, event: Long, connect: Long) {
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val open = AtomicReference<HttpURLConnection>()
         val messages = Messages(event.toInt())
         all[call.number] = messages
         call.onCancel {
             all.remove(call.number)
             messages.end(Error.Offline)
-            connection.disconnect()
+            open.get()?.let { active -> thread(isDaemon = true) { runCatching { active.disconnect() } } }
         }
         call.work {
+            var opened = false
+            var connection: HttpURLConnection? = null
             try {
-                connection.begin(URL(url), cookies, quiet.toInt(), connect.toInt()) {
+                val target = try {
+                    URL(url)
+                } catch (_: MalformedURLException) {
+                    throw Broken(Error.Failed("This address can't be used"))
+                }
+                val conn = target.openConnection() as HttpURLConnection
+                connection = conn
+                open.set(conn)
+                if (messages.isOver) return@work
+                conn.begin(target, cookies, quiet.toInt(), connect.toInt()) {
                     if (!messages.isOver) call.serverAnswered(it)
                 }
                 // It was closed before there was anything to close.
                 if (messages.isOver) return@work
+                opened = true
                 call.done(Unit)
-                InputStreamReader(connection.inputStream, Charsets.UTF_8).use(messages::read)
+                InputStreamReader(conn.inputStream, Charsets.UTF_8).use(messages::read)
                 messages.end(Error.Failed("The connection broke off"))
             } catch (error: Broken) {
+                all.remove(call.number)
                 call.fail(error.why)
             } catch (error: SocketTimeoutException) {
                 messages.end(Error.TimedOut)
             } catch (error: IOException) {
                 messages.end(Error.Failed("The connection broke off"))
             } finally {
-                connection.disconnect()
+                if (!opened) all.remove(call.number)
+                connection?.disconnect()
             }
         }
     }
@@ -70,6 +87,9 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         Cookies(cookies).of(url)?.let { setRequestProperty("Cookie", it) }
         try {
             connect()
+        } catch (error: SocketTimeoutException) {
+            report(false)
+            throw Broken(Error.TimedOut)
         } catch (error: SSLException) {
             throw Broken(Error.Failed("The connection to the server isn't safe"))
         } catch (error: IOException) {
@@ -85,7 +105,9 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         }
         if (status in 100..599) report(true)
         if (status != 200) throw Broken(Error.Failed("The server doesn't connect ($status)"))
-        if (contentType?.startsWith("text/event-stream", true) != true) throw Broken(Error.Failed("The server sends no messages here"))
+        if (contentType?.substringBefore(';')?.trim()?.equals("text/event-stream", true) != true) {
+            throw Broken(Error.Failed("The server sends no messages here"))
+        }
     }
 }
 
@@ -131,6 +153,7 @@ private class Messages(private val most: Int) {
     /** When too much waits, nothing is read, and then the server can't send any more either. */
     private fun add(message: String) = synchronized(lock) {
         while (size + message.length + EACH > most && waiting.isNotEmpty() && over == null) lock.wait()
+        if (over != null) return@synchronized
         waiting += message
         size += message.length + EACH
         asks?.let {

@@ -2021,6 +2021,43 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         folder.deleteRecursively()
     },
 
+    "http_android handles uppercase charset, SSE cleanup and missing picture cache" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        Web.answer = { asked ->
+            when (asked.path) {
+                "/upper" -> Reply(200, "Größe".toByteArray(Charsets.ISO_8859_1), listOf("Content-Type: text/plain; CHARSET=ISO-8859-1"))
+                "/fake-sse" -> Reply(200, "data: hi\n\n".toByteArray(), listOf("Content-Type: text/event-stream-other"))
+                else -> Reply(200, hills())
+            }
+        }
+        // 1) Uppercase CHARSET= parameter must be honored.
+        val page = script.ask(PageKind) { http.get(it, "https://a.example.com/upper", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap()) }!!
+        check("Größe" in page) { "expected ISO-8859-1 decoded body, got $page" }
+
+        // 2) SSE rejects non-exact media types and cleans up failed entries from `all`.
+        val lines = LinesAnswer(script.app)
+        val badSse = script.ask(Kinds.nil) { lines.open(it, "https://a.example.com/fake-sse", "", 5_000, 1L shl 20, 5_000) }
+        same("failed 4 The server sends no messages here", badSse)
+        val allField = LinesAnswer::class.java.getDeclaredField("all").apply { isAccessible = true }
+        same(0, (allField.get(lines) as Map<*, *>).size, "failed SSE open leaked map entry")
+
+        // 3) Pictures survives Android deleting the cached file while a refresh is in flight.
+        val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
+        val pictures = PicturesAnswer(script.app)
+        val url = "https://a.example.com/vanish.png"
+        val first = File(script.ask(Kinds.image) { pictures.load(it, url, 20L shl 20, 64L shl 20, 15_000, 30_000, 5, 86_400_000) }!!)
+        first.setLastModified(System.currentTimeMillis() - 2 * 86_400_000L)
+        Web.answer = {
+            // Simulate Android's cache cleaner deleting `old` right as the server answers.
+            first.delete()
+            Reply(200, byteArrayOf(9, 8, 7, 6))
+        }
+        val refreshed = File(script.ask(Kinds.image) { pictures.load(it, url, 20L shl 20, 64L shl 20, 15_000, 30_000, 5, 86_400_000) }!!)
+        check(refreshed.exists() && refreshed.readBytes().contentEquals(byteArrayOf(9, 8, 7, 6))) { "refresh failed after old deleted: $refreshed" }
+        folder.deleteRecursively()
+    },
+
     "phone: a picture from the web, a table of a page, and a text for another app" to {
         // The app has begun already, and its first request may have come before the test. So it's asked again.
         File(activity.cacheDir, "pictures").deleteRecursively()
