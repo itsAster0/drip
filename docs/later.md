@@ -127,6 +127,16 @@ them stays as it is, and nothing before them waits for them or gets another shap
 - **[More proofs](#more-proofs).** The owner put them here on 26 December 2026.
 - **[`bytes`](#bytes)**, a type for pictures, files and protocols. The owner put it here on 26 December 2026.
 
+### More for the bridge
+
+Three ideas from a look at NativeScript, which has a bridge as well. The owner hasn't decided about them.
+
+- **Classes to extend by what an app uses.** `tools/os` has a fixed list of 20 now. `drip native` could write the Kotlin for each class that a script fills in.
+  `drip release` would have to notice when an update needs one that the APK doesn't have.
+- **Libraries that aren't a part of Android.** A plugin could bring a `.jar` or `.aar`, and `drip android` write its types. Then scripts could use a library in the
+  APK over the air. Each library needs the owner's yes.
+- **What the bridge keeps**, shown to the developer: the names, their classes, and which view or event has them.
+
 ### Changing a list in place
 
 A list or map in a state or a record is copied by each change, because an `undo`, a view or another name may still have the old one. A `var` isn't.
