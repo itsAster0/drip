@@ -176,12 +176,18 @@ private val readings = Readings(
     near_cm = 5, tilt_change = 2, smoothing = 80, strength = 12, window = 400, shake_gap = 500,
 )
 
+/** `setup` puts its work into the queue of the main thread, so this waits until that is through. */
+private fun World.setUp(sensors: SensorsAnswer, readings: Readings) {
+    main { sensors.setup(readings) }
+    main { Unit }
+}
+
 val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
     "sensors_android fakes absence, bounds, throttling and removal for light, near and pressure" to {
         val script = SensorScript(this)
         val fake = FakeSensorSource()
         val sensors = SensorsAnswer(script.app, fake)
-        main { sensors.setup(readings) }
+        setUp(sensors, readings)
 
         // Absence: has returns false, listening is silent and registers nothing.
         same(false, script.askBool { sensors.has(it, Kind.Light) })
@@ -288,7 +294,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(null, fake.screenListener)
         same(5, fake.unregisterCount)
 
-        main { sensors.setup(readings.copy(light_gap = 25)) }
+        setUp(sensors, readings.copy(light_gap = 25))
         sensors.setListening("Sensors.light", true)
         fake.send(Sensor.TYPE_LIGHT, 1f)
         same("sensors.Sensors.light" to listOf(1.0), script.events.poll())
@@ -304,7 +310,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = SensorScript(this)
         val fake = FakeSensorSource()
         val sensors = SensorsAnswer(script.app, fake)
-        main { sensors.setup(readings) }
+        setUp(sensors, readings)
 
         // Absent motion sensors.
         same(false, script.askBool { sensors.has(it, Kind.Tilt) })
@@ -494,7 +500,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = SensorScript(this)
         val fake = FakeSensorSource()
         val sensors = SensorsAnswer(script.app, fake)
-        main { sensors.setup(readings) }
+        setUp(sensors, readings)
 
         // No hardware: has is false, total_steps is nil.
         same(false, script.askBool { sensors.has(it, Kind.Steps) })
@@ -604,7 +610,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
     "sensors_android reads real emulator sensors across all kinds" to {
         val script = SensorScript(this)
         val sensors = SensorsAnswer(script.app)
-        main { sensors.setup(readings) }
+        setUp(sensors, readings)
         try {
             same(true, script.askBool { sensors.has(it, Kind.Light) }, "emulator has light")
             same(true, script.askBool { sensors.has(it, Kind.Near) }, "emulator has proximity")

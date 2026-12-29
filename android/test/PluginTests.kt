@@ -986,13 +986,14 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                     loads.remove("/pick-null-mime")
                     loads.start("/pick-null-mime", Secrets(emptyMap(), "", null)) { num ->
                         Load(num, "/pick-null-mime", "report.pdf", "App", "report.pdf", "https://a.example.com/r", emptyList(), emptyMap(), false, true, false, false, false, loadLimits)
+                            // At its end from the start, or Android loads it at the same time.
+                            .apply { state = State.Done; told = true }
                     }
                     val fakeLoad = loads.find("/pick-null-mime")!!
                     try {
                         loads.places.begin(fakeLoad, null)
                         loads.places.file(fakeLoad)!!.writeBytes("%PDF-1.4\n".toByteArray())
                         fakeLoad.type = null
-                        fakeLoad.state = State.Done
                         val shelfUri = loads.places.address(fakeLoad)
                         same(null, resolver.getType(shelfUri))
                         val picked = PickCopy(activity.applicationContext, limits).read(listOf(shelfUri), listOf("application/pdf")).single()
