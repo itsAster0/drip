@@ -783,6 +783,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean {
         val drag = drag ?: return false
         if (target is BoxPart) drag.asked(axes)
+        else if (target is ScrollPart) drag.askedScroll(target, axes)
         return drag.shares(axes)
     }
 

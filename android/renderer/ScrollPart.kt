@@ -396,6 +396,18 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     /** Something inside wants this direction. With nothing to scroll, this box takes no part in that, but leaves the finger to it. */
     private var asked = false
+    private var askedScroll: ScrollPart? = null
+
+    /** Whether this sideways pager or scroll (or one inside it) can still move in the direction of a finger delta [dx]. */
+    internal fun canMoveSideways(dx: Float): Boolean {
+        if (!across) return false
+        val minOffset = if (places.isNotEmpty()) Math.round(places.first()).coerceIn(0, range) else 0
+        val maxOffset = if (places.isNotEmpty()) Math.round(places.last()).coerceIn(0, range) else range
+        val selfCan = maxOffset > minOffset && (if (dx < 0f) offset < maxOffset else offset > minOffset)
+        if (selfCan) return true
+        val inner = askedScroll
+        return asked && (inner == null || inner.canMoveSideways(dx))
+    }
 
     // Plain boxes can disappear from the view tree. Match each visible part to the nearest page centre.
     private fun pageOf(child: View) = places.next((child.left + child.right - width) / 2f, 0f, 0f)
@@ -430,6 +442,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         letGo = false
         userTook = true
         asked = false
+        askedScroll = null
         finger = event.getPointerId(0)
         last = position(event)
         startX = event.screenX(finger)
@@ -649,6 +662,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         glides = false
         scroller.abortAnimation()
         asked = true
+        askedScroll = target as? ScrollPart
         return range > 0
     }
 
@@ -659,6 +673,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     override fun onStopNestedScroll(target: View) {
         super.onStopNestedScroll(target)
+        askedScroll = null
         stopNestedScroll()
     }
 
@@ -803,6 +818,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         glides = false
         byX = 0
         byY = 0
+        asked = false
+        askedScroll = null
         scrollTo(0, 0)
         told = 0
         settled = 0

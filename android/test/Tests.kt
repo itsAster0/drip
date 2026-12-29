@@ -1533,6 +1533,157 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "pager inside sideways drag gets the finger until its end" to {
+        fun dragCount(node: Int) = events.count { it.startsWith("drag $node ") }
+        // 1. Pager inside plain drag(.Sideways) without rest.
+        show {
+            box(0, 1, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(1, 4)
+            make(2, Writer.SCROLL).put(1, 2, 0).place(2, 100, 100, 800, 600).scroll(2, true, 2400, 600)
+            box(2, 3, 0, 0, 0, 800, 600, filled(RED)).hears(3, 1)
+            box(2, 4, 1, 800, 0, 800, 600, filled(GREEN)).hears(4, 1)
+            box(2, 5, 2, 1600, 0, 800, 600, filled(BLUE)).hears(5, 1)
+            rest(2, listOf(0f, 800f, 1600f), 0)
+        }
+        // Page 0 -> Page 1 with a slow swipe left: inner pager takes it, outer drag gets nothing.
+        events.clear()
+        down(750, 600)
+        move(750, 600, 250, 600, steps = 15, rest = true)
+        up(250, 600)
+        until("pager at page 1") { find(2)!!.scrollX == 800 }
+        same(0, dragCount(1), "outer drag stayed quiet on slow swipe left from page 0")
+
+        // Page 1 -> Page 2 with a fast swipe left: inner pager takes it.
+        events.clear()
+        down(750, 600)
+        move(750, 600, 250, 600, steps = 3, rest = false)
+        up(250, 600)
+        until("pager at page 2") { find(2)!!.scrollX == 1600 }
+        same(0, dragCount(1), "outer drag stayed quiet on fast swipe left from page 1")
+
+        // At page 2 (end), swiping left goes to outer drag(.Sideways).
+        events.clear()
+        drag(750, 600, 250, 600)
+        check(dragCount(1) > 0) { "outer drag did not get swipe left at pager end" }
+        same(1600, main { find(2)!!.scrollX }, "pager stayed at page 2")
+
+        // Page 2 -> Page 1 with a slightly slanted (15 deg) swipe right: inner pager takes it.
+        events.clear()
+        down(250, 560)
+        move(250, 560, 750, 690, steps = 10, rest = true)
+        up(750, 690)
+        until("pager back at page 1") { find(2)!!.scrollX == 800 }
+        same(0, dragCount(1), "outer drag stayed quiet on slanted swipe right from page 2")
+
+        // Page 1 -> Page 0 with a fast swipe right.
+        events.clear()
+        down(250, 600)
+        move(250, 600, 750, 600, steps = 3, rest = false)
+        up(750, 600)
+        until("pager back at page 0") { find(2)!!.scrollX == 0 }
+        same(0, dragCount(1), "outer drag stayed quiet on fast swipe right from page 1")
+
+        // At page 0 (start), swiping right goes to outer drag(.Sideways).
+        events.clear()
+        drag(250, 600, 750, 600)
+        check(dragCount(1) > 0) { "outer drag did not get swipe right at pager start" }
+        same(0, main { find(2)!!.scrollX }, "pager stayed at page 0")
+
+        // 2. Pager inside drag(.Sideways, rest: [-400, 0, 400]) (hears DRAG_ACROSS | AFTER_SCROLLS = 36).
+        show {
+            hears(1, 36)
+            rest(1, listOf(-400f, 0f, 400f), 1)
+        }
+        events.clear()
+        drag(750, 600, 250, 600)
+        until("rest-wrapped pager turned to page 1") { find(2)!!.scrollX == 800 }
+        same(0, dragCount(1), "outer rest drag must not steal swipe left while pager can turn")
+        drag(250, 600, 750, 600)
+        until("rest-wrapped pager returned to page 0") { find(2)!!.scrollX == 0 }
+        events.clear()
+        drag(250, 600, 750, 600)
+        check(dragCount(1) > 0) { "outer rest drag did not take swipe right at pager start" }
+
+        // 3. Plain sideways scroll inside drag(.Sideways).
+        show {
+            drop(1)
+            box(0, 10, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(10, 4)
+            make(11, Writer.SCROLL).put(10, 11, 0).place(11, 100, 100, 800, 600).scroll(11, true, 1600, 600)
+            box(11, 12, 0, 0, 0, 1600, 600, filled(GREEN)).hears(12, 1)
+        }
+        // At scrollX == 0: swipe right goes to outer drag; swipe left scrolls inner.
+        events.clear()
+        drag(250, 600, 750, 600)
+        check(dragCount(10) > 0) { "outer drag did not get swipe right at sideways scroll start" }
+        events.clear()
+        drag(750, 600, 250, 600)
+        check(main { find(11)!!.scrollX } > 200) { "sideways scroll did not scroll left" }
+        same(0, dragCount(10), "outer drag stole swipe left from sideways scroll")
+        // Reach the end of sideways scroll, then swipe left goes to outer drag.
+        show { scrollTo(11, 800, 0, false) }
+        events.clear()
+        drag(750, 600, 250, 600)
+        check(dragCount(10) > 0) { "outer drag did not get swipe left at sideways scroll end" }
+        // Swipe right from end scrolls inner back.
+        events.clear()
+        drag(250, 600, 750, 600)
+        check(main { find(11)!!.scrollX } < 600) { "sideways scroll did not scroll right from end" }
+        same(0, dragCount(10), "outer drag stole swipe right from sideways scroll")
+    },
+
+    "mirrored: pager and sideways scroll inside sideways drag in right-to-left" to {
+        fun dragCount(node: Int) = events.count { it.startsWith("drag $node ") }
+        // In RTL, page 0 sits at scrollX == range (1600) and turning forward moves right (scrollX decreases).
+        show {
+            box(0, 1, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(1, 4)
+            make(2, Writer.SCROLL).put(1, 2, 0).place(2, 100, 100, 800, 600).scroll(2, true, 2400, 600)
+            box(2, 3, 0, 1600, 0, 800, 600, filled(RED)).hears(3, 1)
+            box(2, 4, 1, 800, 0, 800, 600, filled(GREEN)).hears(4, 1)
+            box(2, 5, 2, 0, 0, 800, 600, filled(BLUE)).hears(5, 1)
+            rest(2, listOf(0f, 800f, 1600f), 2)
+        }
+        same(1600, main { find(2)!!.scrollX }, "RTL pager starts at right edge")
+        // At RTL start (scrollX == 1600), swiping left goes to outer drag.
+        events.clear()
+        drag(750, 600, 250, 600)
+        check(dragCount(1) > 0) { "RTL outer drag did not get swipe left at start" }
+        same(1600, main { find(2)!!.scrollX }, "RTL pager stayed at start")
+        // Swiping right turns forward to middle page (scrollX == 800).
+        events.clear()
+        drag(250, 600, 750, 600)
+        until("RTL pager turned to middle") { find(2)!!.scrollX == 800 }
+        same(0, dragCount(1), "RTL outer drag stole forward swipe")
+        // Fast swipe right reaches RTL end (scrollX == 0).
+        events.clear()
+        down(250, 600)
+        move(250, 600, 750, 600, steps = 3, rest = false)
+        up(750, 600)
+        until("RTL pager turned to last page") { find(2)!!.scrollX == 0 }
+        same(0, dragCount(1), "RTL outer drag stole fast forward swipe")
+        // At RTL end (scrollX == 0), swiping right goes to outer drag.
+        events.clear()
+        drag(250, 600, 750, 600)
+        check(dragCount(1) > 0) { "RTL outer drag did not get swipe right at end" }
+        // Swiping left goes back to middle page.
+        events.clear()
+        drag(750, 600, 250, 600)
+        until("RTL pager returned to middle") { find(2)!!.scrollX == 800 }
+        same(0, dragCount(1), "RTL outer drag stole backward swipe")
+        // Sideways scroll in RTL starting at scrollX == 800.
+        show {
+            drop(1)
+            box(0, 10, 0, 0, 200, 1000, 1200, filled(BLUE)).hears(10, 4)
+            make(11, Writer.SCROLL).put(10, 11, 0).place(11, 100, 100, 800, 600).scroll(11, true, 1600, 600).scrollTo(11, 800, 0, false)
+            box(11, 12, 0, 0, 0, 1600, 600, filled(GREEN)).hears(12, 1)
+        }
+        events.clear()
+        drag(750, 600, 250, 600)
+        check(dragCount(10) > 0) { "RTL outer drag did not get swipe left at scroll start" }
+        events.clear()
+        drag(250, 600, 750, 600)
+        check(main { find(11)!!.scrollX } < 600) { "RTL sideways scroll did not scroll right" }
+        same(0, dragCount(10), "RTL outer drag stole scroll right")
+    },
+
     "back" to {
         show { takesBack(true) }
         key(KeyEvent.KEYCODE_BACK)

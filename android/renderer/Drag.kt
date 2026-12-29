@@ -51,11 +51,20 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     /** A drag inside hears the same way. The innermost goes first, as with scrolls. */
     private var leaves = false
 
+    /** A sideways pager or scroll inside gets the finger while it can still move that way. */
+    private var sidewaysScroll: ScrollPart? = null
+
     /** Something inside asks before a finger moves, after this one has seen it. */
     fun asked(axes: Int) {
         val own = (if (this.axes and DRAG_ACROSS != 0) View.SCROLL_AXIS_HORIZONTAL else 0) or
             (if (this.axes and DRAG_DOWN != 0) View.SCROLL_AXIS_VERTICAL else 0)
         if (axes and own != 0) leaves = true
+    }
+
+    fun askedScroll(scroll: ScrollPart, axes: Int) {
+        if (this.axes and DRAG_ACROSS != 0 && axes and View.SCROLL_AXIS_HORIZONTAL != 0 && scroll.sideways) {
+            sidewaysScroll = scroll
+        }
     }
 
     private fun put(newX: Float, newY: Float) {
@@ -112,6 +121,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
 
     fun stop() {
         goes = false
+        sidewaysScroll = null
         backX.stop()
         backY.stop()
         put(0f, 0f)
@@ -126,6 +136,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 speed?.recycle()
                 speed = VelocityTracker.obtain()
                 leaves = false
+                sidewaysScroll = null
                 backX.hold()
                 backY.hold()
                 fromX = x
@@ -151,7 +162,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
             MotionEvent.ACTION_MOVE -> if (on) {
                 carry(event)
                 tell(1, event)
-            } else if (box.nestedScrollAxes == 0 && !leaves && passed(event)) {
+            } else if (!leaves && canIntercept(event)) {
                 backX.stop()
                 backY.stop()
                 on = true
@@ -180,6 +191,19 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         startY = event.screenY(finger)
     }
 
+    private fun canIntercept(event: MotionEvent): Boolean {
+        if (!passed(event)) return false
+        val dx = event.screenX(finger) - startX
+        val dy = event.screenY(finger) - startY
+        val horizontal = axes and DRAG_ACROSS != 0 && abs(dx) > slop && abs(dx) >= abs(dy)
+        if (horizontal) {
+            val scroll = sidewaysScroll
+            if (scroll != null) return !scroll.canMoveSideways(dx)
+            return (box.nestedScrollAxes and View.SCROLL_AXIS_HORIZONTAL) == 0
+        }
+        return (box.nestedScrollAxes and View.SCROLL_AXIS_VERTICAL) == 0
+    }
+
     private fun passed(event: MotionEvent): Boolean {
         val x = abs(event.screenX(finger) - startX)
         val y = abs(event.screenY(finger) - startY)
@@ -190,6 +214,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private fun end(state: Int, event: MotionEvent) {
         val was = on
         on = false
+        sidewaysScroll = null
         if (was) {
             tell(state, event)
             if (state == 3) settle(0f, 0f, released = false) else settle(speedX(), speedY())
@@ -252,8 +277,8 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
 
     /** A sheet that isn't all the way open goes there before the list in it moves. */
     fun before(x: Int, y: Int, used: IntArray) {
-        val by = if (across) x else y
-        if (by > 0) used[if (across) 0 else 1] = give(by)
+        if (across) return
+        if (y > 0) used[1] = give(y)
     }
 
     fun after(x: Int, y: Int) {
