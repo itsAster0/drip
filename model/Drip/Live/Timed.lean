@@ -49,12 +49,14 @@ structure Timed where
   due : Option Int := some 0
   /-- There can be more places for inputs than are kept. -/
   crowded : Bool := false
+  /-- Where the random waits come from. An app gives another first value. -/
+  jitter : UInt64 := 0x517cc1b727220a95
   deriving Repr
 
 /-- How many places for inputs stay when no screen shows them -/
 def kept : Nat := 32
 
-/-- How long it waits after so many failures, in milliseconds -/
+/-- How long it waits at most after so many failures, in milliseconds -/
 def wait (tries : Nat) : Int := min (2000 * 2 ^ min (tries - 1) 20 : Nat) 300000
 
 /-- A shorter `fresh for` or `keep for` would fetch without an end. -/
@@ -109,16 +111,32 @@ def begins (scope kind : Nat) : Timed :=
     s.1 = kind && !(k.all.any fun t => t.job = .on s.2 && t.scopes.head? = some scope) && !a.queue.contains (scope, s.2)
   { a with queue := a.queue ++ new.map fun s => (scope, s.2) }
 
+/-- The next random number, by SplitMix64 -/
+def rolls : Timed := { a with jitter := a.jitter + 0x9e3779b97f4a7c15 }
+
+def bits : UInt64 :=
+  let x := a.jitter
+  let x := (x ^^^ (x >>> 30)) * 0xbf58476d1ce4e5b9
+  let x := (x ^^^ (x >>> 27)) * 0x94d049bb133111eb
+  x ^^^ (x >>> 31)
+
+/-- How long it waits after so many failures: something between half of `wait` and all of it, so phones don't all come back at once -/
+def delay (tries : Nat) : Int :=
+  let half := wait tries / 2
+  half + (a.bits.toNat : Int) % (wait tries - half + 1)
+
 /-- A fetch didn't work out. -/
 def misses (scope : Nat) (s : Source) : Timed :=
   let p := a.place scope s.name
-  a.keep { p with tries := p.tries + 1, again := a.now + wait (p.tries + 1) }
+  let a := a.rolls
+  a.keep { p with tries := p.tries + 1, again := a.now + a.delay (p.tries + 1) }
 
 /-- A fetch brought a value. -/
 def arrives (scope : Nat) (s : Source) : Timed :=
   let p := a.place scope s.name
   -- The first time it's fetched again right away. A fetch that always does this must not go on without an end.
-  let again := if !p.expired then 0 else if p.tries > 0 then a.now + wait p.tries else p.again
+  let a := if p.expired && 0 < p.tries then a.rolls else a
+  let again := if !p.expired then 0 else if 0 < p.tries then a.now + a.delay p.tries else p.again
   let tries := if p.expired then p.tries + 1 else 0
   let a := a.keep { p with fetched := true, expired := false, tries, again }
   (a.put scope s.updated a.now).put scope s.old (if p.expired then 1 else 0)

@@ -190,6 +190,7 @@ what is typed stay, and tasks that wait are stopped.
 | With cleanup or without it, the outside sees the same | `cleanup_unseen` |
 | All of this is true with the time too, whatever comes from outside. An `after` or `every` never runs twice at once in a scope | `alive_reached` `one_on` |
 | The engine fetches by itself only what a screen shows right now, that has nothing or something old, and that has waited after a failure. Only a fetch that a new version stopped begins again without that | `look_begins` |
+| After a failure it waits a random time, at least half of the full wait and never longer than that | `delay_between` |
 | All of this is true with pages too | `lives_reached` |
 | When everything waits, the page is open for each task that waits for one. So no asker is forgotten | `asker_has_page` |
 | After drawing, somebody waits for each question that is open | `question_has_asker` |

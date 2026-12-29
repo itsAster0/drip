@@ -22,6 +22,13 @@ theorem Goes.fold {f : Timed → α → Timed} (h : ∀ a x, Goes a (f a x)) (l 
   | nil => exact .rfl
   | cons x rest ih => exact (h a x).trans (ih _)
 
+theorem jitter_engine (a : Timed) (jitter : UInt64) : { a with jitter }.engine = a.engine := rfl
+
+theorem rolls_engine (a : Timed) : a.rolls.engine = a.engine := jitter_engine a _
+
+-- Lean would count up to the large number in it.
+seal rolls
+
 theorem keep_engine (a : Timed) (p : Place) : (a.keep p).engine = a.engine := rfl
 
 theorem touch_engine (a : Timed) (t : Touch) : (a.touch t).engine = a.engine := by unfold touch; split <;> rfl
@@ -37,9 +44,20 @@ theorem put_goes (a : Timed) (scope name : Nat) (n : Int) : Goes a (a.put scope 
 
 seal put
 
+/-- **After a failure it waits at least half of the full wait, and never longer than that.** -/
+theorem delay_between (a : Timed) (tries : Nat) : wait tries / 2 ≤ a.delay tries ∧ a.delay tries ≤ wait tries := by
+  have h : 0 ≤ wait tries := by unfold wait; omega
+  unfold delay
+  generalize wait tries = full at *
+  have h1 := Int.emod_nonneg (a.bits.toNat : Int) (b := full - full / 2 + 1) (by omega)
+  have h2 := Int.emod_lt_of_pos (a.bits.toNat : Int) (b := full - full / 2 + 1) (by omega)
+  simp only
+  omega
+
 theorem arrives_goes (a : Timed) (scope : Nat) (s : Source) : Goes a (a.arrives scope s) := by
   unfold arrives
-  exact (Goes.same (keep_engine _ _)).trans ((put_goes _ _ _ _).trans (put_goes _ _ _ _))
+  refine (Goes.same ?_).trans ((put_goes _ _ _ _).trans (put_goes _ _ _ _))
+  exact (keep_engine _ _).trans (by split <;> simp only [rolls_engine])
 
 theorem fetched_goes (a : Timed) (k : Control) (t : Task) (how : End) : Goes a (a.fetched k t how) := by
   unfold fetched
@@ -55,7 +73,7 @@ theorem fetched_goes (a : Timed) (k : Control) (t : Task) (how : End) : Goes a (
       · exact h
       · split
         · exact h.trans (arrives_goes _ _ _)
-        · exact h.trans (.same rfl)
+        · exact h.trans (.same ((keep_engine _ _).trans (rolls_engine _)))
 
 theorem begins_engine (a : Timed) (scope kind : Nat) : (a.begins scope kind).engine = a.engine := rfl
 
