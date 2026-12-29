@@ -1,6 +1,6 @@
 //! Follows the states of registers through a function. The rules are in the documentation of this crate.
 
-use std::collections::BTreeSet;
+use std::mem::take;
 
 use crate::check::{Rule, need};
 use crate::host::Now;
@@ -29,97 +29,167 @@ pub const NOT_OWNED: &str = "a lent list or map is changed, taken or given away"
 pub(crate) struct Flow<'a> {
     m: &'a Module,
     f: &'a Func,
-    /// Only the first instruction and those that something jumps to have an entry, once a way leads there.
-    starts: Vec<Option<Vec<State>>>,
+    room: &'a mut Room,
 }
+
+/// What a flow keeps. The next function uses the same memory, because an app has thousands of them.
+#[derive(Default)]
+pub(crate) struct Room {
+    /// For each instruction, where its states are in `starts`, counted in functions full of registers. Or one of the next two.
+    places: Vec<u32>,
+    starts: Vec<State>,
+    /// Whether the states of a place changed since a round went through it.
+    todo: Vec<bool>,
+    /// The states on the way that the flow follows, and those of a jump where they differ.
+    regs: Vec<State>,
+    there: Vec<State>,
+}
+
+/// Nothing jumps there.
+const NO_PLACE: u32 = u32::MAX;
+/// Something jumps there, but no way has led there yet.
+const NOT_YET: u32 = u32::MAX - 1;
 
 impl<'a> Flow<'a> {
     /// Or the instruction that breaks a rule, and which one.
-    pub fn new(m: &'a Module, f: &'a Func) -> Result<Flow<'a>, (usize, &'static str)> {
-        let mut target = vec![false; f.code.len()];
+    pub fn new(
+        m: &'a Module,
+        f: &'a Func,
+        room: &'a mut Room,
+    ) -> Result<Flow<'a>, (usize, &'static str)> {
+        room.places.clear();
+        room.places.resize(f.code.len(), NO_PLACE);
+        room.starts.clear();
+        room.todo.clear();
         for ins in &f.code {
             if let Some(k) = jump(ins) {
-                target[k] = true;
+                room.places[k] = NOT_YET;
             }
         }
-        let mut entry = vec![State::Unset; f.regs.len()];
-        for (state, lent) in entry.iter_mut().zip(&f.lent) {
+        let (mut regs, mut there) = (take(&mut room.regs), take(&mut room.there));
+        regs.clear();
+        regs.resize(f.regs.len(), State::Unset);
+        for (state, lent) in regs.iter_mut().zip(&f.lent) {
             *state = if *lent {
                 State::LentInput
             } else {
                 State::Owned
             };
         }
-        let mut flow = Flow {
-            m,
-            f,
-            starts: vec![None; f.code.len()],
-        };
-        let mut todo = BTreeSet::new();
-        flow.meet(0, &entry, &mut todo);
-        let mut after = 0;
-        while let Some(&from) = todo.range(after..).next().or(todo.first()) {
-            todo.remove(&from);
-            after = from + 1;
-            let mut regs = flow.starts[from].clone().expect("a way leads here");
-            for (at, target) in target.iter().enumerate().skip(from) {
-                if at != from && *target {
-                    flow.meet(at, &regs, &mut todo);
-                    break;
+        let mut flow = Flow { m, f, room };
+        flow.meet(0, &regs);
+        while flow.room.todo.contains(&true) {
+            let mut at = 0;
+            while at < f.code.len() {
+                if !flow.begins(at, &mut regs) {
+                    at += 1;
+                    continue;
                 }
-                let next = flow.step(at, &mut regs).map_err(|why| (at, why))?;
-                if let Some((k, there)) = next.jump {
-                    flow.meet(k, there.as_ref().unwrap_or(&regs), &mut todo);
-                }
-                if !next.goes_on {
-                    break;
+                loop {
+                    let next = flow.step(at, &mut regs).map_err(|why| (at, why))?;
+                    if let Some(k) = next.jump {
+                        if next.sets == Some(Way::Jumps) {
+                            there.clone_from(&regs);
+                            let a = f.code[at].a;
+                            (flow.set(&mut there, a, State::Owned)).map_err(|why| (at, why))?;
+                            flow.meet(k, &there);
+                        } else {
+                            flow.meet(k, &regs);
+                        }
+                    }
+                    if !flow
+                        .goes_on(at, &next, &mut regs)
+                        .map_err(|why| (at, why))?
+                    {
+                        at += 1;
+                        break;
+                    }
+                    at += 1;
+                    if flow.room.places[at] != NO_PLACE {
+                        flow.meet(at, &regs);
+                        break;
+                    }
                 }
             }
         }
+        (flow.room.regs, flow.room.there) = (regs, there);
         Ok(flow)
     }
 
+    /// Whether a round has to go through what begins here. Then `regs` are its states.
+    fn begins(&mut self, at: usize, regs: &mut Vec<State>) -> bool {
+        let Some(place) = self.place(at) else {
+            return false;
+        };
+        let changed = take(&mut self.room.todo[place]);
+        if changed {
+            regs.clear();
+            regs.extend_from_slice(self.states(place));
+        }
+        changed
+    }
+
+    /// The place of an instruction that a jump leads to, once a way did.
+    fn place(&self, at: usize) -> Option<usize> {
+        let place = self.room.places[at];
+        (place < NOT_YET).then_some(place as usize)
+    }
+
+    fn states(&self, place: usize) -> &[State] {
+        let len = self.f.regs.len();
+        &self.room.starts[place * len..][..len]
+    }
+
     /// One more way leads to `at`, with these states.
-    fn meet(&mut self, at: usize, regs: &[State], todo: &mut BTreeSet<usize>) {
-        let Some(old) = &mut self.starts[at] else {
-            self.starts[at] = Some(regs.to_vec());
-            todo.insert(at);
+    fn meet(&mut self, at: usize, regs: &[State]) {
+        let Some(place) = self.place(at) else {
+            self.room.places[at] = fits!(self.room.todo.len(), u32);
+            self.room.starts.extend_from_slice(regs);
+            self.room.todo.push(true);
             return;
         };
         let mut changed = false;
+        let old = &mut self.room.starts[place * regs.len()..][..regs.len()];
         for (old, new) in old.iter_mut().zip(regs) {
             if *old != *new && *old != State::Unset {
                 *old = State::Unset;
                 changed = true;
             }
         }
-        if changed {
-            todo.insert(at);
-        }
+        self.room.todo[place] |= changed;
     }
 
     /// The states before the instruction `at`. All are `Unset` when no way leads there.
     pub fn before(&self, at: usize) -> Vec<State> {
         let nothing = || vec![State::Unset; self.f.regs.len()];
-        // Without an entry in between, only going on leads from there to `at`.
-        let Some(from) = (0..=at).rev().find(|&i| self.starts[i].is_some()) else {
+        // Without a place in between, only going on leads from there to `at`.
+        let Some((from, place)) = (0..=at).rev().find_map(|i| Some((i, self.place(i)?))) else {
             return nothing();
         };
-        let mut regs = self.starts[from].clone().expect("it was just found");
+        let mut regs = self.states(place).to_vec();
         for i in from..at {
-            let next = self.step(i, &mut regs).expect("the function was accepted");
-            if !next.goes_on {
+            let next = self.step(i, &mut regs);
+            let goes_on = next.and_then(|next| self.goes_on(i, &next, &mut regs));
+            if !goes_on.expect("the function was accepted") {
                 return nothing();
             }
         }
         regs
     }
 
-    /// Checks what the instruction needs, and changes `regs` to what it leaves for the one after it.
+    /// Whether the instruction after `at` comes next. `regs` get what `at` only sets on that way.
+    fn goes_on(&self, at: usize, next: &Next, regs: &mut [State]) -> Rule<bool> {
+        if next.sets == Some(Way::GoesOn) {
+            self.set(regs, self.f.code[at].a, State::Owned)?;
+        }
+        Ok(next.goes_on)
+    }
+
+    /// Checks what the instruction needs, and changes `regs` to what it leaves on every way after it.
     fn step(&self, at: usize, regs: &mut [State]) -> Rule<Next> {
         let ins = self.f.code[at];
         let Ins { op, a, b, c, k } = ins;
-        let mut there = None;
+        let mut sets = None;
         // Where its row starts, and what goes where when it only moves something.
         let row = ins.row().unwrap_or(0);
         let (to, from) = ins.moves().unwrap_or((0, 0));
@@ -213,14 +283,11 @@ impl<'a> Flow<'a> {
                 if op != Op::JumpNil {
                     read(regs, &[c])?;
                 }
-                there = Some(regs.to_vec());
-                self.set(regs, a, State::Owned)?;
+                sets = Some(Way::GoesOn);
             }
             Op::Each => {
                 read(regs, &[b, c])?;
-                let mut item = regs.to_vec();
-                self.set(&mut item, a, State::Owned)?;
-                there = Some(item);
+                sets = Some(Way::Jumps);
             }
 
             Op::Push | Op::RemoveL | Op::RemoveM => {
@@ -318,7 +385,8 @@ impl<'a> Flow<'a> {
             }
         }
         Ok(Next {
-            jump: jump(&ins).map(|k| (k, there)),
+            jump: jump(&ins),
+            sets,
             goes_on: !matches!(op, Op::Jump | Op::Back | Op::Ret | Op::Stop | Op::Quit),
         })
     }
@@ -364,9 +432,16 @@ impl<'a> Flow<'a> {
 
 /// Where an instruction leads.
 struct Next {
-    /// The place, and the states there when they aren't the same as for the next instruction.
-    jump: Option<(usize, Option<Vec<State>>)>,
+    jump: Option<usize>,
     goes_on: bool,
+    /// `a` is set on this way only.
+    sets: Option<Way>,
+}
+
+#[derive(PartialEq, Eq)]
+enum Way {
+    Jumps,
+    GoesOn,
 }
 
 pub const NOT_SET: &str = "a register isn't set on every way here";

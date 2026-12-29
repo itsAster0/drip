@@ -1,10 +1,13 @@
 use crate::host::Now;
-use crate::states::{Flow, State, give_away};
+use crate::states::{Flow, Room, State, give_away};
 use crate::{
     Effect, Exported, Func, Given, Ins, Is, Module, Of, Op, REGISTERS, Scope, ScopeState, Shape,
     Source, Start, Tell, To, Type, Values, Was,
 };
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 
 /// A module that `check` accepted. Only `check` makes one, so the interpreter can rely on it. Nobody can change it:
 ///
@@ -39,7 +42,8 @@ impl Checked {
 
     /// The state of each register before the instruction `at` of function `func`. `Unset` for all when no way leads there.
     pub fn states(&self, func: usize, at: usize) -> Vec<State> {
-        let flow = Flow::new(&self.0, &self.0.funcs[func]);
+        let mut room = Room::default();
+        let flow = Flow::new(&self.0, &self.0.funcs[func], &mut room);
         flow.expect("the function was accepted").before(at)
     }
 
@@ -165,14 +169,61 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     for (at, parts) in module.groups.iter().enumerate() {
         group(&module, parts).map_err(refused(0, at))?;
     }
-    for (func, f) in module.funcs.iter().enumerate() {
-        for (at, ins) in f.code.iter().enumerate() {
-            let place = Place { m: &module, f, at };
-            place.ins(*ins).map_err(refused(func, at))?;
-        }
-        Flow::new(&module, f).map_err(|(at, why)| refused(func, at)(why))?;
-    }
+    let all: usize = module.funcs.iter().map(|f| f.code.len()).sum();
+    let cores = || thread::available_parallelism().map_or(1, usize::from);
+    let threads = if all < LARGE { 1 } else { cores().min(4) };
+    code(&module, threads)?;
     Ok(Checked(module))
+}
+
+/// So many instructions are worth more than one thread: they take about a millisecond.
+const LARGE: usize = 20_000;
+
+/// The code of all functions. No function depends on the code of another one, so threads share them, and an app starts sooner. The refusal is the
+/// first one, however many there are.
+fn code(module: &Module, threads: usize) -> Result<(), Refused> {
+    /// How many functions a thread takes at a time.
+    const SOME: usize = 64;
+    let next = AtomicUsize::new(0);
+    let first: Mutex<Option<Refused>> = Mutex::new(None);
+    let work = || {
+        let mut room = Room::default();
+        loop {
+            let from = next.fetch_add(SOME, Ordering::Relaxed);
+            let Some(funcs) = module.funcs.get(from..) else {
+                return;
+            };
+            for (func, f) in (from..).zip(funcs.iter().take(SOME)) {
+                if let Err((at, why)) = body(module, f, &mut room) {
+                    // All functions before this one are taken already, and whoever took them goes through them to the end.
+                    next.store(module.funcs.len(), Ordering::Relaxed);
+                    let mut first = first.lock().unwrap_or_else(PoisonError::into_inner);
+                    if first.as_ref().is_none_or(|it| func < it.func) {
+                        *first = Some(Refused { func, at, why });
+                    }
+                    return;
+                }
+            }
+        }
+    };
+    thread::scope(|scope| {
+        for _ in 1..threads {
+            // Without one more thread the others do it all.
+            let _ = thread::Builder::new().spawn_scoped(scope, work);
+        }
+        work();
+    });
+    let first = first.into_inner().unwrap_or_else(PoisonError::into_inner);
+    first.map_or(Ok(()), Err)
+}
+
+/// The code of one function, or the instruction that breaks a rule, and which one.
+fn body(module: &Module, f: &Func, room: &mut Room) -> Result<(), (usize, &'static str)> {
+    for (at, ins) in f.code.iter().enumerate() {
+        let place = Place { m: module, f, at };
+        place.ins(*ins).map_err(|why| (at, why))?;
+    }
+    Flow::new(module, f, room).map(|_| ())
 }
 
 pub(crate) fn need(ok: bool, why: &'static str) -> Rule {
@@ -2009,6 +2060,36 @@ mod tests {
         assert!(check(with(vec![0; 256])).is_ok());
         assert_eq!(why(with(vec![0; 257])), "a record has more than 256 fields");
         assert_eq!(why(with(vec![0, 1])), "a field has an unknown type");
+    }
+
+    /// Whoever finds it, the answer is the first one. So a phone and a computer say the same.
+    #[test]
+    fn threads_refuse_the_same_as_one() {
+        let one = |k| Func {
+            code: vec![ins(Op::Int, 0, 0, 0, 0), ins(Op::Ret, 0, 0, 0, k)],
+            ..only(&[], &[])
+        };
+        let mut m = Module {
+            types: vec![Type::Int],
+            ..Module::default()
+        };
+        m.funcs = (0..if cfg!(miri) { 200 } else { 2_000 })
+            .map(|_| Func {
+                regs: vec![0],
+                ..one(0)
+            })
+            .collect();
+        for threads in [1, 2, 4, 9] {
+            assert_eq!(code(&m, threads), Ok(()));
+        }
+        // Each of these reads what isn't set.
+        for func in [70, 71, 130, m.funcs.len() - 1] {
+            m.funcs[func].code[0] = ins(Op::AddI, 0, 0, 0, 0);
+        }
+        for threads in [1, 2, 4, 9] {
+            let refused = code(&m, threads).unwrap_err();
+            assert_eq!((refused.func, refused.at), (70, 0));
+        }
     }
 
     #[test]
