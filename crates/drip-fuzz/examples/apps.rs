@@ -29,21 +29,31 @@ struct Listener<'a, E> {
     changes: &'a mut Vec<(Cell, u64)>,
     /// Each answer of `current`: around, kind, scope
     currents: RefCell<Vec<[u64; 3]>>,
-    /// What it told, as an effect and its inputs
-    told: Vec<(u32, Vec<String>)>,
+    /// What it told, as the name of who hears it, and its inputs by their numbers
+    told: Vec<(u32, Vec<(u16, Said)>)>,
+}
+
+enum Said {
+    Shown(String),
+    /// The start with this name
+    Start(u32),
 }
 
 impl<E: Engine> Hears for Listener<'_, E> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = (u16, Told<'_>)>) {
-        let inputs = inputs.map(|(_, input)| match input {
+        let shown = |input: Told<'_>| match input {
             Told::Nil => text(&Value::Nil),
             Told::Int(n) => text(&Value::Int(n)),
             Told::Num(x) => text(&Value::Num(x)),
             Told::Bool(b) => text(&Value::Bool(b)),
             Told::Text(it) => text(&Value::Text(it.into())),
-            Told::Start(name) => text(&Value::Int(name.into())),
-            Told::Nums(nums) => format!("{nums:?}"),
+            Told::Start(_) => unreachable!("only the interpreter knows the name"),
+            Told::Nums(_) => unreachable!("no effect here has a name of the engine"),
             Told::Held(_) => "held".into(),
+        };
+        let inputs = inputs.map(|(at, input)| match input {
+            Told::Start(name) => (at, Said::Start(name)),
+            input => (at, Said::Shown(shown(input))),
         });
         self.told.push((effect, inputs.collect()));
     }
@@ -144,7 +154,16 @@ impl Recorder {
         let gave = run(&mut self.vm, &mut listener);
         let (currents, told) = (listener.currents.into_inner(), listener.told);
         for (effect, inputs) in told {
-            let line = format!("tells {} {}", self.vm.text(effect), inputs.join(" "));
+            let mut line = format!("tells {}", self.vm.text(effect));
+            for (at, said) in inputs {
+                let said = match said {
+                    Said::Shown(it) => it,
+                    Said::Start(name) => {
+                        format!("start {}", text(&Value::Text(self.vm.text(name).into())))
+                    }
+                };
+                write!(line, " {at}={said}").expect("a String has room");
+            }
             self.show(line);
         }
         self.number(currents.len() as u64);

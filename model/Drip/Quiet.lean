@@ -4,14 +4,15 @@ import Drip.Proof
 `Call`, but not of a `CallF`: which function runs is only known then. So the interpreter looks at it.
 
 `quiet_good` says that this is enough: in a module that passes the check such a run never waits for an answer, never sets a state,
-closes nothing and takes nothing back. It can only open one of many scopes, which changes nothing that others hold. -/
+closes nothing and takes nothing back. It can only open one of many scopes, or tell something and go on. Both change nothing that
+others hold. -/
 
 namespace Drip
 
 /-- No function that runs or waits may pause or set. -/
 def Quiet (s : State) : Prop := s.quiet = true ∧ s.func.does = false ∧ ∀ w ∈ s.stack, w.func.does = false
 
-/-- `P` holds for the result, or it ends without a word to the engine, but for opening a scope. -/
+/-- `P` holds for the result, or it ends without asking the engine for anything but to open a scope. -/
 def Tame (P : α → Prop) : Run α → Prop
   | .ok a => P a
   | .error (.rest what _) => ∃ k inputs, what = .asks .Open k inputs
@@ -68,6 +69,9 @@ theorem reads_field : Reads (Module.field m s types k v) := by
   · exact reads_need.bind fun _ _ => trivial
   · exact reads_need
   · trivial
+
+theorem reads_told : Reads (Module.told m s i) :=
+  reads_need.bind fun _ _ => reads_need.bind fun _ _ => reads_span.bind fun _ _ => reads_need
 
 theorem reads_fold {f : β → α → Run β} (h : ∀ b a, Reads (f b a)) (xs : List α) (b : β) : Reads (xs.foldlM f b) := by
   induction xs generalizing b with
@@ -170,11 +174,7 @@ theorem quiet_step (g : Good m last s) (hq : Quiet s) :
     · trivial
     · next f rest e =>
       exact ⟨⟨hquiet, hstack f (e ▸ .head _), fun w hw => hstack w (e ▸ .tail _ hw)⟩, rfl⟩
-  case Ask =>
-    simp only [hpauses, Bool.false_or, Bool.and_eq_true] at hc
-    refine near ((beside_steps here).bind fun s' hs' => reads_need.bind fun row _ => reads_span.bind fun vs _ => ?_)
-    simp only [decide_true, Bool.true_and, hc.2, ite_true]
-    exact beside_answer hs'
+  case Tell => exact near ((beside_steps here).bind fun _ h => reads_told.bind fun _ _ => beside_answer h)
   case Open =>
     refine near ((beside_steps here).bind fun s' hs' => reads_need.bind fun row _ => reads_need.bind fun _ _ => reads_span.bind fun vs _ => ?_)
     split
@@ -182,7 +182,7 @@ theorem quiet_step (g : Good m last s) (hq : Quiet s) :
     · split
       · exact reads_use.bind fun _ _ => ⟨_, _, rfl⟩
       · trivial
-  case SetS | AddF | AddS | Close | Undo | Quit | Single | Together | Forget => simp [hpauses, hsets] at hc
+  case SetS | AddF | AddS | Close | Undo | Quit | Ask | Single | Together | Forget => simp [hpauses, hsets] at hc
   all_goals exact near (by stays)
 
 /-- **A quiet run of a module that passes the check never pauses but to open a scope, and changes no state.** -/

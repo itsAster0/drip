@@ -39,7 +39,9 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
   is set, and each field, item and key, holds a value of its type (`set_holds`).
 - So a module that passes the check never ends in `wrong` (`never_wrong`): it never reads a register that holds nothing, or a
   value of another type. The results are as many as the function promised, and of those types (`results_good`).
-- An `Ask` of an effect that tells is no pause here either: the run goes on in the same step.
+- `Tell` is no pause: the run goes on in the same step, and its row is unset after it. Whoever hears it gets every input of the table, in
+  order, and each has its type, whether it's there each time or comes from a register (`told_good`). What a start is told is all that its
+  function takes after its scope, but for the number for the engine (`told_start`).
 - `Now` reads what the phone says. Nothing is assumed about its clock and its random numbers but their types.
 - That includes calls of functions that are values: the called one is always in the table of its type and gets inputs of its types.
 
@@ -49,7 +51,7 @@ What gives a state its first value or a list its order may do nothing that other
 doesn't say it of a `CallF`, because which function runs is only known then. The interpreter looks at it there.
 
 - **Such a run never waits for an answer, sets no state, closes no scope and takes nothing back** (`quiet_good`), in every module that passes the check.
-  It can only open one of many scopes.
+  It can only open one of many scopes, or tell something and go on.
 
 ## Proved, for tasks that wait and for several versions
 
@@ -116,7 +118,9 @@ optional values.
   How the engine writes a value isn't here.
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.
-- For `GetS`, `SetS`, `Ask`, `Single` and `Together`, only that marking the lists and maps that they pass on is enough, not that each of them does it.
+- What a `Tell` for a plugin copies. In Rust, more than 100 values inside each other are `Bug::Depth` there, and too many copies are
+  `Bug::Copies`. The model goes on, and the random apps tell no plugin.
+- For `GetS`, `SetS`, `Ask`, `Tell`, `Single` and `Together`, only that marking the lists and maps that they pass on is enough, not that each of them does it.
 - That Rust sets each mark and looks at it. Random modules test that: with one of eight such places in Rust broken, at least 55 of 100,000 gave
   another answer, or the interpreter crashed. So the random modules have enough maps and records as they are.
 - That what an engine does is always a `Move`. `drip-model apps` looks at each call

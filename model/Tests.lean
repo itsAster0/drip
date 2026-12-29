@@ -55,9 +55,26 @@ def Drip.Of.bytes : Of → ByteArray
   | .scope kind => number 1 0 ++ number 4 kind.toNat
   | .state k => number 1 1 ++ number 4 k.toNat
 
+def Drip.Tell.bytes (t : Tell) : ByteArray :=
+  (match t.to with
+    | .effect k => number 1 0 ++ number 4 k.toNat
+    | .start k => number 1 1 ++ number 4 k.toNat)
+  ++ many t.inputs fun x => number 2 x.number.toNat ++ number 2 x.type.toNat ++ match x.given with
+    | none => number 1 0
+    | some .zero => number 1 1
+    | some (.bool b) => number 1 (2 + b.toNat)
+    | some (.int n) =>
+      if n.toInt32.toInt64 = n then number 1 4 ++ number 4 n.toInt32.toUInt32.toNat else number 1 5 ++ number 8 n.toUInt64.toNat
+    | some (.num x) => number 1 6 ++ number 8 x.toBits.toNat
+    | some (.text k) => number 1 7 ++ number 4 k.toNat
+    | some (.start k) => number 1 8 ++ number 4 k.toNat
+
+/-- A section after a module. `more` is how many bytes it says to have besides those that it has. -/
+def section_ (tag : Nat) (body : ByteArray) (more := 0) : ByteArray := number 1 tag ++ number 4 (body.size + more) ++ body
+
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 18 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 19 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.values (fun of => text of.name ++ ids of.inputs ++ many of.lent flag ++ ids of.results
       ++ many of.cases fun c => number 4 c.func.toNat ++ given c.takes (number 2 ·.toNat))
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
@@ -66,6 +83,7 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
       ++ number 4 s.first.toNat)
     ++ many m.shapes (fun s => ids s.slots ++ s.is.bytes)
     ++ many m.effects (fun e => text e.name ++ flag e.tells ++ ids e.inputs ++ ids e.results)
+    ++ many m.tells Tell.bytes
     ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after ++ flag s.every)
     ++ many m.sources (fun s => number 4 s.fetch.toNat ++ number 4 s.value.toNat ++ number 4 s.updated.toNat
       ++ number 4 s.old.toNat ++ number 4 s.loading.toNat ++ number 4 s.error.toNat
@@ -76,10 +94,9 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
     ++ many m.texts text ++ many m.funcs Func.bytes ++ number 4 0 ++
     if m.exports.isEmpty then .empty else
-      let body := many m.exports fun e =>
+      section_ 1 <| many m.exports fun e =>
         text e.name ++ number 4 e.start.toNat ++ many e.inputs (fun p => text p.1 ++ number 2 p.2.toNat) ++
         given e.result (number 2 ·.toNat) ++ given e.error (number 2 ·.toNat)
-      number 1 2 ++ number 4 body.size ++ body
 
 /-! ## The modules -/
 
@@ -251,7 +268,7 @@ def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArra
 /-- A module whose one text has these bytes. -/
 def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
-  text.size.fold (fun j _ bytes => bytes.set! (68 + j) text[j]!) bytes
+  text.size.fold (fun j _ bytes => bytes.set! (72 + j) text[j]!) bytes
 
 def exported : Module := { base with
   shapes := #[{ slots := #[0], is := .plain "int" }]
@@ -276,8 +293,18 @@ def tests : Array (String × ByteArray) := #[
   ("refused", { exported with exports := exported.exports.modify 0 ({ · with start := 1 }) }.bytes),
   ("refused", { exported with shapes := #[{ slots := #[0], is := .plain "text" }] }.bytes),
   ("refused", { exported with effects := exported.effects.modify 0 ({ · with tells := true }) }.bytes),
-  ("none", good.bytes ++ number 1 1 ++ number 4 16 ++ number 16 0),
-  ("refused", good.bytes ++ number 1 1 ++ number 4 15 ++ number 16 0),
+  -- Sections: those from 128 on can be skipped, and no other one may be there twice or be unknown.
+  ("none", good.bytes ++ section_ 1 (number 4 0)),
+  ("none", good.bytes ++ section_ 128 (number 3 7) ++ section_ 255 .empty ++ section_ 1 (number 4 0) ++ section_ 128 .empty),
+  ("asks", exported.bytes ++ section_ 200 exported.bytes),
+  ("refused", exported.bytes ++ section_ 1 (number 4 0)),
+  ("refused", good.bytes ++ section_ 0 .empty),
+  ("refused", good.bytes ++ section_ 2 (number 4 0)),
+  ("refused", good.bytes ++ section_ 127 .empty),
+  ("refused", good.bytes ++ section_ 1 (number 5 0)),
+  ("refused", good.bytes ++ section_ 1 (number 4 0) (more := 1)),
+  ("refused", good.bytes ++ section_ 128 (number 3 7) (more := 1)),
+  ("refused", good.bytes ++ number 1 128),
   -- Whole numbers
   ("7", whole .AddI 3 4),
   ("-1", whole .SubI 3 4),
@@ -809,11 +836,28 @@ def app : Module := {
 def does (code : Array Ins) (pauses := true) (sets := true) : ByteArray :=
   { app with funcs := app.funcs.modify 0 fun f => { f with pauses, sets, code := code.push ret } }.bytes
 
-/-- The same with an effect that tells, in a function that may not pause -/
-def telling (code : Array Ins) (results : Array UInt16 := #[]) : ByteArray :=
-  { app with
-    effects := #[{ name := "show", tells := true, inputs := #[0], results }]
-    funcs := app.funcs.modify 0 fun f => { f with pauses := false, sets := false, code := code.push ret } }.bytes
+/-- The same in a function that may not pause and sets nothing, with an effect and a start that can be told this. Both take the number
+in register 1 and then the list in register 2, and what a start of a card gets comes after its scope. -/
+def telling (code : Array Ins) (tells : Array Tell) (change : Module → Module := id) : ByteArray :=
+  let first := { app.funcs[0]! with pauses := false, sets := false, regs := #[0, 0, 3, 3, 0], code := code.push ret }
+  let card : Func := { inputs := 3, lent := #[false, false, true], regs := #[2, 0, 3], inside := true, code := #[ret] }
+  (change { app with
+    effects := app.effects.push { name := "show", tells := true }
+    starts := #[{ name := "page", func := 3 }, { name := "card", func := 5 }, { name := "each", func := 6, after := true }]
+    funcs := app.funcs.setIfInBounds 0 first ++ #[card, { code := #[ret] }]
+    texts := #["a"]
+    types := app.types.push Ty.text
+    tells := tells }).bytes
+
+/-- An input that is a number, and one that is a list. Both lie in registers. -/
+def told (first : UInt16 := 1) : Array Input := #[{ number := first, type := 0 }, { number := first + 1, type := 3 }]
+
+/-- Sets the row for both. -/
+def rowOf : Array Ins := #[i .Int 1, i .NewL 2]
+
+/-- One input that is the same each time, of this type -/
+def alike (type : UInt16) (what : Given) : ByteArray :=
+  telling #[i .Tell 0] #[{ to := .effect 1, inputs := #[{ type := type, given := some what }] }]
 
 /-- A source of the app: when, old and loading come after the states of `app`, and the start of its fetch is the last one. -/
 def fetching (change : Source → Source := id) : ByteArray :=
@@ -972,11 +1016,65 @@ def asking : List (String × ByteArray) := [
   ("refused", does #[i .Int 1, i .Ask 0, i .Move 0 1]),
   ("refused", does #[i .Int 1, i .Ask 0 (k := 1)]),
   ("refused", does #[i .Int 1, i .Ask 0] (pauses := false)),
-  -- An effect that tells is no pause, and gives nothing.
-  ("asks", telling #[i .Int 1, i .Ask 0]),
-  ("refused", telling #[i .Ask 0]),
-  ("refused", telling #[i .Int 1, i .Ask 0, i .Move 0 1]),
-  ("refused", telling #[i .Int 1, i .Ask 0] #[0]),
+  -- Telling an effect: no pause, no results, and its row is unset after it.
+  ("asks", telling (rowOf.push (i .Tell 0)) #[{ to := .effect 1, inputs := told }]),
+  ("asks", telling (rowOf.push (i .Tell 0)) #[{ to := .effect 1, inputs := told 65534 }]),
+  ("asks", telling #[i .Tell 0] #[{ to := .effect 1 }]),
+  ("asks", telling #[i .Int 1, i .Tell 0 (k := 1)] #[{ to := .effect 1, inputs := told }, { to := .effect 1, inputs := #[
+    { number := 3, type := 4, given := some (.text 0) }, { number := 7, type := 0 }, { number := 300, type := 3, given := some .zero }] }]),
+  ("asks", telling #[i .NewL 2, i .Lend 1 2, i .Tell 0] #[{ to := .effect 1, inputs := #[{ type := 3 }] }]
+    fun m => { m with funcs := m.funcs.modify 0 ({ · with regs := #[0, 3, 3] }) }),
+  ("asks", telling #[i .Int 0, wide .MoveW 257 0, i .Tell 0 1, i .Move 1 0] #[{ to := .effect 1, inputs := #[{ type := 0 }] }]
+    fun m => { m with funcs := m.funcs.modify 0 ({ · with regs := .replicate 258 0 }) }),
+  ("refused", telling (rowOf ++ #[i .Tell 0, i .Move 0 1]) #[{ to := .effect 1, inputs := told }]),
+  -- Too few inputs, or one of another type in the row
+  ("refused", telling #[i .Tell 0] #[{ to := .effect 1, inputs := told }]),
+  ("refused", telling #[i .Int 1, i .Tell 0] #[{ to := .effect 1, inputs := told }]),
+  ("refused", telling (rowOf.push (i .Tell 0)) #[{ to := .effect 1, inputs := #[{ number := 1, type := 3 }, { number := 2, type := 0 }] }]),
+  ("refused", telling #[i .Tell 0 1] #[{ to := .effect 1 }]),
+  ("refused", telling #[i .Tell 0 (k := 1)] #[{ to := .effect 1 }]),
+  ("refused", telling #[i .Tell 0 (k := -1)] #[{ to := .effect 1 }]),
+  -- The table, also when nothing uses it: the order, the types, and who hears it
+  ("refused", telling #[] #[{ to := .effect 1, inputs := #[{ number := 2, type := 0 }, { number := 1, type := 3 }] }]),
+  ("refused", telling #[] #[{ to := .effect 1, inputs := #[{ number := 1, type := 0 }, { number := 1, type := 3 }] }]),
+  ("refused", telling #[] #[{ to := .effect 1, inputs := #[{ type := 9 }] }]),
+  ("refused", alike 9 .zero),
+  ("refused", telling #[] #[{ to := .effect 0 }]),
+  ("refused", telling #[] #[{ to := .effect 2 }]),
+  ("refused", telling #[i .Int 1, i .Ask 0 (k := 1)] #[]),
+  ("refused", telling #[i .Int 1, i .Ask 0 (k := 1)] #[] fun m => { m with funcs := m.funcs.modify 0 ({ · with pauses := true }) }),
+  ("refused", telling #[] #[] fun m => { m with effects := m.effects.modify 1 ({ · with inputs := #[0] }) }),
+  ("refused", telling #[] #[] fun m => { m with effects := m.effects.modify 1 ({ · with results := #[0] }) }),
+  -- What is the same each time
+  ("asks", alike 0 (.int (-3))),
+  ("asks", alike 0 (.int 2147483648)),
+  ("asks", alike 0 (.start 2)),
+  ("asks", alike 1 (.bool true)),
+  ("asks", alike 2 .zero),
+  ("asks", alike 4 (.text 0)),
+  ("refused", alike 1 (.int 0)),
+  ("refused", alike 0 (.num 1.5)),
+  ("refused", alike 0 (.bool false)),
+  ("refused", alike 0 (.text 0)),
+  ("refused", alike 1 (.start 0)),
+  ("refused", alike 4 (.text 1)),
+  ("refused", alike 0 (.start 3)),
+  -- Telling a start: all inputs of its function after the scope, from 1 on, and maybe a number for the engine at 0
+  ("asks", telling (rowOf.push (i .Tell 0)) #[{ to := .start 1, inputs := told }]),
+  ("asks", telling #[i .NewL 1, i .Tell 0] #[{ to := .start 1, inputs := #[{ number := 0, type := 0, given := some (.int 5) },
+    { number := 1, type := 0, given := some (.int 6) }, { number := 2, type := 3 }] }]
+    fun m => { m with funcs := m.funcs.modify 0 ({ · with regs := #[0, 3] }) }),
+  ("asks", telling #[i .Tell 0] #[{ to := .start 0 }]),
+  ("refused", telling (rowOf.push (i .Tell 0)) #[{ to := .start 1, inputs := told 2 }]),
+  ("refused", telling #[] #[{ to := .start 1, inputs := #[{ number := 1, type := 0 }, { number := 3, type := 3 }] }]),
+  ("refused", telling #[] #[{ to := .start 1, inputs := #[{ number := 1, type := 3 }, { number := 2, type := 0 }] }]),
+  ("refused", telling #[] #[{ to := .start 1, inputs := #[{ number := 1, type := 0 }] }]),
+  ("refused", telling #[] #[{ to := .start 1, inputs := told.push { number := 3, type := 0 } }]),
+  ("refused", telling #[] #[{ to := .start 1, inputs := #[{ number := 0, type := 3 }] ++ told }]),
+  ("refused", telling #[] #[{ to := .start 1, inputs := #[{ number := 0, type := 2 }] ++ told }]),
+  ("refused", telling #[] #[{ to := .start 2 }]),
+  ("refused", telling #[] #[{ to := .start 2 }] fun m => { m with starts := m.starts.modify 2 ({ · with after := false, every := true }) }),
+  ("refused", telling #[] #[{ to := .start 3 }]),
   ("asks", does #[i .Single 0]),
   ("refused", does #[i .Single 2]),
   ("refused", does #[i .Single 0] (pauses := false)),

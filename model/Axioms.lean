@@ -14,6 +14,8 @@ import Drip
 #print axioms Drip.state_read
 #print axioms Drip.state_write
 #print axioms Drip.answer_good
+#print axioms Drip.told_good
+#print axioms Drip.told_start
 #print axioms Drip.move_good
 #print axioms Drip.never_wrong_tasks
 #print axioms Drip.Saved.compare_closed

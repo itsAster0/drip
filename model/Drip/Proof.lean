@@ -774,14 +774,112 @@ theorem answer_good (g : Good m last s) (h : s.answer m results = some s')
         · exact absurd (callState_after (by have := hr.1; omega)) hj
   · cases h
 
-/-- An effect that tells gives nothing. -/
-theorem tells_nothing {k : Nat} {e : Effect} (hm : m.check = true) (h : (m.effects[k]?).any (·.tells) = true) (hr : m.effects[k]? = some e) :
-    e.results.size = 0 := by
+/-! ## Telling -/
+
+theorem tell_checked (hm : m.check = true) {k : Nat} (h : m.tells[k]? = some t) : m.checkTell t = true := by
   simp only [Module.check, Module.checkTables, Bool.and_eq_true] at hm
-  have := Array.all_eq_true_iff_forall_mem.mp hm.1.1.2.1.1.1.2 _ (Array.mem_of_getElem? hr)
-  simp only [hr, Option.any_some] at h
-  simp only [Bool.and_eq_true] at this
-  simpa [h] using this.2
+  exact Array.all_eq_true_iff_forall_mem.mp hm.1.1.2.1.1.1.2.2 _ (Array.mem_of_getElem? h)
+
+/-- An input that somebody hears is a value of its type, or the name of a start that is there, where an `int` is. -/
+def HeardGood (m : Module) (w : World) (x : Input) : Heard → Prop
+  | .value v => ∃ type, m.ty x.type = some type ∧ Has m w v type
+  | .start name => m.ty x.type = some .int ∧ ∃ start ∈ m.starts, start.name = name
+
+theorem give_good (h : m.checkInput x = true) (hg : x.given = some given) :
+    ∃ what, m.give x.type given = some what ∧ HeardGood m w x what := by
+  obtain ⟨type, hty, h⟩ := Option.any_eq_true _ _ |>.mp h
+  simp only [hg] at h
+  cases given <;> simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  case zero => exact ⟨_, rfl, type, hty, zero_has hty⟩
+  case int => exact ⟨_, rfl, type, hty, h ▸ .int⟩
+  case num => exact ⟨_, rfl, type, hty, h ▸ .num⟩
+  case bool => exact ⟨_, rfl, type, hty, h ▸ .bool⟩
+  case text k =>
+    obtain ⟨rfl, h⟩ := h
+    exact ⟨.value (.text m.texts[k.toNat]), by simp only [Module.give, Array.getElem?_eq_getElem h, Option.map_some],
+      _, hty, .text⟩
+  case start k =>
+    exact ⟨.start m.starts[k.toNat].name, by simp only [Module.give, Array.getElem?_eq_getElem h.2, Option.map_some],
+      h.1 ▸ hty, _, Array.getElem_mem h.2, rfl⟩
+
+theorem hear_good : ∀ {xs : List Input} {own : List Value}, (∀ x ∈ xs, m.checkInput x = true) →
+    own.length = (xs.filter (·.given.isNone)).length →
+    (∀ (j : Nat) v, own[j]? = some v → ∃ x type, (xs.filter (·.given.isNone))[j]? = some x ∧ m.ty x.type = some type ∧ Has m w v type) →
+    ∃ told, m.hear xs own = some told ∧ told.map (·.1) = xs ∧ ∀ p ∈ told, HeardGood m w p.1 p.2
+  | [], [], _, _, _ => ⟨[], rfl, rfl, fun _ h => by cases h⟩
+  | [], _ :: _, _, h, _ => by simp at h
+  | x :: xs, own, hx, hsize, hv => by
+    cases hg : x.given with
+    | some given =>
+      simp only [List.filter_cons, hg, Option.isNone_some, Bool.false_eq_true, ite_false] at hsize hv
+      obtain ⟨what, e, h⟩ := give_good (w := w) (hx x (.head _)) hg
+      obtain ⟨told, e', h1, h2⟩ := hear_good (fun y hy => hx y (.tail _ hy)) hsize hv
+      refine ⟨(x, what) :: told, by simp [Module.hear, hg, e, e'], by simp [h1], fun p hp => ?_⟩
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact h
+      · exact h2 p hp
+    | none =>
+      simp only [List.filter_cons, hg, Option.isNone_none, ite_true] at hsize hv
+      cases own with
+      | nil => simp at hsize
+      | cons v own =>
+        obtain ⟨y, type, hy, hty, h⟩ := hv 0 v rfl
+        cases hy
+        obtain ⟨told, e', h1, h2⟩ := hear_good (fun y hy => hx y (.tail _ hy)) (by simpa using hsize)
+          (fun j v hj => hv (j + 1) v hj)
+        refine ⟨(x, .value v) :: told, by simp [Module.hear, hg, e'], by simp [h1], fun p hp => ?_⟩
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact ⟨type, hty, h⟩
+        · exact h2 p hp
+
+/-- **Whoever is told something gets every input, and each has its type**, from the table or from a register. -/
+theorem told_good (hm : m.check = true) (g : Good m last s) (hi : s.func.code[s.pc]? = some i) (hop : i.op = .Tell) :
+    ∃ tell told, m.tells[i.at]? = some tell ∧ m.told s i = .ok told ∧ told.map (·.1) = tell.inputs.toList ∧
+      ∀ p ∈ told, HeardGood m s.world p.1 p.2 := by
+  obtain ⟨st, hknown, g⟩ := g
+  obtain ⟨i', hi', hc, _, hw⟩ := func_ins g.func hknown
+  cases hi.symm.trans hi'
+  cases ht : m.tells[i.at]? with
+  | none => simp [Module.checkIns, Module.row, hop, ht] at hc
+  | some tell =>
+    have hr : m.row i = some { results := #[], inputs := (tell.inputs.filter (·.given.isNone)).map (m.ty ·.type) } := by
+      simp only [Module.row, hop, ht, Option.map_some]
+    simp only [Module.checkIns, Module.waysOn, hop, hr, Bool.and_eq_true, leads_if, leads_one] at hc hw
+    have hs : Ok m last (s.span (i.row + 1) _) (Fit m s.world _) := g.spanRow hc.1.2.2 (all_true hw.1)
+    have hall := tell_checked hm ht
+    simp only [Module.checkTell, Bool.and_eq_true] at hall
+    have hall := Array.all_eq_true_iff_forall_mem.mp hall.1.2
+    cases e : s.span (i.row + 1) ((tell.inputs.filter (·.given.isNone)).map (m.ty ·.type)).size with
+    | error end_ =>
+      have wrong : end_ = .wrong := by unfold State.span at e; dsimp only at e; split at e <;> cases e; rfl
+      subst wrong
+      rw [e] at hs
+      exact hs.elim
+    | ok own =>
+      rw [e] at hs
+      obtain ⟨told, h, h1, h2⟩ := hear_good (m := m) (w := s.world) (xs := tell.inputs.toList) (own := own.toList)
+        (fun x hx => hall x (Array.mem_toList_iff.mp hx)) (by rw [← Array.toList_filter]; simpa only [Array.length_toList, Array.size_map] using hs.1) fun j v hv => by
+          obtain ⟨type, hj, h⟩ := hs.2 j v (by simpa using hv)
+          rw [Array.getElem?_map, Option.map_eq_some_iff] at hj
+          obtain ⟨x, hj, hty⟩ := hj
+          exact ⟨x, type, by rw [← Array.toList_filter, Array.getElem?_toList]; exact hj, hty, h⟩
+      refine ⟨tell, told, rfl, ?_, h1, h2⟩
+      unfold Module.told
+      rw [ht, hr]
+      show (s.span (i.row + 1) _ >>= fun own => need (m.hear tell.inputs.toList own.toList)) = _
+      rw [e]
+      show need (m.hear tell.inputs.toList own.toList) = _
+      rw [h]; rfl
+
+/-- What a start is told, but for the number for the engine, is all that its function takes after its scope, in this order. -/
+theorem told_start (hm : m.check = true) {j : Nat} (ht : m.tells[j]? = some tell) (hs : tell.to = .start k) :
+    ∃ f, m.startFunc k.toNat = some f ∧
+      (tell.inputs.filter (·.number != 0)).map (m.ty ·.type) = (f.takes m).extract f.inside.toNat f.inputs.toNat := by
+  have h := tell_checked hm ht
+  simp only [Module.checkTell, hs, Bool.and_eq_true] at h
+  obtain ⟨f, hf, h⟩ := Option.any_eq_true _ _ |>.mp h.2.2
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  exact ⟨f, hf, h.2⟩
 
 /-- One step from a good state is a good state or a good end. -/
 theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step s) (Good m last) := by
@@ -1483,24 +1581,22 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       refine Ok.useSteps fun n => (Ok.need hr).bind fun _ e => ?_
       subst e
       refine ((g.steps n).spanRow hc.2 (all_true hw.1)).bind fun inputs h => ?_
-      split
-      · next ht =>
-        have ask : i.op = .Ask := by first | exact hop | simp at ht
-        have ht := (Bool.and_eq_true _ _ ▸ ht).2
-        have hr' := hr
-        simp only [Module.row, ask, Option.map_eq_some_iff] at hr'
-        obtain ⟨e, he, rfl⟩ := hr'
-        have h0 := tells_nothing hm ht he
-        have ha : ∃ s', State.answer m { s with steps := n } #[] = some s' := by
-          simp [State.answer, hi, hr, h0]
-        obtain ⟨s', ha⟩ := ha
-        rw [ha]
-        refine answer_good (last := last) (s := { s with steps := n }) ⟨st, hknown, g.steps n⟩ ha fun i' row' h1 h2 => ?_
-        cases hi.symm.trans h1
-        cases hr.symm.trans h2
-        exact ⟨by simp [h0], fun j v hv => by simp at hv⟩
-      · exact ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
+      exact ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
     · cases hc
+  case Tell =>
+    refine Ok.useSteps fun n => ?_
+    have g' : Good m last { s with steps := n } := ⟨st, hknown, g.steps n⟩
+    obtain ⟨tell, told, ht, e, _⟩ := told_good hm g' hi hop
+    rw [e]
+    have hr : m.row i = some { results := #[], inputs := (tell.inputs.filter (·.given.isNone)).map (m.ty ·.type) } := by
+      simp only [Module.row, hop, ht, Option.map_some]
+    obtain ⟨s', ha⟩ : ∃ s', State.answer m { s with steps := n } #[] = some s' := by simp [State.answer, hi, hr]
+    show Ok m last (need (State.answer m { s with steps := n } #[])) _
+    rw [ha]
+    refine answer_good g' ha fun i' row' h1 h2 => ?_
+    cases hi.symm.trans h1
+    cases hr.symm.trans h2
+    exact ⟨rfl, fun j v hv => by simp at hv⟩
   case Single =>
     obtain ⟨⟨_, hc⟩, _⟩ := hc
     split at hc

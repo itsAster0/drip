@@ -199,22 +199,27 @@ partial def last (m : Module) (s : State) : World :=
   | .ok s => last m s
   | .error _ => s.world
 
-/-- What the engine hears at this instruction. It can look at numbers and texts, and only keeps the rest. When a start has the
-name of the effect, it keeps everything for that one. -/
+/-- What the engine hears at this instruction. It can look at numbers and texts, and only keeps the rest. What is for a start it
+keeps whole. -/
 def heard (m : Module) (s : State) : Option String := do
   let i ← s.func.code[s.pc]?
-  if i.op ≠ .Ask then none
-  let effect ← m.effects[i.at]?
-  if !effect.tells then none
-  let keeps := m.starts.any (·.name == effect.name)
-  let inputs := s.regs.extract (i.row + 1) (i.row + 1 + effect.inputs.size)
-  let shown := (effect.inputs.zip inputs).map fun (ty, v) =>
-    let looks := match m.ty ty with
-      | some .int | some .num | some .bool | some .text => true
-      | some (.opt t) => m.ty t == some .text
-      | _ => false
-    if looks && !keeps then outward m s.world (m.ty ty) v else "held"
-  return s!"tells {effect.name} {" ".intercalate shown.toList}"
+  if i.op ≠ .Tell then none
+  let tell ← m.tells[i.at]?
+  let .ok told := m.told s i | none
+  let (name, keeps) ← match tell.to with
+    | .effect k => (m.effects[k.toNat]?).map (·.name, false)
+    | .start k => (m.starts[k.toNat]?).map (·.name, true)
+  let shown := told.map fun (x, what) =>
+    let what := match what with
+      | .start name => putText "start " name
+      | .value v =>
+        let looks := match m.ty x.type with
+          | some .int | some .num | some .bool | some .text => true
+          | some (.opt t) => m.ty t == some Ty.text
+          | _ => false
+        if looks && !keeps then outward m s.world (m.ty x.type) v else "held"
+    s!" {x.number}={what}"
+  return s!"tells {name}{String.join shown}"
 
 instance : Inhabited End := ⟨.stopped⟩
 

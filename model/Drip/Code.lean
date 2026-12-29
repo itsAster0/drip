@@ -35,6 +35,7 @@ inductive Op where
   | NewF | CallF
   | AddF | AddS
   | MoveW | TakeW | LendW
+  | Tell
   | Now
   deriving DecidableEq, Repr, Inhabited
 
@@ -57,6 +58,7 @@ def Op.all : Array Op := #[
   .NewF, .CallF,
   .AddF, .AddS,
   .MoveW, .TakeW, .LendW,
+  .Tell,
   .Now]
 
 structure Ins where
@@ -195,10 +197,43 @@ structure Shape where
 
 structure Effect where
   name : String := ""
-  /-- Asking for it is no pause: the engine hears of it, and the run goes on. -/
+  /-- It's told with `Tell`, and the run goes on. What it gets is in each `Tell`, so it has no inputs and results itself. -/
   tells : Bool := false
   inputs : Array UInt16 := #[]
   results : Array UInt16 := #[]
+  deriving Inhabited
+
+/-- Who hears a `Tell`, by its place in `Module.effects` or `Module.starts` -/
+inductive To where
+  | effect (k : UInt32)
+  | start (k : UInt32)
+  deriving Inhabited
+
+/-- What an input is each time. A text and a start are places in their tables. -/
+inductive Given where
+  /-- The zero of its type -/
+  | zero
+  | int (n : Int64)
+  | num (x : Float)
+  | bool (b : Bool)
+  | text (k : UInt32)
+  /-- Where an `int` is. Whoever hears it gets the name. -/
+  | start (k : UInt32)
+  deriving Inhabited
+
+structure Input where
+  /-- By which it's known, whoever hears it -/
+  number : UInt16 := 0
+  type : UInt16 := 0
+  /-- Without it, it's in the next register. -/
+  given : Option Given := none
+  deriving Inhabited
+
+/-- One way to tell something -/
+structure Tell where
+  to : To := default
+  /-- By rising numbers. Those of a start are the inputs of its function from 1 on, and maybe an `int` for the engine at 0. -/
+  inputs : Array Input := #[]
   deriving Inhabited
 
 /-- A function that the engine can start as a task -/
@@ -266,6 +301,7 @@ structure Module where
   states : Array ScopeState := #[]
   shapes : Array Shape := #[]
   effects : Array Effect := #[]
+  tells : Array Tell := #[]
   starts : Array Start := #[]
   sources : Array Source := #[]
   /-- The functions of each `Together` -/

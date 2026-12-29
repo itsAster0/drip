@@ -113,6 +113,7 @@ def Module.groupFuncs (m : Module) (k : Nat) : Option (List Func) := do
 def Module.row (m : Module) (i : Ins) : Option Asked :=
   match i.op with
   | .Ask => (m.effects[i.at]?).map fun e => { results := e.results.map m.ty, inputs := e.inputs.map m.ty }
+  | .Tell => (m.tells[i.at]?).map fun t => { results := #[], inputs := (t.inputs.filter (·.given.isNone)).map (m.ty ·.type) }
   | .Single => (m.startFunc i.at).map fun f => { results := f.gives m, inputs := f.takes m }
   | .Together => (m.groupFuncs i.at).map fun parts =>
     { results := (parts.map (·.gives m)).toArray.flatten, inputs := (parts.map (·.takes m)).toArray.flatten }
@@ -268,14 +269,15 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
     | _ => false)
   | .Close => (a matches some (.scope _)) && f.sets
   | .Undo | .Quit => f.sets
-  | .Ask | .Single | .Together | .Open | .Forget => 0 ≤ i.k && (m.reg f i.row).isSome && (match m.row i with
+  | .Ask | .Tell | .Single | .Together | .Open | .Forget => 0 ≤ i.k && (m.reg f i.row).isSome && (match m.row i with
     | some row => m.checkRow f i.row row.results && m.checkRow f (i.row + row.beforeInputs) row.inputs
     | none => false) && (match i.op with
     | .Open => i.at < 65536 && (f.sets || (m.kind? i.at).any (·.many))
     | .Forget => i.at < 65536 && f.sets
     | .Single => f.pauses && (m.startFunc i.at).all f.mayAll
     | .Together => f.pauses && (m.groupFuncs i.at).all (·.all f.mayAll)
-    | _ => f.pauses || (m.effects[i.at]?).any (·.tells))
+    | .Tell => true
+    | _ => f.pauses && !(m.effects[i.at]?).any (·.tells))
 
 /-! ## States -/
 
@@ -286,7 +288,7 @@ def Ins.keeps (i : Ins) : Bool :=
   | .SetS | .AddF | .AddS | .Close | .Undo | .Quit => true
   | .Take | .TakeW => i.moves.1 != 0 && i.moves.2 != 0
   | .Move | .MoveW | .Lend | .LendW => i.moves.1 != 0
-  | .Call | .CallF | .Ask | .Single | .Together | .Open | .Forget => i.row != 0
+  | .Call | .CallF | .Ask | .Tell | .Single | .Together | .Open | .Forget => i.row != 0
   | _ => i.a != 0
 
 
@@ -357,7 +359,7 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
   | .Close => if isSet st a then some [next] else none
   | .Undo => some [next]
   | .Quit => some []
-  | .Ask | .Single | .Together | .Open | .Forget => match m.row i with
+  | .Ask | .Tell | .Single | .Together | .Open | .Forget => match m.row i with
     | some row =>
       if Nat.all row.inputs.size fun j _ => isSet st (i.row + row.beforeInputs + j)
       then some [(pc + 1, callState st i.row row.results.size)] else none
@@ -583,13 +585,33 @@ def Module.checkExports (m : Module) : Bool :=
   m.exports.isEmpty || (ordered (m.exports.map (·.name)) &&
     m.shapes.all m.checkPlain && m.exports.all m.checkExport)
 
+/-- An input has a type, and what it is each time is one of that type. -/
+def Module.checkInput (m : Module) (x : Input) : Bool :=
+  (m.ty x.type).any fun type => match x.given with
+    | none | some .zero => true
+    | some (.int _) => type == .int
+    | some (.num _) => type == .num
+    | some (.bool _) => type == .bool
+    | some (.text k) => type == .text && k.toNat < m.texts.size
+    | some (.start k) => type == .int && k.toNat < m.starts.size
+
+/-- Somebody listens to it. A start gets all that its function takes, but for the scope that it's inside of. -/
+def Module.checkTell (m : Module) (t : Tell) : Bool :=
+  ordered (t.inputs.map (·.number)) && t.inputs.all m.checkInput && match t.to with
+  | .effect k => (m.effects[k.toNat]?).any (·.tells)
+  | .start k => (m.starts[k.toNat]?).any (fun start => !start.after && !start.every) && (m.startFunc k.toNat).any fun f =>
+    let own := t.inputs.filter (·.number != 0)
+    t.inputs.all (fun x => x.number != 0 || m.ty x.type == some .int) &&
+    Nat.all own.size (fun j _ => own[j].number.toNat == j + 1) &&
+    own.map (m.ty ·.type) == (f.takes m).extract f.inside.toNat f.inputs.toNat
+
 def Module.checkTables (m : Module) : Bool :=
   Nat.all m.scopes.size (fun place _ => m.scopes[place].parent.toNat ≤ place &&
     m.scopes[place].key.all fun t => (m.ty t).any Ty.isKey) &&
   m.states.all m.checkState &&
   m.checkNames &&
-  m.effects.all (fun e => e.inputs.all (fun t => (m.ty t).isSome) && e.results.all (fun t => (m.ty t).isSome) &&
-    e.results.size ≤ 8 && (!e.tells || e.results.size == 0)) &&
+  (m.effects.all (fun e => e.inputs.all (fun t => (m.ty t).isSome) && e.results.all (fun t => (m.ty t).isSome) &&
+    e.results.size ≤ 8 && (!e.tells || e.inputs.size == 0 && e.results.size == 0)) && m.tells.all m.checkTell) &&
   m.starts.all (fun s => (m.funcs[s.func.toNat]?).any fun f =>
     !(s.after && s.every) && (!(s.after || s.every) || f.inputs.toNat == f.inside.toNat && f.results.size == 0)) &&
   (apart (m.starts.map (·.name)) && m.sources.all m.checkSource && apart (m.sources.map (·.fetch)) &&

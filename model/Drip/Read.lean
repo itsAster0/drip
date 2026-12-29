@@ -106,6 +106,29 @@ def of : Read Of := do
   | 1 => return .state (← u32)
   | _ => failure
 
+def to : Read To := do
+  match ← u8 with
+  | 0 => return .effect (← u32)
+  | 1 => return .start (← u32)
+  | _ => failure
+
+def given : Read (Option Given) := do
+  match ← u8 with
+  | 0 => return none
+  | 1 => return some .zero
+  | 2 => return some (.bool false)
+  | 3 => return some (.bool true)
+  | 4 => return some (.int (← u32).toInt32.toInt64)
+  | 5 =>
+    let n := (← u64).toInt64
+    -- One that fits in 32 bits has the shorter form.
+    if n.toInt32.toInt64 = n then failure
+    return some (.int n)
+  | 6 => return some (.num (Float.ofBits (← u64)))
+  | 7 => return some (.text (← u32))
+  | 8 => return some (.start (← u32))
+  | _ => failure
+
 def func : Read Func :=
   return {
     inputs := ← u8, pauses := ← flag, sets := ← flag, inside := ← flag
@@ -115,7 +138,7 @@ def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 18 then failure
+  if (← u32) ≠ 19 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (return { name := ← text, fields := ← list u16 })
@@ -128,6 +151,7 @@ def module : Read Module := do
       place := ← place, first := ← u32 })
     shapes := ← list (return { slots := ← list u16, is := ← is })
     effects := ← list (return { name := ← text, tells := ← flag, inputs := ← list u16, results := ← list u16 })
+    tells := ← list (return { to := ← to, inputs := ← list (return { number := ← u16, type := ← u16, given := ← given }) })
     starts := ← list (return { name := ← text, func := ← u32, after := ← flag, every := ← flag })
     sources := ← list (return {
       fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32, error := ← u32
@@ -153,30 +177,25 @@ def module : Read Module := do
     (1, 1024), (10000000, 500000000), (0, 1024), (if limits[11]! == 0 then 0 else 320, 520), (0, 25)]
   for x in limits, (lo, hi) in bounds do
     if x < lo || x > hi then failure
-  let mut needs := false
+  let size := (← read).size
   let mut exports : Option (Array Exported) := none
-  for _ in [:2] do
-    if (← get) == (← read).size then break
+  -- Each section has at least 5 bytes, so there are never more of them than bytes.
+  for _ in [:size] do
+    if (← get) == size then break
     let tag ← u8
     let len := (← u32).toNat
     let stop := (← get) + len
-    if stop > (← read).size then failure
-    match tag with
-    | 1 =>
-      if needs then failure
-      needs := true
-      let _ ← u64
-      let looks ← list u16
-      let caps ← list (return (← text, ← u64))
-      if !ordered looks || !ordered (caps.map Prod.fst) then failure
-    | 2 =>
+    if stop > size then failure
+    if tag == 1 then
       if exports.isSome then failure
       exports := some (← list (return {
         name := ← text, start := ← u32, inputs := ← list (return (← text, ← u16))
         result := ← maybe u16, error := ← maybe u16 }))
-    | _ => failure
-    if (← get) != stop then failure
-  if (← get) ≠ (← read).size then failure
+      if (← get) != stop then failure
+    -- The module also runs without what a section from 128 on says.
+    else if tag < 128 then failure
+    else set stop
+  if (← get) ≠ size then failure
   return { m with exports := exports.getD #[] }
 
 end Read

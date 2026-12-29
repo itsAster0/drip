@@ -355,6 +355,38 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
     some { s with pc := s.pc + 1, regs := fill (s.regs.extract 0 i.row ++ results) s.regs.size }
   else none
 
+/-- An input of a `Tell`, as whoever hears it gets it -/
+inductive Heard where
+  | value (v : Value)
+  /-- The start with this name -/
+  | start (name : String)
+
+/-- What an input with the type at `t` is each time -/
+def Module.give (m : Module) (t : UInt16) : Given → Option Heard
+  | .zero => some (.value (m.zero t))
+  | .int n => some (.value (.int n))
+  | .num x => some (.value (.num x))
+  | .bool b => some (.value (.bool b))
+  | .text k => (m.texts[k.toNat]?).map fun t => .value (.text t)
+  | .start k => (m.starts[k.toNat]?).map fun s => .start s.name
+
+/-- Every input with what it is. Those that aren't given are `own`, one after the other. -/
+def Module.hear (m : Module) : List Input → List Value → Option (List (Input × Heard))
+  | [], [] => some []
+  | [], _ :: _ => none
+  | x :: xs, own => match x.given with
+    | some given => do return (x, ← m.give x.type given) :: (← m.hear xs own)
+    | none => match own with
+      | [] => none
+      | v :: own => do return (x, .value v) :: (← m.hear xs own)
+
+/-- What a `Tell` tells here -/
+def Module.told (m : Module) (s : State) (i : Ins) : Run (List (Input × Heard)) := do
+  let tell ← need m.tells[i.at]?
+  let row ← need (m.row i)
+  let own ← s.span (i.row + row.beforeInputs) row.inputs.size
+  need (m.hear tell.inputs.toList own.toList)
+
 @[inline] def Module.step (m : Module) (s : State) : Run State :=
   match s.func.code[s.pc]? with
   | none => wrong
@@ -683,10 +715,10 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
     | .Now => do
       let s ← s.useSteps 1
       (match i.at with
-      | 0 => s.put i.a (.int s.world.clock)
-      | 1 => do s.put i.a (.int (between (← s.int i.b) (← s.int i.c) (s.world.chance s.steps)))
+      | 0 => s.put i.a.toNat (.int s.world.clock)
+      | 1 => do s.put i.a.toNat (.int (between (← s.int i.b.toNat) (← s.int i.c.toNat) (s.world.chance s.steps)))
       -- As many bits as a `num` has
-      | _ => s.put i.a (.num (Float.ofNat ((s.world.chance s.steps).toNat / 2 ^ 11) / 9007199254740992.0)))
+      | _ => s.put i.a.toNat (.num (Float.ofNat ((s.world.chance s.steps).toNat / 2 ^ 11) / 9007199254740992.0)))
     | .Close => do
       let n ← s.scope i.a.toNat
       let _ ← s.use n
@@ -697,8 +729,11 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
       let s ← s.useSteps 1
       let row ← need (m.row i)
       let inputs ← s.span (i.row + row.beforeInputs) row.inputs.size
-      if i.op = .Ask && (m.effects[i.at]?).any (·.tells) then need (s.answer m #[])
-      else .error (.rest (.asks i.op i.at inputs) s)
+      .error (.rest (.asks i.op i.at inputs) s)
+    | .Tell => do
+      let s ← s.useSteps 1
+      let _ ← m.told s i
+      need (s.answer m #[])
     | .Single => do
       let s ← s.useSteps 1
       let row ← need (m.row i)
