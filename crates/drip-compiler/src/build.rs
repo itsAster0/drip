@@ -149,7 +149,7 @@ pub fn build_exports<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<E
         }
         for input in function.inputs.iter() {
             let mut visited = HashSet::new();
-            if let Err(why) = check_export_type(app, &input.ty, false, &mut visited) {
+            if let Err(why) = check_export_type(app, &input.ty, false, &mut visited, 0) {
                 errors.push(Error {
                     file: decl.file,
                     span: input.span,
@@ -162,7 +162,7 @@ pub fn build_exports<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<E
             }
         }
         let mut visited = HashSet::new();
-        if let Err(why) = check_export_type(app, &function.result, true, &mut visited) {
+        if let Err(why) = check_export_type(app, &function.result, true, &mut visited, 0) {
             errors.push(Error {
                 file: decl.file,
                 span: decl.span,
@@ -313,9 +313,14 @@ fn check_export_type(
     ty: &Type,
     allow_top_result: bool,
     seen: &mut HashSet<(Id, Vec<Type>)>,
+    depth: usize,
 ) -> Result<(), String> {
+    // A type like Node<T> containing Node<[T]> never repeats a key.
+    if depth > drip_code::border::Value::DEEPEST || lower::too_many_parts(ty) {
+        return Err("the exported type is nested too deeply".into());
+    }
     match ty {
-        Type::Private(of) => check_export_type(app, of, allow_top_result, seen),
+        Type::Private(of) => check_export_type(app, of, allow_top_result, seen, depth + 1),
         Type::Nil if allow_top_result => Ok(()),
         Type::Nil => Err("`nil` isn't a value type here".into()),
         Type::Int
@@ -325,17 +330,17 @@ fn check_export_type(
         | Type::Date
         | Type::Time
         | Type::Duration => Ok(()),
-        Type::List(of) | Type::Maybe(of) => check_export_type(app, of, false, seen),
+        Type::List(of) | Type::Maybe(of) => check_export_type(app, of, false, seen, depth + 1),
         Type::Map(k, v) => {
-            check_export_type(app, k, false, seen)?;
-            check_export_type(app, v, false, seen)
+            check_export_type(app, k, false, seen, depth + 1)?;
+            check_export_type(app, v, false, seen, depth + 1)
         }
         Type::OrError(ok, err_id) if allow_top_result => {
             let ok_plain = ok.open().0;
             if *ok_plain != Type::Nil {
-                check_export_type(app, ok_plain, false, seen)?;
+                check_export_type(app, ok_plain, false, seen, depth + 1)?;
             }
-            check_export_type(app, &Type::named(*err_id, &[]), false, seen)
+            check_export_type(app, &Type::named(*err_id, &[]), false, seen, depth + 1)
         }
         Type::OrError(..) => Err("a fallible `T!` can only be the top-level result".into()),
         Type::Fn(..) => Err("functions can't cross the host border".into()),
@@ -347,11 +352,11 @@ fn check_export_type(
                 return Ok(());
             }
             match &app.decls[*id].kind {
-                DeclKind::New(inner) => check_export_type(app, inner, false, seen),
+                DeclKind::New(inner) => check_export_type(app, inner, false, seen, depth + 1),
                 DeclKind::Record { fields, .. } => {
                     for field in fields.iter() {
                         let filled = field.ty.fill(*id, args);
-                        check_export_type(app, &filled, false, seen)?;
+                        check_export_type(app, &filled, false, seen, depth + 1)?;
                     }
                     Ok(())
                 }
@@ -359,7 +364,7 @@ fn check_export_type(
                     for case in cases.iter() {
                         for (_, part_ty) in case.values.iter() {
                             let filled = part_ty.fill(*id, args);
-                            check_export_type(app, &filled, false, seen)?;
+                            check_export_type(app, &filled, false, seen, depth + 1)?;
                         }
                     }
                     Ok(())

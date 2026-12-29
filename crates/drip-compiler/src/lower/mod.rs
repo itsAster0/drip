@@ -1521,7 +1521,7 @@ impl<'t> Frame<'t> {
     }
 }
 
-fn too_many_parts(ty: &Type) -> bool {
+pub(super) fn too_many_parts(ty: &Type) -> bool {
     let mut parts = 0;
     ty.any(&mut |_| {
         parts += 1;

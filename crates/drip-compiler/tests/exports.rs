@@ -166,3 +166,13 @@ fn refuses_impure_non_pub_generic_scoped_and_non_transferable_exports() {
     let built = build_exports(&app, &[find(&app, "m.get_n")]).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(built.module.states.is_empty());
 }
+
+#[test]
+fn refuses_an_export_type_that_keeps_growing() {
+    let src = "pub type Node<T> { next: Node<[T]>? }
+pub fn read(n: Node<int>) -> int { 1 }
+";
+    let app = check(&[("m", src, false)]);
+    let errors = build_exports(&app, &[find(&app, "m.read")]).err().unwrap();
+    assert!(errors[0].message.contains("nested too deeply"));
+}
