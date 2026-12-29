@@ -49,6 +49,7 @@ Three rules decide the rest:
 | [docs/release.md](docs/release.md) | Updates over the air, from the developer's computer to the phone |
 | [docs/shapes.md](docs/shapes.md) | Fewer new APKs: matching scripts and engines by shape instead of one version |
 | [docs/server.md](docs/server.md) | A server of your own that keeps all releases, with channels and shares |
+| [docs/embed.md](docs/embed.md) | Calling pure Drip functions from a Rust server |
 | [docs/later.md](docs/later.md) | What waits for version 2 |
 | [android](android/README.md) | The Android renderer and its demo |
 | [trials](trials) | The speed trials behind the design |
