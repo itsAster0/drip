@@ -1081,6 +1081,33 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(maxOf(opts.outWidth, opts.outHeight) <= 128) { "expected <= 128px, got ${opts.outWidth}x${opts.outHeight}" }
             check(newest.length() <= 50_000L) { "expected <= 50000 bytes, got ${newest.length()}" }
             same(null, ExifInterface(newest.path).getAttribute(ExifInterface.TAG_GPS_LATITUDE), "GPS EXIF stripped")
+            // 6. Reopening EXTRA_OUTPUT in mode "rw" (e.g. EXIF write) must not truncate the photo.
+            onStart = { intent ->
+                val outUri = @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(MediaStore.EXTRA_OUTPUT)!!
+                val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                activity.contentResolver.openOutputStream(outUri, "wt")!!.use { out ->
+                    check(bmp.compress(Bitmap.CompressFormat.JPEG, 90, out))
+                }
+                activity.contentResolver.openFileDescriptor(outUri, "rw")!!.use { pfd ->
+                    check(pfd.statSize > 0L) { "opening rw truncated existing photo" }
+                }
+                ActivityResult(Activity.RESULT_OK, Intent())
+            }
+            val rwOk = script.askTries(photoKind) { cam.photo(it, Facing.Back, 0L, 0L, photos) }
+            check(rwOk.startsWith("false,") && "image/jpeg" in rwOk) { "rw reopen failed: $rwOk" }
+
+            // 7. PhotoShelf eviction succeeds even if Android cleared an older cached file.
+            val shelfDir = File(activity.cacheDir, "cam-shelf-gone")
+            val shelf = PhotoShelf()
+            val t1 = shelf.begin(shelfDir, 4096, 0, 2)
+            t1.writeBytes(ByteArray(4096) { 1 })
+            val kept1 = shelf.commit(shelfDir, t1, 4096, 4096)
+            check(kept1.delete())
+            val t2 = shelf.begin(shelfDir, 4096, 0, 2)
+            t2.writeBytes(ByteArray(4096) { 2 })
+            val kept2 = shelf.commit(shelfDir, t2, 4096, 4096)
+            check(kept2.exists() && kept2.length() == 4096L)
+            shelfDir.deleteRecursively()
         } finally {
             runner.removeMonitor(monitor)
         }
@@ -1363,5 +1390,18 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         } finally {
             probeThread.quitSafely()
         }
+
+        // 13. CameraPreview.gone() releases the live camera even while still attached to a window.
+        val gonePreview = CameraPreview(stressApp)
+        main {
+            root.addView(gonePreview.view, ViewGroup.LayoutParams(240, 240))
+            gonePreview.show(Facing.Back, false, false, listOf(Kind.Qr), reading, {}, {})
+        }
+        until("gonePreview opens camera", seconds = 10) { gonePreview.isCameraOpen }
+        main { gonePreview.gone() }
+        until("gone() closes camera and quits handler thread", seconds = 10) {
+            !gonePreview.isCameraOpen && !gonePreview.hasCameraThread
+        }
+        main { root.removeView(gonePreview.view) }
     },
 )

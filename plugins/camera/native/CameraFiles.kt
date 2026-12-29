@@ -58,7 +58,7 @@ internal class PhotoShelf {
             if (size > room) throw CameraProblem(Error.Full)
             while (used + size > room && kept.isNotEmpty()) {
                 val (old, cost) = kept.first()
-                if (!old.delete()) throw CameraProblem(Error.Full)
+                if (old.exists() && !old.delete()) throw CameraProblem(Error.Full)
                 kept.removeFirst()
                 used -= cost
             }
@@ -99,7 +99,8 @@ class CameraFiles : ContentProvider() {
         val flags = when (mode) {
             "r" -> ParcelFileDescriptor.MODE_READ_ONLY
             "w", "wt" -> ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
-            "rw", "rwt" -> ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
+            "rw" -> ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE
+            "rwt" -> ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
             else -> throw FileNotFoundException()
         }
         return ParcelFileDescriptor.open(file, flags)

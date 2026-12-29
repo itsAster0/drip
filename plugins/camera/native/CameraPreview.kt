@@ -269,6 +269,16 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
     }
 
+    override fun gone() {
+        synchronized(stateLock) {
+            attached = false
+        }
+        cancelBusyRetry(reset = true)
+        unregisterSystemHooks()
+        stopCamera(notifyPaused = false)
+        stopWorker()
+    }
+
     override fun show(
         facing: Facing,
         torch: Boolean,
@@ -748,7 +758,10 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             override fun onConfigureFailed(captureSession: CameraCaptureSession) {
                 runCatching { captureSession.close() }
                 val current = synchronized(stateLock) { generation == gen }
-                if (current) reportState(State.Failed, gen)
+                if (current) {
+                    stopCamera(notifyPaused = false)
+                    reportState(State.Failed)
+                }
             }
         }
 
@@ -761,7 +774,10 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             }
         } catch (_: Exception) {
             val current = synchronized(stateLock) { generation == gen }
-            if (current) reportState(State.Failed, gen)
+            if (current) {
+                stopCamera(notifyPaused = false)
+                reportState(State.Failed)
+            }
         }
     }
 
@@ -793,7 +809,10 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             true
         } catch (_: Exception) {
             val current = synchronized(stateLock) { generation == gen }
-            if (current) reportState(State.Failed, gen)
+            if (current) {
+                stopCamera(notifyPaused = false)
+                reportState(State.Failed)
+            }
             false
         }
     }
@@ -812,10 +831,10 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         val handler = cameraHandler ?: return
         val gen = generation
         handler.post {
-            synchronized(stateLock) {
-                if (generation != gen || cameraDevice !== device || session !== captureSession) return@post
-                startRepeating(device, captureSession, pSurface, aSurface, gen, handler)
+            val valid = synchronized(stateLock) {
+                generation == gen && cameraDevice === device && session === captureSession
             }
+            if (valid) startRepeating(device, captureSession, pSurface, aSurface, gen, handler)
         }
     }
 

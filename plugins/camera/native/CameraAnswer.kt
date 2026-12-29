@@ -137,6 +137,8 @@ class CameraAnswer(private val app: App) : Camera {
                     val ext = when (mime) {
                         "image/png" -> "png"
                         "image/webp" -> "webp"
+                        "image/heic" -> "heic"
+                        "image/heif" -> "heif"
                         else -> "jpg"
                     }
                     val stored = CameraFiles.shelf.commit(appContext.cacheDir, temp, length, cache)
