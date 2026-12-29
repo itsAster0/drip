@@ -20,7 +20,7 @@ mod order;
 mod tests;
 
 use crate::Arena;
-use crate::find::find;
+use crate::bytes::{byte_of, count_chars, find};
 use crate::many::{LEAST, Scratch};
 use crate::place;
 use crate::space::{Block, Pool, Space, block_size};
@@ -1599,7 +1599,7 @@ impl Heap {
             let len = if step == 0 {
                 rest.chars().next().map_or(0, char::len_utf8)
             } else {
-                rest.find(self.str(by)).unwrap_or(rest.len())
+                find(rest, self.str(by)).unwrap_or(rest.len())
             };
             let mut part = self.part(text, start, start + len)?;
             if !event {
@@ -2574,20 +2574,6 @@ impl Heap {
             }
         }
     }
-}
-
-/// Unicode characters: every byte that doesn't go on with one.
-fn count_chars(text: &[u8]) -> usize {
-    text.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
-}
-
-/// Where the character at this place starts, or the end of the text for the place after the last one.
-fn byte_of(text: &str, place: u64) -> Option<usize> {
-    if place > text.len() as u64 {
-        return None;
-    }
-    let mut starts = text.char_indices().map(|(at, _)| at).chain([text.len()]);
-    starts.nth(fits!(place, usize))
 }
 
 /// Mapping from 1-based packed handles (`1..=n`) to heap handles.
