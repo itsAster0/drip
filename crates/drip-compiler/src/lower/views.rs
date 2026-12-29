@@ -217,7 +217,13 @@ impl<'t> Lower<'t> {
     /// Tells the engine something. That gives nothing and is no pause. `starts` are the functions that the engine runs because of it.
     pub(super) fn tell(&mut self, name: impl Into<String>, from: Vec<Slot>, starts: Vec<FuncId>) {
         let at = self.effect(name.into(), true, &from, vec![]);
-        self.tables.effects[at].starts = starts;
+        // Whoever tells the same with other functions needs only its own, but the engine may start any of them.
+        let all = &mut self.tables.effects[at].starts;
+        for start in starts {
+            if !all.contains(&start) {
+                all.push(start);
+            }
+        }
         self.step(What::Tell(at), None, from);
     }
 

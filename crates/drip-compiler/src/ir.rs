@@ -55,6 +55,8 @@ pub struct Func {
     pub looks: Vec<(u16, Place)>,
     /// `Whens` bits emitted by this function, with the first source place.
     pub whens: Vec<(u8, Place)>,
+    /// It can't run when one of these can't, though no step names them.
+    pub with: Vec<FuncId>,
     /// It starts with the first one.
     pub blocks: Vec<Block>,
 }

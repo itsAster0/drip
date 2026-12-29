@@ -515,7 +515,6 @@ impl<'t> Lower<'t> {
     ) -> Slot {
         let (outside, takes) = self.outside(Part::Block(body));
         let id = self.reserve();
-        self.uses[self.f.id].push(id);
         let code = Code {
             slots: HashMap::new(),
             ..self.f.code.clone()

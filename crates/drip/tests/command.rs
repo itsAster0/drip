@@ -665,19 +665,17 @@ a.drip:3:12: E100: Sources in a view can't run yet
 b.drip:3:21: E100: Sources in a view can't run yet
   3 | pub screen Home() { source n: int = load() }
     |                     ^^^^^^^^^^^^^^^^^^^^^^
-
-2 places can't run yet. That is no mistake in the script: Drip doesn't have it yet
 ";
-    let shown: String = text.replace("2 files checked (also b.drip), no mistakes\n", "");
-    assert_eq!(code, 0, "{text}");
-    assert!(shown != text && shown.contains("2 places"), "{text}");
-    for part in want.split("\n\n") {
-        assert!(shown.contains(part), "{text}");
+    assert_eq!(code, 1, "{text}");
+    assert!(!text.contains("no mistakes"), "{text}");
+    for part in want.trim_end().split("\n\n") {
+        assert!(text.contains(part), "{text}");
     }
     let (_, code, text) = drip("check-later", &files, &["check", "a.drip", "--json"]);
-    assert_eq!(code, 0);
+    assert_eq!(code, 1);
     assert!(
-        text.starts_with("{\"good\":true,") && text.contains("\"code\":\"E100\",\"warning\":true"),
+        text.starts_with("{\"good\":false,")
+            && text.contains("\"code\":\"E100\",\"warning\":false"),
         "{text}"
     );
     // One that never ends is a mistake.
@@ -2629,9 +2627,51 @@ pub screen OnlyFromTest() { source n: int = load() }
         &[("a.drip", a), ("b.drip", b)],
         &["check", "a.drip"],
     );
-    assert_eq!(code, 0, "{text}");
+    assert_eq!(code, 1, "{text}");
     assert!(text.contains("`Clock.move` works only in a test"), "{text}");
     assert!(text.contains("Sources in a view can't run yet"), "{text}");
+}
+
+#[test]
+fn a_helper_of_tests_may_do_what_only_a_test_can() {
+    let text = "\
+use b
+state n = 0
+fn later() { b.pass() }
+test \"runs\" { later()  check(n == 0) }
+";
+    let b = "pub fn pass() { Clock.move(1s) }\n";
+    let files = [("a.drip", text), ("b.drip", b)];
+    let (_, code, shown) = drip("test-helper", &files, &["check", "a.drip", "b.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    // Also when no test calls it.
+    let (_, code, shown) = drip("test-helper", &files, &["check", "b.drip"]);
+    assert_eq!(code, 0, "{shown}");
+}
+
+#[test]
+fn many_warnings_hide_no_mistake() {
+    let mut text: String = (0..30)
+        .map(|at| format!("pub look text.unused{at} {{ pad: 12 }}\n"))
+        .collect();
+    text +=
+        "screen Home() { text(\"a\") }\nfn main() { open(Home()) }\nfn wrong() -> int { \"a\" }\n";
+    let (_, code, shown) = drip("hidden", &[("a.drip", &*text)], &["check", "a.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("a.drip:33:"), "{shown}");
+}
+
+/// What only the engine calls, such as a look, isn't left out without a word.
+#[test]
+fn a_build_says_what_it_left_out() {
+    let text = "\
+on every(1s) { Clock.move(1s) }
+screen Home() { text(\"a\") }
+fn main() { open(Home()) }
+";
+    let (_, code, shown) = drip("left-out", &[("a.drip", text)], &["build", "a.drip", "m"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("a.drip:1:16:"), "{shown}");
 }
 
 #[test]

@@ -39,7 +39,7 @@ mod ui;
 use app::App;
 use cli::{Command, Place};
 use drip_compiler::environment::{self, Mode};
-use drip_compiler::{Error, NOT_YET, format};
+use drip_compiler::{Error, format};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -217,7 +217,7 @@ fn check(files: &[String], as_json: bool, texts: bool, deny_missing: bool) -> bo
     let began = Instant::now();
     let (apps, mut good) = read_apps(files);
     let mut messages = vec![];
-    let (mut warnings, mut not_yet) = (0, 0);
+    let mut warnings = 0;
     for app in &apps {
         let (typed, mut errors) = app.check_with(Mode::Build, deny_missing);
         if let Some(typed) = typed {
@@ -227,17 +227,19 @@ fn check(files: &[String], as_json: bool, texts: bool, deny_missing: bool) -> bo
             errors.extend(app.more(&typed));
         }
         for error in &errors {
-            let later = error.code == NOT_YET;
-            good &= error.warning || later;
+            good &= error.warning;
             warnings += usize::from(error.warning);
-            not_yet += usize::from(later);
-            messages.push(if as_json {
+            let message = if as_json {
                 json::message(error, &app.shown_for(error))
             } else {
                 older::shown(app, error)
-            });
+            };
+            messages.push((error.warning, message));
         }
     }
+    // Many warnings must not hide a mistake.
+    messages.sort_by_key(|it| it.0);
+    let messages: Vec<String> = messages.into_iter().map(|it| it.1).collect();
     if as_json {
         println!("{}", json::messages(good, &messages));
         return good;
@@ -272,12 +274,6 @@ fn check(files: &[String], as_json: bool, texts: bool, deny_missing: bool) -> bo
                 paint::paint(paint::WARN, count(warnings, "warning")),
                 paint::took(began)
             ),
-        }
-        if not_yet > 0 {
-            println!(
-                "{} can't run yet. That is no mistake in the script: Drip doesn't have it yet",
-                count(not_yet, "place")
-            );
         }
     }
     good

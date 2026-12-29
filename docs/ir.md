@@ -117,8 +117,10 @@ Changing a list that is marked as shared copies it, so the mark is only set wher
 - In `if n < 2 { return n }` the `return` goes behind what follows. Then the number is a part of the comparison, and the
   interpreter does both in one step.
 - One `SumF` replaces a loop only when the sum starts at zero. Otherwise it could be too large at another item.
-- What can't run yet is an error with the code E100 at the place that needs it. `drip run` and
-  `drip test` show it when something runs that uses it, and `drip check` for everything in the files that it got.
+- What can't run yet is an error with the code E100 at the place that needs it. `drip run` and `drip test` show it when
+  something runs that uses it, `drip check` for everything in the files that it got, and `drip build` for what it had to
+  leave out. What only a test can do is fine in a helper that only tests use.
+- Which functions a function needs is read from its steps, only by `Tables::needs`. Nothing keeps a list next to them.
 
 ## Built-in functions
 

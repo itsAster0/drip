@@ -1,0 +1,102 @@
+# The rebuild
+
+Weak parts of Drip are made anew here, before anybody depends on them. What is strong stays: the layout, the Android
+renderer, the test runner that always gives the same result, and every test. After each step everything builds and all tests
+pass.
+
+| Step | What | State |
+|---|---|---|
+| 1 | One graph of calls | done |
+| 2 | A small core tree | |
+| 3 | The language, cleaned once | |
+| 4 | Values that are set once, and no limit of registers | |
+| 5 | How the compiler talks to the engine | |
+| 6 | Hot code | |
+
+Steps 4 and 5 change the module. They come out as one break, with one new base APK.
+
+## 1. One graph of calls
+
+Which functions a function needs is read from its finished steps, in one place: `Tables::needs`. Before, a list was kept next
+to them while they were made, and it missed some. Then the compiler stopped with a panic.
+
+- [x] A test that can't run doesn't change what another test needs
+- [x] `drip check` shows mistakes before warnings, so that many warnings don't hide one
+- [x] What can't run yet is a mistake, also in `drip check`
+- [x] `drip build` says what it left out, and fails
+- [x] A helper of a test may move the clock
+
+Mate had 6 places that `drip check` wrongly said can't run. They are gone, and its module has the same size and the same
+counts as before.
+
+## 2. A small core tree
+
+Between the tree with types and the steps comes a smaller tree. Shorthand is taken apart on the way there, so new syntax
+changes nothing behind it. `drip check`, `drip test` and `drip build` all go through it, so they find the same mistakes.
+
+- [ ] The core tree, and one way into it
+- [ ] Lowering reads only the core tree
+- [ ] The three commands give the same mistakes for the same source, with a test that compares them
+
+## 3. The language, cleaned once
+
+`drip fix` changes what a machine can change. The list of changes with an example for each comes before the work.
+
+- [ ] Faults that nobody sees: a write that is lost around `Clock.now()`, sums with the number of a theme colour, and looks
+      that a part ignores
+- [ ] Limits that need a workaround: functions that set state as values, `key` for a view, `else nil`, `[T?]`, numbers as text
+      in a `worker fn`
+- [ ] One vocabulary for the two directions, and one meaning for a drag
+- [ ] The examples, the guide and the spec
+
+## 4. Values that are set once
+
+The steps in blocks (`ir.md`) set a slot more than once, so each improvement has to look first who else sets it. In the new
+form each value is made once, and a block says which values it takes, as a function does. Then the improvements are short
+and can be used in any order.
+
+- [ ] The form, in flat lists with small numbers as names instead of a tree of boxes, and a check of it that runs after each
+      improvement in tests
+- [ ] The improvements, each with the tests that it has now
+- [ ] Registers, with places in the frame for what doesn't fit. The limit of 256 for a function is gone
+- [ ] The interpreter, the check and the model with its proof know these places
+
+## 5. How the compiler talks to the engine
+
+- [ ] Fixed numbers and types instead of long rows of inputs, and no text that is taken apart again while drawing
+- [ ] The engine says itself what it can do
+- [ ] A part of a module that an engine doesn't know and doesn't need is skipped
+- [ ] Fewer instructions in the module. The interpreter joins the ones that often follow each other when it loads them
+- [ ] `unsafe` only in small files of its own. Each one says why it's safe, and has tests for its edges
+
+## 6. Hot code
+
+After the new instructions, because those change what is hot.
+
+- [ ] Measure first where the time goes: search and counting in texts, HTML and JSON, sums over lists, colours, layout, reading
+      a module
+- [ ] SIMD for ARM64 and x86-64 where it wins, each in a file of its own. The plain version stays, and tests compare the two
+      at every length, at places that aren't aligned, and at the edges
+- [ ] A drawing that changes little takes almost no new memory: what a frame needs lives in buffers that the next one uses
+      again, in the engine, the interpreter and `drip-embed`
+- [ ] One buffer for each frame goes to Android, and writes of saved data that come together are one write
+- [ ] What doesn't win in a measurement goes out again
+
+## Numbers
+
+Mate at `8535201`, on one cloud machine. They compare two versions; a phone is slower.
+
+| | Before | After |
+|---|---|---|
+| Module | 3,422,761 bytes | |
+| Packed with zstd | 746,775 bytes | |
+| Packed with gzip | 969,269 bytes | |
+| Functions | 8,641 | |
+| Instructions | 273,606 | |
+| Moves among them | 10.6 % | |
+| `drip build` | 4.7 to 5.0 s, 416 MB | |
+| `drip check` | 2.3 s | |
+| Read and checked | 25.9 ms | |
+| Loaded, started and drawn | 12.1 ms | |
+
+`cargo run --release -p drip --example module -- <module>` counts what is in a module and measures the last two.

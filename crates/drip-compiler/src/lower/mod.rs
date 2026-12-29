@@ -257,6 +257,20 @@ pub(crate) struct Tables {
 }
 
 impl Tables {
+    /// The functions that this one needs: those that it calls or makes a value of, and those of its states and of what it starts.
+    /// Everything that asks what is reached goes by this and [`Tables::funcs`], so there is only one answer.
+    pub fn needs<'a>(&'a self, func: &'a Func) -> impl Iterator<Item = FuncId> + 'a {
+        let steps = func.blocks.iter().flat_map(|block| &block.steps);
+        let steps = steps.flat_map(|step| match step.what {
+            What::Call(id) | What::Value(id) => vec![id],
+            _ => step
+                .what
+                .table()
+                .map_or(vec![], |(op, at)| self.funcs(op, at)),
+        });
+        steps.chain(func.with.iter().copied())
+    }
+
     /// The functions that something in these tables needs.
     pub fn funcs(&self, op: Op, at: usize) -> Vec<FuncId> {
         match op {
@@ -413,8 +427,8 @@ pub struct Made<'t> {
     pub types: Types<'t>,
     pub funcs: Vec<Option<Func>>,
     pub errors: HashMap<FuncId, Vec<Error>>,
-    /// What a function calls, and which functions it makes a value of.
-    pub uses: Vec<Vec<FuncId>>,
+    /// What each function needs, from [`Tables::needs`].
+    pub needs: Vec<Vec<FuncId>>,
     pub reports: HashMap<Id, Report>,
     /// What a test can answer, by its name.
     pub answers: HashMap<String, Answer>,
@@ -472,7 +486,6 @@ pub(crate) struct Lower<'t> {
     funcs: Vec<Option<Func>>,
     /// Who asked for a function first, and where.
     asked: Vec<Option<(FuncId, Place)>>,
-    uses: Vec<Vec<FuncId>>,
     errors: HashMap<FuncId, Vec<Error>>,
     answers: HashMap<String, Answer>,
     reports: HashMap<Id, Report>,
@@ -534,22 +547,37 @@ pub(crate) fn lower<'t>(
     has_asset: HasAsset<'t>,
     has_cap: HasCap<'t>,
 ) -> (Made<'t>, Vec<(FuncId, String)>) {
-    let (made, ids, _) = lower_with(app, roots, tells, has, has_asset, has_cap, None);
+    let test = roots
+        .iter()
+        .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_)));
+    let (made, ids, _) = lower_with(app, roots, test, tells, has, has_asset, has_cap, None);
     (made, ids)
 }
 
-/// Same as [`lower`], skipping keys already lowered in an earlier pass, and returning all keys lowered here.
+/// Same as [`lower`], as in a `test` or not, skipping keys already lowered in an earlier pass, and returning all keys lowered here.
 pub(crate) fn lower_checked<'t>(
     app: &'t App,
     roots: &[Id],
+    test: bool,
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
-    lower_with(app, roots, Tells::Nothing, ALL, &|_| true, &|_| true, skip)
+    lower_with(
+        app,
+        roots,
+        test,
+        Tells::Nothing,
+        ALL,
+        &|_| true,
+        &|_| true,
+        skip,
+    )
 }
 
+#[expect(clippy::too_many_arguments)]
 fn lower_with<'t>(
     app: &'t App,
     roots: &[Id],
+    test: bool,
     tells: Tells,
     has: Has<'t>,
     has_asset: HasAsset<'t>,
@@ -557,9 +585,7 @@ fn lower_with<'t>(
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
     let mut lower = Lower::of(app, has, has_asset, has_cap, skip);
-    lower.test = roots
-        .iter()
-        .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_)));
+    lower.test = test;
     if lower.test {
         lower.find_answered(roots);
         // `calls.rs` reports `NOT_YET` when a test answers a `made by` function, and `test answer`
@@ -598,7 +624,6 @@ fn lower_with<'t>(
     }
     // Nobody in the app asked for these.
     lower.asked.iter_mut().for_each(|asked| *asked = None);
-    lower.uses.iter_mut().for_each(Vec::clear);
     while let Some((id, job)) = lower.jobs.pop_front() {
         lower.make(id, job);
     }
@@ -618,11 +643,16 @@ fn lower_with<'t>(
             fields.clone_from(&report.shared.slots);
         }
     }
+    let needs = lower.funcs.iter().map(|func| match func {
+        Some(func) => lower.tables.needs(func).collect(),
+        None => vec![],
+    });
+    let needs = needs.collect();
     let made = Made {
         types: lower.types,
         funcs: lower.funcs,
         errors: lower.errors,
-        uses: lower.uses,
+        needs,
         reports: lower.reports,
         answers: lower.answers,
         earlier: lower.earlier,
@@ -656,6 +686,7 @@ fn empty(place: Place) -> Func {
         slots: vec![],
         looks: vec![],
         whens: vec![],
+        with: vec![],
         blocks: vec![new_block(place)],
     }
 }
@@ -773,7 +804,6 @@ impl<'t> Lower<'t> {
             jobs: VecDeque::new(),
             funcs: vec![],
             asked: vec![],
-            uses: vec![],
             errors: HashMap::new(),
             reports: HashMap::new(),
             answers: HashMap::new(),
@@ -816,34 +846,27 @@ impl<'t> Lower<'t> {
 
     fn reserve(&mut self) -> FuncId {
         self.funcs.push(None);
-        self.uses.push(vec![]);
         self.asked.push(Some((self.f.id, self.f.place)));
         self.funcs.len() - 1
     }
 
     /// The function for this, which is made later when it's new.
     fn function(&mut self, key: Key) -> FuncId {
-        let id = match self.known.get(&key) {
-            Some(&id) => id,
-            None => {
-                let id = self.reserve();
-                self.known.insert(key.clone(), id);
-                let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
-                let ends = match &key {
-                    Key::Decl(of, types) | Key::View(of, types) => {
-                        self.made_for.insert(id, (*of, types.clone()));
-                        types.is_empty() || self.ends(id, *of)
-                    }
-                    _ => true,
-                };
-                if ends && !skipped {
-                    self.jobs.push_back((id, Job::Key(key)));
-                }
-                id
+        if let Some(&id) = self.known.get(&key) {
+            return id;
+        }
+        let id = self.reserve();
+        self.known.insert(key.clone(), id);
+        let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
+        let ends = match &key {
+            Key::Decl(of, types) | Key::View(of, types) => {
+                self.made_for.insert(id, (*of, types.clone()));
+                types.is_empty() || self.ends(id, *of)
             }
+            _ => true,
         };
-        if let Some(uses) = self.uses.get_mut(self.f.id) {
-            uses.push(id);
+        if ends && !skipped {
+            self.jobs.push_back((id, Job::Key(key)));
         }
         id
     }

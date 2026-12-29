@@ -5,6 +5,8 @@ it fails, stop and think again**, don't go on.
 
 Status: steps 1 to 4 are done, and most of steps 5, 6, 7 and 9. Step 10 is being built, and step 8 hasn't started.
 
+Before it goes on, weak parts are made anew. [The rebuild](rebuild.md) has its own steps, and they come first.
+
 | Step | What | Risk it removes |
 |---|---|---|
 | [1](#1-the-interpreter) | The interpreter | Is it fast enough with memory cleanup? |

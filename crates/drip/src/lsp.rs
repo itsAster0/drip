@@ -8,8 +8,8 @@ use crate::maker;
 use crate::release::Kept;
 use drip_compiler::environment::{self, Mode};
 use drip_compiler::{
-    Choice, Edit, Error, Home, IN_TEXTS, NOT_YET, Outline, Renames, Span, check_types, choices,
-    format, meaning, outline, rest, uses,
+    Choice, Edit, Error, Home, IN_TEXTS, Outline, Renames, Span, check_types, choices, format,
+    meaning, outline, rest, uses,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -616,12 +616,7 @@ impl Files<'_> {
         if let Some(fix) = &error.fix {
             said += &format!("\nFix: {fix}");
         }
-        // As in `drip check --json`: what can't run yet is no mistake either.
-        let severity = if error.warning || error.code == NOT_YET {
-            2
-        } else {
-            1
-        };
+        let severity = if error.warning { 2 } else { 1 };
         let message = format!(
             "{{\"range\":{},\"severity\":{severity},\"code\":{},\"source\":\"drip\",\"message\":{},\"relatedInformation\":{}}}",
             places.range(span),

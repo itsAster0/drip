@@ -153,8 +153,6 @@ impl<'t> Lower<'t> {
             let is = &mut self.tables.shapes.all[usize::from(shape)].is;
             all.extend(defaults(is).into_iter().map(|func| *func as FuncId));
         }
-        // Also those that another `saved` asked for first.
-        self.uses[self.f.id].extend(&all);
         (root, all)
     }
 

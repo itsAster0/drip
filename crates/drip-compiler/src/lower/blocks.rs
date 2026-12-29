@@ -1107,7 +1107,8 @@ impl<'t> Lower<'t> {
         }
         // A test can't run when one of these can't.
         for part in 1..=earlier.len() {
-            self.function(Key::Test(decl, part));
+            let earlier = self.function(Key::Test(decl, part));
+            self.f.func.with.push(earlier);
         }
         self.body(&body.block);
     }

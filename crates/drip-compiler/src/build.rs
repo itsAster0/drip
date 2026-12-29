@@ -1,6 +1,7 @@
 //! From an app without mistakes to a module that the interpreter runs.
 
 use crate::assets::AssetUse;
+use crate::check::walk::{Part, each_expr};
 use crate::emit;
 use crate::error::{Error, Span};
 use crate::improve::{Improvement, branch, is_on};
@@ -11,7 +12,7 @@ use crate::lower::types::FuncCase;
 use crate::lower::{
     self, Has, HasAsset, HasCap, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked,
 };
-use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
+use crate::typed::{App, Call, Decl, DeclKind, Event, ExprKind, Id, On, Target, Type};
 use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, heard, is_for_a_plugin, without_hosts};
 use drip_code::{Checked, ModuleNeeds, Op};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -153,13 +154,15 @@ pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
             }
     });
     // Together with a test, effects would be answered and never asked.
-    let (tests, others): (Vec<Id>, Vec<Id>) = wanted
-        .map(|(id, _)| id)
-        .partition(|&id| matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_)));
+    let helpers = for_tests(app);
+    let (tests, others): (Vec<Id>, Vec<Id>) = wanted.map(|(id, _)| id).partition(|&id| {
+        matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_))
+            || helpers.contains(&id)
+    });
     let mut all: Vec<Error> = vec![];
     let mut done = HashSet::new();
     if !others.is_empty() {
-        let (made, starts, known) = lower_checked(app, &others, None);
+        let (made, starts, known) = lower_checked(app, &others, false, None);
         let ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
         for error in made.why_not(&ids) {
             if !all.contains(&error) {
@@ -169,7 +172,7 @@ pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
         done = known;
     }
     if !tests.is_empty() {
-        let (made, starts, _) = lower_checked(app, &tests, Some(&done));
+        let (made, starts, _) = lower_checked(app, &tests, true, Some(&done));
         let ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
         for error in made.why_not(&ids) {
             if !all.contains(&error) {
@@ -178,6 +181,46 @@ pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
         }
     }
     all.sort_by_key(|error| (error.file, error.span.start));
+    all
+}
+
+/// The functions that use something that only a test has, such as `Clock.move`, also through others. The app itself can't call them, so
+/// they are looked at as a part of a test. When the app does call one, that is found where it's called.
+fn for_tests(app: &App) -> HashSet<Id> {
+    let language = app.files.len() - 1;
+    let mut callers: HashMap<Id, Vec<Id>> = HashMap::new();
+    let mut left = vec![];
+    for (id, decl) in app.decls.iter().enumerate() {
+        let DeclKind::Fn(function) = &decl.kind else {
+            continue;
+        };
+        if decl.file == language && matches!(&*decl.name, "test_wait" | "test_wake") {
+            left.push(id);
+        }
+        let Some(body) = &function.body else { continue };
+        each_expr(Part::Block(&body.block), &mut |value| {
+            let (ExprKind::Call(Call { to, .. }) | ExprKind::Fn(to)) = &value.kind else {
+                return;
+            };
+            match to {
+                Target::Decl(to) => callers.entry(*to).or_default().push(id),
+                Target::Happen(..) => left.push(id),
+                Target::Effect(of, at)
+                    if matches!(&*app.effect_name(*of, *at), "Clock.move" | "Clock.wake") =>
+                {
+                    left.push(id);
+                }
+                _ => {}
+            }
+        });
+    }
+    let mut all = HashSet::new();
+    while let Some(id) = left.pop() {
+        // The app begins here, whatever it does.
+        if app.decls[id].name != "main" && all.insert(id) {
+            left.extend(callers.get(&id).into_iter().flatten());
+        }
+    }
     all
 }
 
@@ -265,6 +308,11 @@ fn build_all<'t>(
         funcs.insert(id, func);
     }
     let all = defaults(&mut made, &mut funcs, all);
+    // Copies are new, and states go to them now.
+    made.needs.resize(free(&made, &all), vec![]);
+    for (&id, func) in &funcs {
+        made.needs[id] = made.tables.needs(func).collect();
+    }
     let reached: HashSet<FuncId> = all.iter().copied().collect();
     let may = may(&made, &funcs, true);
     for (id, func) in &mut funcs {
@@ -292,14 +340,18 @@ fn build_all<'t>(
     let mut chosen: HashMap<FuncId, emit::Chosen> = HashMap::new();
     let (mut codes, lent) = loop {
         let mut left = good(&made, &ids);
+        let mut seen: HashSet<FuncId> = left.iter().copied().collect();
         while let Some(id) = left.pop() {
+            // The second time round only what was too large is new.
             if let Some(func) = funcs.remove(&id) {
-                chosen.insert(
-                    id,
-                    emit::choose(func, &made.types, &made.tables, &mut consts),
-                );
-                left.extend(chosen[&id].needs(&made.tables));
+                let func = emit::choose(func, &made.types, &made.tables, &mut consts);
+                chosen.insert(id, func);
             }
+            left.extend(
+                chosen[&id]
+                    .needs(&made.tables)
+                    .filter(|&id| seen.insert(id)),
+            );
         }
         let lent = emit::lent(&chosen, &made.types);
         // One that nobody can call any more isn't needed.
@@ -591,6 +643,11 @@ pub struct Ask {
 }
 
 impl<'t> Built<'t> {
+    /// Why something isn't in the module that the app does by itself, such as an `on` or a look. No run has these errors.
+    pub fn left_out(&self) -> Vec<Error> {
+        self.made.why_not(&self.made.others)
+    }
+
     /// Everything that the module asks for, in the order of its functions.
     pub fn asks(&self) -> Vec<Ask> {
         let decls = self.app.decls.iter().enumerate();
@@ -864,7 +921,7 @@ impl Made<'_> {
         let mut seen: HashSet<FuncId> = from.iter().copied().collect();
         let mut left = from.to_vec();
         while let Some(id) = left.pop() {
-            left.extend(self.uses[id].iter().filter(|&&used| seen.insert(used)));
+            left.extend(self.needs[id].iter().filter(|&&used| seen.insert(used)));
         }
         let mut all: Vec<FuncId> = seen.into_iter().collect();
         all.sort_unstable();

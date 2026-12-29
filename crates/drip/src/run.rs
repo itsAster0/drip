@@ -206,14 +206,19 @@ pub fn built_for_phone<'t>(
     };
     let nobody = unanswered(app, typed, &built);
     nobody.iter().for_each(paint::err);
-    let mut good = nobody.is_empty();
-    for run in &built.runs {
-        if let Err(errors) = &run.func {
-            show_errors(app, errors);
-            good = false;
-        }
+    // What isn't in the module would be missing on the phone, and nobody would hear of it.
+    let mut errors = built.left_out();
+    for error in built.runs.iter().filter_map(|run| run.func.as_ref().err()) {
+        errors.extend(
+            error
+                .iter()
+                .filter(|it| !errors.contains(it))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
     }
-    good.then_some(built)
+    show_errors(app, &errors);
+    (nobody.is_empty() && errors.is_empty()).then_some(built)
 }
 
 /// `drip run app.drip`: calls its `main` and prints what that gives.

@@ -1595,7 +1595,6 @@ impl<'t> Lower<'t> {
             takes.extend(self.fixed(slots));
         }
         let id = self.reserve();
-        self.uses[self.f.id].push(id);
         let code = Code {
             slots: HashMap::new(),
             ..self.f.code.clone()

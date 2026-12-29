@@ -840,8 +840,8 @@ screen Home() { maps.map("Vellore") }
 >>> maps plugin
 pub view map(place: text) { phone("Map", place: place) }
 === E100 This can't run yet
-The code is right, but a part of the language that it uses isn't built yet, such as motion. So `drip check` names it, and says
-that it's no mistake. `drip run` and `drip test` say it for what they would have to run, and run the rest.
+A part of the language that this uses isn't built yet, so no app with it can be made. `drip check`, `drip test` and `drip build` all name
+it. `drip run` and `drip test` still run what doesn't need it.
 --- wrong
 fn load() -> int! { 1 }
 screen Home() { source n: int = load() }
