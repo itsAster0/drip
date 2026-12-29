@@ -7,7 +7,7 @@
 | `saved` | On the phone | The file, scope or view that has it |
 | `source` | See `drip guide sources` | The fetch, and that file |
 
-`state count = 50 for query` starts again at 50 when `query` changes.
+`state count = 50 for query` starts again at 50 when `query` changes. `key(user.id) { Profile(user) }` does so for all that is inside: its states and each `on open` begin anew.
 
 ## Saved values
 
