@@ -49,7 +49,8 @@ open class OwnLinks : Activity() {
     private fun hasAppBelow(): Boolean {
         val manager = getSystemService(ActivityManager::class.java) ?: return false
         return manager.appTasks.any { task ->
-            val info = task.taskInfo
+            // From platform 37 on there can be none.
+            val info = task.taskInfo ?: return@any false
             val id = if (Build.VERSION.SDK_INT >= 29) info.taskId else @Suppress("DEPRECATION") info.id
             val base = info.baseActivity
             id == taskId && base != null && base.packageName == packageName && base.className != javaClass.name && info.numActivities >= 2
