@@ -123,8 +123,10 @@ pub fn check(files: &[String], as_json: bool) -> bool {
 
 /// The findings of an app as warnings, and what was looked at.
 fn look_at(app: &App) -> Result<(Vec<Error>, String), Vec<String>> {
+    // Each test has an app of its own in memory, which took Mate 0.4 GB. More threads than this are hardly quicker, because one long test
+    // takes as long as all others together.
     let threads = thread::available_parallelism().map_or(1, usize::from);
-    look_at_in(app, threads, false)
+    look_at_in(app, threads.min(4), false)
 }
 
 /// Runs the UI checks across up to `threads` threads. With `reverse`, higher-numbered tests are
