@@ -79,6 +79,17 @@ pub fn read_once(text: &str) -> Rc<Read> {
     read
 }
 
+/// Reads `language.drip`, or gives what was read before.
+pub(crate) fn read_language_once(text: &str) -> Rc<Read> {
+    let mark = mark(&("language", text));
+    if let Some(read) = TREES.with_borrow_mut(|it| it.get(mark)) {
+        return read;
+    }
+    let read = Rc::new(crate::read_language(text));
+    TREES.with_borrow_mut(|it| it.insert(mark, read.clone()));
+    read
+}
+
 /// The next app is read now.
 pub(crate) fn next_round() {
     TREES.with_borrow_mut(Memo::next_round);

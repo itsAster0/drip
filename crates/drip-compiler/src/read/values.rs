@@ -590,6 +590,13 @@ impl Reader<'_> {
         let with = match self.kind() {
             Kind::Bang => Unary::Not,
             Kind::Minus => Unary::Minus,
+            _ if !self.limits.arrow
+                && self.kind() != Kind::Line
+                && self.ahead(1) == Kind::FatArrow
+                && crate::words::reserved(self.text(self.at)).is_some() =>
+            {
+                return self.small(1);
+            }
             Kind::If => return self.if_(),
             Kind::Match => return self.match_(),
             Kind::Name if !self.limits.arrow && self.names_before_arrow() == 1 => {
@@ -1490,7 +1497,10 @@ impl Reader<'_> {
                     span: self.span(start),
                 });
             }
-            Kind::Name if matches!(text, "null" | "undefined" | "None") => {
+            Kind::Name
+                if matches!(text, "null" | "undefined")
+                    || text == "None" && !matches!(self.ahead(1), Kind::BraceOpen | Kind::Dot) =>
+            {
                 return Err(self.replace("nil"));
             }
             Kind::Name if text == "not" && self.ahead(1) == Kind::Name => {

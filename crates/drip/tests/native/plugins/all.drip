@@ -38,7 +38,7 @@ pub effect All {
   fails_wide(why: Error) -> Shape!
   breaks() -> int!
   open<T>(name: text, run: (Session) -> T!) -> T!
-  use(session: Session, for: text) -> text!
+  use(session: Session, as: text) -> text!
   told(text: text)
   log() -> [text]
   never() -> nil!

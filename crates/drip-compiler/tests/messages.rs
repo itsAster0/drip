@@ -575,9 +575,17 @@ fn an_error_can_get_another_message() {
 }
 
 #[test]
-fn a_reserved_word_can_name_an_input() {
-    let source = "fn date(t: time, in: Zone) -> date { t.date(in: UTC) }\n";
-    assert_eq!(format(source).unwrap(), source);
+fn a_reserved_word_cannot_name_an_input() {
+    let bad = "fn date(t: time, in: Zone) -> date { t.date(in: UTC) }\n";
+    let errors = read(bad).errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "`in` is a word of the language, so it can't be a name"
+    );
+    // Calling a built-in with a named `in:` argument stays valid.
+    let call = "fn date(t: time, zone: Zone) -> date { t.date(in: zone) }\n";
+    assert_eq!(format(call).unwrap(), call);
 }
 
 #[test]

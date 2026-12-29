@@ -58,7 +58,7 @@ class AllAnswer(private val app: App) : All {
         call.done(Unit)
     }
 
-    override fun use(call: Tries<String>, session: Session, for_: String) = call.done("$for_ ${session.number > 0}")
+    override fun use(call: Tries<String>, session: Session, as_: String) = call.done("$as_ ${session.number > 0}")
 
     override fun told(text: String) {
         log += "told $text"

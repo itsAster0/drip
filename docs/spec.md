@@ -1443,7 +1443,8 @@ and has the same limits. Steps that often come together are joined into one inst
 `fail`
 
 41 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
-they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
+they are ordinary names, so `let key = 1` is fine. The 16 reserved words can't name an input, a field, a `let`,
+a loop variable or a function either (only the built-in time functions keep `in:` at call sites, as in `t.date(in: zone)`):
 
 | For | Words |
 |---|---|

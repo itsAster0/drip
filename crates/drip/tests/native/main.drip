@@ -110,9 +110,9 @@ fn failures() {
 }
 
 fn opens() {
-  let said = All.open("door") { it => All.use(it, for: "in") } else { return wrong.push("open") }
+  let said = All.open("door") { it => All.use(it, as: "in") } else { return wrong.push("open") }
   same("open", said, "in true")
-  let not = All.open("") { it => All.use(it, for: "in") } else err {
+  let not = All.open("") { it => All.use(it, as: "in") } else err {
     same("denied", why(err), why(.Denied))
     return not_in()
   }
