@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import drip.plugin.Home
+import java.util.concurrent.Executors
 
 /** Android starts it for a job, also when the app is closed. */
 internal class JobsService : JobService() {
@@ -44,7 +45,20 @@ internal class JobsService : JobService() {
     }
 }
 
+/** One after the other, for everything that reads or writes the plans. */
+internal val later = Executors.newSingleThreadExecutor { run -> Thread(run, "jobs").apply { isDaemon = true } }
+
 /** An alarm, a restart, a new version of the app, or another clock. */
 internal class Moments : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Plans.of(context).look()
+    override fun onReceive(context: Context, intent: Intent) {
+        // It reads and writes a file, so not on the main thread.
+        val pending = goAsync()
+        later.execute {
+            try {
+                Plans.of(context).look()
+            } finally {
+                pending.finish()
+            }
+        }
+    }
 }

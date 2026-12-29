@@ -29,18 +29,17 @@ Audit of the ten Kotlin plugins against Android behaviour changes (API 26–36) 
 | Background auto-resume after transient focus loss triggers `ForegroundServiceStartNotAllowedException` | [audio_service](https://github.com/ryanheise/audio_service/blob/minor/audio_service/CHANGELOG.md) | No (`audio_android/native/Player.kt:372`) — pauses and waits for user | No change needed |
 | Bluetooth / headset buttons routed through `MediaSession` | [Media3](https://developer.android.com/jetpack/androidx/releases/media3) | No (`audio_android/native/AudioService.kt:40-53`) — `MediaSession` active with transport actions | No change needed |
 
-## 3. background (research only — Kotlin unchanged for now)
+## 3. background
 
-| Known problem | Reference | In ours? | Plan |
+| Known problem | Reference | In ours? | Done |
 |---|---|---|---|
-| `BroadcastReceiver` (`Moments`) runs disk I/O and IPC synchronously on main thread | [WorkManager](https://developer.android.com/jetpack/androidx/releases/work) | Yes (`background_android/native/JobsService.kt:48-50`) | Use `goAsync()` and run `Plans.of(context).look()` on the background executor with `pending?.finish()` in `finally` |
-| `setExactAndAllowWhileIdle` throws `SecurityException` on TOCTOU revoke / OEM mismatch, aborting inexact fallback | [Android 14 exact alarms](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`background_android/native/Plans.kt:105-106`) | Catch `SecurityException` and fall back to `setAndAllowWhileIdle` |
-| `AtomicFile` write skips `failWrite(out)` on `IOException` | [WorkManager](https://developer.android.com/jetpack/androidx/releases/work) | Yes (`background_android/native/Plans.kt:184-187`) | Call `file.failWrite(out)` on write error |
-| `Plans.read()` crashes on one corrupt entry; `JobScheduler.schedule`/`getPendingJob` unguarded (100/150-job limit, `DeadSystemException`) | [WorkManager b/149092520](https://issuetracker.google.com/issues/149092520) | Yes (`background_android/native/Plans.kt:88,144,155,167-174`) | Parse each entry in `runCatching`; wrap `JobScheduler` calls and expedited fallback in `runCatching` |
-| `UsageStatsManager` null on Android Go / managed profiles | [Android 12](https://developer.android.com/about/versions/12/behavior-changes-12) | Yes (`background_android/native/Plans.kt:114`) | Guard nullable `getSystemService(UsageStatsManager::class.java)` |
-| `JobsService.onStopJob` leaves empty entry in `waiting`, and calls `Plans.of(this)` on main thread | [flutter_workmanager](https://github.com/fluttercommunity/flutter_workmanager/blob/main/workmanager_android/CHANGELOG.md) | Yes (`background_android/native/JobsService.kt:29-37`) | Clean up `waiting` on synchronous failure; avoid main-thread disk read when `Plans` is already loaded or check safely |
-| `open_exact_settings()` crashes with `ActivityNotFoundException` on devices rejecting `package:` URI | [Android 12 exact alarms](https://developer.android.com/about/versions/12/behavior-changes-12) | Yes (`background_android/native/JobsAnswer.kt:33-38`) | Fall back to `Intent(ACTION_REQUEST_SCHEDULE_EXACT_ALARM)` without data URI and guard in `runCatching` |
-| Reboot, app update, clock and timezone changes wipe alarms | [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | No (`background_android/native/AndroidManifest.xml:9-16`) — all five broadcasts registered | Keep as is |
+| `BroadcastReceiver` (`Moments`) reads and writes its file on the main thread | [WorkManager](https://developer.android.com/jetpack/androidx/releases/work) | Yes (`background_android/native/JobsService.kt`) | Fixed: `goAsync()` and a thread of its own |
+| `setExactAndAllowWhileIdle` throws `SecurityException` when the user has just forbidden it | [Android 14 exact alarms](https://developer.android.com/about/versions/14/behavior-changes-14) | Yes (`background_android/native/Plans.kt`) | Fixed: the alarm that isn't exact comes for it |
+| `AtomicFile` without `failWrite` on an `IOException` | [WorkManager](https://developer.android.com/jetpack/androidx/releases/work) | Yes (`background_android/native/Plans.kt`) | Fixed: `failWrite`, and the alarms are asked for anyway |
+| One damaged entry loses all, and `JobScheduler.schedule` throws with too many jobs | [WorkManager b/149092520](https://issuetracker.google.com/issues/149092520) | Yes (`background_android/native/Plans.kt`) | Fixed: each entry is read by itself. A job that Android doesn't take is asked for again after 15 minutes |
+| `UsageStatsManager` is missing on some phones | [Android 12](https://developer.android.com/about/versions/12/behavior-changes-12) | Yes (`background_android/native/Plans.kt`) | Fixed: such a phone counts as one that uses the app often |
+| `open_exact_settings()` crashes on phones without the page for one app | [Android 12 exact alarms](https://developer.android.com/about/versions/12/behavior-changes-12) | Yes (`background_android/native/JobsAnswer.kt`) | Fixed: the page for all apps, or nothing |
+| Reboot, app update, clock and timezone changes wipe alarms | [Android 14](https://developer.android.com/about/versions/14/behavior-changes-14) | No (`background_android/native/AndroidManifest.xml:9-16`) — all five broadcasts registered | No change needed |
 
 ## 4. notices
 

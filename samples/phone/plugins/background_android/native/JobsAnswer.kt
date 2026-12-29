@@ -1,5 +1,6 @@
 package plugin.background_android
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -10,7 +11,6 @@ import drip.plugin.Home
 import drip.plugin.Tries
 import drip.plugin.Word
 import plugin.background.Jobs
-import java.util.concurrent.Executors
 
 class JobsAnswer(private val app: App) : Jobs {
     private val plans = Plans.of(app.context)
@@ -32,12 +32,13 @@ class JobsAnswer(private val app: App) : Jobs {
 
     override fun open_exact_settings() = app.main {
         if (Build.VERSION.SDK_INT >= 31) {
-            val page = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${app.context.packageName}"))
-            app.activity?.startActivity(page)
+            val page = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+            // Some phones only have the page for all apps, and some have none.
+            for (one in listOf(Intent(page).setData(Uri.parse("package:${app.context.packageName}")), page)) try {
+                app.activity?.startActivity(one)
+                break
+            } catch (_: ActivityNotFoundException) {
+            }
         }
-    }
-
-    private companion object {
-        val later = Executors.newSingleThreadExecutor { run -> Thread(run, "jobs").apply { isDaemon = true } }
     }
 }

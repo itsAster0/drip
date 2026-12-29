@@ -14,6 +14,7 @@ import android.util.AtomicFile
 import drip.plugin.Word
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -87,14 +88,15 @@ internal class Plans private constructor(private val context: Context) {
     fun look() {
         val now = System.currentTimeMillis()
         for ((name, plan) in all) {
-            if (plan.every != null && jobs.getPendingJob(plan.id) == null) jobs.schedule(repeating(name, plan))
+            if (plan.every != null && jobs.getPendingJob(plan.id) == null) takes(repeating(name, plan))
             val moment = plan.moment
             val daily = plan.daily(now)
             if (moment != null && moment <= now || daily != null && daily <= now) {
                 // First this, because a second time is better than none if the phone goes off in between.
-                once(name, plan)
+                val taken = once(name, plan)
                 if (moment != null && moment <= now) plan.moment = null
                 if (daily != null && daily <= now) plan.ran = now
+                if (!taken && plan.moment == null) plan.moment = now + AGAIN
             }
         }
         write()
@@ -105,7 +107,11 @@ internal class Plans private constructor(private val context: Context) {
         // Those too that are exact: when the user forbids it later, Android throws that alarm away and tells nobody.
         val about = if (free) null else next?.let { if (it == exact) it else step(it, now, direct) }
         val (one, other) = listOf(wake(1), wake(0))
-        if (exact == null) alarms.cancel(one) else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, exact, one)
+        if (exact == null) alarms.cancel(one) else try {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, exact, one)
+        } catch (_: SecurityException) {
+            // The user has forbidden it since we asked. The other alarm comes for this one too.
+        }
         if (about == null) alarms.cancel(other) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, about, other)
     }
 
@@ -113,7 +119,7 @@ internal class Plans private constructor(private val context: Context) {
      * How long before its moment a job gets its alarm without a step before it. Android counts the alarms of an app that is seldom used: two in an
      * hour, then one, then one in a day. A step that takes the last one would make the job an hour late.
      */
-    private val direct get() = context.getSystemService(UsageStatsManager::class.java).appStandbyBucket.let {
+    private val direct get() = (context.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket ?: 0).let {
         if (it >= UsageStatsManager.STANDBY_BUCKET_RARE) Long.MAX_VALUE else if (it >= UsageStatsManager.STANDBY_BUCKET_FREQUENT) TWO_AN_HOUR else 0
     }
 
@@ -145,11 +151,18 @@ internal class Plans private constructor(private val context: Context) {
         return info(plan.id, name, plan).setPeriodic(every, every / 2).build()
     }
 
-    /** Android hurries only so much work of each app, and refuses what is more. Then it's a job like any other. */
-    private fun once(name: String, plan: Plan) {
+    /** Whether Android took it. It throws when an app has too many jobs, or when it is just going down. */
+    private fun takes(job: JobInfo) = try {
+        jobs.schedule(job) == JobScheduler.RESULT_SUCCESS
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    /** Android hurries only so much work of each app, and refuses what is more. Then it's a job like any other. Says whether Android took it. */
+    private fun once(name: String, plan: Plan): Boolean {
         val hurries = Build.VERSION.SDK_INT >= 31 && !plan.charging
         // One that hurries also runs while the phone sleeps. It can't wait for the charger, and may ask for nothing else.
-        if (hurries && jobs.schedule(info(plan.id + 1, name, plan).setExpedited(true).build()) == JobScheduler.RESULT_SUCCESS) return
+        if (hurries && takes(info(plan.id + 1, name, plan).setExpedited(true).build())) return true
         val job = info(plan.id + 1, name, plan)
         if (Build.VERSION.SDK_INT in 28..30 && !plan.charging) {
             // Right after an alarm, Android lets one with this run while the phone sleeps. It may have no earliest time, but has to ask for
@@ -160,14 +173,15 @@ internal class Plans private constructor(private val context: Context) {
         } else {
             job.setMinimumLatency(0)
         }
-        jobs.schedule(job.build())
+        return takes(job.build())
     }
 
     private fun read(): LinkedHashMap<String, Plan> {
         val plans = LinkedHashMap<String, Plan>()
         // Without a file, or with one that is damaged, the app plans everything again when it starts.
         val saved = runCatching { JSONObject(file.readFully().decodeToString()) }.getOrNull() ?: return plans
-        for (name in saved.keys()) {
+        // One that is damaged is as none, too.
+        for (name in saved.keys()) runCatching {
             val it = saved.getJSONObject(name)
             fun time(key: String) = if (it.has(key)) it.getLong(key) else null
             plans[name] = Plan(
@@ -185,9 +199,14 @@ internal class Plans private constructor(private val context: Context) {
             one.put("network", it.network).put("charging", it.charging).put("ran", it.ran).put("moment", it.moment).put("exact", it.exact)
             saved.put(name, one)
         }
-        val out = file.startWrite()
-        out.write(saved.toString().encodeToByteArray())
-        file.finishWrite(out)
+        // On a full disk the old ones stay. The alarms are asked for anyway, and the next change writes it again.
+        val out = runCatching { file.startWrite() }.getOrNull() ?: return
+        try {
+            out.write(saved.toString().encodeToByteArray())
+            file.finishWrite(out)
+        } catch (_: IOException) {
+            file.failWrite(out)
+        }
     }
 
     companion object {
@@ -196,6 +215,9 @@ internal class Plans private constructor(private val context: Context) {
 
         // fixed: the middle between one day and the next
         const val HALF_A_DAY = 12 * 60 * 60_000L
+
+        /** When Android didn't take a job, it's asked again after this. */
+        private const val AGAIN = 15 * 60_000L // fixed: as often as Android wakes an app at most
 
         /** So much later than its moment a job may come, when Android has no other reason to wait. */
         const val LATE = 4 * 60_000L // fixed: measured with how late Android is

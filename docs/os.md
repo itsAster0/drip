@@ -243,7 +243,8 @@ Android starts only what stands in the APK. So a service, a receiver and a job h
 - [x] One of each in the APK, which wake the app and pass on what Android says
 - [x] The answers of a plugin in Drip can send its events, such as `Notices.pressed`
 - [x] `notices` on it, with the same interface and the same tests as in Kotlin
-- [ ] `background` on it. `audio` and `downloads` keep the part in Kotlin that moves bytes
+- [x] `background` stays in Kotlin, and what is known to go wrong there is [fixed](plugins-robust.md)
+- [x] `audio` and `downloads` keep the part in Kotlin that moves bytes
 
 It needs a new base APK once.
 
@@ -272,6 +273,7 @@ gives. `android/demo/awake.drip` has one of each of the first two.
 | `hear` works values out on the spot | Most objects that Android gives to a listener are only good during the call |
 | Both the bridge and native code, for good | Most plugins only call Android, and some need speed or a library |
 | Whoever has the key for updates can use all that is on the list | The owner takes that risk. A release is signed, and the app can keep its list short |
+| `background` stays in Kotlin | After a restart or another clock it plans everything again without starting the app, which saves battery. In Drip, the language would need a way to hear which jobs an app has and to run one by its name |
 | A plugin, and nothing in the engine | The public interface is enough for it |
 | Written types, and not only names in texts | A mistake shows on the computer and not on the phone |
 | What an older phone doesn't have does nothing there | A setting that is missing is no reason to stop, and nobody has to write the question. Who has to know asks `android.os.Build$VERSION.SDK_INT` |
