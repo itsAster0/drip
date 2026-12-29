@@ -93,7 +93,7 @@ After the new instructions, because those change what is hot.
 ## Numbers
 
 Mate at `8535201`, on one cloud machine. They compare two versions; a phone is slower. The times
-are those of both versions in turn, best of three.
+are those of both versions in turn: the best of three for the commands, of six for the module.
 
 | | Before | After |
 |---|---|---|
@@ -105,7 +105,7 @@ are those of both versions in turn, best of three.
 | Moves among them | 10.6 % | 9.7 % |
 | `drip build` | 7.0 s, 416 MB | 7.2 s, 439 MB |
 | `drip check` | 3.2 s | 3.5 s |
-| Read and checked | 28.0 ms | 24.5 ms |
-| Loaded, started and drawn | 15.1 ms | 12.6 ms |
+| Read and checked | 26.5 ms | 24.5 ms |
+| Loaded, started and drawn | 14.8 ms | 12.6 ms |
 
 `cargo run --release -p drip --example module -- <module>` counts what is in a module and measures the last two.
