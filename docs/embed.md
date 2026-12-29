@@ -42,7 +42,7 @@ println!("{}", value.to_json());
 ### Loading and inspecting a module
 
 - `Module::from_bytes(bytes: &[u8]) -> Result<Module, LoadError>` decodes, verifies bytecode, and
-  confirms the module is pure.
+  confirms the module is pure and has at least one export.
 - `Module::from_checked(checked: Checked) -> Result<Module, LoadError>` validates an already-checked
   module.
 - `Module::functions(&self) -> Vec<FunctionInfo<'_>>` and `Module::function(&self, name: &str)`
@@ -58,20 +58,26 @@ println!("{}", value.to_json());
 - `Runtime::call_with(&self, name: &str, args: &[Value], limits: CallLimits) -> Result<Value, CallError>`
   enforces per-call limits:
   - `steps`: maximum VM steps (loops, calls, bulk string/list operations).
-  - `memory`: maximum heap and packed border bytes for this call.
-  - `depth`: maximum call stack depth.
-  - `copies`: maximum copy-on-write and border copies.
+  - `memory`: budget for script values, the event arena, logs and packed arguments or results.
+    Rust also checks the packed result and the values it expands to against this budget.
+  - `depth`: maximum call stack depth, including the start wrapper, up to 10,000.
+  - `copies`: maximum copy-on-write and border copies, including inputs.
 - `Runtime::call_with_logs(&self, name: &str, args: &[Value], limits: CallLimits) -> Result<Output, CallError>`
   also returns any `log` and `span` output from the call.
 - `PoolConfig` bounds server-wide resources:
   - `threads`: worker threads (each keeps its own isolated `Vm`; nothing is shared across threads).
-  - `waiting`: maximum queued calls; additional callers receive `CallError::Busy` immediately.
+  - `waiting`: maximum queued calls. Zero admits a call only when a thread is available.
   - `memory`: shared byte ceiling across all worker heaps and queued copies.
   - `piece`: steps per slice before checking cancellation.
   - `idle`: how long an idle worker thread stays alive.
-- A Drip bug, infinite loop, or memory overrun fails only that call and leaves the pool healthy for
-  subsequent requests. If a call mutates a record held by a file-level `let`, that worker's VM is
-  rebuilt before its next call so `let` values stay clean.
+- File-level initializers run with the call's remaining steps and copies. An initializer failure ends
+  the call. A worker reuses its VM only when the module has no such state and the memory and depth
+  limits match. Each call gets fresh file-level records.
+- Logs and open spans together can hold up to 1,000 entries and at most 1 MiB, within the call's
+  budget. `dropped_logs` counts entries left out.
+- Steps measure VM work. They give no wall-clock deadline. Memory counts value storage and copies.
+  Module code, register stacks, allocator overhead, and values owned by the caller are outside the
+  worker budget. Bound request and module sizes in the host as well.
 
 ### Replacing the module without a restart
 
@@ -158,24 +164,5 @@ cargo run --manifest-path samples/server_axum/Cargo.toml -- samples/server_axum/
 
 ## Measurements
 
-Parsing a 20-row CSV payload (`account, amount, YYYY-MM-DD` into 20 `Row` records, 4,776-byte
-compiled module) on an 8-core cloud machine with `cargo run --release -p drip-embed --example bench`:
-
-| Workers | Concurrent callers | Total calls | Throughput | Average time per call |
-|---:|---:|---:|---:|---:|
-| 1 | 1 | 5,000 | 13,557 calls/s | 73.8 µs |
-| 4 | 4 | 20,000 | 42,600 calls/s | 23.5 µs |
-| 8 | 8 | 40,000 | 60,706 calls/s | 16.5 µs |
-| 8 | 16 | 40,000 | 89,280 calls/s | 11.2 µs |
-
-Each worker thread reuses its loaded `Vm` between calls, so there is no per-call module load or
-startup cost. Under concurrent callers:
-
-- At most `PoolConfig::threads` VMs run at once, so CPU and heap stay bounded regardless of request
-  fan-in.
-- At most `PoolConfig::waiting` calls queue for a worker; further callers get `CallError::Busy`
-  immediately rather than piling up unbounded memory.
-- Every call is bounded by its own `CallLimits` (`steps`, `memory`, `depth`, `copies`) plus the
-  pool-wide `PoolConfig::memory` ceiling.
-- Calling `Runtime::replace` / `Runtime::replace_bytes` while requests are in flight lets active
-  calls finish on their starting version while new requests run on the new version.
+Run `cargo run --release -p drip-embed --example bench` for throughput and mean call time
+with a 20-row CSV input. Throughput uses elapsed wall time. Mean call time includes time in the queue.

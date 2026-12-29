@@ -8,13 +8,13 @@ mod value;
 pub use error::{CallError, DripError, LoadError};
 pub use value::{Value, format_date, format_time};
 
-use drip_code::needs::{WORKER_GAVE, without_hosts};
+use drip_code::needs::WORKER_GAVE;
 use drip_code::{Bug, Checked, Op};
 use drip_vm::workers::{Call, Config, Done, Line, StartError, Workers};
 use drip_vm::{Failure, Limits};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, mpsc};
 use std::time::Duration;
 
 /// Limits enforced on a single call.
@@ -116,31 +116,16 @@ impl Module {
 
     /// Lists all exported functions in sorted path order.
     pub fn functions(&self) -> Vec<FunctionInfo<'_>> {
-        self.0
-            .exports
-            .iter()
-            .map(|exp| FunctionInfo {
-                name: &exp.name,
-                inputs: exp
-                    .inputs
-                    .iter()
-                    .map(|(name, shape)| (name.as_str(), convert::describe_shape(&self.0, *shape)))
-                    .collect(),
-                result: exp.result.map(|s| convert::describe_shape(&self.0, s)),
-                error: exp.error.map(|s| convert::describe_shape(&self.0, s)),
-            })
-            .collect()
+        self.0.exports.iter().map(|exp| self.info(exp)).collect()
     }
 
-    /// Looks up one exported function by path (such as `"marks.read_marks"`).
+    /// Looks up one exported function by path.
     pub fn function(&self, name: &str) -> Option<FunctionInfo<'_>> {
-        let idx = self
-            .0
-            .exports
-            .binary_search_by(|exp| exp.name.as_str().cmp(name))
-            .ok()?;
-        let exp = &self.0.exports[idx];
-        Some(FunctionInfo {
+        lookup(&self.0, name).map(|exp| self.info(exp))
+    }
+
+    fn info<'a>(&'a self, exp: &'a drip_code::Exported) -> FunctionInfo<'a> {
+        FunctionInfo {
             name: &exp.name,
             inputs: exp
                 .inputs
@@ -149,11 +134,22 @@ impl Module {
                 .collect(),
             result: exp.result.map(|s| convert::describe_shape(&self.0, s)),
             error: exp.error.map(|s| convert::describe_shape(&self.0, s)),
-        })
+        }
     }
 }
 
+fn lookup<'a>(module: &'a Checked, name: &str) -> Option<&'a drip_code::Exported> {
+    let index = module
+        .exports
+        .binary_search_by(|exp| exp.name.as_str().cmp(name))
+        .ok()?;
+    Some(&module.exports[index])
+}
+
 fn verify_pure(module: &Checked) -> Result<(), LoadError> {
+    if module.exports.is_empty() {
+        return Err(LoadError::NotPure("module has no exports".into()));
+    }
     if !module.scopes.is_empty() {
         return Err(LoadError::NotPure("module defines scopes".into()));
     }
@@ -169,14 +165,45 @@ fn verify_pure(module: &Checked) -> Result<(), LoadError> {
         }
     }
     for effect in &module.effects {
-        let name = without_hosts(&effect.name).0;
-        if !matches!(name, WORKER_GAVE | "log" | "span.begins" | "span.ends") {
+        let name = effect.name.as_str();
+        if !matches!(
+            (name, effect.tells),
+            (WORKER_GAVE, false) | ("log" | "span.begins" | "span.ends", true)
+        ) {
             return Err(LoadError::NotPure(format!("module uses effect `{name}`")));
         }
     }
-    for func in &module.funcs {
+    // Only a wrapper's own worker.gave was checked against its export. A callee must
+    // never be able to supply a different result with the same number of slots.
+    let wrappers: HashSet<_> = module
+        .exports
+        .iter()
+        .map(|e| module.starts[e.start as usize].func as usize)
+        .collect();
+    if module
+        .values
+        .iter()
+        .flat_map(|v| &v.cases)
+        .any(|c| wrappers.contains(&(c.func as usize)))
+    {
+        return Err(LoadError::NotPure(
+            "an export start is a function value".into(),
+        ));
+    }
+    for (at, func) in module.funcs.iter().enumerate() {
         for ins in &func.code {
             match ins.op {
+                Op::Call if wrappers.contains(&(ins.k as usize)) => {
+                    return Err(LoadError::NotPure("a call enters an export start".into()));
+                }
+                Op::Ask
+                    if module.effects[ins.k as usize].name == WORKER_GAVE
+                        && !wrappers.contains(&at) =>
+                {
+                    return Err(LoadError::NotPure(
+                        "a callee returns through worker.gave".into(),
+                    ));
+                }
                 Op::SetS | Op::AddS => {
                     return Err(LoadError::NotPure("module writes to state".into()));
                 }
@@ -205,38 +232,18 @@ fn verify_pure(module: &Checked) -> Result<(), LoadError> {
 struct Active {
     version: u64,
     module: Arc<Checked>,
-    by_name: HashMap<String, usize>,
 }
 
-impl Active {
-    fn new(version: u64, module: Arc<Checked>) -> Self {
-        let by_name = module
-            .exports
-            .iter()
-            .enumerate()
-            .map(|(idx, exp)| (exp.name.clone(), idx))
-            .collect();
-        Self {
-            version,
-            module,
-            by_name,
-        }
-    }
-}
-
-struct Waiter {
-    done: Mutex<Option<Done>>,
-    wake: Condvar,
-}
+type Waiters = Arc<Mutex<HashMap<u64, mpsc::Sender<Done>>>>;
 
 /// Thread-safe worker pool that runs exported Drip functions and supports hot module replacement.
 pub struct Runtime {
     active: RwLock<Active>,
     workers: Workers,
-    waiters: Arc<Mutex<HashMap<u64, Arc<Waiter>>>>,
+    waiters: Waiters,
     next_call: AtomicU64,
     default_limits: CallLimits,
-    pool_event: usize,
+    pool_memory: usize,
 }
 
 impl Runtime {
@@ -247,13 +254,13 @@ impl Runtime {
 
     /// Starts a runtime with custom [`PoolConfig`].
     pub fn with_config(module: Module, config: PoolConfig) -> Self {
-        let pool_event = (1 << 20).min(config.memory);
+        let pool_memory = config.memory;
         let pool_limits = Limits {
             steps: config.default_limits.steps.max(1),
-            depth: config.default_limits.depth.max(10_000),
+            depth: 10_000,
             copies: config.default_limits.copies.max(1),
-            bytes: config.memory.max(1),
-            event: pool_event.max(1),
+            bytes: pool_memory,
+            event: 1 << 20,
         };
         let worker_cfg = Config {
             limits: pool_limits,
@@ -263,7 +270,7 @@ impl Runtime {
             idle: config.idle,
             begins: || (),
         };
-        let waiters: Arc<Mutex<HashMap<u64, Arc<Waiter>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let waiters: Waiters = Arc::new(Mutex::new(HashMap::new()));
         let sink_waiters = waiters.clone();
         let sink = Arc::new(move |done: Done| {
             let waiter = sink_waiters
@@ -271,18 +278,19 @@ impl Runtime {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&done.call);
             if let Some(waiter) = waiter {
-                let mut slot = waiter.done.lock().unwrap_or_else(PoisonError::into_inner);
-                *slot = Some(done);
-                waiter.wake.notify_one();
+                let _ = waiter.send(done);
             }
         });
         Self {
-            active: RwLock::new(Active::new(1, module.0)),
+            active: RwLock::new(Active {
+                version: 1,
+                module: module.0,
+            }),
             workers: Workers::new(worker_cfg, sink),
             waiters,
             next_call: AtomicU64::new(1),
             default_limits: config.default_limits,
-            pool_event,
+            pool_memory,
         }
     }
 
@@ -305,7 +313,7 @@ impl Runtime {
     /// Returns whether the currently active module exports `name`.
     pub fn has(&self, name: &str) -> bool {
         let guard = self.active.read().unwrap_or_else(PoisonError::into_inner);
-        guard.by_name.contains_key(name)
+        lookup(&guard.module, name).is_some()
     }
 
     /// Current module version (starts at 1, increments on each replacement).
@@ -340,35 +348,36 @@ impl Runtime {
         limits: CallLimits,
     ) -> Result<Output, CallError> {
         // Snapshot the active module version so replacement cannot affect this in-flight call.
-        let (version, module, export_idx) = {
+        let (version, module) = {
             let guard = self.active.read().unwrap_or_else(PoisonError::into_inner);
-            let &idx = guard
-                .by_name
-                .get(name)
-                .ok_or_else(|| CallError::NotFound(name.to_owned()))?;
-            (guard.version, guard.module.clone(), idx)
+            (guard.version, guard.module.clone())
         };
-
-        let export = &module.exports[export_idx];
+        let export = lookup(&module, name).ok_or_else(|| CallError::NotFound(name.to_owned()))?;
         let start_name = module.starts[export.start as usize].name.clone();
-        let packed_in = convert::pack_args(&module, export, args, limits.memory)?;
-
+        let memory = limits.memory.min(self.pool_memory);
+        let packed_in = convert::pack_args(&module, export, args, memory)?;
+        // The VM counts copies made by the script and its result. Charge the input here,
+        // including list items, map entries, row fields and eight-byte units of text.
+        let copied = packed_in.words.len() - packed_in.roots.len() + packed_in.texts.len() / 8;
+        let copies = limits.copies.checked_sub(copied as u64).ok_or_else(|| {
+            CallError::StepLimit(Failure {
+                bug: Bug::Copies,
+                places: Vec::new(),
+            })
+        })?;
         let call_id = self.next_call.fetch_add(1, Ordering::Relaxed);
-        let waiter = Arc::new(Waiter {
-            done: Mutex::new(None),
-            wake: Condvar::new(),
-        });
+        let (sender, receiver) = mpsc::channel();
         self.waiters
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(call_id, waiter.clone());
+            .insert(call_id, sender);
 
         let vm_limits = Limits {
             steps: limits.steps,
             depth: limits.depth,
-            copies: limits.copies,
-            bytes: limits.memory,
-            event: self.pool_event.min(limits.memory),
+            copies,
+            bytes: memory,
+            event: 1 << 20,
         };
         let call = Call {
             call: call_id,
@@ -397,28 +406,9 @@ impl Runtime {
             });
         }
 
-        // Ensure cancellation if this thread unwinds before completion.
-        let mut guard = CancelGuard {
-            runtime: self,
-            call_id,
-            finished: false,
-        };
-        let done = {
-            let mut slot = waiter.done.lock().unwrap_or_else(PoisonError::into_inner);
-            loop {
-                if let Some(done) = slot.take() {
-                    break done;
-                }
-                slot = waiter
-                    .wake
-                    .wait(slot)
-                    .unwrap_or_else(PoisonError::into_inner);
-            }
-        };
-        guard.finished = true;
-
+        let done = receiver.recv().map_err(|_| CallError::Cancelled)?;
         let packed_out = done.result.map_err(map_failure)?;
-        let value = convert::unpack_result(&module, export, &packed_out)?;
+        let value = convert::unpack_result(&module, export, &packed_out, memory)?;
         let logs = done
             .lines
             .into_iter()
@@ -442,7 +432,10 @@ impl Runtime {
     pub fn replace(&self, module: Module) -> u64 {
         let mut guard = self.active.write().unwrap_or_else(PoisonError::into_inner);
         let next = guard.version + 1;
-        *guard = Active::new(next, module.0);
+        *guard = Active {
+            version: next,
+            module: module.0,
+        };
         next
     }
 
@@ -461,25 +454,6 @@ impl Runtime {
     /// Bytes currently held across all worker threads and queued copies.
     pub fn held_bytes(&self) -> usize {
         self.workers.held()
-    }
-}
-
-struct CancelGuard<'a> {
-    runtime: &'a Runtime,
-    call_id: u64,
-    finished: bool,
-}
-
-impl Drop for CancelGuard<'_> {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.runtime
-                .waiters
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&self.call_id);
-            self.runtime.workers.cancel(self.call_id);
-        }
     }
 }
 

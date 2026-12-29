@@ -729,3 +729,167 @@ pub fn slow() -> int {
     }
     assert!(ok >= 1 && busy >= 1, "ok={ok}, busy={busy}");
 }
+
+#[test]
+fn initializers_use_the_call_budget_and_failures_do_not_become_zero() {
+    let src = r#"
+fn count() -> int {
+  var n = 0
+  for i in 0..80 { n += i }
+  return n
+}
+type Counter { n: int }
+let first = Counter { n: count() }
+let second = Counter { n: count() }
+pub fn total() -> int { first.n + second.n }
+"#;
+    let bytes = compile_exports(&[("m", src, false)], &["m.total"]);
+    let rt = Runtime::with_config(
+        Module::from_bytes(&bytes).unwrap(),
+        PoolConfig {
+            threads: 1,
+            waiting: 0,
+            ..PoolConfig::default()
+        },
+    );
+    for _ in 0..2 {
+        let limits = CallLimits {
+            steps: 110,
+            ..CallLimits::default()
+        };
+        assert!(matches!(
+            rt.call_with("m.total", &[], limits),
+            Err(CallError::StepLimit(_))
+        ));
+        assert_eq!(rt.call("m.total", &[]).unwrap(), Value::Int(6320));
+    }
+    let mut raw = drip_code::decode(&bytes).unwrap();
+    let first = &mut raw.funcs[raw.states[0].first as usize];
+    first.code.truncate(1);
+    first.code[0].op = drip_code::Op::Stop;
+    rt.replace_bytes(&drip_code::encode(&raw)).unwrap();
+    assert!(matches!(rt.call("m.total", &[]), Err(CallError::Bug(_))));
+}
+
+#[test]
+fn rejects_missing_exports_and_a_callee_returning_for_the_wrapper() {
+    let bytes = compile_exports(
+        &[("m", "pub fn echo(x: int) -> int { x }", false)],
+        &["m.echo"],
+    );
+    let rt = Runtime::from_bytes(&bytes).unwrap();
+    let mut raw = drip_code::decode(&bytes).unwrap();
+    let wrapper = raw.starts[raw.exports[0].start as usize].func as usize;
+    raw.funcs.push(raw.funcs[wrapper].clone());
+    assert!(rt.replace_bytes(&drip_code::encode(&raw)).is_err());
+    raw.exports.clear();
+    assert!(rt.replace_bytes(&drip_code::encode(&raw)).is_err());
+    assert_eq!(rt.version(), 1);
+    assert_eq!(rt.call("m.echo", &[Value::Int(5)]).unwrap(), Value::Int(5));
+}
+
+#[test]
+fn bounds_logs_and_rust_results_for_small_calls() {
+    let src = r#"
+pub fn repeat(s: text) -> nil {
+  for i in 0..50 { log(s) }
+}
+pub fn echo(items: [int]) -> [int] { items }
+"#;
+    let bytes = compile_exports(&[("m", src, false)], &["m.repeat", "m.echo"]);
+    let rt = Runtime::from_bytes(&bytes).unwrap();
+    let limits = CallLimits {
+        memory: 32 << 10,
+        ..CallLimits::default()
+    };
+    let out = rt
+        .call_with_logs("m.repeat", &[Value::Text("x".repeat(1024))], limits)
+        .unwrap();
+    assert!(out.logs.len() < 5);
+    assert_eq!(out.logs.len() + out.dropped_logs, 50);
+    let args = [Value::List(vec![Value::Int(1); 1000])];
+    assert!(matches!(
+        rt.call_with("m.echo", &args, limits),
+        Err(CallError::MemoryLimit(_))
+    ));
+    assert_eq!(rt.call("m.echo", &args).unwrap(), args[0]);
+}
+
+#[test]
+fn ignored_arguments_still_use_the_copy_budget() {
+    let src = "pub fn length(items: [int]) -> int { items.len }";
+    let bytes = compile_exports(&[("m", src, false)], &["m.length"]);
+    let rt = Runtime::from_bytes(&bytes).unwrap();
+    let args = [Value::List(vec![Value::Int(4); 10])];
+    let limits = CallLimits {
+        copies: 9,
+        ..CallLimits::default()
+    };
+    assert!(matches!(
+        rt.call_with("m.length", &args, limits),
+        Err(CallError::StepLimit(_))
+    ));
+    assert_eq!(rt.call("m.length", &args).unwrap(), Value::Int(10));
+}
+
+#[test]
+fn a_deep_schema_does_not_recurse_without_a_limit() {
+    use drip_code::{Effect, Exported, Func, Ins, Is, Op, Shape, Start, Type};
+    let mut raw = drip_code::Module::default();
+    raw.types.push(Type::Int);
+    raw.shapes.push(Shape {
+        slots: vec![0],
+        is: Is::Plain("int".into()),
+    });
+    let last = 4096;
+    for i in 1..=last {
+        raw.types.push(Type::List(i - 1));
+        raw.shapes.push(Shape {
+            slots: vec![i],
+            is: Is::List(i - 1),
+        });
+    }
+    raw.effects.push(Effect {
+        name: "worker.gave".into(),
+        tells: false,
+        inputs: vec![last],
+        results: vec![],
+    });
+    raw.starts.push(Start {
+        name: "export:m.echo".into(),
+        func: 0,
+        after: false,
+        every: false,
+    });
+    let ins = |op, a| Ins {
+        op,
+        a,
+        b: 0,
+        c: 0,
+        k: 0,
+    };
+    raw.funcs.push(Func {
+        inputs: 1,
+        lent: vec![false],
+        results: vec![],
+        regs: vec![last, last],
+        code: vec![ins(Op::Take, 1), ins(Op::Ask, 0), ins(Op::Ret, 0)],
+        pauses: true,
+        sets: false,
+        inside: false,
+    });
+    raw.exports.push(Exported {
+        name: "m.echo".into(),
+        start: 0,
+        inputs: vec![("x".into(), last)],
+        result: Some(last),
+        error: None,
+    });
+    let module = Module::from_bytes(&drip_code::encode(&raw)).unwrap();
+    assert_eq!(module.functions().len(), 1);
+    let rt = Runtime::new(module);
+    assert!(matches!(
+        rt.call("m.echo", &[Value::List(vec![])]),
+        Err(CallError::DepthLimit(_))
+    ));
+}

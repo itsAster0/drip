@@ -10,16 +10,23 @@ use std::collections::{BTreeMap, HashSet};
 
 /// Human-readable description of a module shape (for [`FunctionInfo`](crate::FunctionInfo)).
 pub(crate) fn describe_shape(module: &Checked, shape_idx: u16) -> String {
+    describe(module, shape_idx, 0)
+}
+
+fn describe(module: &Checked, shape_idx: u16, depth: usize) -> String {
+    if depth > BorderValue::DEEPEST {
+        return "…".into();
+    }
     let shape = &module.shapes[usize::from(shape_idx)];
     match &shape.is {
         Is::Plain(name) => name.clone(),
-        Is::List(inner) => format!("[{}]", describe_shape(module, *inner)),
+        Is::List(inner) => format!("[{}]", describe(module, *inner, depth + 1)),
         Is::Map(k, v) => format!(
             "[{}: {}]",
-            describe_shape(module, *k),
-            describe_shape(module, *v)
+            describe(module, *k, depth + 1),
+            describe(module, *v, depth + 1)
         ),
-        Is::Maybe(inner) => format!("{}?", describe_shape(module, *inner)),
+        Is::Maybe(inner) => format!("{}?", describe(module, *inner, depth + 1)),
         Is::Record { name, .. } => name.clone(),
         Is::Enum { name, .. } => name.clone(),
     }
@@ -97,7 +104,13 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    fn register_type(&mut self, vm_ty: u16) -> Result<u16, CallError> {
+    fn register_type(&mut self, vm_ty: u16, depth: usize) -> Result<u16, CallError> {
+        if depth > BorderValue::DEEPEST + 16 {
+            return Err(CallError::DepthLimit(Failure {
+                bug: Bug::Depth,
+                places: Vec::new(),
+            }));
+        }
         let mapped = self.type_map[usize::from(vm_ty)];
         if mapped != UNMAPPED {
             return Ok(mapped);
@@ -113,16 +126,19 @@ impl<'a> Builder<'a> {
             Type::Text => PackedType::Text,
             Type::Scope(_) => PackedType::Scope,
             Type::Func(_) => PackedType::Func,
-            Type::Opt(inner) => PackedType::Opt(self.register_type(inner)?),
-            Type::List(item) => PackedType::List(self.register_type(item)?),
-            Type::Map(k, v) => PackedType::Map(self.register_type(k)?, self.register_type(v)?),
-            Type::Record(rec) => PackedType::Record(self.register_record(rec)?),
+            Type::Opt(inner) => PackedType::Opt(self.register_type(inner, depth + 1)?),
+            Type::List(item) => PackedType::List(self.register_type(item, depth + 1)?),
+            Type::Map(k, v) => PackedType::Map(
+                self.register_type(k, depth + 1)?,
+                self.register_type(v, depth + 1)?,
+            ),
+            Type::Record(rec) => PackedType::Record(self.register_record(rec, depth)?),
         };
         self.types[usize::from(local)] = pty;
         Ok(local)
     }
 
-    fn register_record(&mut self, vm_rec: u16) -> Result<u16, CallError> {
+    fn register_record(&mut self, vm_rec: u16, depth: usize) -> Result<u16, CallError> {
         let mapped = self.rec_map[usize::from(vm_rec)];
         if mapped != UNMAPPED {
             return Ok(mapped);
@@ -139,7 +155,7 @@ impl<'a> Builder<'a> {
         let ft_start = self.field_types.len();
         self.field_types.resize(ft_start + width, 0);
         for (f, &fty) in fields.iter().enumerate() {
-            let local_fty = self.register_type(fty)?;
+            let local_fty = self.register_type(fty, depth + 1)?;
             self.field_types[ft_start + f] = local_fty;
         }
         Ok(local)
@@ -162,7 +178,7 @@ impl<'a> Builder<'a> {
     }
 
     fn push_row(&mut self, vm_rec: u16, slot_words: &[u64]) -> Result<u64, CallError> {
-        let local_rec = usize::from(self.register_record(vm_rec)?);
+        let local_rec = usize::from(self.register_record(vm_rec, 0)?);
         self.charge(size_of_val(slot_words))?;
         let table = &mut self.tables[local_rec];
         let row_id = table.rows.checked_add(1).ok_or_else(mem_err)?;
@@ -239,7 +255,7 @@ impl<'a> Builder<'a> {
                 let row_id = self.push_row(vm_rec, &row_words)?;
                 Ok(vec![row_id])
             }
-            Is::Enum { name, error, cases } => {
+            Is::Enum { name, cases, .. } => {
                 let Value::Enum { case, values } = value else {
                     return Err(shape_err(path, format!("enum `{name}`"), value.kind_name()));
                 };
@@ -271,11 +287,7 @@ impl<'a> Builder<'a> {
                     Some(rec) => self.module.records[usize::from(rec)].fields.len(),
                     None => shape.slots.len(),
                 };
-                let inner_depth = if boxed_rec.is_some() {
-                    depth + 1
-                } else {
-                    depth
-                };
+                let inner_depth = depth + 1;
                 if inner_depth > BorderValue::DEEPEST {
                     return Err(shape_err(
                         path,
@@ -285,7 +297,6 @@ impl<'a> Builder<'a> {
                 }
                 let mut slot_words = vec![0u64; total_slots];
                 slot_words[0] = case_idx as u64;
-                let _ = error; // slot 1 stays 0 (`nil`) for external error enum inputs
                 for (i, (part, val)) in case_def.values.iter().zip(values).enumerate() {
                     let part_path = format!("{path}.{case}[{i}]");
                     let part_words = self.pack_shape(part.shape, val, &part_path, inner_depth)?;
@@ -393,7 +404,7 @@ impl<'a> Builder<'a> {
             }
             let mut out = Vec::with_capacity(shape.slots.len());
             out.push(1);
-            out.extend(self.pack_shape(inner, value, path, depth)?);
+            out.extend(self.pack_shape(inner, value, path, depth + 1)?);
             Ok(out)
         }
     }
@@ -587,7 +598,7 @@ pub(crate) fn pack_args(
     builder.charge(input_types.len() * (size_of::<u64>() + size_of::<u16>()))?;
     builder.roots.reserve(input_types.len());
     for &ty in input_types {
-        let local = builder.register_type(ty)?;
+        let local = builder.register_type(ty, 0)?;
         builder.roots.push(local);
     }
     builder.words.resize(input_types.len(), 0);
@@ -612,10 +623,16 @@ struct Unpacker<'a> {
     packed: &'a Packed,
     /// Maps VM record index -> packed table index (if present in this `Packed` block).
     rec_to_table: Vec<Option<u16>>,
+    left: usize,
 }
 
 impl<'a> Unpacker<'a> {
-    fn new(module: &'a Checked, packed: &'a Packed, out_types: &[u16]) -> Result<Self, CallError> {
+    fn new(
+        module: &'a Checked,
+        packed: &'a Packed,
+        out_types: &[u16],
+        memory: usize,
+    ) -> Result<Self, CallError> {
         if packed.roots.len() != out_types.len() || packed.roots.len() > packed.words.len() {
             return Err(internal_bug());
         }
@@ -668,10 +685,17 @@ impl<'a> Unpacker<'a> {
             module,
             packed,
             rec_to_table,
+            left: memory.checked_sub(packed.bytes()).ok_or_else(mem_err)?,
         })
     }
 
-    fn read_text(&self, handle: u64) -> Result<String, CallError> {
+    // Names come from the module, so a short packed list can become many large Rust strings.
+    fn charge(&mut self, bytes: usize) -> Result<(), CallError> {
+        self.left = self.left.checked_sub(bytes).ok_or_else(mem_err)?;
+        Ok(())
+    }
+
+    fn read_text(&mut self, handle: u64) -> Result<String, CallError> {
         if handle == 0 {
             return Ok(String::new());
         }
@@ -684,13 +708,14 @@ impl<'a> Unpacker<'a> {
         let end = *self.packed.text_ends.get(idx).ok_or_else(internal_bug)? as usize;
         let slice = self.packed.texts.get(start..end).ok_or_else(internal_bug)?;
         let text = std::str::from_utf8(slice).map_err(|_| internal_bug())?;
+        self.charge(text.len())?;
         Ok(text.to_owned())
     }
 
     fn read_row(&self, vm_rec: u16, handle: u64) -> Result<Vec<u64>, CallError> {
         let width = self.module.records[usize::from(vm_rec)].fields.len();
         if handle == 0 {
-            return Ok(vec![0; width]);
+            return Err(internal_bug());
         }
         let ptab = self.rec_to_table[usize::from(vm_rec)].ok_or_else(internal_bug)?;
         let span = self
@@ -717,7 +742,7 @@ impl<'a> Unpacker<'a> {
     }
 
     fn unpack_shape(
-        &self,
+        &mut self,
         shape_idx: u16,
         slots: &[u64],
         depth: usize,
@@ -743,7 +768,7 @@ impl<'a> Unpacker<'a> {
                 } else if slots[0] == 0 {
                     Ok(Value::Nil)
                 } else {
-                    self.unpack_shape(*inner, &slots[1..], depth)
+                    self.unpack_shape(*inner, &slots[1..], depth + 1)
                 }
             }
             Is::List(item_shape) => {
@@ -761,6 +786,7 @@ impl<'a> Unpacker<'a> {
                     .checked_add(span.len as usize)
                     .ok_or_else(internal_bug)?;
                 let slice = self.packed.words.get(start..end).ok_or_else(internal_bug)?;
+                self.charge(slice.len().saturating_mul(size_of::<Value>()))?;
                 let mut items = Vec::with_capacity(slice.len());
                 for &w in slice {
                     items.push(self.unpack_item(vm_item_ty, *item_shape, w, depth + 1)?);
@@ -788,6 +814,7 @@ impl<'a> Unpacker<'a> {
                     .words
                     .get(span.values as usize..span.values as usize + len)
                     .ok_or_else(internal_bug)?;
+                self.charge(len.saturating_mul(size_of::<(Value, Value)>()))?;
                 let mut entries = Vec::with_capacity(len);
                 for (&kw, &vw) in ks.iter().zip(vs) {
                     let k = self.unpack_shape(*key_shape, &[kw], depth + 1)?;
@@ -807,6 +834,7 @@ impl<'a> Unpacker<'a> {
                     let width = self.module.shapes[usize::from(field.shape)].slots.len();
                     let val =
                         self.unpack_shape(field.shape, &row[cursor..cursor + width], depth + 1)?;
+                    self.charge(field.name.len() + size_of::<(String, Value)>())?;
                     map.insert(field.name.clone(), val);
                     cursor += width;
                 }
@@ -820,7 +848,7 @@ impl<'a> Unpacker<'a> {
     }
 
     fn unpack_enum(
-        &self,
+        &mut self,
         shape: &Shape,
         cases: &[drip_code::Case],
         read_error_msg: bool,
@@ -828,16 +856,17 @@ impl<'a> Unpacker<'a> {
         depth: usize,
     ) -> Result<(String, Vec<Value>, Option<String>), CallError> {
         let owned_row;
-        let (enum_slots, inner_depth) = match shape.slots.as_slice() {
+        let enum_slots = match shape.slots.as_slice() {
             [only] => match self.module.types[usize::from(*only)] {
                 Type::Record(vm_rec) => {
                     owned_row = self.read_row(vm_rec, slots[0])?;
-                    (owned_row.as_slice(), depth + 1)
+                    owned_row.as_slice()
                 }
-                _ => (slots, depth),
+                _ => slots,
             },
-            _ => (slots, depth),
+            _ => slots,
         };
+        let inner_depth = depth + 1;
         if inner_depth > BorderValue::DEEPEST {
             return Err(CallError::DepthLimit(Failure {
                 bug: Bug::Depth,
@@ -857,6 +886,7 @@ impl<'a> Unpacker<'a> {
         } else {
             None
         };
+        self.charge(case_def.name.len() + case_def.values.len() * size_of::<Value>())?;
         let mut values = Vec::with_capacity(case_def.values.len());
         let mut scratch = Vec::new();
         for part in &case_def.values {
@@ -869,7 +899,7 @@ impl<'a> Unpacker<'a> {
         Ok((case_def.name.clone(), values, message))
     }
 
-    fn unpack_plain(&self, name: &str, vm_ty: u16, word: u64) -> Result<Value, CallError> {
+    fn unpack_plain(&mut self, name: &str, vm_ty: u16, word: u64) -> Result<Value, CallError> {
         match name {
             "int" => Ok(Value::Int(word.cast_signed())),
             "num" => Ok(Value::Num(f64::from_bits(word))),
@@ -889,7 +919,7 @@ impl<'a> Unpacker<'a> {
     }
 
     fn unpack_item(
-        &self,
+        &mut self,
         vm_item_ty: u16,
         item_shape: u16,
         word: u64,
@@ -920,6 +950,7 @@ pub(crate) fn unpack_result(
     module: &Checked,
     export: &Exported,
     packed: &Packed,
+    memory: usize,
 ) -> Result<Value, CallError> {
     let start = &module.starts[export.start as usize];
     let func = &module.funcs[start.func as usize];
@@ -933,7 +964,7 @@ pub(crate) fn unpack_result(
         })
         .ok_or_else(internal_bug)?;
 
-    let unpacker = Unpacker::new(module, packed, &gave_effect.inputs)?;
+    let mut unpacker = Unpacker::new(module, packed, &gave_effect.inputs, memory)?;
     let root_words = &packed.words[..packed.roots.len()];
 
     match export.error {

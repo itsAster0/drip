@@ -127,23 +127,26 @@ fn main() {
             let b = barrier.clone();
             handles.push(thread::spawn(move || {
                 b.wait();
+                let start = Instant::now();
                 for _ in 0..per_caller {
                     let v = rt
                         .call("ledger.parse_csv", std::slice::from_ref(&input))
                         .unwrap();
                     debug_assert_eq!(v.as_list().unwrap().len(), 20);
                 }
+                start.elapsed()
             }));
         }
-        barrier.wait();
         let began = Instant::now();
-        for h in handles {
-            h.join().unwrap();
-        }
+        barrier.wait();
+        let caller_seconds: f64 = handles
+            .into_iter()
+            .map(|h| h.join().unwrap().as_secs_f64())
+            .sum();
         let elapsed = began.elapsed();
         let total = callers * per_caller;
         let per_sec = total as f64 / elapsed.as_secs_f64();
-        let avg_us = elapsed.as_secs_f64() * 1e6 / total as f64;
+        let avg_us = caller_seconds * 1e6 / total as f64;
         println!(
             "workers={workers} callers={callers} calls={total} elapsed={:.3}s throughput={:.0} calls/s avg={:.1}us/call",
             elapsed.as_secs_f64(),
