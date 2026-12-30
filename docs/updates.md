@@ -1044,7 +1044,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [ ] 5. Patches, if the measurement says so
 - [ ] 6. Previews that end, and groups
-- [ ] 7. `prune`, `--diff`, and phones for each release
+- [x] 7. `prune`, `--diff`, and phones for each release
 - [ ] 8. Pictures that come when they are needed
 
 ---
