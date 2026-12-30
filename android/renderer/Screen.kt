@@ -217,10 +217,17 @@ internal class Screen(
             PLACE -> place(node!!, view!!, change)
             LOOK -> {
                 val look = change.value as Look
-                if (view is BoxPart) view.show(look, change.motion)
-                else (view as Leaf).showOpacity(look.numbers[Look.OPACITY], change.motion)
+                when (view) {
+                    is BoxPart -> view.show(look, change.motion)
+                    is SelectableTextPart -> view.showOpacity(look.numbers[Look.OPACITY], change.motion)
+                    else -> (view as Leaf).showOpacity(look.numbers[Look.OPACITY], change.motion)
+                }
             }
-            SHOW_TEXT -> (view as TextPart).lines = change.value as Lines
+            SHOW_TEXT -> {
+                val lines = change.value as Lines
+                val target = swapTextView(node!!, view!!, lines.paragraph.selectable)
+                if (target is SelectableTextPart) target.lines = lines else (target as TextPart).lines = lines
+            }
             SHOW_COUNT -> (view as CountingPart).show(change.value as Count)
             SHOW_IMAGE -> {
                 (view as ImagePart).show(change.value as Picture)
@@ -250,7 +257,11 @@ internal class Screen(
             FOLLOW -> {
                 @Suppress("UNCHECKED_CAST")
                 val list = change.value as List<Follow>
-                if (view is BoxPart) view.follow(list) else (view as Leaf).followOpacity(list)
+                when (view) {
+                    is BoxPart -> view.follow(list)
+                    is SelectableTextPart -> view.followOpacity(list)
+                    else -> (view as Leaf).followOpacity(list)
+                }
             }
             REST -> if (view is ScrollPart) {
                 view.rest(change.value as Rest)
@@ -308,6 +319,29 @@ internal class Screen(
             }
             SHOW_PHONE -> if (view is HolderPart) view.show(change.value as PhoneData) else (view as PhonePart).show(change.value as PhoneData)
         }
+    }
+
+    /** Swaps a text node between [TextPart] and [SelectableTextPart] when `selectable` changes. */
+    private fun swapTextView(node: Node, view: View, wantSelectable: Boolean): View {
+        if ((view is SelectableTextPart) == wantSelectable) return view
+        val replacement: View = if (wantSelectable) SelectableTextPart(this) else words.removeLastOrNull() ?: TextPart(this)
+        val oldPart = view as Part
+        val newPart = replacement as Part
+        newPart.node = node
+        oldPart.access.copyTo(newPart.access)
+        replacement.alpha = view.alpha
+        val parent = view.parent as Group?
+        if (parent != null) {
+            val index = parent.indexOfChild(view)
+            parent.take(view)
+            parent.put(replacement, index)
+        }
+        node.place?.let { replacement.fill(it.x, it.y, it.width, it.height) }
+        oldPart.node = null
+        oldPart.reset()
+        if (view is TextPart && view !is CountingPart && words.size < SPARE) words += view
+        node.view = replacement
+        return replacement
     }
 
     private fun make(part: Int): View = when (part) {
@@ -596,7 +630,7 @@ internal class Placing(val x: Int, val y: Int, val width: Int, val height: Int) 
 
 internal fun View.fill(x: Int, y: Int, width: Int, height: Int) {
     // Only Android's own views have to measure what is in them.
-    if (this is InputPart || this is PhonePart) {
+    if (this is InputPart || this is PhonePart || this is SelectableTextPart) {
         measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
@@ -784,6 +818,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
                 (child as? Part)?.node?.place?.moving?.finishNow()
                 (child as? BoxPart)?.finishMoving()
                 (child as? Leaf)?.finishMoving()
+                (child as? SelectableTextPart)?.finishMoving()
             }
         }
         tell()

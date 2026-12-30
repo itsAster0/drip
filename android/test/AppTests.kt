@@ -12,6 +12,7 @@ import drip.demo.DemoActivity
 import drip.renderer.BoxPart
 import drip.renderer.Content
 import drip.renderer.ScrollPart
+import drip.renderer.SelectableTextPart
 import drip.renderer.TextPart
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -56,7 +57,9 @@ internal fun World.said(name: String): List<String> {
 
 /** The part that shows this text. */
 internal fun World.showing(text: String): View? = renderer.view.parts().firstOrNull { view ->
-    view is TextPart && view.lines?.words == text || view is EditText && (view.hint?.toString() == text || view.text.toString() == text)
+    view is TextPart && view.lines?.words == text ||
+        view is SelectableTextPart && view.lines?.words == text ||
+        view is EditText && (view.hint?.toString() == text || view.text.toString() == text)
 }
 
 internal fun World.shows(text: String) = until("\"$text\"") { renderer.view.words().any { text in it } }

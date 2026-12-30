@@ -76,6 +76,43 @@ screen Pictures() {
   }
 }
 
+screen Selectable() {
+  state message = "Copy this first line"
+  state visible = true
+  state card_taps = 0
+  state link_taps = 0
+  let rows = ["Row alpha copy", "Row beta copy", "Row gamma copy"]
+
+  scroll(height: .fill) {
+    column(pad: 16, gap: 12) {
+      text("CardTaps: {card_taps}")
+      text("LinkTaps: {link_taps}")
+      text("Plain label")
+      if visible {
+        text(message, selectable: true)
+      }
+      row(gap: 8) {
+        button("ChangeText") { message = "Updated second line" }
+        button("HideText") { visible = false }
+      }
+      card(pad: 12) {
+        tap { card_taps += 1 }
+        text("Card selectable text", selectable: true)
+      }
+      paragraph(selectable: true) {
+        text("Read the ")
+        link("terms") { link_taps += 1 }
+        text(" carefully")
+      }
+      box(height: 160) {
+        list(rows) { item =>
+          text(item, selectable: true, pad_top: 6, pad_bottom: 6)
+        }
+      }
+    }
+  }
+}
+
 screen Home() {
   state draft = "1111"
 
@@ -100,6 +137,7 @@ screen Home() {
     button("Multiline") { go(Multiline()) }
     button("Cursor") { go(Cursor()) }
     button("Pictures") { go(Pictures()) }
+    button("Selectable") { go(Selectable()) }
   }
 }
 

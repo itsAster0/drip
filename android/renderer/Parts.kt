@@ -176,8 +176,8 @@ internal abstract class Leaf(protected val screen: Screen) : View(screen.context
     }
 }
 
-/** Lazy opacity state for a [Leaf] that sets `opacity`, transitions it or follows a track. */
-private class Fade(private val view: Leaf, private val screen: Screen) : Mover, Follower {
+/** Lazy opacity state for a leaf view that sets `opacity`, transitions it or follows a track. */
+internal class Fade(private val view: View, private val screen: Screen) : Mover, Follower {
     private var now = 1f
     private var to = 1f
     private var moving: MotionRun? = null

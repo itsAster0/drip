@@ -77,7 +77,7 @@ left), border width `f32`, colour and dash length `f32` (0 is solid), shadow blu
 off `bool`. Then `pressed` `bool`: when 1, the opacity, scale, fill, corners, place and turn while a finger is on it follow, as above. So a press shows at once,
 without asking the engine.
 
-**Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), and a
+**Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), `selectable` `bool` (1 allows Android text selection handles and copy menu), and a
 count `u16` of pieces. Each piece starts with its kind `u8`:
 - `0` is a text piece: a text, a style and a link `u16` (0 is none, and a tap on another one sends its number; pieces next to each other with the same number are one link).
 - `1` is an inline picture: source text, width `f32` and height `f32` (pixels, 0.01..10,000), fit `u8` (0 fit, 1 fill, 2 stretch), tint colour, corners 4 × `f32` (pixels, 0..100,000), and spoken description text (`about`, empty if none). The renderer reserves the fixed box while measuring without loading the file, and decodes the image asynchronously to draw.

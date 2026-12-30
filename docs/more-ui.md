@@ -26,7 +26,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 - [x] **`shrink_to: 12`** in a look: the letters get smaller, down to this size, until the text fits into its `lines` or its fixed `height`. The engine tries at most 6 sizes, and keeps the answer.
 - [x] **`input` with more lines:** `lines: 5` in its look grows from one line to five, and then scrolls inside. Enter begins a new line there.
 - [x] **The cursor:** `input(value, selection: at, select: new => { at = new }) { .. }` with `type Selection { from: int, to: int }`, counted as `text.len` counts. A `secret` field tells nothing.
-- [ ] **`text(value, selectable: true)`** and `paragraph(selectable: true)`: the user can mark and copy it, with Android's own handles and menu. A `private` value there is a mistake of the build.
+- [x] **`text(value, selectable: true)`** and `paragraph(selectable: true)`: the user can mark and copy it, with Android's own handles and menu. A `private` value there is a mistake of the build.
 
 ## B. Fingers and scrolls
 

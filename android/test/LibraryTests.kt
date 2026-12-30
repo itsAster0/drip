@@ -22,6 +22,7 @@ import drip.renderer.Colours
 import drip.renderer.Renderer
 import drip.renderer.Screen
 import drip.renderer.ScrollPart
+import drip.renderer.SelectableTextPart
 import drip.renderer.TextPart
 import drip.renderer.Texts
 import drip.renderer.Tree
@@ -43,7 +44,13 @@ import javax.crypto.spec.SecretKeySpec
 internal fun View.parts(): List<View> =
     listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).parts() } else emptyList()
 
-internal fun View.words() = parts().filterIsInstance<TextPart>().map { it.lines?.words ?: "" }
+internal fun View.words() = parts().mapNotNull {
+    when (it) {
+        is TextPart -> it.lines?.words ?: ""
+        is SelectableTextPart -> it.lines?.words ?: ""
+        else -> null
+    }
+}
 
 /** A row as its texts, and where it is seen: top and bottom in the window. */
 private class Row(val title: String, val count: String, val top: Int, val bottom: Int) {

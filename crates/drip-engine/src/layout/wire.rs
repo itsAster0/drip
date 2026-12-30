@@ -756,6 +756,8 @@ pub struct Paragraph {
     pub align: TextAlign,
     /// 0 is no limit.
     pub lines: u16,
+    /// Whether the user can mark and copy the words.
+    pub selectable: bool,
     pub pieces: Vec<Piece>,
 }
 
@@ -764,6 +766,7 @@ impl Wire for Paragraph {
         self.style.put(out);
         self.align.put(out);
         self.lines.put(out);
+        self.selectable.put(out);
         put_short(&self.pieces, out);
     }
     fn get(r: &mut Reader) -> Result<Self, Mistake> {
@@ -771,6 +774,7 @@ impl Wire for Paragraph {
             style: Wire::get(r)?,
             align: Wire::get(r)?,
             lines: Wire::get(r)?,
+            selectable: Wire::get(r)?,
             pieces: get_short(r)?,
         })
     }

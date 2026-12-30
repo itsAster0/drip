@@ -43,8 +43,10 @@ class Words(
     val lines: Int = 0,
     val links: List<Int> = emptyList(),
     val pictures: Map<Int, InlinePicture> = emptyMap(),
+    val selectable: Boolean = false,
 ) {
-    constructor(text: String, font: Font, align: Int = 0, lines: Int = 0) : this(font, listOf(text to font), align, lines)
+    constructor(text: String, font: Font, align: Int = 0, lines: Int = 0, selectable: Boolean = false) :
+        this(font, listOf(text to font), align, lines, selectable = selectable)
 }
 
 class Skin(
@@ -102,7 +104,7 @@ class Writer {
         .f32(font.spacing).ink(font.ink).ink(font.behind).u8(font.bits)
 
     fun words(words: Words) = apply {
-        font(words.font).u8(words.align).u16(words.lines).u16(words.pieces.size)
+        font(words.font).u8(words.align).u16(words.lines).bool(words.selectable).u16(words.pieces.size)
         for ((index, piece) in words.pieces.withIndex()) {
             val picture = words.pictures[index]
             if (picture != null) {

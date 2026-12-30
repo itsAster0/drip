@@ -2487,6 +2487,7 @@ impl<'a> Checker<'a> {
             ["scroll", "show"] => Some(Ok("scroll.show".into())),
             ["input", "selection"] => Some(Ok("input.selection".into())),
             ["paragraph", "pictures"] => Some(Ok("paragraph.pictures".into())),
+            ["selectable"] => Some(Ok("selectable".into())),
             ["look", field] => {
                 if field_named(field).is_some_and(|it| is_look(it.id)) {
                     Some(Ok(format!("look.{field}")))

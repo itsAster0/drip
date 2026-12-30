@@ -2059,10 +2059,13 @@ pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 // Parts. The engine draws the ones without a body.
 
 pub view box(body: view) { }
-pub view text(value: private text, bold: bool = false) { }
+/// Shows words on the screen, such as `text("Hello")` or `text(code, selectable: true)`.
+/// With `selectable: true`, the user can mark and copy the words; a `private` value there doesn't build.
+pub view text(value: private text, bold: bool = false, selectable: bool = false) { }
 /// Texts, links, icons and pictures that are one text together, such as `paragraph { icon("bell")  text(" New ")  link("terms") { go(Terms()) } }`.
 /// A `fill` on a text or link is a colour behind its letters; an `icon` or `image` without a size is as tall as the letters next to it.
-pub view paragraph(body: view) { }
+/// With `selectable: true`, the user can mark and copy the paragraph; a `private` value inside it doesn't build.
+pub view paragraph(selectable: bool = false, body: view) { }
 /// A text that does something when it's tapped, alone or in a `paragraph`.
 pub view link(label: text, run: () -> nil) { }
 /// How an `image` fits when its look sets both sides: `.Fill` fills the box and cuts off the rest, `.Fit` shows the whole picture in its own shape, and `.Stretch` stretches it to both sides.

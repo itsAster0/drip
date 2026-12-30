@@ -129,6 +129,7 @@ fn part_name(means: Means) -> &'static str {
 struct Words<'a> {
     text: &'a str,
     bold: bool,
+    selectable: bool,
     set: &'a Set,
     worn: Worn,
     /// The colour behind the letters.
@@ -575,6 +576,7 @@ impl Views {
             let words = Words {
                 text: tale.text(line, WORDS),
                 bold: part.means == Means::Text && tale.is_true(line, told::text::BOLD),
+                selectable: part.means == Means::Text && tale.is_true(line, told::text::SELECTABLE),
                 set: &set,
                 worn: inside,
                 behind: match part.means {
@@ -641,6 +643,7 @@ impl Views {
                 style: own.clone(),
                 align: text_align(&set),
                 lines: text_lines(&set),
+                selectable: false,
                 pieces: vec![Piece {
                     text: text.to_owned(),
                     style: own,
@@ -766,6 +769,8 @@ impl Views {
                 style: style(looks, scale, inside),
                 align: text_align(&set),
                 lines: text_lines(&set),
+                selectable: part.means == Means::Paragraph
+                    && tale.is_true(line, told::paragraph::SELECTABLE),
                 pieces,
             };
             tree.set_content(part.node, Content::Text(paragraph))
@@ -2433,6 +2438,7 @@ fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, wor
         bits: style_bits(words.worn),
         align: text_align(words.set),
         lines: text_lines(words.set),
+        selectable: words.selectable,
     };
     tree.set_plain(node, &plain).expect("it's a text");
 }

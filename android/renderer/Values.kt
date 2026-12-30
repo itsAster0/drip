@@ -61,7 +61,13 @@ internal class InlinePicture(
 /** Pieces with the same [link] are one, and 0 is none. A picture piece carries its spoken description in [text]. */
 internal data class Piece(val text: String, val style: Style, val link: Int, val picture: InlinePicture? = null)
 
-internal data class Paragraph(val style: Style, val align: Int, val lines: Int, val pieces: List<Piece>)
+internal data class Paragraph(
+    val style: Style,
+    val align: Int,
+    val lines: Int,
+    val selectable: Boolean = false,
+    val pieces: List<Piece>,
+)
 
 internal fun Reader.style() = Style(
     font = text(),
@@ -90,6 +96,7 @@ internal fun Reader.paragraph(): Paragraph {
     val style = style()
     val align = u8(2, "an align")
     val lines = u16()
+    val selectable = bool()
     val count = u16()
     val pieces = ArrayList<Piece>(minOf(count, 16))
     repeat(count) {
@@ -102,7 +109,7 @@ internal fun Reader.paragraph(): Paragraph {
             }
         }
     }
-    return Paragraph(style, align, lines, pieces)
+    return Paragraph(style, align, lines, selectable, pieces)
 }
 
 /** How a box is drawn. The numbers and colours are in arrays, so that a motion can go over all of them. */

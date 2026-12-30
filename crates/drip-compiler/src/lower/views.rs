@@ -616,6 +616,11 @@ impl<'t> Lower<'t> {
                 continue;
             }
             let given = call.inputs.get(at).and_then(Option::as_ref);
+            if given.is_none()
+                && matches!((name, &*input.name), ("text" | "paragraph", "selectable"))
+            {
+                continue;
+            }
             let place = thing
                 .input(&input.name)
                 .expect("the engine knows each input");
@@ -785,10 +790,10 @@ impl<'t> Lower<'t> {
                     self.expr(value);
                 }
             }
-            Some(Some(body)) => {
+            Some(Some(body_expr)) => {
                 // One with a name draws here too.
-                let from = self.expr(body);
-                let at = self.types.function(&types[0]);
+                let from = self.expr(body_expr);
+                let at = self.types.function(&types[body]);
                 self.call_value_of(at, from, &Type::Nil);
             }
             _ => {}

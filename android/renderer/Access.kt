@@ -62,6 +62,10 @@ internal class Access(private val view: View, private val screen: Screen) {
         }
     }
 
+    fun copyTo(other: Access) {
+        other.says(says)
+    }
+
     /** Whether it is worth a stop. What only decorates isn't. Android decides for boxes that can be tapped. */
     fun weigh() {
         val says = says
@@ -70,7 +74,7 @@ internal class Access(private val view: View, private val screen: Screen) {
                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             says != null && says.has(Says.HIDDEN) -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             says != null && (says.role != 0 || says.label.isNotEmpty()) || view is ScrollPart || tip.isNotEmpty() ||
-                !(view as? TextPart)?.lines?.words.isNullOrEmpty() -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                !textWords(view).isNullOrEmpty() -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
             else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
     }
@@ -195,7 +199,7 @@ internal class Access(private val view: View, private val screen: Screen) {
                 if (works(child) || child.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
                     continue
                 }
-                val own = child.contentDescription ?: (child as? TextPart)?.lines?.words
+                val own = child.contentDescription ?: textWords(child)
                 if (!own.isNullOrEmpty()) {
                     if ((child as? Part)?.access?.says?.role == 6) pictures += texts.size
                     texts += own
@@ -213,7 +217,7 @@ internal class Access(private val view: View, private val screen: Screen) {
     private fun first(group: ViewGroup): CharSequence? {
         for (i in 0 until group.childCount) {
             val child = group.getChildAt(i)
-            val own = child.contentDescription ?: (child as? TextPart)?.lines?.words
+            val own = child.contentDescription ?: textWords(child)
             if (!own.isNullOrEmpty()) return own
             if (child is ViewGroup) first(child)?.let { return it }
         }
@@ -241,9 +245,16 @@ internal class Access(private val view: View, private val screen: Screen) {
             child is ScrollPart || child is ViewGroup && holdsScroll(child)
         }
 
+        private fun textWords(view: View): String? = when (view) {
+            is TextPart -> view.lines?.words
+            is SelectableTextPart -> view.lines?.words
+            else -> null
+        }
+
         /** The user can do something with it, so it has a stop of its own. */
         fun works(view: View) = view is InputPart || view is ScrollPart || view is PhonePart && view.content == null ||
             view is TextPart && view.lines?.links?.isNotEmpty() == true ||
+            view is SelectableTextPart && view.lines?.links?.isNotEmpty() == true ||
             view is BoxPart && (view.access.isControl || (view.isClickable || view.isLongClickable) && !eats(view) && !holdsField(view) && !onlyHolds(view))
 
         /** It has one stop for all that is in it. */

@@ -2681,6 +2681,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &style,
         &[0],
         &[0, 0],
+        &[0],
         &[1, 0],
         &[0],
         &[3, 0, 0, 0],

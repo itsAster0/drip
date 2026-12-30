@@ -271,6 +271,7 @@ fn paragraph_picture_wire_rejects_unknown_kind_and_bad_size() {
     bad_kind.push(0); // bits
     bad_kind.push(0); // align
     bad_kind.extend(0u16.to_le_bytes()); // lines
+    bad_kind.push(0); // selectable
     bad_kind.extend(1u16.to_le_bytes()); // 1 piece
     bad_kind.push(2); // invalid piece kind
     assert!(screen.apply(&bad_kind).is_err());

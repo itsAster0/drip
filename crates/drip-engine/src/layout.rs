@@ -215,6 +215,7 @@ impl Content {
                     style: input.style.clone(),
                     align: TextAlign::Start,
                     lines,
+                    selectable: false,
                     pieces: vec![Piece {
                         text: text.to_owned(),
                         style: input.style.clone(),
@@ -573,6 +574,7 @@ pub struct Plain<'a> {
     pub bits: u8,
     pub align: TextAlign,
     pub lines: u16,
+    pub selectable: bool,
 }
 
 impl Plain<'_> {
@@ -601,7 +603,8 @@ impl Plain<'_> {
             )
         };
         let [piece] = &*old.pieces else { return false };
-        (old.align, old.lines, &*piece.text) == (self.align, self.lines, self.text)
+        (old.align, old.lines, old.selectable, &*piece.text)
+            == (self.align, self.lines, self.selectable, self.text)
             && same(&old.style)
             && same(&piece.style)
             && piece.link == 0
@@ -624,7 +627,7 @@ impl Plain<'_> {
                 lines: self.bits,
             };
         };
-        (now.align, now.lines) = (self.align, self.lines);
+        (now.align, now.lines, now.selectable) = (self.align, self.lines, self.selectable);
         dress(&mut now.style);
         now.pieces.resize_with(1, Piece::default);
         put_text(&mut now.pieces[0].text, self.text);

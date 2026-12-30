@@ -1337,6 +1337,7 @@ impl Checker<'_> {
         self.same_drag();
         self.drawn_by_behaviors();
         self.pieces();
+        self.selectable_private();
         self.taps_in_scrolls();
         self.held_twice();
         self.only_dragged();
@@ -2004,7 +2005,7 @@ impl Checker<'_> {
                 self.decls[to].file == self.language && names.contains(&&*self.decls[to].name)
             };
             each_call(&body.block, &mut |call, _| {
-                let (Target::Decl(to), Some(Some(inside))) = (&call.to, call.inputs.first()) else {
+                let (Target::Decl(to), Some(Some(inside))) = (&call.to, call.inputs.last()) else {
                     return;
                 };
                 if !own(*to, &["paragraph"]) {
@@ -2032,6 +2033,72 @@ impl Checker<'_> {
                 span,
                 format!("{name} doesn't go into a `paragraph`"),
                 "write only `text`, `link`, `icon` and `image` in it, and put this next to it",
+            );
+        }
+    }
+
+    /// A `private` value can't be marked and copied from the screen.
+    fn selectable_private(&mut self) {
+        let mut found = vec![];
+        for decl in &self.decls {
+            let (DeclKind::View(function) | DeclKind::Screen(function)) = &decl.kind else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            let own = |to: Id, names: &[&str]| {
+                self.decls[to].file == self.language && names.contains(&&*self.decls[to].name)
+            };
+            let may_be_selectable = |given: Option<&Expr>| {
+                !matches!(
+                    given,
+                    None | Some(Expr {
+                        kind: ExprKind::Bool(false),
+                        ..
+                    })
+                )
+            };
+            each_call(&body.block, &mut |call, _| {
+                let Target::Decl(to) = call.to else { return };
+                if own(to, &["text"]) {
+                    let selectable = call.inputs.get(2).and_then(Option::as_ref);
+                    let value = call.inputs.first().and_then(Option::as_ref);
+                    if may_be_selectable(selectable)
+                        && let Some(value) = value
+                        && self.private_part(&value.ty).is_some()
+                        && !self.plain.contains(&(decl.file, value.span))
+                    {
+                        found.push((decl.file, value.span, "text"));
+                    }
+                } else if own(to, &["paragraph"]) {
+                    let selectable = call.inputs.first().and_then(Option::as_ref);
+                    let inside = call.inputs.last().and_then(Option::as_ref);
+                    if may_be_selectable(selectable)
+                        && let Some(inside) = inside
+                    {
+                        each_expr(Part::Expr(inside), &mut |value| {
+                            let ExprKind::Call(piece) = &value.kind else {
+                                return;
+                            };
+                            for input in piece.inputs.iter().flatten() {
+                                if self.private_part(&input.ty).is_some()
+                                    && !self.plain.contains(&(decl.file, input.span))
+                                {
+                                    found.push((decl.file, input.span, "paragraph"));
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+        }
+        for (file, span, what) in found {
+            self.error_in(
+                file,
+                "E071",
+                span,
+                format!("A `private` value can't be shown in a `selectable` {what}"),
+                "leave `selectable` out, or show a value that isn't `private`",
             );
         }
     }

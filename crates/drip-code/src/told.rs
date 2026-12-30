@@ -97,6 +97,7 @@ things! {
         SITE 0, "site" Int; NAMED 1, "look" Int;
         /// Whether any piece is an `icon` or `image`, for `has paragraph.pictures`.
         PICTURES 2, "" Bool;
+        SELECTABLE 3, "selectable" Bool;
     }
     scroll "draw.scroll" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
@@ -132,7 +133,10 @@ things! {
     holder "draw.holder" dressed true from 1024 { SITE 0, "site" Int; NAMED 1, "look" Int; CLASS 2, "class" Text; }
 
     // Parts that hold nothing.
-    text "draw.text" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; VALUE 2, "value" Text; BOLD 3, "bold" Bool; }
+    text "draw.text" dressed true {
+        SITE 0, "site" Int; NAMED 1, "look" Int;
+        VALUE 2, "value" Text; BOLD 3, "bold" Bool; SELECTABLE 4, "selectable" Bool;
+    }
     link "draw.link" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; LABEL 2, "label" Text; RUN 3, "run" Kept; }
     counting "draw.counting" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
