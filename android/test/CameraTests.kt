@@ -1056,40 +1056,28 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(badSize.startsWith("true,") && "max_size" in badSize) { "badSize: $badSize" }
 
             // 5. Resizing with max_side + max_size shrinks image and strips EXIF GPS metadata.
-            //    Inject a real EXIF APP1 GPS header directly after SOI so Android 8's broken
-            //    ExifInterface.saveAttributes() on freshly-compressed JPEGs does not mask the test.
+            //    Use patterned pixels so the JPEG exceeds 5,000 bytes; Android 8.0's ExifInterface
+            //    fails to detect JPEG format on smaller files (AOSP bug #64684014).
             val exifSrc = File(activity.cacheDir, "cam-exif-src.jpg")
             val exifBmp = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
-            val rawJpeg = java.io.ByteArrayOutputStream().apply {
-                check(exifBmp.compress(Bitmap.CompressFormat.JPEG, 95, this))
-            }.toByteArray()
-            exifBmp.recycle()
-            val gpsApp1 = byteArrayOf(
-                0xFF.toByte(), 0xE1.toByte(), 0x00, 0x58,
-                'E'.code.toByte(), 'x'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(), 0, 0,
-                'M'.code.toByte(), 'M'.code.toByte(), 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08,
-                // IFD0: 1 entry -> GPSInfoIFDPointer (0x8825) at offset 26
-                0x00, 0x01,
-                0x88.toByte(), 0x25, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 26,
-                0x00, 0x00, 0x00, 0x00,
-                // GPS IFD at offset 26: 2 entries (GPSLatitudeRef="N", GPSLatitude=37/1,46/1,0/1 at offset 56)
-                0x00, 0x02,
-                0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 'N'.code.toByte(), 0, 0, 0,
-                0x00, 0x02, 0x00, 0x05, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 56,
-                0x00, 0x00, 0x00, 0x00,
-                // 3 RATIONALs at offset 56: 37/1, 46/1, 0/1
-                0x00, 0x00, 0x00, 37, 0x00, 0x00, 0x00, 1,
-                0x00, 0x00, 0x00, 46, 0x00, 0x00, 0x00, 1,
-                0x00, 0x00, 0x00, 0, 0x00, 0x00, 0x00, 1,
-            )
-            val exifBytes = ByteArray(rawJpeg.size + gpsApp1.size).apply {
-                this[0] = rawJpeg[0]
-                this[1] = rawJpeg[1]
-                System.arraycopy(gpsApp1, 0, this, 2, gpsApp1.size)
-                System.arraycopy(rawJpeg, 2, this, 2 + gpsApp1.size, rawJpeg.size - 2)
+            val pixels = IntArray(320 * 240) { i ->
+                val x = i % 320
+                val y = i / 320
+                val r = ((x * 73 + y * 137) xor (x * y)) and 0xFF
+                val g = ((x * 193 + y * 59) xor ((x + 17) * (y + 31))) and 0xFF
+                val b = ((x * 37 + y * 211) xor ((x + 53) * (y + 7))) and 0xFF
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
-            exifSrc.writeBytes(exifBytes)
+            exifBmp.setPixels(pixels, 0, 320, 0, 0, 320, 240)
+            exifSrc.outputStream().use { check(exifBmp.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            exifBmp.recycle()
+            ExifInterface(exifSrc.path).apply {
+                setAttribute(ExifInterface.TAG_GPS_LATITUDE, "37/1,46/1,0/1")
+                setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+                saveAttributes()
+            }
             same("37/1,46/1,0/1", ExifInterface(exifSrc.path).getAttribute(ExifInterface.TAG_GPS_LATITUDE), "GPS EXIF present before shrink")
+            val exifBytes = exifSrc.readBytes()
             exifSrc.delete()
             onStart = { intent ->
                 val outUri = @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(MediaStore.EXTRA_OUTPUT)!!
