@@ -4,7 +4,7 @@ use crate::native::files_in;
 use crate::release::{Kept, Result, at, folder_of, one, read, say, write};
 use crate::send::{described, differences, settle, two_made_it};
 use crate::server::Server;
-use drip_engine::release::{File, List, Name, file_path, packed_file_path, sha256};
+use drip_engine::release::{List, Name, file_path, packed_file_path, sha256};
 use drip_release::{Manifest, Slip, Went};
 use drip_server::{Part, State};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +107,7 @@ fn bring(
         };
         if must && let Some((list, _)) = lists.get(&it.list) {
             required.extend(list.files.iter().map(|file| file.name));
+            required.extend(list.air_assets.values().map(|asset| asset.name));
         }
     }
     for file in lists.values().flat_map(|(it, _)| &it.files) {
@@ -114,8 +115,20 @@ fn bring(
             server,
             release,
             kept,
-            file,
+            file.name,
+            true,
             required.contains(&file.name),
+            skipped,
+        )?;
+    }
+    for asset in lists.values().flat_map(|(it, _)| it.air_assets.values()) {
+        module(
+            server,
+            release,
+            kept,
+            asset.name,
+            false,
+            required.contains(&asset.name),
             skipped,
         )?;
     }
@@ -145,35 +158,33 @@ fn bring(
     Ok(())
 }
 
-/// Gets a module when it's missing here or damaged. Says whether it was.
-/// Old modules pruned from the server return 404 and are skipped unless `required` is true.
+/// Gets a module or air asset when it's missing here or damaged. Says whether it was.
+/// Old files pruned from the server return 404 and are skipped unless `required` is true.
 fn module(
     server: &Server,
     release: &Path,
     kept: &Kept,
-    file: &File,
+    name: Name,
+    pack_gz: bool,
     required: bool,
     skipped: &mut BTreeSet<Name>,
 ) -> Result<bool> {
-    if kept
-        .module(file.name)
-        .is_some_and(|it| sha256(&it) == file.name)
-    {
+    if kept.module(name).is_some_and(|it| sha256(&it) == name) {
         return Ok(false);
     }
-    match server.get(Part::File(file.name)) {
+    match server.get(Part::File(name)) {
         Ok(bytes) => {
-            whole(&release.join("server").join(file_path(file.name)), &bytes)?;
-            if let Ok(Some(packed)) = drip_server::pack::pack(&bytes) {
+            whole(&release.join("server").join(file_path(name)), &bytes)?;
+            if pack_gz && let Ok(Some(packed)) = drip_server::pack::pack(&bytes) {
                 whole(
-                    &release.join("server").join(packed_file_path(file.name)),
+                    &release.join("server").join(packed_file_path(name)),
                     &packed,
                 )?;
             }
             Ok(true)
         }
         Err(no) if !required && no.status == Some(404) => {
-            skipped.insert(file.name);
+            skipped.insert(name);
             Ok(false)
         }
         Err(no) => Err(no.into()),
@@ -188,23 +199,31 @@ fn modules(
     needed: &BTreeSet<Name>,
     skipped: &mut BTreeSet<Name>,
 ) -> Result<usize> {
-    let files = kept.sent.iter().flat_map(|it| &it.files);
-    let files: BTreeMap<Name, &File> = files.map(|it| (it.name, it)).collect();
+    let mut files: BTreeMap<Name, bool> = BTreeMap::new();
+    for list in &kept.sent {
+        for file in &list.files {
+            files.insert(file.name, true);
+        }
+        for asset in list.air_assets.values() {
+            files.entry(asset.name).or_insert(false);
+        }
+    }
     let mut count = 0;
-    for file in files.into_values() {
+    for (name, pack_gz) in files {
         count += usize::from(module(
             server,
             release,
             kept,
-            file,
-            needed.contains(&file.name),
+            name,
+            pack_gz,
+            needed.contains(&name),
             skipped,
         )?);
     }
     Ok(count)
 }
 
-/// Module hashes that the server must keep for channels, waiting releases, or builds.
+/// Module and air-asset hashes that the server must keep for channels, waiting releases, or builds.
 fn live_files(state: &State, kept: &Kept) -> Result<BTreeSet<Name>> {
     let live_papers = state.live_papers();
     let mut live_lists = BTreeSet::new();
@@ -223,10 +242,12 @@ fn live_files(state: &State, kept: &Kept) -> Result<BTreeSet<Name>> {
     let mut files = BTreeSet::new();
     for build in &kept.builds {
         files.extend(build.app.list.files.iter().map(|it| it.name));
+        files.extend(build.app.list.air_assets.values().map(|it| it.name));
     }
     for list in &kept.sent {
         if live_lists.contains(&sha256(&kept.sent_bytes(list)?)) {
             files.extend(list.files.iter().map(|it| it.name));
+            files.extend(list.air_assets.values().map(|it| it.name));
         }
     }
     Ok(files)
@@ -274,7 +295,10 @@ fn give_back(
         parts.extend(slip.papers().into_iter().map(Part::Paper));
         if restore {
             let lists = kept.sent.iter().filter(|it| it.number == slip.number);
-            parts.extend(lists.flat_map(|it| &it.files).map(|it| Part::File(it.name)));
+            for list in lists {
+                parts.extend(list.files.iter().map(|it| Part::File(it.name)));
+                parts.extend(list.air_assets.values().map(|it| Part::File(it.name)));
+            }
         }
     }
     if !restore {

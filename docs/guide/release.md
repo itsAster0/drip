@@ -36,21 +36,20 @@ test "people keep what they chose" {
 
 ## Trying it
 
-`drip release app.drip AndroidManifest.xml --try` says all that a real release says, and `--diff` (with `--full` for line-by-line hunks) compares sources, size, features, saved values, plugin defaults, and changed `env` names (never values) against the previous release. Both need no key and write nothing (`--diff` also needs no server):
+`drip release app.drip AndroidManifest.xml --try` says all that a real release says, and `--diff` (with `--full` for line hunks) compares sources, size, pictures, features, saved values, plugin defaults, and changed `env` names (never values) against the previous release. Both need no key and write nothing (`--diff` also needs no server):
 
-- which saved names are gone, and what people would lose,
-- how long a `was` has to stay: as long as phones may still run a release that used the old name,
-- which phones get the release over the air, and which need a new app from the store. Engine-only updates go over the air unless the app uses a new engine feature; guard optional ones with `if has canvas { chart() } else { summary() }`. A plugin call still fits if all new trailing inputs keep their plain defaults. Use `if has Http.get` for a fallback when sending a query.
+- which saved names are gone, what people would lose, and how long a `was` must stay,
+- which phones get the release over the air, and which need a store build. Guard optional engine features with `if has canvas { chart() } else { summary() }`. A plugin call fits if new trailing inputs keep their plain defaults; use `if has Http.get` for a fallback.
 
-Without `--try` it shows the plan, asks before signing and writing (`--yes` skips the question), and signs the release with the key that `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`, so a fresh APK starts on it without a new store build.
+Without `--try` it shows the plan, asks before signing (`--yes` skips the question), and signs with the key `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`. `drip rollback app.drip AndroidManifest.xml` brings back an older release, or `--to-app` returns phones to the code inside their APK without downloading a module. Both take `--send`; `drip sync` fetches releases of others, and `drip channel` sets shares, rules and `--stop-bad on` (with `use counts`).
 
-When a release was a mistake, `drip rollback app.drip AndroidManifest.xml` sends the code of the one before it again, or `--to-app` brings each phone back to the release inside its own APK without downloading any module. Both first say what that does to saved values.
+## Large pictures over the air
 
-Both take `--send`, which brings the release to your own server. `drip sync` gets those of others, and `drip channel` says who gets what. `drip guide channels` lets people try new versions. With `use counts` and a plan such as `--new --share "10, 100 after 1d"`, `drip channel app.drip main --stop-bad on` stops a release by itself when too many of its starts end with a bug or a crash.
+List large `pictures/...` paths (and optional `limit 16 MB`, up to `32 MB`) in `release/air_assets` to ship them over the air without a store build. Fonts, icons and sounds stay in the APK. A first start without a network shows no such picture, so anything needed at first start belongs in the APK. Only `image` on a screen loads them — not plugins, `still` or `widget` (`drip check` refuses visible uses there). Older builds that already bundle a listed picture in their APK keep using it and still get over-the-air updates.
 
 ## Updates in the app
 
-The phone looks for updates by itself, and the next start of the app shows a new one. An app that wants more draws it itself:
+The phone looks for updates by itself, and the next start shows a new one. An app that wants more draws it itself:
 
 ```
 state updating = false

@@ -351,6 +351,10 @@ pub fn run<P: Plugins + 'static>(
         phone,
     );
     if let Some(release) = &mut release {
+        let sizes = release.air_sizes();
+        if !sizes.is_empty() {
+            app.set_air_sizes(sizes);
+        }
         release.set_waits_ready(app.uses_updates_ready());
         if let Some(wait) = app.ready_wait() {
             release.set_ready_wait(wait);

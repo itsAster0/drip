@@ -66,8 +66,8 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 
 | Path | Holds | Changes |
 |---|---|---|
-| `files/<SHA-256>` | A module | Never |
-| `files/<SHA-256>.gz` | The same module packed once with `gzip -9 -n`, when smaller | Never |
+| `files/<SHA-256>` | A module, or an over-the-air picture (pictures stay plain, with no `.gz`) | Never |
+| `files/<SHA-256>.gz` | A module packed once with `gzip -9 -n`, when smaller | Never |
 | `apps/<app id>/log/<number>` | One change: who, when and what | Never |
 | `apps/<app id>/state` | All of the log joined | With each change |
 | `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
@@ -228,8 +228,8 @@ Yours wasn't sent, and nothing in `release` has changed
 | `drip release` without `--send` also looks at the server, when one is set | The number has to be right. When nobody can be reached it says so and goes on, because a repair can't wait |
 | The server is told nothing about sources and lines | They stay with the developer, in git |
 
-`drip sync` gets what is missing here: the lists, the modules, and `release/app` for the next app for the store. It checks the newest slip with the key that is here, and all
-else by its SHA-256. It never replaces a release that is here. What the server has lost or damaged, and somebody still has, comes back to it. Old modules that were removed by
+`drip sync` gets what is missing here: the lists, the modules, any over-the-air pictures (`air_assets`), and `release/app` for the next app for the store. It checks the newest slip with the key that is here, and all
+else by its SHA-256. It never replaces a release that is here. What the server has lost or damaged, and somebody still has, comes back to it. Old modules and pictures that were removed by
 [`drip-server prune`](#pruning-old-modules) are skipped instead of failing or being uploaded back; pass `--restore` to upload them again.
 
 A slip is text, one line for each part, and there is only one way to write each. In front of it are the length of the signature as `u32` and the signature, as for a list:
@@ -556,9 +556,9 @@ the phone undoes a release that shows nothing. A server with other settings can 
 
 ## Pruning old modules
 
-`drip-server prune <folder> [--keep 10] [--older-than 30d] [--try] [--yes]` removes old unreferenced modules from `files/` (both plain `files/<sha256>` and its paired `files/<sha256>.gz` together), for a folder store or a bucket.
+`drip-server prune <folder> [--keep 10] [--older-than 30d] [--try] [--yes]` removes old unreferenced modules and over-the-air pictures (`air_assets`) from `files/` (plain `files/<sha256>` and any paired `files/<sha256>.gz` together), for a folder store or a bucket.
 
-Before deleting anything, it reads every app in `apps/` and keeps every module needed by:
+Before deleting anything, it reads every app in `apps/` and keeps every module and over-the-air picture needed by:
 
 - any channel's `.list` or `.next`,
 - any release waiting to begin (`--at`),
@@ -572,7 +572,7 @@ It prints how many files and bytes would be freed and asks before deleting (`--y
 
 ## When something is wrong
 
-`drip-server check <folder>` reads everything and changes nothing.
+`drip-server check <folder>` reads everything — including every live module and over-the-air picture in `files/` — and changes nothing.
 
 **A backup** is a copy of the folder of the store, or of the bucket, made while the program is stopped. Phones notice nothing of a minute. One made while it runs can lack parts of the newest
 release, and `drip sync` brings those back from the computer that made it. After going back to an old copy, `drip release .. --send` sends the releases that it lacks. Channels,

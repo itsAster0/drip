@@ -4,8 +4,8 @@
 use crate::engine::lock;
 use crate::values::{Say, Wants};
 use drip_engine::release::{
-    Channels, Download, Error, Facts, LastExit, List, Next, Release, Releases, Rule, StartInfo,
-    Verify, is_in_by, sha256,
+    AirAsset, Channels, Download, Error, Facts, LastExit, List, Next, Release, Releases, Rule,
+    StartInfo, Verify, is_in_by, sha256,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
@@ -77,6 +77,8 @@ pub struct Running {
     /// Maximum wait after first paint before promoting a release that uses `Updates.ready()`.
     ready_wait: Duration,
     ready_wait_set: bool,
+    /// Pictures shipped over the air for the running release.
+    air_assets: BTreeMap<String, AirAsset>,
     trouble: String,
 }
 
@@ -123,6 +125,7 @@ impl Running {
             return Err("the module in the app isn't the one of its list".into());
         }
         let (mut number, mut made_for) = (list.number, list.short_name());
+        let mut air_assets = list.air_assets.clone();
         let updates = find(&inside.folder);
         let mut held = lock(&updates);
         // A download that is on its way is over. The next look goes on where it was.
@@ -144,6 +147,9 @@ impl Running {
             }
             Err(why) => {
                 say(&Say::Trouble(&format!("the releases: {why}")));
+                if !air_assets.is_empty() {
+                    say(&Say::AirAssets(&air_assets));
+                }
                 return Ok((None, inside.module));
             }
         };
@@ -154,6 +160,7 @@ impl Running {
         if let Some(Release { list, files }) = release {
             number = list.number;
             made_for = list.made_for;
+            air_assets = list.air_assets;
             if !list.to_app {
                 modules = files;
             }
@@ -179,9 +186,13 @@ impl Running {
             ready_called: false,
             ready_wait: READY_WAIT_DEFAULT,
             ready_wait_set: false,
+            air_assets,
             trouble: String::new(),
         };
         running.tell(say);
+        if !running.air_assets.is_empty() {
+            say(&Say::AirAssets(&running.air_assets));
+        }
         match (modules.pop(), modules.is_empty()) {
             (Some(module), true) => Ok((Some(running), module)),
             _ => Err(format!("release {number} hasn't one module")),
@@ -191,6 +202,14 @@ impl Running {
     /// Such as `3-1f0c`, as `drip release` calls its file with the lines.
     pub fn name(&self) -> String {
         format!("{}-{}", self.number, self.made_for)
+    }
+
+    /// Declared pixel sizes for the running release's over-the-air pictures, so `image` reserves its box before arrival.
+    pub fn air_sizes(&self) -> BTreeMap<String, [i32; 2]> {
+        self.air_assets
+            .iter()
+            .map(|(path, asset)| (path.clone(), [asset.width as i32, asset.height as i32]))
+            .collect()
     }
 
     fn tell(&self, say: &mut dyn FnMut(&Say)) {
@@ -271,8 +290,10 @@ impl Running {
         let mut held = lock(&self.updates);
         let releases = &mut held.as_mut()?.releases;
         let done = releases.shown();
+        let mut keep_air = None;
         let gone = if done.is_ok() {
             let gone = releases.gone();
+            keep_air = releases.needed_air_assets();
             self.undone = releases.undone();
             self.step = Step::Good;
             Some(gone)
@@ -286,6 +307,9 @@ impl Running {
         if gone.is_some() {
             self.is_new = false;
             self.tell(say);
+            if let Some(keep) = keep_air {
+                say(&Say::KeepAirAssets(&keep));
+            }
         }
         gone
     }
@@ -324,10 +348,12 @@ impl Running {
         let releases = &mut held.as_mut()?.releases;
         let mut done = Ok(());
         let mut gone = None;
+        let mut keep_air = None;
         if self.step == Step::Drawn {
             done = releases.shown();
             if done.is_ok() {
                 gone = Some(releases.gone());
+                keep_air = releases.needed_air_assets();
                 self.undone = releases.undone();
                 self.step = Step::Good;
             }
@@ -344,6 +370,9 @@ impl Running {
         if gone.is_some() {
             self.is_new = false;
             self.tell(say);
+            if let Some(keep) = keep_air {
+                say(&Say::KeepAirAssets(&keep));
+            }
         }
         gone
     }
@@ -1979,6 +2008,7 @@ mod tests {
             ready_called: false,
             ready_wait: READY_WAIT_DEFAULT,
             ready_wait_set: false,
+            air_assets: BTreeMap::new(),
             trouble: String::new(),
         };
         running.set_ready_wait(Duration::from_secs(999));
@@ -2104,6 +2134,173 @@ mod tests {
         assert!(
             why.contains("can't be back to the app"),
             "unexpected error: {why}"
+        );
+    }
+
+    #[test]
+    fn air_assets_emit_list_keep_set_and_reserve_image_box() {
+        let place = Place::new("air-assets");
+        let code = r#"
+            screen Home() {
+              column {
+                image(picture("hero.png"))
+                text("below")
+              }
+            }
+            fn main() { open(Home()) }
+        "#;
+        let hero1 = sha256(b"hero1");
+        let hero2 = sha256(b"hero2");
+        let mut app = release(1, code);
+        app.0.air_assets.insert(
+            "pictures/hero.png".into(),
+            AirAsset {
+                name: hero1,
+                size: 5,
+                width: 320,
+                height: 180,
+            },
+        );
+        let mut two = release(2, code);
+        two.0.air_assets.insert(
+            "pictures/hero.png".into(),
+            AirAsset {
+                name: hero2,
+                size: 5,
+                width: 400,
+                height: 200,
+            },
+        );
+
+        let mut seen_air = vec![];
+        let mut seen_keep = vec![];
+        let folder = place.0.join("saved");
+        fs::create_dir_all(&folder).unwrap();
+        let saved_dir = folder.as_path();
+        let (tx, rx) = channel();
+        let inbox = Arc::new(Inbox::default());
+        let mut hears = Hears {
+            test: Test::default(),
+            shown: tx,
+            inbox: inbox.clone(),
+            draws: true,
+        };
+        struct Watch<'a> {
+            inner: &'a mut Hears,
+            air: &'a mut Vec<BTreeMap<String, AirAsset>>,
+            keep: &'a mut Vec<BTreeSet<drip_engine::release::Name>>,
+            blocks: &'a mut Vec<String>,
+        }
+        impl Measure for Watch<'_> {
+            fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+                self.inner.measure(questions)
+            }
+        }
+        impl Phone for Watch<'_> {
+            fn present(&mut self, block: &[u8]) -> Result<(), String> {
+                self.inner.present(block)?;
+                self.blocks.push(self.inner.test.window.screen.to_string());
+                Ok(())
+            }
+            fn say(&mut self, say: &Say) {
+                if let Say::AirAssets(assets) = say {
+                    self.air.push((*assets).clone());
+                }
+                if let Say::KeepAirAssets(names) = say {
+                    self.keep.push((*names).clone());
+                }
+                self.inner.say(say);
+            }
+        }
+
+        // First start runs `inside` (release 1) with hero1 (320x180).
+        let mut blocks = vec![];
+        std::thread::scope(|scope| {
+            let inbox_run = inbox.clone();
+            let inside = place.inside(&app);
+            let mut watch = Watch {
+                inner: &mut hears,
+                air: &mut seen_air,
+                keep: &mut seen_keep,
+                blocks: &mut blocks,
+            };
+            scope.spawn(move || {
+                run(
+                    &inbox_run,
+                    Runs::Releases(inside),
+                    true,
+                    &Folders::one(saved_dir),
+                    ToyVault::default(),
+                    Plugins::new,
+                    &mut watch,
+                )
+                .unwrap();
+            });
+            inbox.send(Came::Event(Window::begins()));
+            sees(&rx, "below");
+            sees(&rx, "good");
+            inbox.close();
+        });
+        assert_eq!(seen_air.len(), 1);
+        assert_eq!(seen_air[0]["pictures/hero.png"].name, hero1);
+        assert_eq!(seen_keep, vec![BTreeSet::from([hero1])]);
+        // Frame 1 already reserves 320x180 for the image before any `Event::Pictured` arrives!
+        assert!(
+            blocks
+                .iter()
+                .any(|screen| screen.contains("pictures/hero.png") && screen.contains("320x180")),
+            "expected reserved 320x180 image box on frame 1, got:\n{}",
+            blocks.join("\n---\n")
+        );
+
+        // Bringing release 2 keeps BOTH `inside` (hero1) and `good` (hero2) in `KeepAirAssets`.
+        assert_eq!(place.brings_ready(&two).number, 2);
+        let mut seen_air2 = vec![];
+        let mut seen_keep2 = vec![];
+        let mut blocks2 = vec![];
+        let (tx2, rx2) = channel();
+        let inbox2 = Arc::new(Inbox::default());
+        let mut hears2 = Hears {
+            test: Test::default(),
+            shown: tx2,
+            inbox: inbox2.clone(),
+            draws: true,
+        };
+        std::thread::scope(|scope| {
+            let inbox_run = inbox2.clone();
+            let inside = place.inside(&app);
+            let mut watch = Watch {
+                inner: &mut hears2,
+                air: &mut seen_air2,
+                keep: &mut seen_keep2,
+                blocks: &mut blocks2,
+            };
+            scope.spawn(move || {
+                run(
+                    &inbox_run,
+                    Runs::Releases(inside),
+                    true,
+                    &Folders::one(saved_dir),
+                    ToyVault::default(),
+                    Plugins::new,
+                    &mut watch,
+                )
+                .unwrap();
+            });
+            inbox2.send(Came::Event(Window::begins()));
+            sees(&rx2, "below");
+            sees(&rx2, "good");
+            inbox2.close();
+        });
+        assert_eq!(seen_air2.len(), 1);
+        assert_eq!(seen_air2[0]["pictures/hero.png"].name, hero2);
+        assert_eq!(seen_keep2, vec![BTreeSet::from([hero1, hero2])]);
+        assert!(
+            blocks2
+                .iter()
+                .any(|screen| screen.contains("pictures/hero.png") && screen.contains("400x200")),
+            "expected reserved 400x200 image box on frame 1, got:\n{}",
+            blocks2.join("\n---\n")
         );
     }
 }

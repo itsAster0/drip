@@ -177,6 +177,33 @@ fn diff_lists(
         );
     }
 
+    // Pictures over the air (`air_assets`).
+    for (path, asset) in &next.air_assets {
+        match prev.air_assets.get(path) {
+            None => {
+                let _ = writeln!(
+                    out,
+                    "  + picture: {path} ({} bytes, {}x{})",
+                    asset.size, asset.width, asset.height
+                );
+            }
+            Some(old) if old != asset => {
+                let delta = i64::from(asset.size) - i64::from(old.size);
+                let _ = writeln!(
+                    out,
+                    "  ~ picture: {path} ({} -> {} bytes, {delta:+})",
+                    old.size, asset.size
+                );
+            }
+            _ => {}
+        }
+    }
+    for (path, old) in &prev.air_assets {
+        if !next.air_assets.contains_key(path) {
+            let _ = writeln!(out, "  - picture: {path} ({} bytes)", old.size);
+        }
+    }
+
     // Features.
     for (feature, look) in &next.features {
         match prev.features.get(feature) {

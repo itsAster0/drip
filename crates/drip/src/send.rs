@@ -528,6 +528,20 @@ fn parcel(
         })?;
         parts.insert(Part::File(file.name), bytes);
     }
+    for (rel, asset) in mine.iter().flat_map(|it| &it.air_assets) {
+        if parts.contains_key(&Part::File(asset.name)) {
+            continue;
+        }
+        let bytes = from.module(asset.name).or_else(|| all.module(asset.name));
+        let bytes = bytes.filter(|it| sha256(it) == asset.name);
+        let bytes = bytes.ok_or_else(|| {
+            one(format!(
+                "A picture `{rel}` of release {number} isn't here: {}\n  Fix: copy it into `release/server/files` from the computer that made the release",
+                asset.name
+            ))
+        })?;
+        parts.insert(Part::File(asset.name), bytes);
+    }
     let first = mine
         .first()
         .ok_or_else(|| one(format!("release/sent has no release {number}")))?;

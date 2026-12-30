@@ -7,8 +7,8 @@ use std::fmt::{self, Write};
 
 use drip_code::{check, decode, is_older};
 use drip_engine::release::{
-    Key, List, MAX_SIGNATURE, Name, Signer, Verify, accept, is_slug, lacks, open, saved_changes,
-    sha256,
+    File, Key, List, MAX_SIGNATURE, Name, Signer, Verify, accept, is_slug, lacks, open,
+    saved_changes, sha256,
 };
 
 use crate::{BackTo, Build, History, back, runs, same_content, when};
@@ -387,8 +387,16 @@ pub fn take(
     let mut files = BTreeMap::new();
     for (_, list) in &lists {
         files.extend(list.files.iter().map(|it| (it.name, u64::from(it.size))));
+        files.extend(
+            list.air_assets
+                .values()
+                .map(|it| (it.name, u64::from(it.size))),
+        );
     }
     for it in olds.iter().flat_map(|it| &it.files) {
+        files.remove(&it.name);
+    }
+    for it in olds.iter().flat_map(|it| it.air_assets.values()) {
         files.remove(&it.name);
     }
     // A phone with a new key has forgotten what came with an older one, and doesn't compare with it either.
@@ -442,6 +450,7 @@ pub fn take(
         let inside = lists.iter().find(|it| it.0 == Went::Inside);
         let fits = inside.is_some_and(|(_, list)| {
             list.files == build.files
+                && list.air_assets == build.air_assets
                 && list.key == build.key
                 && lacks(&build, list).is_empty()
                 && list.saved == build.saved
@@ -467,6 +476,16 @@ pub fn take(
             }
             let checked = decode(&bytes).and_then(check);
             checked.map_err(|why| Refused::Wrong(format!("The file {}: {}", it.name, why.why)))?;
+        }
+        let mut checked_air = BTreeSet::new();
+        for asset in list.air_assets.values() {
+            if checked_air.insert(asset.name) {
+                let desc = File {
+                    name: asset.name,
+                    size: asset.size,
+                };
+                back::whole(&desc, file(asset.name)).map_err(Refused::Wrong)?;
+            }
         }
     }
     Ok(Some(Took {

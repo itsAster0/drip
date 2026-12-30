@@ -169,6 +169,70 @@ release_all() {
     android/demo/switch_app.drip > out/switch_build/main.drip
   "$drip" release out/switch_build/main.drip $manifest --yes > out/switch_build/said || { cat out/switch_build/said; exit 1; }
   cp -r out/switch_build/release/server out/test-assets/switch_server
+  # An app with `release/air_assets` for on-demand picture tests on the emulator.
+  rm -rf out/air_build && mkdir -p out/air_build/pictures out/air_build/release out/test-assets/air_server
+  cp android/demo/air_app.drip out/air_build/main.drip
+  cp android/demo/assets/hills.png out/air_build/pictures/hero.png
+  cp android/demo/assets/icons/bell.png out/air_build/pictures/extra.png
+  cp android/demo/assets/icons/bell.png out/air_build/pictures/shared.png
+  printf 'pictures/hero.png\npictures/extra.png\npictures/shared.png\n' > out/air_build/release/air_assets
+  "$drip" keys out/air_build/main.drip > /dev/null
+  "$drip" release out/air_build/main.drip $manifest --yes > out/air_build/said || { cat out/air_build/said; exit 1; }
+  cp -r out/air_build/release/app "out/$kind-assets/air_app"
+  cp -r out/air_build/release/server out/test-assets/air_server/1
+  # Release 2: OTA update adding distinct 4x4 24-bit BMPs (`fresh.bmp` and `slow.bmp`, 102 bytes each).
+  make_bmp() {
+    fill=$2
+    printf '\102\115\146\000\000\000\000\000\000\000\066\000\000\000\050\000\000\000\004\000\000\000\004\000\000\000\001\000\030\000\000\000\000\000\060\000\000\000\023\013\000\000\023\013\000\000\000\000\000\000\000\000\000\000' > "$1"
+    i=0; while [ $i -lt 48 ]; do printf "$fill" >> "$1"; i=$((i + 1)); done
+  }
+  make_bmp out/air_build/pictures/fresh.bmp '\100'
+  make_bmp out/air_build/pictures/slow.bmp '\200'
+  printf 'pictures/hero.png\npictures/extra.png\npictures/fresh.bmp\n' > out/air_build/release/air_assets
+  cat > out/air_build/main.drip <<'DRIP'
+state show_extra = false
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text("Air Two", .title)
+    image(picture("fresh.bmp"), about: "Fresh")
+    if show_extra {
+      image(picture("extra.png"), about: "Extra")
+    }
+    button("Show Extra") { show_extra = true }
+  }
+}
+
+fn main() {
+  open(Home())
+}
+DRIP
+  "$drip" release out/air_build/main.drip $manifest --yes > out/air_build/said || { cat out/air_build/said; exit 1; }
+  cp -r out/air_build/release/server out/test-assets/air_server/2
+  # Release 3: waits on `Updates.ready()` while fetching `slow.bmp`; tapping "Crash" fails before `shown()`.
+  printf 'pictures/slow.bmp\n' > out/air_build/release/air_assets
+  cat > out/air_build/main.drip <<'DRIP'
+state crashed = 0
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text("Air Three", .title)
+    image(picture("slow.bmp"), about: "Slow")
+    button("Crash") {
+      let items = [1]
+      crashed = items[5]
+    }
+    button("Ready") { Updates.ready() }
+  }
+}
+
+fn main() {
+  Updates.setup(UpdateSetup { ready_wait: 30s })
+  open(Home())
+}
+DRIP
+  "$drip" release out/air_build/main.drip $manifest --yes > out/air_build/said || { cat out/air_build/said; exit 1; }
+  cp -r out/air_build/release/server out/test-assets/air_server/3
 }
 [ "$kind" = release ] || release_all
 

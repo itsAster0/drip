@@ -420,6 +420,11 @@ impl App {
         self.ready_wait
     }
 
+    /// Sets declared pixel dimensions for the running release's over-the-air pictures before drawing.
+    pub fn set_air_sizes(&mut self, sizes: BTreeMap<String, [i32; 2]>) {
+        self.live.views.air_sizes = sizes;
+    }
+
     /// The last script bug in this run, if any.
     pub fn bug(&self) -> Option<&str> {
         self.bug.as_deref()
@@ -1369,6 +1374,7 @@ pub mod tests {
                 Say::Left => self.lefts += 1,
                 Say::Restart => self.restarts += 1,
                 Say::Memory(_) => {}
+                Say::AirAssets(_) | Say::KeepAirAssets(_) => {}
                 Say::Listening { event, yes } => self.listening.push((event.into(), yes)),
                 Say::Begins { number } => self.begun.push(number),
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),

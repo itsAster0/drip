@@ -98,14 +98,43 @@ fn go_back(
         moved: &kept.moved(),
     };
     let plan = match target {
-        BackTo::App => back_to_app(&kept.builds, &key, &before, now(), &asked.about)?,
+        BackTo::App => {
+            let picture = |name| {
+                kept.module(name).ok_or_else(|| {
+                    let path = file_path(name);
+                    let folder = project.join("release");
+                    let rel = kept
+                        .builds
+                        .iter()
+                        .map(|build| &build.app.list)
+                        .chain(&kept.sent)
+                        .flat_map(|list| &list.air_assets)
+                        .find(|(_, asset)| asset.name == name)
+                        .map(|(rel, _)| format!(" `{rel}`"))
+                        .unwrap_or_default();
+                    format!(
+                        "A picture{rel} of the release inside the app isn't here: {}\n  Fix: copy it from the web server, where it's `{path}`, or from the computer that made the release",
+                        folder.join("server").join(&path).display()
+                    )
+                })
+            };
+            back_to_app(&kept.builds, &key, &before, now(), &asked.about, picture)?
+        }
         BackTo::Release(to) => {
             let module = |name| {
                 kept.module(name).ok_or_else(|| {
                     let path = file_path(name);
                     let folder = project.join("release");
+                    let label = kept
+                        .sent
+                        .iter()
+                        .filter(|it| it.number == to)
+                        .flat_map(|it| &it.air_assets)
+                        .find(|(_, asset)| asset.name == name)
+                        .map(|(rel, _)| format!("A picture `{rel}` of release {to}"))
+                        .unwrap_or_else(|| format!("A module of release {to}"));
                     format!(
-                        "A module of release {to} isn't here: {}\n  Fix: copy it from the web server, where it's `{path}`, or from the computer that made the release",
+                        "{label} isn't here: {}\n  Fix: copy it from the web server, where it's `{path}`, or from the computer that made the release",
                         folder.join("server").join(&path).display()
                     )
                 })

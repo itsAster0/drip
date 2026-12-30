@@ -1,6 +1,6 @@
 //! What `drip release` says.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::{About, Back, BackTo, Group, Plan, Release, Way};
@@ -59,15 +59,34 @@ impl fmt::Display for About {
     }
 }
 
-/// `2 files, 812 bytes`, or `back to the app, no download` for a `to_app` release.
+/// `2 files, 812 bytes`, or `back to the app, no download` for a `to_app` release, plus any pictures on demand.
 fn size(release: &Release) -> String {
+    let pictures = release.list.air_assets.len();
+    let picture_bytes: u64 = release
+        .list
+        .air_assets
+        .values()
+        .map(|it| (it.name, u64::from(it.size)))
+        .collect::<BTreeMap<_, _>>()
+        .into_values()
+        .sum();
+    let on_demand = if pictures == 0 {
+        String::new()
+    } else {
+        let word = if pictures == 1 { "picture" } else { "pictures" };
+        format!(", plus {pictures} {word} on demand, {picture_bytes} bytes")
+    };
     if release.list.to_app {
-        return "back to the app, no download".into();
+        return if pictures == 0 {
+            "back to the app, no download".into()
+        } else {
+            format!("back to the app{on_demand}")
+        };
     }
     let bytes: usize = release.modules.values().map(Vec::len).sum();
     let count = release.modules.len();
     let files = if count == 1 { "file" } else { "files" };
-    format!("{count} {files}, {bytes} bytes")
+    format!("{count} {files}, {bytes} bytes{on_demand}")
 }
 
 impl fmt::Display for Back {

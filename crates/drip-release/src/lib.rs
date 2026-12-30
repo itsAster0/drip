@@ -72,6 +72,8 @@ pub struct Made {
     /// Only what the scripts use. Everything about the release itself is filled in here.
     pub list: List,
     pub modules: Vec<Vec<u8>>,
+    /// Raw bytes of pictures in `list.air_assets`, keyed by SHA-256.
+    pub air_assets: BTreeMap<Name, Vec<u8>>,
     /// Extra detail (one plain sentence with file:line:col and fix) for a missing or changed feature.
     pub lack_notes: BTreeMap<Feature, String>,
 }
@@ -80,6 +82,8 @@ pub struct Made {
 pub struct Release {
     pub list: List,
     pub modules: BTreeMap<Name, Vec<u8>>,
+    /// Raw bytes of pictures in `list.air_assets`, keyed by SHA-256 (served plain, never gzipped).
+    pub air_assets: BTreeMap<Name, Vec<u8>>,
 }
 
 /// Builds that can do the same things, and so get the same release.
@@ -227,6 +231,7 @@ pub fn plan(
                 let inside = &build.app.list;
                 let matches = |other: &List| {
                     other.files == release.list.files
+                        && other.air_assets == release.list.air_assets
                         && other.exports == release.list.exports
                         && other.hosts == release.list.hosts
                         && other.saved == release.list.saved
@@ -707,6 +712,7 @@ impl Release {
             gone: made.list.gone,
             hosts: made.list.hosts,
             permissions: made.list.permissions,
+            air_assets: made.list.air_assets,
             ..about
         };
         let mut modules = BTreeMap::new();
@@ -722,9 +728,27 @@ impl Release {
             list.files.push(File { name, size });
             modules.insert(name, bytes);
         }
+        let mut air_assets = BTreeMap::new();
+        for (path, asset) in &list.air_assets {
+            let bytes = made.air_assets.get(&asset.name).ok_or_else(|| {
+                vec![format!(
+                    "picture `{path}` can't be sent: its bytes are missing"
+                )]
+            })?;
+            if bytes.len() != asset.size as usize || sha256(bytes) != asset.name {
+                return Err(vec![format!(
+                    "picture `{path}` can't be sent: its bytes don't match its SHA-256"
+                )]);
+            }
+            air_assets.insert(asset.name, bytes.clone());
+        }
         let encoded = list.encode();
         encoded.map_err(|why| vec![format!("the list of the release: {why}")])?;
-        Ok(Release { list, modules })
+        Ok(Release {
+            list,
+            modules,
+            air_assets,
+        })
     }
 }
 
@@ -837,6 +861,7 @@ pub fn gone<'a>(
 fn same_content(a: &List, b: &List) -> bool {
     a.to_app == b.to_app
         && a.files == b.files
+        && a.air_assets == b.air_assets
         && a.exports == b.exports
         && a.hosts == b.hosts
         && a.saved == b.saved

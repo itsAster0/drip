@@ -3,8 +3,9 @@
 
 use drip_code::border::Value;
 use drip_engine::live::Word;
-use drip_engine::release::{Ready, Want};
+use drip_engine::release::{AirAsset, Name, Ready, Want};
 use drip_engine::values::{Reader, put, put_all, put_count, put_text};
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// Something happened that isn't from the renderer.
@@ -103,6 +104,10 @@ pub enum Say<'a> {
     Memory(u8),
     /// Whether any visible script listens to this event right now (0->1 and 1->0).
     Listening { event: &'a str, yes: bool },
+    /// Pictures shipped over the air for the running release (`path -> sha256, size, width, height`).
+    AirAssets(&'a BTreeMap<String, AirAsset>),
+    /// Picture hashes still needed by `inside`, `good`, `before`, `tried` or `next` after `shown()`.
+    KeepAirAssets(&'a BTreeSet<Name>),
 }
 
 /// What the download needs next.
@@ -176,6 +181,24 @@ pub fn write(say: &Say) -> Vec<u8> {
             out.push(14);
             put_text(&mut out, event);
             out.push(u8::from(*yes));
+        }
+        Say::AirAssets(assets) => {
+            out.push(15);
+            put_count(&mut out, assets.len());
+            for (path, asset) in *assets {
+                put_text(&mut out, path);
+                put_text(&mut out, &asset.name.to_string());
+                out.extend(asset.size.to_le_bytes());
+                out.extend(asset.width.to_le_bytes());
+                out.extend(asset.height.to_le_bytes());
+            }
+        }
+        Say::KeepAirAssets(names) => {
+            out.push(16);
+            put_count(&mut out, names.len());
+            for name in *names {
+                put_text(&mut out, &name.to_string());
+            }
         }
         Say::Begins { number } => {
             out.push(11);
@@ -373,6 +396,38 @@ pub mod tests {
         assert_eq!(read(&[14, 1, 2]), Ok(News::Lines(vec![1, 2])));
         assert_eq!(read(&[15]), Err(0));
         assert_eq!(read(&[]), Err(0));
+    }
+
+    #[test]
+    fn air_assets_messages_encode_as_expected() {
+        let hash = drip_engine::release::sha256(b"picture");
+        let assets = BTreeMap::from([(
+            "pictures/hero.png".to_string(),
+            AirAsset {
+                name: hash,
+                size: 7,
+                width: 320,
+                height: 180,
+            },
+        )]);
+        let bytes = write(&Say::AirAssets(&assets));
+        let mut reader = Reader::new(&bytes, 0);
+        assert_eq!(reader.byte(), Ok(15));
+        assert_eq!(u32::from_le_bytes(reader.take().unwrap()), 1);
+        assert_eq!(reader.text().as_deref(), Ok("pictures/hero.png"));
+        assert_eq!(reader.text().as_deref(), Ok(hash.to_string().as_str()));
+        assert_eq!(u32::from_le_bytes(reader.take().unwrap()), 7);
+        assert_eq!(u32::from_le_bytes(reader.take().unwrap()), 320);
+        assert_eq!(u32::from_le_bytes(reader.take().unwrap()), 180);
+        assert_eq!(reader.at, bytes.len());
+
+        let keep = BTreeSet::from([hash]);
+        let bytes = write(&Say::KeepAirAssets(&keep));
+        let mut reader = Reader::new(&bytes, 0);
+        assert_eq!(reader.byte(), Ok(16));
+        assert_eq!(u32::from_le_bytes(reader.take().unwrap()), 1);
+        assert_eq!(reader.text().as_deref(), Ok(hash.to_string().as_str()));
+        assert_eq!(reader.at, bytes.len());
     }
 
     #[test]

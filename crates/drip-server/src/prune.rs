@@ -297,9 +297,10 @@ fn verify_after_remove(
     Err(lines.join("\n"))
 }
 
-/// Adds every module hash referenced by one decoded release list to `pinned`.
+/// Adds every module and air-asset hash referenced by one decoded release list to `pinned`.
 fn pin_list(list: &List, pinned: &mut BTreeSet<Name>) {
     pinned.extend(list.files.iter().map(|it| it.name));
+    pinned.extend(list.air_assets.values().map(|it| it.name));
 }
 
 /// Adds every module hash needed by one app to `pinned`.

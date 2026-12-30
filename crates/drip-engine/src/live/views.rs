@@ -674,6 +674,8 @@ pub struct Views {
     warned_shared: std::collections::HashSet<(u64, String)>,
     /// Missing-key messages already logged by `scroll.show`.
     warned_scroll: std::collections::HashSet<String>,
+    /// Pixel sizes `[width, height]` of pictures shipped over the air, so `image` reserves its box before they arrive.
+    pub air_sizes: std::collections::BTreeMap<String, [i32; 2]>,
     /// Explicit `mark: key` attached to layout nodes.
     part_marks: std::collections::HashMap<Id, String>,
     /// Pending `scroll.show` requests from events, resolved on the next `draw`.
@@ -877,6 +879,7 @@ impl Views {
             warn_shaders: false,
             warned_shared: std::collections::HashSet::new(),
             warned_scroll: std::collections::HashSet::new(),
+            air_sizes: std::collections::BTreeMap::new(),
             part_marks: std::collections::HashMap::new(),
             scroll_shows: Vec::new(),
             set: None,

@@ -112,6 +112,14 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     @Volatile
     var onLooked: ((Boolean) -> Unit)? = null
 
+    /** Runs when no update look or download is in progress, so background picture prefetch yields to updates. */
+    @Volatile
+    var onIdle: (() -> Unit)? = null
+
+    /** True while an update look or module download is running or queued. */
+    val isBusy: Boolean
+        get() = lock.withLock { busy || pending }
+
     /** What the next start will show. */
     @Volatile
     var waits: UpdateState.Ready? = null
@@ -390,10 +398,13 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         told(line)
         onLooked?.invoke(published)
         val more = lock.withLock { pending.also { pending = false } }
-        if (more) onPublished()
-        if (isElsewhere()) {
+        if (more) {
+            onPublished()
+        } else if (isElsewhere()) {
             look()
             plan()
+        } else {
+            onIdle?.invoke()
         }
     }
 
@@ -423,8 +434,24 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     }
 
     /** Asks the server for one file, and returns whether it was missing, came with a body, or was unchanged (`304`). */
-    private fun get(want: Want, piece: (Long, ByteArray, Int) -> Unit, onPreviewGone: () -> Unit): Came {
+    private fun get(want: Want, piece: (Long, ByteArray, Int) -> Unit, onPreviewGone: () -> Unit): Came =
+        fetch(want, onPreviewGone = onPreviewGone, piece = piece)
+
+    /**
+     * Fetches one path from the app's release server with the same rules as module updates: HTTPS only (except
+     * `127.0.0.1`), no redirects, `User-Agent: drip`, 15 s timeouts, `Range` resume, and a hard cap at `want.most`.
+     * With [plain], asks for `identity` (never `.gz` or `gzip`), treats 404/403 as missing, and rejects extra bytes.
+     */
+    internal fun fetch(
+        want: Want,
+        plain: Boolean = false,
+        cancelled: () -> Boolean = { false },
+        onConnection: ((HttpURLConnection?) -> Unit)? = null,
+        onPreviewGone: () -> Unit = {},
+        piece: (Long, ByteArray, Int) -> Unit,
+    ): Came {
         val connection = URL(address + want.path).openConnection() as HttpURLConnection
+        onConnection?.invoke(connection)
         try {
             connection.connectTimeout = WAIT
             connection.readTimeout = WAIT
@@ -432,11 +459,11 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             // The page of a hotel's network, or another server than the one that the app was built for.
             connection.instanceFollowRedirects = false
             val isFile = want.path.startsWith("files/")
-            val isPackedFile = isFile && want.path.endsWith(".gz")
-            val isList = want.path.endsWith(".list")
+            val isPackedFile = !plain && isFile && want.path.endsWith(".gz")
+            val isList = !plain && want.path.endsWith(".list")
             // A pre-packed `.gz` comes as raw bytes (`identity`) and is unpacked here; a whole plain file may still come gzipped.
-            // Resumed downloads (`from > 0`) always come plain so offsets match the bytes on disk.
-            val packs = want.from == 0L && isFile && !isPackedFile
+            // Resumed downloads (`from > 0`) and [plain] files (such as already-packed pictures) always come plain.
+            val packs = !plain && want.from == 0L && isFile && !isPackedFile
             connection.setRequestProperty("Accept-Encoding", if (packs) "gzip" else "identity")
             // Android's own would tell the phone's model.
             connection.setRequestProperty("User-Agent", "drip")
@@ -463,7 +490,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                     return Came(Came.MISSING)
                 }
                 // A bucket says 403 when it hasn't something, unless one may ask it for all names.
-                want.spare && code in 400..599 || code == 404 && !isFile -> {
+                want.spare && code in 400..599 || code == 404 && !isFile || plain && (code == 404 || code == 403) -> {
                     // A connection is only used again when all of its answer was read, and the next question comes at once.
                     connection.errorStream?.use { page -> repeat(4) { if (page.read(ByteArray(1024)) < 0) return Came(Came.MISSING) } }
                     return Came(Came.MISSING)
@@ -491,6 +518,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                 val input = if (unpack) GZIPInputStream(whole, 1 shl 15) else whole
                 input.use {
                     while (at < end) {
+                        if (cancelled()) throw IOException("cancelled")
                         val count = it.read(bytes, 0, minOf(bytes.size.toLong(), end - at).toInt())
                         if (count < 0) break
                         shaDigest?.update(bytes, 0, count)
@@ -498,8 +526,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                         piece(at, bytes, count)
                         at += count
                     }
-                    // Stop any gzip bomb strictly at the signed file size.
-                    if (unpack && at == end && it.read() >= 0) {
+                    // Stop any gzip bomb or oversized plain response strictly at the signed file size.
+                    if ((unpack || plain) && at == end && it.read() >= 0) {
                         if (isPackedFile) return Came(Came.MISSING)
                         throw IOException("the file is larger than the list says")
                     }
@@ -520,6 +548,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             }
             return Came(Came.BODY, verifiedTag)
         } finally {
+            onConnection?.invoke(null)
             connection.disconnect()
         }
     }

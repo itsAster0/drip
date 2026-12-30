@@ -2228,3 +2228,84 @@ fn to_app_power_loss_at_every_step() {
         }
     });
 }
+
+#[test]
+fn cold_start_never_reads_or_hashes_air_assets() {
+    let disk = Pretend::new(1);
+    let mut inside = sample();
+    inside
+        .features
+        .insert(feature(Kind::Engine, "air_assets"), Look::empty());
+    inside.air_assets.insert(
+        "pictures/inside.webp".into(),
+        AirAsset {
+            name: sha256(b"inside-pic"),
+            size: 10,
+            width: 320,
+            height: 240,
+        },
+    );
+    inside.made_for = inside.short_name();
+
+    let mut r4 = release(4, &["mod4"]);
+    r4.list
+        .features
+        .insert(feature(Kind::Engine, "air_assets"), Look::empty());
+    r4.list.made_for = inside.short_name();
+    let hero4 = sha256(b"hero4-bytes");
+    r4.list.air_assets.insert(
+        "pictures/hero.webp".into(),
+        AirAsset {
+            name: hero4,
+            size: 11,
+            width: 800,
+            height: 600,
+        },
+    );
+
+    let (mut releases, running) = start(&disk, inside.clone());
+    assert_eq!(running, None);
+    // Offering r4 asks ONLY for its module, never for its air_assets.
+    let missing = releases.offer(&signed(&r4.list)).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].name, sha256(b"mod4"));
+    releases.file(b"mod4").unwrap();
+    releases.finish().unwrap();
+
+    // Cold start succeeds even though `hero4` is NOT on disk in `releases/`.
+    let (mut releases, running) = start(&disk, inside.clone());
+    assert_eq!(running.as_ref(), Some(&r4));
+    assert!(!on_disk(&disk).contains(&hero4.to_string()));
+    releases.shown().unwrap();
+    releases.went_well().unwrap();
+
+    // Cold start does the exact same disk work with air_assets as without them.
+    let steps_before = disk.world().steps;
+    let (mut releases, running) = start(&disk, inside.clone());
+    assert_eq!(running.as_ref(), Some(&r4));
+    let steps_with_air = disk.world().steps - steps_before;
+    assert_eq!(steps_with_air, 3, "only writes `run` on normal cold start");
+
+    // `needed_air_assets` covers `inside`, `good`, `before`, `tried` and `next`.
+    let mut r5 = release(5, &["mod5"]);
+    r5.list
+        .features
+        .insert(feature(Kind::Engine, "air_assets"), Look::empty());
+    r5.list.made_for = inside.short_name();
+    let hero5 = sha256(b"hero5-bytes");
+    r5.list.air_assets.insert(
+        "pictures/hero.webp".into(),
+        AirAsset {
+            name: hero5,
+            size: 11,
+            width: 800,
+            height: 600,
+        },
+    );
+    download(&mut releases, &r5).unwrap();
+    let needed = releases.needed_air_assets().unwrap();
+    assert!(needed.contains(&sha256(b"inside-pic")));
+    assert!(needed.contains(&hero4));
+    assert!(needed.contains(&hero5));
+    assert_eq!(needed.len(), 3);
+}

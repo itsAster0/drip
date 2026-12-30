@@ -28,8 +28,8 @@ use drip_compiler::native::{done, phones};
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id, opens};
 use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
 use drip_engine::release::{
-    Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, is_slug, lacks, list_path,
-    packed_file_path, sha256,
+    AirAsset, Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, is_slug, lacks,
+    list_path, packed_file_path, sha256,
 };
 use drip_release::{
     About, BackTo, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, class_in,
@@ -46,6 +46,7 @@ use std::time::SystemTime;
 
 /// The app's own code asks for updates, whatever its scripts do.
 const FOR_UPDATES: &str = "android.permission.INTERNET";
+const FOR_NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 pub type Result<T, E = Vec<String>> = std::result::Result<T, E>;
 
@@ -418,6 +419,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             fs::remove_dir_all(&inside).map_err(|error| at(&inside, error))?;
         }
         write_modules(&inside, &store.inside)?;
+        if !store.inside.air_assets.is_empty() {
+            write_air_assets(&to.join("server"), &store.inside)?;
+        }
         write(&inside.join("release.list"), &build_list)?;
         write(
             &inside.join("second.der"),
@@ -689,6 +693,9 @@ pub(crate) struct Scripts<'a> {
     asset_warnings: RefCell<BTreeSet<String>>,
     /// What the app made with a word and its finished manifest doesn't have.
     later: Vec<String>,
+    /// Pictures opted into downloading on demand via `release/air_assets`.
+    air_config: assets::AirAssetsConfig,
+    air_files: BTreeMap<String, (AirAsset, Vec<u8>)>,
 }
 
 /// Something in the scripts that needs a permission.
@@ -714,6 +721,8 @@ impl<'a> Scripts<'a> {
         // One that answers in Drip needs nothing of the build but the effects that it uses itself.
         let doers: BTreeMap<Id, usize> = code.kotlin.into_iter().chain(code.rust).collect();
         let engine = Name::read(env!("DRIP_ENGINE")).expect("the build script wrote it");
+        let air_config = assets::read_air_config(&app.folder)?;
+        let air_files = assets::read_air_files(&app.folder, &air_config)?;
         let mut scripts = Scripts {
             app,
             typed,
@@ -728,8 +737,25 @@ impl<'a> Scripts<'a> {
             cached: RefCell::default(),
             asset_warnings: RefCell::default(),
             later: vec![],
+            air_config,
+            air_files,
         };
         let mut problems = vec![];
+        if !scripts.air_config.paths.is_empty() {
+            for used in drip_compiler::non_image_pictures(typed) {
+                if scripts.air_config.paths.contains(&used.path) {
+                    let why = format!(
+                        "`{}` is in `release/air_assets`, so {} can't read it; only `image` on a screen loads pictures over the air",
+                        used.path, used.where_used
+                    );
+                    let fix = format!(
+                        "take `{}` out of `release/air_assets` so it stays in the app",
+                        used.path
+                    );
+                    problems.push(scripts.with_fix(used.place, &why, &fix));
+                }
+            }
+        }
         for error in scripts.names.iter().flat_map(|it| it.unsaid(typed)) {
             let fix = error.fix.unwrap_or_default();
             let place = Spot {
@@ -841,7 +867,7 @@ impl<'a> Scripts<'a> {
                 }
             }
         }
-        let bundled = assets::in_folder(&self.app.folder)?;
+        let bundled = assets::in_folder_excluding(&self.app.folder, &self.air_config.paths)?;
         for name in bundled.keys() {
             add_own(&mut list, Kind::Asset, name.clone());
         }
@@ -941,11 +967,15 @@ impl<'a> Scripts<'a> {
                 || native::never_comes(self.typed, of, part)
         };
         let has = |id, at| !guarded.borrow().contains(&(id, at)) && available(id, at);
+        let can_air = can.features.contains_key(&Feature {
+            kind: Kind::Engine,
+            name: Can::AirAssets.key(),
+        });
         let has_asset = |path: &str| {
             can.features.contains_key(&Feature {
                 kind: Kind::Asset,
                 name: path.into(),
-            })
+            }) || (can_air && self.air_files.contains_key(path))
         };
         let has_cap = |cap: &str| {
             let has = |name: &str| {
@@ -1145,27 +1175,63 @@ impl<'a> Scripts<'a> {
             }
         }
         let mut named_assets = vec![];
+        let mut air_bytes: BTreeMap<Name, Vec<u8>> = BTreeMap::new();
+        let mut dynamic_picture = false;
         for used in built.assets() {
             match used.name {
                 Some(raw) => {
                     let path = used.kind.path(&raw);
-                    add_own(&mut list, Kind::Asset, path.clone());
-                    lack_notes
-                        .entry(Feature {
+                    if used.kind == AssetKind::Picture
+                        && let Some((asset, bytes)) = self.air_files.get(&path)
+                    {
+                        if can_air {
+                            list.air_assets.insert(path.clone(), *asset);
+                            air_bytes.insert(asset.name, bytes.clone());
+                            add_can(&mut list, &Can::AirAssets);
+                        } else if can.features.contains_key(&Feature {
                             kind: Kind::Asset,
                             name: path.clone(),
-                        })
-                        .or_insert_with(|| {
-                            let (file, text) = shown[used.place.file];
-                            let (line, col) = place(text, used.place.span.start);
-                            format!(
-                                "the file {path} is missing ({file}:{line}:{col})\n    Fix: write `if {} {{ .. }} else {{ .. }}` around it",
-                                used.kind.has_example(&raw)
-                            )
-                        });
+                        }) {
+                            // Older build without `air_assets` already bundles this file inside its APK.
+                            add_own(&mut list, Kind::Asset, path.clone());
+                        } else {
+                            add_can(&mut list, &Can::AirAssets);
+                            lack_notes
+                                .entry(Feature {
+                                    kind: Kind::Engine,
+                                    name: Can::AirAssets.key(),
+                                })
+                                .or_insert_with(|| {
+                                    let (file, text) = shown[used.place.file];
+                                    let (line, col) = place(text, used.place.span.start);
+                                    format!(
+                                        "pictures over the air is missing ({file}:{line}:{col})\n    Fix: write `if {} {{ .. }} else {{ .. }}` around it or ship a new app for the store",
+                                        used.kind.has_example(&raw)
+                                    )
+                                });
+                        }
+                    } else {
+                        add_own(&mut list, Kind::Asset, path.clone());
+                        lack_notes
+                            .entry(Feature {
+                                kind: Kind::Asset,
+                                name: path.clone(),
+                            })
+                            .or_insert_with(|| {
+                                let (file, text) = shown[used.place.file];
+                                let (line, col) = place(text, used.place.span.start);
+                                format!(
+                                    "the file {path} is missing ({file}:{line}:{col})\n    Fix: write `if {} {{ .. }} else {{ .. }}` around it",
+                                    used.kind.has_example(&raw)
+                                )
+                            });
+                    }
                     named_assets.push((used.kind, raw, used.place));
                 }
                 None => {
+                    if used.kind == AssetKind::Picture {
+                        dynamic_picture = true;
+                    }
                     let kind = used.kind.label();
                     let example = match used.kind {
                         AssetKind::Font => "font(\"Inter\", 16)",
@@ -1185,6 +1251,13 @@ impl<'a> Scripts<'a> {
                 }
             }
         }
+        if dynamic_picture && can_air && !self.air_files.is_empty() {
+            for (path, (asset, bytes)) in &self.air_files {
+                list.air_assets.insert(path.clone(), *asset);
+                air_bytes.insert(asset.name, bytes.clone());
+            }
+            add_can(&mut list, &Can::AirAssets);
+        }
         let saved = built.saved();
         add_saved(&mut list, self.typed, &saved);
         let olds = saved.iter();
@@ -1199,6 +1272,7 @@ impl<'a> Scripts<'a> {
                 extensions,
                 list,
                 modules,
+                air_assets: air_bytes,
                 lack_notes,
             },
             needs,
@@ -1240,6 +1314,7 @@ impl<'a> Scripts<'a> {
     /// Compares what the scripts need with the finished manifest and the app's bundled files.
     pub(crate) fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
         let compiled = self.compile(now, "the new build").map_err(one)?;
+        let uses_air_assets = !compiled.made.list.air_assets.is_empty();
         let android = compiled.made.list.features.keys();
         let android = android.filter(|it| it.kind == Kind::Android);
         let android: Vec<String> = android.map(|it| it.name.clone()).collect();
@@ -1251,7 +1326,7 @@ impl<'a> Scripts<'a> {
             let present = now.features.contains_key(&Feature {
                 kind: Kind::Asset,
                 name: path.clone(),
-            });
+            }) || self.air_files.contains_key(&path);
             if !present {
                 missing.entry(format!("asset:{path}")).or_insert_with(|| {
                     let why = format!("`{path}` isn't in the app's folder");
@@ -1294,7 +1369,10 @@ impl<'a> Scripts<'a> {
         let idle = manifest.permissions.iter();
         let idle = idle.filter(|it| {
             let known = used.iter().any(|need| covers(it, need)) || manifest.own.contains(*it);
-            !known && !self.brought.contains(*it) && *it != FOR_UPDATES
+            !known
+                && !self.brought.contains(*it)
+                && *it != FOR_UPDATES
+                && !(uses_air_assets && *it == FOR_NETWORK_STATE)
         });
         let idle = idle.map(|it| {
             format!(
@@ -1315,6 +1393,13 @@ impl<'a> Scripts<'a> {
                 "Warning: the app doesn't have the permission {FOR_UPDATES}, so its phones never get an update over the air\n  \
                  Fix: add this line to AndroidManifest.xml: {}\n",
                 line_for(FOR_UPDATES)
+            );
+        }
+        if uses_air_assets && !manifest.permissions.contains(FOR_NETWORK_STATE) {
+            all += &format!(
+                "Warning: the app has `release/air_assets` without the permission {FOR_NETWORK_STATE}, so background picture downloads won't run on Wi-Fi\n  \
+                 Fix: add this line to AndroidManifest.xml: {}\n",
+                line_for(FOR_NETWORK_STATE)
             );
         }
         Ok(all)
@@ -1633,6 +1718,7 @@ pub fn serve(
         for (name, bytes) in &release.modules {
             write_packed(&server, *name, bytes)?;
         }
+        write_air_assets(&server, release)?;
     }
     for release in signed {
         for turn in turns.clone() {
@@ -1643,7 +1729,10 @@ pub fn serve(
     if signed.is_empty() {
         return Ok(String::new());
     }
-    if releases.iter().all(|it| it.list.to_app) {
+    if releases
+        .iter()
+        .all(|it| it.list.to_app && it.air_assets.is_empty())
+    {
         return Ok(format!("{} is for the web server\n", server.display()));
     }
     Ok(format!(
@@ -1806,6 +1895,12 @@ fn bytes_of(list: &List) -> Result<Vec<u8>> {
 fn write_modules(folder: &Path, release: &Release) -> Result<()> {
     let mut modules = release.modules.iter();
     modules.try_for_each(|(name, bytes)| write(&folder.join(file_path(*name)), bytes))
+}
+
+/// Writes pictures in `air_assets` plain under `files/<sha256>` (they are packed already, so no `.gz`).
+fn write_air_assets(folder: &Path, release: &Release) -> Result<()> {
+    let mut pictures = release.air_assets.iter();
+    pictures.try_for_each(|(name, bytes)| write(&folder.join(file_path(*name)), bytes))
 }
 
 /// Writes `files/<sha256>.gz` beside the plain module when `gzip` makes it smaller.

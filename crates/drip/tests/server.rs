@@ -1545,3 +1545,82 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
     );
     assert_eq!(ben.good(SYNC), "Everything is here and there\n");
 }
+
+#[test]
+fn air_assets_send_sync_give_back_and_server_check() {
+    let place = Place::new("air-assets-server");
+    let ann = place.with_login("Ann");
+    let png = |w: u32, h: u32, tag: u8| {
+        let mut out = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        out.extend(w.to_be_bytes());
+        out.extend(h.to_be_bytes());
+        out.extend([8, 2, 0, 0, 0, 0, 0, 0, tag]);
+        out
+    };
+    let hero1 = png(320, 240, 1);
+    let hero2 = png(640, 480, 2);
+    let h1 = drip_engine::release::sha256(&hero1);
+    let h2 = drip_engine::release::sha256(&hero2);
+
+    std::fs::create_dir_all(ann.0.join("pictures")).unwrap();
+    std::fs::write(ann.0.join("pictures/hero.png"), &hero1).unwrap();
+    ann.write("release/air_assets", "pictures/hero.png\n");
+    ann.write(
+        "app.drip",
+        "screen Home() {\n  image(picture(\"hero.png\"), about: \"Hero\")\n}\nfn main() { open(Home()) }\n",
+    );
+    let sent1 = ann.good(SEND);
+    assert!(sent1.contains("Sent release 1, version 1.0"), "{sent1}");
+    assert!(
+        place
+            .folder
+            .join(format!("home/store/files/{h1}"))
+            .is_file()
+    );
+
+    // Update the picture only: ships OTA without a store build!
+    std::fs::write(ann.0.join("pictures/hero.png"), &hero2).unwrap();
+    let sent2 = ann.good(SEND);
+    assert!(sent2.contains("Sent release 2, version 1.1"), "{sent2}");
+    assert!(
+        place
+            .folder
+            .join(format!("home/store/files/{h2}"))
+            .is_file()
+    );
+
+    // Ben (fresh checkout) syncs and receives BOTH pictures plain (and no `.gz` written by sync for them).
+    let ben = place.with_login("Ben");
+    std::fs::copy(
+        ann.0.join(".keys/release.pem"),
+        ben.0.join(".keys/release.pem"),
+    )
+    .unwrap();
+    std::fs::copy(
+        ann.0.join(".keys/second.der"),
+        ben.0.join(".keys/second.der"),
+    )
+    .unwrap();
+    let synced = ben.good(SYNC);
+    assert!(synced.contains("Gets release 2, version 1.1"), "{synced}");
+    assert_eq!(
+        std::fs::read(ben.0.join(format!("release/server/files/{h1}"))).unwrap(),
+        hero1
+    );
+    assert_eq!(
+        std::fs::read(ben.0.join(format!("release/server/files/{h2}"))).unwrap(),
+        hero2
+    );
+    assert!(!ben.0.join(format!("release/server/files/{h2}.gz")).exists());
+
+    // Delete live air_asset from the server store -> `drip sync` gives it back to the server!
+    let home = place.folder.join("home");
+    let server_h2 = home.join(format!("store/files/{h2}"));
+    std::fs::remove_file(&server_h2).unwrap();
+    let restored = ben.good(SYNC);
+    assert!(
+        restored.contains("had lost 1 files, and has them again"),
+        "{restored}"
+    );
+    assert_eq!(std::fs::read(&server_h2).unwrap(), hero2);
+}

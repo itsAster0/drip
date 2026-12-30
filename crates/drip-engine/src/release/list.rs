@@ -69,8 +69,42 @@ pub struct List {
     pub notes: BTreeMap<String, String>,
     /// Whether this release runs the module inside the app build instead of downloaded files.
     pub to_app: bool,
+    /// Pictures shipped over the air on demand, by their asset path (`pictures/...`).
+    pub air_assets: BTreeMap<String, AirAsset>,
     /// Build-time constants for tools. A phone skips their contents.
     pub exports: Vec<drip_code::exports::Export>,
+}
+
+/// The most pictures over the air in one release.
+pub const MAX_AIR_ASSETS: usize = 64;
+/// The most bytes of all pictures over the air in one release.
+pub const MAX_AIR_ASSETS_TOTAL: u64 = 32 << 20;
+/// The longest side of a picture over the air, in pixels.
+pub const MAX_AIR_ASSET_SIDE: u32 = 16_384;
+/// The most pixels of a picture over the air.
+pub const MAX_AIR_ASSET_PIXELS: u64 = 16_000_000;
+
+/// One picture shipped over the air on demand. Width and height reserve its box before it arrives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AirAsset {
+    pub name: Name,
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Whether `path` is a clean picture path (`pictures/...`) with no `..`, leading `/`, backslashes, hidden segments or control characters.
+pub fn is_air_asset_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("pictures/") else {
+        return false;
+    };
+    !rest.is_empty()
+        && path.len() <= usize::from(u8::MAX)
+        && !path.contains('\\')
+        && !path.contains(char::is_control)
+        && rest
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.'))
 }
 
 /// The key that signs releases. Only the second key can put another one in its place.
@@ -304,6 +338,13 @@ impl List {
             out.note(note);
         });
         out.bytes.push(self.to_app.into());
+        out.list(&self.air_assets, |out, (path, asset)| {
+            out.text(path);
+            out.bytes.extend(asset.name.0);
+            out.bytes.extend(asset.size.to_le_bytes());
+            out.bytes.extend(asset.width.to_le_bytes());
+            out.bytes.extend(asset.height.to_le_bytes());
+        });
         out
     }
 
@@ -367,6 +408,11 @@ impl List {
                     _ => return Err("a yes or no is neither"),
                 }
             },
+            air_assets: if older {
+                BTreeMap::new()
+            } else {
+                r.sorted(Reader::air_asset)?
+            },
             exports: if tools {
                 drip_code::exports::decode(r.0)?
             } else {
@@ -394,6 +440,36 @@ impl List {
         let size: u64 = list.files.iter().map(|file| u64::from(file.size)).sum();
         if size > MAX_RELEASE || list.files.iter().any(|file| file.size > MAX_FILE) {
             return Err("the files are too large");
+        }
+        if list.air_assets.len() > MAX_AIR_ASSETS {
+            return Err("it has too many pictures over the air");
+        }
+        let mut air_total = 0u64;
+        let mut seen_air: BTreeMap<Name, AirAsset> = BTreeMap::new();
+        for (path, asset) in &list.air_assets {
+            if !is_air_asset_path(path) {
+                return Err("a picture over the air has a path that isn't allowed");
+            }
+            if asset.size == 0 || asset.size > MAX_FILE {
+                return Err("a picture over the air is empty or too large");
+            }
+            if asset.width == 0
+                || asset.height == 0
+                || asset.width > MAX_AIR_ASSET_SIDE
+                || asset.height > MAX_AIR_ASSET_SIDE
+                || u64::from(asset.width) * u64::from(asset.height) > MAX_AIR_ASSET_PIXELS
+            {
+                return Err("a picture over the air has an invalid size");
+            }
+            if let Some(prev) = seen_air.insert(asset.name, *asset)
+                && prev != *asset
+            {
+                return Err("two pictures over the air share a hash with different details");
+            }
+            air_total = air_total.saturating_add(u64::from(asset.size));
+        }
+        if air_total > MAX_AIR_ASSETS_TOTAL {
+            return Err("the pictures over the air are too large");
         }
         Ok(list)
     }
@@ -651,6 +727,23 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn air_asset(&mut self) -> Read<(String, AirAsset)> {
+        let path = self.text()?;
+        let name = Name(self.take()?);
+        let size = u32::from_le_bytes(self.take()?);
+        let width = u32::from_le_bytes(self.take()?);
+        let height = u32::from_le_bytes(self.take()?);
+        Ok((
+            path,
+            AirAsset {
+                name,
+                size,
+                width,
+                height,
+            },
+        ))
+    }
+
     /// `depth` is how many types may still be inside each other.
     fn ty(&mut self, depth: usize) -> Read<Type> {
         let Some(depth) = depth.checked_sub(1) else {
@@ -836,6 +929,15 @@ mod tests {
             important_at: 6,
             urgent_at: 4,
             to_app: false,
+            air_assets: BTreeMap::from([(
+                "pictures/a.webp".into(),
+                AirAsset {
+                    name: Name([7; 32]),
+                    size: 513,
+                    width: 640,
+                    height: 480,
+                },
+            )]),
             exports: vec![],
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
@@ -856,6 +958,9 @@ mod tests {
             b"\x06\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0",
             b"\x02\0\0\0\x02en\x02\0Hi\x02hi\x03\0\xe0\xa4\xa8",
             b"\0",
+            b"\x01\0\0\0\x0fpictures/a.webp",
+            &[7; 32],
+            b"\x01\x02\0\0\x80\x02\0\0\xe0\x01\0\0",
         ];
         assert_eq!(list.encode().unwrap(), bytes.concat());
     }
@@ -1087,7 +1192,7 @@ mod tests {
             out.bytes.extend([7; 8]);
         });
         old.splice(from..from + now.bytes.len(), before.bytes);
-        old.pop(); // v2 had no `to_app` byte
+        old.truncate(old.len() - 5); // v2 had no `to_app` byte or `air_assets` list
         old[4] = 2;
         assert_eq!(List::decode(&old), Ok(list));
         assert_eq!(List::for_phone(&old), Err(OLDER));
@@ -1110,11 +1215,27 @@ mod tests {
         assert_eq!(List::for_phone(&bytes), Ok(list.clone()));
         assert_eq!(list.short_name(), sample().short_name());
 
+        // `to_app` may carry `air_assets` (pictures inside the app are still fetched on demand).
+        let mut with_air = list.clone();
+        with_air.air_assets.insert(
+            "pictures/hero.webp".into(),
+            AirAsset {
+                name: Name([3; 32]),
+                size: 1024,
+                width: 800,
+                height: 600,
+            },
+        );
+        let air_bytes = with_air.encode().unwrap();
+        assert_eq!(List::decode(&air_bytes), Ok(with_air.clone()));
+        assert_eq!(List::for_phone(&air_bytes), Ok(with_air));
+
         // Hostile: `to_app` with files or `gone` is refused when encoded or decoded.
         let mut with_files = sample();
         with_files.gone.clear();
         let mut raw_files = with_files.encode().unwrap();
-        *raw_files.last_mut().unwrap() = 1;
+        let flag_at = raw_files.len() - 5;
+        raw_files[flag_at] = 1;
         assert_eq!(
             List::decode(&raw_files),
             Err("a release back to the app can't have files or gone values")
@@ -1129,7 +1250,8 @@ mod tests {
         let mut with_gone = sample();
         with_gone.files.clear();
         let mut raw_gone = with_gone.encode().unwrap();
-        *raw_gone.last_mut().unwrap() = 1;
+        let flag_at = raw_gone.len() - 5;
+        raw_gone[flag_at] = 1;
         assert_eq!(
             List::decode(&raw_gone),
             Err("a release back to the app can't have files or gone values")
@@ -1143,14 +1265,178 @@ mod tests {
 
         // Hostile: invalid flag byte (> 1).
         let mut bad_flag = bytes.clone();
-        *bad_flag.last_mut().unwrap() = 2;
+        let flag_at = bad_flag.len() - 5;
+        bad_flag[flag_at] = 2;
         assert_eq!(List::decode(&bad_flag), Err("a yes or no is neither"));
         assert_eq!(List::for_phone(&bad_flag), Err("a yes or no is neither"));
 
-        // Hostile: truncated before `to_app` byte.
+        // Hostile: truncated before `to_app` byte or inside `air_assets` count.
+        assert_eq!(
+            List::decode(&bytes[..bytes.len() - 5]),
+            Err("it ends too early")
+        );
         assert_eq!(
             List::decode(&bytes[..bytes.len() - 1]),
             Err("it ends too early")
+        );
+    }
+
+    #[test]
+    fn air_assets_roundtrip_and_refuses_fonts_icons_sounds_and_traversal() {
+        let asset = |byte: u8| AirAsset {
+            name: Name([byte; 32]),
+            size: 12_345,
+            width: 800,
+            height: 600,
+        };
+        let mut list = sample();
+        list.air_assets
+            .insert("pictures/hero.webp".into(), asset(1));
+        list.air_assets
+            .insert("pictures/onboarding/step1.png".into(), asset(2));
+        // Two paths may share the exact same file hash and details.
+        list.air_assets
+            .insert("pictures/hero_copy.webp".into(), asset(1));
+        let bytes = list.encode().unwrap();
+        assert_eq!(List::decode(&bytes), Ok(list.clone()));
+        assert_eq!(List::for_phone(&bytes), Ok(list.clone()));
+        assert_eq!(list.short_name(), sample().short_name());
+
+        // Hostile: two paths with the same hash but different size or dimensions.
+        let mut conflict = list.clone();
+        conflict.air_assets.insert(
+            "pictures/hero_copy.webp".into(),
+            AirAsset {
+                size: 999,
+                ..asset(1)
+            },
+        );
+        assert_eq!(
+            conflict.encode(),
+            Err("two pictures over the air share a hash with different details")
+        );
+        let mut diff_dims = list.clone();
+        diff_dims.air_assets.insert(
+            "pictures/hero_copy.webp".into(),
+            AirAsset {
+                width: 400,
+                ..asset(1)
+            },
+        );
+        assert_eq!(
+            diff_dims.encode(),
+            Err("two pictures over the air share a hash with different details")
+        );
+
+        // Hostile paths: fonts, icons, sounds, traversal, absolute paths, hidden segments, backslash.
+        for bad in [
+            "fonts/Inter.ttf",
+            "icons/bell.png",
+            "sounds/tick.wav",
+            "pictures/",
+            "pictures/../secret.png",
+            "pictures/a/../../secret.png",
+            "pictures/./a.png",
+            "pictures/.hidden.png",
+            "/pictures/hero.png",
+            "/etc/passwd",
+            "pictures//hero.png",
+            "pictures/a\\b.png",
+            "hero.png",
+        ] {
+            let mut wrong = sample();
+            wrong.air_assets.insert(bad.into(), asset(3));
+            assert_eq!(
+                wrong.encode(),
+                Err("a picture over the air has a path that isn't allowed"),
+                "{bad}"
+            );
+        }
+
+        // Hostile dimensions: zero, over 16384 side, or over 16M pixels.
+        for (width, height) in [
+            (0, 100),
+            (100, 0),
+            (MAX_AIR_ASSET_SIDE + 1, 10),
+            (10, MAX_AIR_ASSET_SIDE + 1),
+            (5_000, 5_000),
+        ] {
+            let mut wrong = sample();
+            wrong.air_assets.insert(
+                "pictures/bad.png".into(),
+                AirAsset {
+                    name: Name([4; 32]),
+                    size: 100,
+                    width,
+                    height,
+                },
+            );
+            assert_eq!(
+                wrong.encode(),
+                Err("a picture over the air has an invalid size"),
+                "{width}x{height}"
+            );
+        }
+    }
+
+    #[test]
+    fn air_assets_enforces_count_file_and_total_size_caps() {
+        let entry = |i: usize, size: u32| {
+            let mut hash = [0u8; 32];
+            hash[0] = i as u8;
+            (
+                format!("pictures/p{i:03}.webp"),
+                AirAsset {
+                    name: Name(hash),
+                    size,
+                    width: 64,
+                    height: 64,
+                },
+            )
+        };
+
+        // 64 entries fit; 65 are refused.
+        let mut sixty_four = sample();
+        for i in 0..MAX_AIR_ASSETS {
+            let (path, asset) = entry(i, 100);
+            sixty_four.air_assets.insert(path, asset);
+        }
+        assert!(sixty_four.encode().is_ok());
+
+        let mut sixty_five = sixty_four.clone();
+        let (path, asset) = entry(MAX_AIR_ASSETS, 100);
+        sixty_five.air_assets.insert(path, asset);
+        assert_eq!(
+            sixty_five.encode(),
+            Err("it has too many pictures over the air")
+        );
+
+        // 0 bytes or over 4 MB per file are refused.
+        for bad_size in [0, MAX_FILE + 1] {
+            let mut wrong = sample();
+            let (path, asset) = entry(0, bad_size);
+            wrong.air_assets.insert(path, asset);
+            assert_eq!(
+                wrong.encode(),
+                Err("a picture over the air is empty or too large"),
+                "{bad_size}"
+            );
+        }
+
+        // 8 x 4 MB = 32 MB fits; 8 x 4 MB + 1 byte is refused.
+        let mut exact_max = sample();
+        for i in 0..8 {
+            let (path, asset) = entry(i, MAX_FILE);
+            exact_max.air_assets.insert(path, asset);
+        }
+        assert!(exact_max.encode().is_ok());
+
+        let mut over_max = exact_max;
+        let (path, asset) = entry(8, 1);
+        over_max.air_assets.insert(path, asset);
+        assert_eq!(
+            over_max.encode(),
+            Err("the pictures over the air are too large")
         );
     }
 }
