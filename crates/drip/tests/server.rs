@@ -1247,3 +1247,84 @@ fn releases_of_an_older_format_sync_between_developers() {
     let again = ben.good(SYNC);
     assert!(again.contains("Everything is here and there"), "{again}");
 }
+
+#[test]
+fn sync_handles_pruned_old_modules_without_failing() {
+    use std::fs::OpenOptions;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let place = Place::new("sync-pruned");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    for number in 2..=5 {
+        ann.write("app.drip", &script(number));
+        ann.good(SEND);
+    }
+
+    let store_files = place.folder.join("home/store/files");
+    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 5);
+
+    // Backdate every module on the server so releases 2 and 3 can be pruned.
+    let old = UNIX_EPOCH + Duration::from_secs(drip_server::clock() - 40 * 86_400);
+    for entry in std::fs::read_dir(&store_files).unwrap() {
+        let path = entry.unwrap().path();
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+
+    // Prune directly on the server's store with keep = 2, older-than = 1d (keeps build 1 and releases 4, 5).
+    let settings = drip_server::Settings::read(&place.folder.join("home")).unwrap();
+    let folder = drip_server::Folder::new(&settings.store).unwrap();
+    // Run `plan` with `now` far enough after slip.at so releases 2 and 3 age out of `older_than`.
+    let future_now = drip_server::clock() + 40 * 86_400;
+    let plan = drip_server::prune::plan(
+        &folder,
+        drip_server::PruneOptions {
+            keep: 2,
+            older_than: 86_400,
+        },
+        future_now,
+    )
+    .unwrap();
+    assert_eq!(plan.remove.len(), 2, "{:?}", plan.remove);
+    let done = drip_server::prune::apply(&folder, &plan, &move || future_now).unwrap();
+    assert_eq!(done.removed, 2);
+    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 3);
+
+    // Ann (who still has all 5 modules locally) runs `drip sync`: succeeds and does NOT bring back pruned modules.
+    let text = ann.good(SYNC);
+    assert_eq!(text, "Everything is here and there\n");
+    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 3);
+
+    // Ben (fresh clone with keys, no local releases) runs `drip sync`: succeeds and skips the 2 pruned modules.
+    let ben = place.with_login("Ben");
+    std::fs::copy(
+        ann.0.join(".keys/release.pem"),
+        ben.0.join(".keys/release.pem"),
+    )
+    .unwrap();
+    std::fs::copy(
+        ann.0.join(".keys/second.der"),
+        ben.0.join(".keys/second.der"),
+    )
+    .unwrap();
+    let synced = ben.good(SYNC);
+    assert!(
+        synced.contains("Skipped 2 pruned old modules\n"),
+        "{synced}"
+    );
+    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 3);
+
+    // Ben running `drip sync` again also succeeds cleanly.
+    let again = ben.good(SYNC);
+    assert!(again.contains("Skipped 2 pruned old modules\n"), "{again}");
+
+    // Ann running `drip sync --restore` uploads the 2 pruned modules back to the server.
+    let restored = plain(&ann.good(&format!("{SYNC} --restore")), &place);
+    assert_eq!(restored, "SERVER had lost 2 files, and has them again\n");
+    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 5);
+}

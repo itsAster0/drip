@@ -144,7 +144,7 @@ fn run(command: Command) -> ExitCode {
         Command::Release(it) => release::command(it),
         Command::Built { app, files } => built::built(&app.app.file, &app.manifest, &files),
         Command::Rollback(it) => rollback::command(it),
-        Command::Sync(it) => sync::command(&it.app.file, &it.manifest),
+        Command::Sync(it) => sync::command(&it.app.app.file, &it.app.manifest, it.restore),
         Command::Channel(it) => channel::command(&it),
         Command::Switch(it) => switch::command(&it),
         Command::Counts(app) => release::say(channel::counts(&app.file)),

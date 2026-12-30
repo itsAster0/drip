@@ -14,7 +14,7 @@ use drip_engine::release::{Key, MAX_FILE, Name, Verify, encode_next, file_path, 
 use drip_release::{Refused, take};
 
 use crate::state::{Book, Change, Entry, Landed, Rollout, State, is_app};
-use crate::store::Store;
+use crate::store::{Dated, Store};
 
 /// How often somebody else may be faster before this gives up.
 const TRIES: usize = 50;
@@ -28,6 +28,8 @@ const AT_ONCE: usize = 64;
 const SMALL: usize = 500;
 /// An app that came with a higher turn than this would have a list for each of them.
 const MAX_TURN: u32 = 1000;
+/// Only refresh an existing module's date when it is at least this old (12 hours); `prune` spares anything younger than a day.
+pub const REFRESH_AFTER: u64 = 12 * 3_600;
 
 /// Why something wasn't done.
 #[derive(Debug)]
@@ -429,6 +431,27 @@ impl Keeper {
         Ok(all.collect())
     }
 
+    fn part_dated(&self, app: &str, part: Part) -> Result<Dated> {
+        self.parts_dated(app, &[part])?.remove(0)
+    }
+
+    fn parts_dated(&self, app: &str, parts: &[Part]) -> Result<Vec<Result<Dated>>> {
+        let paths: Vec<String> = parts.iter().map(|it| it.path(app)).collect();
+        let all = self.store.read_all_dated(&paths)?;
+        let all = parts.iter().zip(paths).zip(all).map(|((part, path), got)| {
+            let (bytes, modified) =
+                got.ok_or_else(|| Trouble::Missing(format!("{path} isn't here")))?;
+            let good = sha256(&bytes) == part.name();
+            good.then_some((bytes, modified))
+                .ok_or_else(|| damaged(&path))
+        });
+        Ok(all.collect())
+    }
+
+    fn is_stale(&self, modified: Option<u64>) -> bool {
+        modified.is_none_or(|at| (self.now)().saturating_sub(at) >= REFRESH_AFTER)
+    }
+
     /// Keeps a part, before the release that it belongs to. A damaged one gets right again this way.
     pub fn put(&self, app: &str, part: Part, bytes: &[u8]) -> Result<()> {
         if bytes.len() > MAX_FILE as usize || sha256(bytes) != part.name() {
@@ -439,9 +462,16 @@ impl Keeper {
         if self.store.create(&path, bytes)? {
             return Ok(());
         }
-        match self.part(app, part) {
+        match self.part_dated(app, part) {
             Err(Trouble::Damaged(_)) => self.right(&path, bytes),
-            other => other.map(|_| ()),
+            Ok((_, modified)) => {
+                // Refresh the date of an existing module only when it is at least 12 hours old.
+                if matches!(part, Part::File(_)) && self.is_stale(modified) {
+                    self.store.touch(&path, bytes).map_err(touch_failed)?;
+                }
+                Ok(())
+            }
+            Err(other) => Err(other),
         }
     }
 
@@ -450,9 +480,21 @@ impl Keeper {
         let parts: Vec<Part> = parts.iter().copied().collect();
         let mut out = vec![];
         for some in parts.chunks(AT_ONCE) {
-            let there = self.parts(app, some)?;
-            let lacks = some.iter().zip(there).filter(|(_, it)| it.is_err());
-            out.extend(lacks.map(|(part, _)| *part));
+            let there = self.parts_dated(app, some)?;
+            for (part, got) in some.iter().zip(there) {
+                match got {
+                    Ok((bytes, modified)) => {
+                        // A release that reuses an old module won't PUT it again; give it a fresh
+                        // date here when it is at least 12 hours old so a concurrent `prune` spares it.
+                        if matches!(part, Part::File(_)) && self.is_stale(modified) {
+                            self.store
+                                .touch(&part.path(app), &bytes)
+                                .map_err(touch_failed)?;
+                        }
+                    }
+                    Err(_) => out.push(*part),
+                }
+            }
         }
         Ok(out)
     }
@@ -534,6 +576,35 @@ impl Keeper {
                 text
             })
         };
+        let touched = RefCell::new(BTreeSet::new());
+        let file_part = |name: Name| {
+            let (bytes, modified) = match self.part_dated(app, Part::File(name)) {
+                Ok(got) => got,
+                Err(why) => {
+                    let text = why.to_string();
+                    if let Trouble::Disk(error) = why {
+                        *disk.borrow_mut() = Some(error);
+                    }
+                    return Err(text);
+                }
+            };
+            // Also refresh the date right before the log entry is written if it is still at least
+            // 12 hours old (for example, if `lacks` ran long ago or was skipped).
+            if touched.borrow_mut().insert(name)
+                && self.is_stale(modified)
+                && let Err(error) = self.store.touch(&Part::File(name).path(app), &bytes)
+            {
+                let wrapped = io::Error::new(
+                    error.kind(),
+                    format!("could not refresh module date before release: {error}"),
+                );
+                let text =
+                    Trouble::Disk(io::Error::new(wrapped.kind(), wrapped.to_string())).to_string();
+                *disk.borrow_mut() = Some(wrapped);
+                return Err(text);
+            }
+            Ok(bytes)
+        };
         let verify = self.verify.clone();
         let verify: Box<Verify> =
             Box::new(move |key, text, signature| verify(key, text, signature));
@@ -544,8 +615,7 @@ impl Keeper {
                 .filter(|it| !read.borrow().contains_key(it))
                 .collect();
             let paper = |name| part(Part::Paper(name));
-            let file = |name| part(Part::File(name));
-            let took = take(&book.state.known(), signed, &*verify, paper, file);
+            let took = take(&book.state.known(), signed, &*verify, paper, file_part);
             if let Some(error) = disk.take() {
                 return Err(error.into());
             }
@@ -699,6 +769,13 @@ pub fn is_seen(book: &Book, seen: u64) -> Result<()> {
         "Meanwhile {} has changed something else. Nothing was done. Look again",
         last.by
     )))
+}
+
+fn touch_failed(error: io::Error) -> Trouble {
+    Trouble::Disk(io::Error::new(
+        error.kind(),
+        format!("could not refresh module date before release: {error}"),
+    ))
 }
 
 fn damaged(path: &str) -> Trouble {

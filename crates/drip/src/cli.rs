@@ -401,10 +401,11 @@ pub enum Command {
 
     /// Gets the releases of others from the server, and checks them
     ///
-    /// It also gives the server what it has lost.
-    #[command(after_help = "Example:
-  drip sync main.drip AndroidManifest.xml")]
-    Sync(AppAndManifest),
+    /// It also gives the server what it has lost. Pruned old modules are skipped unless `--restore` is given.
+    #[command(after_help = "Examples:
+  drip sync main.drip AndroidManifest.xml
+  drip sync main.drip AndroidManifest.xml --restore")]
+    Sync(Sync),
 
     /// Shows what each channel gives to phones, or changes one
     ///
@@ -767,6 +768,15 @@ pub struct Rollback {
 }
 
 #[derive(Args)]
+pub struct Sync {
+    #[command(flatten)]
+    pub app: AppAndManifest,
+    /// Also upload old modules that were pruned from the server
+    #[arg(long)]
+    pub restore: bool,
+}
+
+#[derive(Args)]
 pub struct Channel {
     #[command(flatten)]
     pub app: App,
@@ -872,7 +882,8 @@ impl Command {
             Command::Switch(it) if !it.json => &it.app.file,
             Command::Release(it) => &it.app.app.file,
             Command::Rollback(it) => &it.app.app.file,
-            Command::Sync(it) | Command::Built { app: it, .. } => &it.app.file,
+            Command::Sync(it) => &it.app.app.file,
+            Command::Built { app: it, .. } => &it.app.file,
             Command::Channel(it) => &it.app.file,
             Command::Run(app)
             | Command::Settings(app)

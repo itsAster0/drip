@@ -6,15 +6,38 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Size and last modification time of a file in the store.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Meta {
+    pub size: u64,
+    /// Seconds since 1970 (UTC).
+    pub modified: u64,
+}
+
+/// File bytes paired with their modification time in Unix seconds, when known.
+pub type Dated = (Vec<u8>, Option<u64>);
 
 /// Paths are names with `/` between them, as [`is_plain`] says. When a call gives an error, what it does may have happened or not. When it
 /// gives none, it stays after a loss of power.
 pub trait Store: Send + Sync + 'static {
     fn read(&self, path: &str) -> io::Result<Option<Vec<u8>>>;
+    /// Reads a file together with its modification date (seconds since 1970) from the same answer,
+    /// without a second request. `None` for the date when the answer gave none.
+    fn read_dated(&self, path: &str) -> io::Result<Option<Dated>> {
+        match self.read(path)? {
+            Some(bytes) => Ok(Some((bytes, self.meta(path)?.map(|it| it.modified)))),
+            None => Ok(None),
+        }
+    }
     /// Reads several, in the same order. A store that is far away can do them at once.
     fn read_all(&self, paths: &[String]) -> io::Result<Vec<Option<Vec<u8>>>> {
         paths.iter().map(|it| self.read(it)).collect()
+    }
+    /// Reads several together with their modification dates, in the same order.
+    fn read_all_dated(&self, paths: &[String]) -> io::Result<Vec<Option<Dated>>> {
+        paths.iter().map(|it| self.read_dated(it)).collect()
     }
     /// Writes a file only if there is none, all of it or nothing. `false` when there is one.
     fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool>;
@@ -24,6 +47,22 @@ pub trait Store: Send + Sync + 'static {
     fn remove(&self, path: &str) -> io::Result<()>;
     /// The names right in a folder. None when it isn't there.
     fn list(&self, folder: &str) -> io::Result<Vec<String>>;
+    /// Size and last modified time of a file, or `None` when it isn't there.
+    fn meta(&self, path: &str) -> io::Result<Option<Meta>>;
+    /// Direct children of a folder with their size and last modified time.
+    fn list_meta(&self, folder: &str) -> io::Result<Vec<(String, Meta)>> {
+        let mut all = vec![];
+        for name in self.list(folder)? {
+            let path = format!("{folder}/{name}");
+            if let Some(meta) = self.meta(&path)? {
+                all.push((name, meta));
+            }
+        }
+        Ok(all)
+    }
+    /// Gives an existing file a fresh modification date so a concurrent `prune` spares it.
+    /// A folder sets the timestamp in place; a bucket puts the same bytes again.
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()>;
     /// The paths of the files that lie so many folders deeper.
     fn list_deep(&self, folder: &str, deeper: usize) -> io::Result<Vec<String>> {
         let mut all = vec![];
@@ -143,29 +182,36 @@ impl Folder {
 
 impl Store for Folder {
     fn read(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
-        let file = self.at(path)?;
-        let read = if let Some(limit) = read_limit(path) {
-            use std::io::Read;
-            File::open(file).and_then(|f| {
-                let mut bytes = Vec::new();
-                f.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-                if bytes.len() > limit {
-                    return Err(ErrorKind::InvalidData.into());
-                }
-                Ok(bytes)
-            })
-        } else {
-            fs::read(file)
-        };
-        match read {
-            Ok(bytes) => Ok(Some(bytes)),
+        Ok(self.read_dated(path)?.map(|(bytes, _)| bytes))
+    }
+
+    fn read_dated(&self, path: &str) -> io::Result<Option<Dated>> {
+        use std::io::Read;
+        let path_buf = self.at(path)?;
+        let mut file = match File::open(path_buf) {
+            Ok(file) => file,
             Err(error)
                 if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
             {
-                Ok(None)
+                return Ok(None);
             }
-            Err(error) => Err(error),
+            Err(error) => return Err(error),
+        };
+        let modified = file
+            .metadata()?
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |it| it.as_secs());
+        let mut bytes = Vec::new();
+        if let Some(limit) = read_limit(path) {
+            file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+            if bytes.len() > limit {
+                return Err(ErrorKind::InvalidData.into());
+            }
+        } else {
+            file.read_to_end(&mut bytes)?;
         }
+        Ok(Some((bytes, Some(modified))))
     }
 
     fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool> {
@@ -222,6 +268,48 @@ impl Store for Folder {
         }
         names.sort();
         Ok(names)
+    }
+
+    fn meta(&self, path: &str) -> io::Result<Option<Meta>> {
+        let info = match fs::metadata(self.at(path)?) {
+            Ok(info) => info,
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        if !info.is_file() {
+            return Ok(None);
+        }
+        let modified = info
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |it| it.as_secs());
+        Ok(Some(Meta {
+            size: info.len(),
+            modified,
+        }))
+    }
+
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        let to = self.at(path)?;
+        let now = SystemTime::now();
+        let done = self.step(|| {
+            OpenOptions::new()
+                .write(true)
+                .open(&to)
+                .and_then(|file| file.set_modified(now))
+        });
+        match done {
+            Ok(()) => Ok(()),
+            // If a concurrent `prune` deleted it just before we opened it, put it back fresh.
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                self.create(path, bytes).map(|_| ())
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -416,6 +504,8 @@ pub mod tests {
             assert!(store.replace(path, b"x").is_err(), "{path}");
             assert!(store.remove(path).is_err(), "{path}");
             assert!(store.list(path).is_err(), "{path}");
+            assert!(store.meta(path).is_err(), "{path}");
+            assert!(store.touch(path, b"x").is_err(), "{path}");
         }
         assert_eq!(fs::read(temp.0.join("secret")).unwrap(), b"secret");
     }
@@ -438,6 +528,12 @@ pub mod tests {
         }
         fn list(&self, folder: &str) -> io::Result<Vec<String>> {
             self.0.list(folder)
+        }
+        fn meta(&self, path: &str) -> io::Result<Option<Meta>> {
+            self.0.meta(path)
+        }
+        fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+            self.0.touch(path, bytes)
         }
     }
 

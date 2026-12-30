@@ -4,6 +4,7 @@ mod bucket;
 mod counts;
 mod counts_phone;
 mod dashboard;
+mod prune;
 mod switches;
 
 use super::*;
@@ -367,6 +368,12 @@ impl Store for Shared {
     }
     fn list(&self, folder: &str) -> io::Result<Vec<String>> {
         self.0.list(folder)
+    }
+    fn meta(&self, path: &str) -> io::Result<Option<Meta>> {
+        self.0.meta(path)
+    }
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.touch(path, bytes)
     }
 }
 
