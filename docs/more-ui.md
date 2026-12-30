@@ -39,7 +39,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 - [x] **A header that gets smaller:** `cut_top` and `cut_bottom` in a look take a number or a track, and hide so many units at that edge, for the eye and for a finger. Nothing is laid out again.
 - [x] **`slip(74, first: true)`**: the bar takes the way of the finger before the scroll does, so a header is gone or back before the list moves.
 - [x] **Dragging to another app:** `carry(words)` lets a long press take a text away. `takes { words => .. }` hears a text that was dropped on the part. A `private` text doesn't build.
-- [ ] **`strokes { points => .. }`** for a `canvas` to draw on: all places of the finger since the last time, with `x`, `y`, `force` and `time`, at most once a frame. What the engine hasn't fetched yet is put together.
+- [x] **`strokes { points => .. }`** for a `canvas` to draw on: all places of the finger since the last time, with `x`, `y`, `force` and `time`, at most once a frame. What the engine hasn't fetched yet is put together.
 
 ## C. Sizes and the window
 

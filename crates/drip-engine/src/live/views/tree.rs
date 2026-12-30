@@ -1431,6 +1431,7 @@ impl Views {
             Means::Touch,
             Means::TapTwice,
             Means::Takes,
+            Means::Strokes,
         ];
         let taps = of_node.filter(move |it| !others.contains(&self.means_of(it.1, it.2)));
         taps.map(|it| (it.1, it.2))
@@ -1462,6 +1463,13 @@ impl Views {
         let of_node = self.hears.iter().filter(move |it| it.0 == node);
         let takes = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Takes);
         takes.map(|it| (it.1, it.2))
+    }
+
+    /// Each line that hears finger strokes on this node.
+    pub(super) fn strokes_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
+        let of_node = self.hears.iter().filter(move |it| it.0 == node);
+        let strokes = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Strokes);
+        strokes.map(|it| (it.1, it.2))
     }
 
     /// Those that listen to the same node come in the order in which they are written.
@@ -1527,6 +1535,7 @@ impl Views {
                 Means::Touch => hears::TOUCH,
                 Means::TapTwice => hears::TAP_TWICE,
                 Means::Takes => hears::TAKES,
+                Means::Strokes => hears::STROKES,
                 // These say what happened without being asked.
                 Means::Pages | Means::Link | Means::Action | Means::Carry => 0,
                 _ => hears::TAP,

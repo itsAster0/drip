@@ -91,6 +91,7 @@ internal const val SCROLLING = 16
 internal const val AFTER_SCROLLS = 32
 internal const val TOUCH = 64
 internal const val TAP_TWICE = 128
+internal const val STROKES = 256
 internal const val TAKES = 512
 
 /**
@@ -226,7 +227,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val bitsAt = at
                 val bits = u16()
                 val able = when (node.part) {
-                    BOX, HOLDER -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS or TOUCH or TAP_TWICE or TAKES
+                    BOX, HOLDER -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS or TOUCH or TAP_TWICE or STROKES or TAKES
                     SCROLL -> SCROLLING
                     else -> 0
                 }

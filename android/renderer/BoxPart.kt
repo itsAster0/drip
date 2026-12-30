@@ -69,6 +69,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private val visibleRect = Rect()
 
     private var drag: Drag? = null
+    private var strokes: Strokes? = null
 
     /** A bar that goes along with the scrolls in here. */
     var slip: Slip? = null
@@ -550,6 +551,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         super.onDetachedFromWindow()
         releaseTouch()
         cancelPendingTap()
+        strokes?.clear()
         screen.unregisterShaderView(this)
         if (shaderTracks != null && !follows.any { it.along == Follow.TIME }) {
             screen.movers.remove(this)
@@ -848,6 +850,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         } else if (dropListener != null) {
             setOnDragListener(null)
         }
+        if (bits and STROKES != 0) {
+            if (strokes == null) strokes = Strokes(this, screen)
+        } else {
+            strokes?.clear()
+            strokes = null
+        }
         isLongClickable = hearsLong || offers.isNotEmpty() || carries.isNotEmpty()
         // The other button of a mouse.
         isContextClickable = isLongClickable
@@ -1102,6 +1110,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         tapped = event.actionMasked == MotionEvent.ACTION_UP
         tapX = event.x
         tapY = event.y
+        if (strokes?.onTouch(event) == true) return true
         val drag = drag ?: return super.onTouchEvent(event).also { passTap(event) }
         val before = drag.on
         if (drag.follow(event) || before) {
@@ -1120,6 +1129,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun reset() {
         releaseTouch()
         cancelPendingTap()
+        strokes?.clear()
+        strokes = null
         flight?.cancel()
         flight = null
         effects?.clear()

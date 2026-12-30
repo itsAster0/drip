@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
+import android.view.Choreographer
 import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.View
@@ -64,6 +65,25 @@ internal class Screen(
     val flying = ArrayList<ScrollPart>()
     val slips = ArrayList<Slip>(0)
     val touched = ArrayList<BoxPart>(0)
+    private val pendingStrokes = ArrayList<Strokes>(0)
+    private var strokePosted = false
+    private val strokeCallback = Choreographer.FrameCallback {
+        strokePosted = false
+        for (at in pendingStrokes.indices) pendingStrokes[at].flush()
+        pendingStrokes.clear()
+    }
+
+    fun scheduleStrokes(strokes: Strokes) {
+        if (strokes !in pendingStrokes) pendingStrokes += strokes
+        if (!strokePosted) {
+            strokePosted = true
+            Choreographer.getInstance().postFrameCallback(strokeCallback)
+        }
+    }
+
+    fun cancelStrokes(strokes: Strokes) {
+        pendingStrokes -= strokes
+    }
     val flights = ArrayList<SharedFlight>()
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
@@ -161,6 +181,12 @@ internal class Screen(
     /** Also a scroll that the engine never hears of has to be told now, or the next renderer would begin at its start. */
     fun close() {
         releaseTouched()
+        if (strokePosted) {
+            Choreographer.getInstance().removeFrameCallback(strokeCallback)
+            strokePosted = false
+        }
+        for (at in pendingStrokes.indices) pendingStrokes[at].clear()
+        pendingStrokes.clear()
         fun each(view: View) {
             if (view is ScrollPart) view.tell()
             if (view is PhonePart) view.gone()

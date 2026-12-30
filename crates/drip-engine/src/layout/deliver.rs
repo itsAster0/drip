@@ -53,7 +53,8 @@ impl Tree {
             | Event::Selected { node, .. }
             | Event::Touched { node, .. }
             | Event::TappedTwice { node, .. }
-            | Event::Dropped { node, .. } => node,
+            | Event::Dropped { node, .. }
+            | Event::Strokes { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -74,6 +75,7 @@ impl Tree {
             Event::Touched { .. } => hears::TOUCH,
             Event::TappedTwice { .. } => hears::TAP_TWICE,
             Event::Dropped { .. } => hears::TAKES,
+            Event::Strokes { .. } => hears::STROKES,
             _ => 0,
         };
         let fits = match event {
@@ -118,6 +120,12 @@ impl Tree {
             }
             Event::Touched { at, .. } | Event::TappedTwice { at, .. } if self.right_to_left => {
                 at[0] = self.nodes[n].size[0] as f32 - at[0];
+            }
+            Event::Strokes { points, .. } if self.right_to_left => {
+                let width = self.nodes[n].size[0] as f32;
+                for point in points {
+                    point.x = width - point.x;
+                }
             }
             Event::Rests { place, .. } => match self.rests(n, *place) {
                 Some(at) => *place = at as u16,

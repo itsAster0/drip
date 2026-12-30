@@ -25,9 +25,9 @@ pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, Count, Dash, DragState, Effect, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
-    InputKind, Joining, Look, MOST_DROPPED, MOST_EFFECTS, Mistake, Motion, Paragraph, Piece,
-    Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack, ShaderUniform, Shape, Step, Stop, Style,
-    TextAlign, Window,
+    InputKind, Joining, Look, MOST_DROPPED, MOST_EFFECTS, MOST_STROKE_POINTS, Mistake, Motion,
+    Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack, ShaderUniform, Shape,
+    Step, Stop, StrokePoint, Style, TextAlign, Window,
 };
 pub(crate) use write::only_longest_rising;
 
@@ -68,11 +68,13 @@ pub mod hears {
     pub const TOUCH: u16 = 64;
     /// Two taps in a row on a box.
     pub const TAP_TWICE: u16 = 128;
+    /// Finger strokes collected once a frame on a box.
+    pub const STROKES: u16 = 256;
     /// Dropped plain text on a box.
     pub const TAKES: u16 = 512;
     /// Everything a box or holder can hear.
     pub const BOX: u16 =
-        TAP | LONG | DRAG_ACROSS | DRAG_DOWN | AFTER_SCROLLS | TOUCH | TAP_TWICE | TAKES;
+        TAP | LONG | DRAG_ACROSS | DRAG_DOWN | AFTER_SCROLLS | TOUCH | TAP_TWICE | STROKES | TAKES;
 }
 
 /// Answers of `measure` that are remembered: this many, and as many older ones.

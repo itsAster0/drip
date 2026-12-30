@@ -37,6 +37,7 @@ const PICTURED: u8 = 10;
 const CALLED: u8 = 17;
 const SELECTED: u8 = 21;
 const DROPPED: u8 = 24;
+const STROKES: u8 = 25;
 const CAPTURED: u8 = 26;
 
 /// An event of the renderer, as docs/screen.md has them.
@@ -58,7 +59,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 25] = [
+pub const EVENTS: [Shape; 26] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffffff"),
@@ -86,6 +87,8 @@ pub const EVENTS: [Shape; 25] = [
     event(23, "tapped_twice", true, "ff"),
     // And the dropped text.
     event(DROPPED, "dropped", true, ""),
+    // Count and points (x, y, force, time).
+    event(STROKES, "strokes", true, ""),
     event(CAPTURED, "captured", false, "ib"),
 ];
 
@@ -320,6 +323,18 @@ impl Recorder {
                 let len = u32::from_le_bytes(take(&mut left)?) as usize;
                 let bytes = left.get(..len)?;
                 line.rest = String::from_utf8_lossy(bytes).into_owned();
+            }
+            STROKES if line.is_private => line.rest = " hidden".into(),
+            STROKES => {
+                let count = u16::from_le_bytes(take(&mut left)?);
+                _ = write!(line.rest, " {count}");
+                for _ in 0..count {
+                    let x = f32::from_le_bytes(take(&mut left)?);
+                    let y = f32::from_le_bytes(take(&mut left)?);
+                    let force = f32::from_le_bytes(take(&mut left)?);
+                    let time = i32::from_le_bytes(take(&mut left)?);
+                    _ = write!(line.rest, " {x:?} {y:?} {force:?} {time}");
+                }
             }
             CALLED => {
                 let number = i64::from_le_bytes(take(&mut left)?);

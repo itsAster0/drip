@@ -5,7 +5,7 @@ use super::list::Seek;
 use super::*;
 use crate::layout::{
     Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, Joining, LabelAnchor,
-    Look, Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop, hears,
+    Look, Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop, StrokePoint, hears,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -663,6 +663,7 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Touched { node, down, at }) => self.touched(out, node, down, at),
             Some(Event::TappedTwice { node, at }) => self.tapped_twice(out, node, at),
             Some(Event::Dropped { node, words }) => self.dropped(out, node, words),
+            Some(Event::Strokes { node, points }) => self.strokes(out, node, points),
             Some(Event::Window(window)) => {
                 let size = [window.width, window.height];
                 if size != self.views.last_window {
@@ -827,6 +828,42 @@ impl<I: Interpreter + Draws> Live<I> {
             let inputs = vec![Value::Text(words.clone())];
             let task = self.call_at(out, (v, line), told::takes::RUN, start, inputs, false);
             self.views.busy.extend(task.map(|task| (node, task)));
+        }
+        self.settle(out);
+    }
+
+    /// One frame's batch of finger points on a part with `strokes`.
+    fn strokes(&mut self, out: &mut impl Outside, node: Id, points: Vec<StrokePoint>) {
+        let unit = self
+            .views
+            .tree
+            .as_ref()
+            .map_or(1.0, |tree| f64::from(tree.unit().max(f32::MIN_POSITIVE)));
+        let items: Vec<Value> = points
+            .into_iter()
+            .map(|point| {
+                Value::Record(vec![
+                    Value::Num(f64::from(point.x) / unit),
+                    Value::Num(f64::from(point.y) / unit),
+                    Value::Num(f64::from(point.force)),
+                    Value::Int(i64::from(point.time)),
+                ])
+            })
+            .collect();
+        for at in 0.. {
+            let Some((v, line)) = self.views.strokes_by(node).nth(at) else {
+                break;
+            };
+            let Some(start) = self
+                .views
+                .view(v)
+                .tale
+                .start(line as usize, told::strokes::START)
+            else {
+                continue;
+            };
+            let inputs = vec![Value::List(items.clone())];
+            self.call_at(out, (v, line), told::strokes::RUN, start, inputs, false);
         }
         self.settle(out);
     }
@@ -2234,6 +2271,7 @@ impl<I: Interpreter + Draws> Live<I> {
                         | Means::Hold
                         | Means::Carry
                         | Means::Takes
+                        | Means::Strokes
                         | Means::Drag
                         | Means::Action
                 ) {
@@ -2274,6 +2312,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 | Means::TapTwice
                 | Means::Hold
                 | Means::Takes
+                | Means::Strokes
                 | Means::Drag
                 | Means::Swipe
                 | Means::Says
@@ -2329,6 +2368,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     | Means::TapTwice
                     | Means::Hold
                     | Means::Takes
+                    | Means::Strokes
                     | Means::Drag
                     | Means::Action
             ) && views.is_off(v, at)

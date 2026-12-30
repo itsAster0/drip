@@ -1251,6 +1251,36 @@ impl Wire for Motion {
 /// The most UTF-16 code units a dropped text may have, matching the clipboard.
 pub const MOST_DROPPED: usize = 100_000;
 
+/// The most points in one `strokes` event. Older points in between are thinned out while the first and last stay.
+pub const MOST_STROKE_POINTS: usize = 256;
+
+/// One point of a `strokes` event, in pixels from the left and top of the box, force `0..=1`, and milliseconds since the stroke began.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct StrokePoint {
+    pub x: f32,
+    pub y: f32,
+    pub force: f32,
+    pub time: i32,
+}
+
+impl Wire for StrokePoint {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.x.put(out);
+        self.y.put(out);
+        self.force.within(0.0, 1.0).put(out);
+        self.time.within(0, i32::MAX).put(out);
+    }
+
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        Ok(StrokePoint {
+            x: Wire::get(r)?,
+            y: Wire::get(r)?,
+            force: Limited::get_within(r, 0.0, 1.0)?,
+            time: Limited::get_within(r, 0, i32::MAX)?,
+        })
+    }
+}
+
 /// What the user or the phone did: one block of `deliver`.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
@@ -1360,6 +1390,11 @@ pub enum Event {
     Dropped {
         node: u32,
         words: String,
+    },
+    /// One frame's batch of finger points on a box with `strokes`.
+    Strokes {
+        node: u32,
+        points: Vec<StrokePoint>,
     },
     /// A screen capture finished with a file path (`ok: true`) or an error message (`ok: false`).
     Captured {
@@ -1497,6 +1532,19 @@ impl Event {
                     return r.wrong(at, "dropped text is too long");
                 }
                 Event::Dropped { node, words }
+            }
+            25 => {
+                let node = Wire::get(r)?;
+                let at = r.at;
+                let count = usize::from(u16::get(r)?);
+                if count == 0 || count > MOST_STROKE_POINTS {
+                    return r.wrong(at, "wrong count of stroke points");
+                }
+                let mut points = Vec::with_capacity(count);
+                for _ in 0..count {
+                    points.push(StrokePoint::get(r)?);
+                }
+                Event::Strokes { node, points }
             }
             26 => {
                 let token_at = r.at;

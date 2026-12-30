@@ -1,0 +1,41 @@
+state batches = 0
+state count = 0
+state first_x = -1
+state first_y = -1
+state first_time = -1
+state last_x = -1
+state last_y = -1
+state last_time = -1
+state last_force = -1
+
+screen Home() {
+  scroll(width: .fill, height: .fill) {
+    column(pad: 16, gap: 16, width: .fill) {
+      text("b={batches} c={count} f={first_x},{first_y},{first_time} l={last_x},{last_y},{last_time} p={last_force}")
+      box(width: 300, height: 260, fill: .card) {
+        canvas("Pad", width: .fill, height: .fill) { width, height =>
+          if last_x >= 0 {
+            return [line(first_x, first_y, last_x, last_y, .accent, stroke: 3, round: true)]
+          }
+          return [rect(0, 0, width, height, line: .line, stroke: 1)]
+        }
+        strokes { points =>
+          batches += 1
+          count += points.len
+          let first = points[0]
+          let last = points[points.len - 1]
+          first_x = round(first.x)
+          first_y = round(first.y)
+          first_time = first.time
+          last_x = round(last.x)
+          last_y = round(last.y)
+          last_time = last.time
+          last_force = round(last.force * 100)
+        }
+      }
+      box(width: .fill, height: 1200, fill: .card) { text("Below") }
+    }
+  }
+}
+
+fn main() { open(Home()) }

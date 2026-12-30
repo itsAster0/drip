@@ -89,6 +89,15 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
         for (i in 0 until value.size + 9) bytes.put(i, 0)
     }
 
+    fun strokes(node: Node, xs: FloatArray, ys: FloatArray, forces: FloatArray, times: IntArray, count: Int) {
+        room(7 + count * 16)
+        val out = start(25).putInt(node.id).putShort(count.toShort())
+        for (at in 0 until count) {
+            out.putFloat(xs[at]).putFloat(ys[at]).putFloat(forces[at]).putInt(times[at])
+        }
+        out.send()
+    }
+
     fun captured(token: Int, ok: Boolean, text: String) {
         val value = text.toByteArray()
         room(value.size + 10)

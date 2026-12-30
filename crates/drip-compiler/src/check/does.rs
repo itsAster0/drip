@@ -1985,6 +1985,7 @@ impl Checker<'_> {
                             "action",
                             "carry",
                             "takes",
+                            "strokes",
                         ]
                         .contains(&&*self.decls[to].name))
                 {
@@ -2144,6 +2145,7 @@ impl Checker<'_> {
                                 "action",
                                 "carry",
                                 "takes",
+                                "strokes",
                             ],
                         )
                     {

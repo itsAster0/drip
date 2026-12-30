@@ -825,6 +825,32 @@ impl<'a> Run<'a> {
                 bytes.extend(text.as_bytes());
                 return self.sends(&bytes, What::Other, says, not);
             }
+            "strokes" => {
+                if rest == "hidden" {
+                    return (What::Other, says, Some(Not::Hidden));
+                }
+                let mut parts = rest.split(' ');
+                let Some(Ok(count)) = parts.next().map(str::parse::<u16>) else {
+                    return (What::Other, says, Some(there("its points can't be read")));
+                };
+                bytes.extend(count.to_le_bytes());
+                for _ in 0..count {
+                    let point = (|| {
+                        let x: f32 = parts.next()?.parse().ok()?;
+                        let y: f32 = parts.next()?.parse().ok()?;
+                        let force: f32 = parts.next()?.parse().ok()?;
+                        let time: i32 = parts.next()?.parse().ok()?;
+                        Some((x, y, force, time))
+                    })();
+                    let Some((x, y, force, time)) = point else {
+                        return (What::Other, says, Some(there("its points can't be read")));
+                    };
+                    bytes.extend(x.to_le_bytes());
+                    bytes.extend(y.to_le_bytes());
+                    bytes.extend(force.to_le_bytes());
+                    bytes.extend(time.to_le_bytes());
+                }
+            }
             "tap" => {
                 let size = self.app.views().size_and_content(node);
                 let ([width, height], _) = size.unwrap_or_default();
@@ -1071,6 +1097,7 @@ fn said(name: &str) -> &str {
         "touched" => "a finger touches",
         "tapped_twice" => "tapped twice",
         "dropped" => "dropped text on",
+        "strokes" => "draws on",
         "captured" => "a picture was captured",
         name => name,
     }

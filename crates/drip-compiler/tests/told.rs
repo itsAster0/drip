@@ -818,6 +818,7 @@ screen Home() {
             }
             box {
               carry("copy")
+              strokes { _ => return }
               text("drag")
             }
             card {

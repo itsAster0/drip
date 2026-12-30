@@ -55,6 +55,12 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
         val data = ByteArray(size).also { event.get(it) }
         "dropped $node ${data.decodeToString()}"
     }
+    25 -> {
+        val node = event.getInt()
+        val count = event.getShort().toInt() and 0xFFFF
+        val points = List(count) { "${event.getFloat()},${event.getFloat()},${event.getFloat()},${event.getInt()}" }
+        "strokes $node $count ${points.joinToString(" ")}"
+    }
     26 -> "captured ${event.getInt()} ${event.get()} " + ByteArray(event.getInt()).also { event.get(it) }.decodeToString()
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }

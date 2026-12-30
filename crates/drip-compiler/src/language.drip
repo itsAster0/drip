@@ -3291,6 +3291,11 @@ pub view carry(words: text) { }
 /// Hears plain text dropped onto the part around it: `takes { words => draft = words }`.
 /// Takes plain text up to 100000 units only, and hears nothing while disabled.
 pub view takes(run: (text) -> nil) { }
+/// One place of a finger in a `strokes` batch: `x` and `y` in units from where reading begins and from the top, `force` from 0 to 1, and `time` in milliseconds since the stroke began.
+pub type StrokePoint { x: num, y: num, force: num, time: int }
+/// Collects finger moves over the part around it for drawing on a `canvas`: `box { canvas("Pad", width: .fill, height: 240) { .. }  strokes { points => .. } }`.
+/// Delivers at most once a frame and takes the finger from scrolls around it. Disabled parts hear nothing.
+pub view strokes(run: ([StrokePoint]) -> nil) { }
 pub enum Way { Across, Down, Both }
 /// How far the part is from its own place, how large it is, where in the part the finger went down (`from_x`, `from_y`), and its speed in
 /// units a second when it let go (`speed_x`, `speed_y`, 0 before). With `.Across` only `x` and `speed_x` change; with `.Down` only `y` and

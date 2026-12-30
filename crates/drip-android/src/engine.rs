@@ -4,7 +4,7 @@ use crate::app::{App, LIMITS, Now, Rust, load};
 use crate::replay::{Files, Recorder, Replays};
 use crate::updates::{Inside, Running};
 use crate::values::{News, Say, read};
-use drip_engine::layout::Measure;
+use drip_engine::layout::{MOST_STROKE_POINTS, Measure};
 use drip_engine::live::Paper;
 use drip_engine::release::sha256;
 use drip_engine::saved::{Folders, Saved, Vault};
@@ -63,6 +63,13 @@ impl Inbox {
         if waiting.closed {
             return false;
         }
+        if let Came::Event(incoming) = &came
+            && let Some(Came::Event(previous)) = waiting.all.last_mut()
+            && merge_strokes(previous, incoming)
+        {
+            self.wake.notify_one();
+            return true;
+        }
         waiting.all.push(came);
         self.wake.notify_one();
         true
@@ -98,6 +105,53 @@ impl Inbox {
     fn more(&self) -> Vec<Came> {
         std::mem::take(&mut lock(&self.waiting).all)
     }
+}
+
+/// Combines two queued `strokes` events (nr 25) for the same node so the engine gets one batch when it catches up.
+/// Past `MOST_STROKE_POINTS`, the oldest points in between are dropped while the first and last stay.
+pub fn merge_strokes(previous: &mut Vec<u8>, incoming: &[u8]) -> bool {
+    const HEADER: usize = 7;
+    const POINT: usize = 16;
+    if previous.first() != Some(&25)
+        || incoming.first() != Some(&25)
+        || previous.len() < HEADER
+        || incoming.len() < HEADER
+        || previous[1..5] != incoming[1..5]
+    {
+        return false;
+    }
+    let old_count = u16::from_le_bytes([previous[5], previous[6]]) as usize;
+    let new_count = u16::from_le_bytes([incoming[5], incoming[6]]) as usize;
+    if old_count == 0
+        || new_count == 0
+        || previous.len() != HEADER + old_count * POINT
+        || incoming.len() != HEADER + new_count * POINT
+    {
+        return false;
+    }
+    let total = old_count + new_count;
+    if total <= MOST_STROKE_POINTS {
+        previous.extend_from_slice(&incoming[HEADER..]);
+        previous[5..7].copy_from_slice(&(total as u16).to_le_bytes());
+        return true;
+    }
+    // Keep point 0 (the first) and the last `MOST_STROKE_POINTS - 1` points across both buffers.
+    let keep_tail = MOST_STROKE_POINTS - 1;
+    let mut merged = Vec::with_capacity(HEADER + MOST_STROKE_POINTS * POINT);
+    merged.extend_from_slice(&previous[..5]);
+    merged.extend_from_slice(&(MOST_STROKE_POINTS as u16).to_le_bytes());
+    merged.extend_from_slice(&previous[HEADER..HEADER + POINT]);
+    if new_count >= keep_tail {
+        let skip = new_count - keep_tail;
+        merged.extend_from_slice(&incoming[HEADER + skip * POINT..]);
+    } else {
+        let from_old = keep_tail - new_count;
+        let skip = old_count - from_old;
+        merged.extend_from_slice(&previous[HEADER + skip * POINT..]);
+        merged.extend_from_slice(&incoming[HEADER..]);
+    }
+    *previous = merged;
+    true
 }
 
 /// The app around the engine, as the engine's thread sees it.
@@ -764,5 +818,62 @@ mod tests {
             assert!(screens.any(|it| it.contains("\"4 turns\"")));
             inbox.close();
         });
+    }
+
+    #[test]
+    fn inbox_merges_queued_strokes_and_thins_oldest_keeping_first_and_last() {
+        let packet = |node: u32, times: &[i32]| {
+            let mut bytes = vec![25u8];
+            bytes.extend(node.to_le_bytes());
+            bytes.extend((times.len() as u16).to_le_bytes());
+            for &time in times {
+                bytes.extend((time as f32).to_le_bytes());
+                bytes.extend((time as f32 * 2.0).to_le_bytes());
+                bytes.extend(0.5f32.to_le_bytes());
+                bytes.extend(time.to_le_bytes());
+            }
+            bytes
+        };
+
+        // Two batches for the same node under the limit combine into one event.
+        let inbox = Inbox::default();
+        assert!(inbox.send(Came::Event(packet(7, &[0, 4]))));
+        assert!(inbox.send(Came::Event(packet(7, &[8, 12]))));
+        assert!(inbox.send(Came::Event(packet(9, &[0]))));
+        let queued = inbox.more();
+        assert_eq!(queued.len(), 2);
+        let Came::Event(first) = &queued[0] else {
+            panic!("expected strokes event");
+        };
+        let drip_engine::layout::Event::Strokes { node, points } =
+            drip_engine::layout::Event::read(first).unwrap()
+        else {
+            panic!("expected decoded strokes");
+        };
+        assert_eq!(node, 7);
+        assert_eq!(
+            points.iter().map(|point| point.time).collect::<Vec<_>>(),
+            vec![0, 4, 8, 12]
+        );
+
+        // Past MOST_STROKE_POINTS (256), the oldest interior points drop while first and last stay.
+        let batch_a: Vec<i32> = (0..150).collect();
+        let batch_b: Vec<i32> = (150..300).collect();
+        assert!(inbox.send(Came::Event(packet(7, &batch_a))));
+        assert!(inbox.send(Came::Event(packet(7, &batch_b))));
+        let queued = inbox.more();
+        assert_eq!(queued.len(), 1);
+        let Came::Event(merged) = &queued[0] else {
+            panic!("expected merged strokes event");
+        };
+        let drip_engine::layout::Event::Strokes { points, .. } =
+            drip_engine::layout::Event::read(merged).unwrap()
+        else {
+            panic!("expected decoded merged strokes");
+        };
+        assert_eq!(points.len(), MOST_STROKE_POINTS);
+        assert_eq!(points[0].time, 0);
+        assert_eq!(points[1].time, 45);
+        assert_eq!(points[MOST_STROKE_POINTS - 1].time, 299);
     }
 }

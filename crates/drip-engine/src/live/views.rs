@@ -196,6 +196,8 @@ enum Means {
     Carry,
     /// Plain text dropped onto the part around it.
     Takes,
+    /// Finger points collected once a frame on the part around it.
+    Strokes,
     /// What the part around it is.
     Says,
     /// A look for the part around it.
@@ -284,7 +286,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 80] = {
+const MEANS: [(&str, Means); 81] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -322,6 +324,7 @@ const MEANS: [(&str, Means); 80] = {
         ("draw.hold", Means::Hold),
         ("draw.carry", Means::Carry),
         ("draw.takes", Means::Takes),
+        ("draw.strokes", Means::Strokes),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),
