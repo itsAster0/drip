@@ -25,7 +25,13 @@ import plugin.hears.Heard
 /** What a server has after so many releases. `tools/apk` made them, and `android/demo/updates` has their sources. */
 private fun World.server(number: Int, change: (Want, ByteArray) -> ByteArray = { _, bytes -> bytes }) = { want: Want, piece: (Long, ByteArray, Int) -> Unit ->
     try {
-        val all = change(want, runner.context.assets.open("server/$number/${want.path}").use { it.readBytes() })
+        val raw = runner.context.assets.open("server/$number/${want.path}").use { it.readBytes() }
+        val unpacked = if (want.path.endsWith(".gz")) {
+            java.util.zip.GZIPInputStream(raw.inputStream()).use { it.readBytes() }
+        } else {
+            raw
+        }
+        val all = change(want, unpacked)
         val rest = all.copyOfRange(want.from.toInt(), all.size)
         check(rest.size <= want.most) { "${want.path}: ${rest.size} bytes, and ${want.most} are the most" }
         piece(want.from, rest, rest.size)
@@ -86,8 +92,17 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     var cut = Int.MAX_VALUE
     var knowsRange = true
 
-    /** Sends a whole file packed, as `drip-server` does. */
+    /** Serves pre-packed `.gz` files from assets without `Content-Encoding: gzip`, as a static bucket does. */
+    var servesGz = true
+
+    /** Sends a whole plain file packed with `Content-Encoding: gzip`, as `drip-server` does for older clients. */
     var isPacking = false
+
+    /** Optional raw bytes to serve for pre-packed `.gz` files (e.g. corrupt bytes or a gzip bomb in hostile tests). */
+    var gzOverride: ByteArray? = null
+
+    /** Status returned for pre-packed `.gz` files when [servesGz] is false (404 on static servers, 403 on buckets). */
+    var missingGzStatus = "404 No"
 
     init {
         Thread {
@@ -119,22 +134,28 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val list = has?.let { path.split("/") }?.takeIf { it.size == 4 }
         list?.let { same("drip.demo", it[0], "the app in $path") }
         val name = list?.let { it[1] + it[3].removePrefix("0") }
-        // Only a whole file may come packed.
-        val packs = path.startsWith("files/") && from == 0
+        // Pre-packed `.gz` is asked with `identity`; a whole plain file may come gzipped.
+        val isGz = path.startsWith("files/") && path.endsWith(".gz")
+        val packs = path.startsWith("files/") && !isGz && from == 0
         same("drip ${if (packs) "gzip" else "identity"}", "${said["user-agent"]} ${said["accept-encoding"]}", "what the server hears of the phone")
         val out = one.getOutputStream()
         fun say(text: String) = out.write(text.toByteArray())
         if (path == "drip.demo/switches") return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
-        asked += (if (path.startsWith("files/")) "file" else name ?: "list") + (if (from > 0) " $from" else "")
+        asked += (if (isGz) "file.gz" else if (path.startsWith("files/")) "file" else name ?: "list") + (if (from > 0) " $from" else "")
         says(path)?.let { return say("HTTP/1.1 $it\r\nContent-Length: 0\r\n\r\n") }
+        if (isGz && !servesGz) return say("HTTP/1.1 $missingGzStatus\r\nContent-Length: 0\r\n\r\n")
         val all = try {
-            val found = if (list == null) "$number/$path" else "${has!![name] ?: throw FileNotFoundException()}/${list[2]}/0.list"
-            val bytes = world.runner.context.assets.open("server/$found").use { it.readBytes() }
-            if (name?.endsWith(".next") == true) {
-                val ruleBytes = rule.encodeToByteArray()
-                byteArrayOf(share.toByte(), (ruleBytes.size and 0xff).toByte(), (ruleBytes.size shr 8).toByte()) + ruleBytes + bytes
+            if (isGz && gzOverride != null) {
+                gzOverride!!
             } else {
-                bytes
+                val found = if (list == null) "$number/$path" else "${has!![name] ?: throw FileNotFoundException()}/${list[2]}/0.list"
+                val bytes = world.runner.context.assets.open("server/$found").use { it.readBytes() }
+                if (name?.endsWith(".next") == true) {
+                    val ruleBytes = rule.encodeToByteArray()
+                    byteArrayOf(share.toByte(), (ruleBytes.size and 0xff).toByte(), (ruleBytes.size shr 8).toByte()) + ruleBytes + bytes
+                } else {
+                    bytes
+                }
             }
         } catch (_: FileNotFoundException) {
             return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
@@ -255,7 +276,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restart()
             same("an update is here for the next start", looks(0))
             until("the switch look") { server.heads.size >= 3 }
-            same(listOf("list", "file"), server.asked.toList(), "paths: ${server.heads.map { it.substringBefore(' ') }}")
+            same(listOf("list", "file.gz"), server.asked.toList(), "paths: ${server.heads.map { it.substringBefore(' ') }}")
             same("drip.demo/switches", server.heads[2].substringBefore(" "))
             restart()
             good("Two 0", 2)
@@ -283,6 +304,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
     "updates: a download that was cut off goes on where it was" to {
         good("One 0", 1)
         Folder(this, 2).use { server ->
+            server.servesGz = false
             server.cut = 5000
             restart()
             check(looks(0).startsWith("no update: ")) { looks(0) }
@@ -292,7 +314,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             server.cut = Int.MAX_VALUE
             restart()
             same("an update is here for the next start", looks(2))
-            same(listOf("list", "file", "list", "file 5000", "list", "file 6000"), server.asked.toList())
+            same(listOf("list", "file.gz", "file", "list", "file 5000", "list", "file 6000"), server.asked.toList())
             restart()
             good("Two 0", 2)
             // Another server sends all of it again.
@@ -314,6 +336,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
     "updates: a file comes packed, and one that was cut off goes on plain" to {
         good("One 0", 1)
         Folder(this, 2).use { server ->
+            server.servesGz = false
             // Nobody asked for this kind.
             server.says = { path -> "200 OK\r\nContent-Encoding: br".takeIf { path.startsWith("files/") } }
             restart()
@@ -326,9 +349,9 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             server.cut = Int.MAX_VALUE
             restart()
             same("an update is here for the next start", looks(2))
-            same(listOf("list", "file", "list", "file", "list"), server.asked.take(5))
+            same(listOf("list", "file.gz", "file", "list", "file.gz", "file", "list"), server.asked.take(7))
             // More came out of the packed bytes than were sent, and none of it is asked for again.
-            val from = server.asked[5].removePrefix("file ").toInt()
+            val from = server.asked[7].removePrefix("file ").toInt()
             check(from > 1500) { "it goes on at $from" }
             restart()
             good("Two 0", 2)
@@ -337,9 +360,81 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
             restart { note.delete() }
             same("an update is here for the next start", looks(3))
-            same(listOf("list", "file"), server.asked.takeLast(2))
+            same(listOf("list", "file.gz", "file"), server.asked.takeLast(3))
             restart()
             good("Five 0", 5)
+        }
+    },
+
+    "updates: static bucket serves prepacked gz and resumes plain" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            // 1. Cut `.gz` transfer from a static bucket (no Content-Encoding: gzip) resumes plain at > 1500 bytes.
+            server.cut = 1500
+            restart()
+            check(looks(0).startsWith("no update: ")) { looks(0) }
+            server.cut = Int.MAX_VALUE
+            restart()
+            same("an update is here for the next start", looks(1))
+            same(listOf("list", "file.gz", "list"), server.asked.take(3))
+            val from = server.asked[3].removePrefix("file ").toInt()
+            check(from > 1500) { "expected resumed plain offset > 1500, got $from (${server.asked})" }
+            restart()
+            good("Two 0", 2)
+
+            // 2. Hostile corrupt `.gz`, double-gzipped `.gz`, gzip bomb, and 403 missing `.gz` each fall back to plain once.
+            server.number = 5
+            val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
+
+            // 2a. Gzip bomb (256 KB of zeros compressed to ~300 bytes) stops at signed size and falls back to plain!
+            server.gzOverride = java.io.ByteArrayOutputStream().also { to ->
+                java.util.zip.GZIPOutputStream(to).use { it.write(ByteArray(256 * 1024)) }
+            }.toByteArray()
+            server.asked.clear()
+            restart { note.delete() }
+            same("an update is here for the next start", looks(2))
+            same(listOf("list", "file.gz", "file"), server.asked.toList(), "gzip bomb falls back to plain once")
+            restart()
+            good("Five 0", 5)
+
+            // 2b. 403 from static bucket on missing `.gz`, corrupt `.gz`, and `Content-Encoding: gzip` on `.gz` each fall back to plain once.
+            val releasesDir = File(runner.targetContext.noBackupFilesDir, "releases")
+            server.number = 2
+            var lookAt = 3
+
+            // 403 Forbidden (S3 bucket without ListBucket)
+            server.gzOverride = null
+            server.servesGz = false
+            server.missingGzStatus = "403 Forbidden"
+            server.asked.clear()
+            restart {
+                releasesDir.deleteRecursively()
+                note.delete()
+            }
+            same("an update is here for the next start", looks(lookAt++))
+            same(listOf("list", "file.gz", "file"), server.asked.toList(), "403 on .gz falls back to plain once")
+
+            // Corrupt `.gz` (not gzip at all)
+            server.servesGz = true
+            server.gzOverride = "not valid gzip bytes".toByteArray()
+            server.asked.clear()
+            restart {
+                releasesDir.deleteRecursively()
+                note.delete()
+            }
+            same("an update is here for the next start", looks(lookAt++))
+            same(listOf("list", "file.gz", "file"), server.asked.toList(), "corrupt .gz falls back to plain once")
+
+            // Hostile `Content-Encoding: gzip` on a `.gz` URL is refused and falls back to plain once
+            server.gzOverride = null
+            server.says = { path -> "200 OK\r\nContent-Encoding: gzip".takeIf { path.endsWith(".gz") } }
+            server.asked.clear()
+            restart {
+                releasesDir.deleteRecursively()
+                note.delete()
+            }
+            same("an update is here for the next start", looks(lookAt))
+            same(listOf("list", "file.gz", "file"), server.asked.toList(), "double-gzip on .gz falls back to plain once")
         }
     },
 
@@ -454,7 +549,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             shows("on beta")
             same("an update is here for the next start", looks(2))
             // Also the app's own, so that no script can keep a phone from it.
-            same(listOf("beta.next", "beta.list", "main.next", "main.list", "file"), server.asked.toList(), "the first look in another channel")
+            same(listOf("beta.next", "beta.list", "main.next", "main.list", "file.gz"), server.asked.toList(), "the first look in another channel")
             restart()
             good("Two 0", 2)
             // From the disk.

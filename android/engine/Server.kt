@@ -4,7 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.NoRouteToHostException
@@ -15,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipException
 import kotlin.concurrent.withLock
 
 /**
@@ -360,6 +363,24 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         else -> UpdateState.Failed(4, why)
     }
 
+    /** Counts wire bytes read from an underlying stream so a corrupt `.gz` can be told from a cut connection. */
+    private class CountingStream(input: InputStream) : FilterInputStream(input) {
+        var read = 0L
+            private set
+
+        override fun read(): Int {
+            val byte = super.read()
+            if (byte >= 0) read += 1
+            return byte
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val count = super.read(buffer, offset, length)
+            if (count > 0) read += count
+            return count
+        }
+    }
+
     /** Asks the server for one file, and says whether it has it. */
     private fun get(want: Want, piece: (Long, ByteArray, Int) -> Unit): Boolean {
         val connection = URL(address + want.path).openConnection() as HttpURLConnection
@@ -369,39 +390,63 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             connection.useCaches = false
             // The page of a hotel's network, or another server than the one that the app was built for.
             connection.instanceFollowRedirects = false
-            // A whole file may come packed, and is unpacked here. The places in a packed one are others, so the rest of a file that broke off comes
-            // plain. Without this line Android would unpack on its own, and nobody could tell.
-            val packs = want.from == 0L && want.path.startsWith("files/")
+            val isFile = want.path.startsWith("files/")
+            val isPackedFile = isFile && want.path.endsWith(".gz")
+            // A pre-packed `.gz` comes as raw bytes (`identity`) and is unpacked here; a whole plain file may still come gzipped.
+            // Resumed downloads (`from > 0`) always come plain so offsets match the bytes on disk.
+            val packs = want.from == 0L && isFile && !isPackedFile
             connection.setRequestProperty("Accept-Encoding", if (packs) "gzip" else "identity")
             // Android's own would tell the phone's model.
             connection.setRequestProperty("User-Agent", "drip")
             if (want.from > 0) connection.setRequestProperty("Range", "bytes=${want.from}-")
             val code = connection.responseCode
             var at = when {
-                code == 200 -> 0
+                code == 200 -> 0L
                 code == 206 && connection.getHeaderField("Content-Range").orEmpty().startsWith("bytes ${want.from}-") -> want.from
                 // A bucket says 403 when it hasn't something, unless one may ask it for all names.
-                want.spare && code in 400..599 || code == 404 && !want.path.startsWith("files/") -> {
+                want.spare && code in 400..599 || code == 404 && !isFile -> {
                     // A connection is only used again when all of its answer was read, and the next question comes at once.
                     connection.errorStream?.use { page -> repeat(4) { if (page.read(ByteArray(1024)) < 0) return false } }
                     return false
                 }
                 else -> throw IOException("the server said $code")
             }
-            val packed = when (val how = connection.contentEncoding?.lowercase()) {
+            val headerPacked = when (val how = connection.contentEncoding?.lowercase()) {
                 null, "identity" -> false
-                "gzip" -> packs || throw IOException("the server packed what was asked for plain")
-                else -> throw IOException("the server packed it as $how")
+                "gzip" -> when {
+                    // Never accept `Content-Encoding: gzip` on a `.gz` URL; fall back to the plain file once.
+                    isPackedFile -> return false
+                    packs -> true
+                    else -> throw IOException("the server packed what was asked for plain")
+                }
+                else -> if (isPackedFile) return false else throw IOException("the server packed it as $how")
             }
+            val unpack = isPackedFile || headerPacked
+            val expectedWire = connection.contentLengthLong
             val end = want.from + want.most
             val bytes = ByteArray(1 shl 16)
-            connection.inputStream.let { if (packed) GZIPInputStream(it, 1 shl 15) else it }.use {
-                while (at < end) {
-                    val count = it.read(bytes, 0, minOf(bytes.size.toLong(), end - at).toInt())
-                    if (count < 0) break
-                    piece(at, bytes, count)
-                    at += count
+            val counting = if (isPackedFile) CountingStream(connection.inputStream) else null
+            try {
+                val input = (counting ?: connection.inputStream).let { if (unpack) GZIPInputStream(it, 1 shl 15) else it }
+                input.use {
+                    while (at < end) {
+                        val count = it.read(bytes, 0, minOf(bytes.size.toLong(), end - at).toInt())
+                        if (count < 0) break
+                        piece(at, bytes, count)
+                        at += count
+                    }
+                    // Stop any gzip bomb strictly at the signed file size.
+                    if (unpack && at == end && it.read() >= 0) {
+                        if (isPackedFile) return false
+                        throw IOException("the file is larger than the list says")
+                    }
                 }
+            } catch (error: IOException) {
+                // Corrupt or complete-but-truncated `.gz` falls back to plain once; a cut transfer fails so the next look resumes plain.
+                if (isPackedFile && (error is ZipException || expectedWire >= 0 && counting!!.read == expectedWire)) {
+                    return false
+                }
+                throw error
             }
             return true
         } finally {

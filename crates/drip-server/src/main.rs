@@ -4,9 +4,10 @@ use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use drip_engine::release::{MAX_FILE, Name, sha256};
 use drip_server::{
-    Book, Logins, OPEN, PruneOptions, Settings, Store, clock, is_app, new, open, prune, shown_span,
-    span, start,
+    Book, Logins, OPEN, PruneOptions, Settings, Store, clock, is_app, new, open, pack, prune,
+    shown_span, span, start,
 };
 
 const USAGE: &str = "\
@@ -129,12 +130,38 @@ fn check(home: &Path) -> Result<(), String> {
             bad.push(OPEN.into());
         }
     }
-    check_names(&**store, "files", &mut bad)?;
+    check_files(&**store, &mut bad)?;
     if bad.is_empty() {
         println!("Nothing is damaged");
         return Ok(());
     }
     Err(bad.join("\n"))
+}
+
+/// Checks `files/`: plain `<sha256>` and pre-packed `<sha256>.gz`. Either alone is valid.
+fn check_files(store: &dyn Store, bad: &mut Vec<String>) -> Result<(), String> {
+    let names = store.list("files").map_err(|error| at("files", error))?;
+    for some in names.chunks(64) {
+        let paths: Vec<String> = some.iter().map(|it| format!("files/{it}")).collect();
+        let all = store.read_all(&paths).map_err(|error| at("files", error))?;
+        for (name, bytes) in some.iter().zip(all) {
+            let good = match (name.strip_suffix(".gz"), bytes) {
+                (Some(stem), Some(packed)) => Name::read(stem).is_some_and(|hash| {
+                    pack::gunzip(&packed, MAX_FILE as usize)
+                        .ok()
+                        .is_some_and(|plain| sha256(&plain) == hash)
+                }),
+                (None, Some(plain)) => Name::read(name).is_some_and(|hash| sha256(&plain) == hash),
+                (_, None) => false,
+            };
+            if !good {
+                bad.push(format!(
+                    "{name} is damaged. Whoever has the release sends it again with `drip sync`"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The files of a folder whose names are the SHA-256 of what they hold.

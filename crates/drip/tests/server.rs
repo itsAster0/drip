@@ -1262,7 +1262,20 @@ fn sync_handles_pruned_old_modules_without_failing() {
     }
 
     let store_files = place.folder.join("home/store/files");
-    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 5);
+    let count_files = || {
+        let mut plain = 0usize;
+        let mut packed = 0usize;
+        for entry in std::fs::read_dir(&store_files).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if name.ends_with(".gz") {
+                packed += 1;
+            } else {
+                plain += 1;
+            }
+        }
+        (plain, packed)
+    };
+    assert_eq!(count_files(), (5, 5));
 
     // Backdate every module on the server so releases 2 and 3 can be pruned.
     let old = UNIX_EPOCH + Duration::from_secs(drip_server::clock() - 40 * 86_400);
@@ -1293,12 +1306,12 @@ fn sync_handles_pruned_old_modules_without_failing() {
     assert_eq!(plan.remove.len(), 2, "{:?}", plan.remove);
     let done = drip_server::prune::apply(&folder, &plan, &move || future_now).unwrap();
     assert_eq!(done.removed, 2);
-    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 3);
+    assert_eq!(count_files(), (3, 3));
 
     // Ann (who still has all 5 modules locally) runs `drip sync`: succeeds and does NOT bring back pruned modules.
     let text = ann.good(SYNC);
     assert_eq!(text, "Everything is here and there\n");
-    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 3);
+    assert_eq!(count_files(), (3, 3));
 
     // Ben (fresh clone with keys, no local releases) runs `drip sync`: succeeds and skips the 2 pruned modules.
     let ben = place.with_login("Ben");
@@ -1317,7 +1330,7 @@ fn sync_handles_pruned_old_modules_without_failing() {
         synced.contains("Skipped 2 pruned old modules\n"),
         "{synced}"
     );
-    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 3);
+    assert_eq!(count_files(), (3, 3));
 
     // Ben running `drip sync` again also succeeds cleanly.
     let again = ben.good(SYNC);
@@ -1326,5 +1339,5 @@ fn sync_handles_pruned_old_modules_without_failing() {
     // Ann running `drip sync --restore` uploads the 2 pruned modules back to the server.
     let restored = plain(&ann.good(&format!("{SYNC} --restore")), &place);
     assert_eq!(restored, "SERVER had lost 2 files, and has them again\n");
-    assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 5);
+    assert_eq!(count_files(), (5, 5));
 }

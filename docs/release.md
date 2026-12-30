@@ -184,6 +184,7 @@ them. A script can only [ask for more looks](#updates-from-a-script), so a broke
 |---|---|
 | `<short name of the build>/<turn of the first key>.list` | The newest release for such phones, signed |
 | `files/<SHA-256>` | A module |
+| `files/<SHA-256>.gz` | The same module packed once with `gzip`, when smaller |
 
 1. The list comes first, and is checked as a whole. A release that this build can't run costs nothing more.
 2. Then each missing file, one after the other. What comes is added to `<SHA-256>.part`. A phone that stops in the middle asks for the
@@ -206,7 +207,7 @@ The turn is in the name, so that a plain server still has the release with a new
 | The first look waits for the first screen, for up to 3 seconds. Not after a crash | What the app itself fetches first comes first |
 | Only 200 and 206 are good. 404 for the list means that there is nothing new, and for a file it's an error | A list that names a file which isn't there was copied to the server too early |
 | Another address in an answer is never followed | The network of a hotel answers like that, and the app should only ask the server that it was built for |
-| A whole file under `files/` may come packed with `gzip`, and is unpacked while it comes. Lists, and the rest of a file that broke off, always come plain | A module gets to about a third. What is on the disk is plain, so the rest is asked for by its place there, and the hash is that of the plain file |
+| A whole file under `files/` asks for `files/<SHA-256>.gz` first and falls back to plain `files/<SHA-256>` once on 403/404 or bad bytes, unpacking up to its signed size. Lists, and the rest of a file that broke off, always come plain | Static buckets and plain servers serve packed modules (~3× smaller) without running `drip-server`. What is on the disk is plain, so the rest is asked for by its place there, and the SHA-256 of the plain bytes decides |
 | It stops at `most` bytes, and 15 seconds without a byte end it | A bad server can't fill the phone, or keep a look open for ever by saying nothing |
 | Only `https`, except on the phone itself, for tests | The signature protects the release. This keeps others from seeing which app a phone has and which release it gets |
 | The server hears `drip` as the name of the client | Android's own name for it has the phone's model in it |

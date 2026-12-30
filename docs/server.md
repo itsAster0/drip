@@ -67,6 +67,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 | Path | Holds | Changes |
 |---|---|---|
 | `files/<SHA-256>` | A module | Never |
+| `files/<SHA-256>.gz` | The same module packed once with `gzip -9 -n`, when smaller | Never |
 | `apps/<app id>/log/<number>` | One change: who, when and what | Never |
 | `apps/<app id>/state` | All of the log joined | With each change |
 | `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
@@ -120,7 +121,7 @@ none", and the program doesn't start. Several programs may use one bucket at onc
 | Decision | Reason |
 |---|---|
 | `curl` makes the requests and the signature | It needs no crate, and `drip` uses it already. It was tried with `curl` 8.5, and needs 7.75 or later |
-| `gzip` packs the files for phones that ask for it, and the last 8 stay packed in memory | It needs no crate either. A module of 2.8 MB takes a second, once, and gets to 0.8 MB. Without the program they go out plain. Neither does a [bucket that phones read](#phones-without-the-program) pack anything |
+| `gzip` packs each module once when it is put on the server (`files/<SHA-256>.gz`), never for a request | It needs no crate either. A module of 2.8 MB gets to 0.8 MB once, and static buckets or caches serve `.gz` straight to phones while plain `files/<SHA-256>` keeps `Range` resume working |
 | The key is in `bucket.key`, and only its owner may read it. Otherwise the program doesn't start | It goes to `curl` over its input, never as an argument, because everybody on a computer can read those. No message has it |
 | A call is tried again once, but never the one that makes a new file | Its answer may be lost after it was done. Then the second try would find its own file, and say that somebody else was faster. The next `drip release` finds out. It's tried again only when nothing was sent, or the bucket says that it did nothing |
 | The program remembers the last state of each app, and asks the log each time whether it still counts | Otherwise each request would fetch `state` again. The last change proves it, so a wrong copy can't be used |
@@ -189,7 +190,7 @@ server {
   location ^~ /dashboard { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location = / { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location ~ ^/[^/]+\.[^/]+/counts$ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 4k; }
-  location ~ ^/files/[0-9a-f]+$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
+  location ~ ^/files/[0-9a-f]+(\.gz)?$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/[^/]+\.[^/]+/(switches|[^/]+/[0-9a-f]+/[0-9]+\.(list|next))$ {
     proxy_pass https://our-releases.s3.amazonaws.com$uri;
     proxy_ignore_headers Cache-Control;
@@ -543,7 +544,7 @@ the phone undoes a release that shows nothing. A server with other settings can 
 
 ## Pruning old modules
 
-`drip-server prune <folder> [--keep 10] [--older-than 30d] [--try] [--yes]` removes old unreferenced modules from `files/`, for a folder store or a bucket.
+`drip-server prune <folder> [--keep 10] [--older-than 30d] [--try] [--yes]` removes old unreferenced modules from `files/` (both plain `files/<sha256>` and its paired `files/<sha256>.gz` together), for a folder store or a bucket.
 
 Before deleting anything, it reads every app in `apps/` and keeps every module needed by:
 

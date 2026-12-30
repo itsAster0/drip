@@ -20,6 +20,17 @@ fn set_folder_mtime(folder: &Path, rel: &str, at: u64) {
         .unwrap();
 }
 
+fn set_module_mtime(folder: &Path, name: Name, at: u64) {
+    let plain = format!("files/{name}");
+    if folder.join(&plain).exists() {
+        set_folder_mtime(folder, &plain, at);
+    }
+    let gz = format!("files/{name}.gz");
+    if folder.join(&gz).exists() {
+        set_folder_mtime(folder, &gz, at);
+    }
+}
+
 fn backdate_all_files(folder: &Path, at: u64) {
     for entry in std::fs::read_dir(folder.join("files")).unwrap() {
         let entry = entry.unwrap();
@@ -308,13 +319,13 @@ fn prune_spares_recent_unreferenced_uploads_inside_grace_window() {
     let fresh = module(701);
     let fresh_name = sha256(&fresh);
     keeper.put(APP, Part::File(fresh_name), &fresh).unwrap();
-    set_folder_mtime(&temp.0, &format!("files/{fresh_name}"), now - 1_800);
+    set_module_mtime(&temp.0, fresh_name, now - 1_800);
 
     // 2. Future timestamp (clock skew) -> MUST be spared.
     let skewed = module(702);
     let skewed_name = sha256(&skewed);
     keeper.put(APP, Part::File(skewed_name), &skewed).unwrap();
-    set_folder_mtime(&temp.0, &format!("files/{skewed_name}"), now + 300);
+    set_module_mtime(&temp.0, skewed_name, now + 300);
 
     // 3. 2 hours old -> spared when older_than = 1d, removed when older_than = 1h (GRACE).
     let two_hours = module(703);
@@ -322,7 +333,7 @@ fn prune_spares_recent_unreferenced_uploads_inside_grace_window() {
     keeper
         .put(APP, Part::File(two_hours_name), &two_hours)
         .unwrap();
-    set_folder_mtime(&temp.0, &format!("files/{two_hours_name}"), now - 7_200);
+    set_module_mtime(&temp.0, two_hours_name, now - 7_200);
 
     let plan_day = prune::plan(
         &*keeper.store,
@@ -717,6 +728,7 @@ fn bucket_release_touches_only_when_older_than_twelve_hours() {
     let m1 = p1.list.files[0].name;
     send_for_app(&keeper, APP, &p1);
     let m1_put = format!("/files/{m1}");
+    let m1_gz_put = format!("/files/{m1}.gz");
 
     // Release 2 right after (10s later) reuses M1: must NOT PUT M1 again in either `lacks` or `take`.
     let soon = start_time + 10;
@@ -737,11 +749,16 @@ fn bucket_release_touches_only_when_older_than_twelve_hours() {
         .iter()
         .filter(|req| req.starts_with("PUT ") && req.ends_with(&m1_put))
         .count();
+    let gz_puts_soon = asked_soon
+        .iter()
+        .filter(|req| req.starts_with("PUT ") && req.ends_with(&m1_gz_put))
+        .count();
     let lists_soon = asked_soon
         .iter()
         .filter(|req| req.contains("list-type=2") && req.contains(&m1.to_string()))
         .count();
     assert_eq!(puts_soon, 0, "fresh module was put again: {asked_soon:?}");
+    assert_eq!(gz_puts_soon, 0, "fresh .gz was put again: {asked_soon:?}");
     assert_eq!(
         lists_soon, 0,
         "date should come from GET Last-Modified, not extra list calls: {asked_soon:?}"
@@ -766,6 +783,10 @@ fn bucket_release_touches_only_when_older_than_twelve_hours() {
         .iter()
         .filter(|req| req.starts_with("PUT ") && req.ends_with(&m1_put))
         .count();
+    let gz_puts_later = asked_later
+        .iter()
+        .filter(|req| req.starts_with("PUT ") && req.ends_with(&m1_gz_put))
+        .count();
     let lists_later = asked_later
         .iter()
         .filter(|req| req.contains("list-type=2") && req.contains(&m1.to_string()))
@@ -773,6 +794,10 @@ fn bucket_release_touches_only_when_older_than_twelve_hours() {
     assert_eq!(
         puts_later, 1,
         "13h-old module must be put again once: {asked_later:?}"
+    );
+    assert_eq!(
+        gz_puts_later, 1,
+        "13h-old .gz must be put again once together with plain: {asked_later:?}"
     );
     assert_eq!(
         lists_later, 0,
@@ -1101,4 +1126,148 @@ fn prune_detects_release_landing_between_date_check_and_removal() {
     assert!(err.contains(APP), "{err}");
     assert!(err.contains("release 4"), "{err}");
     assert!(err.contains("drip sync"), "{err}");
+}
+
+#[test]
+fn prune_keeps_removes_and_refreshes_gz_together_with_plain() {
+    let temp = Temp::new("prune-gz");
+    let now = clock();
+    let old_time = now - 60 * 86_400;
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || old_time),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+
+    let mut hashes = BTreeMap::new();
+    for number in 1..=3 {
+        let parcel = make_for_app(
+            &dev,
+            APP,
+            &state(&keeper),
+            number,
+            number as i64,
+            old_time,
+            None,
+        );
+        hashes.insert(number, parcel.list.files[0].name);
+        send_for_app(&keeper, APP, &parcel);
+    }
+    // Every module has both plain and `.gz` on disk.
+    for hash in hashes.values() {
+        assert!(
+            keeper
+                .store
+                .read(&format!("files/{hash}"))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            keeper
+                .store
+                .read(&format!("files/{hash}.gz"))
+                .unwrap()
+                .is_some()
+        );
+    }
+    backdate_all_files(&temp.0, old_time);
+
+    let options = PruneOptions {
+        keep: 1,
+        older_than: 30 * 86_400,
+    };
+
+    // Unrecognized `.gz` name still aborts prune.
+    keeper
+        .store
+        .replace("files/not-a-hash.gz", b"stray")
+        .unwrap();
+    assert!(
+        prune::plan(&*keeper.store, options, now)
+            .unwrap_err()
+            .contains("Unrecognized file")
+    );
+    keeper.store.remove("files/not-a-hash.gz").unwrap();
+
+    // If `.gz` is fresh while plain is old (or vice versa), BOTH are spared together.
+    let m2 = hashes[&2];
+    set_folder_mtime(&temp.0, &format!("files/{m2}.gz"), now - 100);
+    let plan_spared = prune::plan(&*keeper.store, options, now).unwrap();
+    assert!(plan_spared.remove.is_empty());
+    assert_eq!(plan_spared.recent_files, 1);
+
+    // Backdate `.gz` too -> both plain and `.gz` of release 2 are removed together; pinned releases 1 and 3 keep both.
+    set_folder_mtime(&temp.0, &format!("files/{m2}.gz"), old_time);
+    let plan = prune::plan(&*keeper.store, options, now).unwrap();
+    assert_eq!(plan.remove.len(), 1);
+    assert_eq!(plan.remove[0].path, format!("files/{m2}"));
+    assert_eq!(
+        plan.remove[0].packed.as_deref(),
+        Some(format!("files/{m2}.gz").as_str())
+    );
+    let done = prune::apply(&*keeper.store, &plan, &move || now).unwrap();
+    assert_eq!(done.removed, 1);
+    assert_eq!(done.freed_bytes, plan.remove_bytes());
+    assert!(keeper.store.read(&format!("files/{m2}")).unwrap().is_none());
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{m2}.gz"))
+            .unwrap()
+            .is_none()
+    );
+    for kept in [1, 3] {
+        let h = hashes[&kept];
+        assert!(keeper.store.read(&format!("files/{h}")).unwrap().is_some());
+        assert!(
+            keeper
+                .store
+                .read(&format!("files/{h}.gz"))
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    // A `.gz` alone and a plain file alone are NOT errors (kept if pinned, pruned if unpinned & old).
+    let solo_gz_hash = sha256(b"solo gz payload");
+    keeper
+        .store
+        .replace(&format!("files/{solo_gz_hash}.gz"), b"packed")
+        .unwrap();
+    set_folder_mtime(&temp.0, &format!("files/{solo_gz_hash}.gz"), old_time);
+    let solo_plain_hash = sha256(b"solo plain payload");
+    keeper
+        .store
+        .replace(&format!("files/{solo_plain_hash}"), b"solo plain payload")
+        .unwrap();
+    set_folder_mtime(&temp.0, &format!("files/{solo_plain_hash}"), old_time);
+    // Also remove `.gz` from pinned release 3 so pinned plain-alone is tested.
+    keeper
+        .store
+        .remove(&format!("files/{}.gz", hashes[&3]))
+        .unwrap();
+    let plan_solo = prune::plan(&*keeper.store, options, now).unwrap();
+    assert_eq!(plan_solo.remove.len(), 2);
+    let done_solo = prune::apply(&*keeper.store, &plan_solo, &move || now).unwrap();
+    assert_eq!(done_solo.removed, 2);
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{solo_gz_hash}.gz"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{solo_plain_hash}"))
+            .unwrap()
+            .is_none()
+    );
 }

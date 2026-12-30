@@ -157,13 +157,14 @@ fn prune_cli_try_prompts_and_yes() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Would remove 1 file, freeing "), "{text}");
     assert!(text.contains("nothing was removed"), "{text}");
-    assert_eq!(std::fs::read_dir(&files_dir).unwrap().count(), 3);
+    // Three releases, each with plain + `.gz`.
+    assert_eq!(std::fs::read_dir(&files_dir).unwrap().count(), 6);
 
     let out = run(&["prune", home_str, "--keep", "1", "--older-than", "1d"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("add `--yes`"), "{err}");
-    assert_eq!(std::fs::read_dir(&files_dir).unwrap().count(), 3);
+    assert_eq!(std::fs::read_dir(&files_dir).unwrap().count(), 6);
 
     let out = run(&[
         "prune",
@@ -181,7 +182,8 @@ fn prune_cli_try_prompts_and_yes() {
     );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Removed 1 file, freed "), "{text}");
-    assert_eq!(std::fs::read_dir(&files_dir).unwrap().count(), 2);
+    // Both plain and `.gz` of the pruned module were removed.
+    assert_eq!(std::fs::read_dir(&files_dir).unwrap().count(), 4);
 
     let out = run(&["prune", home_str, "--keep", "1", "--older-than", "1d"]);
     assert!(
@@ -191,6 +193,40 @@ fn prune_cli_try_prompts_and_yes() {
     );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Nothing to remove"), "{text}");
+
+    // `drip-server check` accepts valid `.gz`, plain alone, and `.gz` alone, and flags damaged `.gz`.
+    let out = run(&["check", home_str]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let gz_file = std::fs::read_dir(&files_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "gz"))
+        .unwrap();
+    let plain_file = gz_file.with_extension("");
+    let saved_plain = std::fs::read(&plain_file).unwrap();
+    // `.gz` alone is valid.
+    std::fs::remove_file(&plain_file).unwrap();
+    assert!(run(&["check", home_str]).status.success());
+    std::fs::write(&plain_file, &saved_plain).unwrap();
+    // Plain alone is valid.
+    let saved_gz = std::fs::read(&gz_file).unwrap();
+    std::fs::remove_file(&gz_file).unwrap();
+    assert!(run(&["check", home_str]).status.success());
+    // Damaged `.gz` is reported by `drip-server check`.
+    std::fs::write(&gz_file, b"corrupt gz").unwrap();
+    let out = run(&["check", home_str]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("is damaged"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(&gz_file, &saved_gz).unwrap();
+    assert!(run(&["check", home_str]).status.success());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

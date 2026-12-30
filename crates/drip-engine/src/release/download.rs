@@ -19,6 +19,11 @@ pub fn file_path(name: Name) -> String {
     format!("files/{name}")
 }
 
+/// Where the pre-packed `gzip` copy of a release file is on the server.
+pub fn packed_file_path(name: Name) -> String {
+    format!("files/{name}.gz")
+}
+
 /// For an app whose server has channels, as `docs/server.md` describes them. The files are in `<app>/<channel>/` there.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Channels {
@@ -94,6 +99,10 @@ pub struct Download {
     why: Option<Error>,
     /// What is still missing. The last one is on its way. Nothing before the lists are here.
     files: Option<Vec<File>>,
+    /// The request in flight is for the pre-packed `.gz` copy of the current file.
+    trying_packed: bool,
+    /// The current file already tried its `.gz` copy, so a fallback asks for plain once.
+    tried_packed: bool,
     /// The bytes of all files that were missing, of those that are whole by now, and of the one on its way.
     total: u64,
     done: u64,
@@ -140,6 +149,8 @@ impl Download {
             best: None,
             why: None,
             files: None,
+            trying_packed: false,
+            tried_packed: false,
             total: 0,
             done: 0,
             current: 0,
@@ -195,19 +206,39 @@ impl Download {
             self.compare(releases);
             return self.next_list(releases);
         };
-        let file = files.last().ok_or(Error::NotWanted)?;
+        let file = files.last().cloned().ok_or(Error::NotWanted)?;
         let size = u64::from(file.size);
-        releases.whole(file)?;
-        files.pop();
-        self.done += size;
-        self.current = 0;
-        self.next_file(releases)
+        match releases.whole(&file) {
+            Ok(()) => {
+                files.pop();
+                self.trying_packed = false;
+                self.tried_packed = false;
+                self.done += size;
+                self.current = 0;
+                self.next_file(releases)
+            }
+            // A broken or wrong `.gz` falls back to the plain file once, never looping.
+            Err(Error::Damaged | Error::Missing(_)) if self.trying_packed => {
+                releases.abandon_part(&file);
+                self.trying_packed = false;
+                self.current = 0;
+                self.next_file(releases)
+            }
+            Err(error) => Err(error),
+        }
     }
 
-    /// The server hasn't the list that was asked for.
+    /// The server hasn't the list or pre-packed file that was asked for.
     pub fn missing(&mut self, releases: &mut Releases) -> Result<Next, Error> {
-        if self.files.is_some() {
-            return Err(Error::NotWanted);
+        if let Some(files) = &self.files {
+            if !self.trying_packed {
+                return Err(Error::NotWanted);
+            }
+            let file = files.last().cloned().ok_or(Error::NotWanted)?;
+            releases.abandon_part(&file);
+            self.trying_packed = false;
+            self.current = 0;
+            return self.next_file(releases);
         }
         self.places.pop();
         self.next_list(releases)
@@ -278,6 +309,17 @@ impl Download {
         };
         let from = releases.begun(file);
         self.current = from;
+        if from == 0 && !self.tried_packed {
+            self.trying_packed = true;
+            self.tried_packed = true;
+            return Ok(Next::Get(Want {
+                path: packed_file_path(file.name),
+                from: 0,
+                most: u64::from(file.size),
+                spare: true,
+            }));
+        }
+        self.trying_packed = false;
         Ok(Next::Get(Want {
             path: file_path(file.name),
             from,
@@ -626,11 +668,11 @@ mod tests {
         let first_bytes = new
             .files
             .iter()
-            .find(|bytes| file_path(sha256(bytes)) == first.path)
+            .find(|bytes| packed_file_path(sha256(bytes)) == first.path)
             .unwrap();
         download.piece(&mut releases, 0, &first_bytes[..5]).unwrap();
         assert_eq!(download.progress(), (5, 30));
-        // Cut off and resume on a fresh Download.
+        // Cut off and resume on a fresh Download: resumed files always ask for the plain path.
         let (mut download, _) = Download::new(&releases, None);
         download
             .piece(&mut releases, 0, &signed(&new.list))
@@ -639,7 +681,9 @@ mod tests {
             Next::Get(want) => want,
             other => panic!("expected resumed file, got {other:?}"),
         };
+        assert_eq!(resumed.path, file_path(sha256(first_bytes)));
         assert_eq!(resumed.from, 5);
+        assert!(!resumed.spare);
         assert_eq!(download.progress(), (5, 30));
         download.piece(&mut releases, 5, &first_bytes[5..]).unwrap();
         let done_first = first_bytes.len() as u64;
@@ -651,7 +695,7 @@ mod tests {
         let second_bytes = new
             .files
             .iter()
-            .find(|bytes| file_path(sha256(bytes)) == second.path)
+            .find(|bytes| packed_file_path(sha256(bytes)) == second.path)
             .unwrap();
         download.piece(&mut releases, 0, second_bytes).unwrap();
         assert_eq!(download.progress(), (30, 30));
@@ -1035,5 +1079,136 @@ mod tests {
         server.files.insert(path, next);
         assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
         assert_eq!(ready(&releases), Some(4));
+    }
+
+    #[test]
+    fn gz_file_falls_back_to_plain_on_404_and_resumes_plain() {
+        let new = release(4, &["the module bytes that resume"]);
+        let file = new.list.files[0];
+        let gz_path = packed_file_path(file.name);
+        let plain_path = file_path(file.name);
+
+        // 1. Missing `.gz` (404/403) falls back to plain once and finishes.
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let first = match download.ended(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!((&first.path, first.from, first.spare), (&gz_path, 0, true));
+        assert_eq!(first.most, u64::from(file.size));
+        let fallback = match download.missing(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain fallback, got {other:?}"),
+        };
+        assert_eq!(
+            (&fallback.path, fallback.from, fallback.spare),
+            (&plain_path, 0, false)
+        );
+        // Plain missing is an error, never a loop.
+        assert_eq!(download.missing(&mut releases), Err(Error::NotWanted));
+        download.piece(&mut releases, 0, &new.files[0]).unwrap();
+        assert_eq!(download.ended(&mut releases), Ok(Next::Ready));
+
+        // 2. Wrong bytes from `.gz` fall back to plain once; wrong plain fails cleanly without looping.
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let first = match download.ended(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!(first.path, gz_path);
+        let wrong = vec![b'X'; new.files[0].len()];
+        download.piece(&mut releases, 0, &wrong).unwrap();
+        let fallback = match download.ended(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain fallback after damaged .gz, got {other:?}"),
+        };
+        assert_eq!(
+            (&fallback.path, fallback.from, fallback.spare),
+            (&plain_path, 0, false)
+        );
+        download.piece(&mut releases, 0, &wrong).unwrap();
+        assert_eq!(download.ended(&mut releases), Err(Error::Damaged));
+
+        // 3. A cut `.gz` download that wrote partial plain bytes resumes from the plain file with `Range`.
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let first = match download.ended(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!(first.path, gz_path);
+        download
+            .piece(&mut releases, 0, &new.files[0][..10])
+            .unwrap();
+        // Look ends because connection broke; next look resumes plain at offset 10.
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let resumed = match download.ended(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain resume, got {other:?}"),
+        };
+        assert_eq!(
+            (&resumed.path, resumed.from, resumed.spare),
+            (&plain_path, 10, false)
+        );
+        assert_eq!(resumed.most, u64::from(file.size) - 10);
+        download
+            .piece(&mut releases, 10, &new.files[0][10..])
+            .unwrap();
+        assert_eq!(download.ended(&mut releases), Ok(Next::Ready));
+    }
+
+    #[test]
+    fn gzip_bomb_stops_at_signed_file_size() {
+        let new = release(4, &["signed payload"]);
+        let file = new.list.files[0];
+        let plain_path = file_path(file.name);
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let want = match download.ended(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!(want.path, packed_file_path(file.name));
+        assert_eq!(want.most, u64::from(file.size));
+        // Hostile unpacked stream trying to push one byte past the signed size is refused.
+        let oversized = vec![0u8; file.size as usize + 1];
+        assert_eq!(
+            download.piece(&mut releases, 0, &oversized),
+            Err(Error::NotWanted)
+        );
+        // Even if partial bytes arrived before the bomb was detected, falling back abandons `.part`
+        // and starts the plain file cleanly at offset 0.
+        download.piece(&mut releases, 0, &[0u8; 4]).unwrap();
+        assert_eq!(
+            download.piece(&mut releases, 4, &vec![0u8; file.size as usize]),
+            Err(Error::NotWanted)
+        );
+        let fallback = match download.missing(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain fallback, got {other:?}"),
+        };
+        assert_eq!(
+            (&fallback.path, fallback.from, fallback.spare),
+            (&plain_path, 0, false)
+        );
+        download.piece(&mut releases, 0, &new.files[0]).unwrap();
+        assert_eq!(download.ended(&mut releases), Ok(Next::Ready));
     }
 }

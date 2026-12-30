@@ -8,7 +8,7 @@ mod dashboard;
 mod guard;
 mod http;
 mod keeper;
-mod pack;
+pub mod pack;
 pub mod prune;
 mod settings;
 mod state;
@@ -33,7 +33,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use drip_engine::release::{Key, MAX_FILE, Name};
+use drip_engine::release::{Key, MAX_FILE, Name, packed_file_path};
 use drip_release::{MAX_SLIP, permission, signed_by, when};
 use http::{Answer, Connection, Head};
 use keeper::Done;
@@ -93,7 +93,6 @@ struct Server {
     watches: watch::Watches,
     counts: counts::Counts,
     keeper: Keeper,
-    packed: pack::Packed,
     logins: Logins,
     settings: Settings,
     /// How many requests are here.
@@ -156,7 +155,6 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
         watches: watch::Watches::default(),
         counts: counts::Counts::default(),
         keeper,
-        packed: pack::Packed::default(),
         logins,
         settings,
         busy: AtomicUsize::new(0),
@@ -467,29 +465,57 @@ impl Server {
     }
 
     fn file(&self, head: &Head, name: &str) -> Result<Answer, Stop> {
-        let name = Name::read(name).ok_or(404)?;
+        // Pre-packed `.gz` is served straight from the store without `Content-Encoding: gzip`,
+        // and never packed on the fly for a request.
+        if let Some(stem) = name.strip_suffix(".gz") {
+            let hash = Name::read(stem).ok_or(404)?;
+            let body = self
+                .keeper
+                .store
+                .read(&packed_file_path(hash))
+                .map_err(Trouble::Disk)?
+                .ok_or(404)?;
+            return Ok(Answer {
+                status: 200,
+                body,
+                forever: true,
+                packed: false,
+                from: head.from,
+                headers: None,
+            });
+        }
+        let hash = Name::read(name).ok_or(404)?;
+        // The places in a packed file are others, so the rest of one always comes plain.
+        if head.unpacks
+            && head.from == 0
+            && let Some(packed) = self
+                .keeper
+                .store
+                .read(&packed_file_path(hash))
+                .map_err(Trouble::Disk)?
+        {
+            return Ok(Answer {
+                status: 200,
+                body: packed,
+                forever: true,
+                packed: true,
+                from: 0,
+                headers: None,
+            });
+        }
         // No app has to be named, because a module is under its own hash.
-        let read = || {
-            let file = self.keeper.part("", Part::File(name));
-            file.map_err(|why| match why {
+        let body = self
+            .keeper
+            .part("", Part::File(hash))
+            .map_err(|why| match why {
                 Trouble::Missing(_) => Stop::from(404),
                 other => other.into(),
-            })
-        };
-        // The places in a packed file are others, so the rest of one always comes plain.
-        let file = if head.unpacks && head.from == 0 {
-            let hex = head.path.last().map_or("", String::as_str);
-            self.packed.get(hex, read, |why| self.say(why))?
-        } else {
-            Err(read()?)
-        };
-        let packed = file.is_ok();
-        let (Ok(body) | Err(body)) = file;
+            })?;
         Ok(Answer {
             status: 200,
             body,
             forever: true,
-            packed,
+            packed: false,
             from: head.from,
             headers: None,
         })

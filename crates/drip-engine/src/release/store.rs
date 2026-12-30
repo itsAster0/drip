@@ -523,6 +523,14 @@ impl Releases {
         Ok(())
     }
 
+    /// Discards any partial download for `file`, such as after a broken `.gz` falls back to plain.
+    pub(super) fn abandon_part(&mut self, file: &File) {
+        let _ = self.disk.remove(&part_file(file.name));
+        if let Some(coming) = &mut self.coming {
+            coming.part = None;
+        }
+    }
+
     /// Checks a file that came in pieces.
     pub(super) fn whole(&mut self, file: &File) -> Result<(), Error> {
         let name = part_file(file.name);
