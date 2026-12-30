@@ -149,7 +149,11 @@ impl Running {
         }
         let mut modules = vec![inside.module];
         if let Some(Release { list, files }) = release {
-            (number, made_for, modules) = (list.number, list.made_for, files);
+            number = list.number;
+            made_for = list.made_for;
+            if !list.to_app {
+                modules = files;
+            }
         }
         let is_new = releases.is_new();
         let undone = releases.undone();
@@ -1969,5 +1973,65 @@ mod tests {
         });
         assert_eq!(ended, Ok(()));
         assert!(!test.releases.is_empty() && test.releases.iter().all(|&it| it == (2, false)));
+    }
+
+    #[test]
+    fn to_app_runs_inside_module_with_new_release_number_and_zero_downloads() {
+        let place = Place::new("to-app");
+        let code = |word: &str| {
+            format!(
+                r#"
+                saved visits = 0
+                screen Home() {{ text("{word} {{visits}}") }}
+                fn main() {{
+                  visits += 1
+                  open(Home())
+                }}
+                "#
+            )
+        };
+        let app = release(1, &code("one"));
+        let two = release(2, &code("two"));
+        let four = release(4, &code("four"));
+        place.shows(&app, "one 1");
+        assert_eq!(place.brings_ready(&two).number, 2);
+        place.shows(&app, "two 2");
+
+        // Release 3 is `to_app`: empty `files` and `gone`, same `made_for`.
+        let mut list = app.0.clone();
+        list.number = 3;
+        list.to_app = true;
+        list.files.clear();
+        list.gone.clear();
+        let bytes = list.encode().unwrap();
+        let signed_bytes = join(&sign(&bytes), &bytes);
+
+        let (look_id, wants) = look(&place.releases(), None).unwrap();
+        let Wants::Get { want, .. } = wants else {
+            panic!("expected list request, got {wants:?}");
+        };
+        assert_eq!(want.path, list_path(&list.made_for, 0));
+        piece(&place.releases(), look_id, 0, &signed_bytes).unwrap();
+        // Zero file requests: immediately Ready!
+        let next = came(&place.releases(), look_id, true).unwrap();
+        match next {
+            Wants::Ready(ready) => assert_eq!(ready.number, 3),
+            other => panic!("expected Ready without file download, got {other:?}"),
+        }
+
+        // Next start runs the inside module ("one") under release number 3 and reads saved `visits`.
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "one 3");
+            sees(screens, "good");
+        });
+        assert_eq!(
+            (ended, test.releases, test.troubles),
+            (Ok(()), vec![(3, true), (3, false)], vec![])
+        );
+
+        // Older release 2 is refused, while release 4 goes forward as usual.
+        assert_eq!(place.brings(&two), Ok(Wants::Nothing));
+        assert_eq!(place.brings_ready(&four).number, 4);
+        place.shows(&app, "four 4");
     }
 }

@@ -1924,3 +1924,307 @@ fn power_loss_around_run_marker_never_loops() {
         }
     }
 }
+
+/// A `to_app` release for the sample build (runs the module inside the app, zero files).
+fn to_app_release(number: u64) -> Release {
+    let mut list = sample();
+    list.number = number;
+    list.to_app = true;
+    list.files.clear();
+    list.gone.clear();
+    Release {
+        list,
+        files: vec![],
+    }
+}
+
+#[test]
+fn to_app_list_runs_inside_module_with_zero_downloads_and_advances_least() {
+    let disk = Pretend::new(1);
+    let four = release(4, &["four"]);
+    download(&mut start(&disk, sample()).0, &four).unwrap();
+    let (mut releases, running) = run(&disk);
+    assert_eq!(running, Some(four.clone()));
+
+    let five = to_app_release(5);
+    assert_eq!(download(&mut releases, &five), Ok(0));
+    assert_eq!(releases.ready().map(|it| it.number), Some(5));
+
+    let (mut releases, running) = start(&disk, sample());
+    assert_eq!(running, Some(five.clone()));
+    assert!(releases.is_new());
+    releases.shown().unwrap();
+    assert!(!releases.is_new());
+    releases.went_well().unwrap();
+    assert_eq!(releases.gone(), BTreeSet::new());
+
+    // `least` is now 5: `four` is still `before` (`Here`), any other release 4 is `Older`,
+    // replayed 5 is `Here`, and release 6 goes forward.
+    assert_eq!(releases.offer(&signed(&four.list)), Err(Error::Here));
+    assert_eq!(
+        releases.offer(&signed(&release(4, &["other"]).list)),
+        Err(Error::Older { offered: 4, has: 5 })
+    );
+    assert_eq!(releases.offer(&signed(&five.list)), Err(Error::Here));
+
+    let six = release(6, &["six"]);
+    assert_eq!(download(&mut releases, &six), Ok(1));
+    let (_, running) = run(&disk);
+    assert_eq!(running, Some(six));
+}
+
+#[test]
+fn to_app_list_still_checks_saved_types() {
+    let disk = Pretend::new(1);
+    let mut four = release(4, &["four"]);
+    // Drop a field without a default on `Course`, which is allowed going forward.
+    if let Some(Shape::Record(fields)) = four.list.types.get_mut("Course") {
+        fields.remove(0);
+    }
+    download(&mut start(&disk, sample()).0, &four).unwrap();
+    let (mut releases, _) = run(&disk);
+
+    // A `to_app` list that still claims `app.courses` with the missing field is refused on the phone.
+    let five = to_app_release(5);
+    assert!(matches!(
+        releases.offer(&signed(&five.list)),
+        Err(Error::Saved(_))
+    ));
+}
+
+#[test]
+fn to_app_list_with_files_is_refused() {
+    let disk = Pretend::new(1);
+    let (mut releases, _) = start(&disk, sample());
+
+    // Hostile: raw `DREL` v4 with `to_app = 1` and a file, validly signed.
+    let mut with_files = sample();
+    with_files.number = 4;
+    with_files.gone.clear();
+    let mut raw_files = with_files.encode().unwrap();
+    *raw_files.last_mut().unwrap() = 1;
+    let signed_files = join(&sign(&with_files.key.public, &raw_files), &raw_files);
+    assert!(matches!(releases.offer(&signed_files), Err(Error::List(_))));
+
+    // Hostile: raw `DREL` v4 with `to_app = 1` and `gone`, validly signed.
+    let mut with_gone = sample();
+    with_gone.number = 4;
+    with_gone.files.clear();
+    let mut raw_gone = with_gone.encode().unwrap();
+    *raw_gone.last_mut().unwrap() = 1;
+    let signed_gone = join(&sign(&with_gone.key.public, &raw_gone), &raw_gone);
+    assert!(matches!(releases.offer(&signed_gone), Err(Error::List(_))));
+
+    // Hostile: tampered byte, wrong app, wrong build, and old replay.
+    let five = to_app_release(5);
+    let mut tampered = signed(&five.list);
+    *tampered.last_mut().unwrap() ^= 1;
+    assert_eq!(releases.offer(&tampered), Err(Error::Signature));
+
+    let mut other_app = to_app_release(5);
+    other_app.list.app = "in.other".into();
+    assert_eq!(
+        releases.offer(&signed(&other_app.list)),
+        Err(Error::OtherApp("in.other".into()))
+    );
+
+    let mut other_build = to_app_release(5);
+    other_build.list.made_for = "0000000000000000".into();
+    assert_eq!(
+        releases.offer(&signed(&other_build.list)),
+        Err(Error::OtherBuild("0000000000000000".into()))
+    );
+
+    let old = to_app_release(3);
+    assert_eq!(
+        releases.offer(&signed(&old.list)),
+        Err(Error::Older { offered: 3, has: 3 })
+    );
+}
+
+#[test]
+fn to_app_new_store_build_wins_or_loses_like_any_release() {
+    let disk = Pretend::new(1);
+    let four = release(4, &["four"]);
+    let five = to_app_release(5);
+    download(&mut start(&disk, sample()).0, &four).unwrap();
+    download(&mut run(&disk).0, &five).unwrap();
+    assert_eq!(run(&disk).1, Some(five.clone()));
+
+    // A newer store build whose inside release is 5 or 6 wins over release 5.
+    for newer_number in [5, 6] {
+        let mut newer = sample();
+        newer.number = newer_number;
+        assert_eq!(start(&disk, newer).1, None);
+    }
+
+    // Re-install 5 on a fresh disk to test the remaining store build cases.
+    let disk = Pretend::new(2);
+    download(&mut start(&disk, sample()).0, &five).unwrap();
+    assert_eq!(run(&disk).1, Some(five.clone()));
+
+    // A store build that lacks a permission/feature of release 5 wins too.
+    let mut weaker = sample();
+    weaker.number = 4;
+    weaker.permissions.clear();
+    assert_eq!(start(&disk, weaker).1, None);
+
+    // A store build with an older inside release (4 < 5) that can still run release 5 loses:
+    // release 5 keeps running (with `running.number == 5`), and a release 5 for the new build's
+    // short name is accepted because `id.number == has`.
+    let disk = Pretend::new(3);
+    download(&mut start(&disk, sample()).0, &five).unwrap();
+    assert_eq!(run(&disk).1, Some(five.clone()));
+    let mut compatible = sample();
+    compatible.number = 4;
+    compatible
+        .permissions
+        .insert("android.permission.CAMERA".into());
+    compatible.made_for = compatible.short_name();
+    let (mut releases, running) = start(&disk, compatible.clone());
+    assert_eq!(running, Some(five));
+    releases.shown().unwrap();
+    releases.went_well().unwrap();
+
+    let mut five_for_new_build = to_app_release(5);
+    five_for_new_build.list.made_for = compatible.short_name();
+    assert_eq!(download(&mut releases, &five_for_new_build), Ok(0));
+    assert_eq!(start(&disk, compatible).1, Some(five_for_new_build));
+}
+
+#[test]
+fn to_app_crashes_follow_item_one_and_never_ping_pong_with_bad_before() {
+    // Part 1: trying `to_app` follows item 1 (clean kills keep trying; 2 real crashes roll back
+    // to `good`, and if `good` also crashes 3 early times it falls back to `before`).
+    let disk = Pretend::new(1);
+    let four = release(4, &["good-old"]);
+    let five = release(5, &["bad"]);
+    let six = to_app_release(6);
+    download(&mut start(&disk, sample()).0, &four).unwrap();
+    download(&mut run(&disk).0, &five).unwrap();
+    download(&mut run(&disk).0, &six).unwrap();
+
+    // 3 clean kills before paint do not throw away `to_app`.
+    for pid in 1..=3 {
+        let (releases, running) = start_with(&disk, sample(), info(pid, LastExit::Clean));
+        assert_eq!(running, Some(six.clone()));
+        assert!(releases.is_new());
+    }
+    // 2 real crashes before paint fail `six` and fall back to `five`.
+    assert_eq!(
+        start_with(&disk, sample(), info(4, LastExit::Clean)).1,
+        Some(six.clone())
+    );
+    assert_eq!(
+        start_with(&disk, sample(), info(5, LastExit::Crash)).1,
+        Some(six.clone())
+    );
+    let (mut releases, running) = start_with(&disk, sample(), info(6, LastExit::Crash));
+    assert_eq!(running, Some(five.clone()));
+    assert!(!releases.is_new());
+    assert_eq!(releases.offer(&signed(&six.list)), Err(Error::Failed));
+
+    // If `five` (the bad release) also takes 3 early crashes, it fails to `four` (`before`).
+    for pid in 7..=8 {
+        assert_eq!(
+            start_with(&disk, sample(), info(pid, LastExit::Crash)).1,
+            Some(five.clone())
+        );
+    }
+    let (mut releases, running) = start_with(&disk, sample(), info(9, LastExit::Crash));
+    assert_eq!(running, Some(four));
+    assert_eq!(releases.offer(&signed(&six.list)), Err(Error::Failed));
+    assert_eq!(releases.offer(&signed(&five.list)), Err(Error::Failed));
+
+    // Part 2: `to_app` becomes good (`good = 5, before = 4`, where 4 is the bad release),
+    // then crashes 5 times after settling -> falls back to 4, never back to 5; if 4 also
+    // crashes 3 early times -> falls back to `inside` (`None`), never ping-ponging between 4 and 5.
+    let disk = Pretend::new(2);
+    let bad = release(4, &["bad"]);
+    let back = to_app_release(5);
+    download(&mut start(&disk, sample()).0, &bad).unwrap();
+    download(&mut run(&disk).0, &back).unwrap();
+    let (mut releases, running) = start_with(&disk, sample(), info(10, LastExit::Unknown));
+    assert_eq!(running, Some(back.clone()));
+    releases.shown().unwrap();
+    releases.went_well().unwrap();
+
+    // 4 late crashes keep `back` running; 5th late crash rolls back to `before` (`bad`).
+    for pid in 11..=14 {
+        let (mut releases, running) = start_with(&disk, sample(), info(pid, LastExit::Crash));
+        assert_eq!(running, Some(back.clone()));
+        releases.went_well().unwrap();
+    }
+    let (mut releases, running) = start_with(&disk, sample(), info(15, LastExit::Crash));
+    assert_eq!(running, Some(bad.clone()));
+    assert_eq!(releases.undone(), vec![5]);
+    // Server still offering `back` (5) is refused — never goes back and forth!
+    assert_eq!(releases.offer(&signed(&back.list)), Err(Error::Failed));
+    assert_eq!(releases.offer(&signed(&bad.list)), Err(Error::Here));
+
+    // If `bad` also crashes 3 early times, it fails to `None` (`inside`), with both 4 and 5 undone.
+    for pid in 16..=17 {
+        assert_eq!(
+            start_with(&disk, sample(), info(pid, LastExit::Crash)).1,
+            Some(bad.clone())
+        );
+    }
+    let (mut releases, running) = start_with(&disk, sample(), info(18, LastExit::Crash));
+    assert_eq!(running, None);
+    assert_eq!(releases.undone(), vec![4, 5]);
+    assert_eq!(releases.offer(&signed(&back.list)), Err(Error::Failed));
+    assert_eq!(releases.offer(&signed(&bad.list)), Err(Error::Failed));
+
+    // A newer release 6 still moves forward cleanly.
+    let fix = release(6, &["fix"]);
+    assert_eq!(download(&mut releases, &fix), Ok(1));
+    assert_eq!(run(&disk).1, Some(fix));
+}
+
+#[test]
+fn to_app_power_loss_at_every_step() {
+    let new = |seed| {
+        let all = vec![
+            release(4, &["a", "b"]),
+            to_app_release(5),
+            release(6, &["c"]),
+        ];
+        App::new(seed, all)
+    };
+    let story = |app: &mut App| -> Step {
+        app.shown()?;
+        app.went_well()?;
+        app.download(4)?;
+        app.start()?;
+        app.shown()?;
+        app.went_well()?;
+        app.download(5)?;
+        app.start()?;
+        assert_eq!(app.running, 5);
+        app.shown()?;
+        app.went_well()?;
+        Ok(())
+    };
+    let mut app = new(0);
+    story(&mut app).unwrap();
+    let steps = app.disk.world().steps;
+    assert!(steps > 30);
+    app.recover();
+    thread::scope(|scope| {
+        for part in [0, 50, 100] {
+            scope.spawn(move || {
+                for left in 0..steps {
+                    for seed in 0..10 {
+                        let mut app = new(seed);
+                        app.disk.world().left = left;
+                        app.disk.world().part = part;
+                        let _ = story(&mut app);
+                        assert!(app.disk.world().stopped);
+                        app.crash(seed > 0);
+                        app.recover();
+                    }
+                }
+            });
+        }
+    });
+}
