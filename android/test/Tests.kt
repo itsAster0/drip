@@ -1186,7 +1186,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
     "a screen reader moves a slider" to {
         show { box(0, 1, 0, 0, 400, 1000, 200).hears(1, 4).says(1, 8, 0, "Volume", "50%") }
         fun dragged(by: String) = until("a drag by $by") {
-            events.takeLast(3) == listOf("0 0.0", "1 $by", "2 $by").map { "drag 1 $it 0.0 0.0 0.0" }
+            events.takeLast(3) == listOf("0 0.0", "1 $by", "2 $by").map { "drag 1 $it 0.0 0.0 0.0 500.0 100.0" }
         }
         fun move(action: Int) = spoken().single { it.className == "android.widget.SeekBar" }.performAction(action)
         move(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)

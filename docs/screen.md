@@ -143,7 +143,7 @@ One block for each event. It starts with a `u8`:
 |---|---|---|
 | 1 | `tap` | node, x, y `f32` from the left and the top of the box. The middle when it came from a keyboard or a screen reader |
 | 2 | `long` | node |
-| 3 | `drag` | node, state `u8` (0 begins, 1 moves, 2 ends, 3 taken away), x, y `f32` since it began, speed x, y `f32` in pixels a second when it let go (0 before), from x, y `f32` where in the box the finger went down |
+| 3 | `drag` | node, state `u8` (0 begins, 1 moves, 2 ends, 3 taken away), x, y `f32` since it began, speed x, y `f32` in pixels a second when it let go (0 before), from x, y `f32` where in the box the finger went down (the middle when it came from a keyboard or a screen reader) |
 | 4 | `scrolled` | node, x, y `i32`. At most once for each frame |
 | 5 | `typed` | node, run `u32`, value text |
 | 6 | `submit` | node. The enter key of a one-line input |
