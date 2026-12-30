@@ -136,7 +136,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
                 server = server.baseUrl,
                 hasScreen = true,
             )
-            val core = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { 101 }, exitOf = { ExitKind.CUT })
+            val core = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { 101 }, exitOf = { _, _ -> ExitKind.CUT })
             core.begin(Phones.Month, false, 86_400_000, 60_000, 3_600_000, 10_000)
             core.handleStart(info)
             core.handleShown(info)
@@ -197,7 +197,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         CountsServerStub().use { server ->
             val info = AppInfo(id = "in.example", release = 4, build = "aaaa1111bbbb2222", server = server.baseUrl)
             // Start 1: ends early (user swipe / low memory -> CUT, NOT in bad).
-            val c1 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { reasons[it] ?: ExitKind.CUT })
+            val c1 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { pidSeen, _ -> reasons[pidSeen] ?: ExitKind.CUT })
             c1.begin(Phones.Month, false, 86_400_000, 60_000, 3_600_000, 10_000)
             c1.handleStart(info)
             c1.handleShown(info)
@@ -207,14 +207,14 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             reasons[201] = ExitKind.CUT
 
             // Start 2: picks up Start 1 as `cut`, then crashes cleanly (CRASH -> in bad).
-            val c2 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { reasons[it] ?: ExitKind.CUT })
+            val c2 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { pidSeen, _ -> reasons[pidSeen] ?: ExitKind.CUT })
             c2.begin(Phones.Month, false, 86_400_000, 60_000, 3_600_000, 10_000)
             c2.handleStart(info)
             c2.handleShown(info)
             reasons[202] = ExitKind.CRASH
 
             // Start 3: picks up Start 2 as real crash, hits a bug AND fails -> counted once in `bad`.
-            val c3 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { reasons[it] ?: ExitKind.CUT })
+            val c3 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { pidSeen, _ -> reasons[pidSeen] ?: ExitKind.CUT })
             c3.begin(Phones.Month, false, 86_400_000, 60_000, 3_600_000, 10_000)
             c3.handleStart(info)
             c3.handleShown(info)
@@ -516,6 +516,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(false, core.isAllowed(), "allowed is false after allow(false)")
             same(0, core.queueCount(), "queue cleared on allow(false)")
             same(false, File(dir, "open").exists(), "open deleted on allow(false)")
+            same(false, File(dir, "alive").exists(), "alive deleted on allow(false)")
             same(false, File(dir, "queue").exists(), "queue file deleted on allow(false)")
             same(false, phoneId.hasSalt(), "salt deleted on allow(false)")
             same(false, phoneId.hasKeystoreKey(), "Keystore key deleted on allow(false)")
@@ -764,6 +765,60 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(CountsCore.of(appA) === CountsCore.of(appB)) { "CountsCore.of must share one instance per folder" }
 
         lateId.delete()
+        dir.deleteRecursively()
+    },
+
+    "counts: late crash after onWell sends late_crashes without breaking bad <= starts" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-late-crash").apply { deleteRecursively() }
+        var now = 1_767_222_000_000L
+        val pid = AtomicInteger(300)
+        val reasons = HashMap<Int, Pair<Long, ExitKind>>()
+        val exitOf: (Int, Long) -> ExitKind = { oldPid, startedAt ->
+            val record = reasons[oldPid]
+            if (record != null && record.first >= startedAt) record.second else ExitKind.CUT
+        }
+        CountsServerStub().use { server ->
+            val info = AppInfo(id = "in.example", release = 6, build = "1f0c2a9b4e8d7c6a", channel = "main", server = server.baseUrl)
+            // Start 1 settles (`onWell`), sends healthy batch, then crashes later in the process.
+            val first = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = exitOf)
+            first.begin(Phones.Off, false, 86_400_000, 60_000, 3_600_000, 10_000)
+            first.handleStart(info)
+            first.handleShown(info)
+            first.handleWell(info)
+            same(true, File(dir, "alive").exists(), "alive marker written at onWell")
+            same(1, first.sendDue(info, force = true), "healthy start sent first")
+            reasons[301] = (now + 15_000L) to ExitKind.CRASH
+
+            // Start 2 sees `alive` from pid 301 with crash after start time -> sends late_crashes 1 with starts 0.
+            now += 20_000L
+            val second = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = exitOf)
+            second.begin(Phones.Off, false, 86_400_000, 60_000, 3_600_000, 10_000)
+            second.handleStart(info)
+            second.handleShown(info)
+            same(1, second.sendDue(info), "late crash sends immediately")
+            val lateLines = parseLines(server.received[1].body)
+            same(listOf("0"), lateLines["starts"], "late crash batch has starts 0")
+            same(listOf("0"), lateLines["bad"], "late crash batch keeps bad <= starts")
+            same(listOf("0"), lateLines["crashes"], "late crash batch keeps crashes 0")
+            same(listOf("1"), lateLines["late_crashes"], "late_crashes reported")
+
+            // Start 2 settles, then an older exit timestamp for its reused pid must NOT count as a crash.
+            second.handleWell(info)
+            reasons[302] = (now - 1_000L) to ExitKind.CRASH
+            now += 65_000L
+            val third = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = exitOf)
+            third.begin(Phones.Off, false, 86_400_000, 60_000, 3_600_000, 10_000)
+            third.handleStart(info)
+            third.handleShown(info)
+            same(0, third.sendDue(info), "stale timestamp before start is ignored")
+
+            // In-process fatal failure after onWell also records a late crash.
+            third.handleWell(info)
+            third.handleFailed()
+            same(1, third.sendDue(info, force = true), "in-process failure after onWell sends late_crashes")
+            val inProcessLines = parseLines(server.received[2].body)
+            same(listOf("1"), inProcessLines["late_crashes"], "in-process late crash reported")
+        }
         dir.deleteRecursively()
     },
 )

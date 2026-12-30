@@ -114,7 +114,13 @@ impl Report {
 
     pub fn starts(&self, release: u64) -> Starts {
         let n = self.releases.get(&release).map(|it| it.n);
-        let (all, bad, ids) = n.map_or((0, 0, 0), |n| (n[STARTS], n[BAD], n[KEYSTORE] + n[RANDOM]));
+        let (all, bad, ids) = n.map_or((0, 0, 0), |n| {
+            (
+                n[STARTS],
+                n[BAD].saturating_add(n[LATE_CRASH]),
+                n[KEYSTORE] + n[RANDOM],
+            )
+        });
         // Each phone that undid it had a bad start, and may have said only one of the two.
         let bad = bad.max(self.undone.get(&release).copied().unwrap_or(0));
         let phones = self.bad_people.get(&release).map(Sketch::count);
@@ -160,10 +166,11 @@ impl Report {
             let mut cells = vec![
                 format!("{} starts", grouped(n[STARTS])),
                 format!(
-                    "{} bad, {} with bugs, {} crashes, {} cut, {} undone",
+                    "{} bad, {} with bugs, {} crashes, {} late crashes, {} cut, {} undone",
                     n[BAD],
                     n[BUGS],
                     n[CRASH],
+                    n[LATE_CRASH],
                     n[CUT],
                     self.undone.get(&r).copied().unwrap_or(0)
                 ),

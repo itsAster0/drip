@@ -176,3 +176,65 @@ fn a_guard_holds_while_a_plan_goes_on() {
     k.tick().unwrap();
     assert_eq!((main_has(&k), shown(&k, "main", "next")), (Some(2), None));
 }
+
+#[test]
+fn late_crashes_trip_stop_bad_and_respect_per_id_limit() {
+    let temp = Temp::new("guard-late");
+    let mut keeper = with_releases(&temp.0, 2);
+    let counts = crate::counts::Counts::default();
+    let oldest = NOW / 86_400 - 30;
+    ask(&keeper, "new main 10, 100 after 2d").unwrap();
+    ask(&keeper, "guard main 2% 2x from 200").unwrap();
+    let dev = quick_dev("Ann");
+    dev.send(&keeper, &dev.release(&state(&keeper), 3, 3))
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((3, Some(10))));
+
+    // Baseline healthy starts for release 2 and release 3.
+    told(&keeper, &counts, 2, 0..100, 10, 0);
+    told(&keeper, &counts, 3, 0..100, 4, 0);
+
+    let day = when((keeper.now)())[..10].to_string();
+    let send_late = |keeper: &Keeper, phone_id: u64, seq: u64, late: u64| {
+        let msg = (3u64 << 32) | (seq << 16) | phone_id;
+        let body = format!(
+            "drip counts 1\nmsg {msg:016x}\napp {APP}\nrelease 3\nday {day}\nid {phone_id:032x}\nid_source random\nstarts 0\nbad 0\nbug_starts 0\ncrashes 0\nlate_crashes {late}\n"
+        );
+        counts.take(keeper, APP, body.as_bytes())
+    };
+
+    // Hostile: `starts 0, bad 1` is still rejected (`bad <= starts`).
+    let bad_without_start = format!(
+        "drip counts 1\nmsg ffffffffffffffff\napp {APP}\nrelease 3\nday {day}\nid {:032x}\nid_source random\nstarts 0\nbad 1\nbug_starts 0\ncrashes 1\n",
+        1u64
+    );
+    assert_eq!(
+        counts.take(&keeper, APP, bad_without_start.as_bytes()),
+        Err(400)
+    );
+
+    // Hostile: phone 0 already sent 14 starts today (10 on release 2, 4 on release 3); it can send
+    // at most 36 late crashes today, gets HTTP 429 past 50, and alone cannot trip `--stop-bad` (needs 5 distinct phones).
+    assert_eq!(send_late(&keeper, 0, 1, 36), Ok(()));
+    assert_eq!(send_late(&keeper, 0, 2, 1), Err(429));
+    keeper.now = Box::new(|| NOW + 86_400);
+    counts.stop_bad(&keeper, APP, oldest).unwrap();
+    assert_eq!(
+        shown(&keeper, "main", "next"),
+        Some((3, Some(10))),
+        "one phone must not stop a release"
+    );
+
+    // Four more distinct phones report late crashes (5 phones total) -> `--stop-bad` pauses `.next` only.
+    for phone_id in 1..5 {
+        assert_eq!(send_late(&keeper, phone_id, 1, 5), Ok(()));
+    }
+    counts.flush(&keeper).unwrap();
+    counts.stop_bad(&keeper, APP, oldest).unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), None);
+    assert_eq!(main_has(&keeper), Some(2));
+
+    let report = counts.report(&keeper, APP, oldest).unwrap();
+    let text = report.text();
+    assert!(text.contains("56 late crashes"), "{text}");
+}

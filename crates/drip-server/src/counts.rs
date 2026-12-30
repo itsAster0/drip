@@ -28,6 +28,7 @@ const PEAK: usize = 8;
 const KEYSTORE: usize = 13;
 const RANDOM: usize = 14;
 const OTHER: usize = 15;
+const LATE_CRASH: usize = 16;
 const BANDS: [&str; 5] = ["32", "64", "96", "128", "more"];
 const FIELDS: [&str; 8] = [
     "starts",
@@ -82,7 +83,7 @@ fn place(s: &str) -> bool {
 
 #[derive(Default, Clone)]
 struct Totals {
-    n: [u64; 16],
+    n: [u64; 17],
     bugs: BTreeMap<String, u64>,
 }
 
@@ -228,9 +229,12 @@ impl Message {
                 return None;
             }
         }
+        if let Some(value) = fields.remove("late_crashes") {
+            n[LATE_CRASH] = number(value)?;
+        }
         if !fields.is_empty()
-            || n[STARTS] > 50
-            || (n[STARTS] == 0 && undone.is_empty())
+            || n[STARTS].saturating_add(n[LATE_CRASH]) > 50
+            || (n[STARTS] == 0 && n[LATE_CRASH] == 0 && undone.is_empty())
             || !totals.valid()
             // A frozen batch this large can never fit, even after a retry.
             || totals.bugs.values().sum::<u64>() > 16
@@ -289,7 +293,8 @@ impl Live {
             let bugs = msg.totals.bugs.values().sum::<u64>();
             let key = hash(&format!("{app}:{}:{id}", msg.day));
             let (starts, places) = self.limits.get(&key).copied().unwrap_or_default();
-            let used = (starts + msg.totals.n[STARTS] as u8, places + bugs as u8);
+            let events = (msg.totals.n[STARTS] + msg.totals.n[LATE_CRASH]) as u8;
+            let used = (starts.saturating_add(events), places + bugs as u8);
             if used.0 > 50 || used.1 > 16 {
                 return Err(429);
             }
@@ -317,7 +322,8 @@ impl Live {
             day.people.entry(msg.group.0).or_default().insert(id)
         }
         if let Some(id) = msg.id {
-            let bad = (msg.totals.n[BAD] != 0).then_some(msg.group.0);
+            let bad =
+                (msg.totals.n[BAD] != 0 || msg.totals.n[LATE_CRASH] != 0).then_some(msg.group.0);
             for release in bad.into_iter().chain(msg.undone.iter().copied()) {
                 day.bad_people.entry(release).or_default().insert(id)
             }

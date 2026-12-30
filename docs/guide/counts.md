@@ -39,7 +39,7 @@ test "turning counts on and off" {
 - When `ask` is `true`, nothing is recorded, no id is made and nothing leaves the phone until `Counts.allow(true)`.
 - `Counts.allow(false)` stops recording, deletes the id and Keystore key, and clears queued counts.
 - To send to another server than your release server, declare `needs CountsServer("counts.example")` and call `CountsServer.to("https://counts.example")`.
-- Each message is plain text with starts, bad starts, bug starts, real crashes, early `cut` exits, bug places for `drip bug`, undone release numbers, memory warnings, stops and peak bands, and the optional id. No script value, `private` value, error text or hardware id is ever sent.
+- Each message is plain text with starts, bad starts, bug starts, real crashes, late crashes, early `cut` exits, bug places for `drip bug`, undone release numbers, memory warnings, stops and peak bands, and the optional id. No script value, `private` value, error text or hardware id is ever sent.
 - In `drip test`, nothing is sent and `Counts.allowed()` follows the settings and `allow`.
 - See [counts-privacy.md](../counts-privacy.md) for privacy page texts and Play Data Safety answers (a help, not legal advice), and [counts.md](../counts.md) for the exact wire format.
 
