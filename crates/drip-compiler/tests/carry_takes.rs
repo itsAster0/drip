@@ -254,7 +254,10 @@ fn main() { go(Home()) }
 }
 
 #[test]
-fn dropped_text_over_limit_is_rejected() {
+fn dropped_text_empty_or_over_limit_is_rejected() {
+    let empty = Event::read(&dropped_bytes(1, "")).expect_err("must reject empty drop");
+    assert_eq!(empty.what, "dropped text is empty");
+
     let ok = "a".repeat(MOST_DROPPED);
     assert!(matches!(
         Event::read(&dropped_bytes(1, &ok)),

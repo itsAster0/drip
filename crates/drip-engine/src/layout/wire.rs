@@ -1528,6 +1528,9 @@ impl Event {
                 let node = Wire::get(r)?;
                 let at = r.at;
                 let words: String = Wire::get(r)?;
+                if words.is_empty() {
+                    return r.wrong(at, "dropped text is empty");
+                }
                 if words.encode_utf16().count() > MOST_DROPPED {
                     return r.wrong(at, "dropped text is too long");
                 }

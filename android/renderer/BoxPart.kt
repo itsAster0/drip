@@ -901,10 +901,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         return when (event.action) {
             DragEvent.ACTION_DRAG_STARTED -> event.clipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true
             DragEvent.ACTION_DROP -> {
-                val clip = event.clipData ?: return false
-                if (!clip.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) || clip.itemCount == 0) return false
-                val words = clip.getItemAt(0).coerceToText(context)?.toString() ?: return false
-                if (words.length > MOST_DROPPED) return false
+                val words = dropText(event.clipData) ?: return false
                 node?.let { screen.events.dropped(it, words) }
                 true
             }
@@ -1164,6 +1161,17 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     companion object {
         private const val NOT_YET = -1L
         private const val MOST_DROPPED = 100_000
+
+        /**
+         * Reads plain text from a drop without calling `coerceToText`, which would open `content://` or `file://` URIs
+         * with our app's rights on the main thread. Returns null for empty clips, non-text items, empty text or text over the limit.
+         */
+        internal fun dropText(clip: ClipData?): String? {
+            if (clip == null || clip.itemCount == 0) return null
+            if (!clip.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) return null
+            val words = clip.getItemAt(0).text?.toString() ?: return null
+            return words.takeIf { it.isNotEmpty() && it.length <= MOST_DROPPED }
+        }
 
         val LOOK_EPS = floatArrayOf(
             0.05f, // angle

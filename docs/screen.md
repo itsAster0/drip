@@ -163,7 +163,7 @@ One block for each event. It starts with a `u8`:
 | 21 | `selected` | node (`input`), run `u32`, from `i32`, to `i32`. Sent at most once per message round when the cursor or marked range changes in a non-hidden field that listens (bit 8 of `input` bits), counted in Unicode code points (`0..=2²⁹`). Never sent for a `secret` field or while the text isn't known by the engine. Old runs are dropped by the engine |
 | 22 | `touched` | node, down `bool`, x, y `f32` from the left and the top of the box. `down` false always comes once after `down` true |
 | 23 | `tapped_twice` | node, x, y `f32` from the left and the top of the box, after two taps within Android's double-tap timeout |
-| 24 | `dropped` | node, words text (at most 100,000 UTF-16 code units). Plain text dropped onto a `box` that hears `takes` |
+| 24 | `dropped` | node, words text (non-empty, at most 100,000 UTF-16 code units). Plain text from `item.text` dropped onto a `box` that hears `takes` (URIs and Intents are never opened) |
 | 25 | `strokes` | node, count `u16` (1 to 256), then that many `(x f32, y f32, force f32 in 0..1, time i32 >= 0)` points from the left and top of the box, with `time` in ms since the stroke began. Sent at most once a frame; queued batches for the same node are merged, thinning the oldest interior points past 256 while keeping the first and last |
 | 26 | `captured` | token `u32` (not 0), ok `bool`, text (file path when `ok`, error message otherwise). Answers `capture` even if the node has since left the screen |
 
