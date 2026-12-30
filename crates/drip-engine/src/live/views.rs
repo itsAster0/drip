@@ -1440,7 +1440,7 @@ mod tests {
             "span.ends",
             "word",
             "word.field",
-            "draw.private",
+            "draw.joined",
             super::super::always::BEGINS,
             super::super::always::ENDS,
         ];

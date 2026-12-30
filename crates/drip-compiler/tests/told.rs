@@ -777,6 +777,8 @@ screen Home() {
     always { count = 0 }
     let drawn = still(Secret("1234"), width: 40, height: 20) else { return }
     log(drawn.words)
+    let shot = capture("m") else { return }
+    log(shot.words)
     wait(until: count >= 0)
     exclusive("job") {
       Display.use(.Compact)
@@ -840,7 +842,10 @@ screen Home() {
           pager(["p1", "p2"], page_at, next => { page_at = next }) { item => text(item) }
           zoom(3.0) { text("z") }
           box(move_y: Ping.beat.follow([0: 0, 90: 1])) { text("beats") }
-          canvas("Chart", width: 40, height: 40) { w, h => [circle(w / 2, h / 2, 10, fill: #2563EB)] }
+          canvas("Chart", width: 40, height: 40) { w, h => [
+            circle(w / 2, h / 2, 10, fill: #2563EB)
+            joined(svg_path("M0 0h10v10z"), [.And(svg_path("M5 5h10v10z"))], fill: #2563EB)
+          ] }
           labels(at: (w, h) => [anchor(w / 2, h / 2, across: .Center, down: .Center)]) { text("L") }
           arranged(pack, pack) { text("A") }
           NativeLeaf("leaf")
@@ -913,10 +918,16 @@ fn main() {
         .collect();
     let mut actual = actual;
     actual.sort();
-    let want: [(&str, Vec<&str>); 9] = [
+    let want: [(&str, Vec<&str>); 10] = [
         ("every", vec!["ask(int,text)->()"]),
         ("lock.take", vec!["ask(text)->(bool)"]),
         ("screen.answer", vec!["ask()->({bool,bool})"]),
+        (
+            "screen.captured",
+            vec![
+                "ask()->(StillDrawn{text,text,text,[StillSpot{text,text,Spot{num,num,num,num}}]})",
+            ],
+        ),
         ("wait", vec!["ask(int)->()"]),
         ("wait.until", vec!["ask(bool)->()"]),
         ("word.done", vec!["ask()->()"]),
