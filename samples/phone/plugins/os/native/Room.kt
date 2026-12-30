@@ -97,7 +97,12 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
             // An event finds what a view has. Another view only does when it doesn't say how to make one itself.
             if (it.make == Value.Nothing || context == null) rooms.names[it.name]?.kept?.get(it.name)?.let { return it }
         }
-        val made = work(it.make, inputs) ?: return null
+        val made = work(it.make, inputs)
+        if (made == null) {
+            // What was there before is no answer to a new question.
+            if (it.anew && kept.remove(it.name) != null) rooms.names.remove(it.name, this)
+            return null
+        }
         if (made === TooNew) return made
         kept[it.name] = made
         rooms.names[it.name] = this
@@ -146,10 +151,16 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
         return when (it.name) {
             "pick" -> if (yes(0)) one(1) else one(2)
             "isnt" -> !yes(0)
-            "same" -> told(one(0)) == told(one(1))
+            "same" -> same(one(0), one(1))
             "among" -> {
-                val all = told(one(0)) as? Value.Many ?: throw Step(it.name, Wrong("it needs a list"))
-                told(one(1)) in all.value
+                val all = one(0)
+                val each: Iterable<Any?> = when {
+                    all is Collection<*> -> all
+                    all != null && all.javaClass.isArray -> List(Arrays.getLength(all)) { at -> Arrays.get(all, at) }
+                    else -> throw Step(it.name, Wrong("it needs a list"))
+                }
+                val wanted = one(1)
+                each.any { same(it, wanted) }
             }
             "item" -> {
                 val at = (one(1) as Long).toInt()
@@ -172,6 +183,12 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
             else -> throw Step(it.name, Wrong("the bridge has no such word"))
         }
     }
+}
+
+/** Things of Android all look alike to a script, so the bridge asks them. Everything else is compared as the script would get it. */
+private fun same(a: Any?, b: Any?): Boolean {
+    val value = told(a)
+    return if (value == Value.Thing) a == b else value == told(b)
 }
 
 /** What this phone is too old for. Nothing is done with it either. */

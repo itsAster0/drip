@@ -11,10 +11,12 @@ import java.util.concurrent.TimeUnit
 import plugin.os.Do
 import plugin.os.Keep
 import plugin.os.Listener
+import plugin.os.OsAnswer
 import plugin.os.Reply
 import plugin.os.Room
 import plugin.os.Rooms
 import plugin.os.Value
+import plugin.os.ValueKind
 
 private fun web(view: View): WebView? = view as? WebView ?: (view as? ViewGroup)?.let { all -> (0 until all.childCount).firstNotNullOfOrNull { web(all.getChildAt(it)) } }
 
@@ -306,6 +308,100 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("android.webkit.$type", work(Value.Hears(Listener("android.webkit.$type", "", emptyList())))!!.javaClass.superclass!!.name)
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "browse: things of Android are compared, and nothing takes the place of what was kept" to {
+        val room = room()
+        fun work(value: Value) = main { room.work(value) }
+        fun kept(name: String) = Value.Kept(Keep(name, Value.Nothing, false))
+        fun rect(left: Long) = make("android.graphics.Rect.new(int,int,int,int)", Value.Whole(left), Value.Whole(0), Value.Whole(9), Value.Whole(9))
+        work(Value.Kept(Keep("one", make("java.lang.Object.new()"), true)))
+        work(Value.Kept(Keep("two", make("java.lang.Object.new()"), true)))
+        same(listOf(true, false, false, false), listOf(kept("one"), kept("two"), Value.Nothing, Value.Words("a")).map { work(make("same", kept("one"), it)) })
+        same(listOf(true, false), listOf(1L, 2L).map { work(make("same", rect(1), rect(it))) })
+        same(listOf(true, false), listOf(kept("two"), make("java.lang.Object.new()")).map { work(make("among", Value.Many(listOf(kept("one"), kept("two"))), it)) })
+        // Asked anew, and this time there is nothing.
+        same(null, work(Value.Kept(Keep("one", Value.Nothing, true))))
+        same(null, work(kept("one")))
+        same(false, "one" in room.rooms.names.keys)
+        work(make("drop", Value.Words("two")))
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "browse: what `hear` began is stopped once, however it ends" to {
+        val app = drip.plugin.App(activity.applicationContext)
+        val answers = java.util.concurrent.LinkedBlockingQueue<String>()
+        val reached = java.util.concurrent.LinkedBlockingQueue<Any>()
+        app.outlet = object : drip.plugin.Outlet {
+            override fun answer(call: Long, results: List<Any?>) {
+                answers += if (results[0] == true) "failed" else "answer"
+            }
+            override fun happened(event: String, inputs: List<Any?>) {
+                if (event == "os.Os.reached") reached += inputs.single()!!
+            }
+            override fun trouble(why: String) = Unit
+        }
+        app.names = drip.plugin.AndroidNames(listOf("all"), emptyList(), emptyList())
+        val answer = OsAnswer(app)
+        val rooms = Rooms.of(app)
+        val ends = java.util.concurrent.atomic.AtomicInteger()
+        main { rooms.events.kept["ends"] = ends; rooms.names["ends"] = rooms.events }
+        val counted = call(Value.Kept(Keep("ends", Value.Nothing, false)), "java.util.concurrent.atomic.AtomicInteger.incrementAndGet()")
+        val runs = Value.Hears(Listener("java.lang.Runnable", "", listOf(Reply("run()", emptyList(), listOf(Value.Words("yes")), null, 0, null))))
+        val mine = Value.Kept(Keep("mine", runs, false))
+        var number = 0L
+        fun begin(vararg steps: Value, apart: Boolean = false): Long {
+            app.begins(++number)
+            answer.hear(drip.plugin.Tries(number, app, "os.Os.hear", false, drip.plugin.Kinds.list(ValueKind)), steps.toList(), apart, listOf(counted))
+            return number
+        }
+        fun ended(times: Int) {
+            until("$times ends") { ends.get() == times }
+            settle()
+            same(times, ends.get())
+            same(setOf("ends"), rooms.names.keys.toSet(), "what is kept")
+        }
+        // It answers in the middle of its steps, and those after it are still done first.
+        for (apart in listOf(false, true)) {
+            begin(call(mine, "java.lang.Runnable.run()"), call(mine, "java.lang.Runnable.run()"), apart = apart)
+            same("answer", answers.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+            ended(if (apart) 2 else 1)
+        }
+        begin(mine, make("java.lang.Integer.parseInt(java.lang.String)", Value.Words("x")))
+        same("failed", answers.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        ended(3)
+        // Nobody waits any more, while it does and before it has begun.
+        val open = begin(mine)
+        until("the listener") { "mine" in rooms.names.keys }
+        app.cancelled(open)
+        ended(4)
+        main { app.cancelled(begin(mine)) }
+        ended(4)
+        same(null, answers.poll(300, java.util.concurrent.TimeUnit.MILLISECONDS))
+
+        // What counts only in front ends when the user leaves, and also when the engine ends in front.
+        val begun = Value.Kept(Keep("begun", make("java.lang.Object.new()"), false))
+        val stops = listOf(counted, make("drop", Value.Words("begun")))
+        answer.in_front(listOf(begun), stops)
+        ended(4)
+        main { app.visibility(true) }
+        answer.in_front(listOf(begun), stops)
+        until("it to begin") { "begun" in rooms.names.keys }
+        main { app.visibility(false) }
+        ended(5)
+        main { app.visibility(true) }
+        answer.in_front(listOf(begun), stops)
+        app.ended()
+        ended(6)
+
+        // Whether servers answer is heard only while somebody wants to know.
+        app.serverAnswered(true)
+        answer.listening("Os.reached", true)
+        main {}
+        app.serverAnswered(false)
+        same(false, reached.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        answer.listening("Os.reached", false)
+        main {}
+        app.serverAnswered(true)
+        same(null, reached.poll(300, java.util.concurrent.TimeUnit.MILLISECONDS))
     },
     "site: a page of `web` with its style, scripts, messages and settings" to {
         shows("First https://drip.test/first")

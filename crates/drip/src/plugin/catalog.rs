@@ -159,7 +159,7 @@ const SPECS: &[Spec] = &[
     Spec {
         name: "network",
         about: "Internet access and whether it may cost money",
-        deps: &[],
+        deps: &["os"],
         extras: &[],
         notes: &[],
     },
@@ -252,7 +252,7 @@ const SPECS: &[Spec] = &[
     Spec {
         name: "unlock",
         about: "Ask Android to confirm the screen lock or a biometric",
-        deps: &[],
+        deps: &["os"],
         extras: &[],
         notes: &[],
     },

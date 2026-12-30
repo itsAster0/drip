@@ -33,7 +33,8 @@ pub enum Value {
 /// only done on Android API 33 and newer. On an older phone it does nothing and gives nothing.
 pub type Do { on: Value, name: text, inputs: [Value] = [] }
 
-/// Made the first time, and the same one under this name after that. With `anew` it's made each time and takes the place of the last.
+/// Made the first time, and the same one under this name after that. With `anew` it's made each time and takes the place of the last. When that
+/// gives nothing, nothing is kept.
 pub type Keep { name: text, make: Value = .Nothing, anew: bool = false }
 
 /// A class or an interface of Android that the app fills in. What isn't in `calls` does what Android does by itself.
@@ -93,9 +94,13 @@ pub effect Os(part: text) {
   run(steps: [Value], apart: bool = false) -> [Value]!
   /// The same without waiting. What fails is told to the developer, and the next step goes on.
   tell(steps: [Value], apart: bool = false)
+  /// For what counts only while the app is in front, such as a receiver. `over` is done once, when the user leaves the app or when the app ends in any
+  /// other way, as when an update takes its place. `on App.background` alone would miss that. When the app isn't in front, nothing is done.
+  in_front(steps: [Value], over: [Value])
   /// Does the steps, and waits for the first thing that a listener in them hears. For what Android answers later. Put a `timeout` around it when
-  /// Android may never answer.
-  hear(steps: [Value], apart: bool = false) -> [Value]!
+  /// Android may never answer. `over` is done once at the end, however that is: after the answer, when a step fails, or when nobody waits any more,
+  /// as after a `timeout`. So what the steps began is stopped there. What they keep is only theirs, and goes after it.
+  hear(steps: [Value], apart: bool = false, over: [Value] = []) -> [Value]!
   /// Opens a screen of Android or of another app with this `Intent`. When it closes, `then` is done and gives what each one gave: `.Input(0)` is the
   /// number of the answer, which is -1 when all went well, and `.Input(1)` its `Intent`, or nothing. An answer that leads to a file of this app
   /// itself is taken as none, because another app wrote it.
@@ -104,6 +109,8 @@ pub effect Os(part: text) {
   reply(number: int, give: Value)
   /// What a listener heard that no view has made
   on heard: Heard
+  /// Any server has answered the app, also with a refusal such as 404, or couldn't be reached. Which one it was, nobody hears here.
+  on reached: bool
   /// Android has started a part of the app, also while it was closed. The app may take some minutes for it. When Android stops it in the middle, the
   /// same comes again. Who wants another try later plans another job.
   on woken: Woken
@@ -149,6 +156,13 @@ pub fn call(on: Value, name: text, inputs: [Value] = []) -> Value { .Call(Do { o
 pub fn make(name: text, inputs: [Value] = []) -> Value { .Call(Do { on: .Nothing, name, inputs }) }
 pub fn words(all: [text]) -> Value { .Many(all.map(it => Value.Words(it))) }
 
+/// The steps of both, one after the other
+pub fn plus(steps: [Value], more: [Value]) -> [Value] {
+  var all = steps
+  for step in more { all.push(step) }
+  return all
+}
+
 /// A text that may be missing
 pub fn maybe(it: text?) -> Value {
   if let words = it { return .Words(words) }
@@ -161,6 +175,7 @@ pub fn reply_to(to: text, does: Does) -> Reply {
 /// One of two, worked out by the bridge. Only the one that is picked is looked at.
 pub fn pick(test: Value, yes: Value, no: Value) -> Value { own("pick", [test, yes, no]) }
 pub fn isnt(it: Value) -> Value { own("isnt", [it]) }
+/// Two values, or whether two things of Android are the same one
 pub fn same(a: Value, b: Value) -> Value { own("same", [a, b]) }
 pub fn among(all: Value, one: Value) -> Value { own("among", [all, one]) }
 /// One of a list or an array, counted from 0
@@ -203,8 +218,10 @@ test answer Os {
     return steps.map(_ => Value.Nothing)
   }
   tell(steps: [Value], apart: bool) { for step in steps { told.push(step) } }
-  hear(steps: [Value], apart: bool) -> [Value]! {
+  in_front(steps: [Value], over: [Value]) { for step in steps { told.push(step) } }
+  hear(steps: [Value], apart: bool, over: [Value]) -> [Value]! {
     for step in steps { told.push(step) }
+    for step in over { told.push(step) }
     return [.Nothing]
   }
   open(intent: Value, then: [Value]) -> [Value]! {

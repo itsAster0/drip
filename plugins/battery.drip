@@ -15,6 +15,7 @@ pub effect Battery {
 
 state latest = Charge { percent: 100, charging: false, saving: false }
 state listening = false
+state turn = 0
 
 fn same_charge(a: Charge, b: Charge) -> bool {
   a.percent == b.percent && a.charging == b.charging && a.saving == b.saving
@@ -140,45 +141,46 @@ answer Battery {
 on App.active {
   if !listening {
     listening = true
+    turn += 1
+    // The app can be gone and back before the last one has stopped, so each has a name of its own.
+    let mine = os.kept("battery.receiver {turn}")
     let filter = os.kept("battery.filter")
-    Os.tell([
-      os.renew(
-        "battery.filter",
-        os.make(
-          "android.content.IntentFilter.new(java.lang.String)",
-          [.Words("android.intent.action.BATTERY_CHANGED")]
+    Os.in_front(
+      [
+        os.renew(
+          "battery.filter",
+          os.make(
+            "android.content.IntentFilter.new(java.lang.String)",
+            [.Words("android.intent.action.BATTERY_CHANGED")]
+          )
         )
-      ),
-      os.call(
-        filter,
-        "android.content.IntentFilter.addAction(java.lang.String)",
-        [.Words("android.os.action.POWER_SAVE_MODE_CHANGED")]
-      ),
-      os.renew("battery.receiver", receiver()),
-      os.call(
-        .App,
-        "android.content.Context.registerReceiver(android.content.BroadcastReceiver,android.content.IntentFilter)",
-        [os.kept("battery.receiver"), filter]
-      ),
-      os.drop("battery.filter")
-    ])
+        os.call(
+          filter,
+          "android.content.IntentFilter.addAction(java.lang.String)",
+          [.Words("android.os.action.POWER_SAVE_MODE_CHANGED")]
+        )
+        os.renew("battery.receiver {turn}", receiver())
+        os.call(
+          .App,
+          "android.content.Context.registerReceiver(android.content.BroadcastReceiver,android.content.IntentFilter)",
+          [mine, filter]
+        )
+        os.drop("battery.filter")
+      ],
+      over: [
+        os.call(
+          .App,
+          "android.content.Context.unregisterReceiver(android.content.BroadcastReceiver)",
+          [mine]
+        )
+        os.drop("battery.receiver {turn}")
+      ]
+    )
   }
   update(Battery.read())
 }
 
-on App.background {
-  if !listening { return }
-  listening = false
-  let kept = os.kept("battery.receiver")
-  Os.tell([
-    os.pick(
-      os.same(kept, .Nothing),
-      .Nothing,
-      os.call(.App, "android.content.Context.unregisterReceiver(android.content.BroadcastReceiver)", [kept])
-    ),
-    os.drop("battery.receiver")
-  ])
-}
+on App.background { listening = false }
 
 on Os.heard { it =>
   if listening && it.name == "battery" {

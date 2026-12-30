@@ -1,3 +1,374 @@
+// Says whether the phone has internet, over `os`. docs/phone.md says what each mode does.
 use network
-answer Network
-answer Probe
+use os
+needs Os("android.content.Context")
+needs Os("android.net.ConnectivityManager")
+needs Os("android.net.Network")
+needs Os("android.net.NetworkCapabilities")
+needs Os("android.os.Handler")
+needs Os("android.os.Looper")
+
+type Plan { mode: network.Mode, interval: duration, settle: duration, answer: duration, slower: int }
+
+/// What Android says. `route` is the number of the network, or 0 without one.
+type Seen { route: int, now: network.Connection }
+
+let NOBODY = Seen { route: 0, now: network.Connection { status: .Unknown, metered: false } }
+
+// Asks the server without anybody who waits for it.
+effect Later { ask() }
+
+state plan: Plan? = nil
+state in_front = false
+state listening = false
+// Counts how often it began, so what is left of the last time does nothing.
+state turn = 0
+state seen: Seen = NOBODY
+// What a server has said about this network, which counts more than Android
+state proof: network.Status? = nil
+// So long the answer of any server counts more than a check that failed.
+state sure_until = Clock.epoch()
+// Counts what makes an older check worthless.
+state news = 0
+state last: network.Connection? = nil
+state settling = false
+state asking = false
+state asked_at = Clock.epoch()
+state failures = 0
+
+answer Network {
+  read() -> network.Connection {
+    let got = Os.run(reading()) else { return NOBODY.now }
+    return understand(got).now
+  }
+  check(mode: network.Mode, interval: duration) -> network.Connection {
+    let got = Os.run(reading()) else { return current() }
+    let fresh = understand(got)
+    if !listening { return fresh.now }
+    refresh(fresh)
+    if mode == .Accurate { ask_server(interval) }
+    return current()
+  }
+  setup(mode: network.Mode, interval: duration, settle: duration, answer: duration, slower: int) {
+    let old = plan
+    plan = Plan { mode, interval, settle, answer, slower }
+    if !listening {
+      if in_front { start() }
+      return
+    }
+    if let before = old {
+      if mode == .Accurate && (before.mode != mode || before.interval != interval) { ask_soon() }
+    }
+  }
+}
+
+answer Later {
+  ask() {
+    if let now = plan { ask_server(now.interval) }
+  }
+}
+
+on App.active {
+  in_front = true
+  if plan != nil && !listening { start() }
+}
+
+on App.background {
+  in_front = false
+  if !listening { return }
+  listening = false
+  seen = NOBODY
+  proof = nil
+  last = nil
+  settling = false
+  news += 1
+}
+
+on Os.heard { it =>
+  if !listening || it.name != "network {turn}" { return }
+  if it.call.starts("onLost") {
+    // Android may still name the lost one here, so it's looked at again a little later.
+    settle_soon()
+    return
+  }
+  let what = os.as_text(it.values[0])
+  if what == "ask" {
+    Later.ask()
+  } else {
+    let settled = what == "settled"
+    if settled { settling = false }
+    refresh(understand(it.values.slice(1, it.values.len)), settled:)
+  }
+}
+
+on Os.reached { yes =>
+  let now = plan else { return }
+  if !listening || now.mode == .Fast || seen.route == 0 { return }
+  if yes {
+    news += 1
+    sure_until = Clock.now() + now.interval
+    proof = .Online
+    failures = 0
+    show_it()
+    return
+  }
+  // Our own check that failed is heard here too, and says nothing new.
+  if asking || proof == .Limited { return }
+  Os.tell([os.call(
+    manager(),
+    "android.net.ConnectivityManager.reportNetworkConnectivity(android.net.Network,boolean)",
+    [os.call(manager(), "android.net.ConnectivityManager.getActiveNetwork()"), .Yes(false)]
+  )])
+  // Only a server said that it works, so Android has nothing to take back.
+  if seen.now.status != .Online && Clock.now() >= sure_until {
+    proof = nil
+    show_it()
+  }
+  if now.mode == .Accurate { ask_soon() }
+}
+
+fn start() {
+  listening = true
+  turn += 1
+  let mine = turn
+  seen = NOBODY
+  proof = nil
+  last = nil
+  settling = false
+  failures = 0
+  // The names have the number of this turn, because the app can be gone and back before the last one has stopped.
+  Os.in_front(
+    [
+      os.keep(
+        "network.timer",
+        os.make(
+          "android.os.Handler.new(android.os.Looper)",
+          [os.make("android.os.Looper.getMainLooper()")]
+        )
+      )
+      os.renew(named("settled"), heard_later("settled"))
+      os.renew(named("ask"), heard_later("ask"))
+      os.renew(named("callback"), callback())
+      os.call(
+        manager(),
+        "android.net.ConnectivityManager.registerDefaultNetworkCallback(android.net.ConnectivityManager$NetworkCallback,android.os.Handler)",
+        [os.kept(named("callback")), os.kept("network.timer")]
+      )
+    ],
+    over: [
+      os.call(
+        manager(),
+        "android.net.ConnectivityManager.unregisterNetworkCallback(android.net.ConnectivityManager$NetworkCallback)",
+        [os.kept(named("callback"))]
+      )
+      unplan("settled")
+      unplan("ask")
+      os.drop(named("callback"))
+      os.drop(named("settled"))
+      os.drop(named("ask"))
+    ]
+  )
+  let got = Os.run(reading()) else {
+    if mine == turn { listening = false }
+    return
+  }
+  if !listening || mine != turn { return }
+  refresh(understand(got), settled: true)
+}
+
+/// The old network can be gone before Android names the next one. So the loss of one counts only when it's `settled`.
+fn refresh(fresh: Seen, settled: bool = false) {
+  let now = plan else { return }
+  if fresh.route != seen.route || !alike(fresh.now, seen.now) {
+    seen = fresh
+    proof = nil
+    sure_until = Clock.epoch()
+    failures = 0
+    news += 1
+    if fresh.route != 0 && now.mode == .Accurate { ask_soon() }
+  }
+  show_it(settled:)
+}
+
+fn show_it(settled: bool = false) {
+  let value = current()
+  if let shown = last {
+    if !settled && shown.status == .Online && value.status != .Online {
+      settle_soon()
+      return
+    }
+    if alike(shown, value) {
+      no_settling()
+      return
+    }
+  }
+  no_settling()
+  last = value
+  happen(Network.changed, value)
+}
+
+fn current() -> network.Connection {
+  network.Connection { status: proof ?? seen.now.status, metered: seen.now.metered }
+}
+
+fn alike(a: network.Connection, b: network.Connection) -> bool {
+  a.status == b.status && a.metered == b.metered
+}
+
+fn settle_soon() {
+  let now = plan else { return }
+  if settling { return }
+  settling = true
+  Os.tell([plan_in("settled", now.settle)])
+}
+
+fn no_settling() {
+  if !settling { return }
+  settling = false
+  Os.tell([unplan("settled")])
+}
+
+/// When the server may be asked again.
+fn next_time(interval: duration) -> time {
+  var gap = interval
+  for _ in 0..failures { gap = gap * 2 }
+  return asked_at + gap
+}
+
+fn ask_soon() {
+  let now = plan else { return }
+  // The app may say only a little after its start whom to ask.
+  let least = if network.server() == nil { now.settle } else { 0ms }
+  let left = next_time(now.interval) - Clock.now()
+  Os.tell([unplan("ask"), plan_in("ask", max(left, least))])
+}
+
+/// Goes on when there is an answer, or when it isn't time for a question yet.
+fn ask_server(interval: duration) {
+  if asking {
+    wait(until: !asking)
+    return
+  }
+  let now = plan else { return }
+  if !listening || seen.route == 0 || Clock.now() < next_time(interval) { return }
+  let ask = network.server() else {
+    log("the mode `.Accurate` of `network` needs `network.ask_with(..)` in the app")
+    return
+  }
+  asking = true
+  always { asking = false }
+  asked_at = Clock.now()
+  let began = news
+  let yes = timeout(now.answer) { is_there(ask) } else false
+  if !listening || began != news { return }
+  // Another server that has just answered counts more than one that doesn't.
+  proof = if yes || Clock.now() < sure_until { .Online } else { .Limited }
+  failures = if yes { 0 } else { min(now.slower, failures + 1) }
+  show_it()
+}
+
+fn is_there(ask: () -> nil!) -> bool! {
+  ask() else { return false }
+  return true
+}
+
+fn manager() -> os.Value {
+  os.keep(
+    "network.manager",
+    os.call(
+      .App,
+      "android.content.Context.getSystemService(java.lang.Class)",
+      [.Type("android.net.ConnectivityManager")]
+    )
+  )
+}
+
+fn named(what: text) -> text { "network.{what} {turn}" }
+
+fn plan_in(what: text, after: duration) -> os.Value {
+  os.call(
+    os.kept("network.timer"),
+    "android.os.Handler.postDelayed(java.lang.Runnable,long)",
+    [os.kept(named(what)), .Whole(round(after / 1ms))]
+  )
+}
+
+fn unplan(what: text) -> os.Value {
+  os.call(
+    os.kept("network.timer"),
+    "android.os.Handler.removeCallbacks(java.lang.Runnable)",
+    [os.kept(named(what))]
+  )
+}
+
+fn heard_later(what: text) -> os.Value {
+  .Hears(os.Listener {
+    type: "java.lang.Runnable"
+    name: "network {turn}"
+    calls: [os.Reply { to: "run()", hear: os.plus([.Words(what)], reading()) }]
+  })
+}
+
+fn callback() -> os.Value {
+  .Hears(os.Listener {
+    type: "android.net.ConnectivityManager$NetworkCallback"
+    name: "network {turn}"
+    calls: [
+      os.Reply {
+        to: "onCapabilitiesChanged(android.net.Network,android.net.NetworkCapabilities)"
+        hear: os.plus([.Words("changed")], reading())
+      }
+      os.Reply { to: "onLost(android.net.Network)", hear: [] }
+    ]
+  })
+}
+
+/// Everything about the network that the phone uses now, for `understand`.
+fn reading() -> [os.Value] {
+  let active = os.kept("network.active")
+  let can = os.kept("network.can")
+  return [
+    os.renew(
+      "network.active",
+      os.call(manager(), "android.net.ConnectivityManager.getActiveNetwork()")
+    )
+    os.renew(
+      "network.can",
+      os.pick(
+        os.same(active, .Nothing),
+        .Nothing,
+        os.call(
+          manager(),
+          "android.net.ConnectivityManager.getNetworkCapabilities(android.net.Network)",
+          [active]
+        )
+      )
+    )
+    os.pick(os.same(active, .Nothing), .Whole(0), os.call(active, "android.net.Network.getNetworkHandle()"))
+    // `NET_CAPABILITY_INTERNET`, `NET_CAPABILITY_VALIDATED` and `NET_CAPABILITY_NOT_METERED`
+    has(can, 12)
+    has(can, 16)
+    has(can, 11)
+    os.drop("network.active")
+    os.drop("network.can")
+  ]
+}
+
+fn has(can: os.Value, what: int) -> os.Value {
+  os.pick(
+    os.same(can, .Nothing),
+    .Nothing,
+    os.call(can, "android.net.NetworkCapabilities.hasCapability(int)", [.Whole(what)])
+  )
+}
+
+fn understand(got: [os.Value]) -> Seen {
+  let route = os.as_int(got[2]) ?? 0
+  if route == 0 { return Seen { route, now: network.Connection { status: .None, metered: false } } }
+  let free = os.as_bool(got[5]) else { return Seen { route, now: NOBODY.now } }
+  let works = (os.as_bool(got[3]) ?? false) && (os.as_bool(got[4]) ?? false)
+  return Seen {
+    route,
+    now: network.Connection { status: if works { .Online } else { .Limited }, metered: !free }
+  }
+}

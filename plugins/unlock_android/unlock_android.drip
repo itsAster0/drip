@@ -1,2 +1,239 @@
+// Asks for the lock of the phone, over `os`. Android shows the question, and only what Android says at that moment counts.
 use unlock
-answer Unlock
+use os
+needs Os("android.app.Activity")
+needs Os("android.app.Application")
+needs Os("android.app.KeyguardManager")
+needs Os("android.content.Context")
+needs Os("android.content.Intent")
+needs Os("android.content.pm.ActivityInfo")
+needs Os("android.content.pm.PackageManager")
+needs Os("android.content.pm.ResolveInfo")
+needs Os("android.content.DialogInterface")
+needs Os("android.hardware.biometrics.BiometricPrompt")
+needs Os("android.os.CancellationSignal")
+
+state asking = false
+
+answer Unlock {
+  ready() -> bool! {
+    let got = Os.run([is_secure()]) else fail
+    return is_yes(got[0])
+  }
+  ask(reason: text, wait: duration) -> bool?! {
+    if !fits(reason) { fail("Give a short reason on one line") }
+    let got = Os.run([is_secure()]) else fail
+    if !is_yes(got[0]) { return nil }
+    if asking { return false }
+    asking = true
+    always { asking = false }
+    let yes = timeout(wait) { confirms(reason) } else false
+    return yes
+  }
+}
+
+/// It's the title of Android's own window, which has no room for more.
+fn fits(reason: text) -> bool {
+  if reason.trim() == "" { return false }
+  var units = 0
+  for code in reason.codes() {
+    if code < 32 || code >= 127 && code < 160 { return false }
+    units += if code >= 65536 { 2 } else { 1 }
+  }
+  return units <= 200
+}
+
+fn confirms(reason: text) -> bool! {
+  let got = Os.run([
+    os.renew("unlock.screen", .Screen),
+    os.make("android.os.Build$VERSION.SDK_INT")
+  ]) else { return false }
+  always { Os.tell([os.drop("unlock.screen")]) }
+  let version = os.as_int(got[1]) ?? 0
+  if !has_focus() { return false }
+  if version < 28 { return asks_for_pin(reason) }
+  // Android's window with a finger or a face. When it can't be shown, there is still the screen for the PIN.
+  let said = Os.hear(
+    [
+      os.renew("unlock.signal", os.make("android.os.CancellationSignal.new()"))
+      os.renew("unlock.life", leaving())
+      os.call(
+        application(),
+        "android.app.Application.registerActivityLifecycleCallbacks(android.app.Application$ActivityLifecycleCallbacks)",
+        [os.kept("unlock.life")]
+      )
+      os.call(
+        window(reason, version),
+        "android.hardware.biometrics.BiometricPrompt.authenticate(android.os.CancellationSignal,java.util.concurrent.Executor,android.hardware.biometrics.BiometricPrompt$AuthenticationCallback)",
+        [os.kept("unlock.signal"), executor(), answers()]
+      )
+    ],
+    over: [
+      os.call(os.kept("unlock.signal"), "android.os.CancellationSignal.cancel()")
+      os.call(
+        application(),
+        "android.app.Application.unregisterActivityLifecycleCallbacks(android.app.Application$ActivityLifecycleCallbacks)",
+        [os.kept("unlock.life")]
+      )
+    ]
+  ) else { return asks_for_pin(reason) }
+  let what = os.as_text(said[0])
+  if what == "pin" { return asks_for_pin(reason) }
+  return what == "yes" && all_true(said)
+}
+
+/// `App.active` comes before the window of the app has the focus back, and Android asks nobody without it.
+fn has_focus() -> bool {
+  for _ in 0..30 {
+    let now = Os.run([
+      os.same(.Here, screen()),
+      os.call(screen(), "android.app.Activity.hasWindowFocus()")
+    ]) else { return false }
+    if !is_yes(now[0]) { return false }
+    if is_yes(now[1]) { return true }
+    wait(50ms)
+  }
+  return false
+}
+
+/// Android 8, and a phone without a finger or a face: a screen of Android itself, for the PIN.
+/// Nothing can close it after `wait`. It stays until the user leaves it, and what they do there counts for nothing.
+fn asks_for_pin(reason: text) -> bool! {
+  let intent = os.kept("unlock.pin")
+  let info = os.call(os.kept("unlock.found"), "android.content.pm.ResolveInfo.activityInfo")
+  // Only a screen of the system may say who is there, so no other app gets the question.
+  let found = Os.run([
+    os.renew(
+      "unlock.pin",
+      os.call(
+        lock(),
+        "android.app.KeyguardManager.createConfirmDeviceCredentialIntent(java.lang.CharSequence,java.lang.CharSequence)",
+        [.Words(reason), .Nothing]
+      )
+    )
+    // `MATCH_SYSTEM_ONLY`
+    os.renew(
+      "unlock.found",
+      os.pick(
+        os.same(intent, .Nothing),
+        .Nothing,
+        os.call(
+          os.call(screen(), "android.content.Context.getPackageManager()"),
+          "android.content.pm.PackageManager.resolveActivity(android.content.Intent,int)",
+          [intent, .Whole(1048576)]
+        )
+      )
+    )
+    os.same(os.kept("unlock.found"), .Nothing)
+    os.pick(
+      os.same(os.kept("unlock.found"), .Nothing),
+      .Nothing,
+      os.call(
+        intent,
+        "android.content.Intent.setClassName(java.lang.String,java.lang.String)",
+        [
+          os.call(info, "android.content.pm.ActivityInfo.packageName"),
+          os.call(info, "android.content.pm.ActivityInfo.name")
+        ]
+      )
+    )
+  ]) else { return false }
+  always { Os.tell([os.drop("unlock.pin"), os.drop("unlock.found")]) }
+  if is_yes(found[2]) { return false }
+  // What comes back with the number counts for nothing.
+  let said = Os.open(
+    intent,
+    then: os.plus([.Words("yes"), os.same(.Input(0), .Whole(-1))], still_good())
+  ) else {
+    return false
+  }
+  return all_true(said)
+}
+
+/// Everything after the first word
+fn all_true(said: [os.Value]) -> bool { said.slice(1, said.len).count(it => !is_yes(it)) == 0 }
+fn is_yes(it: os.Value) -> bool { os.as_bool(it) ?? false }
+
+/// Worked out in the moment of the answer: it's the same screen, the user is still there, and the phone isn't locked.
+fn still_good() -> [os.Value] {
+  [
+    os.same(.Here, screen())
+    os.isnt(os.call(screen(), "android.app.Activity.isFinishing()"))
+    os.isnt(os.call(screen(), "android.app.Activity.isDestroyed()"))
+    os.isnt(os.call(screen(), "android.app.Activity.isChangingConfigurations()"))
+    is_secure()
+    os.isnt(os.call(lock(), "android.app.KeyguardManager.isDeviceLocked()"))
+  ]
+}
+
+fn window(reason: text, version: int) -> os.Value {
+  let titled = os.call(
+    os.make("android.hardware.biometrics.BiometricPrompt$Builder.new(android.content.Context)", [screen()]),
+    "android.hardware.biometrics.BiometricPrompt$Builder.setTitle(java.lang.CharSequence)",
+    [.Words(reason)]
+  )
+  let ready = if version >= 30 {
+    // `BIOMETRIC_WEAK` or `DEVICE_CREDENTIAL`
+    os.call(
+      titled,
+      "android.hardware.biometrics.BiometricPrompt$Builder.setAllowedAuthenticators(int)@30",
+      [.Whole(33023)]
+    )
+  } else {
+    // On Android 10 `setDeviceCredentialAllowed` opens another activity, which would look like leaving the app.
+    os.call(
+      titled,
+      "android.hardware.biometrics.BiometricPrompt$Builder.setNegativeButton(java.lang.CharSequence,java.util.concurrent.Executor,android.content.DialogInterface$OnClickListener)",
+      [
+        .Words("Use screen lock"),
+        executor(),
+        .Hears(os.Listener {
+          type: "android.content.DialogInterface$OnClickListener"
+          calls: [os.Reply { to: "onClick(android.content.DialogInterface,int)", hear: [.Words("pin")] }]
+        })
+      ]
+    )
+  }
+  return os.call(ready, "android.hardware.biometrics.BiometricPrompt$Builder.build()")
+}
+
+fn answers() -> os.Value {
+  // Without a finger, a face or the sensor for it, or after too many tries: `BIOMETRIC_ERROR_HW_UNAVAILABLE`, `.._LOCKOUT`,
+  // `.._LOCKOUT_PERMANENT`, `.._NO_BIOMETRICS` and `.._HW_NOT_PRESENT`
+  let no_finger = os.among(.Many([.Whole(1), .Whole(7), .Whole(9), .Whole(11), .Whole(12)]), .Input(0))
+  return .Hears(os.Listener {
+    type: "android.hardware.biometrics.BiometricPrompt$AuthenticationCallback"
+    calls: [
+      os.Reply {
+        to: "onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt$AuthenticationResult)"
+        hear: os.plus([.Words("yes")], still_good())
+      }
+      os.Reply {
+        to: "onAuthenticationError(int,java.lang.CharSequence)"
+        hear: [os.pick(no_finger, .Words("pin"), .Words("no"))]
+      }
+    ]
+  })
+}
+
+fn gone(to: text) -> os.Reply { os.Reply { to, hear: [.Words("no")], only_if: os.same(.Input(0), screen()) } }
+
+/// Whoever leaves this screen has to be asked again.
+fn leaving() -> os.Value {
+  .Hears(os.Listener {
+    type: "android.app.Application$ActivityLifecycleCallbacks"
+    calls: [gone("onActivityPaused(android.app.Activity)"), gone("onActivityDestroyed(android.app.Activity)")]
+  })
+}
+
+fn screen() -> os.Value { os.kept("unlock.screen") }
+fn application() -> os.Value { os.call(screen(), "android.app.Activity.getApplication()") }
+fn executor() -> os.Value { os.call(screen(), "android.content.Context.getMainExecutor()@28") }
+fn lock() -> os.Value {
+  os.call(
+    .App,
+    "android.content.Context.getSystemService(java.lang.Class)",
+    [.Type("android.app.KeyguardManager")]
+  )
+}
+fn is_secure() -> os.Value { os.call(lock(), "android.app.KeyguardManager.isDeviceSecure()") }

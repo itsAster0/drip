@@ -11,7 +11,7 @@ use crate::release::mark;
 use crate::run::{checked, main_of};
 pub use drip_compiler::native::shown_part;
 use drip_compiler::native::{
-    Case, Effect, How, Input, Is, Native, Phone, Ty, View, Zero, answered, native, phones,
+    Case, Effect, How, Input, Is, Native, Phone, Ty, View, Zero, answered, done, native, phones,
 };
 use drip_compiler::tree::FnKind;
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
@@ -29,7 +29,7 @@ pub struct Code {
     pub rust: BTreeMap<Id, usize>,
     /// Each native view, such as `maps.Map`, with its plugin's file.
     pub views: BTreeMap<String, usize>,
-    /// The folder `native` of each plugin that has one of these, by its file.
+    /// The folder `native` of each plugin that has one of these, or a manifest, by its file.
     pub folders: BTreeMap<usize, PathBuf>,
     /// Plugin files whose `plugin.drip` asks for `early: true` (instantiated in `Plugins.begins()`).
     pub early: BTreeSet<usize>,
@@ -335,6 +335,13 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
         match found {
             Ok(()) => _ = code.views.insert(format!("{plugin}.{name}"), view.file),
             Err(why) => missing.push(why),
+        }
+    }
+    // One that works in Drip can still bring something for the manifest, such as a permission that Android gives without a question.
+    for (_, file) in done(typed) {
+        let folder = crate::needs::native(app, file);
+        if let Some(folder) = folder.filter(|it| it.join(MANIFEST).is_file()) {
+            code.folders.entry(file).or_insert(folder);
         }
     }
     missing.dedup();

@@ -8,8 +8,8 @@ pub settings {
   interval: duration = 30s from 5s to 1h
   /// How long a lost network may be gone before the app hears of it, such as between Wi-Fi and mobile.
   settle: duration = 1s from 0s to 30s
-  /// How long the app's server has for its answer.
-  answer: duration = 2s from 100ms to 30s
+  /// How long the app's server has for its whole answer.
+  answer: duration = 4s from 100ms to 30s
   /// How often the pause between checks doubles while the server doesn't answer.
   slower: int = 4 from 0 to 10
 }
@@ -19,7 +19,7 @@ pub type Connection { status: Status, metered: bool }
 pub effect Network {
   /// A fresh Android reading, also in a job.
   read() -> Connection
-  /// Try again in the chosen mode, sharing a check already in progress.
+  /// Try again in the chosen mode, sharing a check already in progress. The server isn't asked twice within `interval`.
   check(mode: Mode = settings.mode, interval: duration = settings.interval) -> Connection
   /// Sets what is used while listening.
   setup(
@@ -33,10 +33,12 @@ pub effect Network {
   on changed: Connection
 }
 
-/// Accurate mode only. The app names its own HTTPS server with needs Probe("...").
-pub effect Probe(host: text) {
-  to(url: text) -> nil
-}
+state asks: (() -> nil!)? = nil
+
+/// For the mode `.Accurate`: asks the app's own server for something small. Any answer counts, also a 404, and it fails when none came.
+pub fn ask_with(ask: () -> nil!) { asks = ask }
+/// For whoever answers `Network`.
+pub fn server() -> (() -> nil!)? { asks }
 
 state latest = Connection { status: .Unknown, metered: false }
 on App.active { Network.setup() }
@@ -58,8 +60,4 @@ test answer Network {
   read() -> Connection { latest }
   check(mode: Mode, interval: duration) -> Connection { latest }
   setup(mode: Mode, interval: duration, settle: duration, answer: duration, slower: int) { }
-}
-
-test answer Probe {
-  to(url: text) -> nil { }
 }

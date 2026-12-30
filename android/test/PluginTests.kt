@@ -24,6 +24,7 @@ import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
 import drip.plugin.App
@@ -48,7 +49,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import plugin.background_android.Plans
-import plugin.unlock_android.UnlockAnswer
 import plugin.downloads.Place
 import plugin.downloads.Limits as LoadLimits
 import plugin.pick.Limits as PickLimits
@@ -76,10 +76,6 @@ import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesAnswer
 import plugin.lines.Line
-import plugin.network.ConnectionKind
-import plugin.network.Mode
-import plugin.network_android.ProbeAnswer
-import plugin.network_android.NetworkAnswer
 import plugin.sockets.Socket
 import plugin.sockets_android.FrameDecoder
 import plugin.sockets_android.FrameEvent
@@ -92,6 +88,7 @@ import plugin.table.CellKind
 import plugin.table.Column
 import plugin.table.Does
 import plugin.table.Kind as Holds
+import plugin.os.Rooms
 import plugin.table.Plan
 import plugin.table.Step
 import plugin.table_android.Store
@@ -390,6 +387,49 @@ private fun awaitReading(what: String, ready: () -> Boolean) {
     }
 }
 
+/** What `nets.drip` shows after this word. */
+private fun World.shown(what: String) = renderer.view.words().first { it.startsWith("$what ") }.removePrefix("$what ")
+
+private fun World.online() {
+    shell("svc wifi enable")
+    shell("svc data enable")
+    awaitReading("validated Wi-Fi") {
+        press("Read")
+        SystemClock.sleep(200)
+        shown("read") == "online"
+    }
+    until("the app to know") { shown("seen").endsWith("online") }
+}
+
+private fun World.followsNetworks() {
+    val data = shell("settings get global mobile_data").trim()
+    val wifi = shell("settings get global wifi_on").trim()
+    try {
+        online()
+        press("Forget")
+        shell("svc wifi disable")
+        until("mobile data", 30) { shown("seen") == "online metered" }
+        val down = SystemClock.elapsedRealtime()
+        shell("svc data disable")
+        until("no network", 30) { shown("seen") == "online metered, none" }
+        val gone = SystemClock.elapsedRealtime() - down
+        press("Read")
+        until("a reading") { shown("read") == "none" }
+        val up = SystemClock.elapsedRealtime()
+        shell("svc wifi enable")
+        // Wi-Fi is often there before Android has looked whether it leads anywhere.
+        until("Wi-Fi", 30) { shown("seen") in listOf("online metered, none, online", "online metered, none, limited, online") }
+        android.util.Log.i("DripNetwork", "none after $gone ms, online after ${SystemClock.elapsedRealtime() - up} ms")
+        val all = shown("seen")
+        SystemClock.sleep(1500)
+        same(all, shown("seen"), "and nothing after it")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    } finally {
+        shell("svc wifi " + if (wifi == "0") "disable" else "enable")
+        shell("svc data " + if (data == "0") "disable" else "enable")
+    }
+}
+
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 // As the settings have them.
 private val limits = PickLimits(bytes = 20L shl 20, reserve = 2L shl 20, cache = 200L shl 20, parallel = 3, timeout = 30_000, photos = 10)
@@ -478,86 +518,49 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "network_android follows Wi-Fi and data off and on without a false handover" to {
-        val data = shell("settings get global mobile_data").trim()
-        val wifi = shell("settings get global wifi_on").trim()
-        val phones = listOf(Mode.Fast, Mode.Balanced, Mode.Accurate).associateWith {
-            Script(this, "network.Probe.to in.example")
-        }
-        val readers = phones.mapValues { NetworkAnswer(it.value.app) }
-        fun read(mode: Mode) = phones.getValue(mode).ask(ConnectionKind) {
-            readers.getValue(mode).read(it)
-        }
-        fun waitFor(status: Long, began: Long) {
-            for ((mode, script) in phones) {
-                var event = script.changes.poll(30, TimeUnit.SECONDS)
-                // Wi-Fi is often present before Android has validated it. Only one such change may precede Online.
-                if (status == 3L && event == listOf(2L, false)) event = script.changes.poll(30, TimeUnit.SECONDS)
-                android.util.Log.i("DripNetwork", "$mode $event after ${SystemClock.elapsedRealtime() - began} ms")
-                same(status, event?.first(), "$mode, Android now says ${read(mode)}")
-            }
-        }
-        try {
-            shell("svc wifi enable")
-            shell("svc data enable")
-            awaitReading("validated Wi-Fi") { read(Mode.Fast) == "[3, false]" }
-            for ((mode, script) in phones) {
-                if (mode == Mode.Accurate) script.ask(Kinds.nil) { ProbeAnswer(script.app).to(it, "https://in.example/status") }
-                readers.getValue(mode).setup(mode, 5000, 1000, 2000, 4)
-                readers.getValue(mode).listening("Network.changed", true)
-                same(listOf(3L, false), script.changes.poll(5, TimeUnit.SECONDS), "initial $mode")
-            }
-            shell("svc wifi disable")
-            awaitReading("mobile data") { read(Mode.Fast) == "[3, true]" }
-            for (script in phones.values) same(listOf(3L, true), script.changes.poll(5, TimeUnit.SECONDS))
-            val down = SystemClock.elapsedRealtime()
-            shell("svc data disable")
-            waitFor(1L, down)
-            same("[1, false]", read(Mode.Fast))
-            val up = SystemClock.elapsedRealtime()
-            shell("svc wifi enable")
-            waitFor(3L, up)
-            for (script in phones.values) same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
-        } finally {
-            readers.values.forEach { it.listening("Network.changed", false) }
-            phones.values.forEach { it.app.ended() }
-            shell("svc wifi " + if (wifi == "0") "disable" else "enable")
-            shell("svc data " + if (data == "0") "disable" else "enable")
-        }
+    "nets: network follows Wi-Fi and data off and on without a false handover" to { followsNetworks() },
+    "nets: network follows them also when it asks a server" to {
+        press("Accurate")
+        until("a question") { shown("asked") != "0" }
+        followsNetworks()
     },
 
-    "network_android checks one TLS server and recovers on another reply" to {
-        val script = Script(this, "network.Probe.to in.example")
-        val network = NetworkAnswer(script.app)
-        val path = "/tiny-check"
-        fun checkNow() = script.ask(ConnectionKind) { network.check(it, Mode.Accurate, 5000) }
-        try {
-            script.ask(Kinds.nil) { ProbeAnswer(script.app).to(it, "https://in.example$path") }
-            Web.answer = { Reply(500) }
-            awaitReading("Wi-Fi after handover") {
-                script.ask(ConnectionKind) { network.read(it) } == "[3, false]"
-            }
-            network.setup(Mode.Accurate, 5000, 1000, 2000, 4)
-            network.listening("Network.changed", true)
-            same(listOf(3L, false), script.changes.poll(5, TimeUnit.SECONDS), "initial")
-            same("[3, false]", checkNow())
-            same("[3, false]", checkNow())
-            same(1, Web.asked.count { it == "HEAD $path" })
-            Web.online = false
-            val began = SystemClock.elapsedRealtime()
-            script.app.serverAnswered(false)
-            same(2L, script.changes.poll(12, TimeUnit.SECONDS)?.first())
-            android.util.Log.i("DripNetwork", "server down after ${SystemClock.elapsedRealtime() - began} ms")
-            same("[2, false]", checkNow())
-            Web.online = true
-            script.app.serverAnswered(true)
-            same(3L, script.changes.poll(5, TimeUnit.SECONDS)?.first())
-            same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
-        } finally {
-            Web.online = true
-            network.listening("Network.changed", false)
-            script.app.ended()
+    "nets: network asks one server, and recovers on another reply" to {
+        online()
+        val app = activity.engine.plugins!!.app
+        press("Forget")
+        press("Accurate")
+        until("a question") { shown("asked") == "1" }
+        // Only so often, whoever wants to know.
+        repeat(2) {
+            press("Check")
+            until("the check") { shown("read") == "checked online" }
         }
+        same("1", shown("asked"))
+        Vtop.online = false
+        val began = SystemClock.elapsedRealtime()
+        app.serverAnswered(false)
+        until("the server to be gone", 12) { shown("seen") == "limited" }
+        android.util.Log.i("DripNetwork", "server down after ${SystemClock.elapsedRealtime() - began} ms")
+        press("Check")
+        until("the check") { shown("read") == "checked limited" }
+        val asked = shown("asked")
+        // What failed is no reason to ask again at once.
+        app.serverAnswered(false)
+        SystemClock.sleep(1500)
+        same(asked, shown("asked"))
+        Vtop.online = true
+        app.serverAnswered(true)
+        until("the way back") { shown("seen") == "limited, online" }
+        // Nobody asks or hears while the app is away, and the first reading comes again.
+        main { activity.engine.background() }
+        SystemClock.sleep(500)
+        app.serverAnswered(false)
+        SystemClock.sleep(6000)
+        same("limited, online", shown("seen"))
+        main { activity.engine.active() }
+        until("the first reading") { shown("seen") == "limited, online, online" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
     "listen: outside plugin gets listening 0->1, 1->0 and Battery/Network initial events" to {
@@ -578,7 +581,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             override val made = drip.app.Plugins(app).made
             override val views = emptyMap<String, (App, drip.plugin.Caller) -> drip.plugin.Shown>()
             override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) =
-                effect == "network.Network.setup" || effect == "os.Os.tell" || effect == "os.Os.run"
+                effect == "os.Os.tell" || effect == "os.Os.in_front" || effect == "os.Os.run"
             override fun listening(event: String, yes: Boolean) {
                 events.add(event to yes)
             }
@@ -611,18 +614,16 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(blocks.poll(5, TimeUnit.SECONDS) != null)
             same(null, events.poll(200, TimeUnit.MILLISECONDS), "before active")
             main { engine.active() }
-            val start = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("os.Os.heard" to true, "network.Network.changed" to true), start)
+            val names = setOf("os.Os.heard", "os.Os.reached", "network.Network.changed")
+            fun told() = List(names.size) { events.poll(5, TimeUnit.SECONDS) }.toSet()
+            same(names.map { it to true }.toSet(), told())
             same(null, events.poll(200, TimeUnit.MILLISECONDS), "no view listener yet")
             main { engine.background() }
-            val bg = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("os.Os.heard" to false, "network.Network.changed" to false), bg)
+            same(names.map { it to false }.toSet(), told())
             main { engine.active() }
-            val back = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("os.Os.heard" to true, "network.Network.changed" to true), back)
+            same(names.map { it to true }.toSet(), told())
             engine.close()
-            val end = setOf(events.poll(5, TimeUnit.SECONDS), events.poll(5, TimeUnit.SECONDS))
-            same(setOf("os.Os.heard" to false, "network.Network.changed" to false), end)
+            same(names.map { it to false }.toSet(), told())
         } finally {
             engine.close()
         }
@@ -656,55 +657,77 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "phone: unlock_android only accepts a fresh answer from the phone" to {
-        val script = Script(this)
-        val unlock = UnlockAnswer(script.app)
-        val kind = Kinds.maybe(Kinds.bool)
+    "nets: unlock says when the phone has no lock, and wants a reason" to {
         val secure = activity.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
-        same(secure.toString(), script.ask(Kinds.bool, unlock::ready))
-        for (bad in listOf(" ", "a\nb", "x".repeat(201))) {
-            same("failed 4 Give a short reason on one line", script.ask(kind) { unlock.ask(it, bad, 120_000) })
-        }
-        script.app.activity = activity
-        until("focus") { activity.hasWindowFocus() }
-        fun ask(wait: Long = 120_000) = script.begin(kind) { unlock.ask(it, "Open notes", wait) }
-        // A bool? uses two slots, presence followed by the answer.
-        if (!secure) {
-            ask()
-            same("false, false", script.next())
-        } else {
-            fun prompt() {
-                ask()
-                until("Android prompt") { !activity.hasWindowFocus() }
+        press("Ready")
+        until("ready") { shown("locks") == "ready $secure" }
+        press("Forget")
+        press("Bad reasons")
+        until("three refusals") { shown("locks") == List(3) { "bad Give a short reason on one line" }.joinToString(", ") }
+        if (secure) return@to
+        press("Forget")
+        press("Unlock")
+        until("no lock") { shown("locks") == "unlock no lock" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "nets: unlock only accepts a fresh answer from the phone" to {
+        val guard = activity.getSystemService(android.app.KeyguardManager::class.java)
+        // Only on an emulator without a lock of its own, which gets one for this test.
+        check(!guard.isDeviceSecure) { "the emulator has a lock already" }
+        shell("locksettings set-pin 2580")
+        try {
+            until("the lock") { guard.isDeviceSecure }
+            fun asks(button: String = "Unlock") {
+                press("Forget")
+                press(button)
+                until("Android's question") { !activity.hasWindowFocus() }
                 runner.uiAutomation.waitForIdle(500, 10_000)
             }
-            if (runner.touchFinger) {
-                prompt()
-                same("true, true", script.next(30_000))
-                same(null, script.next(250))
-                until("after confirmation") { activity.hasWindowFocus() }
-                prompt()
-                runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                same("true, false", script.next())
-                until("back in the app") { activity.hasWindowFocus() }
-                prompt()
-                recreate()
-                same("true, false", script.next())
-                script.app.activity = activity
+            /** The first back can be for the keyboard only. */
+            fun leaves() {
+                for (time in 1..3) {
+                    if (main { activity.hasWindowFocus() }) return
+                    runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    val end = SystemClock.uptimeMillis() + 2000
+                    while (!main { activity.hasWindowFocus() } && SystemClock.uptimeMillis() < end) SystemClock.sleep(16)
+                }
             }
-            // Nobody answers for as long as the app has said.
-            ask(1000)
-            until("the question") { !activity.hasWindowFocus() }
-            same("true, false", script.next(5000))
-            until("back after the time") { activity.hasWindowFocus() }
-            val first = ask()
-            ask()
-            same("true, false", script.next())
-            until("pending question") { !activity.hasWindowFocus() }
-            runner.uiAutomation.waitForIdle(500, 10_000)
-            script.app.cancelled(first)
-            until("prompt closed") { activity.hasWindowFocus() }
-            same(null, script.next(500))
+            fun back() = until("back in the app") { activity.hasWindowFocus() }
+            asks()
+            shell("input text 2580")
+            shell("input keyevent 66")
+            until("a yes") { shown("locks") == "unlock true" }
+            back()
+            asks()
+            leaves()
+            until("a no") { shown("locks") == "unlock false" }
+            back()
+            // Nobody answers for as long as the app has said, and Android's window goes away.
+            asks("Unlock soon")
+            until("the end of the time") { shown("locks") == "soon false" }
+            back()
+            // A second question while one is open. The buttons of the app are behind Android's window, so this one is pressed without a finger.
+            asks()
+            main { generateSequence(showing("Unlock again")!!) { it.parent as? View }.first { it.isClickable }.performClick() }
+            until("the second") { shown("locks") == "again false" }
+            leaves()
+            until("the first") { shown("locks") == "again false, unlock false" }
+            back()
+            // Another activity is another screen.
+            asks()
+            recreate()
+            until("a no after the change") { shown("locks") == "unlock false" }
+            back()
+            // It works again after all of that, and nothing is left of it.
+            asks()
+            shell("input text 2580")
+            shell("input keyevent 66")
+            until("a yes at the end") { shown("locks") == "unlock true" }
+            back()
+            until("nothing that is kept") { Rooms.of(activity.engine.plugins!!.app).names.keys.none { it.startsWith("unlock") } }
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            shell("locksettings clear --old 2580")
         }
     },
 

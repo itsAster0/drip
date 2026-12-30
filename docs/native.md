@@ -337,6 +337,7 @@ Android starts a service or a receiver by its name in the manifest, also when th
 - Names are written out in full. The app's own manifest wins: what it has already isn't added again.
 - `drip release` stops when the finished manifest lacks something of a plugin that the app uses, and names it.
 - It counts as native code, so a change of it needs the store.
+- A plugin that does its work in Drip can have one too, as `network` does for its permission.
 - **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
   What Drip itself needs is in [android/keep.pro](../android/keep.pro): what Rust calls, and the fragment for `call.launch`, which Android restores by
   its name after an update. Give R8 that file too. The `android/build` of an app from `drip new` does all of this, and `android/keep.pro` in the app is for its own rules.

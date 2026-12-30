@@ -35,12 +35,11 @@ No mode can promise the next call will work. Try it directly and handle `.Offlin
 |---|---|---|---|
 | `.Fast` | Android callbacks only | When the default network or its validation changes | Wi-Fi can stay validated after losing internet |
 | `.Balanced` (default) | No requests of its own | Also on a server reply, even 404 or 500. A failed connection asks Android to recheck | Android may take time. A cancellation says nothing |
-| `.Accurate` | Also one HTTPS HEAD at a time | On return, network change, doubt and every 30 s by default (`network.interval`) in a visible `network.watch()` | A broken check server can look like a broken connection |
+| `.Accurate` | Also one request at a time to a server of the app | On return, network change, doubt and every 30 s by default (`network.interval`) in a visible `network.watch()` | A broken check server can look like a broken connection |
 
-On one Android 14 emulator run, Wi-Fi handed over to mobile data without an offline event.
-From disabling data to `.None`, Fast, Balanced and Accurate took 1088, 1090 and 1091 ms.
-From enabling Wi-Fi to `.Online` they took 3191, 3195 and 3195 ms. Times include the commands and reading each event in order.
-With Wi-Fi still up, Accurate noticed the test TLS server refusing connections in 5938 ms at a 5 s interval.
+On an Android 14 emulator, Wi-Fi handed over to mobile data without an offline event.
+From disabling data to `.None` took 1.3 to 1.7 s, and from enabling Wi-Fi to `.Online` 1.8 to 2.5 s, in three runs. Times include the commands.
+With Wi-Fi still up, Accurate noticed that the server was gone after 5.4 s at a 5 s interval.
 Fast and Balanced have no deadline for an isolated server failure. A recent reply from another server outweighs a failed probe.
 
 After an online reading we allow one second by default (`network.settle`) for a replacement, even after loss, since Android cannot promise another route isn't coming.
@@ -48,7 +47,8 @@ A first reading with no network is immediate. `Network.check()` is for a retry b
 
 For accurate checks set this in `app.drip`. Choose 5 seconds to an hour. Put `network.watch()` beside the banner.
 Checks share a request and respect the interval even on retry. Each failure doubles the gap, four times at most by default (`network.slower`).
-Connect and read each allow two seconds by default (`network.answer`). Only a reply over valid TLS counts. No redirect is followed.
+The whole answer may take four seconds by default (`network.answer`). The app asks its server itself, with any plugin that answers `Http`, so everything that
+holds for its other requests holds for this one. Ask for something small.
 
 ```
 use network
@@ -58,17 +58,18 @@ settings network {
 }
 ```
 
-In the app file with the screen, name your own server. Missing setup reports a startup error.
-All modes need only the normal `ACCESS_NETWORK_STATE` permission to read Android. Add `INTERNET` for the HTTPS request.
+In a file of the app, say how to ask your own server. Any answer counts, also a 404. Without it, `.Accurate` works like `.Balanced` and the log says so.
+All modes need only the normal `ACCESS_NETWORK_STATE` permission to read Android, and the plugin brings it.
 
 ```
 use network
-needs Probe("in.example")
-on App.active { Probe.to("/status") }
+use http
+needs Http("in.example")
+on App.active { network.ask_with(() => { Http.get("/status") else fail }) }
 ```
 
 `battery.now()` gives percent, charging and power saving without permissions. Jobs use `Battery.read()`.
-Both plugins refresh on return. `Network.changed` sends the current reading when listening begins, then each change; `battery.now()` updates in Drip over `os` while the app is active (use `on change` of it to react).
+Both plugins refresh on return. `Network.changed` sends the current reading when listening begins, then each change; both work in Drip over `os` while the app is active (use `on change` of it to react).
 For changes alone, keep the first reading as a starting point and act only when the next reading differs.
 Android 14 and later can [delay broadcasts](https://developer.android.com/develop/background-work/background-tasks/broadcasts)
 for cached apps. We stop listening in the background on every version.

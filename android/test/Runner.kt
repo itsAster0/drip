@@ -22,7 +22,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "cam", "kit", "pages", "courses", "signin", "attendance", "keeps", "stays", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "phrases", "days", "map", "jobs", "wakes", "tells", "places", "loads", "report", "works", "notes", "spoken", "numbers", "display_size", "switch_app", "updates", "counts_app", "slow", "week", "past", "flights", "scroll_to", "scroll_week", "screens", "charts", "shaders", "shader_verify", "shader_fuzz", "listen", "sensors_app", "audio_app", "presses", "backs", "turns", "slips", "turning", "leans", "homes", "looks", "browse", "site", "awake", "small")
+val apps = listOf("demo", "cam", "kit", "pages", "courses", "signin", "attendance", "keeps", "stays", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "phrases", "days", "map", "jobs", "wakes", "tells", "places", "loads", "report", "works", "notes", "spoken", "numbers", "display_size", "switch_app", "updates", "counts_app", "slow", "week", "past", "flights", "scroll_to", "scroll_week", "screens", "charts", "shaders", "shader_verify", "shader_fuzz", "listen", "sensors_app", "audio_app", "presses", "backs", "turns", "slips", "turning", "leans", "homes", "looks", "browse", "site", "awake", "small", "nets")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {

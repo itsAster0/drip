@@ -11,8 +11,8 @@ as a web view with its settings, changes over the air.
 | [4](#4-an-app-moves-over) | An app moves over, with one new base APK | |
 | [5](#5-our-own-plugins) | Our own plugins, without fixed values in Kotlin | done |
 | [6](#6-plugins-from-other-repositories) | Plugins from other repositories | done |
-| [7](#7-a-list-for-each-plugin) | Each plugin has its own list, and the small ones move to the bridge | |
-| [8](#8-android-wakes-a-script) | What runs while the app is closed, from Drip | |
+| [7](#7-a-list-for-each-plugin) | Each plugin has its own list, and the small ones move to the bridge | done |
+| [8](#8-android-wakes-a-script) | What runs while the app is closed, from Drip | done |
 
 ## How it works
 
@@ -50,7 +50,12 @@ let title = Os.run([page.get_title()]) else { return }
 - **A view does only what changed.** Its steps run in order when it's made. After that, a step that is the same as before isn't done again.
 - **`Os.hear` waits for what Android answers later**, such as the result of a script in a page. `Os.open` opens a screen of another app and does its steps
   with what comes back.
-- **What a view keeps goes with it.** What an event keeps stays until `drop` or until the engine ends.
+- **What begins can always be stopped.** `Os.hear(steps, over:)` does `over` once: after the answer, when a step fails, or when nobody waits any more, as after
+  a `timeout`. `Os.in_front(steps, over:)` is for what counts only while the app is in front, such as a receiver. It does `over` when the user leaves, and
+  also when an update takes the place of the app.
+- **What a view keeps goes with it**, and so does what `Os.hear` keeps. What another event keeps stays until `drop` or until the engine ends.
+- **`os.same` asks Android whether two things are the same one**, such as whether the screen is still the one from before.
+- **`on Os.reached`** hears whether any server has answered the app, and never which one.
 
 ### The types
 
@@ -230,7 +235,8 @@ With one list for the whole app, each script could use every `Intent` as soon as
       `needs` of its file
 - [x] The list in the APK is what the app allows and what its files need. `drip plugin add` shows it before
 - [x] `share`, `clipboard`, `battery` and `apps` without Kotlin, with the same interface (without `on Battery.changed`) and the same tests on the emulator
-- [ ] `network` and `unlock` without Kotlin (`network` hooks into HTTP server hints; `unlock` needs manifest permissions and synchronous cancel and screen checks in `os`)
+- [x] `network` and `unlock` without Kotlin. The bridge got `over`, `Os.in_front`, `on Os.reached` and a comparison of Android's things for them, and a plugin in
+      Drip can bring a [manifest](native.md#what-android-has-to-know) with its permissions
 
 **It keeps mistakes out, and not the owner of the key:** on the phone there is one list for all scripts.
 
@@ -274,6 +280,7 @@ gives. `android/demo/awake.drip` has one of each of the first two.
 | Both the bridge and native code, for good | Most plugins only call Android, and some need speed or a library |
 | Whoever has the key for updates can use all that is on the list | The owner takes that risk. A release is signed, and the app can keep its list short |
 | `background` stays in Kotlin | After a restart or another clock it plans everything again without starting the app, which saves battery. In Drip, the language would need a way to hear which jobs an app has and to run one by its name |
+| `over` belongs to the call, and isn't an `always` in the script | Only the bridge knows whether the steps have begun. It also counts when the engine ends, and then no script runs any more |
 | A plugin, and nothing in the engine | The public interface is enough for it |
 | Written types, and not only names in texts | A mistake shows on the computer and not on the phone |
 | What an older phone doesn't have does nothing there | A setting that is missing is no reason to stop, and nobody has to write the question. Who has to know asks `android.os.Build$VERSION.SDK_INT` |

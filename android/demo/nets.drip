@@ -1,0 +1,69 @@
+// The network and the lock of the phone, both from Drip over the bridge `os`, for the tests in android/test/PluginTests.kt.
+use http
+use network
+use unlock
+needs Http("in.example")
+
+state asked = 0
+state seen: [text] = []
+state read = ""
+state locks: [text] = []
+
+on App.active {
+  network.ask_with(() => {
+    asked += 1
+    Http.get("https://in.example/status") else fail
+  })
+}
+on Network.changed { it => seen.push(words(it)) }
+
+fn words(it: network.Connection) -> text {
+  let status = match it.status {
+    .Unknown => "unknown"
+    .None => "none"
+    .Limited => "limited"
+    .Online => "online"
+    _ => "something new"
+  }
+  return if it.metered { "{status} metered" } else { status }
+}
+
+fn unlocks(name: text, wait: duration, reason: text = "Open notes") {
+  let yes = Unlock.ask(reason, wait:) else err {
+    locks.push("{name} {err.message}")
+    return
+  }
+  locks.push(if let it = yes { "{name} {it}" } else { "{name} no lock" })
+}
+
+screen Home() {
+  scroll(height: .fill) {
+    column {
+      text("asked {asked}")
+      text("seen {seen.join(", ")}")
+      text("read {read}")
+      text("locks {locks.join(", ")}")
+      button("Fast") { Network.setup(mode: .Fast) }
+      button("Accurate") { Network.setup(mode: .Accurate, interval: 5s) }
+      button("Read") { read = words(Network.read()) }
+      button("Check") { read = "checked {words(Network.check(.Accurate, 5s))}" }
+      button("Forget") {
+        seen = []
+        locks = []
+        read = ""
+      }
+      button("Ready") {
+        let ready = Unlock.ready() else { return }
+        locks.push("ready {ready}")
+      }
+      button("Bad reasons") {
+        for reason in [" ", "a\nb", "x".repeat(201)] { unlocks("bad", 2m, reason) }
+      }
+      button("Unlock") { unlocks("unlock", 2m) }
+      button("Unlock again") { unlocks("again", 2m) }
+      button("Unlock soon") { unlocks("soon", 10s) }
+    }
+  }
+}
+
+fn main() { open(Home()) }

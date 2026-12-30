@@ -129,15 +129,26 @@ them stays as it is, and nothing before them waits for them or gets another shap
 
 ### More for the bridge
 
-Ideas from a look at NativeScript, which has a bridge as well, and from the first app. The owner hasn't decided about them.
+From two looks at [NativeScript](https://docs.nativescript.org), which has a bridge as well, and from the first app. The owner hasn't decided about them. They
+stand in the order in which they would help most.
 
-- **Classes to extend by what an app uses.** `tools/os` has a fixed list of 20 now. `drip native` could write the Kotlin for each class that a script fills in.
-  `drip release` would have to notice when an update needs one that the APK doesn't have.
-- **Libraries that aren't a part of Android.** A plugin could bring a `.jar` or `.aar`, and `drip android` write its types. Then scripts could use a library in the
-  APK over the air. Each library needs the owner's yes.
+- **Classes to extend by what an app uses.** `tools/os` has a fixed list of 20 now, and any other needs Kotlin. NativeScript reads the scripts while it builds the app, and
+  writes [a class into the APK](https://docs.nativescript.org/guide/extending-classes-and-implementing-interfaces-android) for each one that they extend. `drip native` could do the same. `drip release` would have to notice when an update
+  needs one that the APK doesn't have. NativeScript then makes the class on the phone. That loads new code there, so it isn't for us.
+- **Libraries that aren't a part of Android.** A plugin could bring a `.jar` or `.aar`, and `drip android` write its types, as
+  [`ns typings`](https://docs.nativescript.org/guide/native-code/generate-typings) does. Then scripts could use a library in the APK over the air. Each library needs the owner's yes.
+- **What the bridge keeps**, shown to the developer: the names, their classes, and which view or event has them. NativeScript [counts them by their class](https://docs.nativescript.org/guide/object-lifetime).
 - **`X-Requested-With`.** A web view sends the name of the app with each page, and some servers refuse it. Only Google's library `androidx.webkit` can turn that
   off, so an app that needs it brings a small plugin with that library.
-- **What the bridge keeps**, shown to the developer: the names, their classes, and which view or event has them.
+
+What it does and we don't want:
+
+| NativeScript | Here |
+|---|---|
+| Scripts hold Android's objects, so two garbage collectors have to agree. Something can stay for ever, or be gone while a script still has it | A script has only names, and what a view or a call keeps goes with it |
+| Of several functions with one name it takes [the one that fits best](https://docs.nativescript.org/guide/android-marshalling) | The name has the types, so it's always the same one |
+| Scripts run on the main thread | They have a thread of their own, and only the steps run there |
+| Without a list, [everything of Android](https://docs.nativescript.org/guide/metadata) is allowed | Only what the files need |
 
 ### Changing a list in place
 

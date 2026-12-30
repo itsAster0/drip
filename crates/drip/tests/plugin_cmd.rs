@@ -1057,7 +1057,7 @@ fn network_and_battery_change_in_views_and_answer_jobs() {
     let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
     fs::write(dir.join("main.drip"), home).unwrap();
     let list = good(&dir, &["plugin"]);
-    for name in ["network", "battery"] {
+    for name in ["network", "battery", "http"] {
         assert!(list.contains(name));
         good(&dir, &["plugin", "add", name]);
     }
@@ -1069,9 +1069,9 @@ fn network_and_battery_change_in_views_and_answer_jobs() {
     let manifest = || fs::read_to_string(dir.join("out/AndroidManifest.xml")).unwrap();
     let none = native(home);
     assert!(!manifest().contains("uses-permission"));
-    assert!(!none.contains("OsAnswer") && !none.contains("NetworkAnswer"));
+    assert!(!none.contains("OsAnswer"));
     let battery = native(&format!("use battery\n{home}"));
-    assert!(battery.contains("OsAnswer") && !battery.contains("NetworkAnswer"));
+    assert!(battery.contains("OsAnswer"));
     assert!(!manifest().contains("uses-permission"));
     let both = native(
         r#"use network
@@ -1104,7 +1104,7 @@ test "go offline and come back" {
     );
     assert_eq!(manifest().matches("uses-permission").count(), 1);
     assert!(manifest().contains("android.permission.ACCESS_NETWORK_STATE"));
-    assert!(both.contains("NetworkAnswer") && both.contains("OsAnswer"));
+    assert!(both.contains("OsAnswer") && !both.contains("network_android"));
     good(&dir, &["test", "main.drip"]);
     fs::write(
         dir.join("app.drip"),
@@ -1114,7 +1114,7 @@ test "go offline and come back" {
     let source = fs::read_to_string(dir.join("main.drip")).unwrap();
     let configured = source.replace(
         "use network",
-        "use network\nneeds Probe(\"in.example\")\non App.active { Probe.to(\"/status\") }",
+        "use network\nuse http\nneeds Http(\"in.example\")\non App.active { network.ask_with(() => { Http.get(\"/status\") else fail }) }",
     );
     let configured = configured
         + r#"
@@ -1147,7 +1147,7 @@ fn unlock_only_in_apps_that_use_it() {
             .unwrap()
             .contains("android.permission.USE_BIOMETRIC")
     };
-    assert!(!native().contains("UnlockAnswer"));
+    assert!(!native().contains("OsAnswer"));
     assert!(!permission());
     fs::write(
         dir.join("main.drip"),
@@ -1164,7 +1164,8 @@ fn unlock_only_in_apps_that_use_it() {
     .unwrap();
     good(&dir, &["test", "main.drip"]);
     good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
-    assert!(native().contains("UnlockAnswer.kt"));
+    let files = native();
+    assert!(files.contains("OsAnswer.kt") && !files.contains("unlock_android"));
     assert!(permission());
 }
 
