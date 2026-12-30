@@ -1248,6 +1248,9 @@ impl Wire for Motion {
     }
 }
 
+/// The most UTF-16 code units a dropped text may have, matching the clipboard.
+pub const MOST_DROPPED: usize = 100_000;
+
 /// What the user or the phone did: one block of `deliver`.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
@@ -1352,6 +1355,11 @@ pub enum Event {
     TappedTwice {
         node: u32,
         at: [f32; 2],
+    },
+    /// Plain text was dropped onto the box from a drag-and-drop.
+    Dropped {
+        node: u32,
+        words: String,
     },
     /// A screen capture finished with a file path (`ok: true`) or an error message (`ok: false`).
     Captured {
@@ -1481,6 +1489,15 @@ impl Event {
                 node: Wire::get(r)?,
                 at: Wire::get(r)?,
             },
+            24 => {
+                let node = Wire::get(r)?;
+                let at = r.at;
+                let words: String = Wire::get(r)?;
+                if words.encode_utf16().count() > MOST_DROPPED {
+                    return r.wrong(at, "dropped text is too long");
+                }
+                Event::Dropped { node, words }
+            }
             26 => {
                 let token_at = r.at;
                 let token = u32::get(r)?;

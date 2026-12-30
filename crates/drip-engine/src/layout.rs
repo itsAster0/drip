@@ -25,9 +25,9 @@ pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, Count, Dash, DragState, Effect, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
-    InputKind, Joining, Look, MOST_EFFECTS, Mistake, Motion, Paragraph, Piece, Pressed, Purpose,
-    Role, Says, ShaderFill, ShaderTrack, ShaderUniform, Shape, Step, Stop, Style, TextAlign,
-    Window,
+    InputKind, Joining, Look, MOST_DROPPED, MOST_EFFECTS, Mistake, Motion, Paragraph, Piece,
+    Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack, ShaderUniform, Shape, Step, Stop, Style,
+    TextAlign, Window,
 };
 pub(crate) use write::only_longest_rising;
 
@@ -68,8 +68,11 @@ pub mod hears {
     pub const TOUCH: u16 = 64;
     /// Two taps in a row on a box.
     pub const TAP_TWICE: u16 = 128;
+    /// Dropped plain text on a box.
+    pub const TAKES: u16 = 512;
     /// Everything a box or holder can hear.
-    pub const BOX: u16 = TAP | LONG | DRAG_ACROSS | DRAG_DOWN | AFTER_SCROLLS | TOUCH | TAP_TWICE;
+    pub const BOX: u16 =
+        TAP | LONG | DRAG_ACROSS | DRAG_DOWN | AFTER_SCROLLS | TOUCH | TAP_TWICE | TAKES;
 }
 
 /// Answers of `measure` that are remembered: this many, and as many older ones.
@@ -383,6 +386,8 @@ struct Paint {
     /// What else can be done with it, by name. Few have any.
     offers: Field<Vec<String>>,
     tip: Field<String>,
+    /// Plain text dragged away by a long press. Empty is none.
+    carries: Field<String>,
     /// How much larger two fingers can make what is in it, and how much larger it is. 1 is as it is.
     zoom: Field<[f32; 2]>,
     /// Programmatic selection for an `input`, in Unicode code points: `[from, to]`.
@@ -790,6 +795,7 @@ impl Tree {
             says: Field::new(None),
             offers: Field::new(Vec::new()),
             tip: Field::new(String::new()),
+            carries: Field::new(String::new()),
             zoom: Field::new([1.0; 2]),
             selection: Field::new(None),
             effects: Field::new(Vec::new()),
@@ -1121,6 +1127,7 @@ impl Tree {
             || paint.says.now.is_some()
             || !paint.offers.now.is_empty()
             || !paint.tip.now.is_empty()
+            || !paint.carries.now.is_empty()
             || paint.zoom.now[0] > 1.0
             || !paint.effects.now.is_empty()
             || self.captures.iter().any(|it| it.1 == self.nodes[n].id)
@@ -1497,6 +1504,18 @@ impl Tree {
             return Err(Refused::OtherPart);
         }
         if self.paint[n].tip.now != words && self.paint[n].tip.set(words.into()) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// Plain text that a long press drags away from a box. Empty ends it.
+    pub fn set_carries(&mut self, id: Id, words: &str) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        if self.paint[n].carries.now != words && self.paint[n].carries.set(words.into()) {
             self.shown_or_not(id);
         }
         Ok(())

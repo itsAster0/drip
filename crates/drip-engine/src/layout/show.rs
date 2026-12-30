@@ -67,6 +67,9 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     if !node.tip.is_empty() {
         write!(f, " tip={:?}", node.tip)?;
     }
+    if !node.carries.is_empty() {
+        write!(f, " carries={:?}", node.carries)?;
+    }
     show_moves(node, f)?;
     if id == screen.focus && id != WINDOW {
         f.write_str(" focus")?;
@@ -225,6 +228,7 @@ fn show_hears(node: &Shown, f: &mut Formatter) -> Result {
         (hears::AFTER_SCROLLS, "after_scrolls"),
         (hears::TOUCH, "touch"),
         (hears::TAP_TWICE, "tap_twice"),
+        (hears::TAKES, "takes"),
     ];
     let heard: Vec<&str> = names
         .iter()

@@ -49,6 +49,12 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     21 -> "selected ${event.getInt()} ${event.getInt()} ${event.getInt()} ${event.getInt()}"
     22 -> "touched ${event.getInt()} ${event.get()} ${event.getFloat()} ${event.getFloat()}"
     23 -> "tapped_twice ${event.getInt()} ${event.getFloat()} ${event.getFloat()}"
+    24 -> {
+        val node = event.getInt()
+        val size = event.getInt()
+        val data = ByteArray(size).also { event.get(it) }
+        "dropped $node ${data.decodeToString()}"
+    }
     26 -> "captured ${event.getInt()} ${event.get()} " + ByteArray(event.getInt()).also { event.get(it) }.decodeToString()
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }

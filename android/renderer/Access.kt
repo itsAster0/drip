@@ -1,5 +1,7 @@
 package drip.renderer
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +25,7 @@ internal class Access(private val view: View, private val screen: Screen) {
     val slides get() = says?.role == 8 && (view as? BoxPart)?.slides == true
 
     private val offers get() = (view as? BoxPart)?.offers.orEmpty()
+    private val carries get() = (view as? BoxPart)?.carries.orEmpty()
     private val tip get() = (view as? BoxPart)?.tip.orEmpty()
 
     /** How much of its width a slider moves next, and how it was before. */
@@ -108,6 +111,13 @@ internal class Access(private val view: View, private val screen: Screen) {
             }
             for ((which, name) in offers.withIndex()) info.addAction(AccessibilityAction(FIRST_OFFER + which, name))
         }
+        if (carries.isNotEmpty()) {
+            if (!(view as BoxPart).hearsLong) {
+                info.isLongClickable = false
+                info.removeAction(AccessibilityAction.ACTION_LONG_CLICK)
+            }
+            info.addAction(AccessibilityAction(COPY_CARRY, "Copy"))
+        }
         if (slides) {
             info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
             info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
@@ -120,6 +130,11 @@ internal class Access(private val view: View, private val screen: Screen) {
     /** Does what a screen reader asks for and Android doesn't know. False when it's something else. */
     fun act(action: Int): Boolean {
         if (over && action == AccessibilityAction.ACTION_DISMISS.id) return view.performClick()
+        if (action == COPY_CARRY && carries.isNotEmpty()) {
+            val board = view.context.getSystemService(ClipboardManager::class.java)
+            board?.setPrimaryClip(ClipData.newPlainText("", carries))
+            return true
+        }
         if (action - FIRST_OFFER in offers.indices) {
             (view as BoxPart).node?.let { screen.events.offer(it, action - FIRST_OFFER) }
             return true
@@ -230,6 +245,9 @@ internal class Access(private val view: View, private val screen: Screen) {
 
         /** The numbers of actions from here on are for an app. */
         private const val FIRST_OFFER = 0x01000000
+
+        /** Copies the text of a `carry` part to the clipboard for a screen reader or keyboard. */
+        internal const val COPY_CARRY = FIRST_OFFER + 256
 
         /** Its tap does nothing for the user of a screen reader: it's a dialog, or the box in it that keeps taps away from it. */
         fun eats(view: View) = view is BoxPart && (view.covers || (view.parent as? Part)?.covers == true)

@@ -1,6 +1,8 @@
 package drip.renderer
 
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipDescription
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -12,6 +14,7 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.os.Build
 import android.os.SystemClock
+import android.view.DragEvent
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -838,7 +841,14 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         hearsLong = bits and LONG != 0
         hearsTouch = bits and TOUCH != 0
         if (!hearsTouch) releaseTouch()
-        isLongClickable = hearsLong || offers.isNotEmpty()
+        hearsTakes = bits and TAKES != 0
+        if (hearsTakes) {
+            val listener = dropListener ?: OnDragListener { _, event -> handleDrop(event) }.also { dropListener = it }
+            setOnDragListener(listener)
+        } else if (dropListener != null) {
+            setOnDragListener(null)
+        }
+        isLongClickable = hearsLong || offers.isNotEmpty() || carries.isNotEmpty()
         // The other button of a mouse.
         isContextClickable = isLongClickable
         // Without this, a box that stops hearing under a finger would never let go.
@@ -858,7 +868,14 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     var offers = emptyList<String>()
         set(value) {
             field = value
-            isLongClickable = hearsLong || value.isNotEmpty()
+            isLongClickable = hearsLong || value.isNotEmpty() || carries.isNotEmpty()
+            isContextClickable = isLongClickable
+            stopTab()
+        }
+    var carries = ""
+        set(value) {
+            field = value
+            isLongClickable = hearsLong || offers.isNotEmpty() || value.isNotEmpty()
             isContextClickable = isLongClickable
             stopTab()
         }
@@ -868,6 +885,24 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         private set
     var hearsLong = false
         private set
+    private var hearsTakes = false
+    private var dropListener: OnDragListener? = null
+
+    private fun handleDrop(event: DragEvent): Boolean {
+        if (!hearsTakes) return false
+        return when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> event.clipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true
+            DragEvent.ACTION_DROP -> {
+                val clip = event.clipData ?: return false
+                if (!clip.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) || clip.itemCount == 0) return false
+                val words = clip.getItemAt(0).coerceToText(context)?.toString() ?: return false
+                if (words.length > MOST_DROPPED) return false
+                node?.let { screen.events.dropped(it, words) }
+                true
+            }
+            else -> true
+        }
+    }
 
     /** What it is, in Android's own tooltip: after a long press, under a mouse, and for a screen reader. */
     var tip = ""
@@ -912,7 +947,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         val menu = code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_F10 && event.isShiftPressed ||
             !hearsTap && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_SPACE)
-        if (menu && (hearsLong && performLongClick() || showOffers())) return true
+        if (menu && (hearsLong && performLongClick() || carries.isNotEmpty() && access.act(Access.COPY_CARRY) || showOffers())) return true
         val way = when (code) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> 1
             KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -1023,10 +1058,17 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private var firstTapY = 0f
 
     override fun performLongClick(): Boolean {
-        if (!hearsLong && offers.isEmpty()) return super.performLongClick().also { tipShown = it }
+        if (!hearsLong && offers.isEmpty() && carries.isEmpty()) return super.performLongClick().also { tipShown = it }
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        if (hearsLong) node?.let(screen.events::long) else showOffers()
+        when {
+            hearsLong -> node?.let(screen.events::long)
+            carries.isNotEmpty() -> {
+                val clip = ClipData.newPlainText("", carries)
+                startDragAndDrop(clip, DragShadowBuilder(this), null, DRAG_FLAG_GLOBAL)
+            }
+            else -> showOffers()
+        }
         return true
     }
 
@@ -1098,6 +1140,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         zooms(1f, 1f)
         zoomed(1f, 0f, 0f)
         offers = emptyList()
+        if (carries.isNotEmpty()) carries = ""
         if (tip.isNotEmpty()) tip = ""
         hears(0)
         shift(0f, 0f)
@@ -1109,6 +1152,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     companion object {
         private const val NOT_YET = -1L
+        private const val MOST_DROPPED = 100_000
 
         val LOOK_EPS = floatArrayOf(
             0.05f, // angle

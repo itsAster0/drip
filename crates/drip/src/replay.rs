@@ -814,6 +814,17 @@ impl<'a> Run<'a> {
                 let way = way.into();
                 return self.sends(&bytes, What::Write { way, text, by }, says, not);
             }
+            "dropped" => {
+                let text = match typed(rest) {
+                    Ok(text) => text,
+                    Err(why) => return (What::Other, says, Some(there(why))),
+                };
+                let not = text.is_none().then_some(Not::Hidden);
+                let text = text.unwrap_or_else(|| "hidden".into());
+                bytes.extend((text.len() as u32).to_le_bytes());
+                bytes.extend(text.as_bytes());
+                return self.sends(&bytes, What::Other, says, not);
+            }
             "tap" => {
                 let size = self.app.views().size_and_content(node);
                 let ([width, height], _) = size.unwrap_or_default();
@@ -1059,6 +1070,7 @@ fn said(name: &str) -> &str {
         "selected" => "moves the cursor in",
         "touched" => "a finger touches",
         "tapped_twice" => "tapped twice",
+        "dropped" => "dropped text on",
         "captured" => "a picture was captured",
         name => name,
     }

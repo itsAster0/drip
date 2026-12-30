@@ -26,6 +26,7 @@ pub struct Shown {
     pub offers: Vec<String>,
     /// What the phone shows about it after a long press.
     pub tip: String,
+    pub carries: String,
     /// The largest scale of what is in it, and the one that it has.
     pub zoom: [f32; 2],
     /// Visual effects on a box or holder.
@@ -455,6 +456,13 @@ impl Screen {
                 let node = self.node(r, &[1, 8])?;
                 node.tip = Wire::get(r)?;
             }
+            change::CARRIES => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window carries nothing");
+                }
+                let node = self.node(r, &[1, 8])?;
+                node.carries = Wire::get(r)?;
+            }
             change::SHARE => {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window can't be shared");
@@ -612,6 +620,7 @@ fn new_node(part: u8) -> Shown {
         says: Says::default(),
         offers: Vec::new(),
         tip: String::new(),
+        carries: String::new(),
         zoom: [1.0; 2],
         effects: Vec::new(),
         scroll: None,

@@ -82,6 +82,13 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
     fun touched(node: Node, down: Boolean, x: Float, y: Float) = start(22).putInt(node.id).bool(down).putFloat(x).putFloat(y).send()
     fun tappedTwice(node: Node, x: Float, y: Float) = start(23).putInt(node.id).putFloat(x).putFloat(y).send()
 
+    fun dropped(node: Node, words: String) {
+        val value = words.toByteArray()
+        room(value.size + 9)
+        start(24).putInt(node.id).putInt(value.size).put(value).send()
+        for (i in 0 until value.size + 9) bytes.put(i, 0)
+    }
+
     fun captured(token: Int, ok: Boolean, text: String) {
         val value = text.toByteArray()
         room(value.size + 10)

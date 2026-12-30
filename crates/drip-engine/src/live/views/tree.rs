@@ -1409,6 +1409,7 @@ impl Views {
         self.hears.retain(|it| it.1 != v);
         self.says.retain(|it| it.1 != v);
         self.tips.retain(|it| it.1 != v);
+        self.carries.retain(|it| it.1 != v);
         self.slips.retain(|it| it.1 != v);
         any
     }
@@ -1429,6 +1430,7 @@ impl Views {
             Means::Hold,
             Means::Touch,
             Means::TapTwice,
+            Means::Takes,
         ];
         let taps = of_node.filter(move |it| !others.contains(&self.means_of(it.1, it.2)));
         taps.map(|it| (it.1, it.2))
@@ -1453,6 +1455,13 @@ impl Views {
         let of_node = self.hears.iter().filter(move |it| it.0 == node);
         let long = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Hold);
         long.map(|it| (it.1, it.2))
+    }
+
+    /// Each line that hears dropped text on this node.
+    pub(super) fn takes_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
+        let of_node = self.hears.iter().filter(move |it| it.0 == node);
+        let takes = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Takes);
+        takes.map(|it| (it.1, it.2))
     }
 
     /// Those that listen to the same node come in the order in which they are written.
@@ -1517,8 +1526,9 @@ impl Views {
                 Means::Hold => hears::LONG,
                 Means::Touch => hears::TOUCH,
                 Means::TapTwice => hears::TAP_TWICE,
+                Means::Takes => hears::TAKES,
                 // These say what happened without being asked.
-                Means::Pages | Means::Link | Means::Action => 0,
+                Means::Pages | Means::Link | Means::Action | Means::Carry => 0,
                 _ => hears::TAP,
             }
         })
@@ -1643,6 +1653,24 @@ impl Views {
         }
         for node in old {
             let _ = tree.set_tip(node, "");
+        }
+    }
+
+    /// Gives each `carry` text to the box around it so a long press drags it out.
+    pub(super) fn send_carries(&mut self, tree: &mut Tree) {
+        let mut old = std::mem::take(&mut self.carried);
+        for &(node, v, line) in &self.carries {
+            if tree.parent(node).is_none() {
+                continue;
+            }
+            let words = self.view(v).tale.text(line as usize, told::carry::WORDS);
+            if tree.set_carries(node, words).is_ok() {
+                old.retain(|it| *it != node);
+                self.carried.push(node);
+            }
+        }
+        for node in old {
+            let _ = tree.set_carries(node, "");
         }
     }
 

@@ -2510,6 +2510,8 @@ impl<'a> Checker<'a> {
             ["hold"] => Some(Ok("hold".into())),
             ["touch"] => Some(Ok("touch".into())),
             ["tap_twice"] => Some(Ok("tap_twice".into())),
+            ["carry"] => Some(Ok("carry".into())),
+            ["takes"] => Some(Ok("takes".into())),
             ["slip"] => Some(Ok("slip".into())),
             ["slip", "first"] => Some(Ok("slip.first".into())),
             ["drag", "part"] => Some(Ok("drag.part".into())),

@@ -1983,6 +1983,8 @@ impl Checker<'_> {
                             "hold",
                             "says",
                             "action",
+                            "carry",
+                            "takes",
                         ]
                         .contains(&&*self.decls[to].name))
                 {
@@ -2133,7 +2135,16 @@ impl Checker<'_> {
                     if let Target::Decl(to) = call.to
                         && own(
                             to,
-                            &["tap", "tap_at", "touch", "tap_twice", "hold", "action"],
+                            &[
+                                "tap",
+                                "tap_at",
+                                "touch",
+                                "tap_twice",
+                                "hold",
+                                "action",
+                                "carry",
+                                "takes",
+                            ],
                         )
                     {
                         found.push((decl.file, span, self.decls[to].name.clone()));
@@ -2152,16 +2163,16 @@ impl Checker<'_> {
         }
     }
 
-    /// Android shows the names of each `action` after a long press, so a `hold` on the same part would never let them come.
+    /// Android shows the names of each `action` after a long press, and `carry` begins a drag on one too, so only one of them fits on one part.
     fn held_twice(&mut self) {
-        // 0 is a `hold` and 1 an `action`, also in a behaviour on the part.
+        // 0 is `hold`, 1 is `action`, 2 is `carry`, also in a behaviour on the part.
+        let names = ["hold", "action", "carry"];
         let own = |to: Id| {
             let decl = &self.decls[to];
-            let names = ["hold", "action"];
             let at = names.iter().position(|name| *name == &*decl.name);
             at.filter(|_| decl.file == self.language)
         };
-        let mut wants: HashMap<Id, [bool; 2]> = HashMap::new();
+        let mut wants: HashMap<Id, [bool; 3]> = HashMap::new();
         for (id, decl) in self.decls.iter().enumerate() {
             let DeclKind::Behavior(Function {
                 body: Some(body), ..
@@ -2187,7 +2198,7 @@ impl Checker<'_> {
             };
             let Some(body) = &function.body else { continue };
             let mut look = |block: &Block| {
-                let mut seen: [Option<Span>; 2] = [None; 2];
+                let mut seen: [Option<Span>; 3] = [None; 3];
                 each_direct(Part::Block(block), &mut |call, span| {
                     let Target::Decl(to) = call.to else { return };
                     let mut has = wants.get(&to).copied().unwrap_or_default();
@@ -2198,8 +2209,14 @@ impl Checker<'_> {
                         place.get_or_insert(span);
                     }
                 });
-                if let [Some(hold), Some(action)] = seen {
-                    found.push((decl.file, hold, action));
+                if let [Some(hold), Some(action)] = [seen[0], seen[1]] {
+                    found.push((decl.file, 0, hold, 1, action));
+                }
+                if let [Some(carry), Some(hold)] = [seen[2], seen[0]] {
+                    found.push((decl.file, 2, carry, 0, hold));
+                }
+                if let [Some(carry), Some(action)] = [seen[2], seen[1]] {
+                    found.push((decl.file, 2, carry, 1, action));
                 }
             };
             look(&body.block);
@@ -2209,15 +2226,22 @@ impl Checker<'_> {
                 }
             });
         }
-        for (file, hold, action) in found {
+        for (file, first, first_span, second, second_span) in found {
+            let first_name = names[first];
+            let second_name = names[second];
+            let fix = if first == 0 && second == 1 {
+                "leave out the `hold`, and give what it does a name with another `action`"
+            } else {
+                "keep only one of `carry`, `hold` and `action` on this part"
+            };
             self.error_in(
                 file,
                 "E072",
-                hold,
-                "`hold` and `action` want the same long press on one part",
-                "leave out the `hold`, and give what it does a name with another `action`",
+                first_span,
+                format!("`{first_name}` and `{second_name}` want the same long press on one part"),
+                fix,
             )
-            .note(file, action, "the `action` is here");
+            .note(file, second_span, format!("the `{second_name}` is here"));
         }
     }
 

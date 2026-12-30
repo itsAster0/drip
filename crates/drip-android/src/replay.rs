@@ -36,6 +36,7 @@ const TAP: u8 = 1;
 const PICTURED: u8 = 10;
 const CALLED: u8 = 17;
 const SELECTED: u8 = 21;
+const DROPPED: u8 = 24;
 const CAPTURED: u8 = 26;
 
 /// An event of the renderer, as docs/screen.md has them.
@@ -57,7 +58,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 24] = [
+pub const EVENTS: [Shape; 25] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffffff"),
@@ -83,6 +84,8 @@ pub const EVENTS: [Shape; 24] = [
     event(SELECTED, "selected", true, "iii"),
     event(22, "touched", true, "bff"),
     event(23, "tapped_twice", true, "ff"),
+    // And the dropped text.
+    event(DROPPED, "dropped", true, ""),
     event(CAPTURED, "captured", false, "ib"),
 ];
 
@@ -313,6 +316,11 @@ impl Recorder {
                     matches!(shown, Some((_, Some(Content::Input(it)))) if it.is_hidden());
                 line.rest = String::from_utf8_lossy(left).into_owned();
             }
+            DROPPED => {
+                let len = u32::from_le_bytes(take(&mut left)?) as usize;
+                let bytes = left.get(..len)?;
+                line.rest = String::from_utf8_lossy(bytes).into_owned();
+            }
             CALLED => {
                 let number = i64::from_le_bytes(take(&mut left)?);
                 let values = Reader::new(left, 0).all(0).ok()?;
@@ -360,14 +368,14 @@ impl Recorder {
             return self.rest(live);
         };
         let hides = gives_private(&self.kinds, &live.vm, &set);
-        let is_hidden = hides || line.kind == TYPED && line.is_private;
-        if hides && line.kind != TYPED {
+        let is_hidden = hides || matches!(line.kind, TYPED | DROPPED) && line.is_private;
+        if hides && !matches!(line.kind, TYPED | DROPPED) {
             // Which part it was is hidden too, so another key of a PIN pad is the same.
             line.node = 0;
         }
         let text = match line.kind {
-            TYPED if is_hidden => format!("{} {} hidden", line.name, line.way),
-            TYPED => format!("{} {} {}", line.name, line.way, quoted(&line.rest)),
+            TYPED | DROPPED if is_hidden => format!("{} {} hidden", line.name, line.way),
+            TYPED | DROPPED => format!("{} {} {}", line.name, line.way, quoted(&line.rest)),
             _ if hides => format!("{} hidden", line.name),
             _ => {
                 if line.kind == SCROLLED

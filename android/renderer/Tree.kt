@@ -79,6 +79,7 @@ internal const val TAKES_BACK = 32
 internal const val SLIP = 33
 internal const val EVENT = 34
 internal const val SELECT = 35
+internal const val CARRIES = 36
 internal const val EFFECTS = 38
 internal const val CAPTURE = 39
 
@@ -90,6 +91,7 @@ internal const val SCROLLING = 16
 internal const val AFTER_SCROLLS = 32
 internal const val TOUCH = 64
 internal const val TAP_TWICE = 128
+internal const val TAKES = 512
 
 /**
  * Reads blocks on the engine's thread, and checks them against the nodes that exist. Everything that can be wrong is found
@@ -224,7 +226,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val bitsAt = at
                 val bits = u16()
                 val able = when (node.part) {
-                    BOX, HOLDER -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS or TOUCH or TAP_TWICE
+                    BOX, HOLDER -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS or TOUCH or TAP_TWICE or TAKES
                     SCROLL -> SCROLLING
                     else -> 0
                 }
@@ -293,6 +295,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             TIP -> {
                 val node = child()
                 if (!node.isBox) fail("a part ${node.part} has no tooltip", start + 1)
+                changes += Change(kind, node, text())
+            }
+            CARRIES -> {
+                val node = child()
+                if (!node.isBox) fail("a part ${node.part} carries nothing", start + 1)
                 changes += Change(kind, node, text())
             }
             SHARE -> {

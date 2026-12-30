@@ -192,6 +192,10 @@ enum Means {
     TapTwice,
     /// A long press on the part around it.
     Hold,
+    /// Text dragged out of the part around it by a long press.
+    Carry,
+    /// Plain text dropped onto the part around it.
+    Takes,
     /// What the part around it is.
     Says,
     /// A look for the part around it.
@@ -280,7 +284,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 78] = {
+const MEANS: [(&str, Means); 80] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -316,6 +320,8 @@ const MEANS: [(&str, Means); 78] = {
         ("draw.touch", Means::Touch),
         ("draw.tap_twice", Means::TapTwice),
         ("draw.hold", Means::Hold),
+        ("draw.carry", Means::Carry),
+        ("draw.takes", Means::Takes),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),
@@ -745,6 +751,10 @@ pub struct Views {
     tips: Vec<(Id, u32, u32)>,
     /// The nodes that have one, which can be a button inside of such a part
     tipped: Vec<Id>,
+    /// The parts that `carry` text out on a long press, each with the view that says so and its line.
+    carries: Vec<(Id, u32, u32)>,
+    /// The nodes that currently carry text.
+    carried: Vec<Id>,
     /// The parts whose scrolls take a bar along, each with the view that says so and its line, and those that the tree knows
     slips: Vec<(Id, u32, u32)>,
     slipping: Vec<Id>,
@@ -890,10 +900,12 @@ impl Views {
             hears: Vec::new(),
             says: Vec::new(),
             tips: Vec::new(),
+            tipped: Vec::new(),
+            carries: Vec::new(),
+            carried: Vec::new(),
             slips: Vec::new(),
             slipping: Vec::new(),
             slip_shows: Vec::new(),
-            tipped: Vec::new(),
             touched_down: Vec::new(),
             slid: None,
             drag_end: None,

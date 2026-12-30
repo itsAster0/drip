@@ -41,6 +41,7 @@ pub(super) mod change {
     pub const SLIP: u8 = 33;
     pub const EVENT: u8 = 34;
     pub const SELECT: u8 = 35;
+    pub const CARRIES: u8 = 36;
     pub const EFFECTS: u8 = 38;
     pub const CAPTURE: u8 = 39;
 }
@@ -435,6 +436,10 @@ impl Tree {
         if paint.tip.take_changed() && !fresh || fresh && !paint.tip.now.is_empty() {
             start(out, change::TIP, id);
             paint.tip.now.put(out);
+        }
+        if paint.carries.take_changed() && !fresh || fresh && !paint.carries.now.is_empty() {
+            start(out, change::CARRIES, id);
+            paint.carries.now.put(out);
         }
         if paint.zoom.take_changed() && !fresh || fresh && paint.zoom.now[0] > 1.0 {
             start(out, change::ZOOM, id);

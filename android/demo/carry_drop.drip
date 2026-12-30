@@ -1,0 +1,24 @@
+state dropped = "none"
+state count = 0
+state locked = false
+
+screen Home() {
+  column(pad: 16, gap: 16, width: .fill, height: .fill) {
+    text("got={dropped} count={count}")
+    box(height: 100, width: .fill, pad: 12, fill: .card) {
+      carry("hello from drip")
+      text("Carry")
+    }
+    box(height: 120, width: .fill, pad: 12, fill: .card) {
+      says(.Button, "Drop", disabled: locked)
+      takes { words =>
+        dropped = words
+        count += 1
+      }
+      text("Drop")
+    }
+    button("Lock") { locked = !locked }
+  }
+}
+
+fn main() { open(Home()) }

@@ -52,7 +52,8 @@ impl Tree {
             | Event::Stands { node, .. }
             | Event::Selected { node, .. }
             | Event::Touched { node, .. }
-            | Event::TappedTwice { node, .. } => node,
+            | Event::TappedTwice { node, .. }
+            | Event::Dropped { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -72,6 +73,7 @@ impl Tree {
             Event::Scrolled { .. } => hears::SCROLLING,
             Event::Touched { .. } => hears::TOUCH,
             Event::TappedTwice { .. } => hears::TAP_TWICE,
+            Event::Dropped { .. } => hears::TAKES,
             _ => 0,
         };
         let fits = match event {

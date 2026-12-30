@@ -341,6 +341,7 @@ internal class Screen(
                 (view as BoxPart).offers = change.value as List<String>
             }
             TIP -> (view as BoxPart).tip = change.value as String
+            CARRIES -> (view as BoxPart).carries = change.value as String
             SHARE -> {
                 val to = view as BoxPart
                 val from = change.other!!.view as BoxPart

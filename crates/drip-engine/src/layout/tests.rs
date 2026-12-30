@@ -1463,6 +1463,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let offers = (0..rng.below(3)).map(|it| format!("offer {it}"));
             let _ = tree.set_offers(id, offers.collect());
             let _ = tree.set_tip(id, rng.pick(&["", "", "what it is"]));
+            let _ = tree.set_carries(id, rng.pick(&["", "", "drag me"]));
         }
         17 => {
             let _ = tree.set_kind(id, random_kind(rng));
@@ -1577,6 +1578,7 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
                 let _ = new.set_look(id, paint.look.now.as_deref().cloned());
                 let _ = new.set_offers(id, paint.offers.now.clone());
                 let _ = new.set_tip(id, &paint.tip.now);
+                let _ = new.set_carries(id, &paint.carries.now);
                 let _ = new.set_zoom(id, paint.zoom.now[0]);
             } else if tree.can_fade(slot(kid)) {
                 let _ = new.set_look(id, paint.look.now.as_deref().cloned());
@@ -1606,6 +1608,7 @@ fn noticed(screen: &Screen) -> String {
                 && node.hears == 0
                 && node.offers.is_empty()
                 && node.tip.is_empty()
+                && node.carries.is_empty()
                 && node.zoom[0] == 1.0
             {
                 add(screen, kid, at, depth, out);
@@ -1672,6 +1675,7 @@ fn check_screen(tree: &Tree, screen: &Screen) {
                 paint.look.now.as_deref().cloned().unwrap_or_default()
             );
             assert_eq!(shown.hears, paint.hears.now);
+            assert_eq!(shown.carries, paint.carries.now);
             assert_eq!(shown.follows, tree.follows(slot(kid)));
             let places: Vec<f32> = tree.places(slot(kid)).iter().map(|it| it.0).collect();
             let rests = shown.rest.as_ref().map_or(&[][..], |it| &it.0);

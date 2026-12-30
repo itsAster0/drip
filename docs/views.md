@@ -491,6 +491,8 @@ state, updates and closing work as for any view, and there is little that is new
 | `tap_at { spot => .. }` | As `tap`, for a block that needs the place: `spot.x` and `spot.y`, and how large the part is. For five stars or a colour to pick. It works in any view |
 | `touch(down: spot => { .. }, up: spot => { .. })` | Fires when a finger goes down on the part around it, and once when it leaves (also when a scroll takes it, the part leaves, the app goes away or the window loses focus). Never keeps a `tap` or a scroll from working. Disabled parts hear nothing. `has touch` guards it |
 | `tap_twice { spot => .. }` | Runs after two taps in a row on the part around it. Only a part that has `tap_twice` delays its single `tap`, by Android's double-tap timeout. A screen reader gets it as an action named `about` (default `tr("Double tap")`). `has tap_twice` guards it |
+| `carry(words)` | Lets a long press drag plain text out of the part around it to this or another app. A `private` text doesn't build. A part has only one of `carry`, `hold` and `action` (E072). A screen reader and a keyboard get a "Copy" action instead, and an app should still offer a button or paste path. `has carry` guards it |
+| `takes { words => .. }` | Hears plain text (at most 100,000 code units) dropped onto the part around it. Disabled parts hear nothing. Because a screen reader or keyboard can't drag between windows, also offer paste or a button. `has takes` guards it |
 | `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
 | `on ..` | Its block as a function, and when to call it. Any view can have one |
 

@@ -3285,6 +3285,12 @@ pub view hold(run: () -> nil) { }
 /// Another way to what a finger does to the part around it, such as `action("Remove") { away() }` next to a swipe. A screen reader and a
 /// long press offer all of them by their names.
 pub view action(name: text, run: () -> nil) { }
+/// Lets a long press on the part around it drag `words` to another app or a part with `takes`.
+/// A `private` text doesn't build. A part has only one of `carry`, `hold` or `action`. A screen reader gets a "Copy" action instead.
+pub view carry(words: text) { }
+/// Hears plain text dropped onto the part around it: `takes { words => draft = words }`.
+/// Takes plain text up to 100000 units only, and hears nothing while disabled.
+pub view takes(run: (text) -> nil) { }
 pub enum Way { Across, Down, Both }
 /// How far the part is from its own place, how large it is, where in the part the finger went down (`from_x`, `from_y`), and its speed in
 /// units a second when it let go (`speed_x`, `speed_y`, 0 before). With `.Across` only `x` and `speed_x` change; with `.Down` only `y` and

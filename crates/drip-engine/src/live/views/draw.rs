@@ -321,6 +321,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.hears.retain(|it| it.1 != v);
         self.views.says.retain(|it| it.1 != v);
         self.views.tips.retain(|it| it.1 != v);
+        self.views.carries.retain(|it| it.1 != v);
         self.views.slips.retain(|it| it.1 != v);
         self.views.private_views.remove(&v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
@@ -661,6 +662,7 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Captured { token, ok, text }) => self.captured(out, token, ok, text),
             Some(Event::Touched { node, down, at }) => self.touched(out, node, down, at),
             Some(Event::TappedTwice { node, at }) => self.tapped_twice(out, node, at),
+            Some(Event::Dropped { node, words }) => self.dropped(out, node, words),
             Some(Event::Window(window)) => {
                 let size = [window.width, window.height];
                 if size != self.views.last_window {
@@ -800,6 +802,30 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             let inputs = vec![Value::Record(spot.map(Value::Num).to_vec())];
             let task = self.call_at(out, (v, line), told::tap_twice::RUN, start, inputs, false);
+            self.views.busy.extend(task.map(|task| (node, task)));
+        }
+        self.settle(out);
+    }
+
+    /// Plain text dropped onto a part with `takes`.
+    fn dropped(&mut self, out: &mut impl Outside, node: Id, words: String) {
+        if self.is_busy(node) {
+            return;
+        }
+        for at in 0.. {
+            let Some((v, line)) = self.views.takes_by(node).nth(at) else {
+                break;
+            };
+            let Some(start) = self
+                .views
+                .view(v)
+                .tale
+                .start(line as usize, told::takes::START)
+            else {
+                continue;
+            };
+            let inputs = vec![Value::Text(words.clone())];
+            let task = self.call_at(out, (v, line), told::takes::RUN, start, inputs, false);
             self.views.busy.extend(task.map(|task| (node, task)));
         }
         self.settle(out);
@@ -1314,6 +1340,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.send_trails(tree);
         self.views.send_marks(tree);
         self.views.send_tips(tree);
+        self.views.send_carries(tree);
         self.views.send_slips(tree);
         self.resolve_shared(out, tree);
         // What a layout read counts for the sources too, so it's asked before those are looked at.
@@ -2205,6 +2232,8 @@ impl<I: Interpreter + Draws> Live<I> {
                         | Means::Touch
                         | Means::TapTwice
                         | Means::Hold
+                        | Means::Carry
+                        | Means::Takes
                         | Means::Drag
                         | Means::Action
                 ) {
@@ -2233,6 +2262,7 @@ impl<I: Interpreter + Draws> Live<I> {
         said.extend(of_view.map(|it| it.0));
         views.says.retain(|it| it.1 != v);
         views.tips.retain(|it| it.1 != v);
+        views.carries.retain(|it| it.1 != v);
         views.slips.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
@@ -2243,10 +2273,18 @@ impl<I: Interpreter + Draws> Live<I> {
                 | Means::Touch
                 | Means::TapTwice
                 | Means::Hold
+                | Means::Takes
                 | Means::Drag
                 | Means::Swipe
                 | Means::Says
                 | Means::Action => views.tapped(v, at),
+                Means::Carry => {
+                    let node = views.tapped(v, at);
+                    if !views.is_off(v, at) {
+                        views.carries.push((node, v, part.line));
+                    }
+                    continue;
+                }
                 Means::Link => {
                     let node = if part.node == NONE {
                         views.tapped(v, at)
@@ -2290,6 +2328,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     | Means::Touch
                     | Means::TapTwice
                     | Means::Hold
+                    | Means::Takes
                     | Means::Drag
                     | Means::Action
             ) && views.is_off(v, at)
