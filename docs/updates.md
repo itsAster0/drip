@@ -306,7 +306,7 @@ giving a key to the server.
       same rule as `back.rs:258`).
     - Records `back to app` in both `sent/<n>.about` and `Slip` (via `BackTo::App`, never using `0`).
   - `drip release app.drip AndroidManifest.xml --send [--revert-to-app | --no-revert]`:
-    - By default with `--send` ([when the owner says yes](#for-the-owner)), for each `Way::Air` group at release `N`, signs a second list `R_N`
+    - By default with `--send` ([decided](#for-the-owner)), for each `Way::Air` group at release `N`, signs a second list `R_N`
       with `number = N`, `revert_from = N`, `made_for = short_name`, `key = current`, and either the code of `N-1` (what that build ran before `N`,
       checked with `back::unread`) or `to_app = true` (if no previous OTA release exists or `--revert-to-app` is passed).
     - `Slip` gains optional lines `revert <list-sha> <signed-sha>` (one per build group). `drip_release::take()` checks: signed by `Signer::First`,
@@ -1058,7 +1058,7 @@ Structured in four phases so at most **two people** work in parallel without tou
   - *Track A — Item 6 (`preview/<name> --ttl`, `drip preview` + QR, local `group`):* `rule.rs`, `Channels.kt`,
     `drip-server/{state,keeper,words}.rs`, `drip/src/{cli,channel,qr}.rs`.
   - *Track B — Item 4 (`DRIP_SIGN_CMD`, encrypted PEM default, `--refresh`):* `drip-release/src/{sign,slip,back,lib}.rs`,
-    `drip/src/{cli,release,rollback,server,send}.rs`. Not before the owner said yes.
+    `drip/src/{cli,release,rollback,server,send}.rs`.
 - **Phase 4 (disjoint tracks):**
   - *Track A — Item 8 (`air_assets` on demand):* reuses `DREL` v4 and `prune`'s pin set; `ImagePart.kt`, `AirAssets.kt`,
     `drip/src/{assets,built}.rs`.
@@ -1070,7 +1070,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] 2. Packed files that lie ready, and an answer that nothing changed
 - [ ] 3. Back to the version in the app, and a way back signed in advance
   - Done: `to_app` in `DREL` v4, phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, `--inside` tracking in `release/builds/<n>.inside`, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
-  - Waits for the owner's decision: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
+  - Still to build, after item 6: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [ ] 5. Patches, if the measurement says so
 - [ ] 6. Previews that end, and groups
@@ -1091,14 +1091,14 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 
 ## For the owner
 
-Each new step in how keys are handled needs a yes before it's built, and so does what a server may do by itself.
+Each new step in how keys are handled needs a yes before it's built, and so does what a server may do by itself. The owner said yes to these four
+on 2026-12-31:
 
 1. **A passphrase on new signing keys**, with `--no-passphrase` for whoever doesn't want one. Keys that exist go on working, and `drip keys --protect`
-   adds one. *Advice:* yes. A copied folder is enough to sign today.
+   adds one.
 2. **Signing by a command of your own** (`DRIP_SIGN_CMD`, and `DRIP_SIGN_SECOND_CMD` for the second key), for a cloud service or a key on a stick.
-   `drip` checks every signature before it goes anywhere. *Advice:* yes to both.
-3. **A way back that is signed in advance** with every `drip release --send` (`--no-revert` leaves it out). Whoever controls the server could then
-   bring phones from this release back to the one before, and nothing else. *Advice:* yes, on by default, and off for a key that wants a touch each
-   time.
-4. **Who may use it.** *Advice:* a button on the dashboard. `--stop-bad` goes on only pausing, and `--revert-bad` has to be turned on, because
-   anybody can send false counts, and a phone never takes a release again that was taken back.
+   `drip` checks every signature before it goes anywhere.
+3. **A way back that is signed in advance** with every `drip release --send`. `--no-revert` leaves it out, for example for a key that wants a touch
+   each time. Whoever controls the server can then bring phones from this release back to the one before, and nothing else.
+4. **Who may use it:** a button on the dashboard. `--stop-bad` goes on only pausing, and `--revert-bad` has to be turned on, because anybody can send
+   false counts, and a phone never takes a release again that was taken back.
