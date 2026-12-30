@@ -151,7 +151,8 @@ What it does and we don't want:
 ### What the port of Mate still lacks
 
 Sent by the port on 2026-12-31, checked against `754d769e`. (r) was seen again that day, the others are from earlier versions, so each begins with a small
-file that shows it. New words in the language need the owner's yes.
+file that shows it. The owner's order: the [updates](updates.md) are finished first, then every point is checked and planned, and only then built. New words in
+the language need the owner's yes.
 
 **First, mistakes of ours**
 
