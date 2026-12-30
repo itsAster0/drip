@@ -2519,6 +2519,7 @@ impl<'a> Checker<'a> {
             ["pager", "scroll"] => Some(Ok("pager.scroll".into())),
             ["on", "back"] => Some(Ok("on.back".into())),
             ["Display", "use"] => Some(Ok("Display.use".into())),
+            ["Size", "Least"] => Some(Ok("Size.Least".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),
             ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),

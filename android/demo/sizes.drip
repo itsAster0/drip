@@ -1,0 +1,21 @@
+screen Home() {
+  column(width: .fill, height: .fill, pad: 12, gap: 12) {
+    box(width: .Least, fill: .card, pad: 8) {
+      text("short superlongword")
+    }
+    box(width: .Content, fill: .card, pad: 8) {
+      text("short superlongword")
+    }
+    row(width: .Least, gap: 8, fill: .card, pad: 8) {
+      text("one two")
+      text("elephant ant")
+    }
+    scroll(height: .Least, least_height: 60) {
+      box(height: 240, fill: .card) {
+        text("scrolled content")
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }

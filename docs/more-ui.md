@@ -47,7 +47,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 - [ ] **`behind_bars { .. }`**: what is inside goes on behind the bars of the phone and the keyboard, and keeps clear of them by itself, with `edges()`.
 - [ ] **The page goes along with the keyboard**, from Android 11 on: whatever the engine moves because of the keyboard moves in the same frames as the keyboard. Nobody has to write anything.
 - [ ] **`in_sight()`** in a row says that all of this part stays above the keyboard while a field in it has the focus, and not only the field.
-- [ ] **`width: .Least`** and `height: .Least`: as small as it goes without breaking a word. `.Content` is as large as it wants, as before.
+- [x] **`width: .Least`** and `height: .Least`: as small as it goes without breaking a word. `.Content` is as large as it wants, as before.
 - [ ] **`sized { width, height => .. }`** builds what is inside once its own size is known, and again when that changes. Its size can't come from what is inside, so it has `.Fill` or a fixed one, as a `list` does.
 - [ ] **`clipped(by: (width, height) => [PathStep])`** cuts the part around it by a path, for the eye and for a finger. `clipped(by: a, to: b, at: track)` goes from one shape to the other.
 

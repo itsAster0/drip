@@ -316,7 +316,7 @@ pub mod slots {
     pub const INT: &[Kind] = &[Int];
     pub const BOOL: &[Kind] = &[Bool];
     /// Which case, and its number.
-    pub const SIZE: &[Kind] = &[Case(4), Num];
+    pub const SIZE: &[Kind] = &[Case(5), Num];
     pub const SHADOW: &[Kind] = &[Case(2), Num];
     pub const ALIGN: &[Kind] = &[Case(5)];
     pub const MOTION: &[Kind] = &[Case(4)];

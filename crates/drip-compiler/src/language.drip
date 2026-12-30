@@ -1815,8 +1815,8 @@ pub fn font(
 }
 
 // A number stands for the case that holds one.
-/// `Part(0.5)` is half of what is around it.
-pub enum Size { Points(points: num), Fill, Content, Part(part: num) }
+/// `Part(0.5)` is half of what is around it. `.Least` is as small as it goes without breaking a word.
+pub enum Size { Points(points: num), Fill, Content, Part(part: num), Least }
 pub enum Shadow { Depth(depth: num), None }
 /// `.Baseline` is for a `row`: texts of different sizes stand on one line of writing.
 pub enum Align { Start, Center, End, Stretch, Baseline }

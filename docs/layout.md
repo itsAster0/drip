@@ -21,6 +21,7 @@ a picture with a fixed height.
 | fill | A share of what the others leave. Across the direction of the parent, all of it |
 | fixed | This many units. It never shrinks |
 | part | A part of the parent without its pad and gaps, so two halves fit next to each other. In a scroll, a part of what can be seen |
+| least | As small as it goes without breaking a word: the longest word of a text, the sum of a row, or the largest child of a column |
 
 - **Without `align`**, children of a column, stack or grid are as wide as their place, and children of a row are centred.
   A picture is never stretched. With `align`, children are only as wide as they need.

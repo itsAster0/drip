@@ -148,7 +148,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
         return layOut(paragraph, space, (space / widest * 0.98f).coerceIn(1 / larger, 1f))
     }
 
-    /** Width of the widest unbroken word in [paragraph] at its natural size. Only asked under custom layouts. */
+    /** Width of the widest unbroken word in [paragraph] at its natural size. */
     fun widestWord(paragraph: Paragraph): Int {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         val only = paragraph.pieces.singleOrNull()?.takeIf { it.picture == null }

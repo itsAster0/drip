@@ -1281,11 +1281,12 @@ fn numbers_that_make_no_sense_do_no_harm() {
 }
 
 fn random_size(rng: &mut Rng) -> Size {
-    match rng.below(10) {
+    match rng.below(12) {
         0..5 => Size::Fit,
         5..7 => Size::Fill(rng.pick(&[1.0, 2.0, 0.3])),
         7..9 => Size::Fixed(rng.below(900) as f32 / 7.0),
-        _ => Size::Part(rng.pick(&[0.5, 0.33, 1.0])),
+        9..11 => Size::Part(rng.pick(&[0.5, 0.33, 1.0])),
+        _ => Size::Least,
     }
 }
 
@@ -4636,4 +4637,206 @@ fn capture_change_and_captured_event_cross_the_wire_and_refuse_damaged_bytes() {
     2u8.put(&mut bad_bool_event);
     "x".to_owned().put(&mut bad_bool_event);
     assert!(tree.deliver(&bad_bool_event).is_err());
+}
+
+#[test]
+fn least_sizes_text_row_column_and_scroll() {
+    let mut tree = Tree::new();
+    tree.set_window(400, 800, 1.0, false);
+    let mut ruler = Ruler::default();
+
+    let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    // Text: longest word ("wonderful" = 9 * 10 = 90).
+    let t = put_leaf(
+        &mut tree,
+        page,
+        words("a wonderful day"),
+        sized(Size::Least, Size::Fit),
+    );
+    // Row: sum of children's longest words ("hello" 50 + "worldwide" 90 + gap 10 = 150).
+    let row = put(
+        &mut tree,
+        page,
+        Kind::Row,
+        Values {
+            gap: 10.0,
+            size: [Size::Least, Size::Fit],
+            ..Values::default()
+        },
+    );
+    let r1 = put_leaf(&mut tree, row, words("hi hello"), Values::default());
+    let r2 = put_leaf(
+        &mut tree,
+        row,
+        words("wide worldwide web"),
+        Values::default(),
+    );
+    // Column: max of children's longest words (max(50, 70) + pad 16 = 86).
+    let col = put(
+        &mut tree,
+        page,
+        Kind::Column,
+        Values {
+            pad: [[8.0, 8.0], [0.0, 0.0]],
+            size: [Size::Least, Size::Fit],
+            ..Values::default()
+        },
+    );
+    let c1 = put_leaf(&mut tree, col, words("one two three"), Values::default());
+    let c2 = put_leaf(&mut tree, col, words("a biggest word"), Values::default());
+    // Vertical scroll with height: .Least shrinks to its least_height (50), not its content (300).
+    let scroll = put(
+        &mut tree,
+        page,
+        Kind::Scroll { across: false },
+        Values {
+            size: [FILL, Size::Least],
+            smallest: [0.0, 50.0],
+            ..Values::default()
+        },
+    );
+    put(
+        &mut tree,
+        scroll,
+        Kind::Box,
+        sized(FILL, Size::Fixed(300.0)),
+    );
+
+    tree.layout(&mut ruler).unwrap();
+    assert_eq!(tree.size(t), Some([90, 60])); // 3 lines at 90px
+    assert_eq!(tree.size(row), Some([150, 60]));
+    assert_eq!(tree.size(r1), Some([50, 40]));
+    assert_eq!(tree.size(r2), Some([90, 60]));
+    assert_eq!(tree.size(col), Some([86, 100])); // 2 lines + 3 lines
+    assert_eq!(tree.size(c1), Some([70, 40]));
+    assert_eq!(tree.size(c2), Some([70, 60]));
+    assert_eq!(tree.size(scroll), Some([400, 50]));
+
+    // Re-layout after unrelated dirty node asks measure 0 more times (word answers are kept).
+    let questions_before = ruler.questions;
+    let extra = put(
+        &mut tree,
+        page,
+        Kind::Box,
+        sized(Size::Fixed(10.0), Size::Fixed(10.0)),
+    );
+    tree.layout(&mut ruler).unwrap();
+    assert_eq!(tree.size(extra), Some([10, 10]));
+    assert_eq!(ruler.questions, questions_before);
+}
+
+#[test]
+fn least_combines_with_fill_part_and_limits() {
+    let mut tree = Tree::new();
+    tree.set_window(400, 800, 1.0, false);
+    let mut ruler = Ruler::default();
+
+    let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    // .Least with .Fill inside: fill child gets its word width, not zero.
+    let row_fill = put(&mut tree, page, Kind::Row, sized(Size::Least, Size::Fit));
+    let f1 = put_leaf(
+        &mut tree,
+        row_fill,
+        words("superlongword a"),
+        sized(FILL, Size::Fit),
+    );
+    let f2 = put_leaf(
+        &mut tree,
+        row_fill,
+        words("b c d e f g h i j"),
+        Values::default(),
+    );
+
+    // .Least with .Part inside finishes cleanly.
+    let row_part = put(&mut tree, page, Kind::Row, sized(Size::Least, Size::Fit));
+    let p1 = put_leaf(
+        &mut tree,
+        row_part,
+        words("hello world"),
+        sized(Size::Part(0.5), Size::Fit),
+    );
+    let p2 = put_leaf(&mut tree, row_part, words("ok"), Values::default());
+
+    // .Least clamped by least_width and most_width (least_width wins when they disagree).
+    let clamped_min = put_leaf(
+        &mut tree,
+        page,
+        words("hi"),
+        Values {
+            size: [Size::Least, Size::Fit],
+            smallest: [120.0, 0.0],
+            ..Values::default()
+        },
+    );
+    let clamped_max = put_leaf(
+        &mut tree,
+        page,
+        words("superlongword"),
+        Values {
+            size: [Size::Least, Size::Fit],
+            largest: [60.0, f32::INFINITY],
+            ..Values::default()
+        },
+    );
+    let clamped_both = put_leaf(
+        &mut tree,
+        page,
+        words("hi"),
+        Values {
+            size: [Size::Least, Size::Fit],
+            smallest: [100.0, 0.0],
+            largest: [60.0, f32::INFINITY],
+            ..Values::default()
+        },
+    );
+    // Row with .Least inside column with .Least, and row capped by most_width.
+    let capped_row = put(
+        &mut tree,
+        page,
+        Kind::Row,
+        Values {
+            size: [Size::Least, Size::Fit],
+            largest: [60.0, f32::INFINITY],
+            ..Values::default()
+        },
+    );
+    let cr1 = put_leaf(
+        &mut tree,
+        capped_row,
+        words("hello world"),
+        Values::default(),
+    );
+    let cr2 = put_leaf(&mut tree, capped_row, words("foo bar"), Values::default());
+
+    tree.layout(&mut ruler).unwrap();
+    assert_eq!(tree.size(row_fill).unwrap()[0], 140);
+    assert_eq!(tree.size(f1).unwrap()[0], 130);
+    assert_eq!(tree.size(f2).unwrap()[0], 10);
+    assert_eq!(tree.size(row_part).unwrap()[0], 70);
+    assert_eq!(tree.size(p1).unwrap()[0], 35);
+    assert_eq!(tree.size(p2).unwrap()[0], 20);
+    assert_eq!(tree.size(clamped_min).unwrap()[0], 120);
+    assert_eq!(tree.size(clamped_max).unwrap()[0], 60);
+    assert_eq!(tree.size(clamped_both).unwrap()[0], 100);
+    assert_eq!(tree.size(capped_row).unwrap()[0], 60);
+    assert_eq!(tree.size(cr1).unwrap()[0] + tree.size(cr2).unwrap()[0], 60);
+}
+
+#[test]
+fn screen_without_least_never_asks_for_widest_word() {
+    struct NoWord(Ruler);
+    impl Measure for NoWord {
+        fn measure(&mut self, block: &[u8]) -> Vec<u8> {
+            for (width, _) in read_questions(block).unwrap() {
+                assert_ne!(width, -2, "widest word asked without .Least or Own");
+            }
+            self.0.measure(block)
+        }
+    }
+    let mut tree = Tree::new();
+    tree.set_window(400, 800, 1.0, false);
+    let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    put_leaf(&mut tree, page, words("hello world"), Values::default());
+    let mut m = NoWord(Ruler::default());
+    tree.layout(&mut m).unwrap();
 }

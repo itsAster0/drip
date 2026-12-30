@@ -1224,7 +1224,7 @@ impl Views {
                 return holder.means == Means::Dressed
                     && tree
                         .values(holder.node)
-                        .is_some_and(|it| it.size[1] != Size::Fit);
+                        .is_some_and(|it| !matches!(it.size[1], Size::Fit | Size::Least));
             }
             if view.root != NONE || view.parent == NONE {
                 return false;
@@ -1311,7 +1311,7 @@ impl Views {
             return (0, count);
         };
         // The tallest page says how tall it is, so all of them have to be there.
-        if values.size[1] == Size::Fit {
+        if matches!(values.size[1], Size::Fit | Size::Least) {
             return (0, count);
         }
         let at = tree.rest(node).map_or(0, |it| it.at);

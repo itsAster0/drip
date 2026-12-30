@@ -336,6 +336,7 @@ impl Set {
             Got::Case(0, points) => Some(Size::Fixed(points as f32)),
             Got::Case(1, _) => Some(Size::Fill(1.0)),
             Got::Case(3, part) => Some(Size::Part(part as f32)),
+            Got::Case(4, _) => Some(Size::Least),
             _ => Some(Size::Fit),
         }
     }

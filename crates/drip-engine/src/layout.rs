@@ -127,6 +127,8 @@ pub enum Size {
     Fixed(f32),
     /// 0.5 is half of the parent, without its pad and gaps.
     Part(f32),
+    /// As small as it goes without breaking a word.
+    Least,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -352,6 +354,8 @@ struct Node {
     /// The room of the phone's bars is in its pads: see `keep_clear`.
     clear: bool,
     span: [Option<Span>; 2],
+    /// Minimum intrinsic size along each axis, populated under `Size::Least`.
+    min_span: [Option<f64>; 2],
     /// -1 when it isn't known.
     size: [i32; 2],
     /// From the left and the top of the parent, or of what is inside a scroll.
@@ -364,7 +368,7 @@ struct Node {
     tall: i32,
     /// From the top of the text to its first line of writing.
     base: i32,
-    /// Width of the longest unbroken word of a text, in pixels (measured only under `Kind::Own`).
+    /// Width of the longest unbroken word of a text, in pixels (measured under `Kind::Own` or `Size::Least`).
     word: Option<i32>,
     /// Smallest font size in pixels for `shrink_to` (0 when unset).
     shrink_to: f32,
@@ -777,6 +781,7 @@ impl Tree {
             stale: true,
             clear: false,
             span: [None; 2],
+            min_span: [None; 2],
             size: [-1; 2],
             at: [0; 2],
             inside: [0; 2],
@@ -1056,6 +1061,7 @@ impl Tree {
             }
             node.dirty = true;
             node.span = [None; 2];
+            node.min_span = [None; 2];
             node.size = [-1; 2];
             let own = node.kind == Some(Kind::Own);
             let at = std::mem::replace(&mut up, node.parent);
@@ -2083,19 +2089,21 @@ impl Tree {
             node.dirty = true;
             node.stale = true;
             node.span = [None; 2];
+            node.min_span = [None; 2];
             node.size = [-1; 2];
         }
     }
 
-    /// Finds the texts whose own size (or widest word under `Kind::Own`) isn't known.
-    fn collect(&mut self, n: usize, under_own: bool) {
+    /// Finds the texts whose own size (or widest word under `Kind::Own` or `Size::Least`) isn't known.
+    fn collect(&mut self, n: usize, under_word: bool) {
         self.visited += 1;
+        let asks_word = under_word || self.nodes[n].values.size[X] == Size::Least;
         if self.nodes[n].kind.is_none() {
             if self.is_text(n) {
                 if self.nodes[n].own.is_none() {
                     self.asks.push((self.nodes[n].id, -1));
                 }
-                if under_own
+                if asks_word
                     && self.nodes[n].word.is_none()
                     && !matches!(self.nodes[n].values.size[X], Size::Fixed(_))
                 {
@@ -2105,7 +2113,7 @@ impl Tree {
             return;
         }
         let kind = self.kind_now(n);
-        let under = (under_own || kind == Some(Kind::Own))
+        let under = (asks_word || kind == Some(Kind::Own))
             && !matches!(self.nodes[n].values.size[X], Size::Fixed(_))
             && !matches!(kind, Some(Kind::Scroll { across: true } | Kind::Space));
         let kids = std::mem::take(&mut self.nodes[n].kids);

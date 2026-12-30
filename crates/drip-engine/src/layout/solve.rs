@@ -182,6 +182,15 @@ impl Tree {
         if let Some(known) = self.nodes[n].span[axis] {
             return known;
         }
+        if self.nodes[n].values.size[axis] == Size::Least {
+            let least = self.min_span(n, axis, with);
+            let span = Span {
+                natural: least,
+                least,
+            };
+            self.nodes[n].span[axis] = Some(span);
+            return span;
+        }
         self.visited += 1;
         let limits = self.limits(n, axis);
         let (natural, least) = if let Size::Fixed(units) = self.nodes[n].values.size[axis] {
@@ -394,6 +403,129 @@ impl Tree {
         (natural, least)
     }
 
+    /// Minimum intrinsic size along `axis`, in pixels: as small as it goes without breaking a word.
+    pub(super) fn min_span(&mut self, n: usize, axis: usize, with: &mut dyn Measure) -> f64 {
+        if let Some(known) = self.nodes[n].min_span[axis] {
+            return known;
+        }
+        self.visited += 1;
+        let limits = self.limits(n, axis);
+        let size = if let Size::Fixed(units) = self.nodes[n].values.size[axis] {
+            self.px(units)
+        } else {
+            let pads: f64 = self.pads(n, axis).iter().sum();
+            let inner = match self.kind_now(n) {
+                None => self.min_leaf(n, axis),
+                Some(kind) => {
+                    let kids = std::mem::take(&mut self.nodes[n].kids);
+                    let found = self.min_content(n, kind, &kids, axis, with);
+                    self.nodes[n].kids = kids;
+                    found
+                }
+            };
+            up(inner) + pads
+        };
+        let size = limit(size, limits);
+        self.nodes[n].min_span[axis] = Some(size);
+        size
+    }
+
+    fn min_leaf(&self, n: usize, axis: usize) -> f64 {
+        if axis == X {
+            if self.is_text(n) {
+                let own = self.nodes[n].own.unwrap_or_default();
+                let word = self.nodes[n].word.unwrap_or(own[X]);
+                f64::from(word.min(own[X]))
+            } else {
+                0.0
+            }
+        } else {
+            self.leaf(n, Y).1
+        }
+    }
+
+    fn min_content(
+        &mut self,
+        n: usize,
+        kind: Kind,
+        kids: &[Id],
+        axis: usize,
+        with: &mut dyn Measure,
+    ) -> f64 {
+        if kids.is_empty() && self.nodes[n].rest == [0; 2] {
+            return 0.0;
+        }
+        if kind == Kind::Own {
+            if let Some((_, least)) = self.own_content(n, kids, axis, with) {
+                return least;
+            }
+            return self.min_content(n, Kind::Column, kids, axis, with);
+        }
+        if let Kind::Grid(columns) = kind {
+            return self.min_grid_content(n, columns, kids, axis, with);
+        }
+        if matches!(kind, Kind::Scroll { .. }) && axis_of(kind) == Some(axis) {
+            return 0.0;
+        }
+        if axis == Y && kind == Kind::Row && self.nodes[n].values.align == Some(Align::Baseline) {
+            let (mut above, mut below) = (0.0f64, 0.0f64);
+            for &kid in kids {
+                let min = self.min_span(slot(kid), Y, with);
+                let base = self.base(slot(kid), with);
+                above = above.max(base);
+                below = below.max(min - base);
+            }
+            return above + below;
+        }
+        if axis_of(kind) != Some(axis) {
+            let mut widest = 0.0f64;
+            for &kid in kids {
+                widest = widest.max(self.min_span(slot(kid), axis, with));
+            }
+            return widest;
+        }
+        let mut sum = 0.0f64;
+        for &kid in kids {
+            sum += self.min_span(slot(kid), axis, with);
+        }
+        sum + self.gap(n) * kids.len().saturating_sub(1) as f64
+    }
+
+    fn min_grid_content(
+        &mut self,
+        n: usize,
+        columns: Columns,
+        kids: &[Id],
+        axis: usize,
+        with: &mut dyn Measure,
+    ) -> f64 {
+        let gap = self.gap(n);
+        if axis == X {
+            let mut widest = 0.0f64;
+            for &kid in kids {
+                widest = widest.max(self.min_span(slot(kid), X, with));
+            }
+            return match columns {
+                Columns::Count(count) => {
+                    let count = f64::from(count.max(1));
+                    widest * count + gap * (count - 1.0)
+                }
+                Columns::Smallest(_) => widest,
+            };
+        }
+        let count = self.columns(n, columns);
+        let gaps = gap * (kids.len().div_ceil(count) - 1) as f64;
+        let mut total = gaps;
+        for row in kids.chunks(count) {
+            let tallest = row
+                .iter()
+                .map(|&kid| self.min_span(slot(kid), Y, with))
+                .fold(0.0f64, f64::max);
+            total += tallest;
+        }
+        total
+    }
+
     /// How many columns a grid has at the width it was given.
     fn columns(&self, n: usize, columns: Columns) -> usize {
         match columns {
@@ -427,6 +559,7 @@ impl Tree {
         if axis == X {
             node.dirty = false;
             node.span[Y] = None;
+            node.min_span[Y] = None;
             node.size[Y] = -1;
         }
         let Some(mut kind) = kind else {
@@ -546,7 +679,7 @@ impl Tree {
             Size::Fill(_) => inner,
             Size::Part(part) => part_of(inner, part),
             Size::Fit if stretch && !self.is_image(kid) => inner,
-            Size::Fit | Size::Fixed(_) => {
+            Size::Fit | Size::Fixed(_) | Size::Least => {
                 let span = self.span(kid, axis, with);
                 span.natural.min(inner.max(span.least))
             }
@@ -578,7 +711,8 @@ impl Tree {
         let usable = (inner - gaps - rest[0] - rest[1]).max(0.0);
         // The gaps of a scroll go past its edge, so they take nothing from a part of it.
         let whole_room = if scrolls { inner } else { usable };
-        let mut lengths = self.lengths(kids, axis, usable, whole_room, scrolls, with);
+        let floor_words = !scrolls && self.nodes[n].min_span[axis].is_some();
+        let mut lengths = self.lengths(kids, axis, usable, whole_room, scrolls, floor_words, with);
         if scrolls {
             // Each on its own, so that a row of a list has the same height wherever it is.
             lengths
@@ -610,6 +744,7 @@ impl Tree {
     }
 
     /// `whole_room` is what a `Part` is a part of.
+    #[allow(clippy::too_many_arguments)]
     fn lengths(
         &mut self,
         kids: &[Id],
@@ -617,6 +752,7 @@ impl Tree {
         usable: f64,
         whole_room: f64,
         scrolls: bool,
+        floor_words: bool,
         with: &mut dyn Measure,
     ) -> Vec<f64> {
         let mut lengths = std::mem::take(&mut self.room.lengths);
@@ -639,22 +775,62 @@ impl Tree {
             used += length;
             lengths.push(length);
         }
+        let use_floor = floor_words && {
+            let mut floor_sum = 0.0;
+            for (i, &kid) in kids.iter().enumerate() {
+                let k = slot(kid);
+                if matches!(self.nodes[k].values.size[axis], Size::Part(_)) {
+                    floor_sum += lengths[i];
+                } else {
+                    let span = self.span(k, axis, with);
+                    floor_sum += self.nodes[k].min_span[axis]
+                        .unwrap_or(span.least)
+                        .max(span.least);
+                }
+            }
+            floor_sum <= usable + 1e-3
+        };
         if !scrolls {
             // Something with words in it that takes what is left doesn't vanish next to a long text.
             let quarter = usable / 4.0 / fillers.len().max(1) as f64;
             let kept: f64 = fillers
                 .iter()
-                .map(|(_, _, span)| span.natural.min(quarter).max(span.least))
+                .map(|&(i, _, span)| {
+                    let base = span.natural.min(quarter).max(span.least);
+                    if use_floor {
+                        let k = slot(kids[i]);
+                        base.max(self.nodes[k].min_span[axis].unwrap_or(span.least))
+                    } else {
+                        base
+                    }
+                })
                 .sum();
             if used + kept > usable + 1e-3 {
-                self.shrink(kids, axis, usable - kept, &mut lengths, &mut line, with);
+                self.shrink(
+                    kids,
+                    axis,
+                    usable - kept,
+                    use_floor,
+                    &mut lengths,
+                    &mut line,
+                    with,
+                );
                 used = lengths.iter().sum();
             }
         }
         line.takers.clear();
         for &(i, weight, span) in &line.fillers {
-            let most = self.limits(slot(kids[i]), axis).1;
-            let least = if scrolls { span.natural } else { span.least };
+            let k = slot(kids[i]);
+            let most = self.limits(k, axis).1;
+            let least = if scrolls {
+                span.natural
+            } else if use_floor {
+                self.nodes[k].min_span[axis]
+                    .unwrap_or(span.least)
+                    .max(span.least)
+            } else {
+                span.least
+            };
             line.takers.push(Taker {
                 weight,
                 least,
@@ -670,11 +846,13 @@ impl Tree {
     }
 
     /// Makes the longest children shorter until all fit in `room`.
+    #[allow(clippy::too_many_arguments)]
     fn shrink(
         &mut self,
         kids: &[Id],
         axis: usize,
         room: f64,
+        use_floor: bool,
         lengths: &mut [f64],
         line: &mut Line,
         with: &mut dyn Measure,
@@ -689,13 +867,20 @@ impl Tree {
         takers.clear();
         places.clear();
         for (i, &kid) in kids.iter().enumerate() {
-            let span = self.span(slot(kid), axis, with);
-            let gives_way =
-                self.nodes[slot(kid)].values.size[axis] == Size::Fit && span.least < lengths[i];
+            let k = slot(kid);
+            let span = self.span(k, axis, with);
+            let floor = if use_floor {
+                self.nodes[k].min_span[axis]
+                    .unwrap_or(span.least)
+                    .max(span.least)
+            } else {
+                span.least
+            };
+            let gives_way = self.nodes[k].values.size[axis] == Size::Fit && floor < lengths[i];
             if gives_way {
                 takers.push(Taker {
                     weight: 1.0,
-                    least: span.least,
+                    least: floor,
                     most: lengths[i],
                 });
                 places.push(i);

@@ -362,6 +362,8 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
             "draw.slip",
             "slip.show",
             "scroll.show",
+            "look width 0 4",
+            "look height 0 4",
         ],
     );
     s.write_build_list(1, &old_list);
@@ -454,6 +456,11 @@ screen Home() {
     } else {
       text(\"fallback show\")
     }
+    if has Size.Least {
+      text(\"narrow words\", width: .Least)
+    } else {
+      text(\"fallback least\")
+    }
   }
 }
 fn main() { open(Home()) }
@@ -482,6 +489,7 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback back"));
     assert!(checked.texts.iter().any(|t| t == "fallback turned"));
     assert!(checked.texts.iter().any(|t| t == "fallback slip"));
+    assert!(checked.texts.iter().any(|t| t == "fallback least"));
 }
 
 /// An app that lacks anything at all refuses a release that uses it, and only that.

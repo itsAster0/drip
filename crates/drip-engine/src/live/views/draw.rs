@@ -2166,7 +2166,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 let tall = self.views.has_height(tree, v, at);
                 let was = tree
                     .values(part.node)
-                    .map(|it| it.size[1] != layout::Size::Fit);
+                    .map(|it| !matches!(it.size[1], layout::Size::Fit | layout::Size::Least));
                 if was.is_some_and(|it| it != tall) {
                     self.views.dress(tree, v);
                 }
