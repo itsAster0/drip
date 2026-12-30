@@ -1,6 +1,7 @@
 package drip.test
 
 import android.accessibilityservice.AccessibilityService
+import android.view.Choreographer
 import android.widget.TextView
 import drip.demo.DemoActivity
 import drip.engine.Came
@@ -1062,16 +1063,33 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restart()
             good("Two 0", 2)
 
+            var ended: Any? = null
             repeat(5) { round ->
-                good("Two 0", 2)
-                // Ensure `Counts.begin` and `onStart`/`onShown` finished before moving to background.
-                CountsCore.of(activity.engine.plugins!!.app).drain()
-                main { activity.engine.background() }
+                if (round % 2 == 0) {
+                    good("Two 0", 2)
+                    main { activity.engine.background() }
+                } else {
+                    // Leaves in the frame that shows the page, before the engine hears that it was drawn.
+                    val left = CountDownLatch(1)
+                    main {
+                        Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
+                            override fun doFrame(time: Long) {
+                                val here = activity.engine !== ended && activity.renderer.view.isAttachedToWindow
+                                if (!here || "Two 0" !in activity.renderer.view.words()) return Choreographer.getInstance().postFrameCallback(this)
+                                activity.engine.background()
+                                left.countDown()
+                            }
+                        })
+                    }
+                    check(left.await(20, TimeUnit.SECONDS)) { "the page didn't come in round $round" }
+                    good("Two 0", 2)
+                }
                 until("run file settled in round $round") {
                     runFile.isFile && runFile.length() == 52L && runFile.readBytes()[49].toInt() == 2
                 }
                 CountsCore.of(activity.engine.plugins!!.app).drain()
                 // Fatal engine failure AFTER settling counts as a late crash, not an early crash.
+                ended = activity.engine
                 activity.engine.deliver(ByteBuffer.allocateDirect(2).put(1).put(2).apply { flip() })
                 until("the page in round $round") {
                     activity.window.decorView.parts().any { it is TextView && it.text.toString() == "Try again" }
@@ -1101,6 +1119,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 check(bad <= starts) { "bad ($bad) > starts ($starts) in:\n$body" }
                 if (map["release"] == "2") {
                     totalLate += map["late_crashes"]?.toInt() ?: 0
+                    same("0", map["crashes"], "early crashes in\n$body")
                 }
                 if (body.lines().any { it == "undone 2" }) sawUndone = true
             }

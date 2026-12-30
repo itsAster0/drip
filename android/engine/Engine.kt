@@ -542,6 +542,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         notifyStart()
         val info = infoNow(true)
         app.dispatch { it.onShown(info) }
+        // Somebody left before this frame was drawn. That is a good start, as it is for the release.
+        if (wasAway) return markWell()
         val task = Runnable { markWell() }
         synchronized(this) {
             if (!well) {

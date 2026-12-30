@@ -608,11 +608,20 @@ phone silently falls back to the whole file.
 
 ### Doubts
 
-- **Real savings on Drip bytecode:** Drip modules are already small (27–124 kB plain, ~9–40 kB gzipped; `docs/release.md:504`). If an edit inserts
-  one string in the text pool or shifts function indices, 2-byte/4-byte indices throughout the bytecode can shift by +1, hurting a plain
-  `Copy`/`Insert` diff compared to a pointer-aware diff (bsdiff). **Measure before keeping:** run `patch::make` + `gzip` on 10 real one-function
-  edits of `samples/weather` (124 kB) and Mate; if median `gzip(patch)` isn't at least 40% smaller than `gzip(whole)`, defer item 5 until apps grow
-  into the megabyte range.
+- **Real savings on Drip bytecode: measured, so it gets built.** Twelve edits of `samples/weather` (124,769 B, packed 34,071 B), each compiled
+  and compared with the module before, by the format above, then gzip:
+
+  | Edit | Packed patch | Of the packed file |
+  |---|---|---|
+  | one word, one colour, one longer text | 116–135 B | under 1% |
+  | a new helper, a new field in a type | 333–584 B | 1–2% |
+  | a new state, a removed branch, one more text, one number | 1.5–2.7 kB | 4–8% |
+  | a new branch with a text | 4.7 kB | 14% |
+  | two new views | 3.8 kB | 11% |
+  | all edits of `main.drip` at once | 7.6 kB | 22% |
+
+  The median is about 5%, and the limit was 60%. bsdiff gives a median of 1%, which is 1–6 kB less for each update. That isn't worth its bzip2
+  and its longer code on the phone.
 
 ---
 
