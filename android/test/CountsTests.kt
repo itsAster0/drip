@@ -789,8 +789,9 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(1, first.sendDue(info, force = true), "healthy start sent first")
             reasons[301] = (now + 15_000L) to ExitKind.CRASH
 
-            // Start 2 sees `alive` from pid 301 with crash after start time -> sends late_crashes 1 with starts 0.
-            now += 20_000L
+            // Start 2 sees `alive` from pid 301 with crash after start time -> sends late_crashes 1 with starts 0
+            // without waiting for the 24h healthy interval (past the 60s min-gap cooldown).
+            now += 65_000L
             val second = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = exitOf)
             second.begin(Phones.Off, false, 86_400_000, 60_000, 3_600_000, 10_000)
             second.handleStart(info)
