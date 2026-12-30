@@ -122,6 +122,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Phone | Means::PhoneHolder => "phone",
         Means::Above => "above",
         Means::BehindBars => "behind_bars",
+        Means::Sized => "sized",
         _ => "",
     }
 }
@@ -195,6 +196,7 @@ impl Views {
                     .expect("it's a scroll");
                 node
             }
+            Means::Sized => tree.add(Kind::Box),
             _ => NONE,
         }
     }
@@ -239,6 +241,14 @@ impl Views {
                 for row in 0..self.rows(part.of).len() {
                     self.wear(tree, self.rows(part.of).view(row), inside);
                 }
+            }
+            if part.means == Means::Sized && part.of != NONE {
+                let child = {
+                    let one = self.sized[part.of as usize].as_mut().expect("its sized");
+                    one.worn = inside;
+                    one.view
+                };
+                self.wear(tree, child, inside);
             }
             if part.end > at as u32 + 1 && depth + 1 < around.len() {
                 depth += 1;
@@ -491,7 +501,7 @@ impl Views {
 
         // A list can't be as tall as its rows.
         let usual = match part.means {
-            Means::List | Means::Above | Means::BehindBars => Size::Fill(1.0),
+            Means::List | Means::Above | Means::BehindBars | Means::Sized => Size::Fill(1.0),
             Means::Icon => {
                 let font = looks.font_of(worn.theme, inside.font);
                 Size::Fixed(font.size * ICON * font_scale)
@@ -526,6 +536,13 @@ impl Views {
             align: set.align(field::ALIGN),
             justify: set.justify(),
         };
+        if part.means == Means::Sized {
+            for side in &mut values.size {
+                if matches!(side, Size::Fit | Size::Least) {
+                    *side = Size::Fill(1.0);
+                }
+            }
+        }
         if part.means == Means::Button && set.got(field::ALIGN).is_none() {
             values.align = Some(Align::Centre);
         }
@@ -1372,6 +1389,13 @@ impl Views {
                         }
                     }
                 }
+                Means::Sized if part.of != NONE => {
+                    if let Some(one) = self.sized[part.of as usize].as_ref()
+                        && one.view != NONE
+                    {
+                        self.remember_scrolls(tree, one.view);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1400,6 +1424,15 @@ impl Views {
                 if let Some(native) = self.natives[of as usize].as_mut() {
                     native.node = NONE;
                 }
+                continue;
+            }
+            if means == Means::Sized {
+                let child = {
+                    let one = self.sized[of as usize].as_mut().expect("its sized");
+                    one.leave();
+                    one.view
+                };
+                any |= child != NONE && self.sleep(tree, child);
                 continue;
             }
             if means != Means::List {

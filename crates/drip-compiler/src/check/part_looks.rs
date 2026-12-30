@@ -99,7 +99,7 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
     };
     Some(match name {
         // Boxes and containers (`!plain`, `part == 1`).
-        "box" | "card" | "column" | "row" | "grid" | "zooms" | "behind_bars" => box_all,
+        "box" | "card" | "column" | "row" | "grid" | "zooms" | "behind_bars" | "sized" => box_all,
         "stack" => PartRule {
             uses: CONTAINER & !GAP,
             ..box_all

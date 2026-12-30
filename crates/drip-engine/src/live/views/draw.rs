@@ -397,6 +397,14 @@ impl<I: Interpreter + Draws> Live<I> {
                     self.drop_view(out, rows.view(row));
                 }
             }
+        } else if part.means == Means::Sized {
+            let one = self.views.sized[part.of as usize].take();
+            self.views.free_sized.push(part.of);
+            if let Some(one) = one
+                && one.view != NONE
+            {
+                self.drop_view(out, one.view);
+            }
         }
     }
 }
@@ -411,6 +419,9 @@ impl<I: Interpreter + Draws> Live<I> {
         measure: &mut dyn Measure,
     ) -> Result<Vec<u8>, Mistake> {
         let mut good = Ok(());
+        for one in self.views.sized.iter_mut().flatten() {
+            one.rebuilt = 0;
+        }
         self.back_again(out);
         for _ in 0..ROUNDS {
             // Before drawing takes the tree, because screens that close leave it. Whoever asked one goes on right away.
@@ -1374,6 +1385,11 @@ impl<I: Interpreter + Draws> Live<I> {
                 let mut at = 0;
                 while at < self.views.lists.len() {
                     self.draw_list(out, tree, at as u32, measure)?;
+                    at += 1;
+                }
+                let mut at = 0;
+                while at < self.views.sized.len() {
+                    self.draw_sized(out, tree, at as u32, measure)?;
                     at += 1;
                 }
                 if flipped || self.views.changed.is_empty() {
@@ -2353,6 +2369,13 @@ impl<I: Interpreter + Draws> Live<I> {
                         self.redraw(out, tree, self.views.rows(part.of).view(row), false);
                     }
                 }
+            } else if part.means == Means::Sized
+                && let Some(one) = self.views.sized[part.of as usize].as_ref()
+                && one.view != NONE
+                && one.node != NONE
+            {
+                let child = one.view;
+                self.redraw(out, tree, child, false);
             }
         }
         if stale {
@@ -2666,7 +2689,9 @@ impl<I: Interpreter + Draws> Live<I> {
         // The new ones take the place of those that it told before.
         let others = self.views.lines - self.views.view(v).tale.len();
         self.views.room = MOST_LINES - others;
-        let good = scope.is_some_and(|scope| self.run_told(out, version, start, scope, &inputs));
+        let values = self.views.view(v).values.clone();
+        let good = scope
+            .is_some_and(|scope| self.run_told_with(out, version, start, scope, &inputs, values));
         self.views.room = MOST_LINES;
         self.views.passed = inputs;
         self.views.drawing = NONE;
@@ -2958,6 +2983,7 @@ impl<I: Interpreter + Draws> Live<I> {
         for at in 0..self.views.view(v).parts.len() {
             match self.views.view(v).parts[at].means {
                 Means::List => self.told_list(out, tree, v, at),
+                Means::Sized => self.told_sized(v, at),
                 Means::On(when) => self.views.told_on(v, at, when, self.sources.now),
                 Means::Phone | Means::PhoneHolder => self.told_phone(out, tree, v, at),
                 Means::Arranged => self.told_arranged(tree, v, at),
@@ -3600,6 +3626,102 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.dress_those_again(tree);
         self.views.in_old_row = around;
         self.views.coming = coming;
+    }
+
+    fn told_sized(&mut self, v: u32, at: usize) {
+        let part = self.views.view(v).parts[at];
+        let tale = &self.views.view(v).tale;
+        let line = part.line as usize;
+        let Some(function) = tale.held(line, told::sized::BODY) else {
+            return;
+        };
+        if part.of == NONE {
+            let start = tale.start(line, told::sized::START).unwrap_or(0);
+            let worn = self.views.view(v).worn;
+            let one = SizedBox::new(v, part.node, start, function, worn);
+            let place = put(&mut self.views.sized, &mut self.views.free_sized, one);
+            self.views.view_mut(v).parts[at].of = place;
+            return;
+        }
+        let of = part.of as usize;
+        let old = self.views.sized[of].as_ref().expect("its sized").function;
+        let changed = !self.vm.alike(old, function);
+        let one = self.views.sized[of].as_mut().expect("its sized");
+        one.put_in(part.node);
+        if changed {
+            one.function = function;
+            one.function_changed = true;
+        }
+    }
+
+    /// Builds or updates the body of a `sized` box once its own inner size is known.
+    fn draw_sized(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        at: u32,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let Some(node) = self.views.sized[at as usize]
+            .as_ref()
+            .map(|one| one.node)
+            .filter(|&node| node != NONE)
+        else {
+            return Ok(());
+        };
+        if tree.parent(node).is_none() {
+            return Ok(());
+        }
+        self.layout(out, tree, measure)?;
+        let Some(size) = tree.inner_size(node) else {
+            return Ok(());
+        };
+        let unit = tree.unit().max(f32::MIN_POSITIVE);
+        let needs = {
+            let Some(one) = self.views.sized[at as usize].as_ref() else {
+                return Ok(());
+            };
+            one.rebuilt < 2
+                && (one.view == NONE
+                    || one.last_size != Some(size)
+                    || one.last_unit != unit
+                    || one.function_changed)
+        };
+        if !needs {
+            return Ok(());
+        }
+        let width = f64::from(size[0]) / f64::from(unit);
+        let height = f64::from(size[1]) / f64::from(unit);
+        let (owner, start, function, worn, existing) = {
+            let one = self.views.sized[at as usize].as_mut().expect("its sized");
+            one.last_size = Some(size);
+            one.last_unit = unit;
+            one.function_changed = false;
+            one.rebuilt += 1;
+            (one.owner, one.start, one.function, one.worn, one.view)
+        };
+        let view = if existing == NONE {
+            let Some(new) = self.views.add(start, vec![function], owner, node) else {
+                return Ok(());
+            };
+            if let Some(one) = self.views.sized[at as usize].as_mut() {
+                one.view = new;
+            }
+            new
+        } else {
+            let child = self.views.view_mut(existing);
+            child.inputs.clear();
+            child.inputs.push(function);
+            child.stale = true;
+            existing
+        };
+        let child = self.views.view_mut(view);
+        child.values = vec![Value::Num(width), Value::Num(height)];
+        child.root = node;
+        child.worn = worn;
+        self.redraw(out, tree, view, false);
+        self.views.dress_those_again(tree);
+        Ok(())
     }
 }
 

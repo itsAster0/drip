@@ -298,6 +298,7 @@ things! {
     edges "window.edges" {}
     behind_bars "draw.behind_bars" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; }
     in_sight "draw.in_sight" { SITE 0, "site" Int; NAMED 1, "look" Int; }
+    sized "draw.sized" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; BODY 2, "body" Kept; START 3, "" Start; }
 }
 
 /// When a part of a look counts, by the number of its bit.

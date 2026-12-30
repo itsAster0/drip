@@ -7,6 +7,7 @@ mod kept;
 mod list;
 mod ons;
 mod reads;
+mod sized;
 mod still;
 mod tree;
 
@@ -22,6 +23,7 @@ use kept::{Kept, Works};
 use list::Rows;
 use ons::{On, When};
 use reads::Reads;
+use sized::SizedBox;
 use std::rc::Rc;
 pub use still::{Paper, Scale};
 
@@ -249,6 +251,8 @@ enum Means {
     BehindBars,
     /// Keeps the enclosing part above the keyboard while a field inside has the focus.
     InSight,
+    /// Builds its body once its own inner width and height are known.
+    Sized,
     Nothing,
 }
 
@@ -291,7 +295,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 83] = {
+const MEANS: [(&str, Means); 84] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -306,6 +310,7 @@ const MEANS: [(&str, Means); 83] = {
         ("draw.above", Means::Above),
         ("draw.behind_bars", Means::BehindBars),
         ("draw.in_sight", Means::InSight),
+        ("draw.sized", Means::Sized),
         ("draw.text", Means::Text),
         ("draw.paragraph", Means::Paragraph),
         ("draw.link", Means::Link),
@@ -479,6 +484,8 @@ struct View {
     /// The name of its start, and what that gets. For a row, the function comes first and then the item.
     start: u32,
     inputs: Vec<Held>,
+    /// Plain values passed after `inputs` (used by `sized` for `(width, height)` in units).
+    values: Vec<Value>,
     /// The one that told it, or `NONE` for a screen.
     parent: u32,
     depth: u16,
@@ -688,6 +695,8 @@ pub struct Views {
     free_canvases: Vec<u32>,
     labels: Vec<Option<Labels>>,
     free_labels: Vec<u32>,
+    sized: Vec<Option<SizedBox>>,
+    free_sized: Vec<u32>,
     /// The number of the last function that a native view got.
     functions: i64,
     /// How many lines of `look { }` in behaviours there are.
@@ -876,6 +885,8 @@ impl Views {
             free_canvases: Vec::new(),
             labels: Vec::new(),
             free_labels: Vec::new(),
+            sized: Vec::new(),
+            free_sized: Vec::new(),
             functions: 0,
             wearing: 0,
             dress_again: Vec::new(),
@@ -1050,6 +1061,10 @@ impl Views {
                     let row = (0..rows.len()).find(|&row| rows.view(row) == at)?;
                     Some(step(view, i, Some(row)))
                 }
+                Means::Sized if it.of != NONE => {
+                    let one = self.sized[it.of as usize].as_ref()?;
+                    (one.view == at).then(|| step(view, i, None))
+                }
                 _ => None,
             });
             way.steps.extend(told);
@@ -1129,6 +1144,12 @@ impl Views {
                 for row in (0..rows.len()).filter(|&row| rows.is_near(row)) {
                     self.each_read(rows.view(row), each);
                 }
+            } else if part.means == Means::Sized {
+                if let Some(one) = self.sized[part.of as usize].as_ref()
+                    && one.view != NONE
+                {
+                    self.each_read(one.view, each);
+                }
             } else if part.means == Means::Arranged {
                 let arranged = self.arranged[part.of as usize].as_ref();
                 let reads = arranged.map_or(&[][..], |it| &it.reads);
@@ -1168,6 +1189,10 @@ impl Views {
                     let mut near = (0..rows.len()).filter(|&row| rows.is_near(row));
                     near.any(|row| self.way_from(rows.view(row), is, way))
                 }
+                Means::Sized => self.sized[part.of as usize]
+                    .as_ref()
+                    .filter(|one| one.view != NONE)
+                    .is_some_and(|one| self.way_from(one.view, is, way)),
                 _ => false,
             };
             if inside {
@@ -1204,6 +1229,9 @@ impl Views {
             for &(_, _, _, up) in &down.ups {
                 each(up);
             }
+        }
+        for one in self.sized.iter().flatten() {
+            one.each_held(each);
         }
         self.stills_held(each);
         if let Some(behind) = self.behind() {
@@ -1330,6 +1358,7 @@ impl Views {
         let view = View {
             start,
             inputs,
+            values: Vec::new(),
             parent,
             depth,
             root,

@@ -236,4 +236,24 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             }
         }
     },
+    "sizes: sized reports its inner room and rebuilds when its size changes" to {
+        press("Sized")
+        fun sizeTextHere(): String? =
+            renderer.view.parts().filterIsInstance<TextPart>()
+                .mapNotNull { it.lines?.words }
+                .firstOrNull { it.startsWith("box=") }
+        until("sized screen") { sizeTextHere() != null }
+        val fullLabel = main { sizeTextHere()!! }
+        val fullWidth = fullLabel.substringAfter("box=").substringBefore("x").toInt()
+        val fullHeight = fullLabel.substringAfterLast("x").toInt()
+        same(100, fullHeight, "120 minus 20 vertical padding is 100 units: $fullLabel")
+        check(fullWidth > 200) { "expected wide fill width > 200 units, got $fullLabel" }
+
+        press("Toggle width")
+        until("sized narrows to 140x100") { sizeTextHere() == "box=140x100" }
+        same("box=140x100", main { sizeTextHere() }, "160 minus 20 horizontal padding is 140 units")
+
+        press("Toggle width")
+        until("sized returns to full width") { sizeTextHere() == fullLabel }
+    },
 )

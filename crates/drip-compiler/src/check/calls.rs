@@ -1655,6 +1655,7 @@ impl<'a> Checker<'a> {
                     None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
                         if let Some((at, value)) = self.look_input(name, &arg.value) {
                             self.check_shader_fill(sig.view, name, &value);
+                            self.check_sized_size(sig.view, name, &value);
                             looks.push((at, value));
                         }
                     }
@@ -1948,6 +1949,7 @@ impl<'a> Checker<'a> {
                 | "arranged"
                 | "zooms"
                 | "behind_bars"
+                | "sized"
         )
     }
 
@@ -1979,6 +1981,7 @@ impl<'a> Checker<'a> {
                 | "zooms"
                 | "above"
                 | "behind_bars"
+                | "sized"
         )
     }
 

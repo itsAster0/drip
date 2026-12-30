@@ -1009,6 +1009,7 @@ A theme can change three things, from small to large: **values**, **looks** and 
   Only the views that read it are drawn again when they change.
 - `behind_bars { .. }` lets what is inside run up to every edge of the window, behind the phone's bars and the keyboard, keeping clear by itself with `edges()`.
 - `in_sight()` in a row or column keeps all of that part above the keyboard while a field inside has the focus; when the part is taller than the room that is left, the field itself counts more.
+- `sized { width, height => .. }` builds what is inside once its own inner width and height are known in units, and again when they change. Its size must come from outside (`.Fill`, `.Part`, or a number, never `.Content` or `.Least`).
 - The theme without `from` decides which names exist. An unknown name doesn't build. The build warns about text
   that is hard to read on its fill, in every theme, and about looks that nothing uses.
 - A view of your own gets looks as well: `look CourseRow { }` and `look CourseRow.compact { }`.

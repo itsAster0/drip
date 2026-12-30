@@ -529,3 +529,124 @@ fn main() { open(Home()) }
         "with less_motion on, keyboard moves must not emit motion 65535"
     );
 }
+
+#[test]
+fn sized_builds_from_inner_dimensions_rebuilds_on_resize_and_keeps_state() {
+    let narrow = window_with_edges(300, 500, 1.0, [0, 0, 0, 0], 0, false);
+    let mut phone = Phone::with(
+        r#"
+view Inner(width: num, height: num) {
+  state clicks = 0
+  column {
+    text("size={round(width)}x{round(height)} clicks={clicks}")
+    button("Bump") { clicks += 1 }
+  }
+}
+
+screen Home() {
+  sized(width: .fill, height: 200, pad: 10) { width, height =>
+    Inner(width, height)
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &narrow,
+    );
+    assert!(phone.window.shows("size=280x180 clicks=0"));
+
+    // Tap Bump to mutate local state inside the sized child view.
+    let bump = phone.find_text("Bump").expect("Bump button");
+    let button = phone.window.screen.nodes[&bump].parent.expect("button box");
+    let mut tap = vec![1u8];
+    tap.extend(button.to_le_bytes());
+    tap.extend(10.0f32.to_le_bytes());
+    tap.extend(10.0f32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &tap).unwrap();
+    phone.present();
+    assert!(phone.window.shows("size=280x180 clicks=1"));
+
+    // Resize the window: sized rebuilds with the new width while keeping local state.
+    let wide = window_with_edges(600, 500, 1.0, [0, 0, 0, 0], 0, false);
+    phone.live.deliver(&mut phone.said, &wide).unwrap();
+    phone.present();
+    assert!(phone.window.shows("size=580x180 clicks=1"));
+}
+
+#[test]
+fn sized_rejects_content_and_least_at_compile_time_and_comes_to_rest() {
+    let content_error = checked(
+        r#"
+screen Home() {
+  sized(width: .Content, height: 100) { width, height =>
+    text("{width}x{height}")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    )
+    .err()
+    .expect("sized with .Content must fail to compile");
+    assert!(
+        content_error.contains(".Content") && content_error.contains("sized"),
+        "expected clear message for .Content on sized, got: {content_error}"
+    );
+
+    let least_error = checked(
+        r#"
+screen Home() {
+  sized(width: 100, height: .Least) { width, height =>
+    text("{width}x{height}")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    )
+    .err()
+    .expect("sized with .Least must fail to compile");
+    assert!(
+        least_error.contains(".Least") && least_error.contains("sized"),
+        "expected clear message for .Least on sized, got: {least_error}"
+    );
+
+    // Nested `sized` and dynamic `.Content` fallback both come to rest cleanly.
+    let narrow = window_with_edges(300, 400, 1.0, [0, 0, 0, 0], 0, false);
+    let mut phone = Phone::with(
+        r#"
+fn chosen(fit: bool) -> Size { if fit { .Content } else { .Fill } }
+screen Home() {
+  sized(width: chosen(true), height: 120, pad: 10) { width, height =>
+    sized(width: .Part(0.5), height: .Fill) { inner_width, inner_height =>
+      text("outer={round(width)}x{round(height)} inner={round(inner_width)}x{round(inner_height)}")
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &narrow,
+    );
+    assert!(phone.window.shows("outer=280x100 inner=140x100"));
+    let wide = window_with_edges(500, 400, 1.0, [0, 0, 0, 0], 0, false);
+    phone.live.deliver(&mut phone.said, &wide).unwrap();
+    phone.present();
+    assert!(phone.window.shows("outer=480x100 inner=240x100"));
+}
+
+#[test]
+fn has_sized_compiles_and_is_true() {
+    let phone = Phone::new(
+        r#"
+screen Home() {
+  if has sized {
+    sized(width: 120, height: 80) { width, height =>
+      text("sized {round(width)}x{round(height)}")
+    }
+  } else {
+    text("no sized")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.window.shows("sized 120x80"));
+    assert!(!phone.window.shows("no sized"));
+}

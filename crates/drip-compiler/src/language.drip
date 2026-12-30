@@ -2972,6 +2972,9 @@ pub view loading() {
 /// Makes only the rows that can be seen. A row for which `stays` gives true stays at the top while those after it pass, until the next one
 /// like it comes, such as the day above its classes.
 pub view list<T>(items: [T], scroll: Scrolled? = nil, stays: (T) -> bool = it => false, row: (T) -> view) { }
+/// Builds what is inside once its own width and height are known, in units, and again when they change.
+/// Its size can't come from what is inside, so give it `.Fill`, `.Part` or a number, or leave it out to fill.
+pub view sized(body: (num, num) -> view) { }
 // Which rows these are.
 fn stays_rows<T>(items: [T], stays: (T) -> bool) -> [num] {
   var rows: [num] = []

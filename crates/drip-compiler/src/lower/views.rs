@@ -9,7 +9,7 @@ use drip_code::told::{
 use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 39] = [
+const PARTS: [&str; 40] = [
     "arranged",
     "canvas",
     "labels",
@@ -43,6 +43,7 @@ const PARTS: [&str; 39] = [
     "above",
     "behind_bars",
     "in_sight",
+    "sized",
     "phone",
     "swipe",
     "pages",
@@ -657,6 +658,7 @@ impl<'t> Lower<'t> {
                         continue;
                     }
                     "list" => inputs.push((told::list::START, Say::Start(self.call_start(ty)))),
+                    "sized" => inputs.push((told::sized::START, Say::Start(self.call_start(ty)))),
                     "tap_at" => inputs.push((told::tap_at::START, Say::Start(self.call_start(ty)))),
                     "tap_twice" => {
                         inputs.push((told::tap_twice::START, Say::Start(self.call_start(ty))))

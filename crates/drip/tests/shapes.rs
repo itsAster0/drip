@@ -367,6 +367,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
             "window.edges",
             "draw.behind_bars",
             "draw.in_sight",
+            "draw.sized",
         ],
     );
     s.write_build_list(1, &old_list);
@@ -482,6 +483,11 @@ screen Home() {
       }
     } else {
       text(\"fallback in_sight\")
+    }
+    if has sized {
+      sized(width: 120, height: 60) { width, height => text(\"sized {round(width)}\") }
+    } else {
+      text(\"fallback sized\")
     }
   }
 }

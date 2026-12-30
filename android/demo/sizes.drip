@@ -1,3 +1,13 @@
+screen SizedScreen() {
+  state narrow = false
+  column(width: .fill, height: .fill, pad: 12, gap: 12) {
+    button("Toggle width") { narrow = !narrow }
+    sized(width: if narrow { 160 } else { .fill }, height: 120, fill: .card, pad: 10) { width, height =>
+      text("box={round(width)}x{round(height)}")
+    }
+  }
+}
+
 screen KeyboardScreen() {
   state note = ""
   column(width: .fill, height: .fill) {
@@ -57,6 +67,7 @@ screen Home() {
       button("Behind") { go(BehindScreen()) }
       button("InSight") { go(InSightScreen()) }
       button("Keyboard") { go(KeyboardScreen()) }
+      button("Sized") { go(SizedScreen()) }
     }
     box(width: .Least, fill: .card, pad: 8) {
       text("short superlongword")

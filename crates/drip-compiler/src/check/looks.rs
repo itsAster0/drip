@@ -707,6 +707,67 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Rejects `.Content` and `.Least` on `sized`, whose size must be known before its body runs.
+    pub fn check_sized_size(&mut self, part: Option<Id>, name: &tree::Name, value: &Expr) {
+        if !matches!(name.text.as_str(), "width" | "height") {
+            return;
+        }
+        let Some(part) = part else { return };
+        if self.decls[part].file != self.language || self.decls[part].name != "sized" {
+            return;
+        }
+        if let Some(case) = self.content_size_case(value) {
+            self.error(
+                "E070",
+                value.span,
+                format!(
+                    "`sized` can't use `{case}` for `{}` — its size has to be known before what is inside is built",
+                    name.text
+                ),
+                "give it `.Fill`, `.Part` or a number, or leave it out to fill",
+            );
+        }
+    }
+
+    fn content_size_case(&self, expr: &Expr) -> Option<&'static str> {
+        let is_size = |ty: &Type| {
+            matches!(
+                self.known(ty),
+                Type::Named(id, _)
+                    if self.decls[id].file == self.language && self.decls[id].name == "Size"
+            )
+        };
+        match &expr.kind {
+            ExprKind::Case { case: 2, .. } if is_size(&expr.ty) => Some(".Content"),
+            ExprKind::Case { case: 4, .. } if is_size(&expr.ty) => Some(".Least"),
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => branches
+                .iter()
+                .find_map(|branch| {
+                    branch
+                        .body
+                        .value
+                        .as_ref()
+                        .and_then(|it| self.content_size_case(it))
+                })
+                .or_else(|| {
+                    otherwise
+                        .as_ref()
+                        .and_then(|block| block.value.as_ref())
+                        .and_then(|it| self.content_size_case(it))
+                }),
+            ExprKind::Match { arms, .. } => arms.iter().find_map(|arm| {
+                arm.body
+                    .value
+                    .as_ref()
+                    .and_then(|it| self.content_size_case(it))
+            }),
+            _ => None,
+        }
+    }
+
     fn has_shader(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Shader(_) => true,
@@ -846,6 +907,7 @@ impl<'a> Checker<'a> {
                     }
                     if let Some((at, value)) = self.look_input(name, value) {
                         self.check_shader_fill(part, name, &value);
+                        self.check_sized_size(part, name, &value);
                         entries.push(Entry::Value(at, value));
                     }
                 }

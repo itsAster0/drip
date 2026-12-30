@@ -40,6 +40,10 @@ impl Views {
                     let row = (0..rows.len()).find(|&row| rows.view(row) == v)?;
                     Some((at, row))
                 }
+                Means::Sized if it.of != NONE => {
+                    let one = self.sized[it.of as usize].as_ref()?;
+                    (one.view == v).then_some((at, 0))
+                }
                 _ => None,
             });
             let Some((place, row)) = place else { break };
