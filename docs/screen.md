@@ -439,7 +439,7 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 | Android 10 (API 29) | Tinted text cursor drawable and bar contrast opt-out (`isNavigationBarContrastEnforced`) | System default cursor colour; transparent bar colours alone |
 | Android 11 (API 30) | `stateDescription` | Value is joined to `contentDescription` and fires `CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION` |
 | Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |
-| Android 11 (API 30) | `WindowInsets.Type`, `WindowInsetsController`, and `WindowInsetsAnimation` | `systemWindowInset*`, `stableInsetBottom`, `systemUiVisibility`, and keyboard moves jump at once |
+| Android 11 (API 30) | `WindowInsets.Type`, `WindowInsetsController`, `WindowInsetsAnimation`, and `ALWAYS` cutout mode | `systemWindowInset*`, `stableInsetBottom`, `systemUiVisibility`, `SHORT_EDGES` cutout mode on Android 9–10, and keyboard moves jump at once |
 | Android 12 (API 31) | Blur behind and `effects` (`RenderEffect`), stretch overscroll, bold text setting | Blur behind and `.Blur` omitted; `.Colors` runs through a hardware layer; glow `EdgeEffect`; normal font weight |
 | Android 13 (API 33) | Per-app language (`LocaleManager`), `OnBackInvokedCallback`, and `RuntimeShader` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back; fill shaders draw their `else` colour and effect shaders are skipped |
 | Android 14 (API 34) | Predictive back gesture (`OnBackAnimationCallback`) and `LocaleConfig` | Plain back on release; app language list not exposed to system settings |
