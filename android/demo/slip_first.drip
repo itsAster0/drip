@@ -1,0 +1,19 @@
+screen Home() {
+  let away = slip(80, first: true)
+  stack(height: .fill) {
+    scroll(height: .fill) {
+      column(pad_top: 80, gap: 10) {
+        for item in 1..40 {
+          box(width: .fill, height: 60, fill: .card) {
+            text("Row {item}")
+          }
+        }
+      }
+    }
+    box(width: .fill, height: 80, fill: .accent, move_y: away.follow([0: 0, 80: -80])) {
+      text("FirstBar")
+    }
+  }
+}
+
+fn main() { go(Home()) }

@@ -207,7 +207,7 @@ things! {
         SETTLE 7, "settle" Bool; SETTLE_CASE 8, "" Case(2); SETTLE_TIME 9, "" Int; STIFFNESS 10, "" Num; DAMPING 11, "" Num;
         STOPS 12, "stops" Nums;
     }
-    slip "draw.slip" { SITE 0, "site" Int; NUMBER 1, "" Int; HEIGHT 2, "height" Num; }
+    slip "draw.slip" { SITE 0, "site" Int; NUMBER 1, "" Int; HEIGHT 2, "height" Num; FIRST 3, "first" Bool; }
 
     // Loops, and what a view does.
     each "draw.loop" { SITE 0, "site" Int; }

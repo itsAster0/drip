@@ -1485,7 +1485,12 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             };
             let some = rng.percent(80);
             let _ = tree.set_follows(id, if some { vec![follow] } else { vec![] });
-            let _ = tree.set_slip(to, rng.pick(&[0.0, 74.0, 110.0]), rng.percent(50));
+            let _ = tree.set_slip(
+                to,
+                rng.pick(&[0.0, 74.0, 110.0]),
+                rng.percent(50),
+                rng.percent(50),
+            );
             if rng.percent(20) {
                 tree.show_slip(to);
             }
@@ -1610,7 +1615,7 @@ fn noticed(screen: &Screen) -> String {
             (node.kids, node.parent, node.scrolled) = (Vec::new(), None, [0; 2]);
             // Those have numbers of other nodes in them. `check_screen` looks at them.
             (node.follows, node.rest) = (Vec::new(), None);
-            (node.slip, node.slipped) = (0.0, false);
+            (node.slip, node.slipped, node.slip_first) = (0.0, false, false);
             *out += &format!("{:1$}{node:?}\n", "", depth);
             add(screen, kid, [0; 2], depth + 1, out);
         }
@@ -3469,9 +3474,15 @@ fn a_bar_that_goes_along_is_where_the_renderer_left_it() {
         Kind::Scroll { across: false },
         sized(FILL, FILL),
     );
-    assert_eq!(tree.set_slip(list, 74.0, false), Err(Refused::OtherPart));
-    assert_eq!(tree.set_slip(WINDOW, 74.0, false), Err(Refused::OtherPart));
-    tree.set_slip(page, 74.0, false).unwrap();
+    assert_eq!(
+        tree.set_slip(list, 74.0, false, false),
+        Err(Refused::OtherPart)
+    );
+    assert_eq!(
+        tree.set_slip(WINDOW, 74.0, false, false),
+        Err(Refused::OtherPart)
+    );
+    tree.set_slip(page, 74.0, false, false).unwrap();
     let mut screen = Screen::new();
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(screen.nodes[&page].slip, 74.0);
@@ -3487,9 +3498,10 @@ fn a_bar_that_goes_along_is_where_the_renderer_left_it() {
     assert!(!screen.nodes.contains_key(&page));
     // Brought back, it goes out once.
     let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
-    tree.set_slip(page, 74.0, true).unwrap();
+    tree.set_slip(page, 74.0, true, true).unwrap();
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert!(screen.nodes[&page].slipped);
+    assert!(screen.nodes[&page].slip_first);
     tree.show_slip(page);
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert!(!screen.nodes[&page].slipped);
@@ -3505,6 +3517,7 @@ fn a_bar_that_goes_along_is_where_the_renderer_left_it() {
         node.put(&mut block);
         block.extend(height.to_le_bytes());
         place.put(&mut block);
+        false.put(&mut block);
         assert!(screen.apply(&block).is_err(), "{height} {place}");
     }
 }

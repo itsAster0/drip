@@ -135,8 +135,23 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             markRuns[i] = run
             if (run >= -markPlaces[i]) mark(i, !markPast[i])
         }
-        if (by != 0 && !across) slips { slip, page -> slip.moved(page, by) }
+        if (by != 0 && !across) slips { slip, page -> if (!slip.first) slip.moved(page, by) }
         return by
+    }
+
+    /** Lets enclosing `first` slips consume vertical movement before the scroll moves. */
+    private fun takeFirstSlips(by: Int): Int {
+        if (by == 0 || across || range == 0) return 0
+        var left = by
+        slips { slip, page -> if (slip.first && left != 0) left -= slip.take(page, left) }
+        return by - left
+    }
+
+    private fun hasFirstSlipRoom(velocity: Int): Boolean {
+        if (across || range == 0 || velocity == 0) return false
+        var room = false
+        slips { slip, _ -> if (slip.canTake(velocity)) room = true }
+        return room
     }
 
     /** Each bar that goes along with this scroll, and the outermost upright scroll around this one that is in the same box. */
@@ -414,9 +429,18 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             return false
         }
         val to = carried + if (across) scroller.currX else scroller.currY
-        if (glides && !userTook) move(to) else moveForUser(to)
-        if (to < 0 || to > range) {
-            if (range > 0) (if (to < 0) before else after).onAbsorb(scroller.currVelocity.toInt())
+        var takenBySlip = 0
+        if (glides && !userTook) {
+            move(to)
+        } else {
+            val step = to - offset
+            takenBySlip = takeFirstSlips(step)
+            carried -= takenBySlip
+            moveForUser(offset + step - takenBySlip)
+        }
+        val next = to - takenBySlip
+        if (next < 0 || next > range) {
+            if (range > 0) (if (next < 0) before else after).onAbsorb(scroller.currVelocity.toInt())
             scroller.abortAnimation()
         }
         postInvalidateOnAnimation()
@@ -648,7 +672,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         glides = false
         snap.stop()
         scroller.abortAnimation()
-        val moved = moveForUser(offset + Math.round(by * wheel)) != 0
+        val step = Math.round(by * wheel)
+        val takenBySlip = takeFirstSlips(step)
+        val moved = takenBySlip != 0 || moveForUser(offset + step - takenBySlip) != 0
         if (moved) slips { slip, _ -> slip.soon() }
         return moved
     }
@@ -687,6 +713,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         taken.fill(0)
         if (across) dispatchNestedPreScroll(left, 0, taken, null) else dispatchNestedPreScroll(0, left, taken, null)
         left -= taken[if (across) 0 else 1]
+        left -= takeFirstSlips(left)
         val used = moveForUser(offset + left)
         val rest = left - used
         val passed = if (across) dispatchNestedScroll(used, 0, rest, 0, null) else dispatchNestedScroll(0, used, 0, rest, null)
@@ -715,7 +742,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         val x = if (across) velocity.toFloat() else 0f
         val y = if (across) 0f else velocity.toFloat()
         if (dispatchNestedPreFling(x, y)) return
-        val can = if (velocity > 0) offset < range else offset > 0
+        val can = (if (velocity > 0) offset < range else offset > 0) || hasFirstSlipRoom(velocity)
         dispatchNestedFling(x, y, can)
         if (can) fling(velocity)
     }

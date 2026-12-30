@@ -11,6 +11,8 @@ import kotlin.math.sqrt
 internal class Slip(private val box: BoxPart, private val screen: Screen) {
     var value = 0f
         private set
+    var first = false
+        private set
     private var height = 0f
 
     /** What the engine knows. */
@@ -46,10 +48,11 @@ internal class Slip(private val box: BoxPart, private val screen: Screen) {
     }
 
     /** Another height. [to] is 0 to stay where it is, 1 to begin away and 2 to come back. */
-    fun show(new: Float, to: Int) {
+    fun show(new: Float, to: Int, first: Boolean = false) {
         val old = height
         val wasAway = old > 0 && value >= old
         height = new
+        this.first = first
         if (to == 1) {
             away = true
             spring.stop()
@@ -63,6 +66,42 @@ internal class Slip(private val box: BoxPart, private val screen: Screen) {
 
     /** Brings it back, until a scroll takes it along again. */
     fun show() = go(0f)
+
+    /** Takes the way of the finger or fling before the scroll moves, in both directions. Gives how many pixels it took. */
+    fun take(page: ScrollPart, by: Int): Int {
+        if (!first || by == 0) return 0
+        last = page
+        spring.stop()
+        if (screen.explored) {
+            put(0f)
+            return 0
+        }
+        if (by > 0) {
+            val room = height - value
+            if (room <= 0f) return 0
+            return if (by >= room) {
+                put(height)
+                kotlin.math.ceil(room.toDouble()).toInt().coerceAtMost(by)
+            } else {
+                put(value + by)
+                by
+            }
+        }
+        val room = value
+        if (room <= 0f) return 0
+        val want = -by
+        val taken = if (want >= room) {
+            put(0f)
+            kotlin.math.ceil(room.toDouble()).toInt().coerceAtMost(want)
+        } else {
+            put(value - want)
+            want
+        }
+        return -taken
+    }
+
+    /** Whether this bar can take more movement in the given direction before the scroll moves. */
+    fun canTake(by: Int) = first && !screen.explored && (by > 0 && value < height || by < 0 && value > 0f)
 
     /** A page in the box has moved so far down. */
     fun moved(page: ScrollPart, by: Int) {

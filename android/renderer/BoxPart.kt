@@ -71,13 +71,13 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     var slip: Slip? = null
         private set
 
-    fun slip(height: Float, to: Int) {
+    fun slip(height: Float, to: Int, first: Boolean = false) {
         if (height == 0f) {
             slip?.close()
             slip = null
             for (i in followers.indices) followers[i].moved()
         } else {
-            (slip ?: Slip(this, screen).also { slip = it }).show(height, to)
+            (slip ?: Slip(this, screen).also { slip = it }).show(height, to, first)
         }
     }
 

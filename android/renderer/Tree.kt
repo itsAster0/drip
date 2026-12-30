@@ -338,7 +338,9 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val node = child()
                 if (!node.isBox) fail("no bar goes away with a part ${node.part}", start + 1)
                 val height = f32(0f, Follow.MOST, "the height of a bar")
-                changes += Change(kind, node, height, a = u8(2, "a place for a bar"))
+                val place = u8(2, "a place for a bar")
+                val first = bool()
+                changes += Change(kind, node, height, a = place, flag = first)
             }
             EVENT -> {
                 val event = i32()

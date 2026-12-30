@@ -44,6 +44,7 @@ pub struct Shown {
     /// How far a bar can go away with the scrolls in here, and whether it has.
     pub slip: f32,
     pub slipped: bool,
+    pub slip_first: bool,
     /// Last programmatic cursor/selection sent to an input: `(run, from, to)`.
     pub selection: Option<(u32, i32, i32)>,
 }
@@ -508,6 +509,7 @@ impl Screen {
                     _ => return r.wrong(at, "an unknown place for a bar"),
                 };
                 node.slip = height;
+                node.slip_first = bool::get(r)? && height > 0.0;
             }
             change::EVENT => {
                 let (number, value) = (u32::get(r)?, f32::get_within(r, -FAR as f32, FAR as f32)?);
@@ -621,6 +623,7 @@ fn new_node(part: u8) -> Shown {
         marks: Vec::new(),
         slip: 0.0,
         slipped: false,
+        slip_first: false,
         selection: None,
     }
 }

@@ -130,6 +130,9 @@ impl<'t> Lower<'t> {
         if let Some(Some(height)) = call.inputs.first() {
             from.extend(self.expr_as(height, &Type::Num));
         }
+        if let Some(Some(first)) = call.inputs.get(1) {
+            from.extend(self.expr_as(first, &Type::Bool));
+        }
         self.tell("draw.slip", from, vec![]);
         let number = vec![self.int(number)];
         (self.call_language("slip_as", &[], number, &ty), ty)
