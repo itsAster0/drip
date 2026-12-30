@@ -259,6 +259,7 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
 | `circle(x, y, radius, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | A circle around `(x, y)` |
 | `arc(x, y, radius, from, by, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | An arc in degrees, 0 to the right, positive clockwise |
 | `path(steps, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | A path of `PathStep`: `.Move(x, y)`, `.Line(x, y)`, `.Curve(x1, y1, x2, y2, x, y)`, `.Close` |
+| `svg_path(words)` | Parses SVG path data (`M L H V C S Q T A Z`, absolute and relative) into `[PathStep]`. A written-out text is parsed at build time (mistakes point at the exact place, and no parser ships in the module); a dynamic text gives `[PathStep]!` |
 
 - **Only pure work:** `draw` can't pause or change state. It runs after layout with the canvas's inner width and height in units,
   and only again when its function, its size, the scale, the reading direction, or a state or field that it read changes. Sources that it

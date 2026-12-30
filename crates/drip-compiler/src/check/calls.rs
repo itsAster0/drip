@@ -55,6 +55,62 @@ enum Arg<'a> {
     Block(&'a tree::Block),
 }
 
+fn svg_error_span(source: &str, literal: Span, byte_from: usize, byte_to: usize) -> Span {
+    let Some(inside) = source.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return literal;
+    };
+    let bytes = inside.as_bytes();
+    let mut raw_at = 0usize;
+    let mut dec_at = 0usize;
+    let mut start_raw = None;
+    let mut end_raw = None;
+
+    while raw_at < bytes.len() {
+        let (raw_len, dec_len) = if bytes[raw_at] == b'\\' && raw_at + 1 < bytes.len() {
+            if bytes[raw_at + 1] == b'u' && raw_at + 2 < bytes.len() && bytes[raw_at + 2] == b'{' {
+                if let Some(rel_end) = inside[raw_at + 3..].find('}') {
+                    let hex = &inside[raw_at + 3..raw_at + 3 + rel_end];
+                    let ch = u32::from_str_radix(hex, 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .unwrap_or('\u{FFFD}');
+                    (3 + rel_end + 1, ch.len_utf8())
+                } else {
+                    (2, 1)
+                }
+            } else {
+                (2, 1)
+            }
+        } else {
+            let ch = inside[raw_at..].chars().next().unwrap_or(' ');
+            let n = ch.len_utf8();
+            (n, n)
+        };
+        if start_raw.is_none() && byte_from < dec_at + dec_len {
+            start_raw = Some(raw_at);
+        }
+        raw_at += raw_len;
+        dec_at += dec_len;
+        if start_raw.is_some() && end_raw.is_none() && dec_at >= byte_to {
+            end_raw = Some(raw_at);
+        }
+    }
+
+    if let Some(s) = start_raw {
+        let e = end_raw.unwrap_or(bytes.len()).max(s + 1);
+        Span {
+            start: literal.start + 1 + s,
+            end: (literal.start + 1 + e).min(literal.end),
+        }
+    } else {
+        // Error is at the end of the text: highlight the closing quote.
+        Span {
+            start: literal.end.saturating_sub(1).max(literal.start),
+            end: literal.end,
+        }
+    }
+}
+
 fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr {
     let fails = matches!(given.result, Type::OrError(..));
     let call = Call {
@@ -338,6 +394,9 @@ impl<'a> Checker<'a> {
                 self.known_colors(id, &given.inputs);
                 if id == self.known.spring {
                     self.check_spring(&given.inputs);
+                }
+                if id == self.known.svg_path {
+                    self.check_svg_path(&mut given);
                 }
                 self.fills |= id == self.known.fill_language;
                 self.stills |= id == self.known.still;
@@ -710,6 +769,27 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+    }
+
+    /// Parses a written-out `svg_path("...")` at build time: mistakes highlight the exact spot inside the
+    /// text, and a valid literal has type `[PathStep]` directly (no `else` needed).
+    fn check_svg_path(&mut self, given: &mut Given) {
+        let Some(Some(arg)) = given.inputs.first() else {
+            return;
+        };
+        let Some(words) = written(arg) else {
+            return;
+        };
+        if let Err(err) = drip_code::svg_path::parse(words) {
+            let at = svg_error_span(self.source(arg.span), arg.span, err.at, err.end);
+            self.error(
+                "E070",
+                at,
+                err.message,
+                "write SVG path commands such as `\"M4 4h16v16z\"`",
+            );
+        }
+        given.result = Type::List(Rc::new(Type::named(self.known.path_step, &[])));
     }
 
     fn call_static(

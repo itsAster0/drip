@@ -188,6 +188,8 @@ pub(crate) struct Known {
     pub sim: Id,
     pub fill_language: Id,
     pub still: Id,
+    pub path_step: Id,
+    pub svg_path: Id,
 }
 
 /// What is known inside the body that is being checked.

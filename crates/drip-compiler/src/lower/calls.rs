@@ -107,6 +107,12 @@ impl<'t> Lower<'t> {
                 span,
             );
         }
+        if self.is_language(id, "svg_path")
+            && let Some(Some(arg)) = call.inputs.first()
+            && let Some(words) = written(arg)
+        {
+            return self.lower_svg_path(words);
+        }
         if let Some((func, from, result)) = self.plain_call(call) {
             return (self.call_function(func, from, &result), result);
         }
@@ -766,6 +772,47 @@ impl<'t> Lower<'t> {
             _ => return,
         };
         self.fail_with(error, kind, pass, message, span);
+    }
+
+    /// Lowers a compile-time `svg_path("...")` directly into its `[PathStep]` list, so an app
+    /// with only written-out SVG paths ships no runtime parser.
+    fn lower_svg_path(&mut self, words: &str) -> (Vec<Slot>, Type) {
+        let path_step = self.names["PathStep"][0];
+        let step_ty = Type::named(path_step, &[]);
+        let list_ty = Type::List(Rc::new(step_ty));
+        let types = self.slots(&list_ty);
+        let list = self.fresh(What::Do(Op::NewL), types[0], vec![]);
+        let Ok(steps) = drip_code::svg_path::parse(words) else {
+            return (vec![list], list_ty);
+        };
+        let cases = self.types.cases(path_step, &[].into());
+        self.report_type();
+        for step in steps {
+            let (case, values) = match step {
+                drip_code::svg_path::Step::Move(x, y) => {
+                    (0, vec![vec![self.num(x)], vec![self.num(y)]])
+                }
+                drip_code::svg_path::Step::Line(x, y) => {
+                    (1, vec![vec![self.num(x)], vec![self.num(y)]])
+                }
+                drip_code::svg_path::Step::Curve(x1, y1, x2, y2, x, y) => (
+                    2,
+                    vec![
+                        vec![self.num(x1)],
+                        vec![self.num(y1)],
+                        vec![self.num(x2)],
+                        vec![self.num(y2)],
+                        vec![self.num(x)],
+                        vec![self.num(y)],
+                    ],
+                ),
+                drip_code::svg_path::Step::Close => (3, vec![]),
+            };
+            let slots = self.case(&cases, case, values);
+            let item = self.one_slot(slots);
+            self.step(What::Change(Op::Push), Some(list), vec![list, item]);
+        }
+        (vec![list], list_ty)
     }
 
     /// `.Failed(message)`
