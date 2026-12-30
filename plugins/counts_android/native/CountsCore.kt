@@ -722,14 +722,16 @@ class CountsCore internal constructor(
     private fun readAliveLocked(): AliveStart? {
         val line = readText(aliveFile)?.lineSequence()?.firstOrNull() ?: return null
         val parts = line.split('|')
+        // fixed: seven fields in the alive marker line
         if (parts.size != 7) return null
-        val pid = parts[0].toIntOrNull() ?: return null
-        val startedAt = parts[1].toLongOrNull() ?: return null
-        val app = parts[2]
-        val build = parts[3]
-        val release = parts[4].toLongOrNull() ?: return null
-        val channel = parts[5]
-        val day = parts[6]
+        val fields = parts.iterator()
+        val pid = fields.next().toIntOrNull() ?: return null
+        val startedAt = fields.next().toLongOrNull() ?: return null
+        val app = fields.next()
+        val build = fields.next()
+        val release = fields.next().toLongOrNull() ?: return null
+        val channel = fields.next()
+        val day = fields.next()
         if (pid <= 0 || startedAt <= 0L || app.isEmpty() || day.isEmpty()) return null
         return AliveStart(pid, startedAt, app, build, release, channel, day)
     }

@@ -63,8 +63,9 @@ to a hard time limit.
   - Add `ready()` (tell) to `pub effect Updates` and `ready_wait: duration = 15s` (clamped to `1s..=30s`) to `UpdateSetup`.
   - `App::new` detects `Updates.ready` in `module.effects`. If absent, `shown()` fires on first painted frame (`News::Drawn`), unchanged. If
     present, `Running` stays in `Step::DrawnWait` (`saved.hold()` active) until `Updates.ready()` arrives or `ready_wait` elapses.
-  - On `ready_wait` expiry with no bug and no crash, promote to `Step::Good` so offline use does not roll back a working release; if any script bug
-    happened while waiting, fail the try at once and trigger `goesBack`.
+  - On `ready_wait` expiry, going to the background, or ending the engine cleanly with no bug and no crash while in `Step::DrawnWait`, promote
+    to `Step::Good` and flush `saved` so offline starts and short visits don't lose user work; if any script bug happened while waiting, fail the
+    try at once and trigger `goesBack`.
 - **Late crashes in `counts`**:
   - `CountsCore` writes a 1-line `alive` file (`pid|started_at|app|build|release|channel|day`) when `finalizeCurrentLocked(crashed = false)` deletes
     `open`. On next start, if `alive` has `pid != myPid` and `exitKind(old.pid, old.startedAt) == CRASH` (checking `timestamp >= startedAt`), or on
@@ -133,6 +134,8 @@ to a hard time limit.
   - `power_loss_around_run_marker_never_loops`
 - `crates/drip-android/src/updates.rs`:
   - `updates_ready_holds_saved_until_called`
+  - `updates_ready_background_saves_and_promotes`
+  - `updates_ready_clean_restart_saves_and_promotes`
   - `updates_ready_timeout_promotes_without_bug_and_fails_with_bug` (hostile)
 - `crates/drip-server/src/tests/counts.rs`:
   - `late_crashes_trip_stop_bad_and_respect_per_id_limit` (hostile)

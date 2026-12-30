@@ -256,6 +256,33 @@ impl Running {
         matches!(self.step, Step::DrawnWait { .. })
     }
 
+    /// Promotes a release that has painted its first screen right away, such as when leaving cleanly without a bug.
+    pub fn promote_now(&mut self, say: &mut dyn FnMut(&Say)) -> Option<BTreeSet<String>> {
+        if !matches!(self.step, Step::DrawnWait { .. } | Step::Drawn) {
+            return None;
+        }
+        let mut held = lock(&self.updates);
+        let releases = &mut held.as_mut()?.releases;
+        let done = releases.shown();
+        let gone = if done.is_ok() {
+            let gone = releases.gone();
+            self.undone = releases.undone();
+            self.step = Step::Good;
+            Some(gone)
+        } else {
+            None
+        };
+        drop(held);
+        if let Err(why) = done {
+            self.complain(&why, say);
+        }
+        if gone.is_some() {
+            self.is_new = false;
+            self.tell(say);
+        }
+        gone
+    }
+
     pub fn drawn(&mut self, now: Duration) {
         if self.step == Step::Given {
             if self.is_new && self.waits_ready && !self.ready_called {
@@ -1719,13 +1746,19 @@ mod tests {
         "#;
         assert_eq!(place.brings_ready(&release(2, waits_ready)).number, 2);
 
-        // First run: first screen paints, but `Updates.ready()` is never called before closing.
-        // Release stays on trial and held `saved` writes do not touch disk.
-        let (ended, test) = place.runs(&app, true, |_, screens| {
+        // First run: first screen paints, `Updates.ready()` is not called, and the engine crashes
+        // before going to the background or ending cleanly. Held `saved` writes do not touch disk.
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
             sees(screens, "two 10");
             assert!(screens.recv_timeout(Duration::from_millis(250)).is_err());
+            inbox.send(Came::Event(vec![255]));
+            assert_eq!(
+                screens.recv_timeout(Duration::from_secs(5)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            );
         });
-        assert_eq!((ended, test.releases), (Ok(()), vec![(2, true)]));
+        assert!(ended.is_err(), "{ended:?}");
+        assert_eq!(test.releases, vec![(2, true)]);
 
         // Second run: previous write was discarded (`visits` starts at 0 again -> "two 10").
         // Calling `Updates.ready()` promotes release 2 immediately and releases `saved`.
@@ -1742,6 +1775,101 @@ mod tests {
 
         // Third run: `visits = 10` persisted, and release 2 is already good so it does not wait.
         place.shows(&app, "two 20");
+    }
+
+    #[test]
+    fn updates_ready_background_saves_and_promotes() {
+        let place = Place::new("ready-background");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let waits_ready = r#"
+            saved visits = 0
+            on App.active { Updates.ready() }
+            screen Home() { text("two {visits}") }
+            fn main() {
+              Updates.setup(UpdateSetup { ready_wait: 30s })
+              visits += 10
+              open(Home())
+            }
+        "#;
+        assert_eq!(place.brings_ready(&release(2, waits_ready)).number, 2);
+
+        // User opens the app, writes a saved value, leaves to the background during `ready_wait`,
+        // and Android kills the process later without a clean shutdown.
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "two 10");
+            assert!(screens.recv_timeout(Duration::from_millis(200)).is_err());
+            inbox.send(Came::News(vec![3]));
+            sees(screens, "good");
+            // Simulate an OS kill after going to the background.
+            inbox.send(Came::Event(vec![255]));
+            assert_eq!(
+                screens.recv_timeout(Duration::from_secs(5)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            );
+        });
+        assert!(ended.is_err(), "{ended:?}");
+        assert_eq!(test.releases, vec![(2, true), (2, false)]);
+
+        // Next start keeps release 2 and sees the value written during the wait.
+        place.shows(&app, "two 20");
+    }
+
+    #[test]
+    fn updates_ready_clean_restart_saves_and_promotes() {
+        let place = Place::new("ready-restart");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let waits_ready = r#"
+            saved visits = 0
+            on App.active { Updates.ready() }
+            screen Home() { text("two {visits}") }
+            fn main() {
+              Updates.setup(UpdateSetup { ready_wait: 30s })
+              visits += 10
+              open(Home())
+            }
+        "#;
+        assert_eq!(place.brings_ready(&release(2, waits_ready)).number, 2);
+
+        // Engine ends cleanly during `ready_wait` (as on a language change): release passes and writes `saved`.
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "two 10");
+            assert!(screens.recv_timeout(Duration::from_millis(200)).is_err());
+        });
+        assert_eq!(
+            (ended, test.releases),
+            (Ok(()), vec![(2, true), (2, false)])
+        );
+        place.shows(&app, "two 20");
+
+        // `Updates.restart()` during `ready_wait` also promotes, flushes `saved`, and starts the ready release.
+        let restarts_in_wait = r#"
+            saved visits = 0
+            on App.active { Updates.restart() }
+            on App.background { Updates.ready() }
+            screen Home() { text("three {visits}") }
+            fn main() {
+              Updates.setup(UpdateSetup { ready_wait: 30s })
+              visits += 10
+              open(Home())
+            }
+        "#;
+        assert_eq!(place.brings_ready(&release(3, restarts_in_wait)).number, 3);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "three 30");
+            assert_eq!(
+                place
+                    .brings_ready(&release(4, &COUNTS.replace("one", "four")))
+                    .number,
+                4
+            );
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "good");
+            sees(screens, "restart");
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        place.shows(&app, "four 30");
     }
 
     #[test]

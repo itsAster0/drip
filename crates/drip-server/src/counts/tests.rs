@@ -185,7 +185,7 @@ fn older_count_files_are_refused_and_late_crashes_round_trip() {
     let (copy, _) = disk::decode(&bytes).unwrap();
     assert_eq!(copy.rows.values().next().unwrap().n[LATE_CRASH], 3);
     // Older `DC1` and `DC2` headers are not accepted.
-    for old_tag in [b'1', b'2'] {
+    for old_tag in *b"12" {
         let mut stale = bytes.clone();
         stale.truncate(stale.len() - 32);
         stale[2] = old_tag;

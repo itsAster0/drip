@@ -4,11 +4,15 @@ import android.annotation.TargetApi
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
+import android.icu.number.NumberFormatter
+import android.icu.util.ULocale
 
-// What only newer Androids have. Kept in its own object so Android 8–10 can compile `Updates` ahead of time.
+// What only newer Androids have. Kept in its own object so Android 8–10 can compile `Updates` and `Languages` ahead of time.
 
 @TargetApi(30)
 internal object From30 {
+    fun write(number: Int, locale: ULocale): String = NumberFormatter.withLocale(locale).format(number).toString()
+
     /**
      * Classifies how [pid] ended, only when Android's exit record belongs to a start at or before
      * [startedAt] (ms since epoch). Returns 0 (Unknown), 1 (Clean), or 2 (Crash).

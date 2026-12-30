@@ -432,6 +432,24 @@ pub fn run<P: Plugins + 'static>(
                             }
                             app.hear(news, phone);
                             if leaves {
+                                if let Some(release) = &mut release {
+                                    if app.updates_ready() {
+                                        release.mark_ready();
+                                    }
+                                    if release.waiting_for_ready()
+                                        && let Some(bug) = app.bug()
+                                    {
+                                        return Err(format!(
+                                            "the release had a bug before Updates.ready(): {bug}"
+                                        ));
+                                    }
+                                    if app.bug().is_none()
+                                        && let Some(gone) =
+                                            release.promote_now(&mut |it| phone.say(it))
+                                    {
+                                        app.stays(gone);
+                                    }
+                                }
                                 app.flush(phone);
                                 if let Some(release) = &mut release {
                                     release.went_well(&mut |it| phone.say(it));
@@ -448,6 +466,19 @@ pub fn run<P: Plugins + 'static>(
             if std::mem::take(&mut app.done) && screen {
                 (screen, left) = (false, true);
                 app.leaves(phone);
+            }
+            if left
+                && let Some(release) = &mut release
+                && release.waiting_for_ready()
+            {
+                if let Some(bug) = app.bug() {
+                    return Err(format!(
+                        "the release had a bug before Updates.ready(): {bug}"
+                    ));
+                }
+                if let Some(gone) = release.promote_now(&mut |it| phone.say(it)) {
+                    app.stays(gone);
+                }
             }
             // A release that nobody has seen is held back, so what a job saves would be lost. It ends with its screen.
             if closed || left && release.as_ref().is_some_and(Running::is_unsure) {
@@ -498,6 +529,15 @@ pub fn run<P: Plugins + 'static>(
                 }
             }
             if app.wants_restart() {
+                if screen
+                    && let Some(release) = &mut release
+                    && release.has_ready()
+                    && release.waiting_for_ready()
+                    && app.bug().is_none()
+                    && let Some(gone) = release.promote_now(&mut |it| phone.say(it))
+                {
+                    app.stays(gone);
+                }
                 // A job has no screen, and a new release is never tried without one.
                 let ready = release.as_ref().filter(|it| screen && it.has_ready());
                 // What nobody has seen may still be undone, and holds back what it saves. So this waits until it's good.
@@ -536,6 +576,18 @@ pub fn run<P: Plugins + 'static>(
         return Err(why);
     }
     if let Some(release) = &mut release {
+        if release.waiting_for_ready() {
+            if let Some(bug) = app.bug() {
+                release.failed();
+                return Err(format!(
+                    "the release had a bug before Updates.ready(): {bug}"
+                ));
+            }
+            if let Some(gone) = release.promote_now(&mut |it| phone.say(it)) {
+                app.stays(gone);
+                app.flush(phone);
+            }
+        }
         release.ended(&mut |it| phone.say(it));
     }
     if restarts {

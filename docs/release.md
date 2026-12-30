@@ -557,7 +557,7 @@ says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the
 | Decision | Reason |
 |---|---|
 | `setup` takes `after` from 0 to 3 s, `every` from 1 to 30 minutes, and `ready_wait` from 1 to 30 s, once for each start. Any other time becomes the nearest of these | A release that is broken or stolen can't keep its own repair away or hold back `saved` for ever |
-| An app that doesn't use `Updates.ready()` promotes on the first painted screen as before; one that uses it holds `saved` until `Updates.ready()` or `ready_wait` (15 s by default) | Apps with async startup can delay "this release works" without slowing apps that don't need it. If `ready_wait` runs out with no script bug, the release passes so offline phones don't undo a good update; any script bug while waiting fails the try at once |
+| An app that doesn't use `Updates.ready()` promotes on the first painted screen as before; one that uses it holds `saved` until `Updates.ready()` or `ready_wait` (15 s by default) | Apps with async startup can delay "this release works" without slowing apps that don't need it. If `ready_wait` runs out, or the app goes to the background or ends cleanly without a script bug while waiting, the release passes and writes `saved` so short visits don't lose work; any script bug while waiting fails the try at once |
 | A look of native code never waits because a script has just looked | The same |
 | **The server hears a script at most once a minute.** Until then `check` gives what came of the last look. That also counts after a start anew | A loop in a script would ask all the time |
 | After `.Offline` it's five seconds | Nobody was asked, and the user may have a connection by now |
