@@ -148,6 +148,60 @@ What it does and we don't want:
 | Scripts run on the main thread | They have a thread of their own, and only the steps run there |
 | Without a list, [everything of Android](https://docs.nativescript.org/guide/metadata) is allowed | Only what the files need |
 
+### What the port of Mate still lacks
+
+Sent by the port on 2026-12-31, checked against `754d769e`. (r) was seen again that day, the others are from earlier versions, so each begins with a small
+file that shows it. New words in the language need the owner's yes.
+
+**First, mistakes of ours**
+
+1. A `list` with high rows jumps when it's drawn again while somebody scrolls up in it.
+2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open.
+3. A `time` is shown with 24 hours in a `job` and at `App.active`, on a phone that writes PM. `82f03015` may have repaired it.
+4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small one gives E100 (r).
+5. W03 says that `look text.tab` is unused beside `look Bar.tab`, but not why (r).
+6. `drip release` takes `android.permission.POST_NOTIFICATIONS` of `notices_android` for a class that `os` calls, so it has to be in `allow`.
+
+**Then notices, before Mate's next APK, because they are native code**
+
+7. A bar that fills, a time that counts down, a chip in the status bar, a word next to the app's name, an end by itself, and staying when it's wiped.
+8. A button that opens the app or one of its pages.
+9. A loudness for "on the lock screen, but without a sound".
+10. After an update or a restart of the phone they are gone, and the same `news` stays away as if the user had wiped it.
+
+**What is missing**
+
+11. Receiving a file or a text from Android's Share menu. Native too.
+12. Which row of a scroll or a list is at the top.
+13. `where.show(key, at: .Center)` that leaves out a bar lying over the scroll.
+14. Reading `source.updated` or `.loading` while drawing without a fetch.
+15. How wide a text is, and how many lines it takes.
+16. `zoom`: hearing how large it is, and setting it.
+17. A base64 picture as an `Image` without a plugin.
+18. A word for what stays above a `shared` flight, which lies on top about 0.2 s longer than it seems to move.
+19. `slip(..)` that stays where the finger leaves it.
+20. The distances of `popover` and `above(beside: true)`: always 8 from the edge and 4 from the part.
+21. A `Replay` record as a file to share. As text a phone copies less than 1 MB of its 2 MB.
+22. A logarithm for a `num` (r).
+
+**What is awkward**
+
+23. `press("..")` in a test takes a text with `opacity: 0` (r), and one with `says(.None)`.
+24. `answer(..)` works only directly in a `test`, not in a function that several tests call.
+25. What `Jobs.plan` planned in `earlier { }` is gone after it.
+26. `Clock.move` over years with an `on every(10s)` stops after a million waits (r).
+27. `answer Bugs { .. }` in a file of the app is E083, though the guide reads as if it could stand anywhere (r).
+28. `"".slice(0, 1)` stops the event, and `drip check` says nothing (r). Something that takes less when there is less would help.
+29. The shade of `above` and what lies in it fade together, so a sheet can be seen through on its way out.
+30. `gap` of a `pager` makes each page smaller on both sides, also without `peek`.
+31. In a `scroll` that goes across, `arranged` is asked with `room` nil first, and an answer as wide as the phone counts.
+32. A part placed beyond the size of its `arranged` makes the page around it higher.
+33. `on where.past(place)` says nothing when the scroll is already past a place that moved.
+34. `where.follow(..)` with a `scrolled()` that no `scroll` uses acts as if the page weren't at 0.
+35. What an `on open` waits for ends without a word when its view goes away.
+36. `drip check` doesn't see a native view outside the plugin with its Kotlin. Only the APK build fails.
+37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
+
 ### Older Androids
 
 Found on 30 December 2026, when every test ran on the emulators of Android 8 and 11. All of these fail on `d9c1a333` too, so none came
