@@ -77,7 +77,7 @@ class Stills(private val context: Context) {
     }
 
     private fun draw(sheet: Sheet, window: Node, changes: List<Change>, width: Int, height: Int): Bitmap {
-        val screen = Screen(context, window, sheet.texts, sheet.colours, emptyMap(), {}, {}, {})
+        val screen = Screen(context, window, sheet.texts, sheet.colours, emptyMap(), {}, { _, _ -> }, {})
         try {
             screen.mirrored = sheet.texts.mirrored
             for ((source, found) in sheet.images) screen.pictures.keep(source, found)

@@ -271,7 +271,7 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
     "sizes: clipped cuts drawing and touches by path and morphs between shapes" to {
         press("Clipped")
         until("clipped screen") { showing("Diamond") != null && showing("Morphed") != null && showing("Ring") != null }
-        val (diamondBox, morphBox, diamondBounds, morphBounds, ringBounds) = main {
+        val (diamondBounds, morphBounds, ringBounds) = main {
             val diamond = showing("Diamond")!!.parent as BoxPart
             val morph = showing("Morphed")!!.parent as BoxPart
             val ring = showing("Ring")!!.parent as BoxPart
@@ -280,20 +280,16 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             val ringPlace = IntArray(2).also(ring::getLocationInWindow)
             check(diamond.isHardwareAccelerated) { "clipped box should stay hardware accelerated" }
             same(View.LAYER_TYPE_NONE, diamond.layerType, "clipped box must not fall back to a software layer")
+            check(diamond !== morph)
             listOf(
-                diamond,
-                morph,
                 listOf(diamondPlace[0], diamondPlace[1], diamond.width, diamond.height),
                 listOf(morphPlace[0], morphPlace[1], morph.width, morph.height),
                 listOf(ringPlace[0], ringPlace[1], ring.width, ring.height),
             )
         }
-        @Suppress("UNCHECKED_CAST")
-        val (diamondX, diamondY, diamondWidth, diamondHeight) = diamondBounds as List<Int>
-        @Suppress("UNCHECKED_CAST")
-        val (morphX, morphY) = morphBounds as List<Int>
-        @Suppress("UNCHECKED_CAST")
-        val (ringX, ringY, ringWidth, ringHeight) = ringBounds as List<Int>
+        val (diamondX, diamondY, diamondWidth, diamondHeight) = diamondBounds
+        val (morphX, morphY) = morphBounds
+        val (ringX, ringY, ringWidth, ringHeight) = ringBounds
 
         // Visual clip: corner of the diamond box shows blue background, center shows red fill.
         val firstShot = pixels()
@@ -345,7 +341,5 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         check(greenOf(morphCornerAfter) > blueOf(morphCornerAfter) + 40) {
             "expected green fill inside square at morph=1, got #${Integer.toHexString(morphCornerAfter)}"
         }
-        // Keep references used.
-        check(diamondBox !== morphBox)
     },
 )

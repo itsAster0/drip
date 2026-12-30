@@ -17,7 +17,7 @@ fn circle_ring_path(width: num, height: num) -> [PathStep] {
   let inner = width * 0.24
   let outer_curve = outer * 0.55228475
   let inner_curve = inner * 0.55228475
-  [
+  return [
     // Outer circle clockwise.
     .Move(center_x, center_y - outer),
     .Curve(center_x + outer_curve, center_y - outer, center_x + outer, center_y - outer_curve, center_x + outer, center_y),
@@ -37,7 +37,7 @@ fn circle_ring_path(width: num, height: num) -> [PathStep] {
 
 fn square_ring_path(width: num, height: num) -> [PathStep] {
   let inset = width * 0.25
-  [
+  return [
     // Outer square clockwise.
     .Move(0, 0),
     .Line(width, 0),
