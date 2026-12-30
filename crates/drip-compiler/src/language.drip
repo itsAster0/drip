@@ -1853,6 +1853,97 @@ pub fn over(time: duration, of: (num) -> num = same_num, repeat: bool = false, a
   return track(0, 0, again, repeat, points, time / 1ms / 64)
 }
 
+/// A shader that reads a box's own content through `sample(x, y)`, made by `shader(..)` for `effects: [.Shader(..)]`.
+pub type EffectShader { numbers: [num] }
+/// A visual change on a box and all that is inside it, applied in the order of the list. At most 8 per box.
+pub enum Effect {
+  /// Blurs the box and what is inside it by `radius` units. Takes a number or a track. On phones before Android 12 this is skipped.
+  Blur(radius: Moving)
+  /// Changes the colours of the box by a 4 by 5 table of 20 numbers. Works on every phone.
+  Colors(matrix: [num])
+  /// Runs an effect shader on the box's content. On phones before Android 13 this is skipped.
+  Shader(shader: EffectShader)
+}
+/// A colour table that turns a box towards grey: `0` keeps the colours and `1` is all grey.
+pub fn grey(amount: num = 1) -> [num] {
+  return saturated(1.0 - clamp(amount, 0.0, 1.0))
+}
+/// A colour table that changes how vivid the colours are: `0` is grey, `1` leaves them as they are, and more makes them stronger.
+pub fn saturated(amount: num) -> [num] {
+  let keep = max(amount, 0.0)
+  let rest = 1.0 - keep
+  let red_part = 0.2126 * rest
+  let green_part = 0.7152 * rest
+  let blue_part = 0.0722 * rest
+  return [
+    red_part + keep, green_part, blue_part, 0, 0,
+    red_part, green_part + keep, blue_part, 0, 0,
+    red_part, green_part, blue_part + keep, 0, 0,
+    0, 0, 0, 1, 0,
+  ]
+}
+/// A colour table that shifts brightness in `-1..1`: `0` leaves it as it is, above `0` is lighter and below `0` is darker.
+pub fn brighter(amount: num) -> [num] {
+  let shift = clamp(amount, -1.0, 1.0)
+  return [1, 0, 0, 0, shift, 0, 1, 0, 0, shift, 0, 0, 1, 0, shift, 0, 0, 0, 1, 0]
+}
+/// A colour table that scales contrast around mid-grey: `1` leaves it as it is, `0` is flat grey and more is sharper.
+pub fn contrast(amount: num) -> [num] {
+  let scale = max(amount, 0.0)
+  let shift = 0.5 * (1.0 - scale)
+  return [scale, 0, 0, 0, shift, 0, scale, 0, 0, shift, 0, 0, scale, 0, shift, 0, 0, 0, 1, 0]
+}
+/// A colour table that blends the colours towards `color` by `amount` (`0..1`), without changing opacity.
+pub fn tinted(color: Rgb, amount: num = 1) -> [num] {
+  let part = clamp(amount, 0.0, 1.0)
+  let rest = 1.0 - part
+  return [
+    rest, 0, 0, 0, red(color) * part,
+    0, rest, 0, 0, green(color) * part,
+    0, 0, rest, 0, blue(color) * part,
+    0, 0, 0, 1, 0,
+  ]
+}
+// Turns `[Effect]` into one `[num]` for the engine, at most 8 effects.
+fn effect_numbers(all: [Effect]) -> [num] {
+  var result: [num] = []
+  var count = 0
+  for one in all {
+    if count >= 8 { break }
+    match one {
+      .Blur(radius) => {
+        result.push(0)
+        match radius {
+          .Is(value) => {
+            result.push(0)
+            result.push(value)
+          }
+          .On(track) => {
+            result.push(1)
+            result.push(track.len)
+            for number in track { result.push(number) }
+          }
+        }
+        count += 1
+      }
+      .Colors(matrix) => {
+        if matrix.len == 20 {
+          result.push(1)
+          for number in matrix { result.push(number) }
+          count += 1
+        }
+      }
+      .Shader(shader) => {
+        result.push(2)
+        result.push(shader.numbers.len)
+        for number in shader.numbers { result.push(number) }
+        count += 1
+      }
+    }
+  }
+  return result
+}
+
 type Look {
   pad: Space
   pad_x: Space
@@ -1904,6 +1995,7 @@ type Look {
   strike: bool
   even_digits: bool
   shrink_to: num
+  effects: [Effect]
 }
 /// When a part of a look counts.
 type Whens {

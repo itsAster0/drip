@@ -24,8 +24,9 @@ pub use own::{Area, LabelAnchor, Piece as OwnPiece, Placed};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
-    Color, Count, Dash, DragState, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
-    InputKind, JoinOp, Look, Mistake, Motion, Paragraph, Piece, Pressed, Purpose, Role, Says,
+    Color, Count, Dash, DragState, Effect, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
+    InputKind, JoinOp, Look, MOST_EFFECTS, Mistake, Motion, Paragraph, Piece, Pressed, Purpose,
+    Role, Says,
     ShaderFill, ShaderTrack, ShaderUniform, Shape, Step, Stop, Style, TextAlign, Window,
 };
 pub(crate) use write::only_longest_rising;
@@ -380,6 +381,8 @@ struct Paint {
     zoom: Field<[f32; 2]>,
     /// Programmatic selection for an `input`, in Unicode code points: `[from, to]`.
     selection: Field<Option<[i32; 2]>>,
+    /// Visual effects applied to the box and its content. Few have any.
+    effects: Field<Vec<Effect>>,
     motion: u16,
     ways: Ways,
     /// What it follows, and where it rests. Few have any.
@@ -780,6 +783,7 @@ impl Tree {
             tip: Field::new(String::new()),
             zoom: Field::new([1.0; 2]),
             selection: Field::new(None),
+            effects: Field::new(Vec::new()),
             motion: 0,
             ways: Ways::default(),
             moves: None,
@@ -1108,6 +1112,7 @@ impl Tree {
             || !paint.offers.now.is_empty()
             || !paint.tip.now.is_empty()
             || paint.zoom.now[0] > 1.0
+            || !paint.effects.now.is_empty()
             || paint.ways.any()
             || paint.moves.is_some()
             || paint.motion != 0
@@ -1435,6 +1440,19 @@ impl Tree {
         let most = if most > 1.0 { most.min(100.0) } else { 1.0 };
         let now = self.paint[n].zoom.now[1].min(most);
         if self.paint[n].zoom.set([most, now]) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// Sets visual effects on a box or holder (blur, colour matrix, effect shader). Empty clears effects.
+    pub fn set_effects(&mut self, id: Id, mut effects: Vec<Effect>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        effects.truncate(MOST_EFFECTS);
+        if self.paint[n].effects.set(effects) {
             self.shown_or_not(id);
         }
         Ok(())

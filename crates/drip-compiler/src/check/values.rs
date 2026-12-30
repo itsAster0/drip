@@ -305,6 +305,21 @@ impl<'a> Checker<'a> {
                     span,
                 ))
             }
+            (Type::Int | Type::Num, Type::Named(id, _)) if *id == self.known.moving => {
+                let inner = if value.ty == Type::Int {
+                    expr(ExprKind::ToNum(Box::new(value)), Type::Num, span)
+                } else {
+                    value
+                };
+                Ok(expr(
+                    ExprKind::Case {
+                        case: 0,
+                        values: vec![inner],
+                    },
+                    want.clone(),
+                    span,
+                ))
+            }
             // In a look, a number stands for the one case that holds a number, or for a size.
             _ => Err(value),
         }
@@ -317,6 +332,7 @@ impl<'a> Checker<'a> {
             (got, want) if got.is_wrong() || want.is_wrong() => true,
             (Type::Int, Type::Num) | (Type::Nil, Type::Maybe(_)) => true,
             (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => true,
+            (Type::Int | Type::Num, Type::Named(id, _)) if *id == self.known.moving => true,
             (Type::Named(from, _), Type::Named(to, _))
                 if *from == self.known.rgb
                     && (*to == self.known.color || *to == self.known.brush) =>
@@ -2221,6 +2237,9 @@ impl<'a> Checker<'a> {
                 (Type::Never, ty) => want = ty.clone(),
                 (Type::Int, Type::Num) => want = Type::Num,
                 (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => {
+                    want = ty.clone();
+                }
+                (Type::Int | Type::Num, Type::Named(id, _)) if *id == self.known.moving => {
                     want = ty.clone();
                 }
                 (Type::Named(from, _), Type::Named(to, _))

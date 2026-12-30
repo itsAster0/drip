@@ -3,7 +3,10 @@ package drip.renderer
 import android.annotation.TargetApi
 import android.app.Activity
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
+import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -124,6 +127,19 @@ internal object From30 {
 internal object From31 {
     fun distance(edge: EdgeEffect) = edge.distance
     fun pull(edge: EdgeEffect, part: Float, side: Float) = edge.onPullDistance(part, side)
+
+    fun blurEffect(radius: Float): Any =
+        RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+
+    fun colorEffect(matrix20: FloatArray): Any =
+        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix(matrix20)))
+
+    fun chainEffect(outer: Any, inner: Any): Any =
+        RenderEffect.createChainEffect(outer as RenderEffect, inner as RenderEffect)
+
+    fun setRenderEffect(view: View, effect: Any?) {
+        view.setRenderEffect(effect as? RenderEffect)
+    }
 }
 
 @TargetApi(33)
@@ -154,6 +170,9 @@ internal object From33 {
         private val UNIFORM_NAMES = Array(32) { "_u$it" }
 
         fun compile(agsl: String): Shader = RuntimeShader(agsl)
+
+        fun runtimeEffect(shader: Shader): Any =
+            RenderEffect.createRuntimeShaderEffect(shader as RuntimeShader, "_in")
 
         fun bind(
             program: Shader,

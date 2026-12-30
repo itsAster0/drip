@@ -1001,6 +1001,11 @@ view Ring() {
   the app is in the background, animated shaders stop ticking.
 - **Fallback and refusal:** on Android 8–12 (below API 33), on a software `Canvas`, or if Android refuses a shader at runtime, the
   renderer draws the `else:` colour. A refused shader logs one warning line while developing and stays silent in a release.
+- **Box `effects`:** a look field `effects: [Effect]` applies up to 8 effects to a box and all that is inside it, in list order (`has look.effects`):
+  `.Blur(radius)` (takes a number or any track so blur can follow a scroll without running a script; skipped before Android 12),
+  `.Colors(matrix)` (a 4 by 5 colour table of 20 numbers; `grey`, `saturated`, `brighter`, `contrast` and `tinted` make one; works on every phone),
+  and `.Shader(shader(fn, ..))` where `fn` takes `sample: (num, num) -> Rgb` to read the box's content and needs no `else:` (skipped before Android 13).
+  Boxes without `effects` pay nothing, and effects never blur sibling text or clip sibling shadows.
 - **Isolation:** a shader has no access to `state`, `saved`, `private` values, effects, other apps, or screen pixels (no `uniform shader`
   inputs are ever emitted). Generated AGSL uses only synthetic names (`_f0`, `_v0`, `_u0`) and travels inside the signed module.
 - **Measured first** on an Android 14 emulator (API 34, 1080×2201, SwiftShader software GPU): `RuntimeShader(src)` takes **4.35 ms**

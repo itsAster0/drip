@@ -178,9 +178,35 @@ internal class Shaders {
         tracks: ShaderTracks?,
         back: BackGesture,
         hardwareAccelerated: Boolean,
+    ): Shader? = bindPaint(
+        Colours.index(colour),
+        orgX,
+        orgY,
+        width,
+        height,
+        unit,
+        rtl,
+        colours,
+        tracks,
+        back,
+        hardwareAccelerated,
+    )
+
+    fun bindPaint(
+        paintIndex: Int,
+        orgX: Float,
+        orgY: Float,
+        width: Float,
+        height: Float,
+        unit: Float,
+        rtl: Boolean,
+        colours: Colours,
+        tracks: ShaderTracks?,
+        back: BackGesture,
+        hardwareAccelerated: Boolean,
     ): Shader? {
         if (!hardwareAccelerated || Build.VERSION.SDK_INT < 33) return null
-        val fill = paints.getOrNull(Colours.index(colour)) ?: return null
+        val fill = paints.getOrNull(paintIndex) ?: return null
         val program = programs.getOrNull(fill.program) ?: return null
         return From33.Shaders.bind(
             program,

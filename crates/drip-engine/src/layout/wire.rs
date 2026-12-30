@@ -394,6 +394,64 @@ pub struct ShaderFill {
 /// Maximum number of uniforms on a single shader fill.
 pub const MAX_SHADER_UNIFORMS: usize = 32;
 
+/// Most effects on one box, and limits for blur and colour matrices.
+pub const MOST_EFFECTS: usize = 8;
+pub const MOST_BLUR_EFFECT: f32 = 200.0;
+pub const MOST_COLOR_MATRIX: f32 = 100.0;
+
+/// One visual effect on a box and its content (`effects` change 38).
+#[derive(Clone, PartialEq, Debug)]
+pub enum Effect {
+    /// Blur radius in pixels (`0..=200`).
+    Blur(f32),
+    /// 4 by 5 colour table in 0..1 offset space (each number in `-100..=100`).
+    Colors([f32; 20]),
+    /// Place in the `paints` table for an effect shader.
+    Shader(u16),
+}
+
+impl Wire for Effect {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Effect::Blur(radius) => {
+                0u8.put(out);
+                radius.within(0.0, MOST_BLUR_EFFECT).put(out);
+            }
+            Effect::Colors(matrix) => {
+                1u8.put(out);
+                matrix
+                    .within(-MOST_COLOR_MATRIX, MOST_COLOR_MATRIX)
+                    .put(out);
+            }
+            Effect::Shader(paint) => {
+                2u8.put(out);
+                paint.put(out);
+            }
+        }
+    }
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        match u8::get(r)? {
+            0 => Ok(Effect::Blur(Limited::get_within(r, 0.0, MOST_BLUR_EFFECT)?)),
+            1 => Ok(Effect::Colors(Limited::get_within(
+                r,
+                -MOST_COLOR_MATRIX,
+                MOST_COLOR_MATRIX,
+            )?)),
+            2 => {
+                let paint_at = r.at;
+                let paint = u16::get(r)?;
+                let place = u32::from(paint);
+                if r.highest_paint.is_none_or(|(highest, _)| place > highest) {
+                    r.highest_paint = Some((place, paint_at));
+                }
+                Ok(Effect::Shader(paint))
+            }
+            _ => r.wrong(at, "an unknown kind of effect"),
+        }
+    }
+}
+
 impl Wire for ShaderUniform {
     fn put(&self, out: &mut Vec<u8>) {
         match self {

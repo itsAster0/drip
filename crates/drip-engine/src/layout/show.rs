@@ -2,7 +2,9 @@
 //! has its usual value is left out.
 
 use super::screen::{Screen, Shown};
-use super::wire::{Color, Enter, Form, Input, InputKind, Look, Paragraph, Purpose, Role, Says};
+use super::wire::{
+    Color, Effect, Enter, Form, Input, InputKind, Look, Paragraph, Purpose, Role, Says,
+};
 use super::{Content, Id, WINDOW, hears};
 use std::fmt::{Display, Formatter, Result};
 
@@ -45,6 +47,19 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     show_says(&node.says, f)?;
     if node.zoom != [1.0; 2] {
         write!(f, " zoom={} of {}", node.zoom[1], node.zoom[0])?;
+    }
+    if !node.effects.is_empty() {
+        f.write_str(" effects=")?;
+        for (i, effect) in node.effects.iter().enumerate() {
+            if i > 0 {
+                f.write_str(",")?;
+            }
+            match effect {
+                Effect::Blur(r) => write!(f, "blur({r})")?,
+                Effect::Colors(_) => f.write_str("colors")?,
+                Effect::Shader(p) => write!(f, "shader({p})")?,
+            }
+        }
     }
     for name in &node.offers {
         write!(f, " offers={name:?}")?;

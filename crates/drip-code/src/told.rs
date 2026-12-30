@@ -319,6 +319,7 @@ pub mod slots {
     /// A colour, [a shader](super::uniform), and which case of `Brush`, when only the script knows.
     pub const FILL: &[Kind] = &[Int, Nums, Case(5)];
     pub const KEY: &[Kind] = &[Any];
+    pub const NUMS: &[Kind] = &[Nums];
 }
 
 /// A track is a `[num]`: what it goes along, the number of that, another number to begin again, and 1 when it repeats. Then places and values
@@ -346,6 +347,16 @@ pub mod uniform {
     pub const COLOR: i64 = 2;
     /// How many numbers its [track](super::track) has, and then these.
     pub const TRACK: i64 = 3;
+}
+
+/// An effect list is a flat `[num]` written by `effects_nums` in `language.drip`.
+pub mod effect {
+    pub const BLUR: i64 = 0;
+    pub const COLORS: i64 = 1;
+    pub const SHADER: i64 = 2;
+    pub const STATIC: i64 = 0;
+    pub const TRACK: i64 = 1;
+    pub const MOST: usize = 8;
 }
 
 /// A field of a look. Its inputs are at [`LOOKS`] + [`SLOTS`] times its number.
@@ -423,6 +434,7 @@ fields! {
     STRIKE 49 "strike" BOOL;
     EVEN_DIGITS 50 "even_digits" BOOL;
     SHRINK_TO 51 "shrink_to" NUM;
+    EFFECTS 52 "effects" NUMS;
 }
 
 /// Whether it's a field of `Look`, and not what a call says besides. New ones go to the end, so they stand behind those.

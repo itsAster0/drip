@@ -1031,6 +1031,13 @@ impl<'t> Lower<'t> {
                 (at + FILL_CASE, Say::Slot(open[0])),
             ];
         }
+        if field_name == "effects" {
+            let ty = self.types.stored(&fields[field].ty);
+            let list = self.expr_as(value, &ty);
+            let nums_ty = Type::List(Type::Num.into());
+            let packed = self.call_language("effect_numbers", &[], list, &nums_ty);
+            return vec![(at, Say::Slot(packed[0]))];
+        }
         let ty = self.types.stored(&fields[field].ty);
         let own = match self.with_finger(value, &ty) {
             Some(own) => own,
@@ -1219,8 +1226,14 @@ impl<'t> Lower<'t> {
     pub(super) fn lower_shader(&mut self, call: &'t ShaderCall, brush_ty: &Type) -> Vec<Slot> {
         let spec = self.lower_shader_spec(call);
         let Type::Named(id, of) = brush_ty else {
-            unreachable!("shader has type Brush");
+            unreachable!("shader has type Brush or EffectShader");
         };
+        if self.is_language(*id, "EffectShader") {
+            let row = self.types.row(*id, of);
+            self.report_type();
+            let raw = self.slots(brush_ty)[0];
+            return vec![self.fresh(What::New(row.fields[0].1.clone()), raw, vec![spec])];
+        }
         let cases = self.types.cases(*id, of);
         self.report_type();
         self.case(&cases, 4, vec![vec![spec]])

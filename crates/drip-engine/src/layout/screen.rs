@@ -2,8 +2,8 @@
 
 use super::moves::{Along, Follow};
 use super::wire::{
-    Count, Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, ShaderFill,
-    ShaderUniform, Wire, get_short,
+    Count, Effect, Input, Limited, Look, MOST_EFFECTS, Mistake, Motion, Paragraph, Reader, Says,
+    ShaderFill, ShaderUniform, Wire, get_short,
 };
 use super::write::{VERSION, change};
 use super::{Content, FAR, Id, MAX_DEPTH, Reach, WINDOW, hears};
@@ -28,6 +28,8 @@ pub struct Shown {
     pub tip: String,
     /// The largest scale of what is in it, and the one that it has.
     pub zoom: [f32; 2],
+    /// Visual effects on a box or holder.
+    pub effects: Vec<Effect>,
     /// Across or down, and the size of what is inside.
     pub scroll: Option<(bool, [i32; 2])>,
     pub scrolled: [i32; 2],
@@ -404,6 +406,22 @@ impl Screen {
                 let most = f32::get_within(r, 1.0, 100.0)?;
                 node.zoom = [most, f32::get_within(r, 1.0, most)?];
             }
+            change::EFFECTS => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window can't have effects");
+                }
+                let node = self.node(r, &[1, 8])?;
+                let count_at = r.at;
+                let count = usize::from(u8::get(r)?);
+                if count > MOST_EFFECTS {
+                    return r.wrong(count_at, "too many effects");
+                }
+                let mut effects = Vec::with_capacity(count);
+                for _ in 0..count {
+                    effects.push(Effect::get(r)?);
+                }
+                node.effects = effects;
+            }
             change::OFFERS => {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window offers nothing");
@@ -576,6 +594,7 @@ fn new_node(part: u8) -> Shown {
         offers: Vec::new(),
         tip: String::new(),
         zoom: [1.0; 2],
+        effects: Vec::new(),
         scroll: None,
         scrolled: [0; 2],
         follows: Vec::new(),

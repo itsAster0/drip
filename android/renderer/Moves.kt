@@ -19,6 +19,8 @@ internal class Follow(
     private val again: Boolean,
     private val ways: FloatArray,
     private val values: FloatArray,
+    /** For [EFFECT], the 0-based index of the effect in the box's `effects` list (`0..7`). */
+    val index: Int = 0,
 ) {
     val end get() = if (again) Float.POSITIVE_INFINITY else ways.last()
 
@@ -43,7 +45,7 @@ internal class Follow(
         return values[low] + (values[high] - values[low]) * part
     }
 
-    fun same(other: Follow) = what == other.what && along == other.along && run == other.run && source === other.source &&
+    fun same(other: Follow) = what == other.what && index == other.index && along == other.along && run == other.run && source === other.source &&
         again == other.again && ways.contentEquals(other.ways) && values.contentEquals(other.values)
 
     companion object {
@@ -52,6 +54,7 @@ internal class Follow(
         const val ACROSS = 2
         const val DOWN = 3
         const val TURN = 4
+        const val EFFECT = 8
 
         const val TIME = 0
         const val FINGER_ACROSS = 1
@@ -67,7 +70,13 @@ internal class Follow(
 }
 
 internal fun Reader.follow(find: (Int) -> Node): Follow {
-    val what = u8(4, "a value that follows")
+    val whatAt = at
+    val what = u8()
+    val index = when {
+        what in Follow.OPACITY..Follow.TURN -> 0
+        what == Follow.EFFECT -> u8(7, "an effect index")
+        else -> fail("a value that follows can't be $what", whatAt)
+    }
     val along = u8(Follow.EVENT, "the way of a track")
     val number = i32()
     val again = bool()
@@ -81,12 +90,12 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
     }
     if (along == Follow.TIME) {
         if (count == 0) fail("a time needs points")
-        return Follow(what, along, number, null, again, ways, values)
+        return Follow(what, along, number, null, again, ways, values, index)
     }
-    if (along == Follow.BACK || along == Follow.EVENT) return Follow(what, along, number, null, again, ways, values)
+    if (along == Follow.BACK || along == Follow.EVENT) return Follow(what, along, number, null, again, ways, values, index)
     val source = find(number)
     if (if (along == Follow.SCROLLED) source.part != SCROLL else !source.isBox) fail("a part ${source.part} can't be followed this way")
-    return Follow(what, along, 0, source, again, ways, values)
+    return Follow(what, along, 0, source, again, ways, values, index)
 }
 
 /** Where a part comes to rest, from the smallest place, and which one it's at. */

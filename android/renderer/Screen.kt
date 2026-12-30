@@ -292,6 +292,10 @@ internal class Screen(
             TAKES_BACK -> takesBack(change.flag)
             SCALE -> (change.value as FloatArray).let { scale(it[0], it[1]) }
             ZOOM -> (change.value as FloatArray).let { (view as BoxPart).zooms(it[0], it[1]) }
+            EFFECTS -> {
+                @Suppress("UNCHECKED_CAST")
+                (view as BoxPart).showEffects(change.value as List<BoxEffect>)
+            }
             OFFERS -> {
                 @Suppress("UNCHECKED_CAST")
                 (view as BoxPart).offers = change.value as List<String>

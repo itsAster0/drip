@@ -822,6 +822,7 @@ impl<'a> Checker<'a> {
             rgb: id("Rgb"),
             with_alpha: id("with_alpha"),
             brush: id("Brush"),
+            effect_shader: id("EffectShader"),
             moving: id("Moving"),
             space: id("Space"),
             corner: id("Corner"),

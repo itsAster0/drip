@@ -64,6 +64,7 @@ the end, each a `u8` and its values:
 | 33 | `slip` | node, height `f32`, place `u8` | How far a bar can go away with the upright scrolls in a `box`, in pixels. A height of 0 ends it. Place 0 leaves it where it is, 1 begins with the bar away, and 2 brings it back. See [below](#what-moves-without-the-engine) |
 | 34 | `event` | number `u32`, value `f32` | What a plugin sent last with the event of this number, for all that follows it. It comes before or after the first `follow` with it |
 | 35 | `select` | node (`input`), run `u32`, from `i32`, to `i32` | Moves the cursor or marked range of a non-hidden `input`, counted in Unicode code points (`0..=2²⁹`). Dropped if `run` is older than what the user has typed; places past the end move to the end |
+| 38 | `effects` | node (`box` or `holder`), count `u8` (0 to 8), that many effects | Visual effects on the box and everything in it, in list order (0 ends them). Each starts with its kind `u8`: 0 blur (`radius f32` in pixels, 0 to 200), 1 colour table (20 × `f32` in `-100..=100`, offsets in 0..1), 2 shader (`paint u16` into `paints`) |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -184,7 +185,7 @@ the place on the way `f32` and the value there `f32`.
 | 2 | Pixels to the right | 2 | The same down | Node |
 | 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
 | 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
-| | | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
+| 8 | Number of an effect (followed by its `u8` place `0..7` in `effects`) | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
 | | | 6 | The number that a plugin sent last with an event, in its own unit | Of the event, as in `event` |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
@@ -428,8 +429,8 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 | Android 11 (API 30) | `stateDescription` | Value is joined to `contentDescription` and fires `CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION` |
 | Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |
 | Android 11 (API 30) | `WindowInsets.Type` and `WindowInsetsController` | `systemWindowInset*`, `stableInsetBottom`, and `systemUiVisibility` |
-| Android 12 (API 31) | Blur behind (`RenderEffect`), stretch overscroll, bold text setting | Blur behind omitted; glow `EdgeEffect`; normal font weight |
-| Android 13 (API 33) | Per-app language (`LocaleManager`), `OnBackInvokedCallback`, and `RuntimeShader` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back; shaders draw their `else` colour |
+| Android 12 (API 31) | Blur behind and `effects` (`RenderEffect`), stretch overscroll, bold text setting | Blur behind and `.Blur` omitted; `.Colors` runs through a hardware layer; glow `EdgeEffect`; normal font weight |
+| Android 13 (API 33) | Per-app language (`LocaleManager`), `OnBackInvokedCallback`, and `RuntimeShader` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back; fill shaders draw their `else` colour and effect shaders are skipped |
 | Android 14 (API 34) | Predictive back gesture (`OnBackAnimationCallback`) and `LocaleConfig` | Plain back on release; app language list not exposed to system settings |
 
 ### Tested on emulators

@@ -41,6 +41,7 @@ pub(super) mod change {
     pub const SLIP: u8 = 33;
     pub const EVENT: u8 = 34;
     pub const SELECT: u8 = 35;
+    pub const EFFECTS: u8 = 38;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -429,6 +430,14 @@ impl Tree {
         if paint.zoom.take_changed() && !fresh || fresh && paint.zoom.now[0] > 1.0 {
             start(out, change::ZOOM, id);
             paint.zoom.now.put(out);
+        }
+        if paint.effects.take_changed() && !fresh || fresh && !paint.effects.now.is_empty() {
+            start(out, change::EFFECTS, id);
+            let count = paint.effects.now.len().min(super::MOST_EFFECTS);
+            (count as u8).put(out);
+            for effect in &paint.effects.now[..count] {
+                effect.put(out);
+            }
         }
         let node = &self.nodes[n];
         if let Some(Kind::Scroll { across }) = node.kind {

@@ -154,6 +154,7 @@ pub(crate) struct Known {
     pub rgb: Id,
     pub with_alpha: Id,
     pub brush: Id,
+    pub effect_shader: Id,
     pub moving: Id,
     pub space: Id,
     pub corner: Id,

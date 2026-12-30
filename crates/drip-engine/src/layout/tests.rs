@@ -4421,3 +4421,131 @@ fn an_exiting_dragged_part_clears_follow_before_place_and_hears() {
         "order {order:?}"
     );
 }
+
+#[test]
+fn effects_and_effect_follows_cross_the_wire_and_refuse_damaged_bytes() {
+    let mut tree = window(200, 200);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    let scroll = put(
+        &mut tree,
+        WINDOW,
+        Kind::Scroll { across: false },
+        Values::default(),
+    );
+    let card = put(
+        &mut tree,
+        scroll,
+        Kind::Box,
+        Values {
+            size: [Size::Fixed(100.0), Size::Fixed(100.0)],
+            ..Values::default()
+        },
+    );
+    let leaf = tree.add_leaf(Content::Text(Paragraph::default()));
+    tree.insert(card, 0, leaf).unwrap();
+    assert_eq!(tree.set_effects(WINDOW, vec![]), Err(Refused::OtherPart));
+    assert_eq!(tree.set_effects(scroll, vec![]), Err(Refused::OtherPart));
+    assert_eq!(tree.set_effects(leaf, vec![]), Err(Refused::OtherPart));
+
+    tree.set_shaders(
+        vec!["uniform shader _in; half4 main(float2 p) { return _in.eval(p); }".into()],
+        false,
+    );
+    tree.set_paints(vec![ShaderFill {
+        program: 0,
+        fallback: Color::None,
+        uniforms: vec![],
+    }]);
+    let grey = [
+        0.2126, 0.7152, 0.0722, 0.0, 0.0, 0.2126, 0.7152, 0.0722, 0.0, 0.0, 0.2126, 0.7152, 0.0722,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+    ];
+    let wanted = vec![Effect::Blur(8.0), Effect::Colors(grey), Effect::Shader(0)];
+    tree.set_effects(card, wanted.clone()).unwrap();
+    let follow = Follow {
+        what: Changes::Effect(0),
+        along: Along::Scroll(scroll),
+        again: false,
+        points: vec![[0.0, 0.0], [100.0, 16.0]],
+    };
+    tree.set_follows(card, vec![follow.clone()]).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&card].effects, wanted);
+    assert_eq!(screen.nodes[&card].follows, vec![follow]);
+    assert!(format!("{screen}").contains("effects=blur(8),colors,shader(0)"));
+
+    // Clearing effects sends an empty list and clears the screen node.
+    tree.set_effects(card, vec![]).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(screen.nodes[&card].effects.is_empty());
+
+    // Damaged `effects` blocks are refused.
+    let version = super::write::VERSION;
+    let mut bad_count = vec![version, change::EFFECTS];
+    card.put(&mut bad_count);
+    9u8.put(&mut bad_count);
+    assert!(screen.apply(&bad_count).is_err());
+
+    let mut bad_blur = vec![version, change::EFFECTS];
+    card.put(&mut bad_blur);
+    1u8.put(&mut bad_blur);
+    0u8.put(&mut bad_blur);
+    201.0f32.put(&mut bad_blur);
+    assert!(screen.apply(&bad_blur).is_err());
+
+    let mut bad_neg_blur = vec![version, change::EFFECTS];
+    card.put(&mut bad_neg_blur);
+    1u8.put(&mut bad_neg_blur);
+    0u8.put(&mut bad_neg_blur);
+    (-1.0f32).put(&mut bad_neg_blur);
+    assert!(screen.apply(&bad_neg_blur).is_err());
+
+    let mut bad_kind = vec![version, change::EFFECTS];
+    card.put(&mut bad_kind);
+    1u8.put(&mut bad_kind);
+    3u8.put(&mut bad_kind);
+    assert!(screen.apply(&bad_kind).is_err());
+
+    let mut bad_paint = vec![version, change::EFFECTS];
+    card.put(&mut bad_paint);
+    1u8.put(&mut bad_paint);
+    2u8.put(&mut bad_paint);
+    5u16.put(&mut bad_paint);
+    assert!(screen.apply(&bad_paint).is_err());
+
+    let mut bad_matrix = vec![version, change::EFFECTS];
+    card.put(&mut bad_matrix);
+    1u8.put(&mut bad_matrix);
+    1u8.put(&mut bad_matrix);
+    for _ in 0..20 {
+        101.0f32.put(&mut bad_matrix);
+    }
+    assert!(screen.apply(&bad_matrix).is_err());
+
+    // Damaged `follow` value 8 with index >= 8 or unknown value 5 is refused.
+    let mut bad_follow_index = vec![version, change::FOLLOW];
+    card.put(&mut bad_follow_index);
+    1u8.put(&mut bad_follow_index);
+    8u8.put(&mut bad_follow_index);
+    8u8.put(&mut bad_follow_index);
+    0u8.put(&mut bad_follow_index);
+    0u32.put(&mut bad_follow_index);
+    0u8.put(&mut bad_follow_index);
+    1u16.put(&mut bad_follow_index);
+    0.0f32.put(&mut bad_follow_index);
+    0.0f32.put(&mut bad_follow_index);
+    assert!(screen.apply(&bad_follow_index).is_err());
+
+    let mut bad_follow_what = vec![version, change::FOLLOW];
+    card.put(&mut bad_follow_what);
+    1u8.put(&mut bad_follow_what);
+    5u8.put(&mut bad_follow_what);
+    0u8.put(&mut bad_follow_what);
+    0u32.put(&mut bad_follow_what);
+    0u8.put(&mut bad_follow_what);
+    1u16.put(&mut bad_follow_what);
+    0.0f32.put(&mut bad_follow_what);
+    0.0f32.put(&mut bad_follow_what);
+    assert!(screen.apply(&bad_follow_what).is_err());
+}

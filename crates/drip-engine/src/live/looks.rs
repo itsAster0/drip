@@ -4,7 +4,8 @@
 use super::told::Tale;
 use crate::layout::{Align, Color, Justify, Size};
 use drip_code::told::{
-    self, FILL_CASE, FILL_COLOR, FILL_SHADER, LOOKS, SLOTS, WHENS, field, look_of, track, uniform,
+    self, FILL_CASE, FILL_COLOR, FILL_SHADER, LOOKS, SLOTS, WHENS, effect, field, look_of, track,
+    uniform,
 };
 use drip_code::views::{Told, named, number_of, unpack_named_color};
 use std::rc::Rc;
@@ -82,6 +83,56 @@ pub enum Got {
     Spring(f64, f64),
     /// The place of a shader spec in `Looks::specs`.
     Shader(u32),
+    /// The place of an effect list in `Looks::effects`.
+    Effects(u32),
+}
+
+/// One effect from `effects: [...]`, before unit scaling and paint allocation.
+#[derive(Clone, PartialEq, Debug)]
+pub enum EffectItem {
+    BlurStatic(f64),
+    BlurTrack(Track),
+    Colors([f32; 20]),
+    Shader(ShaderSpec),
+}
+
+/// A list of effects on a look, at most [`effect::MOST`].
+#[derive(Clone, PartialEq, Debug)]
+pub struct EffectList(pub Vec<EffectItem>);
+
+impl EffectList {
+    /// Reads [what `effects_nums` wrote](drip_code::told::effect).
+    pub fn read(nums: &mut dyn Iterator<Item = f64>) -> Option<EffectList> {
+        let mut items = Vec::new();
+        while let Some(kind) = nums.next() {
+            if items.len() >= effect::MOST {
+                return None;
+            }
+            match whole(kind)? {
+                effect::BLUR => match whole(nums.next()?)? {
+                    effect::STATIC => items.push(EffectItem::BlurStatic(nums.next()?)),
+                    effect::TRACK => {
+                        let count = usize::try_from(whole(nums.next()?)?).ok()?;
+                        items.push(EffectItem::BlurTrack(Track::read(&mut nums.take(count))?));
+                    }
+                    _ => return None,
+                },
+                effect::COLORS => {
+                    let mut matrix = [0.0f32; 20];
+                    for slot in &mut matrix {
+                        *slot = nums.next()? as f32;
+                    }
+                    items.push(EffectItem::Colors(matrix));
+                }
+                effect::SHADER => {
+                    let count = usize::try_from(whole(nums.next()?)?).ok()?;
+                    items.push(EffectItem::Shader(ShaderSpec::read(&mut nums.take(count))?));
+                }
+                _ => return None,
+            }
+        }
+        Some(EffectList(items))
+    }
 }
 
 /// One input of a shader.
@@ -391,6 +442,10 @@ pub struct Looks {
     specs: Vec<ShaderSpec>,
     /// How many specs belong to looks, and so stay.
     learnt_specs: usize,
+    /// Effect lists referenced by `Got::Effects`.
+    effects: Vec<EffectList>,
+    /// How many effect lists belong to looks, and so stay.
+    learnt_effects: usize,
     places: Vec<Place>,
     /// Views that a theme builds in another way: the theme, the path of the view and that of its own
     pub told: Vec<(i64, String, String)>,
@@ -432,10 +487,12 @@ impl Looks {
         self.shaders.clear();
         self.events.clear();
         self.specs.clear();
+        self.effects.clear();
         self.built.clear();
         self.made.clear();
         self.learnt = 0;
         self.learnt_specs = 0;
+        self.learnt_effects = 0;
     }
 
     /// Reads all that one start told, which `kind` knows the lines of.
@@ -529,6 +586,7 @@ impl Looks {
         self.looks.sort_by_key(Look::key);
         self.learnt = self.tracks.len();
         self.learnt_specs = self.specs.len();
+        self.learnt_effects = self.effects.len();
     }
 
     pub fn track(&self, place: u32) -> &Track {
@@ -539,10 +597,15 @@ impl Looks {
         &self.specs[place as usize]
     }
 
-    /// Forgets the tracks and shader specs that views had in this frame. The tree has them now.
+    pub fn effects(&self, place: u32) -> &EffectList {
+        &self.effects[place as usize]
+    }
+
+    /// Forgets the tracks, shader specs and effect lists that views had in this frame. The tree has them now.
     pub fn forget_tracks(&mut self) {
         self.tracks.truncate(self.learnt);
         self.specs.truncate(self.learnt_specs);
+        self.effects.truncate(self.learnt_effects);
     }
 
     /// What `Theme.use` told. Before the first screen, no theme is known yet.
@@ -724,6 +787,11 @@ impl Looks {
                     }
                     _ => None,
                 }
+            }
+            field::EFFECTS => {
+                let list = EffectList::read(&mut nums(slots[0])?)?;
+                self.effects.push(list);
+                Some(Got::Effects(self.effects.len() as u32 - 1))
             }
             _ => match slots[0] {
                 Told::Int(value) => Some(Got::Int(value)),

@@ -2,21 +2,23 @@
 //! in advance, so nothing here runs in a frame.
 
 use super::solve::{X, Y};
-use super::wire::{Mistake, Reader, Wire, get_short, put_short};
+use super::wire::{Limited, Mistake, Reader, Wire, get_short, put_short};
 use super::write::{change, start};
 use super::{Id, Kind, Refused, ShaderUniform, Tree, WINDOW, hears, slot};
 
 /// The part of a box that changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Changes {
-    Opacity = 0,
-    Scale = 1,
+    Opacity,
+    Scale,
     /// Pixels to the right.
-    Across = 2,
+    Across,
     /// Pixels down.
-    Down = 3,
+    Down,
     /// Degrees, clockwise around the middle.
-    Turn = 4,
+    Turn,
+    /// Value of an effect in `effects`, by its 0-based index (`0..8`).
+    Effect(u8),
 }
 
 /// What a track runs along.
@@ -129,7 +131,17 @@ pub(super) fn get_track(r: &mut Reader) -> Result<(Along, bool, Vec<[f32; 2]>), 
 
 impl Wire for Follow {
     fn put(&self, out: &mut Vec<u8>) {
-        (self.what as u8).put(out);
+        match self.what {
+            Changes::Opacity => 0u8.put(out),
+            Changes::Scale => 1u8.put(out),
+            Changes::Across => 2u8.put(out),
+            Changes::Down => 3u8.put(out),
+            Changes::Turn => 4u8.put(out),
+            Changes::Effect(which) => {
+                8u8.put(out);
+                which.within(0, 7).put(out);
+            }
+        }
         put_track(self.along, self.again, &self.points, out);
     }
 
@@ -141,6 +153,7 @@ impl Wire for Follow {
             2 => Changes::Across,
             3 => Changes::Down,
             4 => Changes::Turn,
+            8 => Changes::Effect(u8::get_within(r, 0, 7)?),
             _ => return r.wrong(at, "an unknown value that follows"),
         };
         let (along, again, points) = get_track(r)?;

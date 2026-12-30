@@ -1,17 +1,17 @@
 //! From parts to nodes: what each one looks like, and where it goes in the tree.
 
 use super::super::looks::{
-    DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set, ShaderSpec, SpecUniform,
-    WIDE,
+    DARK, DISABLED, EffectItem, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set, ShaderSpec,
+    SpecUniform, WIDE,
 };
 use super::super::{Live, Outside};
 use super::draw::Hands;
 use super::*;
 use crate::layout::{
-    Align, Along, Changes, Color, Columns, Content, Count, Enter, Fit, InlinePicture, Input,
-    InputKind, Justify, Kind, Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain,
-    Pressed, Purpose, Reach, Rest, Role, Saying, ShaderFill, ShaderTrack, ShaderUniform, Size,
-    Style, TextAlign, Values, Way, Ways, fits, hears,
+    Align, Along, Changes, Color, Columns, Content, Count, Effect, Enter, Fit, InlinePicture,
+    Input, InputKind, Justify, Kind, Look, Measure, Mistake, Motion, Paragraph, Piece, Places,
+    Plain, Pressed, Purpose, Reach, Rest, Role, Saying, ShaderFill, ShaderTrack, ShaderUniform,
+    Size, Style, TextAlign, Values, Way, Ways, fits, hears,
 };
 use drip_code::told::{self, field};
 use drip_code::views::{Draws, named, number_of};
@@ -920,23 +920,18 @@ impl Views {
         );
         if !plain {
             let mirror = if tree.right_to_left() { -1.0 } else { 1.0 };
-            let follows = follows(looks, &set, tree.unit(), mirror);
-            let old = self.trails.iter().position(|it| it.node == part.node);
-            match old {
-                Some(old) => self.trails[old].follows = follows,
-                None if follows.is_empty() => {}
-                None => self.trails.push(Trails {
-                    node: part.node,
-                    view: v,
-                    follows,
-                }),
-            }
+            let unit = tree.unit();
+            let mut follows = follows(looks, &set, unit, mirror);
             let fill_spec = match set.got(field::FILL) {
                 Some(Got::Shader(at)) => Some(looks.spec(at).clone()),
                 _ => None,
             };
             let pressed_spec = match pressed.got(field::FILL) {
                 Some(Got::Shader(at)) => Some(looks.spec(at).clone()),
+                _ => None,
+            };
+            let effect_items = match set.got(field::EFFECTS) {
+                Some(Got::Effects(at)) => Some(looks.effects(at).0.clone()),
                 _ => None,
             };
             let zoom_most =
@@ -948,7 +943,7 @@ impl Views {
             });
             let mut look = look(
                 looks,
-                tree.unit(),
+                unit,
                 tree.right_to_left(),
                 worn.theme,
                 &set,
@@ -978,6 +973,72 @@ impl Views {
                     look.pressed = None;
                 }
             }
+            let mut effects = Vec::new();
+            if let Some(items) = effect_items {
+                for item in items {
+                    if effects.len() >= layout::MOST_EFFECTS {
+                        break;
+                    }
+                    let which = effects.len() as u8;
+                    match item {
+                        EffectItem::BlurStatic(radius) => {
+                            let radius = if radius.is_finite() {
+                                (radius as f32 * unit).clamp(0.0, 200.0)
+                            } else {
+                                0.0
+                            };
+                            effects.push(Effect::Blur(radius));
+                        }
+                        EffectItem::BlurTrack(track) => {
+                            let points = if track.points.is_empty() {
+                                &[[-10_000.0; 2], [10_000.0; 2]]
+                            } else {
+                                &track.points[..]
+                            };
+                            follows.push((
+                                track.along,
+                                Follow {
+                                    what: Changes::Effect(which),
+                                    along: Along::Time(track.run),
+                                    again: track.again,
+                                    points: points.iter().map(|it| [it[0], it[1] * unit]).collect(),
+                                },
+                            ));
+                            effects.push(Effect::Blur(0.0));
+                        }
+                        EffectItem::Colors(matrix) => {
+                            let clean = matrix.map(|number| {
+                                if number.is_finite() {
+                                    number.clamp(-100.0, 100.0)
+                                } else {
+                                    0.0
+                                }
+                            });
+                            effects.push(Effect::Colors(clean));
+                        }
+                        EffectItem::Shader(spec) => {
+                            if let Color::Shader(paint) =
+                                self.alloc_paint(part.node, v, worn.theme, spec)
+                                && paint <= u32::from(u16::MAX)
+                            {
+                                effects.push(Effect::Shader(paint as u16));
+                            }
+                        }
+                    }
+                }
+            }
+            let old = self.trails.iter().position(|it| it.node == part.node);
+            match old {
+                Some(old) => self.trails[old].follows = follows,
+                None if follows.is_empty() => {}
+                None => self.trails.push(Trails {
+                    node: part.node,
+                    view: v,
+                    follows,
+                }),
+            }
+            tree.set_effects(part.node, effects)
+                .expect("it holds others");
             look.shift[0] *= mirror;
             if let Some(most) = zoom_most {
                 look.cut_off = true;

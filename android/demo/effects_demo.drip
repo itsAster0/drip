@@ -1,0 +1,94 @@
+// Demo app for look `effects`: colour tables, blur, effect shaders, and scroll-tracked blur.
+
+fn invert(x: num, y: num, sample: (num, num) -> Rgb) -> Rgb {
+  let pixel = sample(x, y)
+  return rgba(1 - red(pixel), 1 - green(pixel), 1 - blue(pixel), alpha(pixel))
+}
+
+screen EffectsDemo() {
+  let scrolled_area = scrolled()
+
+  column(pad: 12, gap: 10, fill: #FFFFFF) {
+    text("Effects")
+
+    row(gap: 8) {
+      // Plain box: must have zero effect overhead.
+      box(width: 48, height: 48, fill: #E02020) {
+        says(.None, "plain_box")
+      }
+      // Full greyscale of a red box -> neutral grey (R == G == B).
+      box(width: 48, height: 48, fill: #E02020, effects: [.Colors(grey(1))]) {
+        says(.None, "grey_box")
+      }
+      // Tinted blue box towards pure green -> green.
+      box(width: 48, height: 48, fill: #2020E0, effects: [.Colors(tinted(#00FF00, 1))]) {
+        says(.None, "tint_box")
+      }
+      // Brighter dark box -> lifted brightness.
+      box(width: 48, height: 48, fill: #202020, effects: [.Colors(brighter(0.5))]) {
+        says(.None, "bright_box")
+      }
+      // Contrast 0 -> flat mid-grey (~128).
+      box(width: 48, height: 48, fill: #E02020, effects: [.Colors(contrast(0))]) {
+        says(.None, "contrast_box")
+      }
+    }
+
+    row(gap: 8) {
+      // Effect shader inverts red (#FF0000) to cyan (#00FFFF) on Android 13+.
+      box(width: 60, height: 48, fill: #FF0000, effects: [.Shader(shader(invert))]) {
+        says(.None, "shader_box")
+      }
+      // Chained in order: tint to red first, then invert shader -> cyan.
+      box(
+        width: 60,
+        height: 48,
+        fill: #0000FF,
+        effects: [.Colors(tinted(#FF0000, 1)), .Shader(shader(invert))],
+      ) {
+        says(.None, "chain_box")
+      }
+      // Saturated 0 is full greyscale.
+      box(width: 60, height: 48, fill: #20C040, effects: [.Colors(saturated(0))]) {
+        says(.None, "sat_box")
+      }
+    }
+
+    // Blurred box next to sharp text and a box with a shadow.
+    row(gap: 16, align: .Center) {
+      box(width: 64, height: 64, fill: #FFFFFF, effects: [.Blur(10)]) {
+        says(.None, "blur_box")
+        box(width: 32, height: 64, fill: #000000) { }
+      }
+      box(width: 80, height: 40, fill: #FFFFFF) {
+        says(.None, "sharp_sibling")
+        text("SHARP", bold: true)
+      }
+      box(width: 44, height: 44, fill: #FFFFFF, shadow: 12) {
+        says(.None, "shadow_sibling")
+      }
+    }
+
+    // Scroll-tracked blur: starts sharp at 0 and blurs to 12 units when scrolled 120 units.
+    row(gap: 12) {
+      box(
+        width: 64,
+        height: 64,
+        fill: #FFFFFF,
+        effects: [.Blur(scrolled_area.follow([0: 0, 120: 12]))],
+      ) {
+        says(.None, "tracked_blur")
+        box(width: 32, height: 64, fill: #000000) { }
+      }
+      scroll(scroll: scrolled_area, width: 120, height: 80) {
+        column(gap: 0) {
+          box(width: 120, height: 400, fill: #EEEEEE) {
+            text("Scroll me")
+          }
+        }
+      }
+    }
+  }
+}
+
+fn main() { go(EffectsDemo()) }

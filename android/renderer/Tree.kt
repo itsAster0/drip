@@ -79,6 +79,7 @@ internal const val TAKES_BACK = 32
 internal const val SLIP = 33
 internal const val EVENT = 34
 internal const val SELECT = 35
+internal const val EFFECTS = 38
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -267,6 +268,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 if (node.part != BOX) fail("a part ${node.part} can't be zoomed", start + 1)
                 val most = f32(1f, 100f, "a scale")
                 changes += Change(kind, node, floatArrayOf(most, f32(1f, most, "a scale")))
+            }
+            EFFECTS -> {
+                val node = child()
+                if (!node.isBox) fail("a part ${node.part} can't have effects", start + 1)
+                changes += Change(kind, node, effects())
             }
             OFFERS -> {
                 val node = child()

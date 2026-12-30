@@ -105,6 +105,17 @@ internal class Reader(block: ByteBuffer) {
         return out.toString()
     }
 
+    /** A `u16` place in the `paints` table, checked against its size at the end of the block. */
+    fun paintIndex(): Int {
+        val start = at
+        val value = u16()
+        if (value > highestPaint) {
+            highestPaint = value
+            highestPaintAt = start
+        }
+        return value
+    }
+
     /** The kind in the upper half and the value in the lower one, so that a colour isn't an object. */
     fun colour(): Long {
         val kind = u8(2, "the kind of a colour")

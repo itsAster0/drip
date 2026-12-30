@@ -29,9 +29,11 @@ const LETTER_INPUT: u32 = 1 << 19;
 const LETTER_DECOR: u32 = 1 << 20;
 const LETTERS: u32 = LETTER_INPUT | LETTER_DECOR;
 const SHRINK_TO: u32 = 1 << 21;
+const EFFECTS: u32 = 1 << 22;
 
 /// Visual fields that only a box (`!plain`) draws; wrapping in a `row`/`box` makes them work.
-const BOX_VISUAL: u32 = FILL | GRADIENT | OPACITY | BLUR | CORNERS | BOX_EDGE | SCALE | TRANSFORM;
+const BOX_VISUAL: u32 =
+    FILL | GRADIENT | OPACITY | BLUR | CORNERS | BOX_EDGE | SCALE | TRANSFORM | EFFECTS;
 const BOX_BASE: u32 = PAD | SIZE | BOX_VISUAL | INK | FONT | LETTERS | WAYS | TRANSITION;
 const CONTAINER: u32 = BOX_BASE | GAP | ALIGN | JUSTIFY;
 /// Fields that `pressed { .. }` changes on a box: those of `Pressed` in `layout/wire.rs`.
@@ -69,6 +71,7 @@ fn field_group(name: &str) -> u32 {
         "transition" => TRANSITION,
         "scale" => SCALE,
         "move_x" | "move_y" | "rotate" => TRANSFORM,
+        "effects" => EFFECTS,
         _ => 0,
     }
 }

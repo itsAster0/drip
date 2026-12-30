@@ -134,6 +134,7 @@ struct Translator<'a> {
     compiled: HashMap<Id, CompiledFn>,
     order: Vec<Id>,
     helpers: Helpers,
+    has_sample: bool,
 }
 
 /// Validates and translates all referenced shader functions, returning `(agsl_by_fn, errors)`.
@@ -162,6 +163,7 @@ pub(crate) fn compile_all(
             compiled: HashMap::new(),
             order: Vec::new(),
             helpers: Helpers::default(),
+            has_sample: false,
         };
         if let Some(agsl) = tr.compile_root(root_id, call_file, call_span) {
             if agsl.len() > MAX_AGSL_BYTES {
@@ -291,6 +293,9 @@ impl<'a> Translator<'a> {
         };
 
         let mut out = String::new();
+        if self.has_sample {
+            out.push_str("uniform shader _in;\n");
+        }
         out.push_str("uniform float2 _sz;\n");
         out.push_str("uniform float2 _org;\n");
         out.push_str("uniform float _unit;\n");
@@ -300,7 +305,7 @@ impl<'a> Translator<'a> {
         let mut uniform_decls = Vec::new();
         let mut u_idx = 0usize;
         for input in func.inputs.iter() {
-            if is_auto_param(&input.name) {
+            if is_auto_param(&input.name) || input.name == "sample" {
                 continue;
             }
             let sty = self.sty(&input.ty)?;
@@ -316,6 +321,18 @@ impl<'a> Translator<'a> {
 
         // Always emit _c01 for safe NaN-free [0, 1] clamping at output.
         out.push_str("float _c01(float v) { return (v == v) ? clamp(v, 0.0, 1.0) : 0.0; }\n");
+        if self.has_sample {
+            out.push_str(
+                "float4 _sample(float _sx, float _sy) {\n\
+                 \x20 float _sc = max(_unit, 0.001);\n\
+                 \x20 float _px = _org.x + ((_rtl > 0.5) ? (_sz.x - _sx * _sc) : (_sx * _sc));\n\
+                 \x20 float _py = _org.y + _sy * _sc;\n\
+                 \x20 float4 _c = float4(_in.eval(float2(_px, _py)));\n\
+                 \x20 float _a = _c01(_c.a);\n\
+                 \x20 return (_a > 0.0001) ? float4(_c01(_c.r / _a), _c01(_c.g / _a), _c01(_c.b / _a), _a) : float4(0.0);\n\
+                 }\n",
+            );
+        }
         self.emit_helpers(&mut out);
 
         // Emit compiled functions in topological order (callees before callers).
@@ -341,6 +358,7 @@ impl<'a> Translator<'a> {
         let mut next_u = 0usize;
         for input in func.inputs.iter() {
             match input.name.as_str() {
+                "sample" => continue,
                 "x" => call_args.push("_x".to_string()),
                 "y" => call_args.push("_y".to_string()),
                 "u" => call_args.push("_u".to_string()),
@@ -561,10 +579,26 @@ impl<'a> Translator<'a> {
             return None;
         };
 
-        let mut param_tys = Vec::with_capacity(func.inputs.len());
-        for input in func.inputs.iter() {
+        let mut param_tys: Vec<(usize, STy)> = Vec::with_capacity(func.inputs.len());
+        let mut sample_local: Option<usize> = None;
+        for (idx, input) in func.inputs.iter().enumerate() {
+            if depth == 0 && input.name == "sample" {
+                let is_sample = matches!(
+                    &input.ty,
+                    Type::Fn(args, ret)
+                        if args.len() == 2
+                            && args[0] == Type::Num
+                            && args[1] == Type::Num
+                            && self.sty(ret) == Some(STy::Color)
+                );
+                if is_sample {
+                    self.has_sample = true;
+                    sample_local = Some(idx);
+                    continue;
+                }
+            }
             match self.sty(&input.ty) {
-                Some(ty) => param_tys.push(ty),
+                Some(ty) => param_tys.push((idx, ty)),
                 None => {
                     self.err_with_call(
                         fn_id,
@@ -591,6 +625,7 @@ impl<'a> Translator<'a> {
             call_file,
             call_span,
             ret_ty,
+            sample_local,
             next_tmp: 0,
         };
 
@@ -607,7 +642,6 @@ impl<'a> Translator<'a> {
         let mut fn_code = String::new();
         let params: Vec<String> = param_tys
             .iter()
-            .enumerate()
             .map(|(i, ty)| format!("{} _v{i}", ty.agsl()))
             .collect();
         let _ = writeln!(
@@ -696,6 +730,7 @@ struct FnCtx<'a, 'b> {
     call_file: usize,
     call_span: Span,
     ret_ty: STy,
+    sample_local: Option<usize>,
     next_tmp: usize,
 }
 
@@ -1293,6 +1328,30 @@ impl<'a> FnCtx<'a, '_> {
         if call.scope.is_some() {
             self.err(span, "A shader can't call a scoped function", "");
             return ("0.0".into(), 0);
+        }
+        if let Target::Value(callee) = &call.to
+            && let ExprKind::Local(id) = &callee.kind
+            && self.sample_local == Some(*id)
+        {
+            if let [Some(ax), Some(ay)] = call.inputs.as_slice() {
+                let (sx, stx) = self.emit_expr(ax, indent, out);
+                let mut y_out = String::new();
+                let (sy, sty) = self.emit_expr(ay, indent, &mut y_out);
+                let sx = if y_out.is_empty() {
+                    sx
+                } else {
+                    let tmp = self.tmp();
+                    let _ = writeln!(out, "{indent}float {tmp} = {sx};");
+                    out.push_str(&y_out);
+                    tmp
+                };
+                return (
+                    format!("_sample({sx}, {sy})"),
+                    stx.saturating_add(sty).saturating_add(4),
+                );
+            }
+            self.err(span, "`sample` takes `(x, y)` coordinates", "");
+            return ("float4(0.0)".into(), 0);
         }
         let Target::Decl(target_id) = call.to else {
             self.err(

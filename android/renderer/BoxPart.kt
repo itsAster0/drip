@@ -58,6 +58,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private var gradientColours = -1
     private var glass: Glass? = null
     private var shaderTracks: ShaderTracks? = null
+    internal val shaderTracksForEffects get() = shaderTracks
+    private var effects: BoxEffects? = null
     private val visibleRect = Rect()
 
     private var drag: Drag? = null
@@ -344,10 +346,25 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     /** A bit for each value that follows something, and those values. */
     private var followed = 0
     private val followedTo = FloatArray(5)
+    private var effectFollowed = 0
+    private var effectFollowedTo: FloatArray? = null
     private var handed = 0
     private val handedFrom = FloatArray(5)
     private var handedBlock = -1
     override val followers = ArrayList<Follower>(0)
+
+    internal fun showEffects(new: List<BoxEffect>) {
+        if (new.isEmpty()) {
+            effects?.clear()
+            effects = null
+        } else {
+            (effects ?: BoxEffects(this, screen).also { effects = it }).show(new)
+        }
+        syncShaderTracks()
+    }
+
+    internal fun effectValue(index: Int, fallback: Float): Float =
+        if (effectFollowed and (1 shl index) != 0) effectFollowedTo?.get(index) ?: fallback else fallback
 
     override fun way(along: Int) = when (along) {
         Follow.SLIP -> slip?.value
@@ -363,13 +380,20 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     fun follow(new: List<Follow>) {
         val oldFollowed = followed
+        val oldEffectFollowed = effectFollowed
         for (it in follows) source(it)?.followers?.remove(this)
         // What is the same goes on from where it is.
         began = LongArray(new.size) { i -> follows.indexOfFirst(new[i]::same).let { if (it < 0) NOT_YET else began[it] } }
         follows = new
         followed = 0
+        effectFollowed = 0
         for (it in new) {
-            followed = followed or (1 shl it.what)
+            if (it.what == Follow.EFFECT) {
+                effectFollowed = effectFollowed or (1 shl it.index)
+                if (effectFollowedTo == null) effectFollowedTo = FloatArray(8)
+            } else {
+                followed = followed or (1 shl it.what)
+            }
             source(it)?.followers?.let { all -> if (this !in all) all += this }
         }
         val dropped = oldFollowed and followed.inv()
@@ -389,24 +413,28 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         translationZ = if (new.any { it.source?.part == SCROLL && it.source.view === parent }) 1f else 0f
         syncShaderTracks()
         moved()
+        if (oldEffectFollowed != 0 && effectFollowed != oldEffectFollowed) effects?.apply()
     }
 
     fun reshader() {
-        if (Colours.isShader(toColours[Look.FILL]) || shaderTracks != null) {
+        val fillShader = Colours.isShader(toColours[Look.FILL])
+        val effectShader = effects?.hasShader == true
+        if (fillShader || effectShader || shaderTracks != null) {
             syncShaderTracks()
-            invalidate()
+            if (fillShader) invalidate()
+            if (effectShader) effects?.apply()
         }
     }
 
     private fun syncShaderTracks() {
         val fillRaw = toColours[Look.FILL]
-        val list = if (Colours.isShader(fillRaw)) {
-            screen.shaders?.paint(Colours.index(fillRaw))?.uniforms
-                ?.mapNotNull { (it as? ShaderUniform.TrackVal)?.track }
-                .orEmpty()
-        } else {
-            emptyList()
+        val list = ArrayList<ShaderTrack>(0)
+        if (Colours.isShader(fillRaw)) {
+            screen.shaders?.paint(Colours.index(fillRaw))?.uniforms?.forEach {
+                if (it is ShaderUniform.TrackVal) list += it.track
+            }
         }
+        effects?.collectShaderTracks(list)
         if (list.isEmpty()) {
             if (shaderTracks != null) {
                 shaderTracks?.clear(this)
@@ -431,11 +459,13 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         if (!onScreen()) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
             st.step(System.nanoTime() / 1_000_000L, screen.back)
-            invalidate()
+            if (Colours.isShader(toColours[Look.FILL])) invalidate()
+            if (effects?.hasShader == true) effects?.apply()
             return
         }
         val goesOn = st.step(System.nanoTime() / 1_000_000L, screen.back)
-        invalidate()
+        if (Colours.isShader(toColours[Look.FILL])) invalidate()
+        if (effects?.hasShader == true) effects?.apply()
         if (goesOn) screen.movers.add(this)
     }
 
@@ -451,6 +481,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        effects?.apply()
         if (shaderTracks?.hasTime == true) {
             screen.registerShaderView(this)
             wakeShader()
@@ -481,23 +512,37 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             moved()
             shaderTracks?.let {
                 it.step(now, screen.back)
-                invalidate()
+                if (Colours.isShader(toColours[Look.FILL])) invalidate()
+                if (effects?.hasShader == true) effects?.apply()
             }
             return false
         }
         var goesOn = false
+        var movedLook = false
+        var movedEffect = false
         for (i in follows.indices) {
             if (follows[i].along != Follow.TIME) continue
             if (began[i] == NOT_YET) began[i] = now
             if (now - began[i] < follows[i].end) goesOn = true
-            followedTo[follows[i].what] = follows[i].at((now - began[i]).toFloat())
+            val v = follows[i].at((now - began[i]).toFloat())
+            if (follows[i].what == Follow.EFFECT) {
+                effectFollowedTo?.set(follows[i].index, v)
+                movedEffect = true
+            } else {
+                followedTo[follows[i].what] = v
+                movedLook = true
+            }
         }
-        if (follows.isNotEmpty()) arrange()
+        if (movedLook) arrange()
+        if (movedEffect) effects?.apply()
         val st = shaderTracks
         if (st != null && st.hasTime) {
             val visible = onScreen()
             val shaderOn = st.step(now, screen.back)
-            if (visible || !shaderOn) invalidate()
+            if (visible || !shaderOn) {
+                if (Colours.isShader(toColours[Look.FILL])) invalidate()
+                if (effects?.hasShader == true) effects?.apply()
+            }
             if (shaderOn && visible) goesOn = true
         }
         return goesOn
@@ -506,22 +551,33 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     /** Something that it follows is in another place now. */
     override fun moved() {
         if (follows.isNotEmpty()) {
+            var movedLook = false
+            var movedEffect = false
             for (i in follows.indices) {
                 val it = follows[i]
-                followedTo[it.what] = when {
+                val v = when {
                     // Whatever is gone can't be followed, and the engine says so in the same block.
                     it.along != Follow.TIME -> it.at(source(it)?.way(it.along) ?: continue)
                     !ValueAnimator.areAnimatorsEnabled() -> it.still
                     began[i] == NOT_YET -> it.at(0f)
                     else -> continue
                 }
+                if (it.what == Follow.EFFECT) {
+                    effectFollowedTo?.set(it.index, v)
+                    movedEffect = true
+                } else {
+                    followedTo[it.what] = v
+                    movedLook = true
+                }
             }
-            arrange()
+            if (movedLook) arrange()
+            if (movedEffect) effects?.apply()
         }
         val st = shaderTracks
         if (st != null && st.hasSource) {
             st.moved(screen.back)
-            invalidate()
+            if (Colours.isShader(toColours[Look.FILL])) invalidate()
+            if (effects?.hasShader == true) effects?.apply()
         }
     }
 
@@ -544,6 +600,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         val shaderUsesTable = Colours.isShader(fillRaw) &&
             screen.shaders?.usesTableColor(Colours.index(fillRaw)) == true
         if (toColours.any(Colours::inTable) || shaderUsesTable) invalidate()
+        if (effects?.usesTableColor() == true) effects?.apply()
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
@@ -551,6 +608,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         gradient = null
         zoom?.settle()
         ((parent as? BoxPart)?.zoom)?.settle()
+        effects?.apply()
     }
 
     private fun refresh() {
@@ -911,6 +969,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun reset() {
         flight?.cancel()
         flight = null
+        effects?.clear()
+        effects = null
+        effectFollowed = 0
+        effectFollowedTo = null
         shaderTracks?.clear(this)
         shaderTracks = null
         screen.unregisterShaderView(this)

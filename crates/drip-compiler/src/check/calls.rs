@@ -3325,7 +3325,10 @@ impl<'a> Checker<'a> {
         let color_ty = Type::named(self.known.color, &[]);
         let rgb_ty = Type::named(self.known.rgb, &[]);
         let brush_ty = Type::named(self.known.brush, &[]);
+        let effect_shader_ty = Type::named(self.known.effect_shader, &[]);
         let moving_ty = Type::named(self.known.moving, &[]);
+        let sample_rgb_ty = Type::Fn(Rc::new([Type::Num, Type::Num]), Rc::new(rgb_ty.clone()));
+        let sample_color_ty = Type::Fn(Rc::new([Type::Num, Type::Num]), Rc::new(color_ty.clone()));
 
         let (inputs, result, generics_empty, fn_kind, has_scope, shown) = {
             let decl = &self.decls[fn_id];
@@ -3376,8 +3379,22 @@ impl<'a> Checker<'a> {
         }
 
         // Validate parameter list of the shader function.
+        let mut is_effect = false;
         let mut uniforms: Vec<(usize, String, ShaderUniformKind, bool)> = Vec::new();
         for (idx, input) in inputs.iter().enumerate() {
+            if input.name == "sample" {
+                if input.ty == sample_rgb_ty || input.ty == sample_color_ty {
+                    is_effect = true;
+                } else {
+                    self.error(
+                        "E092",
+                        input.span,
+                        format!("Effect shader `sample` input of `{shown}` must have type `(num, num) -> Rgb`"),
+                        "write `sample: (num, num) -> Rgb`",
+                    );
+                }
+                continue;
+            }
             if crate::shader::is_auto_param(&input.name) {
                 if input.ty != Type::Num {
                     self.error(
@@ -3463,6 +3480,15 @@ impl<'a> Checker<'a> {
             seen_names.insert(name.text.clone(), name.span);
 
             if name.text == "else" {
+                if is_effect {
+                    self.error(
+                        "E092",
+                        name.span,
+                        "An effect shader needs no `else:` colour (older phones simply skip the effect)",
+                        "leave `else:` out of `shader(...)`",
+                    );
+                    continue;
+                }
                 let val = self.value(
                     &arg.value,
                     &color_ty,
@@ -3479,7 +3505,7 @@ impl<'a> Checker<'a> {
                 fallback = Some(val);
                 continue;
             }
-            if crate::shader::is_auto_param(&name.text) {
+            if crate::shader::is_auto_param(&name.text) || name.text == "sample" {
                 self.error(
                     "E092",
                     name.span,
@@ -3551,16 +3577,20 @@ impl<'a> Checker<'a> {
             }
         }
 
-        let fallback = match fallback {
-            Some(fb) => fb,
-            None => {
-                self.error(
-                    "E092",
-                    span,
-                    "`shader` requires an `else:` fallback colour",
-                    "add `else: .card` for phones below Android 13 or if a shader is refused",
-                );
-                wrong(span)
+        let fallback = if is_effect {
+            expr(ExprKind::Int(0), color_ty.clone(), span)
+        } else {
+            match fallback {
+                Some(fb) => fb,
+                None => {
+                    self.error(
+                        "E092",
+                        span,
+                        "`shader` requires an `else:` fallback colour",
+                        "add `else: .card` for phones below Android 13 or if a shader is refused",
+                    );
+                    wrong(span)
+                }
             }
         };
 
@@ -3578,7 +3608,11 @@ impl<'a> Checker<'a> {
                 args: shader_args,
                 fallback: Box::new(fallback),
             }),
-            brush_ty,
+            if is_effect {
+                effect_shader_ty
+            } else {
+                brush_ty
+            },
             span,
         )
     }
