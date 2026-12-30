@@ -203,6 +203,30 @@ the language need the owner's yes.
 36. `drip check` doesn't see a native view outside the plugin with its Kotlin. Only the APK build fails.
 37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
 
+**Sent later on 31 December, seen on `88adffb1`**
+
+38. A mistake of ours: `sized(height: .fill)` grows with what is inside, though its size must come from outside. When the parts inside are higher together
+    than the `height` it gave them, it gets higher and tells them the new one, and what stands below it leaves the screen. Only a phone shows it (Android 14),
+    and `drip test` passes. In this one "foot" is gone from the first frame on:
+
+    ```
+    pub view Page() {
+      column(width: .fill, height: .fill) {
+        stack(width: .fill, height: .fill, clip: true) {
+          sized(width: .fill, height: .fill) { wide, high =>
+            box(width: 40, height: high, fill: .primary) { }
+            column { space(100)  text("{round(high)}") }
+          }
+        }
+        box(width: .fill, height: 60) { text("foot") }
+      }
+    }
+    ```
+
+    With one `stack(width: .fill, height: .fill)` inside the `sized` the part below still sinks a little each time a slide fades into the next.
+39. A `pager` turns with any throw over Android's smallest speed, 50 units a second, where Compose wants 400. So a pull of 40 units in half a second turns
+    the page. 400 as the usual, or a way to set it.
+
 ### Older Androids
 
 Found on 30 December 2026, when every test ran on the emulators of Android 8 and 11. All of these fail on `d9c1a333` too, so none came
