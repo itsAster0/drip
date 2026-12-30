@@ -89,12 +89,17 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
             text.subSequence(start, start + cut)
         })
         setOnEditorActionListener { _, action, event ->
-            if (action == EditorInfo.IME_ACTION_NEXT) {
-                // The form may have changed since the keyboard opened.
-                if (isFocused && nextField()?.requestFocus() != true) restart()
+            val oneLine = form?.let { it.lines == 1 || it.hidden } ?: true
+            val isNext = action == EditorInfo.IME_ACTION_NEXT ||
+                (action == EditorInfo.IME_NULL && oneLine && (form?.enter == 1 || (form?.enter == 0 && nextField() != null)))
+            if (isNext) {
+                // A real keyboard sends the key twice, down and up.
+                if (event == null || event.action == KeyEvent.ACTION_DOWN) {
+                    // The form may have changed since the keyboard opened.
+                    if (isFocused && nextField()?.requestFocus() != true) restart()
+                }
                 return@setOnEditorActionListener true
             }
-            val oneLine = form?.let { it.lines == 1 || it.hidden } ?: true
             // A real keyboard sends the key twice, down and up.
             if (oneLine && (event == null || event.action == KeyEvent.ACTION_DOWN)) node?.let(screen.events::submit)
             oneLine
