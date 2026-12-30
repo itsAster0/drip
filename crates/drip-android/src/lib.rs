@@ -303,18 +303,21 @@ extern "system" fn Java_drip_engine_Updates_piece(
     });
 }
 
-/// The server has sent everything, or it hasn't the file. `wants` hears what comes next.
+/// The server has sent everything (`status = 1`), hasn't the file (`0`), or answered `304` (`2`). `wants` hears what comes next.
 #[unsafe(no_mangle)]
 extern "system" fn Java_drip_engine_Updates_came(
     env: Env,
     this: Object,
     place: Object,
     look: i64,
-    there: u8,
+    status: i32,
+    etag: Object,
 ) {
     guard(env, || {
-        // As Java writes a `Boolean`.
-        let wants = updates::came(&folder(env.read_all(place)?)?, look, there != 0)?;
+        let etag = env.read_all(etag)?;
+        let etag = str::from_utf8(&etag).map_err(|_| "an etag that isn't text")?;
+        let etag = (!etag.is_empty()).then_some(etag);
+        let wants = updates::came(&folder(env.read_all(place)?)?, look, status, etag)?;
         env.wants(this, &wants)
     });
 }

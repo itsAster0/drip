@@ -1,8 +1,8 @@
 //! Reclaims old unreferenced module files from a store without breaking any app, channel or build.
 //!
-//! Only `files/<sha256>` entries that no app needs and whose modification date is older than
-//! `max(older_than, GRACE)` are removed. Logs, `state`, `papers/`, `sessions/`, `counts/` and
-//! `damaged/` are never deleted.
+//! Only `files/<sha256>` and its paired `files/<sha256>.gz` entries that no app needs and whose
+//! modification date is older than `max(older_than, GRACE)` are removed. Logs, `state`, `papers/`,
+//! `sessions/`, `counts/` and `damaged/` are never deleted.
 //!
 //! The pin set is worked out over all apps in `apps/` before the first file is removed. If any
 //! app, log entry, state file, paper, list or file entry cannot be read or understood, `prune`
@@ -45,11 +45,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use drip_engine::release::{List, MAX_SIGNATURE, Name, sha256};
+use drip_engine::release::{List, MAX_SIGNATURE, Name, file_path, packed_file_path, sha256};
 use drip_release::{BackTo, Went};
 
 use crate::state::{Book, State, is_app};
-use crate::store::Store;
+use crate::store::{Meta, Store};
 
 /// Default number of newest distinct code releases kept per app.
 pub const DEFAULT_KEEP: usize = 10;
@@ -80,11 +80,14 @@ impl Default for PruneOptions {
     }
 }
 
-/// One file chosen for deletion by [`plan`].
+/// One module (plain file, packed `.gz`, or both) chosen for deletion by [`plan`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Candidate {
     pub name: Name,
+    /// Plain `files/<sha256>`, or `files/<sha256>.gz` when only the packed copy exists.
     pub path: String,
+    /// Paired `files/<sha256>.gz` when both plain and packed copies exist.
+    pub packed: Option<String>,
     pub size: u64,
 }
 
@@ -140,28 +143,53 @@ pub fn plan(store: &dyn Store, options: PruneOptions, now: u64) -> Result<PruneP
     let entries = store
         .list_meta("files")
         .map_err(|error| at("files", error))?;
+    let mut grouped: BTreeMap<Name, (Option<Meta>, Option<Meta>)> = BTreeMap::new();
+    for (name, meta) in entries {
+        let Some((hash, is_packed)) = parse_file_entry(&name) else {
+            return Err(format!(
+                "Unrecognized file `files/{name}`; refusing to prune"
+            ));
+        };
+        let pair = grouped.entry(hash).or_default();
+        if is_packed {
+            pair.1 = Some(meta);
+        } else {
+            pair.0 = Some(meta);
+        }
+    }
     let mut kept_files = 0usize;
     let mut kept_bytes = 0u64;
     let mut recent_files = 0usize;
     let mut recent_bytes = 0u64;
     let mut remove = vec![];
-    for (name, meta) in entries {
-        let Some(hash) = Name::read(&name) else {
-            return Err(format!(
-                "Unrecognized file `files/{name}`; refusing to prune"
-            ));
+    for (hash, (plain, packed)) in grouped {
+        let size = plain
+            .map_or(0, |it| it.size)
+            .saturating_add(packed.map_or(0, |it| it.size));
+        // Plain and `.gz` stay and go together: if either is within `grace`, spare both.
+        let newest = match (plain, packed) {
+            (Some(a), Some(b)) => a.modified.max(b.modified),
+            (Some(a), None) | (None, Some(a)) => a.modified,
+            (None, None) => continue,
         };
         if pinned.contains(&hash) {
             kept_files += 1;
-            kept_bytes = kept_bytes.saturating_add(meta.size);
-        } else if now.saturating_sub(meta.modified) < grace {
+            kept_bytes = kept_bytes.saturating_add(size);
+        } else if now.saturating_sub(newest) < grace {
             recent_files += 1;
-            recent_bytes = recent_bytes.saturating_add(meta.size);
+            recent_bytes = recent_bytes.saturating_add(size);
         } else {
+            let (path, packed_path) = match (plain, packed) {
+                (Some(_), Some(_)) => (file_path(hash), Some(packed_file_path(hash))),
+                (Some(_), None) => (file_path(hash), None),
+                (None, Some(_)) => (packed_file_path(hash), None),
+                (None, None) => continue,
+            };
             remove.push(Candidate {
                 name: hash,
-                path: format!("files/{name}"),
-                size: meta.size,
+                path,
+                packed: packed_path,
+                size,
             });
         }
     }
@@ -189,23 +217,37 @@ pub fn apply(
     let mut done = PruneDone::default();
     let mut removed_hashes = BTreeSet::new();
     for candidate in &plan.remove {
-        let Some(meta) = store
-            .meta(&candidate.path)
-            .map_err(|error| at(&candidate.path, error))?
-        else {
-            continue;
+        let packed_meta = match &candidate.packed {
+            Some(path) => store.meta(path).map_err(|error| at(path, error))?,
+            None => None,
         };
+        let plain_meta = store
+            .meta(&candidate.path)
+            .map_err(|error| at(&candidate.path, error))?;
+        if plain_meta.is_none() && packed_meta.is_none() {
+            continue;
+        }
         let current = now();
-        if current.saturating_sub(meta.modified) < plan.grace {
+        let is_recent = |meta: Meta| current.saturating_sub(meta.modified) < plan.grace;
+        if plain_meta.is_some_and(is_recent) || packed_meta.is_some_and(is_recent) {
             done.spared += 1;
             continue;
         }
-        store
-            .remove(&candidate.path)
-            .map_err(|error| at(&candidate.path, error))?;
+        // Remove `.gz` before the plain file so a power loss mid-way never leaves only `.gz`.
+        let mut freed = 0u64;
+        if let (Some(path), Some(meta)) = (&candidate.packed, packed_meta) {
+            store.remove(path).map_err(|error| at(path, error))?;
+            freed = freed.saturating_add(meta.size);
+        }
+        if let Some(meta) = plain_meta {
+            store
+                .remove(&candidate.path)
+                .map_err(|error| at(&candidate.path, error))?;
+            freed = freed.saturating_add(meta.size);
+        }
         removed_hashes.insert(candidate.name);
         done.removed += 1;
-        done.freed_bytes = done.freed_bytes.saturating_add(meta.size);
+        done.freed_bytes = done.freed_bytes.saturating_add(freed);
     }
     if !removed_hashes.is_empty() {
         verify_after_remove(store, plan.options, now(), &removed_hashes)?;
@@ -514,6 +556,14 @@ fn append_entry(book: &mut Option<Book>, app: &str, path: &str, text: &str) -> R
         }
     }
     Ok(())
+}
+
+fn parse_file_entry(name: &str) -> Option<(Name, bool)> {
+    if let Some(stem) = name.strip_suffix(".gz") {
+        Name::read(stem).map(|hash| (hash, true))
+    } else {
+        Name::read(name).map(|hash| (hash, false))
+    }
 }
 
 fn at(path: &str, error: std::io::Error) -> String {

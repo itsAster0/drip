@@ -1,58 +1,20 @@
-//! Files for phones, packed with `gzip`. Like `curl` it's a program of its own that every computer has, so the server needs no crate for it.
+//! Files for phones, packed once with `gzip`. Like `curl` it's a program of its own that every computer has, so the server needs no crate.
 
-use std::io::{self, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, PoisonError};
 use std::thread;
 
-/// So many files stay packed in memory: the newest release for each kind of app build, and a few before it.
-const KEPT: usize = 8;
-
-/// What was packed, by the name of the file, which is the hash of what is in it. `None` is one that isn't smaller or couldn't be packed, so
-/// nobody tries it again.
-#[derive(Default)]
-pub struct Packed(Mutex<Vec<(String, Option<Vec<u8>>)>>);
-
-impl Packed {
-    /// The packed file. `read` gives the plain one, and is only asked for one that isn't kept. `told` hears why it can't be packed.
-    ///
-    /// Those who come at the same time wait here, so a new release is packed once and not for each phone.
-    pub fn get<E>(
-        &self,
-        name: &str,
-        read: impl FnOnce() -> Result<Vec<u8>, E>,
-        told: impl FnOnce(&str),
-    ) -> Result<Result<Vec<u8>, Vec<u8>>, E> {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(at) = kept.iter().position(|it| it.0 == name) {
-            let one = kept.remove(at);
-            let packed = one.1.clone();
-            kept.push(one);
-            drop(kept);
-            return match packed {
-                Some(packed) => Ok(Ok(packed)),
-                None => read().map(Err),
-            };
-        }
-        let plain = read()?;
-        let packed = match gzip(&plain) {
-            Ok(packed) => Some(packed).filter(|it| it.len() < plain.len()),
-            Err(why) => {
-                told(&format!("`gzip` didn't pack files/{name}: {why}"));
-                None
-            }
-        };
-        if kept.len() == KEPT {
-            kept.remove(0);
-        }
-        kept.push((name.into(), packed.clone()));
-        Ok(packed.ok_or(plain))
-    }
+/// Packs `plain` with `gzip -9 -n -c` (`-n` omits filename and timestamp for reproducible bytes).
+/// Returns `Ok(None)` when packing does not make the file smaller.
+pub fn pack(plain: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    let packed = gzip(plain)?;
+    Ok((packed.len() < plain.len()).then_some(packed))
 }
 
-fn gzip(plain: &[u8]) -> io::Result<Vec<u8>> {
+/// Compresses `plain` with `gzip -9 -n -c`.
+pub fn gzip(plain: &[u8]) -> io::Result<Vec<u8>> {
     let mut child = Command::new("gzip")
-        .args(["-9", "-c"])
+        .args(["-9", "-n", "-c"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -72,4 +34,62 @@ fn gzip(plain: &[u8]) -> io::Result<Vec<u8>> {
         return Err(io::Error::other(ended.to_string()));
     }
     Ok(packed)
+}
+
+/// Unpacks `packed` with `gzip -d -c`, refusing any output larger than `most` bytes.
+pub fn gunzip(packed: &[u8], most: usize) -> io::Result<Vec<u8>> {
+    let mut child = Command::new("gzip")
+        .args(["-d", "-c"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut input = child.stdin.take().expect("it was asked for");
+    let output = child.stdout.take().expect("it was asked for");
+    let mut plain = vec![];
+    let (written, read) = thread::scope(|scope| {
+        let written = scope.spawn(move || input.write_all(packed));
+        let mut bounded = output.take(most as u64 + 1);
+        let read = bounded.read_to_end(&mut plain);
+        drop(bounded);
+        if plain.len() > most {
+            let _ = child.kill();
+        }
+        (written.join().expect("writing doesn't panic"), read)
+    });
+    let ended = child.wait()?;
+    read?;
+    if plain.len() > most {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "unpacked file exceeds size limit",
+        ));
+    }
+    if !ended.success() {
+        return Err(io::Error::new(ErrorKind::InvalidData, ended.to_string()));
+    }
+    written?;
+    Ok(plain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gzip_is_reproducible_and_gunzip_enforces_limit() {
+        let plain = b"drip module bytes ".repeat(200);
+        let first = pack(&plain).unwrap().unwrap();
+        let second = pack(&plain).unwrap().unwrap();
+        assert_eq!(first, second, "-n must omit timestamp and filename");
+        assert!(first.len() < plain.len());
+        assert_eq!(gunzip(&first, plain.len()).unwrap(), plain);
+        // One byte over the limit must fail without reading more.
+        let err = gunzip(&first, plain.len() - 1).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
+        // Corrupt bytes fail cleanly.
+        assert!(gunzip(b"not gzip", 1024).is_err());
+        // Tiny incompressible input returns None from `pack`.
+        assert_eq!(pack(b"ab").unwrap(), None);
+    }
 }

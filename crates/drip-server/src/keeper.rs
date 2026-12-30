@@ -10,9 +10,12 @@ use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use drip_engine::release::{Key, MAX_FILE, Name, Verify, encode_next, file_path, sha256};
+use drip_engine::release::{
+    Key, MAX_FILE, Name, Verify, encode_next, file_path, packed_file_path, sha256,
+};
 use drip_release::{Refused, take};
 
+use crate::pack;
 use crate::state::{Book, Change, Entry, Landed, Rollout, State, is_app};
 use crate::store::{Dated, Store};
 
@@ -452,6 +455,52 @@ impl Keeper {
         modified.is_none_or(|at| (self.now)().saturating_sub(at) >= REFRESH_AFTER)
     }
 
+    /// Writes `files/<name>.gz` once when packing makes `plain` smaller.
+    /// A missing `gzip` binary or incompressible module leaves the plain file alone without error.
+    fn put_packed(&self, name: Name, plain: &[u8]) -> Result<()> {
+        let packed = match pack::pack(plain) {
+            Ok(Some(packed)) => packed,
+            Ok(None) => return Ok(()),
+            Err(why) => {
+                (self.tell)(&format!("`gzip` didn't pack files/{name}: {why}"));
+                return Ok(());
+            }
+        };
+        let path = packed_file_path(name);
+        if self.store.create(&path, &packed)? {
+            return Ok(());
+        }
+        match self.store.read_dated(&path)? {
+            None => {
+                self.store.create(&path, &packed)?;
+                Ok(())
+            }
+            Some((existing, modified)) => {
+                let good = pack::gunzip(&existing, MAX_FILE as usize)
+                    .ok()
+                    .is_some_and(|unpacked| sha256(&unpacked) == name);
+                if !good {
+                    self.right(&path, &packed)
+                } else if self.is_stale(modified) {
+                    self.store.touch(&path, &existing).map_err(touch_failed)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    /// Refreshes `files/<name>.gz`'s date together with its plain file when present and stale.
+    fn touch_packed(&self, name: Name) -> Result<()> {
+        let path = packed_file_path(name);
+        if let Some((packed, modified)) = self.store.read_dated(&path)?
+            && self.is_stale(modified)
+        {
+            self.store.touch(&path, &packed).map_err(touch_failed)?;
+        }
+        Ok(())
+    }
+
     /// Keeps a part, before the release that it belongs to. A damaged one gets right again this way.
     pub fn put(&self, app: &str, part: Part, bytes: &[u8]) -> Result<()> {
         if bytes.len() > MAX_FILE as usize || sha256(bytes) != part.name() {
@@ -460,14 +509,26 @@ impl Keeper {
         }
         let path = part.path(app);
         if self.store.create(&path, bytes)? {
+            if let Part::File(name) = part {
+                self.put_packed(name, bytes)?;
+            }
             return Ok(());
         }
         match self.part_dated(app, part) {
-            Err(Trouble::Damaged(_)) => self.right(&path, bytes),
+            Err(Trouble::Damaged(_)) => {
+                self.right(&path, bytes)?;
+                if let Part::File(name) = part {
+                    self.put_packed(name, bytes)?;
+                }
+                Ok(())
+            }
             Ok((_, modified)) => {
                 // Refresh the date of an existing module only when it is at least 12 hours old.
-                if matches!(part, Part::File(_)) && self.is_stale(modified) {
-                    self.store.touch(&path, bytes).map_err(touch_failed)?;
+                if let Part::File(name) = part {
+                    if self.is_stale(modified) {
+                        self.store.touch(&path, bytes).map_err(touch_failed)?;
+                    }
+                    self.put_packed(name, bytes)?;
                 }
                 Ok(())
             }
@@ -481,18 +542,43 @@ impl Keeper {
         let mut out = vec![];
         for some in parts.chunks(AT_ONCE) {
             let there = self.parts_dated(app, some)?;
+            let mut present_files = vec![];
             for (part, got) in some.iter().zip(there) {
                 match got {
                     Ok((bytes, modified)) => {
                         // A release that reuses an old module won't PUT it again; give it a fresh
                         // date here when it is at least 12 hours old so a concurrent `prune` spares it.
-                        if matches!(part, Part::File(_)) && self.is_stale(modified) {
-                            self.store
-                                .touch(&part.path(app), &bytes)
-                                .map_err(touch_failed)?;
+                        if let Part::File(name) = *part {
+                            if self.is_stale(modified) {
+                                self.store
+                                    .touch(&part.path(app), &bytes)
+                                    .map_err(touch_failed)?;
+                            }
+                            present_files.push(name);
                         }
                     }
                     Err(_) => out.push(*part),
+                }
+            }
+            if !present_files.is_empty() {
+                let gz_paths: Vec<String> = present_files
+                    .iter()
+                    .map(|name| packed_file_path(*name))
+                    .collect();
+                let gz_all = self.store.read_all_dated(&gz_paths)?;
+                for ((name, gz_path), got) in present_files.into_iter().zip(gz_paths).zip(gz_all) {
+                    let Some((packed, modified)) = got else {
+                        // A plain file alone (incompressible or no `gzip`) is not missing.
+                        continue;
+                    };
+                    let good = pack::gunzip(&packed, MAX_FILE as usize)
+                        .ok()
+                        .is_some_and(|unpacked| sha256(&unpacked) == name);
+                    if !good {
+                        out.push(Part::File(name));
+                    } else if self.is_stale(modified) {
+                        self.store.touch(&gz_path, &packed).map_err(touch_failed)?;
+                    }
                 }
             }
         }
@@ -590,18 +676,24 @@ impl Keeper {
             };
             // Also refresh the date right before the log entry is written if it is still at least
             // 12 hours old (for example, if `lacks` ran long ago or was skipped).
-            if touched.borrow_mut().insert(name)
-                && self.is_stale(modified)
-                && let Err(error) = self.store.touch(&Part::File(name).path(app), &bytes)
-            {
-                let wrapped = io::Error::new(
-                    error.kind(),
-                    format!("could not refresh module date before release: {error}"),
-                );
-                let text =
-                    Trouble::Disk(io::Error::new(wrapped.kind(), wrapped.to_string())).to_string();
-                *disk.borrow_mut() = Some(wrapped);
-                return Err(text);
+            if touched.borrow_mut().insert(name) && self.is_stale(modified) {
+                if let Err(error) = self.store.touch(&Part::File(name).path(app), &bytes) {
+                    let wrapped = io::Error::new(
+                        error.kind(),
+                        format!("could not refresh module date before release: {error}"),
+                    );
+                    let text = Trouble::Disk(io::Error::new(wrapped.kind(), wrapped.to_string()))
+                        .to_string();
+                    *disk.borrow_mut() = Some(wrapped);
+                    return Err(text);
+                }
+                if let Err(why) = self.touch_packed(name) {
+                    let text = why.to_string();
+                    if let Trouble::Disk(error) = why {
+                        *disk.borrow_mut() = Some(error);
+                    }
+                    return Err(text);
+                }
             }
             Ok(bytes)
         };

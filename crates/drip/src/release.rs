@@ -28,7 +28,8 @@ use drip_compiler::native::{done, phones};
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id, opens};
 use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
 use drip_engine::release::{
-    Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
+    Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path,
+    packed_file_path, sha256,
 };
 use drip_release::{
     About, BackTo, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, class_in,
@@ -1529,11 +1530,21 @@ impl Kept {
 
     /// The next app build takes the place of the one in `app`. Its modules go to those for the server, or nobody could go back to them.
     fn keep_modules(&self) -> Result<()> {
+        let server = self.folder.join("server");
         for path in native::files_in(&self.folder.join("app/files")).map_err(one)? {
-            let to = self.folder.join("server/files");
-            let to = to.join(path.file_name().unwrap_or_default());
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            let to = server.join("files").join(name);
+            let bytes = read(&path)?;
             if !to.exists() {
-                write(&to, &read(&path)?)?;
+                write(&to, &bytes)?;
+            }
+            if let Some(hash) = name.to_str().and_then(Name::read) {
+                let gz = server.join(packed_file_path(hash));
+                if !gz.exists() {
+                    write_packed(&server, hash, &bytes)?;
+                }
             }
         }
         Ok(())
@@ -1609,6 +1620,9 @@ pub fn serve(
     let server = folder.join("server");
     for release in releases {
         write_modules(&server, release)?;
+        for (name, bytes) in &release.modules {
+            write_packed(&server, *name, bytes)?;
+        }
     }
     for release in signed {
         for turn in turns.clone() {
@@ -1746,6 +1760,15 @@ fn bytes_of(list: &List) -> Result<Vec<u8>> {
 fn write_modules(folder: &Path, release: &Release) -> Result<()> {
     let mut modules = release.modules.iter();
     modules.try_for_each(|(name, bytes)| write(&folder.join(file_path(*name)), bytes))
+}
+
+/// Writes `files/<sha256>.gz` beside the plain module when `gzip` makes it smaller.
+/// If `gzip` is absent or does not shrink the module, leaves only the plain file.
+fn write_packed(folder: &Path, name: Name, plain: &[u8]) -> Result<()> {
+    if let Ok(Some(packed)) = drip_server::pack::pack(plain) {
+        write(&folder.join(packed_file_path(name)), &packed)?;
+    }
+    Ok(())
 }
 
 pub fn at(path: &Path, error: std::io::Error) -> Vec<String> {

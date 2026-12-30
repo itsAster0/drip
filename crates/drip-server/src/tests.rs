@@ -1147,29 +1147,39 @@ impl Phone {
             let path = format!("GET /{}", want.path);
             let (status, all) = real.ask(&path, "", b"");
             let next = if status == 404 {
-                assert!(!want.path.starts_with("files/"));
+                assert!(
+                    !want.path.starts_with("files/") || want.path.ends_with(".gz"),
+                    "unexpected 404 for {}",
+                    want.path
+                );
                 download.missing(releases)
             } else {
                 assert_eq!(status, 200);
-                let half = all.len() / 2;
-                if want.path.starts_with("files/") {
-                    // The first half, and then the rest with `Range`.
-                    download.piece(releases, 0, &all[..half]).unwrap();
+                if let Some(plain_path) = want.path.strip_suffix(".gz") {
+                    // Pre-packed `.gz` comes raw (unpacked here) and is smaller than the plain file.
+                    let plain = unpacked(&all);
+                    assert!(all.len() < plain.len());
+                    let plain_get = format!("GET /{plain_path}");
+                    let (status, plain_server) = real.ask(&plain_get, "", b"");
+                    assert_eq!((status, &plain_server), (200, &plain));
+                    let half = plain.len() / 2;
+                    // The first half, and then the rest with `Range` on the plain path.
+                    download.piece(releases, 0, &plain[..half]).unwrap();
                     let range = format!("Range: bytes={half}-\r\n");
-                    let (status, rest) = real.ask(&path, &range, b"");
-                    assert_eq!((status, &rest[..]), (206, &all[half..]));
+                    let (status, rest) = real.ask(&plain_get, &range, b"");
+                    assert_eq!((status, &rest[..]), (206, &plain[half..]));
                     let gzip = "Accept-Encoding: gzip\r\n";
-                    let (status, packed) = real.ask(&path, gzip, b"");
-                    assert_eq!((status, unpacked(&packed)), (200, all.clone()));
-                    assert!(packed.len() < all.len());
+                    let (status, packed) = real.ask(&plain_get, gzip, b"");
+                    assert_eq!((status, unpacked(&packed)), (200, plain.clone()));
+                    assert!(packed.len() < plain.len());
                     // The rest of a file is never packed, whatever somebody takes.
-                    let (status, rest) = real.ask(&path, &format!("{gzip}{range}"), b"");
-                    assert_eq!((status, &rest[..]), (206, &all[half..]));
+                    let (status, rest) = real.ask(&plain_get, &format!("{gzip}{range}"), b"");
+                    assert_eq!((status, &rest[..]), (206, &plain[half..]));
                     download.piece(releases, half as u64, &rest).unwrap();
                 } else {
                     download.piece(releases, 0, &all).unwrap();
                 }
-                download.ended(releases)
+                download.ended(releases, None)
             };
             match next.unwrap() {
                 Next::Get(next) => want = next,
@@ -2490,4 +2500,222 @@ fn the_server_keeps_the_list_for_each_drip() {
         .expect("the newer one has its list");
     assert_eq!(new_served, r4_signed);
     assert_eq!(List::for_phone(&new_served[4 + 3..]).unwrap().number, 4);
+}
+
+#[test]
+fn put_writes_prepacked_gz_with_immutable_cache_in_bucket() {
+    use crate::s3::{Fake, bucket, is_real};
+    if is_real() {
+        return;
+    }
+    let fake = Fake::new();
+    let real = real("prepacked-bucket", |settings| {
+        let lines = bucket(&fake, &settings.home, "prepacked");
+        std::fs::write(settings.home.join("settings"), lines).unwrap();
+        let read = Settings::read(&settings.home).unwrap();
+        settings.bucket = read.bucket;
+    });
+    real.add();
+    let parcel = real.dev.release(&real.state(), 1, 1);
+    let file = parcel.list.files[0].name;
+    let plain = parcel.parts[&Part::File(file)].clone();
+    assert_eq!(real.send(&parcel), (200, String::new()));
+
+    // Bucket holds both plain `files/<sha>` and pre-packed `files/<sha>.gz` with immutable cache and no Content-Encoding.
+    let (gz_key, gz_headers) = {
+        let headers = fake.put_headers.lock().unwrap();
+        let key = headers
+            .keys()
+            .find(|key| key.ends_with(&format!("/files/{file}.gz")))
+            .expect("bucket must receive files/<sha>.gz")
+            .clone();
+        (key.clone(), headers[&key].clone())
+    };
+    assert_eq!(
+        gz_headers.get("cache-control").map(String::as_str),
+        Some("public, max-age=31536000, immutable")
+    );
+    assert_eq!(
+        gz_headers.get("content-type").map(String::as_str),
+        Some("application/octet-stream")
+    );
+    assert!(
+        !gz_headers.contains_key("content-encoding"),
+        "S3/CDNs must not get Content-Encoding on .gz: {gz_headers:?}"
+    );
+    let stored_gz = fake.files.lock().unwrap()[&gz_key].0.clone();
+    assert!(stored_gz.len() < plain.len());
+    assert_eq!(unpacked(&stored_gz), plain);
+
+    // Serving `GET /files/<sha>.gz` returns raw `.gz` with immutable cache and NO `Content-Encoding: gzip`.
+    let req =
+        format!("GET /files/{file}.gz HTTP/1.1\r\nHost: x\r\nAccept-Encoding: identity\r\n\r\n");
+    let mut stream = TcpStream::connect(real.running.address).unwrap();
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head_text = std::str::from_utf8(&response[..split]).unwrap();
+    let body = &response[split + 4..];
+    assert!(head_text.starts_with("HTTP/1.1 200 OK\r\n"), "{head_text}");
+    assert!(
+        head_text.contains("Cache-Control: public, max-age=31536000, immutable\r\n"),
+        "{head_text}"
+    );
+    assert!(
+        !head_text.to_ascii_lowercase().contains("content-encoding:"),
+        "must not emit Content-Encoding on .gz URL: {head_text}"
+    );
+    assert_eq!(body, stored_gz.as_slice());
+
+    // Removing `.gz` from the store causes `GET /files/<sha>.gz` to return 404 (never packs on the fly)
+    // and `GET /files/<sha>` with `Accept-Encoding: gzip` to fall back to plain without packing on the fly.
+    fake.files.lock().unwrap().remove(&gz_key);
+    assert_eq!(real.ask(&format!("GET /files/{file}.gz"), "", b"").0, 404);
+    let (status, got_plain) = real.ask(
+        &format!("GET /files/{file}"),
+        "Accept-Encoding: gzip\r\n",
+        b"",
+    );
+    assert_eq!((status, got_plain), (200, plain));
+    assert!(
+        !fake.files.lock().unwrap().contains_key(&gz_key),
+        "request must never pack or write .gz on the fly"
+    );
+}
+
+#[test]
+fn etag_and_if_none_match_return_304_for_a_list_only() {
+    let real = real("etag-304", |_| {});
+    real.add();
+    let p1 = real.dev.release(&real.state(), 1, 1);
+    assert_eq!(real.send(&p1), (200, String::new()));
+    let p2 = real.dev.release(&real.state(), 2, 2);
+    assert_eq!(real.send(&p2), (200, String::new()));
+
+    // Put release 3 on `.next` at 10% so `.next` exists alongside `.list`.
+    let ask = |change: Change| {
+        let asked = shown_ask(real.book().count(), &change);
+        let what = format!("POST /api/{APP}/changes");
+        assert_eq!(real.text(&what, &real.owner(), asked.as_bytes()).0, 200);
+    };
+    ask(Change::New {
+        channel: "main".into(),
+        shares: Shares::read("10").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+    });
+    let p3 = real.dev.release(&real.state(), 3, 3);
+    assert_eq!(real.send(&p3), (200, String::new()));
+
+    let short = can(&real.dev.key).short_name();
+    let raw_get = |path: &str, extra: &str| -> (u16, String, Vec<u8>) {
+        let req = format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+        let mut stream = TcpStream::connect(real.running.address).unwrap();
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = std::str::from_utf8(&response[..split]).unwrap().to_string();
+        let status: u16 = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        (status, head, response[split + 4..].to_vec())
+    };
+
+    // 1. `.list` returns 200 with quoted SHA-256 ETag.
+    let list_path = format!("/{APP}/main/{short}/0.list");
+    let (status, head, body) = raw_get(&list_path, "");
+    let expected_etag = format!("\"{}\"", sha256(&body));
+    assert_eq!(status, 200);
+    assert!(
+        head.contains(&format!("ETag: {expected_etag}\r\n")),
+        "{head}"
+    );
+
+    // 2. Matching `If-None-Match` (strong or weak `W/`) returns 304 Not Modified with empty body.
+    for inm in [expected_etag.clone(), format!("W/{expected_etag}")] {
+        let (status, head, body) = raw_get(&list_path, &format!("If-None-Match: {inm}\r\n"));
+        assert_eq!(status, 304, "{head}");
+        assert!(body.is_empty(), "304 must have empty body");
+        assert!(
+            head.lines()
+                .any(|line| line == format!("ETag: {expected_etag}")),
+            "{head}"
+        );
+        assert!(
+            head.lines().any(|line| line == "Cache-Control: no-cache"),
+            "{head}"
+        );
+    }
+
+    // 3. Stale `If-None-Match` returns 200 with full body.
+    let stale = format!("\"{}\"", "0".repeat(64));
+    let (status, _, body2) = raw_get(&list_path, &format!("If-None-Match: {stale}\r\n"));
+    assert_eq!((status, body2), (200, body.clone()));
+
+    // 4. `.next` NEVER emits an ETag and NEVER returns 304, even with matching SHA-256.
+    let next_path = format!("/{APP}/main/{short}/0.next");
+    let (status, head, next_body) = raw_get(&next_path, "");
+    assert_eq!(status, 200);
+    assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");
+    let next_etag = format!("\"{}\"", sha256(&next_body));
+    let (status, head, next_body2) =
+        raw_get(&next_path, &format!("If-None-Match: {next_etag}\r\n"));
+    assert_eq!((status, next_body2), (200, next_body));
+    assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");
+
+    // 5. `/<app>/switches` NEVER emits an ETag and NEVER returns 304.
+    let sw_path = format!("/{APP}/switches");
+    let (status, head, sw_body) = raw_get(&sw_path, "");
+    assert_eq!(status, 200);
+    assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");
+    let sw_etag = format!("\"{}\"", sha256(&sw_body));
+    let (status, _, sw_body2) = raw_get(&sw_path, &format!("If-None-Match: {sw_etag}\r\n"));
+    assert_eq!((status, sw_body2), (200, sw_body));
+
+    // 6. When release 3 promotes to 100% on `.list`, the old ETag gets 200 with the new list!
+    ask(Change::Share {
+        channel: "main".into(),
+        shares: Shares::read("100").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    });
+    let (status, head, new_body) =
+        raw_get(&list_path, &format!("If-None-Match: {expected_etag}\r\n"));
+    assert_eq!(status, 200);
+    assert_ne!(new_body, body);
+    let new_etag = format!("\"{}\"", sha256(&new_body));
+    assert!(head.contains(&format!("ETag: {new_etag}\r\n")), "{head}");
+}
+
+#[test]
+fn malformed_or_duplicate_if_none_match_is_refused() {
+    let real = real("bad-inm", |_| {});
+    real.add();
+    let p1 = real.dev.release(&real.state(), 1, 1);
+    assert_eq!(real.send(&p1), (200, String::new()));
+    let p2 = real.dev.release(&real.state(), 2, 2);
+    assert_eq!(real.send(&p2), (200, String::new()));
+    let short = can(&real.dev.key).short_name();
+    let list_path = format!("/{APP}/main/{short}/0.list");
+
+    let too_long = format!("If-None-Match: \"{}\"\r\n", "a".repeat(260));
+    for bad in [
+        "If-None-Match: \"a\"\r\nIf-None-Match: \"b\"\r\n",
+        "If-None-Match:\r\n",
+        "If-None-Match: not-quoted\r\n",
+        "If-None-Match: \"bad\x01tag\"\r\n",
+        &too_long,
+    ] {
+        let req = format!("GET {list_path} HTTP/1.1\r\nHost: x\r\n{bad}\r\n");
+        assert_eq!(real.raw(req.as_bytes()).0, 400, "{bad}");
+    }
 }

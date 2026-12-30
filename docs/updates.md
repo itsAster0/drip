@@ -1058,7 +1058,7 @@ Structured in four phases so at most **two people** work in parallel without tou
 After phase 4 come `C`, `A`, `B` and `D`, in that order.
 
 - [x] 1. Crashes told apart, and a rollback after the first 10 seconds
-- [ ] 2. Packed files that lie ready, and an answer that nothing changed
+- [x] 2. Packed files that lie ready, and an answer that nothing changed
 - [ ] 3. Back to the version in the app, and a way back signed in advance
   - Done: `to_app` in `DREL` v4, phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, `--inside` tracking in `release/builds/<n>.inside`, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
   - Waits for the owner's decision: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
