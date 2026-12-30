@@ -33,6 +33,7 @@ internal class Want(
     val here: Long = 0,
     val all: Long = 0,
     val spare: Boolean = false,
+    val previewList: Boolean = false,
     val etag: String? = null,
 )
 
@@ -202,9 +203,10 @@ class Updates(
         want = if (kind == 1) {
             val (from, most, here, all) = List(4) { bytes.getLong() }
             val spare = bytes.get().toInt() == 1
+            val previewList = bytes.get().toInt() == 1
             val path = bytes.text()
             val etag = bytes.text().ifEmpty { null }
-            Want(path, from, most, here, all, spare, etag)
+            Want(path, from, most, here, all, spare, previewList, etag)
         } else {
             null
         }

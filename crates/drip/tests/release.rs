@@ -2245,10 +2245,29 @@ test "who joins a channel stays in it" {
     Updates.join("beta")
   }
   check(Updates.channel() == "beta")
+  Updates.join("preview/login-fix")
+  check(Updates.channel() == "preview/login-fix")
+  Updates.join("preview/../bad")
+  check(Updates.channel() == "preview/login-fix")
   Updates.join(nil)
-  check(Updates.channel() == nil && calls(Updates.join) == 1)
+  check(Updates.channel() == nil && calls(Updates.join) == 3)
   answer(Updates.channel, "nightly")
   check(Updates.channel() == "nightly")
+}
+
+test "local group stays across starts and ignores bad names" {
+  earlier {
+    check(Updates.group() == nil)
+    Updates.set_group("QA")
+  }
+  check(Updates.group() == "qa")
+  Updates.set_group("Not a group")
+  Updates.set_group("a/b")
+  check(Updates.group() == "qa")
+  Updates.set_group(nil)
+  check(Updates.group() == nil && calls(Updates.set_group) == 3)
+  answer(Updates.group, "staff")
+  check(Updates.group() == "staff")
 }
 
 test "answered check and changed events drive the screen" {

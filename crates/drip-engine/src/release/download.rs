@@ -2,7 +2,7 @@
 //! asks for them. A script has no part in it: a broken one must not be able to stop its own repair.
 
 use super::etags::{Etags, matching_hash};
-use super::rule::{Facts, NEXT_HEAD, decode_next};
+use super::rule::{Facts, NEXT_HEAD, decode_next, preview_slug};
 use super::store::Offer;
 use super::{Error, File, MAX_LIST, MAX_SIGNATURE, Name, Releases, sha256};
 
@@ -66,6 +66,8 @@ pub struct Want {
     pub most: u64,
     /// Another list comes after it. So any error that the server answers with only means that it isn't there.
     pub spare: bool,
+    /// True only for the `.list` of a joined preview channel (`preview/<slug>`). Only then does HTTP `410 Gone` end the preview on the phone.
+    pub preview_list: bool,
     /// Cached lowercase hex hash (32-hex MD5 or 64-hex SHA-256) for `If-None-Match` on `.list` only.
     pub etag: Option<String>,
 }
@@ -75,6 +77,8 @@ struct Place {
     path: String,
     /// The first byte says to how many of 100 phones it goes.
     is_share: bool,
+    /// True only for the `.list` of a joined preview channel (`preview/<slug>`).
+    is_preview_list: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -127,17 +131,22 @@ impl Download {
             facts.clone_from(&channels.facts);
             let joined = channels.joined.iter().filter(|it| **it != channels.own);
             for channel in [&channels.own].into_iter().chain(joined) {
+                let is_preview_list = channels.joined.as_deref() == Some(channel.as_str())
+                    && *channel != channels.own
+                    && preview_slug(channel).is_some();
                 let path = format!("{}/{channel}/{list}", releases.app());
                 let next = path.strip_suffix(".list").map(|it| format!("{it}.next"));
                 places.push(Place {
                     path,
                     is_share: false,
+                    is_preview_list,
                 });
                 // The one with a share is the newer one, so it comes before.
                 if let Some(path) = next.filter(|_| !chance.is_empty()) {
                     places.push(Place {
                         path,
                         is_share: true,
+                        is_preview_list: false,
                     });
                 }
             }
@@ -145,6 +154,7 @@ impl Download {
             places.push(Place {
                 path: list,
                 is_share: false,
+                is_preview_list: false,
             });
         }
         let mut download = Download {
@@ -180,6 +190,7 @@ impl Download {
             from: 0,
             most: (MOST + head) as u64,
             spare: self.places.len() > 1,
+            preview_list: place.is_preview_list,
             etag,
         })
     }
@@ -290,7 +301,12 @@ impl Download {
     /// Keeps the list that has come, when it's newer than the best one so far.
     fn compare(&mut self, releases: &mut Releases, etag: Option<&str>) {
         let list = std::mem::take(&mut self.list);
-        let Some(Place { path, is_share }) = self.places.pop() else {
+        let Some(Place {
+            path,
+            is_share,
+            is_preview_list: _,
+        }) = self.places.pop()
+        else {
             return;
         };
         let (share, signed) = if is_share {
@@ -380,6 +396,7 @@ impl Download {
                 from: 0,
                 most: u64::from(file.size),
                 spare: true,
+                preview_list: false,
                 etag: None,
             }));
         }
@@ -389,6 +406,7 @@ impl Download {
             from,
             most: u64::from(file.size) - from,
             spare: false,
+            preview_list: false,
             etag: None,
         }))
     }
@@ -1741,5 +1759,122 @@ mod tests {
             }
             releases = restarted;
         }
+    }
+
+    #[test]
+    fn preview_list_flag_only_marks_joined_preview_list_even_for_app_named_preview() {
+        let mut inside = sample();
+        inside.app = "preview".into();
+        let short = inside.made_for.clone();
+        let (mut releases, _) = start(&Pretend::new(1), inside);
+
+        let walk = |releases: &mut Releases, channels: Channels| -> Vec<(String, bool, bool)> {
+            let (mut download, mut want) = Download::new(releases, Some(&channels));
+            let mut seen = Vec::new();
+            loop {
+                seen.push((want.path.clone(), want.spare, want.preview_list));
+                match download.missing(releases).unwrap() {
+                    Next::Get(next) => want = next,
+                    Next::Nothing | Next::Ready => break,
+                }
+            }
+            seen
+        };
+
+        // App named `preview` on its own `main` channel: never marked as preview_list.
+        let main_only = walk(
+            &mut releases,
+            Channels {
+                own: "main".into(),
+                joined: None,
+                chance: b"x".into(),
+                facts: Facts::default(),
+            },
+        );
+        assert_eq!(
+            main_only,
+            vec![
+                (format!("preview/main/{short}/0.next"), true, false),
+                (format!("preview/main/{short}/0.list"), false, false),
+            ]
+        );
+
+        // Joined regular channel `beta`: never marked as preview_list.
+        let beta = walk(
+            &mut releases,
+            Channels {
+                own: "main".into(),
+                joined: Some("beta".into()),
+                chance: b"x".into(),
+                facts: Facts::default(),
+            },
+        );
+        assert!(beta.iter().all(|(_, _, is_preview)| !is_preview));
+
+        // Joined preview channel `preview/login-fix`: ONLY its `.list` has `preview_list = true`.
+        let preview = walk(
+            &mut releases,
+            Channels {
+                own: "main".into(),
+                joined: Some("preview/login-fix".into()),
+                chance: b"x".into(),
+                facts: Facts::default(),
+            },
+        );
+        assert_eq!(
+            preview,
+            vec![
+                (
+                    format!("preview/preview/login-fix/{short}/0.next"),
+                    true,
+                    false
+                ),
+                (
+                    format!("preview/preview/login-fix/{short}/0.list"),
+                    true,
+                    true
+                ),
+                (format!("preview/main/{short}/0.next"), true, false),
+                (format!("preview/main/{short}/0.list"), false, false),
+            ]
+        );
+
+        // Own channel (even if hypothetically set to preview/foo in Rust) is never marked preview_list.
+        let own_preview = walk(
+            &mut releases,
+            Channels {
+                own: "preview/foo".into(),
+                joined: None,
+                chance: vec![],
+                facts: Facts::default(),
+            },
+        );
+        assert_eq!(
+            own_preview,
+            vec![(format!("preview/preview/foo/{short}/0.list"), false, false)]
+        );
+    }
+
+    #[test]
+    fn local_group_matches_rule_on_main_and_joined_channel() {
+        let (mut server, mut releases) = with_channels(Some("beta"), b"x");
+        let four = release(4, &["four"]);
+        let five = release(5, &["five"]);
+        server.give("main", &four, None);
+        server.give_for(
+            "beta",
+            &five,
+            Some(100),
+            &super::super::Rule::parse("group qa").unwrap(),
+        );
+
+        // Without group: phone skips five on beta.next and gets four from main.list.
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(ready(&releases), Some(4));
+
+        // With group = "qa": phone matches beta.next and gets five.
+        server.channels.as_mut().unwrap().facts.group = "qa".into();
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(ready(&releases), Some(5));
     }
 }

@@ -2641,9 +2641,9 @@ fn preview_channel_expires_at_ttl_and_returns_410() {
     let running = start(server_keeper, logins, settings).unwrap();
     let addr = running.address;
 
-    let get = |path: &str| {
+    let get_with = |path: &str, extra: &str| {
         let mut stream = TcpStream::connect(addr).unwrap();
-        let req = format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
         stream.write_all(req.as_bytes()).unwrap();
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).unwrap();
@@ -2652,10 +2652,21 @@ fn preview_channel_expires_at_ttl_and_returns_410() {
         let status: u16 = head.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, head.to_string(), body.to_string())
     };
+    let get = |path: &str| get_with(path, "");
 
-    // Active preview serves 200 on `.list` and 200 on landing page.
+    // Active preview serves 200 with ETag on `.list` and 200 on landing page.
     let list_url = format!("/{APP}/preview/login-fix/{short}/0.list");
-    assert_eq!(get(&list_url).0, 200);
+    let (list_status, list_head, _) = get(&list_url);
+    assert_eq!(list_status, 200);
+    let etag = list_head
+        .lines()
+        .find_map(|line| line.strip_prefix("ETag: "))
+        .expect("preview .list must include ETag")
+        .to_string();
+    assert_eq!(
+        get_with(&list_url, &format!("If-None-Match: {etag}\r\n")).0,
+        304
+    );
     let (status, head, body) = get(&format!("/{APP}/preview/login-fix"));
     assert_eq!(status, 200);
     assert!(head.contains("Cache-Control: no-store"), "{head}");
@@ -2675,11 +2686,16 @@ fn preview_channel_expires_at_ttl_and_returns_410() {
     let missing_page = get(&format!("/{APP}/preview/never-was"));
     assert_eq!(missing_page.0, 404);
 
-    // Advance past TTL and run tick -> channel expires, files removed, `.list` returns 410 Gone.
+    // Advance past TTL and run tick -> channel expires, files removed, `.list` returns 410 Gone
+    // even when a phone sends its cached `If-None-Match`.
     now.store(NOW + 7 * 86_400 + 1, Ordering::SeqCst);
     keeper.tick().unwrap();
     assert!(!state(&keeper).channels.contains_key("preview/login-fix"));
     assert_eq!(get(&list_url).0, 410);
+    assert_eq!(
+        get_with(&list_url, &format!("If-None-Match: {etag}\r\n")).0,
+        410
+    );
     // Landing page for expired slug returns the EXACT same 404 body as a never-existed slug.
     let expired_page = get(&format!("/{APP}/preview/login-fix"));
     assert_eq!(expired_page.0, 404);

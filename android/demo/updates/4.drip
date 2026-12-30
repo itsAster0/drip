@@ -10,6 +10,7 @@ screen Home() {
 
 fn main() {
   Updates.join("nightly")
+  Updates.set_group("broken")
   taps += 100
   open(Home())
 }

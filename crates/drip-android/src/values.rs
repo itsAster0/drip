@@ -233,6 +233,7 @@ pub fn write_wants(wants: &Wants) -> Vec<u8> {
             out.extend(loaded.to_le_bytes());
             out.extend(total.to_le_bytes());
             out.push(want.spare.into());
+            out.push(want.preview_list.into());
             put_text(&mut out, &want.path);
             put_text(&mut out, want.etag.as_deref().unwrap_or(""));
         }

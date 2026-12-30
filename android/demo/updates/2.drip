@@ -22,6 +22,11 @@ fn channel_now() -> text {
   return "on {joined}"
 }
 
+fn group_now() -> text {
+  let g = Updates.group() else { return "no group" }
+  return "group {g}"
+}
+
 screen Home() {
   if restarting {
     column(pad: .large, gap: 10) { text("Starting new version", .title) }
@@ -45,14 +50,19 @@ screen Home() {
         taps += 1
         session += 1
       }
-      button("Which") { checked = channel_now() }
-      button("Join beta") {
-        Updates.join("beta")
-        checked = channel_now()
+      row(gap: 10) {
+        button("Which") { checked = channel_now() }
+        button("Join beta") {
+          Updates.join("beta")
+          checked = channel_now()
+        }
       }
-      button("Leave beta") {
-        Updates.join(nil)
-        checked = channel_now()
+      row(gap: 10) {
+        button("Leave beta") {
+          Updates.join(nil)
+          checked = channel_now()
+        }
+        button("Group now") { checked = group_now() }
       }
       button("Check") {
         let got = Updates.check()

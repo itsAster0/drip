@@ -37,6 +37,11 @@ fn channel_now() -> text {
   return "on {joined}"
 }
 
+fn group_now() -> text {
+  let g = Updates.group() else { return "no group" }
+  return "group {g}"
+}
+
 /// It's gone as soon as the loading screen is there.
 view Bar() {
   match Updates.state {
@@ -98,6 +103,33 @@ screen Home() {
           }
           checked = "went both ways"
         }
+      }
+      row(gap: 10) {
+        button("Join preview") {
+          Updates.join("preview/login-fix")
+          checked = channel_now()
+        }
+        button("Bad preview") {
+          Updates.join("preview/")
+          Updates.join("preview//x")
+          Updates.join("preview/../x")
+          Updates.join("preview/x/y")
+          Updates.join("Preview/x")
+          Updates.join("preview/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+          Updates.join("preview/a%20b")
+          checked = channel_now()
+        }
+      }
+      row(gap: 10) {
+        button("Group QA") {
+          Updates.set_group("QA")
+          checked = group_now()
+        }
+        button("Bad group") {
+          Updates.set_group("a/b")
+          checked = group_now()
+        }
+        button("Group now") { checked = group_now() }
       }
       button("Settings") {
         Permission.open_settings()
