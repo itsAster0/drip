@@ -373,6 +373,8 @@ pub enum Command {
     /// After a change of the first key, the file of the second one follows the manifest.
     #[command(after_help = "Examples:
   drip release main.drip AndroidManifest.xml --try
+  drip release main.drip AndroidManifest.xml --diff
+  drip release main.drip AndroidManifest.xml --diff --full
   drip release main.drip AndroidManifest.xml --send --note \"Fixes sign-in\"
   drip release main.drip AndroidManifest.xml --send --share \"10, 100 after 1d\"")]
     Release(Release),
@@ -743,6 +745,12 @@ pub struct Release {
     /// Put the newest release for the current native build into `release/app`
     #[arg(long)]
     pub inside: bool,
+    /// Show source, size, capability and saved-value changes against the previous release
+    #[arg(long)]
+    pub diff: bool,
+    /// Show line-by-line source differences (use with `--diff`)
+    #[arg(long, requires = "diff")]
+    pub full: bool,
     #[command(flatten)]
     pub rollout: Rollout,
     #[command(flatten)]

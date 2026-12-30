@@ -8,6 +8,7 @@ mod channel;
 mod cli;
 mod complete;
 mod costs;
+mod diff;
 mod explain;
 mod guide;
 mod json;

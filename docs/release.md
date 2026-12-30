@@ -226,6 +226,8 @@ keys before the first time. The manifest is the finished one, which the build of
 the right to release. It's a flag and not a part of `drip check`, because only the whole decision, with the manifest and all builds in use, says what a
 release says, and `check` runs after every edit and stays quick.
 
+**With `--diff` it compares the planned release against what phones already run**, showing source file line counts (`--diff --full` prints unified line diffs), module size delta, added or removed features, hosts, permissions, saved values, gone names, plugin defaults, weight, notes, and changed environment names (never their values). Used alone it needs no signing key and no server and writes nothing; paired with `--send` or `--yes` it prints the diff before asking.
+
 | In the folder `release` | |
 |---|---|
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there. The modules of older app builds are here too, for [going back](#going-back) |
