@@ -328,15 +328,12 @@ pub fn back(
         }
         let mut air_assets = BTreeMap::new();
         for asset in list.air_assets.values() {
-            if !air_assets.contains_key(&asset.name) {
+            if let std::collections::btree_map::Entry::Vacant(slot) = air_assets.entry(asset.name) {
                 let desc = File {
                     name: asset.name,
                     size: asset.size,
                 };
-                air_assets.insert(
-                    asset.name,
-                    whole(&desc, file(asset.name)).map_err(|why| vec![why])?,
-                );
+                slot.insert(whole(&desc, file(asset.name)).map_err(|why| vec![why])?);
             }
         }
         let encoded = list.encode();
@@ -546,14 +543,14 @@ pub fn back_to_app(
         }
         let mut air_assets = BTreeMap::new();
         for asset in list.air_assets.values() {
-            if !air_assets.contains_key(&asset.name) {
+            if let std::collections::btree_map::Entry::Vacant(slot) = air_assets.entry(asset.name) {
                 let desc = File {
                     name: asset.name,
                     size: asset.size,
                 };
                 match whole(&desc, file(asset.name)) {
                     Ok(bytes) => {
-                        air_assets.insert(asset.name, bytes);
+                        slot.insert(bytes);
                     }
                     Err(why) => {
                         stops.insert(why);
