@@ -364,22 +364,14 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         else -> UpdateState.Failed(4, why)
     }
 
-    /** Counts wire bytes read from an underlying stream so a corrupt `.gz` can be told from a cut connection. */
-    private class CountingStream(input: InputStream) : FilterInputStream(input) {
-        var read = 0L
+    /** Knows whether the server's answer came to its end. A connection that breaks off throws instead, when the server told a length. */
+    private class Whole(input: InputStream) : FilterInputStream(input) {
+        var ended = false
             private set
 
-        override fun read(): Int {
-            val byte = super.read()
-            if (byte >= 0) read += 1
-            return byte
-        }
+        override fun read() = super.read().also { if (it < 0) ended = true }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            val count = super.read(buffer, offset, length)
-            if (count > 0) read += count
-            return count
-        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int) = super.read(buffer, offset, length).also { if (it < 0) ended = true }
     }
 
     /** Asks the server for one file, and returns whether it was missing, came with a body, or was unchanged (`304`). */
@@ -438,12 +430,11 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             val shaDigest = if (rawEtag != null) MessageDigest.getInstance("SHA-256") else null
             val md5Digest = if (rawEtag != null) MessageDigest.getInstance("MD5") else null
             val unpack = isPackedFile || headerPacked
-            val expectedWire = connection.contentLengthLong
             val end = want.from + want.most
             val bytes = ByteArray(1 shl 16)
-            val counting = if (isPackedFile) CountingStream(connection.inputStream) else null
+            val whole = Whole(connection.inputStream)
             try {
-                val input = (counting ?: connection.inputStream).let { if (unpack) GZIPInputStream(it, 1 shl 15) else it }
+                val input = if (unpack) GZIPInputStream(whole, 1 shl 15) else whole
                 input.use {
                     while (at < end) {
                         val count = it.read(bytes, 0, minOf(bytes.size.toLong(), end - at).toInt())
@@ -460,8 +451,9 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                     }
                 }
             } catch (error: IOException) {
-                // Corrupt or complete-but-truncated `.gz` falls back to plain once; a cut transfer fails so the next look resumes plain.
-                if (isPackedFile && (error is ZipException || expectedWire >= 0 && counting!!.read == expectedWire)) {
+                // A `.gz` that is broken, or came to its end too early, is the server's mistake and stays one. So the plain file comes instead, or
+                // each look would ask for the same bytes again. After a connection that broke off, the next look goes on in the plain one.
+                if (isPackedFile && (error is ZipException || whole.ended)) {
                     return Came(Came.MISSING)
                 }
                 throw error

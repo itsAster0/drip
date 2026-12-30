@@ -110,6 +110,9 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     /** Optional raw bytes to serve for pre-packed `.gz` files (e.g. corrupt bytes or a gzip bomb in hostile tests). */
     var gzOverride: ByteArray? = null
 
+    /** Says how long an answer is. A server that packs on its way, or ends with the connection, doesn't. */
+    var tellsLength = true
+
     /** Status returned for pre-packed `.gz` files when [servesGz] is false (404 on static servers, 403 on buckets). */
     var missingGzStatus = "404 No"
 
@@ -210,7 +213,8 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         }
         say(if (start > 0) "HTTP/1.1 206 Part\r\nContent-Range: bytes $start-${all.size - 1}/${all.size}\r\n" else "HTTP/1.1 200 OK\r\n")
         if (etag != null) say("ETag: $etag\r\n")
-        say("Content-Length: ${all.size - start}\r\n\r\n")
+        if (tellsLength) say("Content-Length: ${all.size - start}\r\n")
+        say("\r\n")
         out.write(all, start, if (path.startsWith("files/")) minOf(cut, all.size - start) else all.size - start)
     }
 
@@ -467,6 +471,18 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             same("an update is here for the next start", looks(lookAt++))
             same(listOf("list", "file.gz", "file"), server.asked.toList(), "corrupt .gz falls back to plain once")
+
+            // One that ends in its head, from a server that doesn't tell the length: nothing came out of it, so nothing would ever change.
+            server.gzOverride = byteArrayOf(0x1f, 0x8b.toByte(), 8, 0)
+            server.tellsLength = false
+            server.asked.clear()
+            restart {
+                releasesDir.deleteRecursively()
+                note.delete()
+            }
+            same("an update is here for the next start", looks(lookAt++))
+            same(listOf("list", "file.gz", "file"), server.asked.toList(), "a .gz without its end falls back to plain once")
+            server.tellsLength = true
 
             // Hostile `Content-Encoding: gzip` on a `.gz` URL is refused and falls back to plain once
             server.gzOverride = null
