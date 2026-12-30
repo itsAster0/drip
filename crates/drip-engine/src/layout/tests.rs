@@ -45,13 +45,22 @@ impl Ruler {
                     .map(|piece| piece.text.as_str())
                     .collect();
                 if *width == -2 {
-                    let word = text
-                        .split_whitespace()
-                        .map(|it| it.chars().count())
-                        .max()
-                        .unwrap_or(0) as i32
-                        * 10;
-                    return [word, 0, 0];
+                    let mut widest = 0i32;
+                    for piece in &paragraph.pieces {
+                        if let Some(picture) = &piece.picture {
+                            widest = widest.max(picture.width.ceil().max(1.0) as i32);
+                        } else {
+                            let word = piece
+                                .text
+                                .split_whitespace()
+                                .map(|it| it.chars().count())
+                                .max()
+                                .unwrap_or(0) as i32
+                                * 10;
+                            widest = widest.max(word);
+                        }
+                    }
+                    return [widest, 0, 0];
                 }
                 let fits = if *width < 0 {
                     usize::MAX
@@ -5192,8 +5201,8 @@ fn outline_change_validates_bounds_and_follow_value_seven() {
     0u32.put(&mut on_window);
     assert!(screen.apply(&on_window).is_err());
 
-    // Wire validation: follow values 5, 6, 8 are refused.
-    for bad_what in [5u8, 6, 8] {
+    // Wire validation: follow values 5, 6, 9 are refused (7 is Outline, 8 is Effect).
+    for bad_what in [5u8, 6, 9] {
         let mut bad_follow = vec![1, change::FOLLOW];
         box_node.put(&mut bad_follow);
         1u8.put(&mut bad_follow);
@@ -5205,4 +5214,30 @@ fn outline_change_validates_bounds_and_follow_value_seven() {
         [0.0f32, 0.0f32].put(&mut bad_follow);
         assert!(screen.apply(&bad_follow).is_err());
     }
+
+    // Outline follow (7) and effect follow (8) coexist on the same box.
+    tree.set_effects(box_node, vec![Effect::Blur(8.0)]).unwrap();
+    tree.set_follows(
+        box_node,
+        vec![
+            Follow {
+                what: Changes::Outline,
+                along: Along::Time(1),
+                again: false,
+                points: vec![[0.0, 0.0], [200.0, 1.0]],
+            },
+            Follow {
+                what: Changes::Effect(0),
+                along: Along::Time(1),
+                again: false,
+                points: vec![[0.0, 0.0], [200.0, 12.0]],
+            },
+        ],
+    )
+    .unwrap();
+    let both = tree.present(&mut ruler).unwrap();
+    screen.apply(&both).unwrap();
+    assert_eq!(screen.nodes[&box_node].follows.len(), 2);
+    assert_eq!(screen.nodes[&box_node].follows[0].what, Changes::Outline);
+    assert_eq!(screen.nodes[&box_node].follows[1].what, Changes::Effect(0));
 }

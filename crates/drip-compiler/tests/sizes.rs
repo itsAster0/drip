@@ -863,3 +863,75 @@ fn main() { open(Home()) }
         ["A moving clip path can have at most 2,000 steps across both shapes"]
     );
 }
+
+#[test]
+fn least_works_with_shrink_to_and_paragraph_with_inline_picture() {
+    let phone = Phone::new(
+        r#"
+screen Home() {
+  column(width: .fill, height: .fill, align: .Start) {
+    text("short superlongword", width: .Least, font: font("Sans", 22), lines: 1, shrink_to: 10)
+    text("short superlongword", width: .Least, font: font("Sans", 22))
+    paragraph(width: .Least, font: font("Sans", 16)) {
+      text("a ")
+      icon("bell", about: "Bell", width: 72, height: 24)
+      text(" b")
+    }
+    paragraph(width: .Content, font: font("Sans", 16)) {
+      text("a ")
+      icon("bell", about: "Bell", width: 72, height: 24)
+      text(" b")
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    let mut shrink_heights = Vec::new();
+    let mut picture_widths = Vec::new();
+    for node in phone.window.screen.nodes.values() {
+        let Some(Content::Text(paragraph)) = &node.content else {
+            continue;
+        };
+        if paragraph.pieces.iter().any(|piece| piece.picture.is_some()) {
+            picture_widths.push(node.place[2]);
+        } else {
+            shrink_heights.push((paragraph.lines, node.place[3], paragraph.style.size));
+        }
+    }
+    assert_eq!(shrink_heights.len(), 2);
+    let shrunk = shrink_heights
+        .iter()
+        .find(|&&(lines, _, _)| lines == 1)
+        .expect("shrunk text");
+    let wrapped = shrink_heights
+        .iter()
+        .find(|&&(lines, _, _)| lines == 0)
+        .expect("wrapped text");
+    assert!(
+        shrunk.2 < wrapped.2,
+        "expected shrink_to font size ({}) < original ({})",
+        shrunk.2,
+        wrapped.2
+    );
+    assert!(
+        shrunk.1 < wrapped.1,
+        "expected single-line shrunk height ({}) < wrapped height ({})",
+        shrunk.1,
+        wrapped.1
+    );
+
+    assert_eq!(picture_widths.len(), 2);
+    picture_widths.sort_unstable();
+    assert!(
+        picture_widths[0] >= 72,
+        "expected .Least paragraph width ({}) >= inline picture width 72",
+        picture_widths[0]
+    );
+    assert!(
+        picture_widths[0] < picture_widths[1],
+        "expected .Least paragraph width ({}) < .Content ({})",
+        picture_widths[0],
+        picture_widths[1]
+    );
+}

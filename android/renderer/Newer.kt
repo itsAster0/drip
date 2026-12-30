@@ -215,6 +215,30 @@ internal object From31 {
     fun setRenderEffect(view: View, effect: Any?) {
         view.setRenderEffect(effect as? RenderEffect)
     }
+
+    fun effectNode(): Any = RenderNode("effects")
+
+    fun setNodeEffect(node: Any, effect: Any?) {
+        (node as RenderNode).setRenderEffect(effect as? RenderEffect)
+    }
+
+    fun drawNodeEffect(node: Any, canvas: Canvas, width: Int, height: Int, draw: (Canvas) -> Unit) {
+        val renderNode = node as RenderNode
+        renderNode.setPosition(0, 0, width, height)
+        val recording = renderNode.beginRecording()
+        try {
+            draw(recording)
+        } finally {
+            renderNode.endRecording()
+        }
+        canvas.drawRenderNode(renderNode)
+    }
+
+    fun clearNodeEffect(node: Any) {
+        val renderNode = node as RenderNode
+        renderNode.setRenderEffect(null)
+        renderNode.discardDisplayList()
+    }
 }
 
 @TargetApi(33)

@@ -141,6 +141,74 @@ screen EdgesScreen() {
   }
 }
 
+screen GrowInSightScreen() {
+  state note = ""
+  scroll(width: .fill, height: .fill) {
+    column(width: .fill, pad: 12, gap: 12) {
+      box(height: 360, fill: .card, pad: 8) { text("Grow spacer above") }
+      column(width: .fill, fill: .card, pad: 12, gap: 12) {
+        in_sight()
+        input(note, hint: "Grow note", lines: 4) { value => note = value }
+        box(height: 80, fill: .accent, pad: 8) { text("Action below grow") }
+      }
+      box(height: 360, fill: .card, pad: 8) { text("Grow spacer below") }
+    }
+  }
+}
+
+screen ClippedEffectsScreen() {
+  state status = "ready"
+  let track = scrolled()
+  column(width: .fill, height: .fill, fill: #1D4ED8, pad: 16, gap: 12) {
+    text("snap={status}", ink: #FFFFFF)
+    button("Snap clipped") {
+      let shot = capture("clipped_fx") else err {
+        status = "err:{err.message}"
+        return
+      }
+      status = "ok:{shot.words}"
+    }
+    row(gap: 12) {
+      box(mark: "clipped_fx", width: 160, height: 160, fill: #EF4444, effects: [.Blur(16), .Colors(grey(1))]) {
+        clipped(by: diamond_path)
+        text("FxClip", ink: #FFFFFF)
+      }
+      box(width: 140, height: 140, fill: #22C55E, effects: [.Blur(track.follow([0: 0, 120: 12]))]) {
+        clipped(by: triangle_path, to: square_path, at: track.follow([0: 0, 120: 1]))
+        text("BothFollows")
+      }
+    }
+    scroll(width: .fill, height: .fill, scroll: track) {
+      box(width: .fill, height: 900) { text("Scroll room", ink: #FFFFFF) }
+    }
+  }
+}
+
+screen LeastMeetScreen() {
+  column(width: .fill, height: .fill, pad: 12, gap: 12, align: .Start) {
+    box(width: .Least, fill: .card, pad: 4) {
+      text("short superlongword", font: font("Sans", 22), lines: 1, shrink_to: 10)
+    }
+    box(width: .Least, fill: .card, pad: 4) {
+      text("short superlongword", font: font("Sans", 22))
+    }
+    box(width: .Least, fill: .card, pad: 4) {
+      paragraph(font: font("Sans", 16)) {
+        text("a ")
+        icon("bell", about: "Bell", width: 72, height: 24)
+        text(" b")
+      }
+    }
+    box(width: .Content, fill: .card, pad: 4) {
+      paragraph(font: font("Sans", 16)) {
+        text("a ")
+        icon("bell", about: "Bell", width: 72, height: 24)
+        text(" b")
+      }
+    }
+  }
+}
+
 screen Home() {
   column(width: .fill, height: .fill, pad: 12, gap: 12) {
     row(gap: 8) {
@@ -152,6 +220,11 @@ screen Home() {
       button("Keyboard") { go(KeyboardScreen()) }
       button("Sized") { go(SizedScreen()) }
       button("Clipped") { go(ClippedScreen()) }
+    }
+    row(gap: 8) {
+      button("Grow") { go(GrowInSightScreen()) }
+      button("Effects") { go(ClippedEffectsScreen()) }
+      button("Shrink") { go(LeastMeetScreen()) }
     }
     box(width: .Least, fill: .card, pad: 8) {
       text("short superlongword")

@@ -125,7 +125,7 @@ private class KeyboardMove(
         screen.shiftView(view, nowX - place.x, nowY - place.y)
         if (view.left != place.x || view.top != place.y || view.width != nowWidth || view.height != nowHeight) {
             view.fill(place.x, place.y, nowWidth, nowHeight)
-            if (view is ScrollPart) view.settle()
+            if (view is ScrollPart) view.settle(fromKeyboard = true)
         }
     }
 
@@ -133,7 +133,7 @@ private class KeyboardMove(
         screen.shiftView(view, 0f, 0f)
         if (view.left != place.x || view.top != place.y || view.width != place.width || view.height != place.height) {
             view.fill(place.x, place.y, place.width, place.height)
-            if (view is ScrollPart) view.settle()
+            if (view is ScrollPart) view.settle(fromKeyboard = true)
         }
     }
 }

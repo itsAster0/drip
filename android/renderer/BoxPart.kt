@@ -67,6 +67,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     internal val shaderTracksForEffects get() = shaderTracks
     private var effects: BoxEffects? = null
     private var outlineClip: OutlineClip? = null
+    private var drawingClipped = false
+    internal val hasOutlineClip get() = outlineClip != null
     private val visibleRect = Rect()
 
     private var drag: Drag? = null
@@ -115,10 +117,20 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         if (flight != null) return
         val clip = outlineClip
         if (clip != null) {
-            val saved = canvas.save()
-            canvas.clipPath(clip.path)
-            super.draw(canvas)
-            canvas.restoreToCount(saved)
+            val boxEffects = effects
+            drawingClipped = true
+            try {
+                if (boxEffects != null && boxEffects.clipsEffects) {
+                    boxEffects.drawClipped(canvas, clip.path) { super.draw(it) }
+                } else {
+                    val saved = canvas.save()
+                    canvas.clipPath(clip.path)
+                    super.draw(canvas)
+                    canvas.restoreToCount(saved)
+                }
+            } finally {
+                drawingClipped = false
+            }
             return
         }
         super.draw(canvas)
@@ -134,11 +146,13 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     }
 
     fun outline(steps: OutlineSteps?) {
+        val hadClip = outlineClip != null
         val clip = steps?.let(::OutlineClip)
         outlineClip = clip
         if (clip != null && followed and (1 shl Follow.OUTLINE) != 0) {
             clip.setAt(followedTo[Follow.OUTLINE])
         }
+        if ((clip != null) != hadClip) effects?.apply()
         invalidate()
     }
 
@@ -499,6 +513,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         translationZ = if (new.any { it.source?.part == SCROLL && it.source.view === parent }) 1f else 0f
         syncShaderTracks()
         moved()
+        if (oldFollowed and (1 shl Follow.OUTLINE) != 0 && followed and (1 shl Follow.OUTLINE) == 0) arrange()
         if (oldEffectFollowed != 0 && effectFollowed != oldEffectFollowed) effects?.apply()
     }
 
@@ -842,7 +857,22 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun dispatchDraw(canvas: Canvas) {
         // Boxes with WILL_NOT_DRAW skip draw() and enter dispatchDraw() directly, so hide flying boxes here too.
         if (flight != null) return
-        val clip = if (willNotDraw()) outlineClip else null
+        val clip = if (willNotDraw() && !drawingClipped) outlineClip else null
+        val boxEffects = if (clip != null) effects else null
+        if (clip != null && boxEffects != null && boxEffects.clipsEffects) {
+            boxEffects.drawClipped(canvas, clip.path) { target ->
+                if (look.cutOff) {
+                    if (stale) refresh()
+                    val inner = target.save()
+                    target.clipPath(inside)
+                    super.dispatchDraw(target)
+                    target.restoreToCount(inner)
+                } else {
+                    super.dispatchDraw(target)
+                }
+            }
+            return
+        }
         if (!look.cutOff && clip == null) return super.dispatchDraw(canvas)
         if (look.cutOff && stale) refresh()
         val saved = canvas.save()

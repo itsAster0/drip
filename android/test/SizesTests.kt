@@ -6,9 +6,10 @@ import drip.renderer.BoxPart
 import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 
-private fun World.allShowing(text: String): List<TextPart> = main {
+private fun World.allShowingHere(text: String): List<TextPart> =
     renderer.view.parts().filterIsInstance<TextPart>().filter { it.lines?.words == text }
-}
+
+private fun World.allShowing(text: String): List<TextPart> = main { allShowingHere(text) }
 
 val sizesTests = listOf<Pair<String, World.() -> Unit>>(
     "sizes: least narrows text to its longest word and keeps row words unbroken" to {
@@ -340,6 +341,162 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         val morphCornerAfter = secondShot.getPixel(morphX + 12, morphY + 12)
         check(greenOf(morphCornerAfter) > blueOf(morphCornerAfter) + 40) {
             "expected green fill inside square at morph=1, got #${Integer.toHexString(morphCornerAfter)}"
+        }
+    },
+    "sizes: in_sight keeps growing multiline input and action above keyboard" to {
+        press("Grow")
+        until("grow in_sight screen") { showing("Grow note") != null && showing("Action below grow") != null }
+        val inputHeightBefore = main {
+            renderer.view.parts().filterIsInstance<drip.renderer.InputPart>().first().height
+        }
+        press("Grow note")
+        until("keyboard opens for growing input") { keyboardOpen() }
+        settle()
+        SystemClock.sleep(450)
+        fun actionAndKeyboardTop(): Pair<Int, Int> = main {
+            val action = showing("Action below grow")!!.parent as BoxPart
+            val place = IntArray(2).also(action::getLocationInWindow)
+            val insets = renderer.view.rootWindowInsets!!
+            val keyboardHeight = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            (place[1] + action.height) to (renderer.view.height - keyboardHeight)
+        }
+        val (firstBottom, firstKeyboardTop) = actionAndKeyboardTop()
+        check(firstBottom <= firstKeyboardTop + 2) {
+            "expected Action below grow ($firstBottom) above keyboard ($firstKeyboardTop) on open"
+        }
+
+        // Grow the multiline input to 4 lines and confirm the whole in_sight part stays above the keyboard.
+        main {
+            val field = renderer.view.parts().filterIsInstance<drip.renderer.InputPart>().first()
+            field.setText("line 1\nline 2\nline 3\nline 4")
+            field.setSelection(field.text.length)
+        }
+        until("multiline input grew taller") {
+            renderer.view.parts().filterIsInstance<drip.renderer.InputPart>().first().height > inputHeightBefore + 10
+        }
+        settle()
+        SystemClock.sleep(300)
+        val (grownBottom, grownKeyboardTop) = actionAndKeyboardTop()
+        check(grownBottom <= grownKeyboardTop + 2) {
+            "expected Action below grow ($grownBottom) above keyboard ($grownKeyboardTop) after field grew"
+        }
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        until("keyboard closes after growing input") { !keyboardOpen() }
+    },
+    "sizes: clipped cuts effects without bleed, capture keeps the clip, and outline and effect follows work together" to {
+        press("Effects")
+        until("clipped effects screen") { showing("FxClip") != null && showing("BothFollows") != null }
+        settle()
+        val (effectBounds, followBounds) = main {
+            val effectBox = showing("FxClip")!!.parent as BoxPart
+            val followBox = showing("BothFollows")!!.parent as BoxPart
+            val effectPlace = IntArray(2).also(effectBox::getLocationInWindow)
+            val followPlace = IntArray(2).also(followBox::getLocationInWindow)
+            listOf(
+                listOf(effectPlace[0], effectPlace[1], effectBox.width, effectBox.height),
+                listOf(followPlace[0], followPlace[1], followBox.width, followBox.height),
+            )
+        }
+        val (effectX, effectY, effectWidth, effectHeight) = effectBounds
+        val (followX, followY, followWidth, _) = followBounds
+        val redOf = { colour: Int -> (colour shr 16) and 0xFF }
+        val greenOf = { colour: Int -> (colour shr 8) and 0xFF }
+        val blueOf = { colour: Int -> colour and 0xFF }
+        val alphaOf = { colour: Int -> (colour ushr 24) and 0xFF }
+
+        // 1. Live screen: diamond center is greyscale (from .Colors(grey(1))), corner stays pure blue (blur cut by clip).
+        val beforeShot = pixels()
+        val effectCorner = beforeShot.getPixel(effectX + 8, effectY + 8)
+        val effectCenter = beforeShot.getPixel(effectX + effectWidth / 2, effectY + effectHeight / 2)
+        check(blueOf(effectCorner) > redOf(effectCorner) + 80) {
+            "expected blue background outside clipped blur at corner, got #${Integer.toHexString(effectCorner)}"
+        }
+        check(kotlin.math.abs(redOf(effectCenter) - greenOf(effectCenter)) < 25 && kotlin.math.abs(greenOf(effectCenter) - blueOf(effectCenter)) < 25) {
+            "expected greyscale effect inside clipped diamond center, got #${Integer.toHexString(effectCenter)}"
+        }
+
+        // 2. Capture of a clipped box keeps the clip (transparent outside diamond, opaque greyscale inside).
+        val stillsFolder = java.io.File(activity.cacheDir, "stills")
+        val existingFiles = stillsFolder.listFiles()?.map { it.path }?.toSet().orEmpty()
+        press("Snap clipped")
+        until("clipped capture finished") {
+            renderer.view.parts().filterIsInstance<TextPart>().any { it.lines?.words?.startsWith("snap=ok:") == true }
+        }
+        val capturedFile = stillsFolder.listFiles { file ->
+            file.name.startsWith("capture") && file.name.endsWith(".png") && file.path !in existingFiles
+        }?.maxByOrNull { it.lastModified() }
+            ?: throw Wrong("no capture PNG found in ${stillsFolder.path}")
+        val decoded = android.graphics.BitmapFactory.decodeFile(capturedFile.path)
+            ?: throw Wrong("could not decode captured PNG at ${capturedFile.path}")
+        try {
+            val capturedCorner = decoded.getPixel(6, 6)
+            val capturedCenter = decoded.getPixel(decoded.width / 2, decoded.height / 2)
+            same(0, alphaOf(capturedCorner), "captured corner outside diamond clip must be transparent")
+            check(alphaOf(capturedCenter) > 200) {
+                "captured center inside diamond clip must be opaque, got #${Integer.toHexString(capturedCenter)}"
+            }
+            check(kotlin.math.abs(redOf(capturedCenter) - greenOf(capturedCenter)) < 25) {
+                "captured center should preserve greyscale colour effect, got #${Integer.toHexString(capturedCenter)}"
+            }
+        } finally {
+            decoded.recycle()
+        }
+
+        // 3. Follow 7 (outline) and follow 8 (effect blur) active together on BothFollows driven by scroll.
+        val followCornerBefore = beforeShot.getPixel(followX + followWidth - 14, followY + 14)
+        check(blueOf(followCornerBefore) > greenOf(followCornerBefore) + 40) {
+            "expected blue outside triangle before scroll, got #${Integer.toHexString(followCornerBefore)}"
+        }
+        val scroll = main {
+            renderer.view.parts().filterIsInstance<ScrollPart>().first()
+        }
+        val shift = (140 * unit()).toInt()
+        main { scroll.scrollTo(0, shift) }
+        settle()
+        val afterShot = pixels()
+        val followCornerAfter = afterShot.getPixel(followX + followWidth - 14, followY + 14)
+        check(greenOf(followCornerAfter) > blueOf(followCornerAfter) + 20) {
+            "expected green square corner after scroll drove both outline and blur follows, got #${Integer.toHexString(followCornerAfter)}"
+        }
+    },
+    "sizes: least works with shrink_to text and paragraph with inline picture" to {
+        press("Shrink")
+        until("least meet screen") { allShowingHere("short superlongword").size == 2 }
+        val numbers = main {
+            val copies = allShowingHere("short superlongword")
+            val shrunk = copies[0]
+            val wrapped = copies[1]
+            val pictureTexts = renderer.view.parts().filterIsInstance<TextPart>().filter { it.lines?.hasPictures == true }
+            same(2, pictureTexts.size, "two inline-picture paragraphs")
+            listOf(
+                shrunk.lines!!.layout.lineCount,
+                shrunk.height,
+                wrapped.height,
+                pictureTexts[0].width,
+                pictureTexts[1].width,
+                (72 * unit()).toInt(),
+            )
+        }
+        val shrunkLines = numbers[0]
+        val shrunkHeight = numbers[1]
+        val wrappedHeight = numbers[2]
+        val leastPictureWidth = numbers[3]
+        val contentPictureWidth = numbers[4]
+        val expectedPictureWidth = numbers[5]
+        same(1, shrunkLines, "shrink_to text under .Least stays on 1 line")
+        check(shrunkHeight < wrappedHeight) {
+            "expected shrunk single-line height ($shrunkHeight) < wrapped height ($wrappedHeight)"
+        }
+        check(leastPictureWidth >= expectedPictureWidth - 2) {
+            "expected .Least paragraph width ($leastPictureWidth) >= inline picture width ($expectedPictureWidth)"
+        }
+        check(leastPictureWidth < contentPictureWidth) {
+            "expected .Least paragraph width ($leastPictureWidth) < .Content ($contentPictureWidth)"
         }
     },
 )

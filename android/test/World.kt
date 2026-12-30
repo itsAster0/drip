@@ -186,6 +186,10 @@ class World(val runner: Runner, private val app: String?) {
     }
 
     fun settle() {
+        val end = SystemClock.uptimeMillis() + 2000
+        while (main { renderer.screen.keyboardMoves.running } && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(16)
+        }
         main {}
         runner.waitForIdleSync()
         SystemClock.sleep(50)

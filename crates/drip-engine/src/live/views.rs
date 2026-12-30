@@ -785,7 +785,7 @@ pub struct Views {
     /// The parts marked with `in_sight()`, each with the view that told it.
     in_sights: Vec<(Id, u32)>,
     /// Last focus and part bounds already scrolled into sight, so manual scrolling isn't undone.
-    in_sight_seen: Option<(Id, Id, i32, i32, i32, i32)>,
+    in_sight_seen: Option<(Id, Id, [i32; 6])>,
     /// The nodes that have one, which can be a button inside of such a part
     tipped: Vec<Id>,
     /// The parts that `carry` text out on a long press, each with the view that says so and its line.

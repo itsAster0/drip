@@ -272,7 +272,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     /** After a block: the size of this box or of what's inside may have changed. */
-    fun settle() {
+    fun settle(fromKeyboard: Boolean = false) {
         val hadWish = wish != null
         placing = wish?.way == 0
         wish?.let { scroll(if (across) it.x else it.y, it.way) }
@@ -295,15 +295,22 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             wishes = false
             for (i in followers.indices) followers[i].moved()
         }
+        if (!screen.keyboardMoves.running) wishUnderKeyboard = false
+        if (hadWish && screen.keyboardMoves.running) wishUnderKeyboard = true
+        val moveNow = fromKeyboard || screen.keyboardMoves.running
         // The keyboard takes space from the field that opened it, or a growing multiline field needs more room above the keyboard.
-        val focused = if (!hadWish) findFocus() else null
-        if (focused != null && (length < settled || (focused is InputPart && focused.grew))) {
+        val focused = findFocus()
+        if (hadWish) {
+            if (focused is InputPart && ((focused.parent as? BoxPart) ?: focused).height <= height) {
+                focused.grew = false
+            }
+        } else if (focused != null && ((!wishUnderKeyboard && length < settled) || (focused is InputPart && focused.grew))) {
             if (focused is InputPart) {
                 val grew = focused.grew
                 focused.grew = false
-                focused.keepInSight(immediate = grew)
+                focused.keepInSight(immediate = grew || moveNow)
             } else {
-                focused.requestRectangleOnScreen(Rect(0, 0, focused.width, focused.height))
+                focused.requestRectangleOnScreen(Rect(0, 0, focused.width, focused.height), moveNow)
             }
         }
         settled = length
@@ -311,6 +318,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     private var settled = 0
+    private var wishUnderKeyboard = false
 
     /** The engine puts it where it was before, which nobody did by hand. */
     private var placing = false
@@ -925,6 +933,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         scrollTo(0, 0)
         told = 0
         settled = 0
+        wishUnderKeyboard = false
         show(false, 0, 0)
     }
 }

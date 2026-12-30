@@ -1480,10 +1480,14 @@ impl<I: Interpreter + Draws> Live<I> {
         let seen = (
             focused,
             part,
-            keyboard,
-            scroll_height,
-            part_top,
-            part_height,
+            [
+                keyboard,
+                scroll_height,
+                part_top,
+                part_height,
+                field_top,
+                field_height,
+            ],
         );
         if self.views.in_sight_seen == Some(seen) {
             return;

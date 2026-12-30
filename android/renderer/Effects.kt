@@ -1,8 +1,10 @@
 package drip.renderer
 
+import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.os.Build
 import android.view.View
 
@@ -44,8 +46,12 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
     private var hasLayer = false
     internal var needsClip = false
         private set
+    private var clipChain: Any? = null
+    private var effectNode: Any? = null
+    private var clipLayerPaint: Paint? = null
 
     val hasShader get() = list.any { it is BoxEffect.Shader }
+    val clipsEffects get() = box.hasOutlineClip && (clipChain != null || clipLayerPaint != null)
 
     fun show(new: List<BoxEffect>) {
         list = new
@@ -117,35 +123,107 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
                     chain = if (chain == null) next else From31.chainEffect(next, chain)
                 }
             }
-            needsClip = chain != null
-            box.applyCut()
-            From31.setRenderEffect(box, chain)
+            if (box.hasOutlineClip && chain != null) {
+                // Clip after the RenderEffect runs so blur and shaders stay inside the clip path.
+                needsClip = false
+                box.applyCut()
+                From31.setRenderEffect(box, null)
+                clipChain = chain
+                val node = effectNode ?: From31.effectNode().also { effectNode = it }
+                From31.setNodeEffect(node, chain)
+                box.invalidate()
+            } else {
+                releaseEffectNode()
+                clipChain = null
+                needsClip = chain != null
+                box.applyCut()
+                From31.setRenderEffect(box, chain)
+            }
         } else {
             // Before Android 12, colour tables run through a hardware layer; blur and shader effects are skipped.
-            var combined: ColorMatrix? = null
-            for (i in list.indices) {
-                val effect = list[i] as? BoxEffect.Colors ?: continue
-                val table = ColorMatrix(scaledTable(effect.table))
-                if (combined == null) {
-                    combined = table
-                } else {
-                    combined.postConcat(table)
+            val combined = combinedColorMatrix()
+            if (box.hasOutlineClip && combined != null) {
+                if (hasLayer) {
+                    box.setLayerType(View.LAYER_TYPE_NONE, null)
+                    hasLayer = false
                 }
-            }
-            if (combined != null) {
+                val paint = layerPaint ?: Paint().also { layerPaint = it }
+                paint.colorFilter = ColorMatrixColorFilter(combined)
+                clipLayerPaint = paint
+                box.invalidate()
+            } else if (combined != null) {
+                clipLayerPaint = null
                 val paint = layerPaint ?: Paint().also { layerPaint = it }
                 paint.colorFilter = ColorMatrixColorFilter(combined)
                 box.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
                 hasLayer = true
-            } else if (hasLayer) {
-                box.setLayerType(View.LAYER_TYPE_NONE, null)
-                hasLayer = false
+            } else {
+                clipLayerPaint = null
+                if (hasLayer) {
+                    box.setLayerType(View.LAYER_TYPE_NONE, null)
+                    hasLayer = false
+                }
             }
         }
     }
 
+    /** Draws the box through its active effects and then cuts the result by [clipPath]. */
+    fun drawClipped(canvas: Canvas, clipPath: Path, drawUnclipped: (Canvas) -> Unit) {
+        val width = box.width
+        val height = box.height
+        if (width <= 0 || height <= 0) return
+        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated && clipChain != null) {
+            val node = effectNode ?: From31.effectNode().also {
+                effectNode = it
+                From31.setNodeEffect(it, clipChain)
+            }
+            val saved = canvas.save()
+            canvas.clipPath(clipPath)
+            From31.drawNodeEffect(node, canvas, width, height, drawUnclipped)
+            canvas.restoreToCount(saved)
+            return
+        }
+        val saved = canvas.save()
+        canvas.clipPath(clipPath)
+        val paint = clipLayerPaint ?: softwareColorPaint()
+        if (paint != null) {
+            val layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            drawUnclipped(canvas)
+            canvas.restoreToCount(layer)
+        } else {
+            drawUnclipped(canvas)
+        }
+        canvas.restoreToCount(saved)
+    }
+
+    private fun combinedColorMatrix(): ColorMatrix? {
+        var combined: ColorMatrix? = null
+        for (i in list.indices) {
+            val effect = list[i] as? BoxEffect.Colors ?: continue
+            val table = ColorMatrix(scaledTable(effect.table))
+            if (combined == null) combined = table else combined.postConcat(table)
+        }
+        return combined
+    }
+
+    private fun softwareColorPaint(): Paint? {
+        val combined = combinedColorMatrix() ?: return null
+        val paint = layerPaint ?: Paint().also { layerPaint = it }
+        paint.colorFilter = ColorMatrixColorFilter(combined)
+        return paint
+    }
+
+    private fun releaseEffectNode() {
+        val node = effectNode ?: return
+        effectNode = null
+        if (Build.VERSION.SDK_INT >= 31) From31.clearNodeEffect(node)
+    }
+
     fun clear() {
         list = emptyList()
+        clipChain = null
+        clipLayerPaint = null
+        releaseEffectNode()
         needsClip = false
         box.applyCut()
         if (Build.VERSION.SDK_INT >= 31) {

@@ -308,14 +308,29 @@ pub fn extent_of(paragraph: &Paragraph, width: i32) -> [i32; 2] {
     [widest as i32 * letter, lines * line]
 }
 
-/// The longest word of a text, and how wide it is.
+/// The longest word or inline picture of a text, and how wide it is.
 pub fn widest_word(paragraph: &Paragraph) -> (String, i32) {
     let letter = letter_of(paragraph).0;
-    let text = measurable_text(paragraph, letter);
-    let words = text.split_whitespace();
-    let word = words.max_by_key(|it| it.chars().count()).unwrap_or("");
-    let width = word.chars().count() as i32 * letter;
-    (word.into(), width)
+    let mut widest_text = String::new();
+    let mut widest = 0i32;
+    for piece in &paragraph.pieces {
+        if let Some(picture) = &piece.picture {
+            let width = picture.width.ceil().max(1.0) as i32;
+            if width > widest {
+                widest = width;
+                widest_text.clear();
+            }
+        } else {
+            for word in seen(&piece.text).split_whitespace() {
+                let width = word.chars().count() as i32 * letter;
+                if width > widest {
+                    widest = width;
+                    widest_text = word.into();
+                }
+            }
+        }
+    }
+    (widest_text, widest)
 }
 
 /// How many lines all of a text takes at this width, also when it may only have fewer.
