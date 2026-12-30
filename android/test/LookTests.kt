@@ -22,6 +22,11 @@ internal val lookTests: List<Pair<String, World.() -> Unit>> = listOf(
                 same(700, boldPaint.typeface.weight, "bold weight")
                 same(600, styledPaint.typeface.weight, "styled text weight")
                 same(600, field.typeface.weight, "styled input weight")
+            } else {
+                same(false, plain.lines!!.layout.paint.typeface.isBold, "plain not bold")
+                same(true, boldPaint.typeface.isBold, "bold weight fallback")
+                same(true, styledPaint.typeface.isBold, "weight 600 fallback")
+                same(true, field.typeface.isBold, "input weight 600 fallback")
             }
             same(true, styledPaint.typeface.isItalic, "styled text slanted")
             same(true, field.typeface.isItalic, "styled input slanted")

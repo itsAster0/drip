@@ -435,6 +435,7 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 | Android 9 (API 28) | Hardware-accelerated blurred shadows | A 1 dp border in the shadow's colour (at most 16% opacity) when the box has no border of its own |
 | Android 9 (API 28) | `accessibilityPaneTitle` and `isAccessibilityHeading` | Dialogs call `announceForAccessibility`; headings are read as plain text |
 | Android 9 (API 28) | Custom font weights (`Typeface.create` with weight), `ImageDecoder`, and display cutout mode | Bold at weight >= 600; `BitmapFactory` for images; no cutout mode needed on Android 8 |
+| Android 9 (API 28) | Hardware-accelerated `Picture` bitmap for `capture` | `capture` draws the marked view onto a software `ARGB_8888` canvas |
 | Android 10 (API 29) | Tinted text cursor drawable and bar contrast opt-out (`isNavigationBarContrastEnforced`) | System default cursor colour; transparent bar colours alone |
 | Android 11 (API 30) | `stateDescription` | Value is joined to `contentDescription` and fires `CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION` |
 | Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |

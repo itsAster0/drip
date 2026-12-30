@@ -107,27 +107,36 @@ val effectTests: List<Pair<String, World.() -> Unit>> = listOf(
             "sat_box should be greyscale, got #${Integer.toHexString(satPixel)}"
         }
 
-        // 7. On API 31+, static blur softens the black/white interior edge while sibling text stays sharp.
+        // 7. Static blur softens the black/white edge on API 31+; before API 31 blur is skipped while the box stays sharp.
+        val blurRect = boxRect(this, "blur_box")
+        val blurredMid = midGreyCount(before, blurRect)
         if (Build.VERSION.SDK_INT >= 31) {
-            val blurRect = boxRect(this, "blur_box")
-            val blurredMid = midGreyCount(before, blurRect)
             check(blurredMid >= 8) { "blur_box edge should be blurred (>= 8 grey pixels), got $blurredMid" }
-
-            // Sibling text outside blur_box has crisp dark ink pixels on white background.
-            val textRect = boxRect(this, "sharp_sibling")
-            var darkInk = 0
-            var pureWhite = 0
-            for (y in textRect[1] until textRect[1] + textRect[3]) {
-                for (x in textRect[0] until textRect[0] + textRect[2]) {
-                    val p = before.getPixel(x, y)
-                    val lum = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3
-                    if (lum < 60) darkInk++
-                    if (lum > 250) pureWhite++
-                }
+        } else {
+            check(blurredMid <= 4) { "blur_box should skip blur before Android 12, got $blurredMid grey pixels" }
+            val leftHalf = before.getPixel(blurRect[0] + blurRect[2] / 4, blurRect[1] + blurRect[3] / 2)
+            val rightHalf = before.getPixel(blurRect[0] + blurRect[2] * 3 / 4, blurRect[1] + blurRect[3] / 2)
+            check(Color.red(leftHalf) < 25 && Color.red(rightHalf) > 230) {
+                "blur_box halves should stay black/white, got #${Integer.toHexString(leftHalf)} and #${Integer.toHexString(rightHalf)}"
             }
-            check(darkInk >= 20 && pureWhite >= 100) { "sibling text must stay crisp, dark=$darkInk white=$pureWhite" }
+        }
 
-            // Sibling box shadow appears below its bottom edge (unclipped).
+        // Sibling text outside blur_box has crisp dark ink pixels on white background on every Android.
+        val textRect = boxRect(this, "sharp_sibling")
+        var darkInk = 0
+        var pureWhite = 0
+        for (y in textRect[1] until textRect[1] + textRect[3]) {
+            for (x in textRect[0] until textRect[0] + textRect[2]) {
+                val p = before.getPixel(x, y)
+                val lum = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3
+                if (lum < 60) darkInk++
+                if (lum > 250) pureWhite++
+            }
+        }
+        check(darkInk >= 20 && pureWhite >= 100) { "sibling text must stay crisp, dark=$darkInk white=$pureWhite" }
+
+        // From Android 9 on, sibling box shadow appears below its bottom edge (unclipped).
+        if (Build.VERSION.SDK_INT >= 28) {
             val shadowRect = boxRect(this, "shadow_sibling")
             var shadowPixels = 0
             val belowY = shadowRect[1] + shadowRect[3] + 3
@@ -138,33 +147,43 @@ val effectTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
 
         // 8. On API 33+, effect shader inverts red to cyan, and chained [Colors(tinted red), Shader(invert)] yields cyan.
+        //    Before API 33, .Shader is skipped while .Colors still tints blue to red.
+        val shaderPixel = centerPixel(before, boxRect(this, "shader_box"))
+        val chainPixel = centerPixel(before, boxRect(this, "chain_box"))
         if (Build.VERSION.SDK_INT >= 33) {
-            val shaderPixel = centerPixel(before, boxRect(this, "shader_box"))
             check(Color.red(shaderPixel) < 15 && Color.green(shaderPixel) > 240 && Color.blue(shaderPixel) > 240) {
                 "shader_box should invert red to cyan, got #${Integer.toHexString(shaderPixel)}"
             }
-            val chainPixel = centerPixel(before, boxRect(this, "chain_box"))
             check(Color.red(chainPixel) < 15 && Color.green(chainPixel) > 240 && Color.blue(chainPixel) > 240) {
                 "chain_box should tint red then invert to cyan, got #${Integer.toHexString(chainPixel)}"
             }
+        } else {
+            check(Color.red(shaderPixel) > 200 && Color.green(shaderPixel) < 60 && Color.blue(shaderPixel) < 60) {
+                "shader_box should stay red before Android 13, got #${Integer.toHexString(shaderPixel)}"
+            }
+            check(Color.red(chainPixel) > 200 && Color.green(chainPixel) < 60 && Color.blue(chainPixel) < 60) {
+                "chain_box should still tint blue to red before Android 13, got #${Integer.toHexString(chainPixel)}"
+            }
         }
 
-        // 9. Scroll-tracked blur starts sharp (radius 0) and blurs when scrolled without engine involvement.
-        if (Build.VERSION.SDK_INT >= 31) {
-            val trackedRect = boxRect(this, "tracked_blur")
-            val sharpMid = midGreyCount(before, trackedRect)
-            check(sharpMid <= 4) { "tracked_blur should start sharp, got $sharpMid grey pixels" }
+        // 9. Scroll-tracked blur starts sharp (radius 0); on API 31+ it blurs after scrolling, before API 31 it stays sharp.
+        val trackedRect = boxRect(this, "tracked_blur")
+        val sharpMid = midGreyCount(before, trackedRect)
+        check(sharpMid <= 4) { "tracked_blur should start sharp, got $sharpMid grey pixels" }
 
-            val density = activity.resources.displayMetrics.density
-            main {
-                val scroller = renderer.view.parts().filterIsInstance<ScrollPart>().first()
-                scroller.scrollTo(0, (120f * density).toInt())
-            }
-            settle()
-            val after = pixels()
-            shot("effects-scrolled")
-            val scrolledMid = midGreyCount(after, trackedRect)
+        val density = activity.resources.displayMetrics.density
+        main {
+            val scroller = renderer.view.parts().filterIsInstance<ScrollPart>().first()
+            scroller.scrollTo(0, (120f * density).toInt())
+        }
+        settle()
+        val after = pixels()
+        shot("effects-scrolled")
+        val scrolledMid = midGreyCount(after, trackedRect)
+        if (Build.VERSION.SDK_INT >= 31) {
             check(scrolledMid >= 8) { "tracked_blur should blur after scrolling, got $scrolledMid grey pixels" }
+        } else {
+            check(scrolledMid <= 4) { "tracked_blur should stay sharp before Android 12, got $scrolledMid grey pixels" }
         }
 
         same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "troubles")

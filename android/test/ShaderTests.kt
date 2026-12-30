@@ -162,6 +162,31 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
                     }
                 }
             }
+        } else {
+            until("shader_verify fallback ready") {
+                val list = ArrayList<String>()
+                allTexts(renderer.view, list)
+                list.any { it.startsWith("G3:") }
+            }
+            val shaders = main { renderer.screen.shaders }
+                ?: throw Wrong("expected Shaders on shader_verify")
+            same(4, shaders.programCount, "program count")
+            same(0, shaders.compiledCount, "no RuntimeShader compiled before Android 13")
+            val bmp = pixels()
+            for (label in listOf("s0", "s1", "s2", "s3")) {
+                val (left, top, w, h) = main {
+                    val v = findByLabel(renderer.view, label) ?: throw Wrong("missing view $label")
+                    val pos = IntArray(2).also { v.getLocationInWindow(it) }
+                    listOf(pos[0], pos[1], v.width, v.height)
+                }
+                same(0xFF000000.toInt(), bmp.getPixel(left + w / 2, top + h / 2), "$label fallback colour")
+            }
+            val (cLeft, cTop, cH) = main {
+                val v = findByLabel(renderer.view, "c0") ?: throw Wrong("missing canvas c0")
+                val pos = IntArray(2).also { v.getLocationInWindow(it) }
+                listOf(pos[0], pos[1], v.height)
+            }
+            same(0xFF000000.toInt(), bmp.getPixel(cLeft + cH / 2, cTop + cH / 2), "c0 rect fallback colour")
         }
     },
 
@@ -195,6 +220,19 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
                     }
                 }
             }
+        } else {
+            until("shader_verify rtl fallback ready") {
+                val list = ArrayList<String>()
+                allTexts(renderer.view, list)
+                list.any { it.startsWith("G0:") }
+            }
+            val bmp = pixels()
+            val (left, top, w, h) = main {
+                val v = findByLabel(renderer.view, "s0") ?: throw Wrong("missing s0")
+                val pos = IntArray(2).also { v.getLocationInWindow(it) }
+                listOf(pos[0], pos[1], v.width, v.height)
+            }
+            same(0xFF000000.toInt(), bmp.getPixel(left + w / 2, top + h / 2), "RTL s0 fallback colour")
         }
     },
 
@@ -212,6 +250,18 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(0, shaders.refusedCount, "fuzz refused count")
             val bmp = pixels()
             check(bmp.width > 0 && bmp.height > 0) { "rendered fuzz screen" }
+        } else {
+            until("fuzz fallback screen") {
+                val list = ArrayList<String>()
+                allTexts(renderer.view, list)
+                list.any { "Fuzz 100 shaders" in it }
+            }
+            val shaders = main { renderer.screen.shaders }
+                ?: throw Wrong("expected Shaders on shader_fuzz")
+            same(100, shaders.programCount, "fuzz program count")
+            same(0, shaders.compiledCount, "no fuzz shader compiled before Android 13")
+            val bmp = pixels()
+            check(bmp.width > 0 && bmp.height > 0) { "rendered fuzz fallback screen" }
         }
     },
 
@@ -232,6 +282,13 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(distinctColours(bmp, 0, 120, bmp.width, bmp.height - 240) > 20) {
                 "expected rich shaded pixels in light demo"
             }
+        } else {
+            val shaders = main { renderer.screen.shaders } ?: throw Wrong("missing Shaders")
+            same(3, shaders.programCount, "demo shader count")
+            same(0, shaders.compiledCount, "demo compiled count before Android 13")
+            val p = bmp.getPixel(12, bmp.height / 2)
+            val luma = ((p ushr 16) and 0xFF) * 299 + ((p ushr 8) and 0xFF) * 587 + (p and 0xFF) * 114
+            check(luma > 220_000) { "expected light fallback backdrop (#F4F6FB), got luma=$luma pixel=${p.toUInt().toString(16)}" }
         }
     },
 
@@ -254,6 +311,12 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(distinctColours(bmp, 0, 120, bmp.width, bmp.height - 240) > 20) {
                 "expected rich shaded pixels in dark demo"
             }
+        } else {
+            val shaders = main { renderer.screen.shaders } ?: throw Wrong("missing Shaders")
+            same(0, shaders.compiledCount, "dark demo compiled count before Android 13")
+            val p = bmp.getPixel(12, bmp.height / 2)
+            val luma = ((p ushr 16) and 0xFF) * 299 + ((p ushr 8) and 0xFF) * 587 + (p and 0xFF) * 114
+            check(luma < 50_000) { "expected dark fallback backdrop (#0D111A), got luma=$luma pixel=${p.toUInt().toString(16)}" }
         }
     },
 
@@ -272,21 +335,27 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(distinctColours(bmp, 0, 120, bmp.width, bmp.height - 240) > 20) {
                 "expected rich shaded pixels in rtl demo"
             }
+        } else {
+            val shaders = main { renderer.screen.shaders } ?: throw Wrong("missing Shaders")
+            same(0, shaders.compiledCount, "rtl demo compiled count before Android 13")
+            val p = bmp.getPixel(12, bmp.height / 2)
+            val luma = ((p ushr 16) and 0xFF) * 299 + ((p ushr 8) and 0xFF) * 587 + (p and 0xFF) * 114
+            check(luma > 220_000) { "expected light fallback backdrop in RTL, got luma=$luma pixel=${p.toUInt().toString(16)}" }
         }
     },
 
     "shader off-screen stops ticking and one-shot invalidates when done" to {
+        val agsl = """
+            uniform float2 _sz;
+            uniform float2 _org;
+            uniform float _unit;
+            uniform float _rtl;
+            uniform float _u0;
+            half4 main(float2 _p) {
+              return half4(half(clamp(_u0, 0.0, 1.0)), 0.0, 0.0, 1.0);
+            }
+        """.trimIndent()
         if (Build.VERSION.SDK_INT >= 33) {
-            val agsl = """
-                uniform float2 _sz;
-                uniform float2 _org;
-                uniform float _unit;
-                uniform float _rtl;
-                uniform float _u0;
-                half4 main(float2 _p) {
-                  return half4(half(clamp(_u0, 0.0, 1.0)), 0.0, 0.0, 1.0);
-                }
-            """.trimIndent()
             // Repeating shader inside a tall ScrollPart: stops Choreographer when scrolled off-screen, resumes on-screen.
             show {
                 shaders(true, agsl)
@@ -317,6 +386,17 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
             show { scrollTo(1, 0, 0, false) }
             SystemClock.sleep(50)
             same(0xFFFF0000.toInt(), pixel(150, 100), "one-shot shader draws final state after finishing off-screen")
+        } else {
+            show {
+                shaders(true, agsl)
+                paints(1)
+                shaderFill(0, Ink.of(0xFF0000FF), 1)
+                uniformTrack(0, 1, listOf(0f to 0f, 600f to 1f), again = true)
+                make(1, Writer.BOX).put(0, 1, 0).place(1, 0, 0, 400, 200)
+                    .look(1, Skin(fill = Ink.shader(0)))
+            }
+            same(0xFF0000FF.toInt(), pixel(150, 100), "shader draws fallback blue before Android 13")
+            same(false, main { renderer.screen.movers.active }, "fallback shader does not run frame callbacks")
         }
     },
 
@@ -345,17 +425,17 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "shader respects Remove animations and stops when hidden" to {
+        val agsl = """
+            uniform float2 _sz;
+            uniform float2 _org;
+            uniform float _unit;
+            uniform float _rtl;
+            uniform float _u0;
+            half4 main(float2 _p) {
+              return half4(half(clamp(_u0, 0.0, 1.0)), 0.0, 0.0, 1.0);
+            }
+        """.trimIndent()
         if (Build.VERSION.SDK_INT >= 33) {
-            val agsl = """
-                uniform float2 _sz;
-                uniform float2 _org;
-                uniform float _unit;
-                uniform float _rtl;
-                uniform float _u0;
-                half4 main(float2 _p) {
-                  return half4(half(clamp(_u0, 0.0, 1.0)), 0.0, 0.0, 1.0);
-                }
-            """.trimIndent()
             show {
                 shaders(true, agsl)
                 paints(1)
@@ -398,6 +478,17 @@ val shaderTests: List<Pair<String, World.() -> Unit>> = listOf(
                 runner.uiAutomation.executeShellCommand("settings put global animator_duration_scale $prevScale").close()
                 until("animators restored") { prevScale == "0" || android.animation.ValueAnimator.areAnimatorsEnabled() }
             }
+        } else {
+            show {
+                shaders(true, agsl)
+                paints(1)
+                shaderFill(0, Ink.of(0xFF0000FF), 1)
+                uniformTrack(0, 1, listOf(0f to 0f, 600f to 1f), again = true)
+                make(1, Writer.BOX).put(0, 1, 0).place(1, 0, 0, 300, 300)
+                    .look(1, Skin(fill = Ink.shader(0)))
+            }
+            same(0xFF0000FF.toInt(), pixel(150, 150), "fallback colour drawn before Android 13")
+            same(false, main { renderer.screen.movers.active }, "no frame callbacks before Android 13")
         }
     },
 

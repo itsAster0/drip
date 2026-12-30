@@ -240,19 +240,46 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
             exitBitmap.recycle()
         }
 
-        // 4. Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.
+        // 4. Capturing a box with a colour-table effect keeps its colour filter in the saved PNG on every Android.
+        show {
+            make(32, Writer.BOX).put(0, 32, 6).place(32, 0, 280, 120, 64)
+                .look(32, Skin(fill = Ink.of(0xFFE02020)))
+            // Change 38: 1 effect, kind 1 (Colors), tinted pure green (0,0,0,0,0 / 0,0,0,0,1 / 0,0,0,0,0 / 0,0,0,1,0).
+            u8(38).i32(32).u8(1).u8(1)
+            for (value in floatArrayOf(
+                0f, 0f, 0f, 0f, 0f,
+                0f, 0f, 0f, 0f, 1f,
+                0f, 0f, 0f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            )) f32(value)
+        }
+        events.clear()
+        check(mistake(Writer.block().u8(39).i32(53).i32(32).take()) == null) { "capture for tinted box must be accepted" }
+        until("tinted capture finished") { events.any { it.startsWith("captured 53 1 ") } }
+        val tintedPath = events.first { it.startsWith("captured 53 1 ") }.removePrefix("captured 53 1 ")
+        val tintedBitmap = BitmapFactory.decodeFile(tintedPath) ?: throw Wrong("failed to decode tinted PNG at $tintedPath")
+        try {
+            val mid = tintedBitmap.getPixel(tintedBitmap.width / 2, tintedBitmap.height / 2)
+            check(Color.green(mid) > 220 && Color.red(mid) < 30 && Color.blue(mid) < 30) {
+                "captured box with .Colors(tinted green) should be green, got #${Integer.toHexString(mid)}"
+            }
+        } finally {
+            tintedBitmap.recycle()
+        }
+
+        // 5. Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.
         check(mistake(Writer.block().u8(39).i32(42).i32(1).take()) == null) { "valid change 39 for secret box must be accepted" }
         until("renderer refused secret input capture") {
             events.any { it.startsWith("captured 42 0 ") }
         }
 
-        // 4. Directly asking renderer to capture a box with a PhonePart must reply ok=0.
+        // 6. Directly asking renderer to capture a box with a PhonePart must reply ok=0.
         check(mistake(Writer.block().u8(39).i32(43).i32(3).take()) == null) { "valid change 39 for plugin box must be accepted" }
         until("renderer refused plugin view capture") {
             events.any { it.startsWith("captured 43 0 ") }
         }
 
-        // 5. Damaged change 39 blocks refused: token 0, window node, missing node.
+        // 7. Damaged change 39 blocks refused: token 0, window node, missing node.
         check(mistake(Writer.block().u8(39).i32(0).i32(1).take()) != null) { "token 0 must be refused" }
         check(mistake(Writer.block().u8(39).i32(1).i32(0).take()) != null) { "window node must be refused" }
         check(mistake(Writer.block().u8(39).i32(1).i32(999).take()) != null) { "missing node must be refused" }
