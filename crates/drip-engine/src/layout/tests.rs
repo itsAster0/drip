@@ -2649,6 +2649,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &[0; 12],
         &[0; 4],
         &[0],
+        &[0; 8],
         &[1],
         &half,
         &one,
@@ -4524,7 +4525,7 @@ fn effects_and_effect_follows_cross_the_wire_and_refuse_damaged_bytes() {
     }
     assert!(screen.apply(&bad_table).is_err());
 
-    // Damaged `follow` value 8 with index >= 8 or unknown value 5 is refused.
+    // Damaged `follow` value 8 with index >= 8 or unknown value 7 is refused.
     let mut bad_follow_index = vec![version, change::FOLLOW];
     card.put(&mut bad_follow_index);
     1u8.put(&mut bad_follow_index);
@@ -4541,7 +4542,7 @@ fn effects_and_effect_follows_cross_the_wire_and_refuse_damaged_bytes() {
     let mut bad_follow_what = vec![version, change::FOLLOW];
     card.put(&mut bad_follow_what);
     1u8.put(&mut bad_follow_what);
-    5u8.put(&mut bad_follow_what);
+    7u8.put(&mut bad_follow_what);
     0u8.put(&mut bad_follow_what);
     0u32.put(&mut bad_follow_what);
     0u8.put(&mut bad_follow_what);

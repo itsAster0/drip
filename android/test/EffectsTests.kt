@@ -197,8 +197,8 @@ val effectTests: List<Pair<String, World.() -> Unit>> = listOf(
         val badFollowIndex = Writer.block().u8(19).i32(1).u8(1).u8(8).u8(8).u8(0).i32(0).u8(0).u16(1).f32(0f).f32(0f)
         check(mistake(badFollowIndex.take()) != null) { "follow effect index 8 must be refused" }
 
-        // Follow value 5 (unassigned) refused.
-        val badFollowWhat = Writer.block().u8(19).i32(1).u8(1).u8(5).u8(0).i32(0).u8(0).u16(1).f32(0f).f32(0f)
-        check(mistake(badFollowWhat.take()) != null) { "follow what 5 must be refused" }
+        // Follow value 7 (unassigned) refused.
+        val badFollowWhat = Writer.block().u8(19).i32(1).u8(1).u8(7).u8(0).i32(0).u8(0).u16(1).f32(0f).f32(0f)
+        check(mistake(badFollowWhat.take()) != null) { "follow what 7 must be refused" }
     },
 )

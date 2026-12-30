@@ -163,6 +163,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             if (handed and (1 shl Follow.ACROSS) != 0) start[Look.RIGHT] = handedFrom[Follow.ACROSS]
             if (handed and (1 shl Follow.DOWN) != 0) start[Look.BELOW] = handedFrom[Follow.DOWN]
             if (handed and (1 shl Follow.TURN) != 0) start[Look.TURN] = handedFrom[Follow.TURN]
+            if (handed and (1 shl Follow.CUT_TOP) != 0) start[Look.CUT_TOP] = handedFrom[Follow.CUT_TOP]
+            if (handed and (1 shl Follow.CUT_BOTTOM) != 0) start[Look.CUT_BOTTOM] = handedFrom[Follow.CUT_BOTTOM]
         }
         handed = 0
         val goal = FloatArray(now.size + 1) { if (it < now.size) to[it] else 1f }
@@ -250,7 +252,25 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             translationY += zoomY + height * (inZoom - 1) / 2
         }
         rotation = value(Follow.TURN, Look.TURN)
+        cutTop = max(0f, value(Follow.CUT_TOP, Look.CUT_TOP))
+        cutBottom = max(0f, value(Follow.CUT_BOTTOM, Look.CUT_BOTTOM))
+        applyCut()
         if (translationX != oldTx || translationY != oldTy || scaleX != oldScale) screen.wakeShaders()
+    }
+
+    private var cutTop = 0f
+    private var cutBottom = 0f
+    private val clipRect = Rect()
+
+    private fun applyCut() {
+        if (cutTop <= 0f && cutBottom <= 0f) {
+            if (clipBounds != null) clipBounds = null
+            return
+        }
+        val top = Math.round(cutTop).coerceIn(0, height)
+        val bottom = (height - Math.round(cutBottom)).coerceIn(top, height)
+        clipRect.set(0, top, width, bottom)
+        clipBounds = clipRect
     }
 
     // Two fingers
@@ -310,6 +330,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         val begins = action == MotionEvent.ACTION_DOWN
         // One that is moved away is somewhere else for a finger too. One that only faded has to be told.
         if (begins && alpha == 0f && follows.any { it.what == Follow.OPACITY && it.along == Follow.SLIP }) return false
+        if (begins && (cutTop > 0f || cutBottom > 0f) && (event.y < cutTop || event.y >= height - cutBottom)) return false
         if (hearsTouch) {
             when (action) {
                 MotionEvent.ACTION_DOWN -> if (!touchDown) {
@@ -379,11 +400,11 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     /** A bit for each value that follows something, and those values. */
     private var followed = 0
-    private val followedTo = FloatArray(5)
+    private val followedTo = FloatArray(7)
     private var effectFollowed = 0
     private var effectFollowedTo: FloatArray? = null
     private var handed = 0
-    private val handedFrom = FloatArray(5)
+    private val handedFrom = FloatArray(7)
     private var handedBlock = -1
     override val followers = ArrayList<Follower>(0)
 
@@ -436,7 +457,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
                 handed = 0
                 handedBlock = screen.blockId
             }
-            for (what in 0..4) {
+            for (what in 0..6) {
                 if (dropped and (1 shl what) != 0) {
                     handed = handed or (1 shl what)
                     handedFrom[what] = followedTo[what]
@@ -642,6 +663,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         stale = true
         gradient = null
+        applyCut()
         zoom?.settle()
         ((parent as? BoxPart)?.zoom)?.settle()
         effects?.apply()
@@ -1079,6 +1101,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         if (tip.isNotEmpty()) tip = ""
         hears(0)
         shift(0f, 0f)
+        cutTop = 0f
+        cutBottom = 0f
+        if (clipBounds != null) clipBounds = null
         show(Look.PLAIN, null)
     }
 
@@ -1098,6 +1123,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             0.5f, // right
             0.5f, // below
             0.05f, // turn
+            0.5f, 0.5f, // cut_top, cut_bottom
             0.001f, // colour mix
         )
 

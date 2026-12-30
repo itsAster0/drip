@@ -70,7 +70,7 @@ fn field_group(name: &str) -> u32 {
         "enter" | "exit" => WAYS,
         "transition" => TRANSITION,
         "scale" => SCALE,
-        "move_x" | "move_y" | "rotate" => TRANSFORM,
+        "move_x" | "move_y" | "rotate" | "cut_top" | "cut_bottom" => TRANSFORM,
         "effects" => EFFECTS,
         _ => 0,
     }

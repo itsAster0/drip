@@ -194,6 +194,12 @@ fn show_look(look: &Look, f: &mut Formatter) -> Result {
     if look.cut_off {
         f.write_str(" cut_off")?;
     }
+    if look.cut_top != 0.0 {
+        write!(f, " cut_top={}", look.cut_top)?;
+    }
+    if look.cut_bottom != 0.0 {
+        write!(f, " cut_bottom={}", look.cut_bottom)?;
+    }
     if look.pressed.is_some() {
         f.write_str(" pressed")?;
     }

@@ -76,7 +76,7 @@ A box doesn't cut off its children unless its look says so. A scroll always does
 
 **Look**: fill colour, second colour `gradient` and its angle `f32` in degrees as in CSS (180 goes down), corners 4 × `f32` (top left, top right, bottom right, bottom
 left), border width `f32`, colour and dash length `f32` (0 is solid), shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, to the right and down from its place 2 × `f32`, turned clockwise in degrees `f32`, blur behind `f32`, cut
-off `bool`. Then `pressed` `bool`: when 1, the opacity, scale, fill, corners, place and turn while a finger is on it follow, as above. So a press shows at once,
+off `bool`, cut top `f32`, cut bottom `f32`. Then `pressed` `bool`: when 1, the opacity, scale, fill, corners, place and turn while a finger is on it follow, as above. So a press shows at once,
 without asking the engine.
 
 **Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), `selectable` `bool` (1 allows Android text selection handles and copy menu), and a
@@ -189,9 +189,9 @@ the place on the way `f32` and the value there `f32`.
 | 2 | Pixels to the right | 2 | The same down | Node |
 | 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
 | 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
-| 8 | Number of an effect (followed by its `u8` place `0..7` in `effects`) | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
-| | | 6 | The number that a plugin sent last with an event, in its own unit | Of the event, as in `event` |
-| | | 7 | How far a `scroll` with places to rest (a `pager`) is across its pages, where 1 is one page | Node |
+| 5 | Pixels cut from the top | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
+| 6 | Pixels cut from the bottom | 6 | The number that a plugin sent last with an event, in its own unit | Of the event, as in `event` |
+| 8 | Number of an effect (followed by its `u8` place `0..7` in `effects`) | 7 | How far a `scroll` with places to rest (a `pager`) is across its pages, where 1 is one page | Node |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
   point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.

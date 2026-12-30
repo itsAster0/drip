@@ -442,6 +442,8 @@ fields! {
     EVEN_DIGITS 50 "even_digits" BOOL;
     SHRINK_TO 51 "shrink_to" NUM;
     EFFECTS 52 "effects" NUMS;
+    CUT_TOP 53 "cut_top" MOVING;
+    CUT_BOTTOM 54 "cut_bottom" MOVING;
 }
 
 /// Whether it's a field of `Look`, and not what a call says besides. New ones go to the end, so they stand behind those.

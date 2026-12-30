@@ -766,15 +766,19 @@ impl Looks {
                 Some(Got::Case(int(slots[0])?, num(slots[1])?))
             }
             field::TRANSITION => transition([slots[0], slots[1], slots[2], slots[3]]),
-            field::OPACITY | field::SCALE | field::MOVE_X | field::MOVE_Y | field::ROTATE => {
-                match int(slots[0])? {
-                    1 => {
-                        self.tracks.push(Track::read(&mut nums(slots[2])?)?);
-                        Some(Got::Track(self.tracks.len() as u32 - 1))
-                    }
-                    case => Some(Got::Case(case, num(slots[1])?)),
+            field::OPACITY
+            | field::SCALE
+            | field::MOVE_X
+            | field::MOVE_Y
+            | field::ROTATE
+            | field::CUT_TOP
+            | field::CUT_BOTTOM => match int(slots[0])? {
+                1 => {
+                    self.tracks.push(Track::read(&mut nums(slots[2])?)?);
+                    Some(Got::Track(self.tracks.len() as u32 - 1))
                 }
-            }
+                case => Some(Got::Case(case, num(slots[1])?)),
+            },
             field::FILL => {
                 let [color, shader, case] =
                     [FILL_COLOR, FILL_SHADER, FILL_CASE].map(|at| slots[usize::from(at)]);

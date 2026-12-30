@@ -2418,6 +2418,8 @@ fn look(
         turn: set.plain(field::ROTATE).unwrap_or(0.0),
         blur: set.plain(field::BLUR).unwrap_or(0.0) * unit,
         cut_off: set.bool(field::CLIP).unwrap_or(false),
+        cut_top: set.plain(field::CUT_TOP).unwrap_or(0.0).max(0.0) * unit,
+        cut_bottom: set.plain(field::CUT_BOTTOM).unwrap_or(0.0).max(0.0) * unit,
         ..Look::default()
     };
     if look.gradient != Color::None {
@@ -2451,6 +2453,8 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Foll
         (field::MOVE_X, Changes::Across, unit * mirror),
         (field::MOVE_Y, Changes::Down, unit),
         (field::ROTATE, Changes::Turn, 1.0),
+        (field::CUT_TOP, Changes::CutTop, unit),
+        (field::CUT_BOTTOM, Changes::CutBottom, unit),
     ];
     let one = |(at, what, value): (u16, Changes, f32)| {
         let Some(Got::Track(place)) = set.got(at) else {

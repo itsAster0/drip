@@ -67,6 +67,8 @@ class Skin(
     val turn: Float = 0f,
     val behind: Float = 0f,
     val cutOff: Boolean = false,
+    val cutTop: Float = 0f,
+    val cutBottom: Float = 0f,
     val pressed: Press? = null,
 ) {
     class Press(
@@ -127,7 +129,7 @@ class Writer {
         u8(5).i32(node).ink(skin.fill).ink(skin.second).f32(skin.angle)
         skin.corners.forEach(::f32)
         f32(skin.border).ink(skin.edge).f32(skin.borderDash).f32(skin.blur).f32(skin.down).ink(skin.shadow)
-        f32(skin.opacity).f32(skin.scale).f32(skin.right).f32(skin.below).f32(skin.turn).f32(skin.behind).bool(skin.cutOff).bool(skin.pressed != null)
+        f32(skin.opacity).f32(skin.scale).f32(skin.right).f32(skin.below).f32(skin.turn).f32(skin.behind).bool(skin.cutOff).f32(skin.cutTop).f32(skin.cutBottom).bool(skin.pressed != null)
         skin.pressed?.let {
             f32(it.opacity).f32(it.scale).ink(it.fill)
             (it.corners + it.moves).forEach(::f32)

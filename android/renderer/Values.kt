@@ -135,7 +135,9 @@ internal class Look(
         const val RIGHT = 12
         const val BELOW = 13
         const val TURN = 14
-        const val COUNT = 15
+        const val CUT_TOP = 15
+        const val CUT_BOTTOM = 16
+        const val COUNT = 17
 
         const val FILL = 0
         const val SECOND = 1
@@ -169,6 +171,8 @@ internal fun Reader.look(): Look {
     for (move in Look.RIGHT..Look.TURN) numbers[move] = f32(-Look.FAR, Look.FAR, "a move")
     length(Look.BEHIND, "a blur")
     val cutOff = bool()
+    length(Look.CUT_TOP, "a top cut")
+    length(Look.CUT_BOTTOM, "a bottom cut")
     val pressed = if (bool()) {
         Look.Pressed(
             f32(0f, 1f, "an opacity"), f32(0f, 1000f, "a scale"), brush(),

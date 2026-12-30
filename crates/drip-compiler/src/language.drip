@@ -2009,6 +2009,10 @@ type Look {
   even_digits: bool
   shrink_to: num
   effects: [Effect]
+  /// Hides this many units at the top edge, for the eye and for a finger, without laying anything out again.
+  cut_top: Moving
+  /// Hides this many units at the bottom edge, for the eye and for a finger, without laying anything out again.
+  cut_bottom: Moving
 }
 /// When a part of a look counts.
 type Whens {

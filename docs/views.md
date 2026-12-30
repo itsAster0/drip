@@ -929,6 +929,30 @@ pub behavior Sheet(closed: () -> nil) {
 - **A part with `rest` begins at the first place in the list, and a list in it goes first**, as in a `sheet`. A drag without `rest` goes back to 0 and takes
   the finger at once, as a slider has to. Drawn again, it stays where the finger brought it.
 
+#### A header that gets smaller
+
+`cut_top` and `cut_bottom` in a look take a number in units or a track, and hide so many units at that edge for drawing and touches without laying anything out again. Together with `move_y` they make a header that shrinks as a page scrolls (`has look.cut_top` and `has look.cut_bottom` guard them):
+
+```
+screen Trips() {
+  let scrolled = scrolled()
+  stack(height: .fill) {
+    scroll(scroll: scrolled, height: .fill) {
+      column(pad_top: 140, gap: 8) {
+        for item in ["North", "East", "South", "West"] {
+          card { text(item) }
+        }
+      }
+    }
+    box(width: .fill, height: 140, fill: .card, cut_bottom: scrolled.follow([0: 0, 80: 80])) {
+      box(move_y: scrolled.follow([0: 0, 80: -40]), pad: 16) {
+        text("Trips", .title)
+      }
+    }
+  }
+}
+```
+
 #### What moves with the phone
 
 ```

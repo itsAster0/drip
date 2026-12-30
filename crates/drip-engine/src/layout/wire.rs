@@ -601,6 +601,8 @@ records! {
         turn: f32 = -1_000_000.0 to 1_000_000.0,
         blur: f32 = 0.0 to 100_000.0,
         cut_off: bool,
+        cut_top: f32 = 0.0 to 100_000.0,
+        cut_bottom: f32 = 0.0 to 100_000.0,
         pressed: Option<Pressed>,
     }
 
@@ -740,6 +742,8 @@ impl Default for Look {
             turn: 0.0,
             blur: 0.0,
             cut_off: false,
+            cut_top: 0.0,
+            cut_bottom: 0.0,
             pressed: None,
         }
     }

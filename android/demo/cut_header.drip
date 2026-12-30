@@ -1,0 +1,42 @@
+state header_taps = 0
+state behind_taps = 0
+state top_cut_taps = 0
+
+screen Home() {
+  let scrolled = scrolled()
+  column(height: .fill) {
+    text("h={header_taps} b={behind_taps} t={top_cut_taps}")
+    box(width: .fill, height: 80, fill: .card, cut_top: 40) {
+      tap { top_cut_taps += 1 }
+      text("TopCut")
+    }
+    stack(height: .fill) {
+      scroll(scroll: scrolled, height: .fill) {
+        column(pad_top: 160, gap: 8) {
+          box(width: .fill, height: 120, fill: .line) {
+            tap { behind_taps += 1 }
+            text("Behind")
+          }
+          for item in 1..25 {
+            box(width: .fill, height: 60, fill: .card) {
+              text("Row {item}")
+            }
+          }
+        }
+      }
+      box(
+        width: .fill
+        height: 160
+        fill: .accent
+        cut_bottom: scrolled.follow([0: 0, 100: 100])
+      ) {
+        tap { header_taps += 1 }
+        box(move_y: scrolled.follow([0: 0, 100: -40]), pad: 16) {
+          text("Header")
+        }
+      }
+    }
+  }
+}
+
+fn main() { go(Home()) }
