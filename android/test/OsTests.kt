@@ -227,7 +227,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             check("the app doesn't allow `$type`" in why) { "$type: $why" }
         }
-        refused(make("android.telephony.TelephonyManager.toString()"), "android.telephony.TelephonyManager")
+        refused(make("android.nfc.NfcManager.toString()"), "android.nfc.NfcManager")
         refused(make("android.media.MediaPlayer.new()"), "android.media.MediaPlayer")
         refused(make("java.lang.Runtime.getRuntime()"), "java.lang.Runtime")
         refused(make("java.lang.System.exit(int)", Value.Whole(0)), "java.lang.System")
