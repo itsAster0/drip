@@ -1252,8 +1252,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Which")
             shows("on preview/login-fix")
 
-            // 0. Active preview `.list` supports `ETag` / `304 Not Modified` (and skips verify on 304;
-            // only `main.list`, which is Older and uncached, runs ECDSA verify).
+            // 0. Active preview `.list` supports `ETag` / `304 Not Modified` and skips ECDSA verify
+            // (`server/1` has no list on disk so `main.list` is 404).
             server.returned304.set(0)
             Server.forget()
             hits("Check")
@@ -1263,7 +1263,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Check")
             shows("nothing")
             same(1, server.returned304.get(), "active preview .list got 304")
-            same(1, Updates.verifyCalls.get() - verifiesBefore304, "304 on preview .list skips its ECDSA verify")
+            same(0, Updates.verifyCalls.get() - verifiesBefore304, "304 on preview .list skips ECDSA verify")
 
             // 1. HTTP 404 on a preview `.list` does NOT leave the preview (could mean nothing for this build yet).
             server.has = mapOf("main.list" to 1)
