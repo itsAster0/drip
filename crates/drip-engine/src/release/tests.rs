@@ -1997,7 +1997,7 @@ fn to_app_list_with_files_is_refused() {
     let disk = Pretend::new(1);
     let (mut releases, _) = start(&disk, sample());
 
-    // Hostile: raw `DREL` v4 with `to_app = 1` and a file, validly signed.
+    // Hostile: raw `DREL` list with `to_app = 1` and a file, validly signed.
     let mut with_files = sample();
     with_files.number = 4;
     with_files.gone.clear();
@@ -2006,7 +2006,7 @@ fn to_app_list_with_files_is_refused() {
     let signed_files = join(&sign(&with_files.key.public, &raw_files), &raw_files);
     assert!(matches!(releases.offer(&signed_files), Err(Error::List(_))));
 
-    // Hostile: raw `DREL` v4 with `to_app = 1` and `gone`, validly signed.
+    // Hostile: raw `DREL` list with `to_app = 1` and `gone`, validly signed.
     let mut with_gone = sample();
     with_gone.number = 4;
     with_gone.files.clear();

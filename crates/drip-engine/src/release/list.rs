@@ -12,7 +12,7 @@ use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
 
 const START: &[u8; 4] = b"DREL";
 /// Goes up only when older apps must not follow a list any more.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// The one before, which still said of each feature how it looked as a hash. No app and no release follows it, but the tools compare what
 /// it saved, so that nobody loses that with a new app.
 const BEFORE: u32 = 2;
@@ -942,7 +942,7 @@ mod tests {
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[
-            b"DREL\x04\0\0\0",
+            b"DREL\x05\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",

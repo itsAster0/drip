@@ -363,7 +363,7 @@ giving a key to the server.
 
 ### What is replaced, and `model/` impact
 
-- `DREL` v4 adds `to_app` (and `revert_from` when pre-signed revert lands) before `exports`.
+- `DREL` v4 adds `to_app` (and `revert_from` when pre-signed revert lands) before `exports`. Large pictures (item 8) made it v5, so that an app that knows no pictures says clearly that it needs a newer one.
 - `model/` and `drip-code`: **untouched** (the inside module was already checked and is unchanged).
 
 ### Tests
@@ -907,7 +907,7 @@ never get hashed at startup. App fonts, UI icons and sounds always stay inside t
       APK asset check!), and instead require engine capability `Kind::Engine("air_assets")`. Older builds lacking `air_assets` that still have that
       path in their APK (`Kind::Asset`) keep using their APK copy and still get over-the-air updates; older builds lacking both wait for a store
       build unless guarded with `if has picture("..")`.
-- **`List` additions** (`crates/drip-engine/src/release/list.rs`, same `DREL` v4 as item 3):
+- **`List` additions** (`crates/drip-engine/src/release/list.rs`, `DREL` v5):
   - Add `air_assets: BTreeMap<String, AirAsset>` (sorted by path: `path: text`, `sha256: [u8; 32]`, `size: u32`, `width: u32`, `height: u32`) right
     after `to_app` (before `exports`), so `Views` reserves `[width, height]` before the file arrives and screens never jump.
   - Kept strictly **separate** from `list.files` so `Releases::start` never hashes them and `Download` never fetches them eagerly.

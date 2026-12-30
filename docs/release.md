@@ -16,7 +16,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 4. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
+| Start | `DREL`, then the version as `u32`, 5. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |

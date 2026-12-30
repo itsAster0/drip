@@ -1753,6 +1753,7 @@ pub fn serve_preview(
     let server = folder.join("server");
     for release in releases {
         write_modules(&server, release)?;
+        write_air_assets(&server, release)?;
     }
     let preview_dir = server.join("preview").join(slug);
     for release in signed {

@@ -1398,6 +1398,55 @@ fn rollback_to_app_sends_syncs_and_shows_in_channel() {
 }
 
 #[test]
+fn a_preview_brings_its_own_picture_and_main_does_not_get_it() {
+    let place = Place::new("preview-air");
+    let ann = place.with_login("Ann");
+    let picture = |seed: u8| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend([0, 0, 1, 64, 0, 0, 0, 180, 8, 6, 0, 0, 0, seed]);
+        bytes
+    };
+    let hash = |bytes: &[u8]| drip_engine::release::sha256(bytes).to_string();
+    let (first, second) = (picture(1), picture(2));
+    std::fs::create_dir_all(ann.0.join("pictures")).unwrap();
+    std::fs::write(ann.0.join("pictures/hero.png"), &first).unwrap();
+    ann.write("release/air_assets", "pictures/hero.png\n");
+    ann.write(
+        "app.drip",
+        "screen Home() { image(picture(\"hero.png\")) }\nfn main() { open(Home()) }\n",
+    );
+    ann.good(SEND);
+    let store = place.folder.join("home/store/files");
+    assert_eq!(std::fs::read(store.join(hash(&first))).unwrap(), first);
+
+    // Only the picture is another one.
+    std::fs::write(ann.0.join("pictures/hero.png"), &second).unwrap();
+    let out = ann.good("preview app.drip AndroidManifest.xml new-hero --ttl 7d --yes");
+    assert!(out.contains("Sent release 2, version 1.1"), "{out}");
+    assert_eq!(std::fs::read(store.join(hash(&second))).unwrap(), second);
+    let names = |number: u64| -> Vec<String> {
+        let sent = std::fs::read_dir(ann.0.join("release/sent")).unwrap();
+        let paths = sent.map(|it| it.unwrap().path());
+        let lists = paths.filter(|it| {
+            let name = it.file_name().unwrap().to_string_lossy();
+            name.starts_with(&format!("{number}-")) && name.ends_with(".list")
+        });
+        lists
+            .flat_map(|it| {
+                let list = List::decode(&std::fs::read(it).unwrap()).unwrap();
+                list.air_assets.into_values().map(|it| it.name.to_string())
+            })
+            .collect()
+    };
+    assert_eq!(names(2), [hash(&second)]);
+    let channels = ann.good("channel app.drip");
+    assert!(
+        channels.contains("main has release 1, version 1.0 for all phones"),
+        "{channels}"
+    );
+}
+
+#[test]
 fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
     let place = Place::new("preview-e2e");
     let ann = place.with_login("Ann");
