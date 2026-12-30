@@ -46,7 +46,7 @@ test "turning counts on and off" {
 ## Reading the report
 
 Run `drip counts app.drip` with the release key or login, or open **Counts and memory** on the dashboard.
-Compare starts with bugs and crashes across releases. Copy a `drip bug` command to find the line.
+Compare reporting phones, starts, bugs and crashes across releases, and check the 14-day per-release phone breakdown to follow a rollout. Copy a `drip bug` command to find the line.
 An early exit marked `cut` has an unknown cause. A memory stop ends an event. It need not close the app.
 The peak is the highest sampled VM heap band during startup. A lowered cap means the phone chose less memory.
 A warning at the top means a rate rose well beyond ordinary sampling noise. It never stops a release.

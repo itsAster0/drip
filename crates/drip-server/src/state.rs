@@ -1,7 +1,7 @@
 //! What an app's channels give to phones, worked out from its changes. A change is one file in the log, and that file is the one step that
 //! counts. The file `state` is all of them joined, so that nobody has to read a thousand files. `docs/server.md` has the bytes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
 use drip_engine::release::{Key, Name, Rule, list_path, sha256};
@@ -1032,11 +1032,22 @@ impl State {
         all
     }
 
-    fn lists_up_to(&self, number: u64) -> BTreeMap<String, Name> {
+    pub(crate) fn lists_up_to(&self, number: u64) -> BTreeMap<String, Name> {
         let mut all = BTreeMap::new();
         for it in self.air.range(..=number).flat_map(|it| it.1) {
             for turn in it.from..=it.to {
                 all.insert(list_path(&it.short_name, turn), it.signed);
+            }
+        }
+        all
+    }
+
+    /// Every signed list paper currently served to phones or waiting to begin (`--at`).
+    pub fn live_papers(&self) -> BTreeSet<Name> {
+        let mut all: BTreeSet<Name> = self.shown().values().map(|it| it.signed).collect();
+        for channel in self.channels.values() {
+            if let Some(waiting) = &channel.waiting {
+                all.extend(self.lists_up_to(waiting.release).into_values());
             }
         }
         all

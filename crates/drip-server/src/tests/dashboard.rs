@@ -1255,6 +1255,83 @@ fn counts_need_a_cookie_and_show_places_bands_and_a_table() {
 }
 
 #[test]
+fn counts_page_shows_per_release_phones_share_and_14_day_table() {
+    let r = real("counts-per-release", |_| {});
+    r.add();
+    r.release(1);
+    r.release(2);
+    r.release(3);
+    let cookie = r.inside();
+    let post = |body: &str| {
+        assert_eq!(r.ask("POST /in.example/counts", "", body.as_bytes()).0, 200);
+    };
+
+    // Today and yesterday in UTC (inside the 7-day window accepted by `counts::take`).
+    let today_secs = clock();
+    let today = when(today_secs)[..10].to_string();
+    let yesterday = when(today_secs - 86_400)[..10].to_string();
+
+    // Yesterday: 3 phones on release 1, 1 phone on release 2.
+    for (msg, id, release) in [(1u64, 1u64, 1u64), (2, 2, 1), (3, 3, 1), (4, 4, 2)] {
+        post(&format!(
+            "drip counts 1\nmsg {msg:016x}\napp in.example\nrelease {release}\nday {yesterday}\nid {id:032x}\nid_source keystore\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n"
+        ));
+    }
+    // Today: 4 distinct reporting phones total:
+    // - phones 1, 2, 3 on release 3 (75% today)
+    // - phone 4 on release 2 (25% today)
+    // - phone 3 ALSO ran release 2 earlier today before updating (so release 2 has 2 phones = 50% today!)
+    for (msg, id, release) in [
+        (10u64, 1u64, 3u64),
+        (11, 2, 3),
+        (12, 3, 3),
+        (13, 3, 2),
+        (14, 4, 2),
+    ] {
+        post(&format!(
+            "drip counts 1\nmsg {msg:016x}\napp in.example\nrelease {release}\nday {today}\nid {id:032x}\nid_source keystore\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n"
+        ));
+    }
+
+    let page = r.look("/in.example/counts", &cookie);
+    assert_eq!(page.status, 200);
+    // CSP stays strict and unchanged, no scripts, no inline style attributes.
+    assert_eq!(
+        page.header("Content-Security-Policy"),
+        Some(
+            "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        )
+    );
+    page.lacks("<script");
+    page.lacks("style=");
+
+    // Releases table shows per-release phones, today share, total, and inline bar SVG.
+    for fragment in [
+        "<th scope=\"col\">Phones</th>",
+        "3 phones (75% today, 3 total)",
+        "2 phones (50% today, 2 total)",
+        "0 phones today (3 total)",
+        "<svg class=\"bar\"",
+        "width=\"75\"",
+        "width=\"50\"",
+        "Releases by day (last 14 days)",
+        "A phone that updates during a day counts in both releases for that day.",
+        "<svg class=\"stack\"",
+        &format!("<th scope=\"row\">{today}</th><td>Release 3: 3 &middot; Release 2: 2</td>"),
+        &format!("<th scope=\"row\">{yesterday}</th><td>Release 2: 1 &middot; Release 1: 3</td>"),
+    ] {
+        page.has(fragment);
+    }
+
+    // `GET /api/in.example/counts` (`drip counts`) also includes per-release phone lines.
+    let (status, text) = r.text("GET /api/in.example/counts", &r.owner(), b"");
+    assert_eq!(status, 200);
+    assert!(text.contains("3 phones (75% today, 3 total)"), "{text}");
+    assert!(text.contains("2 phones (50% today, 2 total)"), "{text}");
+    assert!(text.contains("0 phones today (3 total)"), "{text}");
+}
+
+#[test]
 fn switches_confirm_escape_and_clear_old_names() {
     use drip_code::exports::{Constant, Export};
     let real = real("dash-switch", |_| {});

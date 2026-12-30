@@ -13,6 +13,8 @@ min=26
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/android"
 # A panic comes to Java as an exception, so it has to be caught at the border. See crates/drip-android/src/lib.rs.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=${OPT:-s} CARGO_PROFILE_RELEASE_PANIC=unwind CARGO_PROFILE_RELEASE_STRIP=symbols
+# One core instead of all, because everybody who installs an app downloads this: 2.4 MB instead of 3.0 for arm64-v8a.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 # These would replace all flags in .cargo/config.toml, and the interpreter would be slower.
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tools/aarch64-linux-android$min-clang"

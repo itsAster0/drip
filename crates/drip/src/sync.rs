@@ -5,17 +5,17 @@ use crate::release::{Kept, Result, at, folder_of, one, read, say, write};
 use crate::send::{described, differences, settle, two_made_it};
 use crate::server::Server;
 use drip_engine::release::{File, List, Name, file_path, sha256};
-use drip_release::{Manifest, Slip};
+use drip_release::{Manifest, Slip, Went};
 use drip_server::{Part, State};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-pub fn command(file: &str, manifest: &str) -> bool {
-    say(sync(file, Path::new(manifest)))
+pub fn command(file: &str, manifest: &str, restore: bool) -> bool {
+    say(sync(file, Path::new(manifest), restore))
 }
 
-fn sync(file: &str, manifest_path: &Path) -> Result<String> {
+fn sync(file: &str, manifest_path: &Path, restore: bool) -> Result<String> {
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
@@ -33,26 +33,33 @@ fn sync(file: &str, manifest_path: &Path) -> Result<String> {
     settle(project, Some(&book))?;
     let kept = Kept::read(&release)?;
     let state = &book.state;
+    let live_papers = state.live_papers();
     let (missing, other) = differences(&book, &kept);
     if let Some(slip) = other.first() {
         return Err(one(two_made_it(&server, slip)));
     }
     let mut out = String::new();
+    let mut skipped = BTreeSet::new();
     for slip in &missing {
         println!("Gets {}", described(slip));
-        bring(&server, &release, &kept, slip)?;
+        bring(&server, &release, &kept, slip, &live_papers, &mut skipped)?;
     }
     if !missing.is_empty() {
         out += "The lines for `drip bug` stay with whoever made a release, because the sources are in them. git has them\n";
     }
     let kept = Kept::read(&release)?;
-    let modules = modules(&server, &release, &kept)?;
+    let needed = live_files(state, &kept)?;
+    let modules = modules(&server, &release, &kept, &needed, &mut skipped)?;
     if modules > 0 {
         let end = if modules == 1 { "" } else { "s" };
         out += &format!("Got {modules} more module{end}, for going back\n");
     }
+    if !skipped.is_empty() {
+        let end = if skipped.len() == 1 { "" } else { "s" };
+        out += &format!("Skipped {} pruned old module{end}\n", skipped.len());
+    }
     app(&release, &kept, state, &missing)?;
-    out += &give_back(&server, &release, state)?;
+    out += &give_back(&server, &release, state, &kept, &needed, restore)?;
     let sent: BTreeSet<u64> = kept.sent.iter().map(|it| it.number).collect();
     let only: Vec<String> = sent
         .iter()
@@ -72,7 +79,14 @@ fn sync(file: &str, manifest_path: &Path) -> Result<String> {
 }
 
 /// Writes one release. Its lists come last, so when this stops in between, it's missing as before.
-fn bring(server: &Server, release: &Path, kept: &Kept, slip: &Slip) -> Result<()> {
+fn bring(
+    server: &Server,
+    release: &Path,
+    kept: &Kept,
+    slip: &Slip,
+    live_papers: &BTreeSet<Name>,
+    skipped: &mut BTreeSet<Name>,
+) -> Result<()> {
     let mut lists: BTreeMap<Name, (List, Vec<u8>)> = BTreeMap::new();
     for it in &slip.lists {
         let bytes = slip
@@ -84,8 +98,26 @@ fn bring(server: &Server, release: &Path, kept: &Kept, slip: &Slip) -> Result<()
         let list = list.map_err(|why| one(format!("The list {}: {why}", it.list)))?;
         lists.insert(it.list, (list, bytes));
     }
+    let mut required = BTreeSet::new();
+    for it in &slip.lists {
+        let must = match it.went {
+            Went::Air(signed) => live_papers.contains(&signed),
+            Went::Inside => slip.build.is_some(),
+            Went::Past => false,
+        };
+        if must && let Some((list, _)) = lists.get(&it.list) {
+            required.extend(list.files.iter().map(|file| file.name));
+        }
+    }
     for file in lists.values().flat_map(|(it, _)| &it.files) {
-        module(server, release, kept, file)?;
+        module(
+            server,
+            release,
+            kept,
+            file,
+            required.contains(&file.name),
+            skipped,
+        )?;
     }
     if let Some((number, list, native)) = slip.build {
         let builds = release.join("builds");
@@ -111,27 +143,84 @@ fn bring(server: &Server, release: &Path, kept: &Kept, slip: &Slip) -> Result<()
 }
 
 /// Gets a module when it's missing here or damaged. Says whether it was.
-fn module(server: &Server, release: &Path, kept: &Kept, file: &File) -> Result<bool> {
+/// Old modules pruned from the server return 404 and are skipped unless `required` is true.
+fn module(
+    server: &Server,
+    release: &Path,
+    kept: &Kept,
+    file: &File,
+    required: bool,
+    skipped: &mut BTreeSet<Name>,
+) -> Result<bool> {
     if kept
         .module(file.name)
         .is_some_and(|it| sha256(&it) == file.name)
     {
         return Ok(false);
     }
-    let bytes = server.get(Part::File(file.name))?;
-    whole(&release.join("server").join(file_path(file.name)), &bytes)?;
-    Ok(true)
+    match server.get(Part::File(file.name)) {
+        Ok(bytes) => {
+            whole(&release.join("server").join(file_path(file.name)), &bytes)?;
+            Ok(true)
+        }
+        Err(no) if !required && no.status == Some(404) => {
+            skipped.insert(file.name);
+            Ok(false)
+        }
+        Err(no) => Err(no.into()),
+    }
 }
 
 /// Those of releases that are here already. git often leaves them out.
-fn modules(server: &Server, release: &Path, kept: &Kept) -> Result<usize> {
+fn modules(
+    server: &Server,
+    release: &Path,
+    kept: &Kept,
+    needed: &BTreeSet<Name>,
+    skipped: &mut BTreeSet<Name>,
+) -> Result<usize> {
     let files = kept.sent.iter().flat_map(|it| &it.files);
     let files: BTreeMap<Name, &File> = files.map(|it| (it.name, it)).collect();
     let mut count = 0;
     for file in files.into_values() {
-        count += usize::from(module(server, release, kept, file)?);
+        count += usize::from(module(
+            server,
+            release,
+            kept,
+            file,
+            needed.contains(&file.name),
+            skipped,
+        )?);
     }
     Ok(count)
+}
+
+/// Module hashes that the server must keep for channels, waiting releases, or builds.
+fn live_files(state: &State, kept: &Kept) -> Result<BTreeSet<Name>> {
+    let live_papers = state.live_papers();
+    let mut live_lists = BTreeSet::new();
+    for (_, slip) in state.slips.values() {
+        for listed in &slip.lists {
+            let keep = match listed.went {
+                Went::Air(signed) => live_papers.contains(&signed),
+                Went::Inside => slip.build.is_some(),
+                Went::Past => false,
+            };
+            if keep {
+                live_lists.insert(listed.list);
+            }
+        }
+    }
+    let mut files = BTreeSet::new();
+    for build in &kept.builds {
+        files.extend(build.app.list.files.iter().map(|it| it.name));
+    }
+    for list in &kept.sent {
+        if live_lists.contains(&sha256(&kept.sent_bytes(list)?)) {
+            files.extend(list.files.iter().map(|it| it.name));
+        }
+    }
+    Ok(files)
 }
 
 /// `release/app` is what the next build of the app takes with it. When somebody else made that build, it isn't here.
@@ -161,13 +250,26 @@ fn app(release: &Path, kept: &Kept, state: &State, missing: &[&Slip]) -> Result<
 }
 
 /// What the server has lost and somebody still has comes back to it. It refuses everything whose SHA-256 isn't right.
-fn give_back(server: &Server, release: &Path, state: &State) -> Result<String> {
+/// By default only papers and modules needed by live channels, waiting releases, or builds are checked so pruned old
+/// modules are not uploaded back. With `restore`, every release's modules are checked too.
+fn give_back(
+    server: &Server,
+    release: &Path,
+    state: &State,
+    kept: &Kept,
+    needed: &BTreeSet<Name>,
+    restore: bool,
+) -> Result<String> {
     let mut parts: BTreeSet<Part> = BTreeSet::new();
-    let kept = Kept::read(release)?;
     for (_, slip) in state.slips.values() {
         parts.extend(slip.papers().into_iter().map(Part::Paper));
-        let lists = kept.sent.iter().filter(|it| it.number == slip.number);
-        parts.extend(lists.flat_map(|it| &it.files).map(|it| Part::File(it.name)));
+        if restore {
+            let lists = kept.sent.iter().filter(|it| it.number == slip.number);
+            parts.extend(lists.flat_map(|it| &it.files).map(|it| Part::File(it.name)));
+        }
+    }
+    if !restore {
+        parts.extend(needed.iter().copied().map(Part::File));
     }
     let lacks = server.lacks(&parts)?;
     if lacks.is_empty() {

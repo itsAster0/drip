@@ -7,11 +7,50 @@ pub(crate) struct Report {
     pub days: BTreeMap<String, Period>,
     pub months: BTreeMap<String, Period>,
     releases: BTreeMap<u64, Totals>,
+    release_people: BTreeMap<u64, Sketch>,
+    recent_day: Option<String>,
+    recent_people: BTreeMap<u64, Sketch>,
+    day_releases: BTreeMap<String, BTreeMap<u64, u64>>,
     bad_people: BTreeMap<u64, Sketch>,
     undone: BTreeMap<u64, u64>,
     truncated: bool,
     /// Days with a file that can't be read.
     pub(super) damaged: Vec<String>,
+}
+
+/// Reporting phone counts for one release on the last reported UTC day and across all retained days.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct ReleasePhones {
+    pub recent: u64,
+    pub recent_estimate: bool,
+    pub total: u64,
+    pub total_estimate: bool,
+    /// Percentage (0..=100) of reporting phones on the last reported UTC day.
+    pub share: u8,
+}
+
+impl ReleasePhones {
+    pub fn label(&self) -> String {
+        if self.total == 0 {
+            return "no phone ids".into();
+        }
+        if self.recent == 0 {
+            let about = if self.total_estimate { "about " } else { "" };
+            return format!("0 phones today ({about}{} total)", grouped(self.total));
+        }
+        let about = if self.recent_estimate || self.total_estimate {
+            "about "
+        } else {
+            ""
+        };
+        let plural = if self.recent == 1 { "" } else { "s" };
+        format!(
+            "{about}{} phone{plural} ({}% today, {} total)",
+            grouped(self.recent),
+            self.share,
+            grouped(self.total)
+        )
+    }
 }
 
 /// The starts of a release in all channels, as far as phones have told.
@@ -51,7 +90,7 @@ impl Period {
 
 pub(crate) const NOTE: &str = "These are reporting phones, not people. Some send no id. Ids can change, and larger counts are estimates (typical error 1.6%). Messages may arrive late, be lost, repeated or forged. A cut is an early exit of unknown cause. A memory stop ends an event. Bands cover sampled VM heap during startup, not total phone memory. Only the most frequent bug places fit.";
 
-fn grouped(n: u64) -> String {
+pub(crate) fn grouped(n: u64) -> String {
     let mut text = n.to_string();
     for i in (1..text.len()).rev().skip(2).step_by(3) {
         text.insert(i, ',')
@@ -73,9 +112,40 @@ impl Report {
     pub(super) fn add(&mut self, date: &str, day: &Day) {
         let month = self.months.entry(date[..7].into()).or_default();
         let daily = self.days.entry(date.into()).or_default();
-        for sketch in day.people.values() {
+        let mut day_counts = BTreeMap::new();
+        for (&release, sketch) in &day.people {
             daily.people.join(sketch);
             month.people.join(sketch);
+            self.release_people.entry(release).or_default().join(sketch);
+            let count = sketch.count();
+            if count > 0 {
+                day_counts.insert(release, count);
+            }
+        }
+        if !day_counts.is_empty() {
+            let entry = self.day_releases.entry(date.into()).or_default();
+            for (release, count) in day_counts {
+                entry.insert(release, count);
+            }
+            while self.day_releases.len() > 14 {
+                self.day_releases.pop_first();
+            }
+        }
+        match &self.recent_day {
+            None => {
+                self.recent_day = Some(date.into());
+                self.recent_people = day.people.clone();
+            }
+            Some(last) if date > last.as_str() => {
+                self.recent_day = Some(date.into());
+                self.recent_people = day.people.clone();
+            }
+            Some(last) if date == last.as_str() => {
+                for (&release, sketch) in &day.people {
+                    self.recent_people.entry(release).or_default().join(sketch);
+                }
+            }
+            _ => {}
         }
         for ((release, build, _), t) in &day.rows {
             daily.starts = daily.starts.saturating_add(t.n[STARTS]);
@@ -105,11 +175,42 @@ impl Report {
         // commands in memory and in the reply, keeping all days in the chart.
         while self.releases.len() > 1024 {
             if let Some((r, _)) = self.releases.pop_first() {
+                self.release_people.remove(&r);
                 self.undone.remove(&r);
                 self.bad_people.remove(&r);
                 self.truncated = true;
             }
         }
+    }
+
+    pub fn release_phones(&self, release: u64) -> ReleasePhones {
+        let total_sketch = self.release_people.get(&release);
+        let total = total_sketch.map_or(0, Sketch::count);
+        let total_estimate = matches!(total_sketch, Some(Sketch::Large(_)));
+        let recent_sketch = self.recent_people.get(&release);
+        let recent = recent_sketch.map_or(0, Sketch::count);
+        let recent_estimate = matches!(recent_sketch, Some(Sketch::Large(_)));
+        let day_total = self
+            .recent_day
+            .as_deref()
+            .and_then(|date| self.days.get(date))
+            .map_or(0, Period::phones);
+        let share = if day_total > 0 && recent > 0 {
+            ((recent.saturating_mul(100) + day_total / 2) / day_total).min(100) as u8
+        } else {
+            0
+        };
+        ReleasePhones {
+            recent,
+            recent_estimate,
+            total,
+            total_estimate,
+            share,
+        }
+    }
+
+    pub fn day_releases(&self) -> &BTreeMap<String, BTreeMap<u64, u64>> {
+        &self.day_releases
     }
 
     pub fn starts(&self, release: u64) -> Starts {
@@ -216,7 +317,8 @@ impl Report {
             out.push_str("No counts yet.\n")
         }
         for (r, cells, bugs) in self.rows() {
-            let _ = writeln!(out, "Release {r}\n  {}", cells.join("\n  "));
+            let phones = self.release_phones(r).label();
+            let _ = writeln!(out, "Release {r}\n  {phones}\n  {}", cells.join("\n  "));
             for (command, count) in bugs {
                 let _ = writeln!(out, "  {count} starts — {command}");
             }

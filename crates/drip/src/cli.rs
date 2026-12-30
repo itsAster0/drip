@@ -373,6 +373,8 @@ pub enum Command {
     /// After a change of the first key, the file of the second one follows the manifest.
     #[command(after_help = "Examples:
   drip release main.drip AndroidManifest.xml --try
+  drip release main.drip AndroidManifest.xml --diff
+  drip release main.drip AndroidManifest.xml --diff --full
   drip release main.drip AndroidManifest.xml --send --note \"Fixes sign-in\"
   drip release main.drip AndroidManifest.xml --send --share \"10, 100 after 1d\"")]
     Release(Release),
@@ -401,10 +403,11 @@ pub enum Command {
 
     /// Gets the releases of others from the server, and checks them
     ///
-    /// It also gives the server what it has lost.
-    #[command(after_help = "Example:
-  drip sync main.drip AndroidManifest.xml")]
-    Sync(AppAndManifest),
+    /// It also gives the server what it has lost. Pruned old modules are skipped unless `--restore` is given.
+    #[command(after_help = "Examples:
+  drip sync main.drip AndroidManifest.xml
+  drip sync main.drip AndroidManifest.xml --restore")]
+    Sync(Sync),
 
     /// Shows what each channel gives to phones, or changes one
     ///
@@ -742,6 +745,12 @@ pub struct Release {
     /// Put the newest release for the current native build into `release/app`
     #[arg(long)]
     pub inside: bool,
+    /// Show source, size, capability and saved-value changes against the previous release
+    #[arg(long)]
+    pub diff: bool,
+    /// Show line-by-line source differences (use with `--diff`)
+    #[arg(long, requires = "diff")]
+    pub full: bool,
     #[command(flatten)]
     pub rollout: Rollout,
     #[command(flatten)]
@@ -764,6 +773,15 @@ pub struct Rollback {
     /// Only there to say why it can't be. The help leaves these out.
     #[command(flatten)]
     pub rollout: Rollout,
+}
+
+#[derive(Args)]
+pub struct Sync {
+    #[command(flatten)]
+    pub app: AppAndManifest,
+    /// Also upload old modules that were pruned from the server
+    #[arg(long)]
+    pub restore: bool,
 }
 
 #[derive(Args)]
@@ -872,7 +890,8 @@ impl Command {
             Command::Switch(it) if !it.json => &it.app.file,
             Command::Release(it) => &it.app.app.file,
             Command::Rollback(it) => &it.app.app.file,
-            Command::Sync(it) | Command::Built { app: it, .. } => &it.app.file,
+            Command::Sync(it) => &it.app.app.file,
+            Command::Built { app: it, .. } => &it.app.file,
             Command::Channel(it) => &it.app.file,
             Command::Run(app)
             | Command::Settings(app)

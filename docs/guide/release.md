@@ -36,7 +36,7 @@ test "people keep what they chose" {
 
 ## Trying it
 
-`drip release app.drip AndroidManifest.xml --try` says all that a real release says. It needs no key and writes nothing:
+`drip release app.drip AndroidManifest.xml --try` says all that a real release says, and `--diff` (with `--full` for line-by-line hunks) compares sources, size, features, saved values, plugin defaults, and changed `env` names (never values) against the previous release. Both need no key and write nothing (`--diff` also needs no server):
 
 - which saved names are gone, and what people would lose,
 - how long a `was` has to stay: as long as phones may still run a release that used the old name,

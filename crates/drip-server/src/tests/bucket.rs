@@ -302,8 +302,14 @@ impl Store for Arc<Cut> {
     fn read(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
         self.0.read(path)
     }
+    fn read_dated(&self, path: &str) -> io::Result<Option<Dated>> {
+        self.0.read_dated(path)
+    }
     fn read_all(&self, paths: &[String]) -> io::Result<Vec<Option<Vec<u8>>>> {
         self.0.read_all(paths)
+    }
+    fn read_all_dated(&self, paths: &[String]) -> io::Result<Vec<Option<Dated>>> {
+        self.0.read_all_dated(paths)
     }
     fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool> {
         self.1.step(|| self.0.create(path, bytes))
@@ -316,6 +322,15 @@ impl Store for Arc<Cut> {
     }
     fn list(&self, folder: &str) -> io::Result<Vec<String>> {
         self.0.list(folder)
+    }
+    fn meta(&self, path: &str) -> io::Result<Option<crate::store::Meta>> {
+        self.0.meta(path)
+    }
+    fn list_meta(&self, folder: &str) -> io::Result<Vec<(String, crate::store::Meta)>> {
+        self.0.list_meta(folder)
+    }
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.1.step(|| self.0.touch(path, bytes))
     }
 }
 
