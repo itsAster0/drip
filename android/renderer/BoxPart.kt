@@ -165,7 +165,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         if (clip != null && followed and (1 shl Follow.OUTLINE) != 0) {
             clip.setAt(followedTo[Follow.OUTLINE])
         }
-        if ((clip != null) != hadClip) effects?.apply()
+        if ((clip != null) != hadClip) {
+            effects?.apply()
+            updateWillNotDraw()
+        }
         invalidate()
     }
 
@@ -258,8 +261,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         }
         arrange()
         val wasBlank = willNotDraw()
-        val blank = done && glass == null && toColours.all { it == 0L }
-        setWillNotDraw(blank)
+        val blank = updateWillNotDraw(done)
         // One without paint of its own still cuts its content.
         if (!blank || !wasBlank || look.cutOff || cutBefore) {
             stale = true
@@ -267,6 +269,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             invalidate()
         }
         cutBefore = look.cutOff
+    }
+
+    private fun updateWillNotDraw(done: Boolean = moving == null): Boolean {
+        val blank = done && glass == null && outlineClip == null && effects == null && toColours.all { it == 0L }
+        setWillNotDraw(blank)
+        return blank
     }
 
     // Where it is besides its place: from a motion of the place, and from the look or what it follows.
@@ -473,6 +481,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         } else {
             (effects ?: BoxEffects(this, screen).also { effects = it }).show(new)
         }
+        updateWillNotDraw()
         syncShaderTracks()
     }
 

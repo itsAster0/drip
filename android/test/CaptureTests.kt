@@ -338,6 +338,74 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
             updated.recycle()
         }
 
+        // 4b. Outlined boxes with non-idempotent colour tables (brighter +0.25 -> +64) also apply each table
+        //     exact-once, both as the captured root and nested inside a captured part, while keeping the clip.
+        fun Writer.diamondOutline(node: Int, w: Float, h: Float): Writer = apply {
+            u8(37).i32(node).f32(0f)
+            i32(5)
+                .u8(0).f32(w / 2f).f32(0f)
+                .u8(1).f32(w).f32(h / 2f)
+                .u8(1).f32(w / 2f).f32(h)
+                .u8(1).f32(0f).f32(h / 2f)
+                .u8(3)
+            i32(0)
+        }
+        show {
+            // Node 41: outlined root with brighter(0.25) on #202020 -> center ~96, corner transparent.
+            make(41, Writer.BOX).put(0, 41, 8).place(41, 90, 280, 64, 64)
+                .look(41, Skin(fill = Ink.of(0xFF202020)))
+                .diamondOutline(41, 64f, 64f)
+                .brighterEffect(41, 0.25f)
+            // Node 42: plain root -> outlined child 43 (#202020, brighter 0.25 -> 96)
+            //                     -> brighter parent 44 -> outlined child 45 (#202020, brighter 0.25 -> 160).
+            make(42, Writer.BOX).put(0, 42, 9).place(42, 160, 280, 128, 64)
+                .look(42, Skin(fill = Ink.of(0xFF000000)))
+            make(43, Writer.BOX).put(42, 43, 0).place(43, 0, 0, 64, 64)
+                .look(43, Skin(fill = Ink.of(0xFF202020)))
+                .diamondOutline(43, 64f, 64f)
+                .brighterEffect(43, 0.25f)
+            make(44, Writer.BOX).put(42, 44, 1).place(44, 64, 0, 64, 64)
+                .brighterEffect(44, 0.25f)
+            make(45, Writer.BOX).put(44, 45, 0).place(45, 0, 0, 64, 64)
+                .look(45, Skin(fill = Ink.of(0xFF202020)))
+                .diamondOutline(45, 64f, 64f)
+                .brighterEffect(45, 0.25f)
+        }
+        settle()
+        events.clear()
+        check(mistake(Writer.block().u8(39).i32(56).i32(41).take()) == null) { "capture for outlined root must be accepted" }
+        until("outlined root capture finished") { events.any { it.startsWith("captured 56 1 ") } }
+        val outlinedRootPath = events.first { it.startsWith("captured 56 1 ") }.removePrefix("captured 56 1 ")
+        val outlinedRoot = BitmapFactory.decodeFile(outlinedRootPath) ?: throw Wrong("failed to decode outlined root PNG")
+        try {
+            same(0, Color.alpha(outlinedRoot.getPixel(3, 3)), "outlined root corner outside diamond must be transparent")
+            val center = outlinedRoot.getPixel(outlinedRoot.width / 2, outlinedRoot.height / 2)
+            check(Color.red(center) in 86..106 && Color.green(center) in 86..106 && Color.blue(center) in 86..106) {
+                "outlined root brighter(0.25) on #202020 should be ~96 (applied once), got #${Integer.toHexString(center)}"
+            }
+        } finally {
+            outlinedRoot.recycle()
+        }
+
+        events.clear()
+        check(mistake(Writer.block().u8(39).i32(57).i32(42).take()) == null) { "capture for nested outlined boxes must be accepted" }
+        until("nested outlined capture finished") { events.any { it.startsWith("captured 57 1 ") } }
+        val outlinedNestedPath = events.first { it.startsWith("captured 57 1 ") }.removePrefix("captured 57 1 ")
+        val outlinedNested = BitmapFactory.decodeFile(outlinedNestedPath) ?: throw Wrong("failed to decode nested outlined PNG")
+        try {
+            val y = outlinedNested.height / 2
+            val oneDown = outlinedNested.getPixel(outlinedNested.width / 4, y)
+            val twoDown = outlinedNested.getPixel(outlinedNested.width * 3 / 4, y)
+            check(Color.red(oneDown) in 86..106 && Color.green(oneDown) in 86..106) {
+                "nested outlined brighter(0.25) should be ~96 (applied once), got #${Integer.toHexString(oneDown)}"
+            }
+            check(Color.red(twoDown) in 148..172 && Color.green(twoDown) in 148..172) {
+                "brighter parent + outlined brighter child should be ~160 (applied once each), got #${Integer.toHexString(twoDown)}"
+            }
+        } finally {
+            outlinedNested.recycle()
+        }
+
         // 5. Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.
         check(mistake(Writer.block().u8(39).i32(42).i32(1).take()) == null) { "valid change 39 for secret box must be accepted" }
         until("renderer refused secret input capture") {
