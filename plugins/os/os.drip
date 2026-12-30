@@ -38,7 +38,17 @@ pub type Do { on: Value, name: text, inputs: [Value] = [] }
 pub type Keep { name: text, make: Value = .Nothing, anew: bool = false }
 
 /// A class or an interface of Android that the app fills in. What isn't in `calls` does what Android does by itself.
-pub type Listener { type: text, name: text = "", calls: [Reply] }
+pub type Listener {
+  /// Written out as a whole. A class whose constructor needs something has the types of that here, as in
+  /// `android.view.WindowInsetsAnimation$Callback(int)`.
+  type: text
+  /// What that constructor gets
+  with: [Value] = []
+  /// Interfaces that it has besides. Written out as well.
+  also: [text] = []
+  name: text = ""
+  calls: [Reply]
+}
 
 /// What happens when Android calls `to`, such as `onPageFinished(android.webkit.WebView,java.lang.String)`. One that only has `hear` does what
 /// Android does besides. Of several for the same function, the first one counts whose `only_if` is true or that has none.

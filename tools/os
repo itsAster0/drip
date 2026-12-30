@@ -8,20 +8,39 @@ cd "$(dirname "$0")/.."
 drip="${CARGO_TARGET_DIR:-target}/debug/drip"
 [ -x "$drip" ] || cargo build --quiet -p drip
 if [ "${1:-}" = --every ]; then
+  android=$(ls -d "${ANDROID_HOME:-$HOME/android}"/platforms/android-* | sort -V | tail -1)
+  # `a.B(int[])` is no pattern for the shell.
+  set -f
   rm -rf out/every && mkdir -p out/every
-  names=$(awk '{ for (at = 2; at <= NF; at++) print $1 "." $at }' crates/drip/src/android/classes.txt)
-  "$drip" android --extend --to out/every $names > /dev/null
-  cat > out/every/Listening.kt <<'END'
+  awk '{ for (at = 2; at <= NF; at++) print $1 "." $at }' crates/drip/src/android/classes.txt > out/every/names
+  # One class with all the interfaces that Android has for it.
+  telephony=android.telephony.TelephonyCallback
+  also=$(jar tf "$android/android.jar" | tr / . | sed -n "s/^\($telephony\\$.*Listener\)\.class$/ + \1/p" | tr -d '\n')
+  echo "$telephony$also" >> out/every/names
+  stdlib=$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar
+  # All ways to make one class stand together, so they go to the same part.
+  parts=4
+  part() {
+    to=out/every/$1
+    mkdir "$to"
+    awk -v part="$1" -v parts=$parts '{ name = $0; sub(/\(.*/, "", name) } name != last { last = name; count++ } count % parts == part' out/every/names > "$to/names"
+    IFS='
+'
+    "$drip" android --extend --to "$to" $(cat "$to/names") > /dev/null
+    cat > "$to/Listening.kt" <<'END'
 package plugin.os
 internal class Listening {
     companion object { fun zero(type: Class<*>): Any? = type.name }
 }
 internal fun Listening?.called(name: String, inputs: Array<Any?>, type: Class<*>, above: () -> Any?): Any? = if (inputs.isEmpty()) name + type else above()
 END
-  android=$(ls -d "${ANDROID_HOME:-$HOME/android}"/platforms/android-* | sort -V | tail -1)
-  stdlib=$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar
-  JAVA_OPTS=-Xmx4G kotlinc -Werror -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android/android.jar:$stdlib" -d out/every/all.jar out/every/*.kt
-  echo "$(echo "$names" | wc -l) classes, and Kotlin takes them all"
+    JAVA_OPTS=-Xmx3G kotlinc -Werror -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android/android.jar:$stdlib" -d "$to/all.jar" "$to/Extended.kt" "$to/Listening.kt" &&
+      touch "$to/good"
+  }
+  for one in 0 1 2 3; do part $one & done
+  wait
+  for one in 0 1 2 3; do [ -f out/every/$one/good ] || exit 1; done
+  echo "$(sed 's/[( ].*//' out/every/names | sort -u | wc -l) classes with $(wc -l < out/every/names) ways to make them, and Kotlin takes them all"
   exit
 fi
 kotlin=plugins/os/native

@@ -147,7 +147,6 @@ fn made() -> Vec<Class> {
     for class in &mut all {
         read::since(class, VERSIONS);
         read::inherit(class, &above);
-        class.calls = read::calls(class, &above);
     }
     all
 }
@@ -199,11 +198,20 @@ fn classes_that_name_each_other_go_into_one_file_and_say_their_types() {
 #[test]
 fn a_class_that_a_script_fills_in_gets_its_kotlin() {
     let all = made();
-    let text = kotlin::extended("// First\n", "More", &all[1..2]).unwrap();
+    let names = |it: &[&str]| -> Vec<String> { it.iter().map(ToString::to_string).collect() };
+    let text = kotlin::extended(
+        "// First\n",
+        "More",
+        &names(&["android.a.PageClient"]),
+        &all,
+    );
+    let text = text.unwrap();
     for line in [
-        "    val all: Map<String, (Listening) -> Any> = mapOf(",
-        "        \"android.a.PageClient\" to ::MorePageClient,",
-        "private class MorePageClient(private val to: Listening?) : android.a.PageClient() {",
+        "    fun make(name: String, to: Listening, v: Array<Any?>): Any? = when (name) {",
+        "        \"android.a.PageClient\" -> MorePageClient(to)",
+        "private class MorePageClient : android.a.PageClient {",
+        "    private val to: Listening?",
+        "    constructor(to: Listening) : super() { this.to = to }",
         // The interface says which of them can be missing.
         "    override fun mayOpen(v0: android.a.Page, v1: String?): Boolean =",
         "        to.called(\"mayOpen(android.a.Page,java.lang.String)\", arrayOf(v0, v1), Boolean::class.java) { super.mayOpen(v0, v1) } as Boolean",
@@ -213,16 +221,95 @@ fn a_class_that_a_script_fills_in_gets_its_kotlin() {
             "no line\n{line}\nin\n{text}"
         );
     }
-    // An interface needs none, and one without a constructor for it can't have any.
-    for at in [0, 2] {
-        let why = kotlin::extended("", "More", &all[at..=at]).unwrap_err();
-        assert!(
-            why.starts_with("A script can't fill in `android.a."),
-            "{why}"
-        );
+    // An interface needs none, and nobody knows this constructor or this class.
+    for (name, why) in [
+        (
+            "android.a.Hears",
+            "A script can't fill in `android.a.Hears`",
+        ),
+        ("android.a.PageClient(int)", "has no constructor `(int)`"),
+        ("android.a.None", "Android has no class `android.a.None`"),
+        (
+            "android.a.PageClient + android.a.Page",
+            "besides `android.a.PageClient`: only an interface",
+        ),
+    ] {
+        let said = kotlin::extended("", "More", &names(&[name]), &all).unwrap_err();
+        assert!(said.contains(why), "{said}");
     }
-    let empty = kotlin::extended("", "More", &[]).unwrap();
+    let empty = kotlin::extended("", "More", &[], &all).unwrap();
     assert!(empty.contains("internal object More {"), "{empty}");
+}
+
+/// Constructors that need something, and an interface that a class gets besides.
+const MADE: &str = r#"Classfile jar:file:/android.jar!/android/c/Moves.class
+public abstract class android.c.Moves
+  flags: (0x0421) ACC_PUBLIC, ACC_SUPER, ACC_ABSTRACT
+  this_class: #1                          // android/c/Moves
+{
+  public android.c.Moves(int);
+    descriptor: (I)V
+    flags: (0x0001) ACC_PUBLIC
+
+  protected android.c.Moves(java.lang.String, int...);
+    descriptor: (Ljava/lang/String;[I)V
+    flags: (0x0084) ACC_PROTECTED, ACC_VARARGS
+
+  public void onEnd();
+    descriptor: ()V
+    flags: (0x0001) ACC_PUBLIC
+}
+Classfile jar:file:/android.jar!/android/c/Moves$Also.class
+public interface android.c.Moves$Also
+  flags: (0x0601) ACC_PUBLIC, ACC_INTERFACE, ACC_ABSTRACT
+  this_class: #1                          // android/c/Moves$Also
+{
+  public abstract void onAlso(int);
+    descriptor: (I)V
+    flags: (0x0401) ACC_PUBLIC, ACC_ABSTRACT
+
+  public default void onEnd();
+    descriptor: ()V
+    flags: (0x0001) ACC_PUBLIC
+}
+"#;
+
+#[test]
+fn a_class_is_made_with_inputs_and_has_interfaces_besides() {
+    let all = read::classes(MADE);
+    assert_eq!(
+        kotlin::ways(&all[0], &all),
+        ["(int)", "(java.lang.String,int[])"]
+    );
+    let names = [
+        "android.c.Moves(int)",
+        "android.c.Moves(java.lang.String,int[])",
+        "android.c.Moves(int) + android.c.Moves$Also",
+    ];
+    let text = kotlin::extended("", "More", &names.map(str::to_string), &all).unwrap();
+    for part in [
+        // One class for both constructors
+        "        \"android.c.Moves(int)\" -> MoreMoves(to, v[0] as Int)\n",
+        "        \"android.c.Moves(java.lang.String,int[])\" -> MoreMoves(to, v[0] as String?, *(v[1] as IntArray))\n",
+        "        \"android.c.Moves(int) + android.c.Moves\\$Also\" -> MoreMoves_(to, v[0] as Int)\n",
+        "private class MoreMoves : android.c.Moves {\n    private val to: Listening?\n    constructor(to: Listening, v0: Int) : super(v0) { this.to = to }\n    \
+         constructor(to: Listening, v0: String?, vararg v1: Int) : super(v0, *v1) { this.to = to }\n",
+        "private class MoreMoves_ : android.c.Moves, android.c.Moves.Also {",
+        // Both have it, and the class counts.
+        "{ super<android.c.Moves>.onEnd() }",
+        "    override fun onAlso(v0: Int) {\n        to.called(\"onAlso(int)\", arrayOf(v0), Void.TYPE) {  }\n",
+    ] {
+        assert!(text.contains(part), "no\n{part}\nin\n{text}");
+    }
+    assert_eq!(text.matches("override fun onEnd()").count(), 2, "{text}");
+    // One that needs an object of another class around it, or that only its own family sees, can't be made.
+    for (how, ways) in [("public static", 2), ("public", 0), ("protected static", 0)] {
+        let inner = format!(
+            "}}\nInnerClasses:\n  {how} #1= #2 of #3;   // Moves=class android/c/Moves of class android/c/Around\n"
+        );
+        let all = read::classes(&MADE.replacen("}\n", &inner, 1));
+        assert_eq!(kotlin::ways(&all[0], &all).len(), ways, "{how}");
+    }
 }
 
 /// What stands above a class, as `javap` says it.
@@ -302,11 +389,9 @@ fn a_class_passes_on_what_stands_above_it() {
     );
     // Here somebody has to write `onOpen`, and nobody can.
     assert_eq!(names(&all[2]), None);
-    let fits: Vec<bool> = all.iter().map(|it| kotlin::fits(it, &all)).collect();
-    assert_eq!(fits, [true, false, false, false]);
-    let mut told = all[0].clone();
-    told.calls = read::calls(&told, &all);
-    let text = kotlin::extended("", "More", &[told]).unwrap();
+    let ways: Vec<usize> = all.iter().map(|it| kotlin::ways(it, &all).len()).collect();
+    assert_eq!(ways, [1, 0, 0, 0]);
+    let text = kotlin::extended("", "More", &["android.b.Told".into()], &all).unwrap();
     assert!(
         text.contains("override fun onOwn(v0: Class<*>?) {"),
         "{text}"
@@ -315,19 +400,36 @@ fn a_class_passes_on_what_stands_above_it() {
 
 #[test]
 fn it_knows_which_names_need_a_class() {
-    for (name, yes) in [
-        ("java.util.TimerTask", true),
-        ("android.webkit.WebViewClient", true),
-        ("android.net.ConnectivityManager$NetworkCallback", true),
-        ("android.telephony.PhoneStateListener", true),
-        // An interface, and what nobody can extend from a script
-        ("java.lang.Runnable", false),
-        ("android.content.Context", false),
-        ("android.app.Activity", false),
-        ("android.net.Uri", false),
-        ("NoPackage", false),
-        ("android.webkit", false),
+    // With nothing between the quotes, a script can make it without inputs.
+    for (name, way) in [
+        ("java.util.TimerTask", ""),
+        ("android.webkit.WebViewClient", ""),
+        ("android.net.ConnectivityManager$NetworkCallback", ""),
+        ("android.net.ConnectivityManager$NetworkCallback", "(int)"),
+        ("android.telephony.PhoneStateListener", ""),
+        ("android.telephony.TelephonyCallback", ""),
+        ("android.database.ContentObserver", ""),
+        ("android.database.ContentObserver", "(android.os.Handler)"),
+        ("android.view.WindowInsetsAnimation$Callback", "(int)"),
+        ("android.view.View", "(android.content.Context)"),
     ] {
-        assert_eq!(is_class(name), yes, "{name}");
+        let ways = makers(name).unwrap_or_default();
+        assert!(ways.contains(&way), "{name}{way} of {ways:?}");
+    }
+    assert_eq!(
+        makers("android.view.WindowInsetsAnimation$Callback").unwrap(),
+        ["(int)"]
+    );
+    // An interface, and what nobody can extend from a script
+    for name in [
+        "java.lang.Runnable",
+        "android.content.Context",
+        "android.app.Activity",
+        "android.net.Uri",
+        "NoPackage",
+        "android.webkit",
+        "android.webkit.WebView$",
+    ] {
+        assert_eq!(makers(name), None, "{name}");
     }
 }

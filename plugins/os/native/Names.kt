@@ -40,6 +40,12 @@ internal object Names {
     /** The class in a name. */
     fun owner(name: String) = name.substringBefore('(').substringBeforeLast('.', "")
 
+    /** The types in the `( )` of a name. */
+    fun takes(name: String): Array<Class<*>> {
+        val inside = name.substringAfter('(', "").removeSuffix(")")
+        return if (inside.isEmpty()) NOTHING else inside.split(',').map(::type).toTypedArray()
+    }
+
     /** As [member] writes it, for what Android calls. */
     fun of(name: String, takes: Array<Class<*>>) = takes.joinToString(",", "$name(", ")") { it.typeName }
 
@@ -52,8 +58,7 @@ internal object Names {
                 val field = owner.getField(last)
                 return if (name.endsWith('=')) Member(arrayOf(field.type)) { on, inputs -> field.set(on, inputs[0]) } else Member(NOTHING) { on, _ -> field.get(on) }
             }
-            val inside = name.substringAfter('(').removeSuffix(")")
-            val takes = if (inside.isEmpty()) NOTHING else inside.split(',').map(::type).toTypedArray()
+            val takes = takes(name)
             if (last == "new") return owner.getConstructor(*takes).let { made -> Member(takes) { _, inputs -> open { made.newInstance(*inputs) } } }
             val method = owner.getMethod(last, *takes)
             return Member(takes) { on, inputs -> open { method.invoke(on, *inputs) } }

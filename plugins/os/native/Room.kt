@@ -88,7 +88,7 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
         }
         is Value.Call -> call(it.value, inputs)
         is Value.Kept -> keep(it.value, inputs)
-        is Value.Hears -> Listening(this, it.value).made
+        is Value.Hears -> Listening(this, it.value, inputs).made
     }
 
     private fun keep(it: Keep, inputs: Array<Any?>?): Any? {

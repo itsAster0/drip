@@ -71,11 +71,11 @@ fn filling(test: &str, class: &str) -> App {
             ("main.drip", &main),
             (
                 "plugins/os/os.drip",
-                "pub type Listener { type: text }\npub effect Os(part: text) { tell(it: Listener) }\npub settings {\n  /// More\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
+                "pub enum Value { Nothing, Yes(bool), Whole(int), Words(text), App }\npub type Listener { type: text, with: [Value] = [], also: [text] = [] }\npub effect Os(part: text) { tell(it: Listener) }\npub settings {\n  /// More\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
             ),
             (
                 "plugins/os/plugin.drip",
-                "android {\n  names: allow\n  always: java.util, java.lang.Runnable\n  extends: android.webkit.WebViewClient\n}\n",
+                "android {\n  names: allow\n  always: java.util, java.lang.Runnable, android.view, android.telephony\n  extends: android.webkit.WebViewClient\n}\n",
             ),
             (
                 "plugins/os/native/OsAnswer.kt",
@@ -92,7 +92,10 @@ fn an_app_gets_a_class_for_what_it_fills_in() {
         let app = filling("fills", class);
         app.good();
         let more = app.read("out/kotlin/More.kt");
-        assert!(more.contains("= mapOf(\n    )\n"), "{more}");
+        assert!(
+            more.contains("when (name) {\n        else -> null\n"),
+            "{more}"
+        );
     }
     // For this one the build has to read what Android has.
     let app = filling("fills", "\"java.util.TimerTask\"");
@@ -118,6 +121,64 @@ fn an_app_gets_a_class_for_what_it_fills_in() {
             "main.drip:4:48: Nobody can see which class of Android this is before the app runs"
         ),
         "{said}"
+    );
+}
+
+#[test]
+fn what_a_script_fills_in_fits_a_constructor() {
+    const MOVES: &str = "\"android.view.WindowInsetsAnimation$Callback(int)\"";
+    let said = |class: &str| filling("fits", class).mistakes();
+    for (class, why) in [
+        (
+            "\"android.view.WindowInsetsAnimation$Callback\"".to_string(),
+            "main.drip:4:48: `android.view.WindowInsetsAnimation$Callback` can't be made without inputs",
+        ),
+        (
+            "\"android.view.WindowInsetsAnimation$Callback(long)\", with: [.Whole(1)]".into(),
+            "has no constructor `(long)`",
+        ),
+        (MOVES.into(), "takes 1 input, and gets nothing"),
+        (
+            format!("{MOVES}, with: [.Whole(1), .Whole(2)]"),
+            "takes 1 input, and gets 2 inputs",
+        ),
+        (
+            format!("{MOVES}, with: [.Words(\"1\")]"),
+            "is a `int`, and `.Words` is none",
+        ),
+        (
+            "\"java.util.TimerTask\", with: [.Whole(1)]".into(),
+            "`java.util.TimerTask` takes nothing, and gets 1 input",
+        ),
+        (
+            "\"java.lang.Runnable()\"".into(),
+            "isn't a class that an app can make",
+        ),
+        (
+            "\"java.lang.Runnable\", with: [.Whole(1)]".into(),
+            "`java.lang.Runnable` has no constructor that takes anything",
+        ),
+        (
+            "\"java.util.TimerTask\", also: [\"android.webkit.WebViewClient\"]".into(),
+            "`android.webkit.WebViewClient` is a class, and one that extends `java.util.TimerTask` can't extend another",
+        ),
+        (
+            "\"java.util.TimerTask\", also: [\"java.lang.{1}\"]".into(),
+            "Nobody can see which class of Android this is before the app runs",
+        ),
+    ] {
+        let said = said(&class);
+        assert!(said.contains(why), "no\n{why}\nin\n{said}");
+    }
+    // Two interfaces need no class.
+    let app = filling(
+        "fits",
+        "\"java.lang.Runnable\", also: [\"java.util.Comparator\"]",
+    );
+    app.good();
+    assert!(
+        app.read("out/kotlin/More.kt")
+            .contains("when (name) {\n        else -> null\n")
     );
 }
 

@@ -28,34 +28,52 @@ pub enum Out<'a> {
     List,
 }
 
-/// Each class of Android that a script can fill in when it has one in the APK, as `tools/os` wrote it: a package, and then what is in it.
+/// Each class of Android that a script can fill in when it has one in the APK, as `tools/os` wrote it: a package, and then what is in it. One has
+/// `(int)` after its name for each constructor that needs something, and stands without it when there is one that doesn't.
 const CLASSES: &str = include_str!("android/classes.txt");
 
-/// Whether Android needs a real class for this name. An interface works without one.
-pub fn is_class(name: &str) -> bool {
-    let Some((package, name)) = name.rsplit_once('.') else {
-        return false;
-    };
-    CLASSES.lines().any(|line| {
-        let mut words = line.split(' ');
-        words.next() == Some(package) && words.any(|it| it == name)
-    })
+/// What stands between a class and the interfaces that it has besides, in a [`Fill`] that is written as one text.
+pub const AND: &str = " + ";
+
+/// The ways to make a class of Android, such as `(int)`, with an empty one when it needs nothing. None when a script can't fill it in with a class,
+/// such as for an interface, which works without one.
+pub fn makers(name: &str) -> Option<Vec<&'static str>> {
+    let (package, name) = name.rsplit_once('.')?;
+    let line = CLASSES.lines().find_map(|line| {
+        let (of, all) = line.split_once(' ')?;
+        (of == package).then_some(all)
+    })?;
+    let all = line.split(' ').filter_map(|it| it.strip_prefix(name));
+    let all: Vec<&str> = all
+        .filter(|it| it.is_empty() || it.starts_with('('))
+        .collect();
+    (!all.is_empty()).then_some(all)
 }
 
 /// The Kotlin for what an app fills in besides the classes that the plugin `os` has.
 pub fn more(names: &[String], first: &str) -> Result<String, String> {
-    let classes = match names.is_empty() {
+    let all = match names.is_empty() {
         true => vec![],
-        false => platform(None)
-            .and_then(|it| classes(names, &it))
-            .map_err(|why| {
-                format!(
-                    "The scripts fill in {}, and the APK needs a class for that\n{why}",
-                    names.join(", ")
-                )
-            })?,
+        false => {
+            platform(None)
+                .and_then(|it| classes(&all_in(names), &it))
+                .map_err(|why| {
+                    format!(
+                        "The scripts fill in {}, and the APK needs a class for that\n{why}",
+                        names.join(", ")
+                    )
+                })?
+                .1
+        }
     };
-    kotlin::extended(first, "More", &classes)
+    kotlin::extended(first, "More", names, &all)
+}
+
+/// The classes and the interfaces in texts such as `android.a.B(int) + android.a.C`, once each.
+fn all_in(names: &[String]) -> Vec<String> {
+    let all = names.iter().flat_map(|it| it.split(AND));
+    let all: BTreeSet<&str> = all.map(|it| it.split('(').next().unwrap_or(it)).collect();
+    all.into_iter().map(str::to_string).collect()
 }
 
 /// `drip android android.webkit.WebView android.webkit.WebSettings --to plugins`
@@ -68,7 +86,7 @@ pub fn command(names: &[String], to: &str, sdk: Option<&str>, out: Out) -> bool 
     done.is_ok()
 }
 
-fn make(names: &[String], to: &Path, sdk: Option<&str>, out: Out) -> Result<String, String> {
+fn make(asked: &[String], to: &Path, sdk: Option<&str>, out: Out) -> Result<String, String> {
     let platform = platform(sdk)?;
     if let Out::List = out {
         let path = to.join("classes.txt");
@@ -76,7 +94,11 @@ fn make(names: &[String], to: &Path, sdk: Option<&str>, out: Out) -> Result<Stri
             .map_err(|error| format!("{}: {error}", path.display()))?;
         return Ok(format!("Wrote {}\n", path.display()));
     }
-    let classes = classes(names, &platform)?;
+    let names = match out {
+        Out::Kotlin => &all_in(asked),
+        _ => asked,
+    };
+    let (classes, all) = classes(names, &platform)?;
     let groups: Vec<Group> = match out {
         Out::Kotlin | Out::List => vec![],
         Out::File(name) => vec![(name.into(), classes.iter().collect())],
@@ -88,7 +110,8 @@ fn make(names: &[String], to: &Path, sdk: Option<&str>, out: Out) -> Result<Stri
             kotlin::extended(
                 &format!("{FIRST} from Android's own classes. A change here is lost.\n"),
                 "Extended",
-                &classes,
+                asked,
+                &all,
             )?,
         )],
         _ => (0..groups.len())
@@ -119,7 +142,7 @@ fn make(names: &[String], to: &Path, sdk: Option<&str>, out: Out) -> Result<Stri
 
 const FIRST: &str = "// `drip android` wrote this file";
 
-/// What [`is_class`] looks at.
+/// What [`makers`] looks at.
 fn list(platform: &Path) -> Result<String, String> {
     let jar = platform.join("android.jar");
     let out = Command::new("jar").arg("tf").arg(&jar).output();
@@ -134,16 +157,17 @@ fn list(platform: &Path) -> Result<String, String> {
         parts.collect::<Result<Vec<_>, _>>()
     })?;
     let all: Vec<Class> = all.into_iter().flatten().collect();
-    let mut found: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut found: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for class in &all {
-        if kotlin::fits(class, &all)
-            && let Some((package, name)) = class.name.rsplit_once('.')
-        {
-            found.entry(package).or_default().insert(name);
+        if let Some((package, name)) = class.name.rsplit_once('.') {
+            let ways = kotlin::ways(class, &all).into_iter();
+            let ways = ways.map(|it| format!("{name}{it}"));
+            found.entry(package).or_default().extend(ways);
         }
     }
-    let lines = found.into_iter().map(|(package, names)| {
-        let names: Vec<&str> = names.into_iter().collect();
+    let found = found.into_iter().filter(|it| !it.1.is_empty());
+    let lines = found.map(|(package, names)| {
+        let names: Vec<String> = names.into_iter().collect();
         format!("{package} {}\n", names.join(" "))
     });
     Ok(lines.collect())
@@ -184,7 +208,8 @@ fn ask(names: &[String], jar: &Path) -> Result<Vec<Class>, String> {
     Ok(read::classes(&String::from_utf8_lossy(&out.stdout)))
 }
 
-fn classes(names: &[String], platform: &Path) -> Result<Vec<Class>, String> {
+/// These, and then all of them with what stands above them.
+fn classes(names: &[String], platform: &Path) -> Result<(Vec<Class>, Vec<Class>), String> {
     let jar = platform.join("android.jar");
     let mut classes = ask(names, &jar)?;
     for name in names {
@@ -226,12 +251,9 @@ fn classes(names: &[String], platform: &Path) -> Result<Vec<Class>, String> {
     for class in classes.iter_mut().chain(&mut above) {
         read::inherit(class, &first);
     }
-    for class in &mut classes {
-        class.calls = read::calls(class, &above);
-    }
     // In the order that somebody asked for them, so that the first one names the file.
     classes.sort_by_key(|it| names.iter().position(|name| *name == it.name));
-    Ok(classes)
+    Ok((classes, above))
 }
 
 /// The name of a file, and what is in it.

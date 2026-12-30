@@ -105,16 +105,30 @@ For each function, the description says up to five things:
 os.Listener { type: "java.util.TimerTask", calls: [os.Reply { to: "run()", hear: [.Words("ran")] }] }
 ```
 
-- **690 classes of Android 16 can be filled in**: those that aren't `final`, with a constructor without inputs or with only a `Handler`. The rest needs a plugin in Kotlin.
-- Not among them are a service, an activity and the like, because Android makes those itself from the manifest. A class with a `<..>` of its own isn't either, and neither is
-  one for exceptions or lists.
+- **A class whose constructor needs something** has the types of that behind its name, as in every other call, and `with` has the values:
+
+  ```
+  os.Listener { type: "android.view.WindowInsetsAnimation$Callback(int)", with: [.Whole(1)], calls: [..] }
+  ```
+
+  Without the `( )`, it's made with nothing. One that only wants a `Handler` gets the one of the main thread then.
+- **Interfaces that it has besides** stand in `also`. Android looks at them for a `TelephonyCallback`, and calls only what they have. An interface as the `type` can have some too:
+
+  ```
+  os.Listener { type: "android.telephony.TelephonyCallback", also: ["android.telephony.TelephonyCallback$SignalStrengthsListener"], calls: [..] }
+  ```
+- **1,489 classes of Android 16 can be filled in**: those that aren't `final`, with a constructor that an app can call. The rest needs a plugin in Kotlin. In
+  185 of them Android calls nothing, so those only help with interfaces besides.
+- Not among them are services, activities and content providers, because Android makes those itself from the manifest. A class with a `<..>` of its own isn't either, and neither is
+  one for exceptions or lists. What is `protected` in a class stays as Android has it, unless it's `abstract`, so no view can draw itself this way.
+- A function that is `abstract` and always has to give something needs a `give`, such as `onProgress` of that `Callback`. Without one, Android gets nothing and stops the app.
 - 20 are in every app with the plugin, because most need them, such as `WebViewClient`, `BroadcastReceiver` and `NetworkCallback`.
   [plugin.drip](../plugins/os/plugin.drip) has the list. An update can always use these.
-- **For another one an update needs an APK that has it.** `drip release` knows which build has which class, and names the one that is missing.
+- **For another one an update needs an APK that has it**, with the same constructor and the same interfaces. `drip release` knows which build has what, and names what is missing.
 - What a file names is in the APK also when nothing uses it yet. So a file can name a class for a later update.
-- The `type` is written out as a whole text. `drip check` finds one that is only known on the phone.
+- `type` and `also` are written out as whole texts. `drip check` finds one that is only known on the phone, and a `with` that fits no constructor.
 - `drip native` reads the class from the Android SDK, as the build of an APK needs it anyway. `drip check` and `drip release` don't need it.
-- [tools/os](../tools/os) writes the list of the 690 and the Kotlin of the 20. `tools/os --every` compiles the Kotlin of all.
+- [tools/os](../tools/os) writes the list of all and the Kotlin of the 20. `tools/os --every` compiles the Kotlin of all.
 
 ## Rules
 
@@ -299,6 +313,8 @@ gives. `android/demo/awake.drip` has one of each of the first two.
 | `background` stays in Kotlin | After a restart or another clock it plans everything again without starting the app, which saves battery. In Drip, the language would need a way to hear which jobs an app has and to run one by its name |
 | `over` belongs to the call, and isn't an `always` in the script | Only the bridge knows whether the steps have begun. It also counts when the engine ends, and then no script runs any more |
 | `drip` has the list of all classes that can be filled in | So `drip release` can tell a class from an interface without the Android SDK |
+| The constructor is a part of the `type`, with its types | It's written as in every call of the bridge, and nobody has to guess between two that take as many inputs. `drip release` can compare it, because it's a text of the file |
+| A class with other interfaces is another class in the APK | Android decides by its interfaces what it calls and which permissions it wants, so one with all of them would be wrong |
 | Classes come from what the files name, and not from a setting | Nobody has to know which ones are classes, and nobody can forget one |
 | A plugin, and nothing in the engine | The public interface is enough for it |
 | Written types, and not only names in texts | A mistake shows on the computer and not on the phone |

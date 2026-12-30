@@ -1,6 +1,7 @@
 //! `drip release` and `drip keys`. What goes which way is decided by drip-release. This finds out what the app uses and what its
 //! build can do, and keeps the files: `docs/release.md` says which.
 
+use crate::android::AND;
 use crate::app;
 use crate::assets;
 use crate::cli::{self, Rollout};
@@ -999,18 +1000,20 @@ impl<'a> Scripts<'a> {
         }
         list.exports.clone_from(&self.typed.exports);
         if let Some(android @ needs::Android { names, .. }) = &self.names {
-            for text in &built.module.texts {
-                if android.classes().any(|it| it == text) {
-                    let feature = Feature {
-                        kind: Kind::Extends,
-                        name: text.to_string(),
-                    };
-                    if !can.features.contains_key(&feature) {
-                        let why = format!("its APK has no class that extends `{text}`");
-                        lack_notes.insert(feature, why);
-                    }
-                    add_own(&mut list, Kind::Extends, text.to_string());
+            // One with interfaces besides is used when all of its names are.
+            let says = |it: &str| built.module.texts.iter().any(|text| **text == *it);
+            for class in android.classes().filter(|it| it.split(AND).all(says)) {
+                let feature = Feature {
+                    kind: Kind::Extends,
+                    name: class.clone(),
+                };
+                if !can.features.contains_key(&feature) {
+                    let why = format!("its APK has no class that extends `{class}`");
+                    lack_notes.insert(feature, why);
                 }
+                add_own(&mut list, Kind::Extends, class.clone());
+            }
+            for text in &built.module.texts {
                 let Some(class) = class_in(text) else {
                     continue;
                 };

@@ -9,6 +9,8 @@ pub struct Class {
     pub is_interface: bool,
     pub is_final: bool,
     pub is_abstract: bool,
+    /// Whether it's only there inside of an object of another class, or for what extends that class. An app can't make such a one by itself.
+    pub is_inner: bool,
     /// What it extends and implements, the class first.
     pub above: Vec<String>,
     /// The names in its `<..>`.
@@ -16,8 +18,6 @@ pub struct Class {
     pub constants: Vec<Constant>,
     pub fields: Vec<Field>,
     pub methods: Vec<Method>,
-    /// See [`calls`].
-    pub calls: Option<Vec<Method>>,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +154,11 @@ impl Method {
         self.name == "new"
     }
 
+    /// Whether this constructor needs nothing from a script: it takes nothing, or only the thread that Android calls on.
+    pub fn is_usual(&self) -> bool {
+        self.inputs.is_empty() || self.key() == "new(android.os.Handler)"
+    }
+
     /// `loadUrl(java.lang.String)`
     pub fn key(&self) -> String {
         let types: Vec<String> = self.inputs.iter().map(|it| it.ty.java()).collect();
@@ -174,24 +179,17 @@ impl Class {
             "Adapter",
         ];
         self.is_interface
-            || self.made().is_some() && MADE_FOR.iter().any(|it| self.name.ends_with(it))
+            || self.makers().any(|it| it.is_usual())
+                && MADE_FOR.iter().any(|it| self.name.ends_with(it))
     }
 
-    /// What the constructor gets from a class that extends this one, when the bridge can make it.
-    pub fn made(&self) -> Option<&'static str> {
-        let all = self.methods.iter().filter(|it| it.is_made());
-        let all: Vec<Vec<String>> = all
-            .map(|it| it.inputs.iter().map(|it| it.ty.java()).collect())
-            .collect();
-        if self.is_final || self.is_interface {
-            None
-        } else if all.iter().any(Vec::is_empty) {
-            Some("")
-        } else if all.iter().any(|it| *it == ["android.os.Handler"]) {
-            Some("android.os.Handler(android.os.Looper.getMainLooper())")
-        } else {
-            None
-        }
+    /// The constructors that a class which extends this one can call.
+    pub fn makers(&self) -> impl Iterator<Item = &Method> {
+        let all = self.methods.iter();
+        all.filter(|it| {
+            let open = !self.is_final && !self.is_interface && !self.is_inner;
+            it.is_made() && !it.is_generic && open
+        })
     }
 
     /// The classes in its functions.
@@ -237,6 +235,15 @@ pub fn classes(text: &str) -> Vec<Class> {
                 class.is_interface = flags.contains("ACC_INTERFACE");
                 class.is_final = flags.contains("ACC_FINAL");
                 class.is_abstract = flags.contains("ACC_ABSTRACT");
+            } else if let Some((how, names)) = line.split_once("// ")
+                && let Some((_, names)) = names.split_once("=class ")
+                && let Some((own, _)) = names.split_once(" of class ")
+            {
+                // `public static #32= #14 of #30;  // Callback=class android/a/Page$Callback of class android/a/Page`
+                let own = own.replace('/', ".");
+                if let Some(class) = class.as_mut().filter(|it| it.name == own) {
+                    class.is_inner = !how.contains("static ") || how.contains("protected ");
+                }
             } else if line.contains("class ") && line.starts_with(|it: char| it.is_lowercase())
                 || line.contains("interface ")
             {

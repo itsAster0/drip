@@ -5,21 +5,31 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
 /** Something of Android that the app fills in: what Android calls, and what a script wants done then. */
-internal class Listening(private val room: Room, private val listener: Listener) {
+internal class Listening(private val room: Room, private val listener: Listener, inputs: Array<Any?>? = null) {
     private val calls = listener.calls.groupBy { it.to }
 
-    val made: Any = Names.type(listener.type.also(room.rooms::may)).let { type ->
-        if (type.isInterface) through(type) else (Extended.all[listener.type] ?: More.all[listener.type])?.invoke(this)
-            ?: throw Wrong("this app has no class that extends `${listener.type}`. `drip native` writes one into the next APK, when Android lets it")
+    val made: Any = run {
+        val types = (listOf(listener.type.substringBefore('(')) + listener.also).map {
+            room.rooms.may(it)
+            Names.type(it)
+        }
+        if (types[0].isInterface) through(types) else {
+            val name = (listOf(listener.type) + listener.also.toSortedSet()).joinToString(" + ")
+            val takes = Names.takes(listener.type)
+            if (takes.size != listener.with.size) throw Wrong("`${listener.type}` takes ${takes.size} inputs, and got ${listener.with.size}")
+            val given = Array(takes.size) { fit(room.work(listener.with[it], inputs), takes[it]) }
+            Extended.make(name, this, given) ?: More.make(name, this, given)
+                ?: throw Wrong("this app has no class that extends `$name`. `drip native` writes one into the next APK, when Android lets it")
+        }
     }
 
-    private fun through(type: Class<*>) = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(type)) { self, method, inputs ->
+    private fun through(types: List<Class<*>>) = Proxy.newProxyInstance(javaClass.classLoader, types.toTypedArray()) { self, method, inputs ->
         val all: Array<Any?> = inputs ?: emptyArray()
         // An interface can name these three again, as `Comparator` does.
         when (val name = Names.of(method.name, method.parameterTypes)) {
             "equals(java.lang.Object)" -> self === all[0]
             "hashCode()" -> System.identityHashCode(self)
-            "toString()" -> "a listener of `os` for ${type.name}"
+            "toString()" -> "a listener of `os` for ${types[0].name}"
             else -> called(name, all, method.returnType) { if (method.isDefault) own(method, self, all) else zero(method.returnType) }
         }
     }

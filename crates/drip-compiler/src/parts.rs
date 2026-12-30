@@ -57,17 +57,30 @@ pub fn texts_said(app: &App) -> Vec<Said<'_>> {
     all
 }
 
-/// What the app fills in of Android: the `type` of each `Listener` that belongs to an effect that asks for a `part`. None for one that isn't
-/// written as a whole text. The place is always there.
-pub fn filled_in(app: &App) -> Vec<(Option<&str>, Said<'_>)> {
+/// What the app fills in of Android: a `Listener` that belongs to an effect that asks for a `part`.
+pub struct Filled<'t> {
+    /// Its `type`. None when it isn't written as a whole text.
+    pub class: Option<&'t str>,
+    /// The interfaces that it has besides. None when not all of them are written like that.
+    pub also: Option<Vec<&'t str>>,
+    /// What the constructor gets: the names of the cases that are written there, such as `Whole`, and None for what only the phone knows. None for
+    /// all of it when nobody can count them.
+    pub with: Option<Vec<Option<&'t str>>>,
+    /// Where its `type` is written, without a text.
+    pub place: Said<'t>,
+    pub also_at: Span,
+    pub with_at: Span,
+}
+
+/// Each `Listener` that the files of the app write.
+pub fn filled_in(app: &App) -> Vec<Filled<'_>> {
     let is_listener = |id: Id| {
         let decl = &app.decls[id];
+        let asks = |it: &Decl| it.file == decl.file && is_asking(it);
         let DeclKind::Record { fields, .. } = &decl.kind else {
             return None;
         };
-        let asks = |it: &Decl| it.file == decl.file && is_asking(it);
-        let good = decl.name == LISTENER && app.decls.iter().any(asks);
-        good.then(|| fields.iter().position(|it| it.name == "type"))?
+        (decl.name == LISTENER && app.decls.iter().any(asks)).then_some(fields)
     };
     let mut all = vec![];
     for decl in &app.decls {
@@ -75,18 +88,55 @@ pub fn filled_in(app: &App) -> Vec<(Option<&str>, Said<'_>)> {
             continue;
         }
         each_value(decl, &mut |value| {
-            let ExprKind::Record { of, fields, .. } = &value.kind else {
+            let ExprKind::Record { of, fields, from } = &value.kind else {
                 return;
             };
-            let Some(at) = is_listener(*of) else {
+            let Some(names) = is_listener(*of) else {
                 return;
             };
-            if let Some((_, class)) = fields.iter().find(|it| it.0 == at) {
-                all.push((written(class), said(app, decl.file, "", class.span)));
+            let given = |name: &str| {
+                let given = fields.iter().find(|it| names[it.0].name == name);
+                given.map(|it| &it.1)
+            };
+            let (class, also, with) = (given("type"), given("also"), given("with"));
+            // A copy with another name fills in the same.
+            if class.is_none() && also.is_none() && with.is_none() {
+                return;
             }
+            let at = |it: Option<&Expr>| it.map_or(value.span, |it| it.span);
+            let copied = from.is_some();
+            all.push(Filled {
+                class: class.and_then(written),
+                also: listed(also, copied).and_then(|all| all.iter().map(written).collect()),
+                with: listed(with, copied)
+                    .map(|all| all.iter().map(|it| case_of(app, it)).collect()),
+                place: said(app, decl.file, "", at(class)),
+                also_at: at(also),
+                with_at: at(with),
+            });
         });
     }
     all
+}
+
+/// The values of a list that is written there, and none when nobody gave one. What the first one has, a copy doesn't show.
+fn listed(it: Option<&Expr>, copied: bool) -> Option<&[Expr]> {
+    match it.map(|it| &it.kind) {
+        Some(ExprKind::List(all)) => Some(all),
+        None if !copied => Some(&[]),
+        _ => None,
+    }
+}
+
+/// `Whole` of `.Whole(1)`
+fn case_of<'t>(app: &'t App, it: &Expr) -> Option<&'t str> {
+    let (ExprKind::Case { case, .. }, Type::Named(id, _)) = (&it.kind, &it.ty) else {
+        return None;
+    };
+    match &app.decls[*id].kind {
+        DeclKind::Enum { cases, .. } => cases.get(*case).map(|it| &*it.name),
+        _ => None,
+    }
 }
 
 /// The type in the file of such an effect that says what Android calls.

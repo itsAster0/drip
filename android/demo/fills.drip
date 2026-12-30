@@ -1,12 +1,23 @@
 // Classes of Android that this app fills in, and that the plugin `os` has no Kotlin for. `drip native` writes them because these files name them.
 use os
 needs Os("android.database.DataSetObservable")
+needs Os("android.app.Activity")
+needs Os("android.content.Context")
 needs Os("android.database.DataSetObserver")
+needs Os("android.telephony")
+needs Os("android.view.Window")
+needs Os("android.view.WindowInsets")
+needs Os("android.view.WindowInsetsAnimation")
+needs Os("android.view.WindowInsetsController")
 needs Os("java.io.InputStream")
+needs Os("java.util.concurrent")
 
 state heard = "nothing"
 state given = "nothing"
 state ran = "nothing"
+state mode = "nothing"
+state bars = "nothing"
+state phone = "nothing"
 
 /// Its `run` is `abstract`, so only a class of the app can have it.
 fn task() -> os.Value {
@@ -29,6 +40,41 @@ fn stream() -> os.Value {
   .Hears(os.Listener { type: "java.io.InputStream", calls: [os.Reply { to: "read()", give: .Whole(42) }] })
 }
 
+/// Its constructor takes a number: 1 lets the views below hear of it too.
+fn moves() -> os.Value {
+  .Hears(os.Listener {
+    type: "android.view.WindowInsetsAnimation$Callback(int)"
+    with: [.Whole(1)]
+    calls: [
+      os.Reply { to: "onProgress(android.view.WindowInsets,java.util.List)", give: .Input(0) }
+      os.Reply { to: "onEnd(android.view.WindowInsetsAnimation)", hear: [.Words("moved")] }
+    ]
+  })
+}
+
+/// Android looks at which of its interfaces a class has, and calls only those.
+fn telephony() -> os.Value {
+  .Hears(os.Listener {
+    type: "android.telephony.TelephonyCallback"
+    also: [
+      "android.telephony.TelephonyCallback$SignalStrengthsListener",
+      "android.telephony.TelephonyCallback$DataActivityListener"
+    ]
+    calls: [os.Reply {
+      to: "onSignalStrengthsChanged(android.telephony.SignalStrength)",
+      hear: [.Words("signal")]
+    }]
+  })
+}
+
+fn decor() -> os.Value {
+  os.call(os.call(.Screen, "android.app.Activity.getWindow()"), "android.view.Window.getDecorView()")
+}
+
+fn control() -> os.Value { os.call(decor(), "android.view.View.getWindowInsetsController()") }
+
+fn status() -> os.Value { os.make("android.view.WindowInsets$Type.statusBars()") }
+
 on Os.heard { it =>
   if it.name == "fills" { heard = os.as_text(it.values[0]) ?? "no words" }
 }
@@ -38,6 +84,9 @@ screen Home() {
     text("heard {heard}")
     text("given {given}")
     text("ran {ran}")
+    text("mode {mode}")
+    text("bars {bars}")
+    text("phone {phone}")
     button("Observe") {
       let all = os.kept("fills.all")
       Os.tell([
@@ -67,6 +116,69 @@ screen Home() {
         return
       }
       ran = os.as_text(got[0]) ?? "no words"
+    }
+    button("Mode") {
+      let got = Os.run([os.call(
+        moves(),
+        "android.view.WindowInsetsAnimation$Callback.getDispatchMode()"
+      )]) else {
+        mode = "failed"
+        return
+      }
+      mode = "{os.as_int(got[0]) ?? 0}"
+    }
+    button("Bars") {
+      let got = Os.hear(
+        [
+          os.call(
+            decor(),
+            "android.view.View.setWindowInsetsAnimationCallback(android.view.WindowInsetsAnimation$Callback)",
+            [moves()]
+          )
+          os.call(control(), "android.view.WindowInsetsController.hide(int)", [status()])
+        ],
+        over: [
+          os.call(
+            decor(),
+            "android.view.View.setWindowInsetsAnimationCallback(android.view.WindowInsetsAnimation$Callback)",
+            [.Nothing]
+          )
+          os.call(control(), "android.view.WindowInsetsController.show(int)", [status()])
+        ]
+      ) else {
+        bars = "failed"
+        return
+      }
+      bars = os.as_text(got[0]) ?? "no words"
+    }
+    button("Phone") {
+      let manager = os.call(
+        .App,
+        "android.content.Context.getSystemService(java.lang.String)",
+        [.Words("phone")]
+      )
+      let back = os.kept("fills.phone")
+      let got = Os.hear(
+        [
+          os.renew("fills.phone", telephony())
+          os.call(
+            manager,
+            "android.telephony.TelephonyManager.registerTelephonyCallback(java.util.concurrent.Executor,android.telephony.TelephonyCallback)",
+            [os.call(.App, "android.content.Context.getMainExecutor()"), back]
+          )
+        ],
+        over: [
+          os.call(
+            manager,
+            "android.telephony.TelephonyManager.unregisterTelephonyCallback(android.telephony.TelephonyCallback)",
+            [back]
+          )
+        ]
+      ) else {
+        phone = "failed"
+        return
+      }
+      phone = os.as_text(got[0]) ?? "no words"
     }
   }
 }

@@ -1,11 +1,12 @@
 //! What a plugin needs from the phone, as its `plugin.drip` says.
 
+use crate::android::{AND, makers};
 use crate::app;
 use crate::native::shown_part;
 use drip_compiler::native::{done, phones};
 use drip_compiler::settings::Literal;
 use drip_compiler::typed::{App, DeclKind, EffectKind, Id, Type};
-use drip_compiler::{Error, asks_for_parts, filled_in, parts_needed, texts_said};
+use drip_compiler::{Error, Filled, Span, asks_for_parts, filled_in, parts_needed, texts_said};
 use drip_release::{Names, Permission, Plugin, asks_user, class_in, holds, outermost};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -51,7 +52,7 @@ pub struct Android {
     everywhere: Vec<String>,
     /// That and what each file needs. This is the list on the phone.
     pub allowed: Vec<String>,
-    /// The classes that the files fill in and for which the plugin has none. `drip native` writes them.
+    /// The classes that the files fill in and for which the plugin has none. `drip native` writes them. See [`whole`].
     pub more: Vec<String>,
 }
 
@@ -93,13 +94,14 @@ pub fn names<'f>(
             _ => None,
         });
         // What a file fills in is in the APK also when the app doesn't use it yet. An update can then.
-        let more = filled_in(typed).into_iter().filter_map(|it| it.0);
-        let more = more.filter(|it| crate::android::is_class(it));
-        let more: BTreeSet<&str> = more
-            .filter(|it| !names.extends.iter().any(|own| own == it))
+        let more = filled_in(typed);
+        let more: BTreeSet<String> = more
+            .iter()
+            .filter_map(whole)
+            .filter(|it| !names.extends.contains(it))
             .collect();
         return Ok(Some(Android {
-            more: more.into_iter().map(str::to_string).collect(),
+            more: more.into_iter().collect(),
             effect: effects
                 .next()
                 .map_or_else(String::new, |it| it.name.clone()),
@@ -112,7 +114,7 @@ pub fn names<'f>(
 }
 
 impl Android {
-    /// The classes in the APK that a script can fill in.
+    /// The classes in the APK that a script can fill in. See [`whole`].
     pub fn classes(&self) -> impl Iterator<Item = &String> {
         self.names.extends.iter().chain(&self.more)
     }
@@ -121,15 +123,17 @@ impl Android {
     pub fn unsaid(&self, typed: &App) -> Vec<Error> {
         let needed = parts_needed(typed);
         let mut all: Vec<Error> = vec![];
-        for (_, said) in filled_in(typed).iter().filter(|it| it.0.is_none()) {
-            all.push(Error {
-                code: "E084".into(),
-                file: said.file,
-                span: said.span,
-                message: "Nobody can see which class of Android this is before the app runs, and the APK needs it".into(),
-                fix: Some("write its whole name here, such as `type: \"android.webkit.WebViewClient\"`".into()),
-                ..Error::default()
-            });
+        for filled in filled_in(typed) {
+            if let Err((span, message, fix)) = fits(&filled) {
+                all.push(Error {
+                    code: "E084".into(),
+                    file: filled.place.file,
+                    span,
+                    message,
+                    fix: Some(fix),
+                    ..Error::default()
+                });
+            }
         }
         for said in texts_said(typed) {
             let Some(class) = class_in(said.text) else {
@@ -169,6 +173,127 @@ impl Android {
         }
         all
     }
+}
+
+/// What the APK needs for it, as one text: `android.a.B(int) + android.a.C` for a class with this constructor and an interface besides. None for
+/// an interface, which needs nothing.
+fn whole(filled: &Filled) -> Option<String> {
+    let class = filled.class?;
+    let way = &class[class.find('(').unwrap_or(class.len())..];
+    let ways = makers(class.strip_suffix(way)?)?;
+    ways.contains(&way).then_some(())?;
+    let also: BTreeSet<&str> = filled.also.as_ref()?.iter().copied().collect();
+    let all: Vec<&str> = [class].into_iter().chain(also).collect();
+    Some(all.join(AND))
+}
+
+/// Whether Android can make what a script fills in, or else where the mistake is, what it is and what helps.
+fn fits(filled: &Filled) -> Result<(), (Span, String, String)> {
+    const HIDDEN: &str =
+        "Nobody can see which class of Android this is before the app runs, and the APK needs it";
+    let place = filled.place.span;
+    let Some(whole) = filled.class else {
+        let fix = "write its whole name here, such as `type: \"android.webkit.WebViewClient\"`";
+        return Err((place, HIDDEN.into(), fix.into()));
+    };
+    let Some(also) = &filled.also else {
+        let fix = "write a list with their whole names, such as `also: [\"java.lang.Runnable\"]`";
+        return Err((filled.also_at, HIDDEN.into(), fix.into()));
+    };
+    let (name, way) = whole.split_at(whole.find('(').unwrap_or(whole.len()));
+    let with = filled.with.as_ref();
+    let Some(ways) = makers(name) else {
+        // An interface, or something that this program doesn't know, such as a class of the app.
+        if !way.is_empty() {
+            let message = format!("`{name}` isn't a class that an app can make with `{way}`");
+            return Err((place, message, "leave out the `( )` for an interface, and write a plugin with native code for another class".into()));
+        }
+        if with.is_some_and(|it| !it.is_empty()) {
+            let message = format!("`{name}` has no constructor that takes anything");
+            return Err((filled.with_at, message, "leave out `with`".into()));
+        }
+        return Ok(());
+    };
+    if let Some(class) = also.iter().find(|it| makers(it).is_some()) {
+        let message =
+            format!("`{class}` is a class, and one that extends `{name}` can't extend another");
+        return Err((
+            filled.also_at,
+            message,
+            "write only interfaces in `also`".into(),
+        ));
+    }
+    let shown = || {
+        let all = ways.iter().filter(|it| !it.is_empty());
+        let all: Vec<String> = all.map(|it| format!("`type: \"{name}{it}\"`")).collect();
+        all.join(" or ")
+    };
+    if !ways.contains(&way) {
+        let message = match way {
+            "" => format!("`{name}` can't be made without inputs"),
+            _ => format!("`{name}` has no constructor `{way}`"),
+        };
+        let fix = match (way, shown()) {
+            (_, all) if all.is_empty() => format!("write `type: \"{name}\"`"),
+            ("", all) => format!("write which constructor it is, and its inputs in `with`: {all}"),
+            (_, all) => format!("write {all}"),
+        };
+        return Err((place, message, fix));
+    }
+    let Some(with) = with else { return Ok(()) };
+    let takes = way.trim_matches(['(', ')']).split(',');
+    let takes: Vec<&str> = takes.filter(|it| !it.is_empty()).collect();
+    if with.len() != takes.len() {
+        let many = |count: usize| match count {
+            0 => "nothing".to_string(),
+            1 => "1 input".into(),
+            count => format!("{count} inputs"),
+        };
+        let message = format!(
+            "`{whole}` takes {}, and gets {}",
+            many(takes.len()),
+            many(with.len())
+        );
+        let fix = match shown() {
+            all if takes.is_empty() && !all.is_empty() => {
+                format!("write which constructor it is: {all}")
+            }
+            _ if takes.is_empty() => "leave out `with`".into(),
+            _ => format!("write one value in `with` for each of `{way}`"),
+        };
+        return Err((filled.with_at, message, fix));
+    }
+    for (at, (case, ty)) in with.iter().zip(&takes).enumerate() {
+        if let Some(case) = case.filter(|it| !takes_it(ty, it)) {
+            let message = format!(
+                "Input {} of `{whole}` is a `{ty}`, and `.{case}` is none",
+                at + 1
+            );
+            return Err((filled.with_at, message, format!("give it a `{ty}`")));
+        }
+    }
+    Ok(())
+}
+
+/// Whether an input of Android can take this case of `os.Value`, as `fit` in the plugin does it. Yes when only the phone knows.
+fn takes_it(ty: &str, case: &str) -> bool {
+    const WHOLE: [&str; 5] = ["int", "long", "short", "byte", "char"];
+    let is_plain = WHOLE.contains(&ty) || ["boolean", "float", "double"].contains(&ty);
+    match case {
+        "Nothing" => !is_plain,
+        "Yes" => ty == "boolean" || !is_plain && !is_text(ty),
+        "Whole" => ty != "boolean" && !is_text(ty),
+        "Part" => ["float", "double"].contains(&ty) || !is_plain && !is_text(ty),
+        "Words" | "Secret" => !is_plain,
+        "Many" | "Pairs" | "App" | "Here" | "Screen" | "Type" | "Hears" => {
+            !is_plain && !is_text(ty)
+        }
+        _ => true,
+    }
+}
+
+fn is_text(ty: &str) -> bool {
+    matches!(ty, "java.lang.String" | "java.lang.CharSequence")
 }
 
 /// The same for an app that is only checked. Nearly none has a plugin that takes names of Android, and then no file is read.

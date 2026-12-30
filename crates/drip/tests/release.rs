@@ -529,7 +529,7 @@ fn a_build_has_the_classes_that_scripts_fill_in() {
     let project = Project::new("extends");
     project.write(
         "plugins/os/os.drip",
-        "pub type Listener { type: text }\npub effect Os(part: text) { tell(it: Listener) }\npub settings {\n  /// What the app may use.\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
+        "pub enum Value { Whole(int) }\npub type Listener { type: text, with: [Value] = [], also: [text] = [] }\npub effect Os(part: text) { tell(it: Listener) }\npub settings {\n  /// What the app may use.\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
     );
     project.write(
         "plugins/os/native/OsAnswer.kt",
@@ -539,12 +539,13 @@ fn a_build_has_the_classes_that_scripts_fill_in() {
         "plugins/os/plugin.drip",
         "android {\n  names: allow\n  always: java.util, java.lang\n  extends: android.webkit.WebViewClient\n}\n",
     );
-    let app = |class: &str, more: &str| {
+    let made = |class: &str, also: &str, more: &str| {
         let text = format!(
-            "use os\nneeds Os(\"android.webkit\")\n{more}screen Home() {{ button(\"Go\") {{ Os.tell(os.Listener {{ type: \"{class}\" }}) }} }}\nfn main() {{ open(Home()) }}\n"
+            "use os\nneeds Os(\"android.webkit\")\n{more}screen Home() {{ button(\"Go\") {{ Os.tell(os.Listener {{ type: \"{class}\"{also} }}) }} }}\nfn main() {{ open(Home()) }}\n"
         );
         project.write("app.drip", &text);
     };
+    let app = |class: &str, more: &str| made(class, "", more);
     app("java.lang.Runnable", "");
     project.release();
     // The plugin has this class for every app, and an interface works without one.
@@ -569,6 +570,22 @@ fn a_build_has_the_classes_that_scripts_fill_in() {
     app("java.util.TimerTask", "");
     let text = project.release();
     assert!(!text.contains("for build 1:"), "{text}");
+    // Another constructor of a class and an interface besides are something else for the APK.
+    let runs = ", also: [\"java.lang.Runnable\"]";
+    let steps = ", with: [.Whole(1)]";
+    for (class, also, lacks) in [
+        (
+            "java.util.TimerTask",
+            runs,
+            "java.util.TimerTask + java.lang.Runnable",
+        ),
+        ("java.util.Random(long)", steps, "java.util.Random(long)"),
+    ] {
+        made(class, also, "");
+        let text = project.release();
+        let why = format!("its APK has no class that extends `{lacks}`");
+        assert!(text.contains(&why), "no\n{why}\nin\n{text}");
+    }
 }
 
 /// The phone's storage, which only old versions of Android ask about.

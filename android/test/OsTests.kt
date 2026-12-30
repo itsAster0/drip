@@ -233,7 +233,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         refused(make("java.lang.System.exit(int)", Value.Whole(0)), "java.lang.System")
         refused(make("dalvik.system.DexFile.new(java.lang.String)", Value.Words("x")), "dalvik.system.DexFile")
         refused(Value.Type("java.lang.Runtime"), "java.lang.Runtime")
-        refused(Value.Hears(Listener("java.lang.reflect.InvocationHandler", "", emptyList())), "java.lang.reflect.InvocationHandler")
+        refused(Value.Hears(Listener("java.lang.reflect.InvocationHandler", emptyList(), emptyList(), "", emptyList())), "java.lang.reflect.InvocationHandler")
         // An object that Android gives is no way around it.
         val type = call(Value.Words("a"), "java.lang.Object.getClass()")
         refused(call(type, "java.lang.Class.forName(java.lang.String)", Value.Words("java.lang.Runtime")), "java.lang.Class")
@@ -259,7 +259,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(-0x1000000, work(make("android.graphics.Color.valueOf(int)", Value.Whole(0xFF000000)).let { call(it, "android.graphics.Color.toArgb()") }))
         same("b", work(make("pick", make("same", Value.Whole(1), Value.Whole(2)), Value.Words("a"), Value.Words("b"))))
         same(true, work(make("among", Value.Many(listOf(Value.Words("a"), Value.Words("b"))), Value.Words("b"))))
-        val sorted = Value.Hears(Listener("java.util.Comparator", "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), null, call(Value.Input(1), "java.lang.String.compareTo(java.lang.String)", Value.Input(0)), 0, null))))
+        val sorted = Value.Hears(Listener("java.util.Comparator", emptyList(), emptyList(), "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), null, call(Value.Input(1), "java.lang.String.compareTo(java.lang.String)", Value.Input(0)), 0, null))))
         val list = make("java.util.ArrayList.new(java.util.Collection)", Value.Many(listOf("a", "c", "b").map { Value.Words(it) }))
         work(Value.Kept(Keep("list", list, false)))
         work(make("java.util.Collections.sort(java.util.List,java.util.Comparator)", Value.Kept(Keep("list", Value.Nothing, false)), sorted))
@@ -277,20 +277,20 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             val heard = java.util.concurrent.atomic.AtomicInteger()
             val one = "onLocationChanged(android.location.Location)"
             val listener = Room(room.rooms, null, activity) { heard.incrementAndGet() }.let {
-                main { it.work(Value.Hears(Listener("android.location.LocationListener", "", listOf(Reply(one, emptyList(), emptyList(), null, 0, null))))) }
+                main { it.work(Value.Hears(Listener("android.location.LocationListener", emptyList(), emptyList(), "", listOf(Reply(one, emptyList(), emptyList(), null, 0, null))))) }
             } as android.location.LocationListener
             main { listener.onLocationChanged(listOf(android.location.Location("a"), android.location.Location("b"))) }
             same(2, heard.get(), "locations")
         }
         // Nobody answers, so after a while Android gets what is written there.
-        val waits = Value.Hears(Listener("java.util.Comparator", "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), emptyList(), Value.Whole(1), 50, null))))
+        val waits = Value.Hears(Listener("java.util.Comparator", emptyList(), emptyList(), "", listOf(Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), emptyList(), Value.Whole(1), 50, null))))
         val began = android.os.SystemClock.uptimeMillis()
         same(1, work(call(waits, "java.util.Comparator.compare(java.lang.Object,java.lang.Object)", Value.Words("a"), Value.Words("b"))))
         val took = android.os.SystemClock.uptimeMillis() - began
         check(took in 45..1000) { "it waited $took ms" }
         // The first one that fits counts, and without any, Android does what it does by itself.
         val same = make("same", Value.Input(0), Value.Words("a"))
-        val picky = Value.Hears(Listener("java.util.Comparator", "", listOf(same to 1L, make("isnt", make("same", Value.Input(0), Value.Words("z"))) to 2L).map { (test, gives) ->
+        val picky = Value.Hears(Listener("java.util.Comparator", emptyList(), emptyList(), "", listOf(same to 1L, make("isnt", make("same", Value.Input(0), Value.Words("z"))) to 2L).map { (test, gives) ->
             Reply("compare(java.lang.Object,java.lang.Object)", emptyList(), null, Value.Whole(gives), 0, test)
         }))
         same(listOf(1, 2, 0), listOf("a", "b", "z").map { work(call(picky, "java.util.Comparator.compare(java.lang.Object,java.lang.Object)", Value.Words(it), Value.Words("b"))) })
@@ -305,7 +305,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("TooNew", work(call(later, "java.lang.Object.toString()@9999"))!!.javaClass.simpleName)
         same(4, work(make("java.lang.Math.abs(int)@26", Value.Whole(-4))))
         for (type in listOf("WebViewClient", "WebChromeClient", "ServiceWorkerClient", "WebMessagePort\$WebMessageCallback")) {
-            same("android.webkit.$type", work(Value.Hears(Listener("android.webkit.$type", "", emptyList())))!!.javaClass.superclass!!.name)
+            same("android.webkit.$type", work(Value.Hears(Listener("android.webkit.$type", emptyList(), emptyList(), "", emptyList())))!!.javaClass.superclass!!.name)
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
@@ -316,12 +316,31 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("given 42")
         press("Time")
         shows("ran ran")
+        // Its constructor takes a number, and Android asks it for that.
+        press("Mode")
+        shows("mode 1")
+        press("Bars")
+        shows("bars moved")
+        // A class with two interfaces besides. Android looks at which ones it has.
+        press("Phone")
+        shows("phone signal")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
         // One that the app may use, but that no file fills in, so the APK has no class for it. A new APK is the only way, and the message says so.
-        fun made(type: String) = runCatching { main { room().work(Value.Hears(Listener(type, "", emptyList()))) } }.exceptionOrNull()?.let(room()::why)
+        fun made(type: String) = runCatching { main { room().work(Value.Hears(Listener(type, emptyList(), emptyList(), "", emptyList()))) } }.exceptionOrNull()?.let(room()::why)
         same(null, made("java.util.TimerTask"))
         val why = made("android.database.DataSetObservable") ?: throw Wrong("it's there")
         check("this app has no class that extends `android.database.DataSetObservable`" in why) { why }
+        // Nor for another constructor or other interfaces of a class that is there.
+        fun other(it: Listener) = runCatching { main { room().work(Value.Hears(it)) } }.exceptionOrNull()?.let(room()::why).orEmpty()
+        val task = "java.util.TimerTask"
+        val also = other(Listener(task, emptyList(), listOf("java.lang.Runnable", "java.util.Comparator"), "", emptyList()))
+        check("no class that extends `$task + java.lang.Runnable + java.util.Comparator`" in also) { also }
+        val moves = "android.view.WindowInsetsAnimation\$Callback(int)"
+        val few = other(Listener(moves, emptyList(), emptyList(), "", emptyList()))
+        check("`$moves` takes 1 inputs, and got 0" in few) { few }
+        // An interface with others besides needs no class.
+        val both = main { room().work(Value.Hears(Listener("java.lang.Runnable", emptyList(), listOf("java.util.Comparator"), "", emptyList()))) }
+        check(both is Runnable && both is Comparator<*>) { "not both" }
     },
     "browse: things of Android are compared, and nothing takes the place of what was kept" to {
         val room = room()
@@ -359,7 +378,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         val ends = java.util.concurrent.atomic.AtomicInteger()
         main { rooms.events.kept["ends"] = ends; rooms.names["ends"] = rooms.events }
         val counted = call(Value.Kept(Keep("ends", Value.Nothing, false)), "java.util.concurrent.atomic.AtomicInteger.incrementAndGet()")
-        val runs = Value.Hears(Listener("java.lang.Runnable", "", listOf(Reply("run()", emptyList(), listOf(Value.Words("yes")), null, 0, null))))
+        val runs = Value.Hears(Listener("java.lang.Runnable", emptyList(), emptyList(), "", listOf(Reply("run()", emptyList(), listOf(Value.Words("yes")), null, 0, null))))
         val mine = Value.Kept(Keep("mine", runs, false))
         var number = 0L
         fun begin(vararg steps: Value, apart: Boolean = false): Long {

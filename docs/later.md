@@ -134,8 +134,6 @@ stand in the order in which they would help most.
 
 - **Libraries that aren't a part of Android.** A plugin could bring a `.jar` or `.aar`, and `drip android` write its types, as
   [`ns typings`](https://docs.nativescript.org/guide/native-code/generate-typings) does. Then scripts could use a library in the APK over the air. Each library needs the owner's yes.
-- **Classes whose constructor wants something**, such as `WindowInsetsAnimation.Callback(int)`, and one that also has interfaces, as `TelephonyCallback` needs it.
-  [Those without](os.md#classes-to-fill-in) work.
 - **What the bridge keeps**, shown to the developer: the names, their classes, and which view or event has them. NativeScript [counts them by their class](https://docs.nativescript.org/guide/object-lifetime).
 - **`X-Requested-With`.** A web view sends the name of the app with each page, and some servers refuse it. Only Google's library `androidx.webkit` can turn that
   off, so an app that needs it brings a small plugin with that library.
