@@ -409,6 +409,7 @@ fields! {
     UNDERLINE 48 "underline" BOOL;
     STRIKE 49 "strike" BOOL;
     EVEN_DIGITS 50 "even_digits" BOOL;
+    SHRINK_TO 51 "shrink_to" NUM;
 }
 
 /// Whether it's a field of `Look`, and not what a call says besides. New ones go to the end, so they stand behind those.

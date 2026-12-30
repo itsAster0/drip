@@ -1903,6 +1903,7 @@ type Look {
   underline: bool
   strike: bool
   even_digits: bool
+  shrink_to: num
 }
 /// When a part of a look counts.
 type Whens {

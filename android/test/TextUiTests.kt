@@ -32,4 +32,29 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(ones[1].width, eights[1].width, "even_digits places 11111111 and 88888888 equally wide")
         }
     },
+
+    "text_ui: shrink_to shrinks text to fit lines or fixed height and clamps at minimum" to {
+        until("home") { showing("Shrink") != null }
+        press("Shrink")
+        until("shrink screen") { showing("Short") != null && showing("Fits by shrinking nicely") != null }
+        val unit = main { renderer.view.resources.displayMetrics.density }
+        val short = main { showing("Short") as TextPart }
+        val shrunk = main { showing("Fits by shrinking nicely") as TextPart }
+        val clamped = main { showing("Way too long to fit even when shrunk all the way down to ten units") as TextPart }
+        val fixed = main { showing("Two lines inside a fixed box height that shrinks down") as TextPart }
+        main {
+            val shortSize = short.lines!!.paragraph.style.size
+            val shrunkSize = shrunk.lines!!.paragraph.style.size
+            val clampedSize = clamped.lines!!.paragraph.style.size
+            val fixedSize = fixed.lines!!.paragraph.style.size
+
+            check(kotlin.math.abs(shortSize - 28f * unit) < 1f) { "short should stay 28u: $shortSize" }
+            check(shrunkSize < 26f * unit && shrunkSize > 10f * unit) { "shrunk should fit between 10u and 26u: $shrunkSize" }
+            same(1, shrunk.lines!!.layout.lineCount, "shrunk fits in 1 line")
+            same(0, shrunk.lines!!.layout.getEllipsisCount(0), "shrunk has no ellipsis")
+            check(kotlin.math.abs(clampedSize - 10f * unit) < 1f) { "clamped should stop at 10u: $clampedSize" }
+            check(fixedSize < 24f * unit && fixedSize >= 10f * unit) { "fixed height should shrink: $fixedSize" }
+            check(fixed.lines!!.height <= Math.round(42 * unit) + 2) { "fixed height content=${fixed.lines!!.height} <= ${42 * unit}" }
+        }
+    },
 )

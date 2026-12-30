@@ -323,10 +323,13 @@ impl Tree {
 
     fn write_values(&mut self, n: usize, out: &mut Vec<u8>) {
         let (id, motion) = (self.nodes[n].id, self.in_table(self.paint[n].motion));
+        let shrunk = self.nodes[n].shrunk;
         let motions = self.motions.now.len();
         let paint = &mut self.paint[n];
         let fresh = std::mem::take(&mut paint.fresh);
-        if paint.content.take_changed() || fresh {
+        let shrunk_changed = (paint.sent_shrunk - shrunk).abs() > 1e-6;
+        if paint.content.take_changed() || fresh || shrunk_changed {
+            paint.sent_shrunk = shrunk;
             let used = paint.content.now.as_ref().map_or(0, Content::colors);
             self.colors_used = self.colors_used.max(used);
             if matches!(paint.content.now, Some(Content::Input(_))) {
@@ -337,7 +340,11 @@ impl Tree {
                 None => {}
                 Some(Content::Text(paragraph)) => {
                     start(out, change::TEXT, id);
-                    paragraph.put(out);
+                    if shrunk < 1.0 {
+                        super::shrink::scaled_paragraph(paragraph, shrunk).put(out);
+                    } else {
+                        paragraph.put(out);
+                    }
                 }
                 Some(Content::Image {
                     source,
@@ -369,7 +376,11 @@ impl Tree {
                         count.motion = 0;
                     }
                     start(out, change::COUNTING, id);
-                    words.put(out);
+                    if shrunk < 1.0 {
+                        super::shrink::scaled_paragraph(words, shrunk).put(out);
+                    } else {
+                        words.put(out);
+                    }
                     count.put(out);
                 }
             }

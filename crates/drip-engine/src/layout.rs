@@ -8,6 +8,7 @@ mod moves;
 mod own;
 mod screen;
 mod show;
+mod shrink;
 mod solve;
 #[cfg(test)]
 mod tests;
@@ -351,6 +352,12 @@ struct Node {
     base: i32,
     /// Width of the longest unbroken word of a text, in pixels (measured only under `Kind::Own`).
     word: Option<i32>,
+    /// Smallest font size in pixels for `shrink_to` (0 when unset).
+    shrink_to: f32,
+    /// Optional height limit in pixels for `shrink_to` (e.g. from a `button`'s fixed height; 0 means use this node's own height).
+    shrink_height: f32,
+    /// Chosen scale ratio in `(0, 1]` from `shrink_to`.
+    shrunk: f32,
     /// Pixels in a scroll before and after its children, for rows that aren't in the tree.
     rest: [i64; 2],
     /// Where it was at the last `present`, in the closest one around it that the renderer knows: x, y, width, height.
@@ -408,6 +415,8 @@ struct Paint {
     furthest: i32,
     /// Owning screen scope, `shared: key` and its motion for pairing a leaving node with an arriving one.
     shared: Option<(u64, String, u16)>,
+    /// The `shrunk` ratio that was last written to the renderer for this text node.
+    sent_shrunk: f32,
     /// True when another node earlier on the same screen already owns this key.
     shared_dup: bool,
 }
@@ -506,8 +515,12 @@ pub struct Tree {
     peeking: std::collections::HashMap<Id, Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
+    /// Texts with `shrink_to` that need fitting at their arranged width.
+    shrink_asks: Vec<(Id, i32)>,
     answers: HashMap<Vec<u8>, [i32; 3]>,
     older_answers: HashMap<Vec<u8>, [i32; 3]>,
+    shrunk_answers: HashMap<Vec<u8>, (f32, [i32; 3])>,
+    older_shrunk_answers: HashMap<Vec<u8>, (f32, [i32; 3])>,
     visited: usize,
     /// Those whose function had a bug just now.
     failed: Vec<Id>,
@@ -687,8 +700,11 @@ impl Tree {
             drop_leaving_pages: false,
             peeking: Default::default(),
             asks: Vec::new(),
+            shrink_asks: Vec::new(),
             answers: HashMap::new(),
             older_answers: HashMap::new(),
+            shrunk_answers: HashMap::new(),
+            older_shrunk_answers: HashMap::new(),
             visited: 0,
             failed: Vec::new(),
             room: Room::default(),
@@ -741,6 +757,9 @@ impl Tree {
             tall: 0,
             base: 0,
             word: None,
+            shrink_to: 0.0,
+            shrink_height: 0.0,
+            shrunk: 1.0,
             rest: [0; 2],
             place: None,
         };
@@ -773,6 +792,7 @@ impl Tree {
             shift: [0; 2],
             furthest: 0,
             shared: None,
+            sent_shrunk: 1.0,
             shared_dup: false,
         };
         if old.is_some() {
@@ -936,6 +956,8 @@ impl Tree {
             paint.shift = [0; 2];
             paint.furthest = 0;
             paint.shared_dup = false;
+            paint.sent_shrunk = 1.0;
+            node.shrunk = 1.0;
             if let Some(moves) = &mut paint.moves {
                 moves.forget();
             }
@@ -951,6 +973,8 @@ impl Tree {
         }
         self.answers.clear();
         self.older_answers.clear();
+        self.shrunk_answers.clear();
+        self.older_shrunk_answers.clear();
         self.forget();
         // What the script asked for since then comes after it.
         places.append(&mut self.scroll_to);
@@ -1126,6 +1150,33 @@ impl Tree {
             self.nodes[n].values = values;
             self.mark_dirty(id);
             self.keep_clear(id);
+        }
+        Ok(())
+    }
+
+    /// Sets `shrink_to` (minimum font size in pixels, 0 disables) and optional height bound in pixels for a text node.
+    pub fn set_shrink(
+        &mut self,
+        id: Id,
+        shrink_to: f32,
+        shrink_height: f32,
+    ) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        let shrink_to = if shrink_to.is_finite() && shrink_to > 0.0 {
+            shrink_to
+        } else {
+            0.0
+        };
+        let shrink_height = if shrink_height.is_finite() && shrink_height > 0.0 {
+            shrink_height
+        } else {
+            0.0
+        };
+        let node = &mut self.nodes[n];
+        if node.shrink_to != shrink_to || node.shrink_height != shrink_height {
+            node.shrink_to = shrink_to;
+            node.shrink_height = shrink_height;
+            self.mark_dirty(id);
         }
         Ok(())
     }
@@ -1831,6 +1882,7 @@ impl Tree {
         if result.is_err() {
             // Half of it is done. The next try starts again.
             self.asks.clear();
+            self.shrink_asks.clear();
             self.failed.clear();
             self.forget();
         }
@@ -1843,6 +1895,7 @@ impl Tree {
             self.ask(measure)?;
             self.arrange(0, X, self.window[X].max(0), measure);
             self.ask(measure)?;
+            self.resolve_shrinks(measure)?;
             self.arrange(0, Y, self.window[Y].max(0), measure);
             if self.failed.is_empty() {
                 return Ok(());

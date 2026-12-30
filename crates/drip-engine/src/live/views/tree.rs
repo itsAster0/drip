@@ -584,6 +584,7 @@ impl Views {
                 },
             };
             let mut node = part.node;
+            let mut shrink_height = 0.0f32;
             if part.means == Means::Button {
                 let off = tale.is_true(line, told::button::DISABLED);
                 let called = tale.text(line, told::button::ABOUT);
@@ -598,9 +599,27 @@ impl Views {
                     value: "",
                 };
                 tree.say(node, says).expect("it's a box");
+                let bound = match set.size(field::HEIGHT) {
+                    Some(Size::Fixed(h)) => Some(h),
+                    _ if set.got(field::MOST_HEIGHT).is_some() => {
+                        Some(looks.space(worn.theme, &set, field::MOST_HEIGHT).max(0.0))
+                    }
+                    _ => None,
+                };
+                if let Some(h) = bound {
+                    let top = looks.space(worn.theme, &set, field::PAD_TOP);
+                    let bottom = looks.space(worn.theme, &set, field::PAD_BOTTOM);
+                    shrink_height = ((h - top - bottom).max(0.0)) * tree.unit();
+                }
                 node = tree.kids(node)[0];
             }
             dress_text(tree, node, looks, font_scale, &words);
+            tree.set_shrink(
+                node,
+                shrink_px(&set, tree.unit() * font_scale),
+                shrink_height,
+            )
+            .expect("it's a text");
         }
         if part.means == Means::Counting {
             let mut own = style(looks, tree.unit() * font_scale, inside);
@@ -638,6 +657,8 @@ impl Views {
                 },
             )
             .expect("it's a counting");
+            tree.set_shrink(part.node, shrink_px(&set, tree.unit() * font_scale), 0.0)
+                .expect("it's a counting");
         }
         if matches!(part.means, Means::Paragraph | Means::Link) {
             let scale = tree.unit() * font_scale;
@@ -693,6 +714,8 @@ impl Views {
                 pieces,
             };
             tree.set_content(part.node, Content::Text(paragraph))
+                .expect("it's a text");
+            tree.set_shrink(part.node, shrink_px(&set, scale), 0.0)
                 .expect("it's a text");
         }
         if part.means == Means::Input {
@@ -2309,6 +2332,15 @@ fn text_align(set: &Set) -> TextAlign {
 
 fn text_lines(set: &Set) -> u16 {
     set.int(field::LINES).unwrap_or(0).clamp(0, 1000) as u16
+}
+
+fn shrink_px(set: &Set, scale: f32) -> f32 {
+    let min = set.plain(field::SHRINK_TO).unwrap_or(0.0);
+    if min.is_finite() && min > 0.0 {
+        min * scale
+    } else {
+        0.0
+    }
 }
 
 fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, words: &Words) {

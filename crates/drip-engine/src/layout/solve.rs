@@ -520,8 +520,14 @@ impl Tree {
         let own = self.nodes[n].own.unwrap_or_default();
         let width = self.inner(n, X) as i32;
         self.nodes[n].tall = own[Y];
+        self.nodes[n].shrunk = 1.0;
         // Nobody sees a text without any width, and one letter on each line would only push the others away.
-        if width > 0 && width < own[X] {
+        if width <= 0 {
+            return;
+        }
+        if self.wants_shrink(n) {
+            self.shrink_asks.push((self.nodes[n].id, width));
+        } else if width < own[X] {
             self.asks.push((self.nodes[n].id, width));
         }
     }

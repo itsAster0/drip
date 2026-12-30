@@ -1,5 +1,14 @@
 // Demo app for part A: text and typing UI features.
 
+screen Shrink() {
+  column(pad: 16, gap: 12, align: .Start) {
+    text("Short", width: 180, font: font("Sans", 28), lines: 1, shrink_to: 10)
+    text("Fits by shrinking nicely", width: 180, font: font("Sans", 28), lines: 1, shrink_to: 10)
+    text("Way too long to fit even when shrunk all the way down to ten units", width: 140, font: font("Sans", 28), lines: 1, shrink_to: 10)
+    text("Two lines inside a fixed box height that shrinks down", width: 140, height: 42, font: font("Sans", 24), shrink_to: 10)
+  }
+}
+
 screen Home() {
   state draft = "1111"
 
@@ -20,6 +29,7 @@ screen Home() {
       text("Line", underline: true, strike: true)
     }
     input(draft, hint: "EvenInput", slanted: true, even_digits: true) { next => draft = next }
+    button("Shrink") { go(Shrink()) }
   }
 }
 

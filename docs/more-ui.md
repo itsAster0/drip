@@ -23,7 +23,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 - [x] **Looks for letters:** `slanted`, `underline`, `strike` and `even_digits`, each a `bool`. They go down to the parts inside, as `font` does. `even_digits` makes all digits equally wide,
   so a column of numbers stands straight. They count for `text`, `link`, `counting`, `button` and the pieces of a `paragraph`, and the first and the last for `input` too.
 - [ ] **Icons and pictures in a `paragraph`**, between the letters. Without a size, one is as tall as the letters next to it.
-- [ ] **`shrink_to: 12`** in a look: the letters get smaller, down to this size, until the text fits into its `lines` or its fixed `height`. The engine tries at most 6 sizes, and keeps the answer.
+- [x] **`shrink_to: 12`** in a look: the letters get smaller, down to this size, until the text fits into its `lines` or its fixed `height`. The engine tries at most 6 sizes, and keeps the answer.
 - [ ] **`input` with more lines:** `lines: 5` in its look grows from one line to five, and then scrolls inside. Enter begins a new line there.
 - [ ] **The cursor:** `input(value, selection: at, select: new => { at = new }) { .. }` with `type Selection { from: int, to: int }`, counted as `text.len` counts. A `secret` field tells nothing.
 - [ ] **`text(value, selectable: true)`** and `paragraph(selectable: true)`: the user can mark and copy it, with Android's own handles and menu. A `private` value there is a mistake of the build.
@@ -74,7 +74,7 @@ What one part takes, no other does. The rest of each description is in [screen.m
 
 - **Fields of a look** in `told.rs` go to its end, after `mark`: those of A, then B, then D. Their numbers have no gaps.
 - **`hears` becomes a `u16`.** 64 is `touch`, 128 `tap_twice`, 256 `strokes`, 512 `takes`. This is part B's.
-- **A piece of a paragraph** begins with a `u8`: 0 a text, 1 a picture. This is part A's, and so are a `bool` for `selectable` and an `f32` for `shrink_to` in a paragraph.
+- **A piece of a paragraph** begins with a `u8`: 0 a text, 1 a picture. This is part A's, and so is a `bool` for `selectable` in a paragraph (`shrink_to` is resolved by the engine via `measure` and sent as the scaled `Style.size`, so no extra wire `f32` is needed).
 
 ## Decisions
 

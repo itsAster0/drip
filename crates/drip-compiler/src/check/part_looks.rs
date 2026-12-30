@@ -28,6 +28,7 @@ const TRANSFORM: u32 = 1 << 18;
 const LETTER_INPUT: u32 = 1 << 19;
 const LETTER_DECOR: u32 = 1 << 20;
 const LETTERS: u32 = LETTER_INPUT | LETTER_DECOR;
+const SHRINK_TO: u32 = 1 << 21;
 
 /// Visual fields that only a box (`!plain`) draws; wrapping in a `row`/`box` makes them work.
 const BOX_VISUAL: u32 = FILL | GRADIENT | OPACITY | BLUR | CORNERS | BOX_EDGE | SCALE | TRANSFORM;
@@ -63,6 +64,7 @@ fn field_group(name: &str) -> u32 {
         "underline" | "strike" => LETTER_DECOR,
         "text_align" => TEXT_ALIGN,
         "lines" => LINES,
+        "shrink_to" => SHRINK_TO,
         "enter" | "exit" => WAYS,
         "transition" => TRANSITION,
         "scale" => SCALE,
@@ -104,7 +106,7 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
             ..box_all
         },
         "button" => PartRule {
-            uses: (CONTAINER & !GAP) | TEXT_ALIGN | LINES,
+            uses: (CONTAINER & !GAP) | TEXT_ALIGN | LINES | SHRINK_TO,
             ..box_all
         },
         "input" => PartRule {
@@ -155,6 +157,7 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
                 | LETTERS
                 | TEXT_ALIGN
                 | LINES
+                | SHRINK_TO
                 | WAYS
                 | TRANSITION,
             fade: true,
@@ -171,6 +174,7 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
                 | LETTERS
                 | TEXT_ALIGN
                 | LINES
+                | SHRINK_TO
                 | WAYS
                 | TRANSITION,
             fade: true,
@@ -377,6 +381,12 @@ impl Checker<'_> {
             findings,
             seen,
         );
+        if (rule.uses & SHRINK_TO) != 0
+            && let Some(span) = self.entries_field_span(&look.entries, "shrink_to")
+            && !self.entries_limit_shrink(&look.entries)
+        {
+            self.warn_unbounded_shrink(file, part_name, span, Origin::Direct, findings, seen);
+        }
     }
 
     fn scan_part_block(
@@ -600,6 +610,187 @@ impl Checker<'_> {
                 }
             }
         }
+        if (rule.uses & SHRINK_TO) != 0 {
+            self.check_call_shrink(file, part_name, call, findings, seen);
+        }
+    }
+
+    fn look_field_name(&self, field_idx: usize) -> Option<String> {
+        self.fields(self.known.look)
+            .get(field_idx)
+            .map(|f| f.name.clone())
+    }
+
+    fn is_shrink_bound_field(&self, field_idx: usize, value: &Expr) -> bool {
+        match self.look_field_name(field_idx).as_deref() {
+            Some("lines" | "most_height") => true,
+            Some("height") => !matches!(value.kind, ExprKind::Case { case: 1 | 2, .. }),
+            _ => false,
+        }
+    }
+
+    fn entries_field_span(&self, entries: &[Entry], target: &str) -> Option<Span> {
+        for entry in entries {
+            match entry {
+                Entry::Value(idx, val) if self.look_field_name(*idx).as_deref() == Some(target) => {
+                    return Some(val.span);
+                }
+                Entry::When(_, inner) => {
+                    if let Some(span) = self.entries_field_span(inner, target) {
+                        return Some(span);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn entries_limit_shrink(&self, entries: &[Entry]) -> bool {
+        for entry in entries {
+            match entry {
+                Entry::Value(idx, val) if self.is_shrink_bound_field(*idx, val) => return true,
+                Entry::When(_, inner) if self.entries_limit_shrink(inner) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn part_default_limits_shrink(&self, part_name: &str) -> bool {
+        for decl in &self.decls {
+            match &decl.kind {
+                DeclKind::Look(look)
+                    if look.name.is_none()
+                        && look.part.and_then(|id| self.builtin_part_name(id))
+                            == Some(part_name)
+                        && self.entries_limit_shrink(&look.entries) =>
+                {
+                    return true;
+                }
+                DeclKind::Theme { looks, .. } => {
+                    for look in looks {
+                        if look.name.is_none()
+                            && look.part.and_then(|id| self.builtin_part_name(id))
+                                == Some(part_name)
+                            && self.entries_limit_shrink(&look.entries)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn check_call_shrink(
+        &self,
+        file: usize,
+        part_name: &str,
+        call: &Call,
+        findings: &mut Vec<Finding>,
+        seen: &mut HashSet<(usize, usize, usize, String)>,
+    ) {
+        let mut bounded = call
+            .looks
+            .iter()
+            .any(|(idx, val)| self.is_shrink_bound_field(*idx, val))
+            || self.part_default_limits_shrink(part_name);
+        let inline_shrink = call
+            .looks
+            .iter()
+            .find(|(idx, _)| self.look_field_name(*idx).as_deref() == Some("shrink_to"))
+            .map(|(_, val)| val.span);
+
+        let mut named_shrinks: Vec<(String, usize, Span, Span)> = Vec::new();
+        if let Some(look_expr) = &call.look {
+            let mut targets = Vec::new();
+            known_looks(look_expr, &mut targets);
+            for (owner_id, name, use_span) in targets {
+                let look_display = format!("{}.{name}", self.decls[owner_id].name);
+                for decl in &self.decls {
+                    let look_file = decl.file;
+                    let check_look = |look: &Look, bounded: &mut bool, out: &mut Vec<_>| {
+                        if look.part == Some(owner_id) && look.name.as_deref() == Some(name) {
+                            if self.entries_limit_shrink(&look.entries) {
+                                *bounded = true;
+                            }
+                            if let Some(span) = self.entries_field_span(&look.entries, "shrink_to")
+                            {
+                                out.push((look_display.clone(), look_file, span, use_span));
+                            }
+                        }
+                    };
+                    match &decl.kind {
+                        DeclKind::Look(look) => check_look(look, &mut bounded, &mut named_shrinks),
+                        DeclKind::Theme { looks, .. } => {
+                            for look in looks {
+                                check_look(look, &mut bounded, &mut named_shrinks);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if bounded {
+            return;
+        }
+        if let Some(span) = inline_shrink {
+            self.warn_unbounded_shrink(file, part_name, span, Origin::Direct, findings, seen);
+        }
+        for (look_name, look_file, val_span, use_span) in &named_shrinks {
+            self.warn_unbounded_shrink(
+                file,
+                part_name,
+                *val_span,
+                Origin::Named {
+                    look_name,
+                    look_file: *look_file,
+                    use_span: *use_span,
+                },
+                findings,
+                seen,
+            );
+        }
+    }
+
+    fn warn_unbounded_shrink(
+        &self,
+        file: usize,
+        part_name: &str,
+        value_span: Span,
+        origin: Origin<'_>,
+        findings: &mut Vec<Finding>,
+        seen: &mut HashSet<(usize, usize, usize, String)>,
+    ) {
+        let (span, note) = target_span(origin, value_span, "shrink_to");
+        let key = (file, span.start, span.end, "shrink_to_bound".to_string());
+        if !seen.insert(key) {
+            return;
+        }
+        let message = match origin {
+            Origin::Direct => {
+                format!(
+                    "`shrink_to` on `{part_name}` does nothing without `lines` or a fixed `height`"
+                )
+            }
+            Origin::Named { look_name, .. } => format!(
+                "`shrink_to` in `{look_name}` on `{part_name}` does nothing without `lines` or a fixed `height`"
+            ),
+            Origin::Behavior { beh_name, .. } => format!(
+                "`shrink_to` from `{beh_name}` on `{part_name}` does nothing without `lines` or a fixed `height`"
+            ),
+        };
+        findings.push(Finding {
+            file,
+            span,
+            message,
+            fix: "add `lines` or a fixed `height`, or leave `shrink_to` out".to_string(),
+            note,
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
