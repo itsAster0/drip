@@ -821,6 +821,9 @@ impl<'a> Run<'a> {
                 };
                 let not = text.is_none().then_some(Not::Hidden);
                 let text = text.unwrap_or_else(|| "hidden".into());
+                if text.is_empty() {
+                    return (What::Other, says, Some(there("dropped text is empty")));
+                }
                 bytes.extend((text.len() as u32).to_le_bytes());
                 bytes.extend(text.as_bytes());
                 return self.sends(&bytes, What::Other, says, not);

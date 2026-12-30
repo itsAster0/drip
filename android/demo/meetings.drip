@@ -1,0 +1,128 @@
+// Demo app testing where Part B meets Parts A and D:
+// 1. strokes and touch beside selectable text and a multiline input
+// 2. slanted swipes starting on a scrollable multiline input and on selectable text
+// 3. cut_top with effects and inside capture, plus carry with private text in a marked capture part
+
+state secret_code: private text = "secret-99"
+state note = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10"
+state downs = 0
+state ups = 0
+state stroke_points = 0
+state page = 0
+state status = "ready"
+
+screen TouchAndStrokes() {
+  column(pad: 12, gap: 8, fill: #FFFFFF) {
+    text("touch:{downs}/{ups} strokes:{stroke_points}")
+    scroll(height: 420) {
+      column(gap: 10) {
+        box(pad: 12, fill: #E8F0FF, corners: 8) {
+          touch(
+            down: _ => { downs += 1 },
+            up: _ => { ups += 1 },
+          )
+          text("Selectable inside touch", selectable: true)
+        }
+        box(width: 240, height: 110, fill: #FFF4E0, corners: 8) {
+          says(.None, "stroke_pad")
+          strokes { points => stroke_points += points.len }
+          text("Draw here")
+        }
+        box(pad: 8, fill: #F4F4F4, corners: 8) {
+          input(note, lines: 3, hint: "Notes") { words => note = words }
+        }
+        box(height: 500, fill: #EEEEEE) {
+          text("Tall footer")
+        }
+      }
+    }
+  }
+}
+
+screen SlantedInputs() {
+  let pages = ["Input page", "Selectable page"]
+  column(pad: 12, gap: 8, fill: #FFFFFF) {
+    text("page:{page}")
+    pager(pages, page, next => { page = next }, height: 340) { name =>
+      if name == "Input page" {
+        column(pad: 12, gap: 10, fill: #F8FAFF) {
+          text("Multiline input inside pager")
+          box(pad: 8, fill: #FFFFFF, border: 1, corners: 6) {
+            input(note, lines: 3, hint: "Scrollable") { words => note = words }
+          }
+        }
+      } else {
+        scroll(height: 300) {
+          column(pad: 12, gap: 12, fill: #FFF8F0) {
+            text("Selectable copy inside scroll and pager", selectable: true)
+            box(height: 500, fill: #F2E8DC) {
+              text("More below")
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+screen CutAndCapture() {
+  column(pad: 12, gap: 8, fill: #FFFFFF) {
+    text(status)
+    row(gap: 10) {
+      box(mark: "cut_effects", width: 120, height: 120, cut_top: 60, effects: [.Blur(2)]) {
+        says(.None, "cut_effects_box")
+        column(gap: 0) {
+          box(width: 120, height: 60, fill: #E02020) { }
+          box(width: 120, height: 60, fill: #2040E0) { }
+        }
+      }
+      box(mark: "cut_parent", width: 120, height: 120, fill: #FFFFFF) {
+        box(width: 120, height: 120, cut_top: 60) {
+          column(gap: 0) {
+            box(width: 120, height: 60, fill: #E02020) { }
+            box(width: 120, height: 60, fill: #2040E0) { }
+          }
+        }
+      }
+    }
+    box(mark: "carry_private", pad: 10, fill: #EEEEEE) {
+      says(.None, "carry_private_box")
+      carry("public note")
+      text(secret_code)
+    }
+    row(gap: 8) {
+      button("Snap cut") {
+        let shot = capture("cut_effects") else err {
+          status = "cut_err:{err.message}"
+          return
+        }
+        status = "cut_ok:{shot.words}"
+      }
+      button("Snap parent") {
+        let shot = capture("cut_parent") else err {
+          status = "parent_err:{err.message}"
+          return
+        }
+        status = "parent_ok:{shot.words}"
+      }
+      button("Snap private") {
+        let shot = capture("carry_private") else err {
+          status = "priv_err:{err.message}"
+          return
+        }
+        status = "priv_unexpected:{shot.words}"
+      }
+    }
+  }
+}
+
+screen MeetingsHome() {
+  column(pad: 16, gap: 10, fill: #FFFFFF) {
+    text("Meetings")
+    button("Touch and strokes") { go(TouchAndStrokes()) }
+    button("Slanted inputs") { go(SlantedInputs()) }
+    button("Cut and capture") { go(CutAndCapture()) }
+  }
+}
+
+fn main() { go(MeetingsHome()) }

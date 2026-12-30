@@ -293,3 +293,67 @@ fn main() { go(Home()) }
 "#;
     compile(source).expect("has carry and has takes should compile");
 }
+
+#[test]
+fn carry_with_private_text_in_marked_capture_part() {
+    let private_carry = r#"
+state secret: private text = "token"
+
+screen Home() {
+  column {
+    box(mark: "card") {
+      carry(secret)
+      text("card")
+    }
+    button("Snap") {
+      let shot = capture("card") else { return }
+      log(shot.words)
+    }
+  }
+}
+
+fn main() { go(Home()) }
+"#;
+    let errors = compile(private_carry).expect_err("carry(secret) in capture app must fail");
+    assert!(
+        errors.iter().any(|(code, _)| code == "E090"),
+        "expected E090, got: {errors:?}"
+    );
+
+    let sibling_private = r#"
+state secret: private text = "token"
+state status = "ready"
+
+screen Home() {
+  column {
+    box(mark: "card", width: 120, height: 60) {
+      carry("public note")
+      text(secret)
+    }
+    button("Snap") {
+      let shot = capture("card") else err {
+        status = "err:{err.message}"
+        return
+      }
+      status = "ok:{shot.words}"
+    }
+    text(status)
+  }
+}
+
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(sibling_private);
+    let snap = phone
+        .window
+        .press("Snap", "", |node| phone.live.views.parent(node))
+        .expect("Snap button");
+    phone.live.deliver(&mut phone.said, &snap).unwrap();
+    phone.draw();
+    phone.draw();
+    assert!(
+        phone.has("err:can't capture something that is private"),
+        "capture of marked part with carry and private text must be refused:\n{}",
+        phone.window.screen
+    );
+}

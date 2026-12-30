@@ -46,7 +46,9 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     private var lastTo = -1
     private val natural = TextPaint()
     private val touchSlop = ViewConfiguration.get(screen.context).scaledTouchSlop
+    private var touchX = 0f
     private var touchY = 0f
+    private var touchAxis = 0
 
     private val sendSelect = Runnable {
         selectQueued = false
@@ -387,21 +389,51 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         }
     }
 
+    private fun hasAcrossParent(): Boolean {
+        var step = parent
+        while (step != null) {
+            if (step is ScrollPart && step.sideways && step.canMove) return true
+            if (step is BoxPart && step.dragAxes and DRAG_ACROSS != 0) return true
+            step = step.parent
+        }
+        return false
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val multi = form?.let { it.lines != 1 && !it.hidden } == true
         if (multi && (canScrollVertically(-1) || canScrollVertically(1))) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    touchY = event.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    touchAxis = 0
                     parent?.requestDisallowInterceptTouchEvent(true)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val moveY = event.y - touchY
-                    if ((moveY > touchSlop && !canScrollVertically(-1)) || (moveY < -touchSlop && !canScrollVertically(1))) {
+                    if (touchAxis == 0) {
+                        val moveX = event.rawX - touchX
+                        val moveY = event.rawY - touchY
+                        val across = kotlin.math.abs(moveX)
+                        val down = kotlin.math.abs(moveY)
+                        if (across > touchSlop && across > down && hasAcrossParent()) {
+                            touchAxis = 1
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return true
+                        }
+                        if (down > touchSlop && (down >= across || !hasAcrossParent())) {
+                            if ((moveY > 0f && !canScrollVertically(-1)) || (moveY < 0f && !canScrollVertically(1))) {
+                                parent?.requestDisallowInterceptTouchEvent(false)
+                            } else {
+                                touchAxis = 2
+                            }
+                        }
+                    } else if (touchAxis == 1) {
                         parent?.requestDisallowInterceptTouchEvent(false)
+                        return true
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    touchAxis = 0
                     parent?.requestDisallowInterceptTouchEvent(false)
                 }
             }

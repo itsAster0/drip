@@ -321,6 +321,9 @@ impl Recorder {
             }
             DROPPED => {
                 let len = u32::from_le_bytes(take(&mut left)?) as usize;
+                if len == 0 {
+                    return None;
+                }
                 let bytes = left.get(..len)?;
                 line.rest = String::from_utf8_lossy(bytes).into_owned();
             }

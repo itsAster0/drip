@@ -3,7 +3,6 @@ package drip.renderer
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
-import android.graphics.Rect
 import android.os.Build
 import android.view.View
 
@@ -43,7 +42,8 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
     private var list: List<BoxEffect> = emptyList()
     private var layerPaint: Paint? = null
     private var hasLayer = false
-    private val clipRect = Rect()
+    internal var needsClip = false
+        private set
 
     val hasShader get() = list.any { it is BoxEffect.Shader }
 
@@ -79,6 +79,8 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
         }
         if (Build.VERSION.SDK_INT >= 31) {
             if (box.width <= 0 || box.height <= 0) {
+                needsClip = false
+                box.applyCut()
                 From31.setRenderEffect(box, null)
                 return
             }
@@ -115,12 +117,8 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
                     chain = if (chain == null) next else From31.chainEffect(next, chain)
                 }
             }
-            if (chain != null) {
-                clipRect.set(0, 0, box.width, box.height)
-                box.clipBounds = clipRect
-            } else {
-                box.clipBounds = null
-            }
+            needsClip = chain != null
+            box.applyCut()
             From31.setRenderEffect(box, chain)
         } else {
             // Before Android 12, colour tables run through a hardware layer; blur and shader effects are skipped.
@@ -148,7 +146,8 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
 
     fun clear() {
         list = emptyList()
-        box.clipBounds = null
+        needsClip = false
+        box.applyCut()
         if (Build.VERSION.SDK_INT >= 31) {
             From31.setRenderEffect(box, null)
         } else if (hasLayer) {

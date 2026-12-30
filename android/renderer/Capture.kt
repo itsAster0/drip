@@ -49,6 +49,7 @@ internal class Captures(private val screen: Screen) {
                 val canvas = picture.beginRecording(width, height)
                 screen.capturing = true
                 try {
+                    view.clipBounds?.let(canvas::clipRect)
                     view.draw(canvas)
                 } finally {
                     screen.capturing = false
@@ -84,7 +85,9 @@ internal class Captures(private val screen: Screen) {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         screen.capturing = true
         try {
-            view.draw(Canvas(bitmap))
+            val canvas = Canvas(bitmap)
+            view.clipBounds?.let(canvas::clipRect)
+            view.draw(canvas)
             return bitmap
         } catch (why: Throwable) {
             bitmap.recycle()

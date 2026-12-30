@@ -266,15 +266,18 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private var cutBottom = 0f
     private val clipRect = Rect()
 
-    private fun applyCut() {
-        if (cutTop <= 0f && cutBottom <= 0f) {
-            if (clipBounds != null) clipBounds = null
-            return
+    internal fun applyCut() {
+        if (cutTop > 0f || cutBottom > 0f) {
+            val top = Math.round(cutTop).coerceIn(0, height)
+            val bottom = (height - Math.round(cutBottom)).coerceIn(top, height)
+            clipRect.set(0, top, width, bottom)
+            clipBounds = clipRect
+        } else if (effects?.needsClip == true) {
+            clipRect.set(0, 0, width, height)
+            clipBounds = clipRect
+        } else if (clipBounds != null) {
+            clipBounds = null
         }
-        val top = Math.round(cutTop).coerceIn(0, height)
-        val bottom = (height - Math.round(cutBottom)).coerceIn(top, height)
-        clipRect.set(0, top, width, bottom)
-        clipBounds = clipRect
     }
 
     // Two fingers
