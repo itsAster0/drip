@@ -876,29 +876,39 @@ never get hashed at startup. App fonts, UI icons and sounds always stay inside t
     ```
   - Rules enforced by `drip check` / `drip release`:
     - Only paths under `pictures/` are allowed (`fonts/`, `icons/` and `sounds/` are **refused** with a clear error: they stay in the APK).
+    - Only `image` on a screen loads them; handing an `air_assets` picture to plugins/effects, `still`, or `widget` is **refused** with file and line
+      when statically visible.
     - No `..`, no leading `/`, no hidden segments, no duplicates.
-    - Hard ceilings: at most `64` entries, `4 MB` per file, `32 MB` total (`limit` defaults to `16 MB`, max `32 MB`).
+    - Hard ceilings: at most `64` entries, `4 MB` per file, `32 MB` total (`limit` defaults to `16 MB`, max `32 MB`), `16,384` px per side,
+      `16,000,000` pixels per picture.
     - Files listed in `release/air_assets` are **excluded** from `Kind::Asset` and from `builds/<n>.native` `"assets"` hash (and from `drip built`'s
-      APK asset check!), and instead require engine capability `Kind::Engine("air_assets")` (so older APKs without the on-demand fetcher keep waiting
-      for a store build unless guarded with `if has picture("..")`).
+      APK asset check!), and instead require engine capability `Kind::Engine("air_assets")`. Older builds lacking `air_assets` that still have that
+      path in their APK (`Kind::Asset`) keep using their APK copy and still get over-the-air updates; older builds lacking both wait for a store
+      build unless guarded with `if has picture("..")`.
 - **`List` additions** (`crates/drip-engine/src/release/list.rs`, same `DREL` v4 as item 3):
-  - Add `air_assets: BTreeMap<String, File>` (sorted by path: `path: text`, `sha256: [u8; 32]`, `size: u32`) right after `files` (or after `notes`).
+  - Add `air_assets: BTreeMap<String, AirAsset>` (sorted by path: `path: text`, `sha256: [u8; 32]`, `size: u32`, `width: u32`, `height: u32`) right
+    after `to_app` (before `exports`), so `Views` reserves `[width, height]` before the file arrives and screens never jump.
   - Kept strictly **separate** from `list.files` so `Releases::start` never hashes them and `Download` never fetches them eagerly.
+  - Both the APK's own `release/app/release.list` and `--to-app` rollback lists may carry `air_assets` (`files` and `gone` stay empty in `to_app`;
+    multiple inside releases merge `air_assets` and stop before signing on conflicting pictures at the same path).
   - `List::short_name()` does NOT include `air_assets` (only `Kind::Engine("air_assets")` in `features` affects `short_name`).
 - **Server storage:**
-  - Stored in the existing content-addressed `files/<sha256>` store (uploaded in `drip release --send` as `Part::File`, copied to
-    `release/server/files/<sha256>` for static hosts). No new server route needed; `drip-server prune` (item 7) includes `list.air_assets` in its pin
-    set.
-- **Phone storage & runtime (`android/engine/AirAssets.kt` + `ImagePart.kt`):**
-  - Cache folder: `noBackupFilesDir/air_assets/<sha256>` (separate from `releases/`).
-  - At `Engine` start (`Say::Release` or a new `Say::AirAssets` message sent once when `air_assets` is non-empty): Rust sends the verified
-    `path -> (sha256, size)` table of the running release to Kotlin (0 bytes sent for apps with no `air_assets`).
-  - In `Pictures.get(source, size, done)` (`android/renderer/ImagePart.kt:179-193`):
-    - If `source` is in the running release's `air_assets` map -> delegate to `AirAssets.fetch(sha256, size)` on a background worker thread, then
-      decode the verified local file and call `done(decoded)` on the main thread.
-    - If `source` is NOT in `air_assets` -> existing `context.assets` / `/` path unchanged.
-  - Eviction: after `Releases::shown()` succeeds, a background pass deletes files in `noBackupFilesDir/air_assets/` whose hash is not referenced by
-    `good`, `before`, `tried` or `next` (and if total exceeds the app's cap, evicts oldest-accessed non-active files).
+  - Stored plain (never `.gz`) in the existing content-addressed `files/<sha256>` store (uploaded in `drip release --send` as `Part::File`, copied
+    to `release/server/files/<sha256>` for static hosts). No new server route needed; `drip-server prune` pins `list.air_assets`, `drip-server check`
+    verifies them, and `drip sync` fetches and restores them.
+- **Phone storage & runtime (`android/engine/AirAssets.kt` + `Server.kt` + `ImagePart.kt`):**
+  - Cache folder: `noBackupFilesDir/air_assets/<sha256>` (filenames strictly 64 lowercase hex digits, separate from `releases/`).
+  - At `Engine` start (`Say::AirAssets` sent once when `air_assets` is non-empty): Rust sends the verified `path -> (sha256, size, width, height)`
+    table of the running release to Kotlin (0 bytes sent for apps with no `air_assets`).
+  - In `Pictures.get(source, size, done)` (`android/renderer/ImagePart.kt`):
+    - If `source` is in the running release's `air_assets` map -> delegate to `AirAssets.load` on its single serial worker thread, verifying SHA-256
+      on the exact `ByteArray` in memory handed to `Pictures.decode` (never hashing and reopening the file), and call `done(decoded)` on the main
+      thread.
+    - If `source` is NOT in `air_assets` -> existing `context.assets` / `/` path unchanged. `Stills.kt` calls `Pictures.load` directly (APK-only).
+  - Prefetch and eviction (`Say::KeepAirAssets` after `Releases::shown()`): deletes files in `noBackupFilesDir/air_assets/` not needed by `inside`,
+    `good`, `before`, `tried` or `next`, then prefetches remaining running pictures one by one, only on `NET_CAPABILITY_NOT_METERED`, never two at a
+    time, and never before a waiting module download. Requests reuse `Server.kt` (`fetch(..., plain = true)`), and 404/403 responses are remembered
+    per file per process until `online()`. Full disk leaves the picture empty without crashing.
 
 ### Order of checks on the phone, and power loss
 
@@ -1075,7 +1085,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [ ] 5. Patches, if the measurement says so
 - [ ] 6. Previews that end, and groups
 - [x] 7. `prune`, `--diff`, and phones for each release
-- [ ] 8. Pictures that come when they are needed
+- [x] 8. Pictures that come when they are needed
 
 ---
 

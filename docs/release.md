@@ -32,6 +32,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Weights | The number of the newest release up to this one that is `Important` or `Urgent`, and of the newest that is `Urgent`, each as `u64`, or 0. The second is never higher than the first |
 | Notes | A list: the language, and the note as its length in bytes as `u16`, then UTF-8 without control characters |
 | Back to app | One byte: `0` for downloaded files, `1` to run the module inside the app (`files` and `gone` must both be empty) |
+| Air assets | A list: path as a text (`pictures/...`), 32 bytes of SHA-256, size as `u32`, width as `u32`, height as `u32`, sorted by path |
 
 A type is one byte: `nil` 0, `int` 1, `num` 2, `bool` 3, `text` 4, `duration` 5, `time` 6, `date` 7. With types after it:
 `[T]` 8, `T?` 9, `private T` 10, `[K: V]` 11, `T!E` 12, a function 13 with a list of inputs and a result. And 14 with a name from
@@ -43,12 +44,14 @@ What is sent is the signature's length as `u32`, the signature (ECDSA with P-256
 |---|---|
 | The list, its signature | 256 KB, 72 bytes |
 | Files, one file, all files | 1,000, 4 MB, 16 MB |
+| Air assets, one picture, all pictures | 64, 4 MB, 32 MB (`16 MB` default), 16,384 px per side, 16,000,000 pixels |
 | Types inside each other | 16 |
 | A note | 300 characters |
 
 **An app reads the lists of every later Drip.** A new part goes to the end, and an app that doesn't know it leaves it out. What can't
 be left out is a kind of feature or a type that the app doesn't know, or a higher version. Then the app says that it needs the one from the
-store. `drip release` sends no such list, because it knows what each build can do. The version only goes up when older apps mustn't
+store. For example, a release that ships over-the-air pictures requires the engine feature `air_assets`, so a phone without it waits for the
+store unless it already has the picture bundled in its APK. `drip release` sends no such list, because it knows what each build can do. The version only goes up when older apps mustn't
 follow a list any more. The short name of a build only covers its types, features and permissions, so a new part changes no short name.
 
 ## On the phone
@@ -194,8 +197,8 @@ them. A script can only [ask for more looks](#updates-from-a-script), so a broke
 | File | Holds |
 |---|---|
 | `<short name of the build>/<turn of the first key>.list` | The newest release for such phones, signed |
-| `files/<SHA-256>` | A module |
-| `files/<SHA-256>.gz` | The same module packed once with `gzip`, when smaller |
+| `files/<SHA-256>` | A module, or an over-the-air picture (plain, never `.gz`) |
+| `files/<SHA-256>.gz` | A module packed once with `gzip`, when smaller |
 
 1. The list comes first, and is checked as a whole. A release that this build can't run costs nothing more.
 2. Then each missing file, one after the other. What comes is added to `<SHA-256>.part`. A phone that stops in the middle asks for the
@@ -247,6 +250,7 @@ release says, and `check` runs after every edit and stays quick.
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
 | `settings` | The address of [the server](server.md#settings), if there is one. You write it |
 | `builds/` | Each app build in use: what it can do (`<n>.list`), the SHA-256 of its native halves (`<n>.native`), and any newer release numbers placed into it with `--inside` (`<n>.inside`, one per line, sorted). Take a build out when nobody uses it any more |
+| `air_assets` | Optional list of `pictures/...` paths (and an optional `limit 16 MB` line) that ship over the air on demand instead of inside the APK |
 | `gone` | The names of saved values that may be lost, one in a line. You write it, and it stays. The phones [remove them](#what-is-gone-leaves-the-phone) |
 | `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. Its version and [what it went back to](#going-back), in `9.about`. And which line each instruction comes from, with the sources, so it never goes to the server |
 
@@ -282,6 +286,14 @@ Bundled files in `fonts/*.ttf`, `pictures/*` and `icons/*.png` live inside the A
 - A name written in the source (`font("Inter", 16)`, `picture("logo.png")`, `icon("bell")`) that an older build lacks keeps that build on the store (`Only with an app from the store`), naming the file and line. To reach that build over the air too, guard it with `if has font("Inter") { .. } else { .. }` (or `has picture("..")`, `has icon("..")`).
 - A name that is worked out while the app runs (such as `icon(name)`) gives a warning with its file and line, because `drip release` cannot tell which builds have it.
 - `drip check` reports an error when a named font, picture or icon is missing from the app's folder (outside `test` blocks), and `drip release` refuses to build when the current app folder lacks it.
+
+**Large pictures over the air (`release/air_assets`).** Fonts, icons, sounds and pictures needed on an offline first start always stay in the APK. Large pictures drawn by `image` on a screen can opt into `release/air_assets` (up to 64 files, 4 MB each, 32 MB total, `limit 16 MB` by default) so changing them needs no store build:
+
+- **List and layout:** `air_assets` stays separate from `files` in the signed list, carrying each picture's SHA-256, byte size, width and height. The layout reserves that width and height before the file arrives so screens do not jump. Cold start (`Releases::start`) never opens or hashes `air_assets`.
+- **Where they work:** Only `image` on a screen (including inline inside `paragraph`) fetches from `air_assets`. Plugins, `still` and `widget` read only local or APK files; `drip check` and `drip release` refuse handing an `air_assets` path to them whenever they can see it.
+- **Older builds:** A build without the engine feature `air_assets` that still carries that path as a bundled `Kind::Asset` keeps using its APK copy and still gets over-the-air updates. A build that lacks both waits for a store release unless the script guards it with `if has picture("..")`.
+- **Fetching and verification:** A visible screen asks for a missing picture at once. Only after `shown()`, missing pictures of the running release are prefetched one by one, only on unmetered networks (`NET_CAPABILITY_NOT_METERED`, never before a waiting module download, and never two at a time). Requests reuse `Server.kt` (HTTPS only, no redirects, `User-Agent: drip`, plain bytes with no `.gz`, capped at signed size, `Range` resume via `.part`). A missing file (404/403) is asked at most once per process until the network comes back. SHA-256 is verified on arrival and once per process before the first decode on the exact bytes handed to the image decoder; pictures over 16,384 px per side or 16,000,000 pixels are refused.
+- **Storage and rollback:** Cached under `noBackupFilesDir/air_assets/<sha256>` (strictly 64 lowercase hex digits, synced via `.new` and atomic rename). A full disk leaves the picture blank while the rest of the app runs. After `shown()`, files not needed by `inside`, `good`, `before`, `tried` or `next` are removed. A `--to-app` rollback list carries the `air_assets` of the inside release(s) while keeping `files` and `gone` empty, and stops before signing if two inside releases under one build group have different pictures at the same path. The APK's own `release/app/release.list` may also carry `air_assets`; on a first start without a network those pictures stay blank.
 
 **Web addresses.** A file's `needs Http("a.com")` is in the module, next to each call. [`needs::allow`](../crates/drip-code/src/needs.rs)
 has to come before a plugin hears of a call. It takes only `https://`, and refuses what libraries read in different ways, such as
