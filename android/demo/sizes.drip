@@ -67,12 +67,12 @@ screen InSightScreen() {
 
 screen BehindScreen() {
   behind_bars {
-    let e = edges()
+    let area = edges()
     stack(width: .fill, height: .fill) {
       box(width: .fill, height: .fill, fill: #1E3A8A) {
         text("At zero edge")
       }
-      column(width: .fill, height: .fill, pad_top: e.top, pad_bottom: e.bottom, pad_start: e.start, pad_end: e.end) {
+      column(width: .fill, height: .fill, pad_top: area.top, pad_bottom: area.bottom, pad_start: area.start, pad_end: area.end) {
         text("Safe inside")
         button("Back") { back() }
       }
@@ -82,10 +82,10 @@ screen BehindScreen() {
 
 screen EdgesScreen() {
   state draft = ""
-  let e = edges()
+  let area = edges()
   column(width: .fill, height: .fill, pad: 12, gap: 12) {
-    text("top={round(e.top)} bottom={round(e.bottom)} kb={round(e.keyboard)}")
-    input(draft, hint: "Type here") { new => draft = new }
+    text("top={round(area.top)} bottom={round(area.bottom)} keyboard={round(area.keyboard)}")
+    input(draft, hint: "Type here") { value => draft = value }
     button("Back") { back() }
   }
 }

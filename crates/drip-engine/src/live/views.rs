@@ -1556,6 +1556,7 @@ mod tests {
             "word",
             "word.field",
             "draw.joined",
+            "window.edges",
             super::super::always::BEGINS,
             super::super::always::ENDS,
         ];

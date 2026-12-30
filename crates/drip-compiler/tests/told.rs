@@ -858,6 +858,18 @@ screen Home() {
           arranged(pack, pack) { text("A") }
           NativeLeaf("leaf")
           NativeBox("box") { text("inside") }
+          behind_bars {
+            let area = edges()
+            column {
+              in_sight()
+              text("{area.top}")
+            }
+          }
+          sized(width: 80, height: 40) { width, height => text("{width}") }
+          box(width: 60, height: 60) {
+            clipped(by: (width, height) => [.Move(0, 0), .Line(width, height), .Close])
+            text("cut")
+          }
           sheet(open_sheet, () => { open_sheet = false }) { text("sheet") }
         }
       }

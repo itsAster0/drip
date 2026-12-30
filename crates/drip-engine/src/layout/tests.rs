@@ -4796,13 +4796,13 @@ fn least_combines_with_fill_part_and_limits() {
     let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
     // .Least with .Fill inside: fill child gets its word width, not zero.
     let row_fill = put(&mut tree, page, Kind::Row, sized(Size::Least, Size::Fit));
-    let f1 = put_leaf(
+    let fill_first = put_leaf(
         &mut tree,
         row_fill,
         words("superlongword a"),
         sized(FILL, Size::Fit),
     );
-    let f2 = put_leaf(
+    let fill_second = put_leaf(
         &mut tree,
         row_fill,
         words("b c d e f g h i j"),
@@ -4811,16 +4811,16 @@ fn least_combines_with_fill_part_and_limits() {
 
     // .Least with .Part inside finishes cleanly.
     let row_part = put(&mut tree, page, Kind::Row, sized(Size::Least, Size::Fit));
-    let p1 = put_leaf(
+    let part_first = put_leaf(
         &mut tree,
         row_part,
         words("hello world"),
         sized(Size::Part(0.5), Size::Fit),
     );
-    let p2 = put_leaf(&mut tree, row_part, words("ok"), Values::default());
+    let part_second = put_leaf(&mut tree, row_part, words("ok"), Values::default());
 
     // .Least clamped by least_width and most_width (least_width wins when they disagree).
-    let clamped_min = put_leaf(
+    let clamped_least = put_leaf(
         &mut tree,
         page,
         words("hi"),
@@ -4830,7 +4830,7 @@ fn least_combines_with_fill_part_and_limits() {
             ..Values::default()
         },
     );
-    let clamped_max = put_leaf(
+    let clamped_most = put_leaf(
         &mut tree,
         page,
         words("superlongword"),
@@ -4862,26 +4862,29 @@ fn least_combines_with_fill_part_and_limits() {
             ..Values::default()
         },
     );
-    let cr1 = put_leaf(
+    let capped_first = put_leaf(
         &mut tree,
         capped_row,
         words("hello world"),
         Values::default(),
     );
-    let cr2 = put_leaf(&mut tree, capped_row, words("foo bar"), Values::default());
+    let capped_second = put_leaf(&mut tree, capped_row, words("foo bar"), Values::default());
 
     tree.layout(&mut ruler).unwrap();
     assert_eq!(tree.size(row_fill).unwrap()[0], 140);
-    assert_eq!(tree.size(f1).unwrap()[0], 130);
-    assert_eq!(tree.size(f2).unwrap()[0], 10);
+    assert_eq!(tree.size(fill_first).unwrap()[0], 130);
+    assert_eq!(tree.size(fill_second).unwrap()[0], 10);
     assert_eq!(tree.size(row_part).unwrap()[0], 70);
-    assert_eq!(tree.size(p1).unwrap()[0], 35);
-    assert_eq!(tree.size(p2).unwrap()[0], 20);
-    assert_eq!(tree.size(clamped_min).unwrap()[0], 120);
-    assert_eq!(tree.size(clamped_max).unwrap()[0], 60);
+    assert_eq!(tree.size(part_first).unwrap()[0], 35);
+    assert_eq!(tree.size(part_second).unwrap()[0], 20);
+    assert_eq!(tree.size(clamped_least).unwrap()[0], 120);
+    assert_eq!(tree.size(clamped_most).unwrap()[0], 60);
     assert_eq!(tree.size(clamped_both).unwrap()[0], 100);
     assert_eq!(tree.size(capped_row).unwrap()[0], 60);
-    assert_eq!(tree.size(cr1).unwrap()[0] + tree.size(cr2).unwrap()[0], 60);
+    assert_eq!(
+        tree.size(capped_first).unwrap()[0] + tree.size(capped_second).unwrap()[0],
+        60
+    );
 }
 
 #[test]
@@ -4899,8 +4902,8 @@ fn screen_without_least_never_asks_for_widest_word() {
     tree.set_window(400, 800, 1.0, false);
     let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
     put_leaf(&mut tree, page, words("hello world"), Values::default());
-    let mut m = NoWord(Ruler::default());
-    tree.layout(&mut m).unwrap();
+    let mut measure = NoWord(Ruler::default());
+    tree.layout(&mut measure).unwrap();
 }
 
 #[test]
@@ -4912,27 +4915,27 @@ fn behind_bars_reaches_window_edges_while_normal_keeps_clear() {
 
     // Full-page behind_bars reaches (0, 0, 400, 800).
     let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
-    let bb = put(&mut tree, page, Kind::Column, sized(FILL, FILL));
-    tree.set_behind_bars(bb, true).unwrap();
-    let child = put(&mut tree, bb, Kind::Box, sized(FILL, FILL));
+    let behind = put(&mut tree, page, Kind::Column, sized(FILL, FILL));
+    tree.set_behind_bars(behind, true).unwrap();
+    let child = put(&mut tree, behind, Kind::Box, sized(FILL, FILL));
     tree.layout(&mut ruler).unwrap();
     assert_eq!(tree.in_window(child), Some([0, 0]));
     assert_eq!(tree.size(child), Some([400, 800]));
 
     // Stack with behind_bars background and safe-area foreground.
     tree.remove(page).unwrap();
-    let page2 = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
-    let stack = put(&mut tree, page2, Kind::Stack, sized(FILL, FILL));
-    let bg = put(&mut tree, stack, Kind::Column, sized(FILL, FILL));
-    tree.set_behind_bars(bg, true).unwrap();
-    let bg_box = put(&mut tree, bg, Kind::Box, sized(FILL, FILL));
-    let fg = put(&mut tree, stack, Kind::Column, sized(FILL, FILL));
-    let fg_box = put(&mut tree, fg, Kind::Box, sized(FILL, FILL));
+    let second_page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    let stack = put(&mut tree, second_page, Kind::Stack, sized(FILL, FILL));
+    let background = put(&mut tree, stack, Kind::Column, sized(FILL, FILL));
+    tree.set_behind_bars(background, true).unwrap();
+    let background_box = put(&mut tree, background, Kind::Box, sized(FILL, FILL));
+    let foreground = put(&mut tree, stack, Kind::Column, sized(FILL, FILL));
+    let foreground_box = put(&mut tree, foreground, Kind::Box, sized(FILL, FILL));
     tree.layout(&mut ruler).unwrap();
-    assert_eq!(tree.in_window(bg_box), Some([0, 0]));
-    assert_eq!(tree.size(bg_box), Some([400, 800]));
-    assert_eq!(tree.in_window(fg_box), Some([10, 40]));
-    assert_eq!(tree.size(fg_box), Some([370, 640]));
+    assert_eq!(tree.in_window(background_box), Some([0, 0]));
+    assert_eq!(tree.size(background_box), Some([400, 800]));
+    assert_eq!(tree.in_window(foreground_box), Some([10, 40]));
+    assert_eq!(tree.size(foreground_box), Some([370, 640]));
 }
 
 #[test]

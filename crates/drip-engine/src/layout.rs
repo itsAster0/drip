@@ -360,7 +360,7 @@ struct Node {
     behind_bars: bool,
     span: [Option<Span>; 2],
     /// Minimum intrinsic size along each axis, populated under `Size::Least`.
-    min_span: [Option<f64>; 2],
+    least_span: [Option<f64>; 2],
     /// -1 when it isn't known.
     size: [i32; 2],
     /// From the left and the top of the parent, or of what is inside a scroll.
@@ -794,7 +794,7 @@ impl Tree {
             clear: false,
             behind_bars: false,
             span: [None; 2],
-            min_span: [None; 2],
+            least_span: [None; 2],
             size: [-1; 2],
             at: [0; 2],
             inside: [0; 2],
@@ -1076,7 +1076,7 @@ impl Tree {
             }
             node.dirty = true;
             node.span = [None; 2];
-            node.min_span = [None; 2];
+            node.least_span = [None; 2];
             node.size = [-1; 2];
             let own = node.kind == Some(Kind::Own);
             let at = std::mem::replace(&mut up, node.parent);
@@ -1105,12 +1105,12 @@ impl Tree {
             return;
         }
         self.clear_or_not(page);
-        let kids = self.nodes[slot(page)].kids.clone();
-        for &kid in &kids {
+        for index in 0..self.nodes[slot(page)].kids.len() {
+            let kid = self.nodes[slot(page)].kids[index];
             self.clear_or_not(kid);
             if self.nodes[slot(kid)].kind == Some(Kind::Stack) {
-                let grandkids = self.nodes[slot(kid)].kids.clone();
-                for grandkid in grandkids {
+                for nested in 0..self.nodes[slot(kid)].kids.len() {
+                    let grandkid = self.nodes[slot(kid)].kids[nested];
                     self.clear_or_not(grandkid);
                 }
             }
@@ -1118,10 +1118,10 @@ impl Tree {
     }
 
     fn is_behind(&self, id: Id) -> bool {
-        let mut cur = id;
+        let mut step = id;
         let mut steps = 0;
         while steps < 8 {
-            let node = &self.nodes[slot(cur)];
+            let node = &self.nodes[slot(step)];
             if node.behind_bars {
                 return true;
             }
@@ -1129,7 +1129,7 @@ impl Tree {
                 && node.values.pad == [[0.0; 2]; 2]
                 && let [only] = node.kids[..]
             {
-                cur = only;
+                step = only;
                 steps += 1;
             } else {
                 return false;
@@ -1783,15 +1783,15 @@ impl Tree {
         }
         self.covered = covered;
         self.mark_dirty(WINDOW);
-        let pages = self.kids(WINDOW).to_vec();
-        for id in pages {
+        for page_index in 0..self.nodes[0].kids.len() {
+            let id = self.nodes[0].kids[page_index];
             self.mark_dirty(id);
-            let kids = self.nodes[slot(id)].kids.clone();
-            for kid in kids {
+            for index in 0..self.nodes[slot(id)].kids.len() {
+                let kid = self.nodes[slot(id)].kids[index];
                 self.mark_dirty(kid);
                 if self.nodes[slot(kid)].kind == Some(Kind::Stack) {
-                    let grandkids = self.nodes[slot(kid)].kids.clone();
-                    for grandkid in grandkids {
+                    for nested in 0..self.nodes[slot(kid)].kids.len() {
+                        let grandkid = self.nodes[slot(kid)].kids[nested];
                         if self.nodes[slot(grandkid)].clear {
                             self.mark_dirty(grandkid);
                         }
@@ -1848,18 +1848,18 @@ impl Tree {
     pub fn behind_bars(&self) -> Option<Color> {
         let mut pages = self.nodes[0].kids.iter().rev();
         pages.find_map(|&page| {
-            let mut cur = *self.nodes[slot(page)].kids.first()?;
+            let mut step = *self.nodes[slot(page)].kids.first()?;
             let mut steps = 0;
             while steps < 8 {
-                let n = slot(cur);
+                let n = slot(step);
                 if let Some(look) = self.paint[n].look.now.as_deref()
                     && look.fill != Color::None
-                    && (self.nodes[n].clear || self.nodes[n].behind_bars || self.is_behind(cur))
+                    && (self.nodes[n].clear || self.nodes[n].behind_bars || self.is_behind(step))
                 {
                     return Some(self.fallback_of(look.fill));
                 }
-                if self.nodes[n].behind_bars || self.stack_with_behind(cur) {
-                    cur = *self.nodes[n].kids.first()?;
+                if self.nodes[n].behind_bars || self.stack_with_behind(step) {
+                    step = *self.nodes[n].kids.first()?;
                     steps += 1;
                 } else {
                     return None;
@@ -2273,7 +2273,7 @@ impl Tree {
             node.dirty = true;
             node.stale = true;
             node.span = [None; 2];
-            node.min_span = [None; 2];
+            node.least_span = [None; 2];
             node.size = [-1; 2];
         }
     }

@@ -904,7 +904,7 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     fn edges_value(&self) -> Value {
-        Value::List(self.views.edges_units.into_iter().map(Value::Num).collect())
+        Value::Record(self.views.edges_units.into_iter().map(Value::Num).collect())
     }
 
     /// Tells an app that reads `edges()`.

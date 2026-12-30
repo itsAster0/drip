@@ -51,7 +51,7 @@ impl Phone {
         Self::with(text, &Window::begins())
     }
 
-    fn with(text: &str, win: &[u8]) -> Phone {
+    fn with(text: &str, window: &[u8]) -> Phone {
         let app = checked(text).unwrap_or_else(|errors| panic!("{errors}\n{text}"));
         let main = app.decls.iter().position(|decl| decl.name == "main");
         let built = build_to_run(&app, &[main.unwrap()]).unwrap_or_else(|e| panic!("{e:?}"));
@@ -61,7 +61,7 @@ impl Phone {
         let mut said = Said::default();
         let mut live = Live::new(Vm::empty(LIMITS), built.module.clone(), None, &mut said);
         live.tick(&mut said, 1_000);
-        live.deliver(&mut said, win).unwrap();
+        live.deliver(&mut said, window).unwrap();
         let start = live.vm.name(&built.runs[0].start);
         live.event(&mut said, APP, start, vec![]);
         let mut phone = Phone {
@@ -132,28 +132,28 @@ screen Home() {
 fn main() { open(Home()) }
 "#,
     );
-    let least_w = phone.text_place("short superlongword")[2];
+    let narrow_width = phone.text_place("short superlongword")[2];
     let all: Vec<[i32; 4]> = phone
         .window
         .screen
         .nodes
         .values()
-        .filter_map(|n| {
-            let Some(Content::Text(p)) = &n.content else {
+        .filter_map(|node| {
+            let Some(Content::Text(paragraph)) = &node.content else {
                 return None;
             };
-            let s: String = p.pieces.iter().map(|it| it.text.as_str()).collect();
-            (s == "short superlongword").then_some(n.place)
+            let words: String = paragraph.pieces.iter().map(|it| it.text.as_str()).collect();
+            (words == "short superlongword").then_some(node.place)
         })
         .collect();
     assert_eq!(all.len(), 2);
-    let min_w = all.iter().map(|p| p[2]).min().unwrap();
-    let max_w = all.iter().map(|p| p[2]).max().unwrap();
+    let least_width = all.iter().map(|place| place[2]).min().unwrap();
+    let most_width = all.iter().map(|place| place[2]).max().unwrap();
     assert!(
-        min_w < max_w,
-        "Least {min_w} should be narrower than Content {max_w}"
+        least_width < most_width,
+        "Least {least_width} should be narrower than Content {most_width}"
     );
-    assert_eq!(least_w.min(min_w), min_w);
+    assert_eq!(narrow_width.min(least_width), least_width);
 
     // Row children get their widest words without breaking.
     let one = phone.text_place("one two");
@@ -218,12 +218,12 @@ fn window_with_edges(
 
 #[test]
 fn edges_reports_units_mirrors_rtl_and_only_redraws_readers() {
-    let win = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 0, false);
+    let window = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 0, false);
     let mut phone = Phone::with(
         r#"
 view Reader() {
-  let e = edges()
-  text("t={e.top} b={e.bottom} s={e.start} e={e.end} k={e.keyboard}")
+  let area = edges()
+  text("t={area.top} b={area.bottom} s={area.start} e={area.end} k={area.keyboard}")
 }
 view Static() {
   text("static")
@@ -236,7 +236,7 @@ screen Home() {
 }
 fn main() { open(Home()) }
 "#,
-        &win,
+        &window,
     );
     assert!(
         phone.window.shows("t=24 b=32 s=5 e=10 k=0"),
@@ -293,8 +293,8 @@ fn has_edges_compiles_and_is_true() {
         r#"
 screen Home() {
   if has edges {
-    let e = edges()
-    text("edges {e.top}")
+    let area = edges()
+    text("edges {area.top}")
   } else {
     text("no edges")
   }
@@ -308,17 +308,17 @@ fn main() { open(Home()) }
 
 #[test]
 fn behind_bars_extends_to_window_edges_and_supports_edges_padding() {
-    let win = window_with_edges(400, 800, 1.0, [10, 40, 20, 60], 200, false);
+    let window = window_with_edges(400, 800, 1.0, [10, 40, 20, 60], 200, false);
     let phone = Phone::with(
         r#"
 screen Home() {
   behind_bars {
-    let e = edges()
+    let area = edges()
     stack(width: .fill, height: .fill) {
       box(width: .fill, height: .fill, fill: #112233) {
         text("full bleed")
       }
-      box(pad_top: e.top, pad_bottom: max(e.bottom, e.keyboard), pad_start: e.start, pad_end: e.end) {
+      box(pad_top: area.top, pad_bottom: max(area.bottom, area.keyboard), pad_start: area.start, pad_end: area.end) {
         text("self padded")
       }
     }
@@ -326,7 +326,7 @@ screen Home() {
 }
 fn main() { open(Home()) }
 "#,
-        &win,
+        &window,
     );
     let full = phone.text_place("full bleed");
     assert_eq!(full[0], 0);
@@ -338,7 +338,7 @@ fn main() { open(Home()) }
 
 #[test]
 fn behind_bars_in_stack_keeps_sibling_clear() {
-    let win = window_with_edges(400, 800, 1.0, [12, 36, 16, 48], 0, false);
+    let window = window_with_edges(400, 800, 1.0, [12, 36, 16, 48], 0, false);
     let phone = Phone::with(
         r#"
 screen Home() {
@@ -353,7 +353,7 @@ screen Home() {
 }
 fn main() { open(Home()) }
 "#,
-        &win,
+        &window,
     );
     let behind = phone.text_place("behind");
     let clear = phone.text_place("clear");
@@ -381,7 +381,7 @@ fn main() { open(Home()) }
 
 #[test]
 fn in_sight_keeps_whole_part_above_keyboard_and_prefers_field_when_taller() {
-    let win = window_with_edges(400, 800, 1.0, [0, 0, 0, 0], 0, false);
+    let window = window_with_edges(400, 800, 1.0, [0, 0, 0, 0], 0, false);
     let mut phone = Phone::with(
         r#"
 screen Home() {
@@ -400,7 +400,7 @@ screen Home() {
 }
 fn main() { open(Home()) }
 "#,
-        &win,
+        &window,
     );
     // Focus the field, then open a 350px keyboard (450px left above it).
     let field = phone.window.field("Name", |_| None).expect("field");
@@ -442,7 +442,7 @@ screen Home() {
 }
 fn main() { open(Home()) }
 "#,
-        &win,
+        &window,
     );
     let note_field = tall.window.field("Note", |_| None).expect("note field");
     let mut focus_note = vec![7u8];

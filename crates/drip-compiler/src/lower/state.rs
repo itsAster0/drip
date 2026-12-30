@@ -361,6 +361,12 @@ impl<'t> Lower<'t> {
         {
             self.f.code.slots.insert(0, slots);
         }
+        if self.is_language(*effect, "Window")
+            && let DeclKind::Effect { calls, .. } = &app.decls[*effect].kind
+            && calls[*at].name == "edges"
+        {
+            self.tell("window.edges", vec![], vec![]);
+        }
         self.body(&on.body.block);
     }
 

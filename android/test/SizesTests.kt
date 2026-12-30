@@ -28,13 +28,13 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             "expected wider word to get more room (${elephant.width} vs ${one.width})"
         }
         val scroll = main {
-            var v: View? = showing("scrolled content")
-            while (v != null && v !is ScrollPart) v = v.parent as? View
-            v as ScrollPart
+            var view: View? = showing("scrolled content")
+            while (view != null && view !is ScrollPart) view = view.parent as? View
+            view as ScrollPart
         }
-        val expectedH = (60 * unit()).toInt()
-        check(kotlin.math.abs(scroll.height - expectedH) <= 2) {
-            "expected scroll height ~$expectedH, got ${scroll.height}"
+        val expectedHeight = (60 * unit()).toInt()
+        check(kotlin.math.abs(scroll.height - expectedHeight) <= 2) {
+            "expected scroll height ~$expectedHeight, got ${scroll.height}"
         }
     },
     "sizes: edges reports bars and keyboard once on open and close" to {
@@ -44,49 +44,49 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
                 .mapNotNull { it.lines?.words }
                 .first { it.startsWith("top=") }
         fun edgeLine(): String = main { edgeLineHere() }
-        fun num(line: String, key: String): Int =
+        fun number(line: String, key: String): Int =
             line.substringAfter("$key=").substringBefore(" ").toInt()
 
         until("edges screen") { renderer.view.parts().any { it is TextPart && it.lines?.words?.startsWith("top=") == true } }
         val before = edgeLine()
-        check(num(before, "top") > 0) { "expected status bar top > 0, got: $before" }
-        same(0, num(before, "kb"), "keyboard closed initially: $before")
+        check(number(before, "top") > 0) { "expected status bar top > 0, got: $before" }
+        same(0, number(before, "keyboard"), "keyboard closed initially: $before")
 
         // Tap the input field to open the soft keyboard.
         press("Type here")
-        val seenKb = LinkedHashSet<Int>()
+        val seenKeyboard = LinkedHashSet<Int>()
         until("keyboard opens and edges updates") {
-            val kb = num(edgeLineHere(), "kb")
-            if (kb > 0) seenKb += kb
-            keyboardOpen() && kb > 100
+            val keyboard = number(edgeLineHere(), "keyboard")
+            if (keyboard > 0) seenKeyboard += keyboard
+            keyboardOpen() && keyboard > 100
         }
         settle()
         val opened = edgeLine()
-        val kbNow = num(opened, "kb")
-        check(kbNow > 100) { "expected keyboard > 100 units, got: $opened" }
-        check(seenKb.size <= 2) { "expected keyboard to jump to final height once, saw: $seenKb" }
+        val keyboardNow = number(opened, "keyboard")
+        check(keyboardNow > 100) { "expected keyboard > 100 units, got: $opened" }
+        check(seenKeyboard.size <= 2) { "expected keyboard to jump to final height once, saw: $seenKeyboard" }
 
         // Close the keyboard with Back.
         key(android.view.KeyEvent.KEYCODE_BACK)
         until("keyboard closes and edges resets to 0") {
-            !keyboardOpen() && num(edgeLineHere(), "kb") == 0
+            !keyboardOpen() && number(edgeLineHere(), "keyboard") == 0
         }
         val closed = edgeLine()
-        same(0, num(closed, "kb"), "keyboard closed: $closed")
+        same(0, number(closed, "keyboard"), "keyboard closed: $closed")
     },
     "sizes: behind_bars reaches window edges while self-padded stays clear" to {
         press("Behind")
         until("behind_bars screen") { showing("At zero edge") != null && showing("Safe inside") != null }
-        val (edgeY, safeY, bgH, winH) = main {
+        val (edgeY, safeY, backgroundHeight, windowHeight) = main {
             val edge = showing("At zero edge")!!
             val safe = showing("Safe inside")!!
-            val bg = edge.parent as BoxPart
-            val eLoc = IntArray(2).also(edge::getLocationInWindow)
-            val sLoc = IntArray(2).also(safe::getLocationInWindow)
-            listOf(eLoc[1], sLoc[1], bg.height, renderer.view.height)
+            val background = edge.parent as BoxPart
+            val edgePlace = IntArray(2).also(edge::getLocationInWindow)
+            val safePlace = IntArray(2).also(safe::getLocationInWindow)
+            listOf(edgePlace[1], safePlace[1], background.height, renderer.view.height)
         }
         same(0, edgeY, "content in behind_bars starts at top edge 0")
-        same(winH, bgH, "behind_bars background fills full window height")
+        same(windowHeight, backgroundHeight, "behind_bars background fills full window height")
         check(safeY > 0) { "self-padded content with edges().top should be below status bar, got y=$safeY" }
     },
     "sizes: in_sight keeps whole part above the keyboard" to {
@@ -262,28 +262,28 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         val (diamondBox, morphBox, diamondRect, morphRect) = main {
             val diamond = showing("Diamond")!!.parent as BoxPart
             val morph = showing("Morphed")!!.parent as BoxPart
-            val dPlace = IntArray(2).also(diamond::getLocationInWindow)
-            val mPlace = IntArray(2).also(morph::getLocationInWindow)
+            val diamondPlace = IntArray(2).also(diamond::getLocationInWindow)
+            val morphPlace = IntArray(2).also(morph::getLocationInWindow)
             check(diamond.isHardwareAccelerated) { "clipped box should stay hardware accelerated" }
             same(View.LAYER_TYPE_NONE, diamond.layerType, "clipped box must not fall back to a software layer")
             listOf(
                 diamond,
                 morph,
-                listOf(dPlace[0], dPlace[1], diamond.width, diamond.height),
-                listOf(mPlace[0], mPlace[1], morph.width, morph.height),
+                listOf(diamondPlace[0], diamondPlace[1], diamond.width, diamond.height),
+                listOf(morphPlace[0], morphPlace[1], morph.width, morph.height),
             )
         }
         @Suppress("UNCHECKED_CAST")
-        val dBounds = diamondRect as List<Int>
+        val diamondBounds = diamondRect as List<Int>
         @Suppress("UNCHECKED_CAST")
-        val mBounds = morphRect as List<Int>
-        val (dx, dy, dw, dh) = dBounds
-        val (mx, my, mw, mh) = mBounds
+        val morphBounds = morphRect as List<Int>
+        val (diamondX, diamondY, diamondWidth, diamondHeight) = diamondBounds
+        val (morphX, morphY) = morphBounds
 
         // Visual clip: corner of the diamond box shows blue background, center shows red fill.
         val firstShot = pixels()
-        val cornerPixel = firstShot.getPixel(dx + 8, dy + 8)
-        val centerPixel = firstShot.getPixel(dx + dw / 2, dy + dh / 2)
+        val cornerPixel = firstShot.getPixel(diamondX + 8, diamondY + 8)
+        val centerPixel = firstShot.getPixel(diamondX + diamondWidth / 2, diamondY + diamondHeight / 2)
         val redOf = { colour: Int -> (colour shr 16) and 0xFF }
         val blueOf = { colour: Int -> colour and 0xFF }
         val greenOf = { colour: Int -> (colour shr 8) and 0xFF }
@@ -295,22 +295,22 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         }
 
         // Touch clip: tapping outside the diamond misses; tapping inside increments hits.
-        tap(dx + 8, dy + 8)
+        tap(diamondX + 8, diamondY + 8)
         settle()
         same(true, main { showing("hits=0") != null }, "tap outside diamond clip must not hit")
-        tap(dx + dw / 2, dy + dh / 2)
+        tap(diamondX + diamondWidth / 2, diamondY + diamondHeight / 2)
         until("tap inside diamond hits") { showing("hits=1") != null }
 
         // Morphing between triangle (3 lines) and square (4 lines) via PathMeasure:
         // At at=0 (triangle), top-left corner is clipped (blue); at at=1 (square), top-left corner is green.
-        val morphCornerBefore = firstShot.getPixel(mx + 12, my + 12)
+        val morphCornerBefore = firstShot.getPixel(morphX + 12, morphY + 12)
         check(blueOf(morphCornerBefore) > greenOf(morphCornerBefore) + 40) {
             "expected blue background outside triangle at morph=0, got #${Integer.toHexString(morphCornerBefore)}"
         }
         press("Morph")
         settle()
         val secondShot = pixels()
-        val morphCornerAfter = secondShot.getPixel(mx + 12, my + 12)
+        val morphCornerAfter = secondShot.getPixel(morphX + 12, morphY + 12)
         check(greenOf(morphCornerAfter) > blueOf(morphCornerAfter) + 40) {
             "expected green fill inside square at morph=1, got #${Integer.toHexString(morphCornerAfter)}"
         }

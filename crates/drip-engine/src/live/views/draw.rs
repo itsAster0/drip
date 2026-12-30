@@ -234,8 +234,8 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.set_now(window.dark, wide, window.less_motion);
         self.views.font_scale = font_scale;
         self.views.dress = true;
-        let inv_unit = 1.0 / f64::from(unit.max(f32::MIN_POSITIVE));
-        let to_units = |px: i32| f64::from(px.clamp(0, 1_000_000)) * inv_unit;
+        let scale = f64::from(unit.max(f32::MIN_POSITIVE));
+        let to_units = |pixels: i32| f64::from(pixels.clamp(0, 1_000_000)) / scale;
         let [left, top, right, bottom] = window.free_edges;
         let (start, end) = if window.right_to_left {
             (to_units(right), to_units(left))
@@ -3643,7 +3643,7 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Runs `clipped` path functions whose size or reads changed, never in a frame, and updates `Tree::set_outline`.
     fn paint_clips(&mut self, out: &mut impl Outside, tree: &mut Tree) {
         let unit = tree.unit().max(f32::MIN_POSITIVE);
-        let rtl = tree.right_to_left();
+        let right_to_left = tree.right_to_left();
         let mut old = std::mem::take(&mut self.views.clipped_nodes);
         for at in 0..self.views.clips.len() {
             let Some(one) = self.views.clips[at].as_ref() else {
@@ -3666,13 +3666,16 @@ impl<I: Interpreter + Draws> Live<I> {
             let Some(size) = tree.drawn_size(node) else {
                 continue;
             };
-            let needs =
-                one.stale || one.size != size || one.unit != unit || one.right_to_left != rtl;
+            let needs = one.stale
+                || one.size != size
+                || one.unit != unit
+                || one.right_to_left != right_to_left;
             if !needs {
                 continue;
             }
             if let Some(one) = self.views.clips[at].as_mut() {
-                (one.stale, one.size, one.unit, one.right_to_left) = (false, size, unit, rtl);
+                (one.stale, one.size, one.unit, one.right_to_left) =
+                    (false, size, unit, right_to_left);
             }
             if size[0] <= 0 || size[1] <= 0 {
                 let _ = tree.set_outline(node, None);
@@ -3703,7 +3706,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 live.views.told.clear();
                 let copied = told.and_then(|held| live.vm.copied(held, &mut |_| {}));
                 copied
-                    .and_then(|value| clipped::decode_steps(&value, unit, size[0] as f32, rtl))
+                    .and_then(|value| {
+                        clipped::decode_steps(&value, unit, size[0] as f32, right_to_left)
+                    })
                     .unwrap_or_default()
             };
             let first = run_path(self, by);

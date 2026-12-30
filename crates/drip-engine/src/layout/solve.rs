@@ -183,7 +183,7 @@ impl Tree {
             return known;
         }
         if self.nodes[n].values.size[axis] == Size::Least {
-            let least = self.min_span(n, axis, with);
+            let least = self.least_span(n, axis, with);
             let span = Span {
                 natural: least,
                 least,
@@ -404,8 +404,8 @@ impl Tree {
     }
 
     /// Minimum intrinsic size along `axis`, in pixels: as small as it goes without breaking a word.
-    pub(super) fn min_span(&mut self, n: usize, axis: usize, with: &mut dyn Measure) -> f64 {
-        if let Some(known) = self.nodes[n].min_span[axis] {
+    pub(super) fn least_span(&mut self, n: usize, axis: usize, with: &mut dyn Measure) -> f64 {
+        if let Some(known) = self.nodes[n].least_span[axis] {
             return known;
         }
         self.visited += 1;
@@ -415,10 +415,10 @@ impl Tree {
         } else {
             let pads: f64 = self.pads(n, axis).iter().sum();
             let inner = match self.kind_now(n) {
-                None => self.min_leaf(n, axis),
+                None => self.least_leaf(n, axis),
                 Some(kind) => {
                     let kids = std::mem::take(&mut self.nodes[n].kids);
-                    let found = self.min_content(n, kind, &kids, axis, with);
+                    let found = self.least_content(n, kind, &kids, axis, with);
                     self.nodes[n].kids = kids;
                     found
                 }
@@ -426,11 +426,11 @@ impl Tree {
             up(inner) + pads
         };
         let size = limit(size, limits);
-        self.nodes[n].min_span[axis] = Some(size);
+        self.nodes[n].least_span[axis] = Some(size);
         size
     }
 
-    fn min_leaf(&self, n: usize, axis: usize) -> f64 {
+    fn least_leaf(&self, n: usize, axis: usize) -> f64 {
         if axis == X {
             if self.is_text(n) {
                 let own = self.nodes[n].own.unwrap_or_default();
@@ -444,7 +444,7 @@ impl Tree {
         }
     }
 
-    fn min_content(
+    fn least_content(
         &mut self,
         n: usize,
         kind: Kind,
@@ -459,10 +459,10 @@ impl Tree {
             if let Some((_, least)) = self.own_content(n, kids, axis, with) {
                 return least;
             }
-            return self.min_content(n, Kind::Column, kids, axis, with);
+            return self.least_content(n, Kind::Column, kids, axis, with);
         }
         if let Kind::Grid(columns) = kind {
-            return self.min_grid_content(n, columns, kids, axis, with);
+            return self.least_grid_content(n, columns, kids, axis, with);
         }
         if matches!(kind, Kind::Scroll { .. }) && axis_of(kind) == Some(axis) {
             return 0.0;
@@ -470,7 +470,7 @@ impl Tree {
         if axis == Y && kind == Kind::Row && self.nodes[n].values.align == Some(Align::Baseline) {
             let (mut above, mut below) = (0.0f64, 0.0f64);
             for &kid in kids {
-                let min = self.min_span(slot(kid), Y, with);
+                let min = self.least_span(slot(kid), Y, with);
                 let base = self.base(slot(kid), with);
                 above = above.max(base);
                 below = below.max(min - base);
@@ -480,18 +480,18 @@ impl Tree {
         if axis_of(kind) != Some(axis) {
             let mut widest = 0.0f64;
             for &kid in kids {
-                widest = widest.max(self.min_span(slot(kid), axis, with));
+                widest = widest.max(self.least_span(slot(kid), axis, with));
             }
             return widest;
         }
         let mut sum = 0.0f64;
         for &kid in kids {
-            sum += self.min_span(slot(kid), axis, with);
+            sum += self.least_span(slot(kid), axis, with);
         }
         sum + self.gap(n) * kids.len().saturating_sub(1) as f64
     }
 
-    fn min_grid_content(
+    fn least_grid_content(
         &mut self,
         n: usize,
         columns: Columns,
@@ -503,7 +503,7 @@ impl Tree {
         if axis == X {
             let mut widest = 0.0f64;
             for &kid in kids {
-                widest = widest.max(self.min_span(slot(kid), X, with));
+                widest = widest.max(self.least_span(slot(kid), X, with));
             }
             return match columns {
                 Columns::Count(count) => {
@@ -519,7 +519,7 @@ impl Tree {
         for row in kids.chunks(count) {
             let tallest = row
                 .iter()
-                .map(|&kid| self.min_span(slot(kid), Y, with))
+                .map(|&kid| self.least_span(slot(kid), Y, with))
                 .fold(0.0f64, f64::max);
             total += tallest;
         }
@@ -559,7 +559,7 @@ impl Tree {
         if axis == X {
             node.dirty = false;
             node.span[Y] = None;
-            node.min_span[Y] = None;
+            node.least_span[Y] = None;
             node.size[Y] = -1;
         }
         let Some(mut kind) = kind else {
@@ -711,7 +711,7 @@ impl Tree {
         let usable = (inner - gaps - rest[0] - rest[1]).max(0.0);
         // The gaps of a scroll go past its edge, so they take nothing from a part of it.
         let whole_room = if scrolls { inner } else { usable };
-        let floor_words = !scrolls && self.nodes[n].min_span[axis].is_some();
+        let floor_words = !scrolls && self.nodes[n].least_span[axis].is_some();
         let mut lengths = self.lengths(kids, axis, usable, whole_room, scrolls, floor_words, with);
         if scrolls {
             // Each on its own, so that a row of a list has the same height wherever it is.
@@ -783,7 +783,7 @@ impl Tree {
                     floor_sum += lengths[i];
                 } else {
                     let span = self.span(k, axis, with);
-                    floor_sum += self.nodes[k].min_span[axis]
+                    floor_sum += self.nodes[k].least_span[axis]
                         .unwrap_or(span.least)
                         .max(span.least);
                 }
@@ -799,7 +799,7 @@ impl Tree {
                     let base = span.natural.min(quarter).max(span.least);
                     if use_floor {
                         let k = slot(kids[i]);
-                        base.max(self.nodes[k].min_span[axis].unwrap_or(span.least))
+                        base.max(self.nodes[k].least_span[axis].unwrap_or(span.least))
                     } else {
                         base
                     }
@@ -825,7 +825,7 @@ impl Tree {
             let least = if scrolls {
                 span.natural
             } else if use_floor {
-                self.nodes[k].min_span[axis]
+                self.nodes[k].least_span[axis]
                     .unwrap_or(span.least)
                     .max(span.least)
             } else {
@@ -870,7 +870,7 @@ impl Tree {
             let k = slot(kid);
             let span = self.span(k, axis, with);
             let floor = if use_floor {
-                self.nodes[k].min_span[axis]
+                self.nodes[k].least_span[axis]
                     .unwrap_or(span.least)
                     .max(span.least)
             } else {
