@@ -355,7 +355,7 @@ internal class Screen(
                 reshader(root)
             }
             SLIP -> (view as BoxPart).slip(change.value as Float, change.a, change.flag)
-            OUTLINE -> (view as BoxPart).outline(change.value as OutlineData?)
+            OUTLINE -> (view as BoxPart).outline(change.value as OutlineSteps?)
             EVENT -> told(change.a).go(change.value as Float)
             LIGHT -> light(change.a and 1 != 0, change.a and 2 != 0)
             TAKES_BACK -> takesBack(change.flag)
@@ -478,18 +478,19 @@ internal class Screen(
             val handedShift = if (view is BoxPart) FloatArray(2).also(view::takeHandedShift) else null
             val handedX = handedShift?.get(0) ?: 0f
             val handedY = handedShift?.get(1) ?: 0f
-            val fromX = if (prev != null && !prev.done) {
-                prev.now[0] + handedX
+            val running = old.moving?.takeUnless { it.done }
+            val fromX = if (running != null) {
+                running.now[0] + handedX
             } else {
                 view.left + (if (view is BoxPart) view.shiftX else view.translationX) + handedX
             }
-            val fromY = if (prev != null && !prev.done) {
-                prev.now[1] + handedY
+            val fromY = if (running != null) {
+                running.now[1] + handedY
             } else {
                 view.top + (if (view is BoxPart) view.shiftY else view.translationY) + handedY
             }
-            val fromWidth = if (prev != null && !prev.done) maxOf(0f, prev.now[2]) else view.width.toFloat()
-            val fromHeight = if (prev != null && !prev.done) maxOf(0f, prev.now[3]) else view.height.toFloat()
+            val fromWidth = if (running != null) maxOf(0f, running.now[2]) else view.width.toFloat()
+            val fromHeight = if (running != null) maxOf(0f, running.now[3]) else view.height.toFloat()
             keyboardMoves.add(view, place, fromX, fromY, fromWidth, fromHeight)
             return
         }

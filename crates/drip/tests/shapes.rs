@@ -468,8 +468,8 @@ screen Home() {
       text(\"fallback least\")
     }
     if has edges {
-      let e = edges()
-      text(\"edges {e.top}\")
+      let area = edges()
+      text(\"edges {area.top}\")
     } else {
       text(\"fallback edges\")
     }
@@ -531,6 +531,8 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback edges"));
     assert!(checked.texts.iter().any(|t| t == "fallback behind"));
     assert!(checked.texts.iter().any(|t| t == "fallback in_sight"));
+    assert!(checked.texts.iter().any(|t| t == "fallback sized"));
+    assert!(checked.texts.iter().any(|t| t == "fallback clipped"));
 }
 
 /// An app that lacks anything at all refuses a release that uses it, and only that.

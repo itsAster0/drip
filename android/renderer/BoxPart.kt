@@ -133,8 +133,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         }
     }
 
-    fun outline(data: OutlineData?) {
-        val clip = data?.let(::OutlineClip)
+    fun outline(steps: OutlineSteps?) {
+        val clip = steps?.let(::OutlineClip)
         outlineClip = clip
         if (clip != null && followed and (1 shl Follow.OUTLINE) != 0) {
             clip.setAt(followedTo[Follow.OUTLINE])

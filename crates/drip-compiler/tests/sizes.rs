@@ -56,7 +56,8 @@ impl Phone {
     fn with(text: &str, window: &[u8]) -> Phone {
         let app = checked(text).unwrap_or_else(|errors| panic!("{errors}\n{text}"));
         let main = app.decls.iter().position(|decl| decl.name == "main");
-        let built = build_to_run(&app, &[main.unwrap()]).unwrap_or_else(|e| panic!("{e:?}"));
+        let built =
+            build_to_run(&app, &[main.unwrap()]).unwrap_or_else(|error| panic!("{error:?}"));
         if let Err(errors) = &built.runs[0].func {
             panic!("{errors:?}");
         }
@@ -103,19 +104,19 @@ impl Phone {
 
     fn find_text(&self, wanted: &str) -> Option<Id> {
         self.window.screen.nodes.iter().find_map(|(&id, node)| {
-            let Some(Content::Text(p)) = &node.content else {
+            let Some(Content::Text(paragraph)) = &node.content else {
                 return None;
             };
-            let s: String = p.pieces.iter().map(|it| it.text.as_str()).collect();
-            (s == wanted).then_some(id)
+            let words: String = paragraph.pieces.iter().map(|it| it.text.as_str()).collect();
+            (words == wanted).then_some(id)
         })
     }
 
     fn place(&self, id: Id) -> [i32; 4] {
         let mut place = self.window.screen.nodes[&id].place;
         let mut up = self.window.screen.nodes[&id].parent;
-        while let Some(p) = up.filter(|&p| p != WINDOW) {
-            let node = &self.window.screen.nodes[&p];
+        while let Some(parent) = up.filter(|&parent| parent != WINDOW) {
+            let node = &self.window.screen.nodes[&parent];
             place[0] += node.place[0] - node.scrolled[0];
             place[1] += node.place[1] - node.scrolled[1];
             up = node.parent;
@@ -186,7 +187,7 @@ fn main() { open(Home()) }
         .screen
         .nodes
         .values()
-        .find(|n| n.scroll.is_some())
+        .find(|node| node.scroll.is_some())
         .unwrap();
     assert_eq!(scroll.place[3], 60);
 }
@@ -215,25 +216,25 @@ fn window_with_edges(
     unit: f32,
     free: [i32; 4],
     keyboard: i32,
-    rtl: bool,
+    right_to_left: bool,
 ) -> Vec<u8> {
     let mut bytes = vec![9u8];
-    for n in [width, height] {
-        bytes.extend(n.to_le_bytes());
+    for side in [width, height] {
+        bytes.extend(side.to_le_bytes());
     }
-    for f in [unit, 1.0f32] {
-        bytes.extend(f.to_bits().to_le_bytes());
+    for scale in [unit, 1.0f32] {
+        bytes.extend(scale.to_bits().to_le_bytes());
     }
-    for n in [free[0], free[1], free[2], free[3], keyboard] {
-        bytes.extend(n.to_le_bytes());
+    for edge in [free[0], free[1], free[2], free[3], keyboard] {
+        bytes.extend(edge.to_le_bytes());
     }
-    bytes.extend([0, 1, u8::from(rtl)]);
+    bytes.extend([0, 1, u8::from(right_to_left)]);
     bytes.extend(width.min(height).to_le_bytes());
     bytes
 }
 
 #[test]
-fn edges_reports_units_mirrors_rtl_and_only_redraws_readers() {
+fn edges_reports_units_mirrors_direction_and_only_redraws_readers() {
     let window = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 0, false);
     let mut phone = Phone::with(
         r#"
@@ -262,8 +263,8 @@ fn main() { open(Home()) }
     let drawn_after_first = phone.live.views.drawn;
 
     // Opening the keyboard redraws ONLY Reader (1 view), not Home or Static!
-    let with_kb = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 600, false);
-    phone.live.deliver(&mut phone.said, &with_kb).unwrap();
+    let with_keyboard = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 600, false);
+    phone.live.deliver(&mut phone.said, &with_keyboard).unwrap();
     phone.present();
     assert!(
         phone.window.shows("t=24 b=32 s=5 e=10 k=300"),
@@ -277,14 +278,14 @@ fn main() { open(Home()) }
     );
 
     // Same edges again redraws nothing.
-    let drawn_after_kb = phone.live.views.drawn;
-    phone.live.deliver(&mut phone.said, &with_kb).unwrap();
+    let drawn_after_keyboard = phone.live.views.drawn;
+    phone.live.deliver(&mut phone.said, &with_keyboard).unwrap();
     phone.present();
-    assert_eq!(phone.live.views.drawn, drawn_after_kb);
+    assert_eq!(phone.live.views.drawn, drawn_after_keyboard);
 
     // Right-to-left swaps start and end.
-    let rtl = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 0, true);
-    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    let mirrored = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 0, true);
+    phone.live.deliver(&mut phone.said, &mirrored).unwrap();
     phone.present();
     assert!(
         phone.window.shows("t=24 b=32 s=10 e=5 k=0"),
@@ -729,20 +730,20 @@ fn main() { open(Home()) }
         morph_node.follows
     );
 
-    // RTL mirrors x coordinates across the box width.
+    // Right-to-left mirrors x across the box width.
     let mirrored = window_with_edges(400, 600, 1.0, [0, 0, 0, 0], 0, true);
     phone.live.deliver(&mut phone.said, &mirrored).unwrap();
     phone.present();
-    let rtl_box = phone.window.screen.nodes[&phone.find_text("Static").unwrap()]
+    let mirrored_box = phone.window.screen.nodes[&phone.find_text("Static").unwrap()]
         .parent
         .unwrap();
-    let rtl_outline = phone.window.screen.nodes[&rtl_box]
+    let mirrored_outline = phone.window.screen.nodes[&mirrored_box]
         .outline
         .as_ref()
         .unwrap();
-    // Line(width, height/2) at (100, 40) mirrors to (0, 40) in RTL.
+    // Line(width, height/2) at (100, 40) mirrors to (0, 40) in right-to-left.
     assert_eq!(
-        rtl_outline.first[1],
+        mirrored_outline.first[1],
         drip_engine::layout::Step::Line([0.0, 40.0])
     );
 }

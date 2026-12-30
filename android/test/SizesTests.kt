@@ -235,10 +235,10 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             press("Keyboard note")
             until("keyboard opens without animation") { keyboardOpen() }
             settle()
-            val (noAnimActual, noAnimExpected) = main {
+            val (stillActual, stillExpected) = main {
                 barBottomHere() to expectedBottomHere(renderer.view.rootWindowInsets!!)
             }
-            same(noAnimExpected, noAnimActual, "bar bottom lands at exact pixel without animations")
+            same(stillExpected, stillActual, "bar bottom lands at exact pixel without animations")
             key(android.view.KeyEvent.KEYCODE_BACK)
             until("keyboard closes without animation") { !keyboardOpen() }
         } finally {

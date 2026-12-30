@@ -7,18 +7,18 @@ import android.graphics.Region
 internal const val MOST_OUTLINE_STEPS = 50_000
 internal const val MOST_MOVING_OUTLINE_STEPS = 2_000
 private const val OUTLINE_BOUND = 100_000f
-private const val MORPH_SAMPLES = 96
+private const val PART_SAMPLES = 96
 
 internal const val STEP_MOVE: Byte = 0
 internal const val STEP_LINE: Byte = 1
 internal const val STEP_CURVE: Byte = 2
 internal const val STEP_CLOSE: Byte = 3
 
-/** Flat path representation read from change 37 (`outline`). */
-internal class RawPath(val kinds: ByteArray, val coords: FloatArray) {
+/** Flat path read from change 37 (`outline`). */
+internal class OutlinePath(val kinds: ByteArray, val points: FloatArray) {
     val isEmpty get() = kinds.isEmpty()
 
-    fun sameKinds(other: RawPath): Boolean = kinds.contentEquals(other.kinds)
+    fun sameKinds(other: OutlinePath): Boolean = kinds.contentEquals(other.kinds)
 
     fun writeTo(target: Path) {
         target.rewind()
@@ -26,21 +26,21 @@ internal class RawPath(val kinds: ByteArray, val coords: FloatArray) {
         for (i in kinds.indices) {
             when (kinds[i]) {
                 STEP_MOVE -> {
-                    target.moveTo(coords[place], coords[place + 1])
+                    target.moveTo(points[place], points[place + 1])
                     place += 2
                 }
                 STEP_LINE -> {
-                    target.lineTo(coords[place], coords[place + 1])
+                    target.lineTo(points[place], points[place + 1])
                     place += 2
                 }
                 STEP_CURVE -> {
                     target.cubicTo(
-                        coords[place],
-                        coords[place + 1],
-                        coords[place + 2],
-                        coords[place + 3],
-                        coords[place + 4],
-                        coords[place + 5],
+                        points[place],
+                        points[place + 1],
+                        points[place + 2],
+                        points[place + 3],
+                        points[place + 4],
+                        points[place + 5],
                     )
                     place += 6
                 }
@@ -50,13 +50,13 @@ internal class RawPath(val kinds: ByteArray, val coords: FloatArray) {
     }
 }
 
-internal class OutlineData(val at: Float, val first: RawPath, val second: RawPath?)
+internal class OutlineSteps(val at: Float, val first: OutlinePath, val second: OutlinePath?)
 
-internal fun Reader.outline(): OutlineData? {
+internal fun Reader.outline(): OutlineSteps? {
     val start = at
-    val fraction = f32(0f, 1f, "an outline place")
-    val first = rawOutlinePath()
-    val second = rawOutlinePath()
+    val place = f32(0f, 1f, "an outline place")
+    val first = outlinePath()
+    val second = outlinePath()
     if (first.isEmpty && !second.isEmpty) {
         fail("an outline needs a first path before a second", start)
     }
@@ -64,10 +64,10 @@ internal fun Reader.outline(): OutlineData? {
         fail("too many steps in a moving outline", start)
     }
     if (first.isEmpty) return null
-    return OutlineData(fraction, first, second.takeIf { !it.isEmpty })
+    return OutlineSteps(place, first, second.takeIf { !it.isEmpty })
 }
 
-private fun Reader.rawOutlinePath(): RawPath {
+private fun Reader.outlinePath(): OutlinePath {
     val countAt = at
     val count = i32()
     if (count < 0 || count > MOST_OUTLINE_STEPS) fail("too many steps in an outline", countAt)
@@ -98,66 +98,66 @@ private fun Reader.rawOutlinePath(): RawPath {
             }
         }
     }
-    return RawPath(kinds, if (used == floats.size) floats else floats.copyOf(used))
+    return OutlinePath(kinds, if (used == floats.size) floats else floats.copyOf(used))
 }
 
 /**
- * Reusable clip path and touch hit-test region for a box.
- * Supports static paths, direct point interpolation (when both paths share step kinds),
- * and one-time `PathMeasure` sampling (when their step kinds differ), with zero allocations per frame.
+ * Reusable clip path and touch hit-test area for a box.
+ * Supports static paths, direct point mixing (when both paths share step kinds),
+ * and one-time `PathMeasure` sampling per closed part (when their step kinds differ), with zero allocations per frame.
  */
-internal class OutlineClip(data: OutlineData) {
-    val stillAt = data.at
+internal class OutlineClip(steps: OutlineSteps) {
+    val stillAt = steps.at
     val path = Path()
 
-    private val directKinds: ByteArray?
-    private val fromCoords: FloatArray?
-    private val toCoords: FloatArray?
+    private val stepKinds: ByteArray?
+    private val fromPoints: FloatArray?
+    private val toPoints: FloatArray?
     private val fromParts: Array<FloatArray>?
     private val toParts: Array<FloatArray>?
     private var nowAt = -1f
 
-    private val hitRegion = Region()
-    private val boundsRegion = Region()
-    private var hitDirty = true
-    private var hitWidth = -1
-    private var hitHeight = -1
+    private val inside = Region()
+    private val bounds = Region()
+    private var insideStale = true
+    private var insideWidth = -1
+    private var insideHeight = -1
 
     init {
-        val second = data.second
+        val second = steps.second
         if (second == null) {
-            directKinds = null
-            fromCoords = null
-            toCoords = null
+            stepKinds = null
+            fromPoints = null
+            toPoints = null
             fromParts = null
             toParts = null
-            data.first.writeTo(path)
+            steps.first.writeTo(path)
             nowAt = 0f
-        } else if (data.first.sameKinds(second)) {
-            directKinds = data.first.kinds
-            fromCoords = data.first.coords
-            toCoords = second.coords
+        } else if (steps.first.sameKinds(second)) {
+            stepKinds = steps.first.kinds
+            fromPoints = steps.first.points
+            toPoints = second.points
             fromParts = null
             toParts = null
-            setAt(data.at)
+            setAt(steps.at)
         } else {
-            val firstPath = Path().also(data.first::writeTo)
+            val firstPath = Path().also(steps.first::writeTo)
             val secondPath = Path().also(second::writeTo)
             val mostParts = maxOf(countParts(firstPath), countParts(secondPath))
-            val samplesPerPart = minOf(MORPH_SAMPLES, maxOf(24, (MORPH_SAMPLES * 2) / maxOf(1, mostParts)))
+            val samplesPerPart = minOf(PART_SAMPLES, maxOf(24, (PART_SAMPLES * 2) / maxOf(1, mostParts)))
             val firstSampled = sampleParts(firstPath, samplesPerPart)
             val secondSampled = sampleParts(secondPath, samplesPerPart)
             val totalParts = maxOf(firstSampled.size, secondSampled.size)
-            directKinds = null
-            fromCoords = null
-            toCoords = null
+            stepKinds = null
+            fromPoints = null
+            toPoints = null
             fromParts = Array(totalParts) { index ->
                 if (index < firstSampled.size) firstSampled[index] else collapsedCenter(secondSampled[index])
             }
             toParts = Array(totalParts) { index ->
                 if (index < secondSampled.size) secondSampled[index] else collapsedCenter(firstSampled[index])
             }
-            setAt(data.at)
+            setAt(steps.at)
         }
     }
 
@@ -165,12 +165,12 @@ internal class OutlineClip(data: OutlineData) {
     fun setAt(value: Float): Boolean {
         val clamped = value.coerceIn(0f, 1f)
         if (clamped == nowAt) return false
-        val kinds = directKinds
+        val kinds = stepKinds
         if (kinds != null) {
-            val from = fromCoords ?: return false
-            val to = toCoords ?: return false
+            val from = fromPoints ?: return false
+            val to = toPoints ?: return false
             nowAt = clamped
-            hitDirty = true
+            insideStale = true
             path.rewind()
             var place = 0
             for (i in kinds.indices) {
@@ -208,7 +208,7 @@ internal class OutlineClip(data: OutlineData) {
         val firstParts = fromParts ?: return false
         val secondParts = toParts ?: return false
         nowAt = clamped
-        hitDirty = true
+        insideStale = true
         path.rewind()
         for (partIndex in firstParts.indices) {
             val from = firstParts[partIndex]
@@ -228,14 +228,14 @@ internal class OutlineClip(data: OutlineData) {
     /** True when the touch at `(x, y)` in this box lies inside the current clip path. */
     fun contains(x: Float, y: Float, width: Int, height: Int): Boolean {
         if (width <= 0 || height <= 0) return false
-        if (hitDirty || hitWidth != width || hitHeight != height) {
-            boundsRegion.set(0, 0, width, height)
-            hitRegion.setPath(path, boundsRegion)
-            hitDirty = false
-            hitWidth = width
-            hitHeight = height
+        if (insideStale || insideWidth != width || insideHeight != height) {
+            bounds.set(0, 0, width, height)
+            inside.setPath(path, bounds)
+            insideStale = false
+            insideWidth = width
+            insideHeight = height
         }
-        return hitRegion.contains(Math.round(x), Math.round(y))
+        return inside.contains(Math.round(x), Math.round(y))
     }
 
     private companion object {

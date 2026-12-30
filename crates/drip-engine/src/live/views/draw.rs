@@ -3373,9 +3373,9 @@ impl<I: Interpreter + Draws> Live<I> {
             });
             (0.0f32, parsed)
         } else {
-            let raw = tale.num(line, told::clipped::AT_NUM) as f32;
-            let clamped = if raw.is_finite() {
-                raw.clamp(0.0, 1.0)
+            let given = tale.num(line, told::clipped::AT_NUM) as f32;
+            let clamped = if given.is_finite() {
+                given.clamp(0.0, 1.0)
             } else {
                 0.0
             };
