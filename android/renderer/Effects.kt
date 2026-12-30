@@ -13,7 +13,7 @@ internal sealed class BoxEffect {
     class Blur(val radius: Float) : BoxEffect()
 
     /** Colour table of 20 numbers in 0..1 offset space, each in `-100..=100`. */
-    class Colors(val matrix: FloatArray) : BoxEffect()
+    class Colors(val table: FloatArray) : BoxEffect()
 
     /** Place in `paints` for an effect shader. */
     class Shader(val paint: Int) : BoxEffect()
@@ -27,7 +27,7 @@ internal fun Reader.effects(): List<BoxEffect> {
         val start = at
         list += when (val kind = u8()) {
             0 -> BoxEffect.Blur(f32(0f, 200f, "a blur radius"))
-            1 -> BoxEffect.Colors(FloatArray(20) { f32(-100f, 100f, "a colour matrix number") })
+            1 -> BoxEffect.Colors(FloatArray(20) { f32(-100f, 100f, "a colour table number") })
             2 -> BoxEffect.Shader(paintIndex())
             else -> fail("there is no effect $kind", start)
         }
@@ -89,7 +89,7 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
                         val radius = box.effectValue(i, effect.radius).coerceIn(0f, 200f)
                         if (radius > 0.01f) From31.blurEffect(radius) else null
                     }
-                    is BoxEffect.Colors -> From31.colorEffect(scaledMatrix(effect.matrix))
+                    is BoxEffect.Colors -> From31.colorEffect(scaledTable(effect.table))
                     is BoxEffect.Shader -> {
                         if (Build.VERSION.SDK_INT >= 33) {
                             val bound = screen.shaders?.bindPaint(
@@ -127,7 +127,7 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
             var combined: ColorMatrix? = null
             for (i in list.indices) {
                 val effect = list[i] as? BoxEffect.Colors ?: continue
-                val table = ColorMatrix(scaledMatrix(effect.matrix))
+                val table = ColorMatrix(scaledTable(effect.table))
                 if (combined == null) {
                     combined = table
                 } else {
@@ -159,8 +159,8 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
 
     companion object {
         /** Turns Drip's 0..1 offsets (`[4, 9, 14, 19]`) into Android `ColorMatrix`'s 0..255 offsets. */
-        internal fun scaledMatrix(matrix: FloatArray): FloatArray {
-            val scaled = matrix.copyOf()
+        internal fun scaledTable(table: FloatArray): FloatArray {
+            val scaled = table.copyOf()
             scaled[4] *= 255f
             scaled[9] *= 255f
             scaled[14] *= 255f

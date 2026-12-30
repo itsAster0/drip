@@ -4,7 +4,7 @@ use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::list::Seek;
 use super::*;
 use crate::layout::{
-    Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, JoinOp, LabelAnchor,
+    Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, Joining, LabelAnchor,
     Look, Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop,
 };
 use crate::values;
@@ -3401,27 +3401,27 @@ fn canvas_shapes(
                     StepDecode::Stop => return None,
                 };
                 match ops_raw {
-                    Value::List(raw_ops) if !raw_ops.is_empty() => {
-                        if raw_ops.len() > 64 {
+                    Value::List(raw_joinings) if !raw_joinings.is_empty() => {
+                        if raw_joinings.len() > 64 {
                             return None;
                         }
-                        let mut ops = Vec::with_capacity(raw_ops.len());
-                        for raw_op in raw_ops {
-                            let Value::Record(parts) = raw_op else {
+                        let mut joinings = Vec::with_capacity(raw_joinings.len());
+                        for raw_joining in raw_joinings {
+                            let Value::Record(parts) = raw_joining else {
                                 return None;
                             };
-                            let [Value::Int(op_kind), Value::List(op_steps)] = &parts[..] else {
+                            let [Value::Int(kind), Value::List(steps)] = &parts[..] else {
                                 return None;
                             };
-                            let op = match *op_kind {
-                                0 => JoinOp::And,
-                                1 => JoinOp::Without,
-                                2 => JoinOp::Common,
-                                3 => JoinOp::Either,
+                            let joining = match *kind {
+                                0 => Joining::And,
+                                1 => Joining::Without,
+                                2 => Joining::Common,
+                                3 => Joining::Either,
                                 _ => return None,
                             };
-                            match decode_path_steps(op_steps, &mut total_steps, &px_x, &px) {
-                                StepDecode::Ok(path) => ops.push((op, path)),
+                            match decode_path_steps(steps, &mut total_steps, &px_x, &px) {
+                                StepDecode::Ok(path) => joinings.push((joining, path)),
                                 StepDecode::Skipped => {
                                     skipped += 1;
                                     continue 'figures;
@@ -3429,7 +3429,7 @@ fn canvas_shapes(
                                 StepDecode::Stop => return None,
                             }
                         }
-                        Form::Joined { first, ops }
+                        Form::Joined { first, joinings }
                     }
                     _ => Form::Path(first),
                 }

@@ -3923,7 +3923,7 @@ fn canvas_gradients_dashes_and_border_dash_round_trip_and_validate() {
 
 #[test]
 fn joined_wire_roundtrip_and_limits() {
-    use super::wire::{Form, JoinOp, Shape, Step};
+    use super::wire::{Form, Joining, Shape, Step};
 
     let mut tree = window(200, 200);
     let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
@@ -3944,11 +3944,11 @@ fn joined_wire_roundtrip_and_limits() {
     let shape = Shape {
         form: Form::Joined {
             first: first.clone(),
-            ops: vec![
-                (JoinOp::And, second.clone()),
-                (JoinOp::Without, second.clone()),
-                (JoinOp::Common, second.clone()),
-                (JoinOp::Either, second.clone()),
+            joinings: vec![
+                (Joining::And, second.clone()),
+                (Joining::Without, second.clone()),
+                (Joining::Common, second.clone()),
+                (Joining::Either, second.clone()),
             ],
         },
         fill: Color::Is(0xff11_2233),
@@ -4514,14 +4514,14 @@ fn effects_and_effect_follows_cross_the_wire_and_refuse_damaged_bytes() {
     5u16.put(&mut bad_paint);
     assert!(screen.apply(&bad_paint).is_err());
 
-    let mut bad_matrix = vec![version, change::EFFECTS];
-    card.put(&mut bad_matrix);
-    1u8.put(&mut bad_matrix);
-    1u8.put(&mut bad_matrix);
+    let mut bad_table = vec![version, change::EFFECTS];
+    card.put(&mut bad_table);
+    1u8.put(&mut bad_table);
+    1u8.put(&mut bad_table);
     for _ in 0..20 {
-        101.0f32.put(&mut bad_matrix);
+        101.0f32.put(&mut bad_table);
     }
-    assert!(screen.apply(&bad_matrix).is_err());
+    assert!(screen.apply(&bad_table).is_err());
 
     // Damaged `follow` value 8 with index >= 8 or unknown value 5 is refused.
     let mut bad_follow_index = vec![version, change::FOLLOW];

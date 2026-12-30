@@ -260,7 +260,7 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
 | `arc(x, y, radius, from, by, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | An arc in degrees, 0 to the right, positive clockwise |
 | `path(steps, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | A path of `PathStep`: `.Move(x, y)`, `.Line(x, y)`, `.Curve(x1, y1, x2, y2, x, y)`, `.Close` |
 | `svg_path(words)` | Parses SVG path data (`M L H V C S Q T A Z`, absolute and relative) into `[PathStep]`. A written-out text is parsed at build time (mistakes point at the exact place, and no parser ships in the module); a dynamic text gives `[PathStep]!` |
-| `joined(first, ops, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | Combines `first` with up to 64 `PathOp`s from left to right: `.And(steps)`, `.Without(steps)`, `.Common(steps)`, `.Either(steps)`. Combined once per change and size in the renderer (`has joined`) |
+| `joined(first, joinings, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | Combines `first` with up to 64 `Joining`s from left to right: `.And(steps)`, `.Without(steps)`, `.Common(steps)`, `.Either(steps)`. Combined once per change and size in the renderer (`has joined`) |
 
 - **Only pure work:** `draw` can't pause or change state. It runs after layout with the canvas's inner width and height in units,
   and only again when its function, its size, the scale, the reading direction, or a state or field that it read changes. Sources that it
@@ -1003,7 +1003,7 @@ view Ring() {
   renderer draws the `else:` colour. A refused shader logs one warning line while developing and stays silent in a release.
 - **Box `effects`:** a look field `effects: [Effect]` applies up to 8 effects to a box and all that is inside it, in list order (`has look.effects`):
   `.Blur(radius)` (takes a number or any track so blur can follow a scroll without running a script; skipped before Android 12),
-  `.Colors(matrix)` (a 4 by 5 colour table of 20 numbers; `grey`, `saturated`, `brighter`, `contrast` and `tinted` make one; works on every phone),
+  `.Colors(table)` (a 4 by 5 colour table of 20 numbers; `grey`, `saturated`, `brighter`, `contrast` and `tinted` make one; works on every phone),
   and `.Shader(shader(fn, ..))` where `fn` takes `sample: (num, num) -> Rgb` to read the box's content and needs no `else:` (skipped before Android 13).
   Boxes without `effects` pay nothing, and effects never blur sibling text or clip sibling shadows.
 - **Isolation:** a shader has no access to `state`, `saved`, `private` values, effects, other apps, or screen pixels outside its own box

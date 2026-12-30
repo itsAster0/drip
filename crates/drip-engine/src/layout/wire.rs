@@ -417,11 +417,9 @@ impl Wire for Effect {
                 0u8.put(out);
                 radius.within(0.0, MOST_BLUR_EFFECT).put(out);
             }
-            Effect::Colors(matrix) => {
+            Effect::Colors(table) => {
                 1u8.put(out);
-                matrix
-                    .within(-MOST_COLOR_MATRIX, MOST_COLOR_MATRIX)
-                    .put(out);
+                table.within(-MOST_COLOR_MATRIX, MOST_COLOR_MATRIX).put(out);
             }
             Effect::Shader(paint) => {
                 2u8.put(out);
@@ -845,33 +843,33 @@ impl Wire for Paragraph {
 pub const MOST_JOINED: usize = 64;
 pub const MOST_PATH_STEPS: usize = 50_000;
 
-/// Boolean path operation in [`Form::Joined`], applied from left to right.
+/// How another path is combined with the path so far in [`Form::Joined`], from left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum JoinOp {
+pub enum Joining {
     And,
     Without,
     Common,
     Either,
 }
 
-impl Wire for JoinOp {
+impl Wire for Joining {
     fn put(&self, out: &mut Vec<u8>) {
         match self {
-            JoinOp::And => 0u8,
-            JoinOp::Without => 1u8,
-            JoinOp::Common => 2u8,
-            JoinOp::Either => 3u8,
+            Joining::And => 0u8,
+            Joining::Without => 1u8,
+            Joining::Common => 2u8,
+            Joining::Either => 3u8,
         }
         .put(out);
     }
     fn get(r: &mut Reader) -> Result<Self, Mistake> {
         let at = r.at;
         Ok(match u8::get(r)? {
-            0 => JoinOp::And,
-            1 => JoinOp::Without,
-            2 => JoinOp::Common,
-            3 => JoinOp::Either,
-            _ => return r.wrong(at, "an unknown path operation"),
+            0 => Joining::And,
+            1 => Joining::Without,
+            2 => Joining::Common,
+            3 => Joining::Either,
+            _ => return r.wrong(at, "an unknown path joining"),
         })
     }
 }
@@ -885,7 +883,7 @@ pub enum Form {
     Path(Vec<Step>),
     Joined {
         first: Vec<Step>,
-        ops: Vec<(JoinOp, Vec<Step>)>,
+        joinings: Vec<(Joining, Vec<Step>)>,
     },
 }
 
@@ -909,13 +907,13 @@ impl Wire for Form {
             Form::Rectangle(rectangle) => (2u8.put(out), rectangle.put(out)),
             Form::Circle(circle) => (3u8.put(out), circle.put(out)),
             Form::Path(steps) => (4u8.put(out), steps.put(out)),
-            Form::Joined { first, ops } => {
+            Form::Joined { first, joinings } => {
                 5u8.put(out);
                 first.put(out);
-                let count = ops.len().min(MOST_JOINED);
+                let count = joinings.len().min(MOST_JOINED);
                 (count as u8).put(out);
-                for (op, steps) in &ops[..count] {
-                    op.put(out);
+                for (joining, steps) in &joinings[..count] {
+                    joining.put(out);
                     steps.put(out);
                 }
                 ((), ())
@@ -937,14 +935,14 @@ impl Wire for Form {
                 if count == 0 || count > MOST_JOINED {
                     return r.wrong(count_at, "a joined path needs 1 to 64 operations");
                 }
-                let mut ops = Vec::with_capacity(count);
+                let mut joinings = Vec::with_capacity(count);
                 for _ in 0..count {
-                    let op = JoinOp::get(r)?;
+                    let joining = Joining::get(r)?;
                     let steps = read_steps_limited(r, MOST_PATH_STEPS - total)?;
                     total += steps.len();
-                    ops.push((op, steps));
+                    joinings.push((joining, steps));
                 }
-                Form::Joined { first, ops }
+                Form::Joined { first, joinings }
             }
             _ => return r.wrong(at, "an unknown shape"),
         })

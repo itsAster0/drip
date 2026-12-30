@@ -124,11 +124,11 @@ fn main() { go(Home()) }
     assert_eq!(box_node.effects.len(), 3);
     assert_eq!(box_node.effects[0], Effect::Blur(16.0));
     match &box_node.effects[1] {
-        Effect::Colors(matrix) => {
-            assert!((matrix[0] - 0.2126).abs() < 1e-4);
-            assert!((matrix[1] - 0.7152).abs() < 1e-4);
-            assert!((matrix[2] - 0.0722).abs() < 1e-4);
-            assert!((matrix[18] - 1.0).abs() < 1e-4);
+        Effect::Colors(table) => {
+            assert!((table[0] - 0.2126).abs() < 1e-4);
+            assert!((table[1] - 0.7152).abs() < 1e-4);
+            assert!((table[2] - 0.0722).abs() < 1e-4);
+            assert!((table[18] - 1.0).abs() < 1e-4);
         }
         other => panic!("expected Colors, got {other:?}"),
     }
@@ -190,33 +190,33 @@ fn main() { go(Home()) }
         .values()
         .find(|node| node.effects.len() == 5)
         .expect("a box with five colour effects");
-    let matrices: Vec<[f32; 20]> = box_node
+    let tables: Vec<[f32; 20]> = box_node
         .effects
         .iter()
         .map(|it| match it {
-            Effect::Colors(matrix) => *matrix,
+            Effect::Colors(table) => *table,
             other => panic!("expected Colors, got {other:?}"),
         })
         .collect();
-    // grey(0) is the identity matrix.
-    assert!((matrices[0][0] - 1.0).abs() < 1e-4);
-    assert!(matrices[0][1].abs() < 1e-4);
-    assert!((matrices[0][6] - 1.0).abs() < 1e-4);
-    assert!((matrices[0][12] - 1.0).abs() < 1e-4);
+    // grey(0) is the identity colour table.
+    assert!((tables[0][0] - 1.0).abs() < 1e-4);
+    assert!(tables[0][1].abs() < 1e-4);
+    assert!((tables[0][6] - 1.0).abs() < 1e-4);
+    assert!((tables[0][12] - 1.0).abs() < 1e-4);
     // saturated(2): diagonal > 1, off-diagonal < 0, row sum = 1.
-    assert!(matrices[1][0] > 1.0 && matrices[1][1] < 0.0);
-    assert!(((matrices[1][0] + matrices[1][1] + matrices[1][2]) - 1.0).abs() < 1e-4);
+    assert!(tables[1][0] > 1.0 && tables[1][1] < 0.0);
+    assert!(((tables[1][0] + tables[1][1] + tables[1][2]) - 1.0).abs() < 1e-4);
     // brighter(0.25): offsets at [4, 9, 14] are 0.25.
-    assert!((matrices[2][4] - 0.25).abs() < 1e-4);
-    assert!((matrices[2][9] - 0.25).abs() < 1e-4);
-    assert!((matrices[2][14] - 0.25).abs() < 1e-4);
+    assert!((tables[2][4] - 0.25).abs() < 1e-4);
+    assert!((tables[2][9] - 0.25).abs() < 1e-4);
+    assert!((tables[2][14] - 0.25).abs() < 1e-4);
     // contrast(0): flat mid-grey (scale 0, offset 0.5).
-    assert!(matrices[3][0].abs() < 1e-4 && (matrices[3][4] - 0.5).abs() < 1e-4);
+    assert!(tables[3][0].abs() < 1e-4 && (tables[3][4] - 0.5).abs() < 1e-4);
     // tinted(#FF0000, 1): pure red.
-    assert!(matrices[4][0].abs() < 1e-4);
-    assert!((matrices[4][4] - 1.0).abs() < 1e-4);
-    assert!(matrices[4][9].abs() < 1e-4);
-    assert!(matrices[4][14].abs() < 1e-4);
+    assert!(tables[4][0].abs() < 1e-4);
+    assert!((tables[4][4] - 1.0).abs() < 1e-4);
+    assert!(tables[4][9].abs() < 1e-4);
+    assert!(tables[4][14].abs() < 1e-4);
 }
 
 #[test]

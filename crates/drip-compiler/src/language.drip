@@ -1873,7 +1873,7 @@ pub enum Effect {
   /// Blurs the box and what is inside it by `radius` units. Takes a number or a track. On phones before Android 12 this is skipped.
   Blur(radius: Moving)
   /// Changes the colours of the box by a 4 by 5 table of 20 numbers. Works on every phone.
-  Colors(matrix: [num])
+  Colors(table: [num])
   /// Runs an effect shader on the box's content. On phones before Android 13 this is skipped.
   Shader(shader: EffectShader)
 }
@@ -1939,10 +1939,10 @@ fn effect_numbers(all: [Effect]) -> [num] {
         }
         count += 1
       }
-      .Colors(matrix) => {
-        if matrix.len == 20 {
+      .Colors(table) => {
+        if table.len == 20 {
           result.push(1)
-          for number in matrix { result.push(number) }
+          for number in table { result.push(number) }
           count += 1
         }
       }
@@ -2185,7 +2185,7 @@ pub enum PathStep {
   Close
 }
 /// How another path is combined with the path so far in `joined`.
-pub enum PathOp {
+pub enum Joining {
   /// Union: everything in either path.
   And(steps: [PathStep])
   /// Difference: everything in the path so far that isn't in `steps`.
@@ -2232,7 +2232,7 @@ pub fn gradient_arc(
   Brush.Sweep(x, y, from, by, colors, stops)
 }
 /// Something drawn on a `canvas`, made with `line`, `rect`, `circle`, `arc`, `path` or `joined`.
-pub type Figure { form: FigureForm, fill: Brush?, line: Brush?, stroke: num, round: bool, dash: [num]?, ops: [PathOp]? = nil }
+pub type Figure { form: FigureForm, fill: Brush?, line: Brush?, stroke: num, round: bool, dash: [num]?, joinings: [Joining]? = nil }
 /// A straight line on a `canvas`.
 pub fn line(
   x1: num
@@ -2300,18 +2300,18 @@ pub fn path(
 ) -> Figure {
   Figure { form: .Path(steps), fill, line, stroke, round, dash }
 }
-/// Combines `first` with each path in `ops` from left to right (`.And`, `.Without`, `.Common`, `.Either`) on a `canvas`.
-/// At most 64 operations per figure. Give `fill`, `line`, or both.
+/// Combines `first` with each path in `joinings` from left to right (`.And`, `.Without`, `.Common`, `.Either`) on a `canvas`.
+/// At most 64 joinings per figure. Give `fill`, `line`, or both.
 pub fn joined(
   first: [PathStep]
-  ops: [PathOp]
+  joinings: [Joining]
   fill: Brush? = nil
   line: Brush? = nil
   stroke: num = 1
   round: bool = false
   dash: [num]? = nil
 ) -> Figure {
-  Figure { form: .Joined(first), fill, line, stroke, round, dash, ops }
+  Figure { form: .Joined(first), fill, line, stroke, round, dash, joinings }
 }
 type SvgNumber { value: num, end: int }
 type SvgFlag { on: bool, end: int }
@@ -2672,14 +2672,14 @@ fn figures_steps(all: [Figure]) -> bool {
       .Path(steps) => if let list = steps { total += list.len }
       .Joined(first) => {
         if let list = first { total += list.len }
-        if let ops = one.ops {
-          if ops.len > 64 { return false }
-          for op in ops {
-            total += match op {
-              .And(s) => s.len
-              .Without(s) => s.len
-              .Common(s) => s.len
-              .Either(s) => s.len
+        if let joinings = one.joinings {
+          if joinings.len > 64 { return false }
+          for joining in joinings {
+            total += match joining {
+              .And(steps) => steps.len
+              .Without(steps) => steps.len
+              .Common(steps) => steps.len
+              .Either(steps) => steps.len
             }
           }
         }

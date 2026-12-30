@@ -136,8 +136,8 @@ internal object From31 {
     fun blurEffect(radius: Float): Any =
         RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
 
-    fun colorEffect(matrix20: FloatArray): Any =
-        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix(matrix20)))
+    fun colorEffect(table: FloatArray): Any =
+        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix(table)))
 
     fun chainEffect(outer: Any, inner: Any): Any =
         RenderEffect.createChainEffect(outer as RenderEffect, inner as RenderEffect)

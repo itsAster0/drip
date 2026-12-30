@@ -118,11 +118,11 @@ impl EffectList {
                     _ => return None,
                 },
                 effect::COLORS => {
-                    let mut matrix = [0.0f32; 20];
-                    for slot in &mut matrix {
+                    let mut table = [0.0f32; 20];
+                    for slot in &mut table {
                         *slot = nums.next()? as f32;
                     }
-                    items.push(EffectItem::Colors(matrix));
+                    items.push(EffectItem::Colors(table));
                 }
                 effect::SHADER => {
                     let count = usize::try_from(whole(nums.next()?)?).ok()?;

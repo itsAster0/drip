@@ -3,7 +3,7 @@
 use drip_code::border::{APP, Interpreter};
 use drip_code::can::Can;
 use drip_compiler::{Source, build_to_run, check};
-use drip_engine::layout::{Content, Form, JoinOp, Shape, Step};
+use drip_engine::layout::{Content, Form, Joining, Shape, Step};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -107,23 +107,23 @@ fn main() { go(Home()) }
     let (ltr, used) = run_canvas(src, false);
     assert!(used.iter().any(|k| k == "draw.joined"));
     assert_eq!(ltr.len(), 1);
-    let Form::Joined { first, ops } = &ltr[0].form else {
+    let Form::Joined { first, joinings } = &ltr[0].form else {
         panic!("expected Form::Joined, got {:?}", ltr[0].form);
     };
     assert_eq!(first[0], Step::Move([10.0, 10.0]));
-    assert_eq!(ops.len(), 4);
-    assert_eq!(ops[0].0, JoinOp::And);
-    assert_eq!(ops[1].0, JoinOp::Without);
-    assert_eq!(ops[2].0, JoinOp::Common);
-    assert_eq!(ops[3].0, JoinOp::Either);
+    assert_eq!(joinings.len(), 4);
+    assert_eq!(joinings[0].0, Joining::And);
+    assert_eq!(joinings[1].0, Joining::Without);
+    assert_eq!(joinings[2].0, Joining::Common);
+    assert_eq!(joinings[3].0, Joining::Either);
 
     // In RTL across width 100, x=10 mirrors to 90, x=30 mirrors to 70.
     let (rtl, _) = run_canvas(src, true);
-    let Form::Joined { first, ops } = &rtl[0].form else {
+    let Form::Joined { first, joinings } = &rtl[0].form else {
         panic!("expected Form::Joined");
     };
     assert_eq!(first[0], Step::Move([90.0, 10.0]));
-    assert_eq!(ops[0].1[0], Step::Move([70.0, 10.0]));
+    assert_eq!(joinings[0].1[0], Step::Move([70.0, 10.0]));
 }
 
 #[test]
@@ -143,9 +143,9 @@ fn main() { go(Home()) }
     let too_many = r#"
 screen Home() {
   canvas("Too many", width: 100, height: 100) { _, _ =>
-    var ops: [PathOp] = []
-    for _ in 0..65 { ops.push(.And(svg_path("M0 0h10v10z"))) }
-    return [joined(svg_path("M0 0h10v10z"), ops, fill: .accent)]
+    var joinings: [Joining] = []
+    for _ in 0..65 { joinings.push(.And(svg_path("M0 0h10v10z"))) }
+    return [joined(svg_path("M0 0h10v10z"), joinings, fill: .accent)]
   }
 }
 fn main() { go(Home()) }
