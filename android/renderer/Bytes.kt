@@ -100,7 +100,9 @@ internal class Reader(block: ByteBuffer) {
         if (data.all { it >= 0 }) return String(data, Charsets.ISO_8859_1)
         val out = CharBuffer.allocate(data.size)
         val input = ByteBuffer.wrap(data)
-        if (decoder.reset().decode(input, out, true).isError) fail("this text isn't UTF-8", at - data.size)
+        if (decoder.reset().decode(input, out, true).isError || decoder.flush(out).isError || input.hasRemaining()) {
+            fail("this text isn't UTF-8", at - data.size)
+        }
         out.flip()
         return out.toString()
     }
