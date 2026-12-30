@@ -93,7 +93,7 @@ internal class Access(private val view: View, private val screen: Screen) {
         }
         // A picture without a name has no other words.
         if (info.contentDescription == null && tip.isNotEmpty() && first(view as ViewGroup) == null) info.contentDescription = tip
-        if (eats(view)) {
+        if (eats(view) || view is BoxPart && !view.hearsTap && view.hearsTapTwice) {
             // It only keeps a tap from what is behind it, or closes the dialog, which is another action.
             info.isClickable = false
             info.removeAction(AccessibilityAction.ACTION_CLICK)

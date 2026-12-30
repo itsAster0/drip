@@ -51,7 +51,8 @@ impl Tree {
             | Event::Slipped { node, .. }
             | Event::Stands { node, .. }
             | Event::Selected { node, .. }
-            | Event::Touched { node, .. } => node,
+            | Event::Touched { node, .. }
+            | Event::TappedTwice { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -70,6 +71,7 @@ impl Tree {
             }
             Event::Scrolled { .. } => hears::SCROLLING,
             Event::Touched { .. } => hears::TOUCH,
+            Event::TappedTwice { .. } => hears::TAP_TWICE,
             _ => 0,
         };
         let fits = match event {
@@ -112,7 +114,7 @@ impl Tree {
             Event::Drag { from, .. } if self.right_to_left => {
                 from[0] = self.nodes[n].size[0] as f32 - from[0];
             }
-            Event::Touched { at, .. } if self.right_to_left => {
+            Event::Touched { at, .. } | Event::TappedTwice { at, .. } if self.right_to_left => {
                 at[0] = self.nodes[n].size[0] as f32 - at[0];
             }
             Event::Rests { place, .. } => match self.rests(n, *place) {

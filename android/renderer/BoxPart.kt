@@ -11,16 +11,19 @@ import android.graphics.PathEffect
 import android.graphics.Rect
 import android.graphics.Shader
 import android.os.Build
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.PopupMenu
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -522,6 +525,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         releaseTouch()
+        cancelPendingTap()
         screen.unregisterShaderView(this)
         if (shaderTracks != null && !follows.any { it.along == Follow.TIME }) {
             screen.movers.remove(this)
@@ -805,7 +809,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     }
 
     fun hears(bits: Int) {
-        isClickable = bits and TAP != 0
+        hearsTap = bits and TAP != 0
+        hearsTapTwice = bits and TAP_TWICE != 0
+        isClickable = hearsTap || hearsTapTwice
+        if (!hearsTapTwice) cancelPendingTap()
         hearsLong = bits and LONG != 0
         hearsTouch = bits and TOUCH != 0
         if (!hearsTouch) releaseTouch()
@@ -833,6 +840,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             isContextClickable = isLongClickable
             stopTab()
         }
+    var hearsTap = false
+        private set
+    var hearsTapTwice = false
+        private set
     var hearsLong = false
         private set
 
@@ -878,7 +889,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     /** A slider under the keyboard. Enter and the space bar are Android's own, as is going from part to part. */
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         val menu = code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_F10 && event.isShiftPressed ||
-            !isClickable && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_SPACE)
+            !hearsTap && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_SPACE)
         if (menu && (hearsLong && performLongClick() || showOffers())) return true
         val way = when (code) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> 1
@@ -927,6 +938,19 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun shouldDelayChildPressedState() = false
 
+    private fun sendTap(x: Float, y: Float) {
+        // A tap outside a scroll can cover its screen too.
+        for (scroll in screen.moved) scroll.tell()
+        screen.moved.clear()
+        for (scroll in screen.scrolled) scroll.tell()
+        node?.let { screen.events.tap(it, x, y) }
+    }
+
+    private fun cancelPendingTap() {
+        firstTapAt = 0L
+        pendingTap?.let(::removeCallbacks)
+    }
+
     override fun performClick(): Boolean {
         // Android also calls this for a part with only a `hold`. The tap belongs to the one around it, if that takes any.
         if (!isClickable) return hearsLong && tapAround()
@@ -934,13 +958,36 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         // Android does this only for a listener.
         playSoundEffect(SoundEffectConstants.CLICK)
         // A keyboard and a screen reader tap in the middle.
-        val (x, y) = if (tapped) tapX to tapY else width / 2f to height / 2f
+        val fromFinger = tapped
+        val x = if (fromFinger) tapX else width / 2f
+        val y = if (fromFinger) tapY else height / 2f
         tapped = false
-        // A tap outside a scroll can cover its screen too.
-        for (scroll in screen.moved) scroll.tell()
-        screen.moved.clear()
-        for (scroll in screen.scrolled) scroll.tell()
-        node?.let { screen.events.tap(it, x, y) }
+        if (!hearsTapTwice || !fromFinger) {
+            if (hearsTap) sendTap(x, y)
+            return true
+        }
+        val now = SystemClock.uptimeMillis()
+        val timeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+        val slop = ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat()
+        if (firstTapAt != 0L && now - firstTapAt <= timeout && hypot(x - firstTapX, y - firstTapY) <= slop) {
+            cancelPendingTap()
+            for (scroll in screen.moved) scroll.tell()
+            screen.moved.clear()
+            for (scroll in screen.scrolled) scroll.tell()
+            node?.let { screen.events.tappedTwice(it, x, y) }
+        } else {
+            cancelPendingTap()
+            firstTapAt = now
+            firstTapX = x
+            firstTapY = y
+            if (hearsTap) {
+                val task = pendingTap ?: Runnable {
+                    firstTapAt = 0L
+                    if (hearsTap) sendTap(firstTapX, firstTapY)
+                }.also { pendingTap = it }
+                postDelayed(task, timeout)
+            }
+        }
         return true
     }
 
@@ -948,6 +995,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private var tapped = false
     private var tapX = 0f
     private var tapY = 0f
+    private var pendingTap: Runnable? = null
+    private var firstTapAt = 0L
+    private var firstTapX = 0f
+    private var firstTapY = 0f
 
     override fun performLongClick(): Boolean {
         if (!hearsLong && offers.isEmpty()) return super.performLongClick().also { tipShown = it }
@@ -1004,6 +1055,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun reset() {
         releaseTouch()
+        cancelPendingTap()
         flight?.cancel()
         flight = null
         effects?.clear()

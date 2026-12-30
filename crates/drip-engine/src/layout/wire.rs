@@ -1344,6 +1344,11 @@ pub enum Event {
         down: bool,
         at: [f32; 2],
     },
+    /// Two taps in a row on the box.
+    TappedTwice {
+        node: u32,
+        at: [f32; 2],
+    },
     /// A screen capture finished with a file path (`ok: true`) or an error message (`ok: false`).
     Captured {
         token: u32,
@@ -1466,6 +1471,10 @@ impl Event {
             22 => Event::Touched {
                 node: Wire::get(r)?,
                 down: Wire::get(r)?,
+                at: Wire::get(r)?,
+            },
+            23 => Event::TappedTwice {
+                node: Wire::get(r)?,
                 at: Wire::get(r)?,
             },
             26 => {

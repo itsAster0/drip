@@ -1058,6 +1058,7 @@ fn said(name: &str) -> &str {
         "stands" => "has turned to its page:",
         "selected" => "moves the cursor in",
         "touched" => "a finger touches",
+        "tapped_twice" => "tapped twice",
         "captured" => "a picture was captured",
         name => name,
     }

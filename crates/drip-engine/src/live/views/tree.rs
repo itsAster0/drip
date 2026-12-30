@@ -1428,6 +1428,7 @@ impl Views {
             Means::Action,
             Means::Hold,
             Means::Touch,
+            Means::TapTwice,
         ];
         let taps = of_node.filter(move |it| !others.contains(&self.means_of(it.1, it.2)));
         taps.map(|it| (it.1, it.2))
@@ -1438,6 +1439,13 @@ impl Views {
         let of_node = self.hears.iter().filter(move |it| it.0 == node);
         let touches = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Touch);
         touches.map(|it| (it.1, it.2))
+    }
+
+    /// Each line that hears two taps in a row on this node.
+    pub(super) fn tap_twice_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
+        let of_node = self.hears.iter().filter(move |it| it.0 == node);
+        let twice = of_node.filter(|it| self.means_of(it.1, it.2) == Means::TapTwice);
+        twice.map(|it| (it.1, it.2))
     }
 
     /// Each line that hears a long press on this node.
@@ -1508,6 +1516,7 @@ impl Views {
                 Means::Swipe => hears::DRAG_DOWN | hears::AFTER_SCROLLS,
                 Means::Hold => hears::LONG,
                 Means::Touch => hears::TOUCH,
+                Means::TapTwice => hears::TAP_TWICE,
                 // These say what happened without being asked.
                 Means::Pages | Means::Link | Means::Action => 0,
                 _ => hears::TAP,
@@ -1529,15 +1538,28 @@ impl Views {
     /// The lines with what else can be done with this node, in the order in which they are written.
     pub(super) fn actions(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
         let of_node = self.hears.iter().filter(move |it| it.0 == node);
-        let actions = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Action);
+        let actions = of_node
+            .filter(|it| matches!(self.means_of(it.1, it.2), Means::Action | Means::TapTwice));
         actions.map(|it| (it.1, it.2))
     }
 
     /// Their names, for the renderer.
     pub(super) fn offers(&self, node: Id) -> Vec<String> {
-        let name =
-            |(v, line): (u32, u32)| self.view(v).tale.text(line as usize, told::action::NAME);
-        self.actions(node).map(|it| name(it).to_owned()).collect()
+        self.actions(node)
+            .map(|(v, line)| {
+                let tale = &self.view(v).tale;
+                if self.means_of(v, line) == Means::TapTwice {
+                    let label = tale.text(line as usize, told::tap_twice::ABOUT);
+                    if label.is_empty() {
+                        "Double tap".to_owned()
+                    } else {
+                        label.to_owned()
+                    }
+                } else {
+                    tale.text(line as usize, told::action::NAME).to_owned()
+                }
+            })
+            .collect()
     }
 
     /// The number of the screen that a view is on, or 0.

@@ -3272,6 +3272,9 @@ fn touch_none(spot: Spot) { return }
 /// Runs when a finger goes down on the part around it (`down`), and once when it leaves (`up`), also when a scroll takes it, the part
 /// leaves the screen, the app goes away or the window loses focus. Never keeps a `tap` or a scroll from working. A disabled part hears nothing.
 pub view touch(down: (Spot) -> nil = touch_none, up: (Spot) -> nil = touch_none) { }
+/// Runs when the part around it is tapped twice in a row: `tap_twice { spot => zoomed = !zoomed }`.
+/// Only a part that has this waits with its single `tap`, by Android's double-tap time. A screen reader gets it as an action named `about`.
+pub view tap_twice(about: text = tr("Double tap"), run: (Spot) -> nil) { }
 /// What a long press on the part around it does, such as `hold { picked = stop.id }`. The tap doesn't come as well. A screen reader offers it as a long
 /// press. For more than one thing, take `action`: Android shows its menu for the same finger, so a part has only one of the two.
 pub view hold(run: () -> nil) { }

@@ -1975,8 +1975,16 @@ impl Checker<'_> {
                     && let Target::Decl(to) = call.to
                     && matches!(self.decls[to].kind, DeclKind::View(_))
                     && !(self.decls[to].file == self.language
-                        && ["tap", "tap_at", "touch", "hold", "says", "action"]
-                            .contains(&&*self.decls[to].name))
+                        && [
+                            "tap",
+                            "tap_at",
+                            "touch",
+                            "tap_twice",
+                            "hold",
+                            "says",
+                            "action",
+                        ]
+                        .contains(&&*self.decls[to].name))
                 {
                     found.push((decl.file, value.span, self.decls[to].name.clone()));
                 }
@@ -2123,7 +2131,10 @@ impl Checker<'_> {
                 }
                 each_direct(Part::Expr(inside), &mut |call, span| {
                     if let Target::Decl(to) = call.to
-                        && own(to, &["tap", "tap_at", "touch", "hold", "action"])
+                        && own(
+                            to,
+                            &["tap", "tap_at", "touch", "tap_twice", "hold", "action"],
+                        )
                     {
                         found.push((decl.file, span, self.decls[to].name.clone()));
                     }

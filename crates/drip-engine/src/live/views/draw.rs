@@ -660,6 +660,7 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Passed { node, which, past }) => self.passed(out, node, which, past),
             Some(Event::Captured { token, ok, text }) => self.captured(out, token, ok, text),
             Some(Event::Touched { node, down, at }) => self.touched(out, node, down, at),
+            Some(Event::TappedTwice { node, at }) => self.tapped_twice(out, node, at),
             Some(Event::Window(window)) => {
                 let size = [window.width, window.height];
                 if size != self.views.last_window {
@@ -711,10 +712,23 @@ impl<I: Interpreter + Draws> Live<I> {
         if self.is_busy(node) {
             return;
         }
-        let start = self.vm.name(CALL);
         let task = line.and_then(|(v, line)| {
-            let function = self.views.means_of(v, line).function();
-            self.call_at(out, (v, line), function, start, Vec::new(), false)
+            let means = self.views.means_of(v, line);
+            if means == Means::TapTwice {
+                let tree = self.views.tree.as_ref().expect("it's there between frames");
+                let size = tree.size(node).unwrap_or([1, 1]);
+                let spot = self.spot_of(node, [size[0] as f32 / 2.0, size[1] as f32 / 2.0]);
+                let start = self
+                    .views
+                    .view(v)
+                    .tale
+                    .start(line as usize, told::tap_twice::START)?;
+                let inputs = vec![Value::Record(spot.map(Value::Num).to_vec())];
+                self.call_at(out, (v, line), told::tap_twice::RUN, start, inputs, false)
+            } else {
+                let start = self.vm.name(CALL);
+                self.call_at(out, (v, line), means.function(), start, Vec::new(), false)
+            }
         });
         self.views.busy.extend(task.map(|task| (node, task)));
         self.settle(out);
@@ -761,6 +775,31 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             let start = self.vm.name(CALL);
             let task = self.call_at(out, place, told::hold::RUN, start, Vec::new(), false);
+            self.views.busy.extend(task.map(|task| (node, task)));
+        }
+        self.settle(out);
+    }
+
+    /// Two taps in a row on a part. Takes no second one while it still runs.
+    fn tapped_twice(&mut self, out: &mut impl Outside, node: Id, at: [f32; 2]) {
+        if self.is_busy(node) {
+            return;
+        }
+        let spot = self.spot_of(node, at);
+        for at in 0.. {
+            let Some((v, line)) = self.views.tap_twice_by(node).nth(at) else {
+                break;
+            };
+            let Some(start) = self
+                .views
+                .view(v)
+                .tale
+                .start(line as usize, told::tap_twice::START)
+            else {
+                continue;
+            };
+            let inputs = vec![Value::Record(spot.map(Value::Num).to_vec())];
+            let task = self.call_at(out, (v, line), told::tap_twice::RUN, start, inputs, false);
             self.views.busy.extend(task.map(|task| (node, task)));
         }
         self.settle(out);
@@ -2164,6 +2203,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     Means::Tap
                         | Means::TapAt
                         | Means::Touch
+                        | Means::TapTwice
                         | Means::Hold
                         | Means::Drag
                         | Means::Action
@@ -2201,6 +2241,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Tap
                 | Means::TapAt
                 | Means::Touch
+                | Means::TapTwice
                 | Means::Hold
                 | Means::Drag
                 | Means::Swipe
@@ -2247,6 +2288,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     | Means::Tap
                     | Means::TapAt
                     | Means::Touch
+                    | Means::TapTwice
                     | Means::Hold
                     | Means::Drag
                     | Means::Action
@@ -2321,7 +2363,7 @@ impl<I: Interpreter + Draws> Live<I> {
         views.sort_hears(v);
         let mut at = 0;
         while let Some(&(node, of, line)) = views.hears.get(at) {
-            if of == v && views.means_of(v, line) == Means::Action {
+            if of == v && matches!(views.means_of(v, line), Means::Action | Means::TapTwice) {
                 let _ = tree.set_offers(node, views.offers(node));
             }
             at += 1;

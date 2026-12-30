@@ -57,7 +57,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 23] = [
+pub const EVENTS: [Shape; 24] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffffff"),
@@ -82,6 +82,7 @@ pub const EVENTS: [Shape; 23] = [
     event(20, "stands", true, "h"),
     event(SELECTED, "selected", true, "iii"),
     event(22, "touched", true, "bff"),
+    event(23, "tapped_twice", true, "ff"),
     event(CAPTURED, "captured", false, "ib"),
 ];
 

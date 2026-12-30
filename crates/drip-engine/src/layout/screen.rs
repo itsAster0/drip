@@ -338,7 +338,7 @@ impl Screen {
             change::HEARS => {
                 let node = self.node(r, &[])?;
                 let able = match node.part {
-                    1 | 8 => !hears::SCROLLING & 127,
+                    1 | 8 => hears::BOX,
                     6 => hears::SCROLLING,
                     _ => 0,
                 };

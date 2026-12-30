@@ -188,6 +188,8 @@ enum Means {
     TapAt,
     /// Finger down and up on the part around it.
     Touch,
+    /// Two taps in a row on the part around it.
+    TapTwice,
     /// A long press on the part around it.
     Hold,
     /// What the part around it is.
@@ -278,7 +280,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 77] = {
+const MEANS: [(&str, Means); 78] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -312,6 +314,7 @@ const MEANS: [(&str, Means); 77] = {
         ("draw.tap", Means::Tap),
         ("draw.tap_at", Means::TapAt),
         ("draw.touch", Means::Touch),
+        ("draw.tap_twice", Means::TapTwice),
         ("draw.hold", Means::Hold),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),

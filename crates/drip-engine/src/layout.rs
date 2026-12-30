@@ -66,6 +66,10 @@ pub mod hears {
     pub const AFTER_SCROLLS: u16 = 32;
     /// Finger down and up on a box.
     pub const TOUCH: u16 = 64;
+    /// Two taps in a row on a box.
+    pub const TAP_TWICE: u16 = 128;
+    /// Everything a box or holder can hear.
+    pub const BOX: u16 = TAP | LONG | DRAG_ACROSS | DRAG_DOWN | AFTER_SCROLLS | TOUCH | TAP_TWICE;
 }
 
 /// Answers of `measure` that are remembered: this many, and as many older ones.
@@ -1458,7 +1462,7 @@ impl Tree {
         let able = match self.nodes[n].kind {
             None => 0,
             Some(Kind::Scroll { .. }) => hears::SCROLLING,
-            Some(_) => !hears::SCROLLING & 127,
+            Some(_) => hears::BOX,
         };
         if bits & !able != 0 {
             return Err(Refused::OtherPart);

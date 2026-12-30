@@ -218,6 +218,7 @@ fn show_hears(node: &Shown, f: &mut Formatter) -> Result {
         (hears::SCROLLING, "scrolling"),
         (hears::AFTER_SCROLLS, "after_scrolls"),
         (hears::TOUCH, "touch"),
+        (hears::TAP_TWICE, "tap_twice"),
     ];
     let heard: Vec<&str> = names
         .iter()

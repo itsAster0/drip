@@ -810,6 +810,7 @@ screen Home() {
               tap { count += 1 }
               tap_at { spot => msg = "{spot.x}" }
               touch(down: spot => { msg = "{spot.x}" }, up: spot => { msg = "{spot.y}" })
+              tap_twice { spot => msg = "{spot.x}" }
               action("Act") { count += 1 }
               text("hello")
               counting(count)

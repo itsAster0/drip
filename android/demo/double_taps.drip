@@ -1,0 +1,25 @@
+state plain_taps = 0
+state both_taps = 0
+state both_twice = 0
+state only_twice = 0
+
+screen Home() {
+  column(pad: 16, gap: 12, height: .fill) {
+    text("p={plain_taps} s={both_taps} d={both_twice} o={only_twice}")
+    box(width: .fill, height: 90, fill: .card) {
+      tap { plain_taps += 1 }
+      text("PlainTap")
+    }
+    box(width: .fill, height: 90, fill: .card) {
+      tap { both_taps += 1 }
+      tap_twice(about: "Zoom card") { _ => both_twice += 1 }
+      text("BothTaps")
+    }
+    box(width: .fill, height: 90, fill: .card) {
+      tap_twice { _ => only_twice += 1 }
+      text("OnlyTwice")
+    }
+  }
+}
+
+fn main() { go(Home()) }
