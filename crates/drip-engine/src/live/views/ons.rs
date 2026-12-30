@@ -39,7 +39,7 @@ const _: () = assert!(on_open::START == on_drag::START && on_open::RUN == on_dra
 /// A finger that trembles turns nothing. In units.
 const TURN: f64 = 24.0;
 /// Largest reported drag speed, in units a second.
-const MAX_SPEED: f64 = 50_000.0;
+const MOST_SPEED: f64 = 50_000.0;
 /// Which way a `drag` follows the finger.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Axis {
@@ -519,18 +519,18 @@ impl<I: Interpreter + Draws> Live<I> {
             _ => by.map(|it| f64::from(it) / unit),
         };
         let from_units = from.map(|it| {
-            let v = f64::from(it) / unit;
-            if v.is_finite() {
-                v.clamp(-1e6, 1e6)
+            let value = f64::from(it) / unit;
+            if value.is_finite() {
+                value.clamp(-1e6, 1e6)
             } else {
                 0.0
             }
         });
         let speed_units = if state == DragState::Ends {
             speed.map(|it| {
-                let v = f64::from(it) / unit;
-                if v.is_finite() {
-                    v.clamp(-MAX_SPEED, MAX_SPEED)
+                let value = f64::from(it) / unit;
+                if value.is_finite() {
+                    value.clamp(-MOST_SPEED, MOST_SPEED)
                 } else {
                     0.0
                 }
@@ -565,7 +565,7 @@ impl<I: Interpreter + Draws> Live<I> {
             .filter(|it| it.way == chosen || it.way == Axis::Both)
         {
             let ([x, y], far) = drag.way.project(by);
-            let ([sx, sy], _) = drag.way.project(speed_units);
+            let ([speed_x, speed_y], _) = drag.way.project(speed_units);
             let (old, _) = drag.way.project(prev);
             let moved = old != [x, y];
             let live_record = Value::Record(
@@ -582,9 +582,18 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             if ends && drag.rests.is_empty() {
                 let end_record = Value::Record(
-                    [x, y, width, height, from_units[0], from_units[1], sx, sy]
-                        .map(Value::Num)
-                        .to_vec(),
+                    [
+                        x,
+                        y,
+                        width,
+                        height,
+                        from_units[0],
+                        from_units[1],
+                        speed_x,
+                        speed_y,
+                    ]
+                    .map(Value::Num)
+                    .to_vec(),
                 );
                 let end_value = [end_record, Value::Num(far)];
                 self.tell_drag(out, &drag, ENDED, &end_value);
@@ -611,9 +620,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.views.let_go.push(node);
             }
             let [x, y] = drag.way.rested(at);
-            let ([sx, sy], _) = drag.way.project(speed);
+            let ([speed_x, speed_y], _) = drag.way.project(speed);
             let record = Value::Record(
-                [x, y, width, height, from[0], from[1], sx, sy]
+                [x, y, width, height, from[0], from[1], speed_x, speed_y]
                     .map(Value::Num)
                     .to_vec(),
             );

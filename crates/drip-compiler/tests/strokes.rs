@@ -168,7 +168,7 @@ fn main() { go(Home()) }
     );
 
     let mut mirrored = Phone::new(source, true);
-    let rtl_pad = mirrored
+    let mirrored_pad = mirrored
         .window
         .screen
         .nodes
@@ -176,7 +176,7 @@ fn main() { go(Home()) }
         .find(|(_, node)| node.hears & hears::STROKES != 0)
         .map(|(&id, _)| id)
         .expect("expected RTL box hearing strokes");
-    mirrored.send_strokes(rtl_pad, &sample);
+    mirrored.send_strokes(mirrored_pad, &sample);
     assert!(
         mirrored.has("n=2 a=190,20,5,0 b=160,50,12"),
         "unexpected RTL summary:\n{}",

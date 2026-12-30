@@ -463,14 +463,14 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     internal val canMove get() = range > 0 || hasNestedScrollingParent()
 
-    /** Whether this scroll (or one inside it) can still move in the direction of a finger delta [delta]. */
-    internal fun canMove(delta: Float): Boolean {
-        val minOffset = if (places.isNotEmpty()) Math.round(places.first()).coerceIn(0, range) else 0
-        val maxOffset = if (places.isNotEmpty()) Math.round(places.last()).coerceIn(0, range) else range
-        val selfCan = maxOffset > minOffset && (if (delta < 0f) offset < maxOffset else offset > minOffset)
+    /** Whether this scroll (or one inside it) can still move in the direction of a finger move [by]. */
+    internal fun canMove(by: Float): Boolean {
+        val leastOffset = if (places.isNotEmpty()) Math.round(places.first()).coerceIn(0, range) else 0
+        val mostOffset = if (places.isNotEmpty()) Math.round(places.last()).coerceIn(0, range) else range
+        val selfCan = mostOffset > leastOffset && (if (by < 0f) offset < mostOffset else offset > leastOffset)
         if (selfCan) return true
         val inner = askedScroll
-        return asked && (inner == null || inner.canMove(delta))
+        return asked && (inner == null || inner.canMove(by))
     }
 
     /** Whether anything else on this touch path handles the perpendicular direction. */

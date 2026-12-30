@@ -21,8 +21,8 @@ internal val dragInfoTests: List<Pair<String, World.() -> Unit>> = listOf(
     "drags: origin and speed work on fast fling and still release" to {
         val pad = pad()
         val (left, top, size) = main {
-            val loc = IntArray(2).also(pad::getLocationOnScreen)
-            Triple(loc[0], loc[1], pad.width)
+            val place = IntArray(2).also(pad::getLocationOnScreen)
+            Triple(place[0], place[1], pad.width)
         }
         val startX = left + size / 4
         val startY = top + size / 3
@@ -45,16 +45,16 @@ internal val dragInfoTests: List<Pair<String, World.() -> Unit>> = listOf(
         move(startX, startY, startX + 220, startY + 160, steps = 8, rest = true)
         up(startX + 220, startY + 160)
         until("still release speed is zero (words=${main { renderer.view.words() }})") {
-            val e = parseDrag("e:", renderer.view.words())
-            e != null && e[2] == 0 && e[3] == 0
+            val ended = parseDrag("e:", renderer.view.words())
+            ended != null && ended[2] == 0 && ended[3] == 0
         }
     },
 
     "drags, mirrored: origin and speed mirror in right-to-left" to {
         val pad = pad()
         val (left, top, size) = main {
-            val loc = IntArray(2).also(pad::getLocationOnScreen)
-            Triple(loc[0], loc[1], pad.width)
+            val place = IntArray(2).also(pad::getLocationOnScreen)
+            Triple(place[0], place[1], pad.width)
         }
         // Start near the physical left (25% from left = 75% from RTL reading start, i.e. ~180 units of 240).
         val startX = left + size / 4

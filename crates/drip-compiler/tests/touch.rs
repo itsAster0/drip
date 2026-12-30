@@ -201,9 +201,9 @@ screen Home() {
 fn main() { go(Home()) }
 "#,
     );
-    let mut rtl = Window::begins();
-    rtl[39] = 1;
-    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    let mut mirrored = Window::begins();
+    mirrored[39] = 1;
+    phone.live.deliver(&mut phone.said, &mirrored).unwrap();
     phone.draw();
     let pad = phone
         .window

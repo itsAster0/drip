@@ -7,42 +7,42 @@ import kotlin.math.sin
 private fun Writer.box(parent: Int, node: Int, index: Int, x: Int, y: Int, width: Int, height: Int, colour: Long) =
     make(node, Writer.BOX).put(parent, node, index).look(node, Skin(fill = Ink.of(colour))).place(node, x, y, width, height)
 
-private fun World.swipeFrom(startX: Int, startY: Int, dx: Int, dy: Int, steps: Int = 12) {
+private fun World.swipeFrom(startX: Int, startY: Int, byX: Int, byY: Int, steps: Int = 12) {
     down(startX, startY)
-    for (i in 1..steps) {
-        val x = startX + dx * i / steps
-        val y = startY + dy * i / steps
+    for (step in 1..steps) {
+        val x = startX + byX * step / steps
+        val y = startY + byY * step / steps
         move(x, y, x, y, steps = 1, rest = false)
     }
-    up(startX + dx, startY + dy)
+    up(startX + byX, startY + byY)
     settle()
 }
 
-private fun World.curvedSwipe(startX: Int, startY: Int, midX: Int, midY: Int, endX: Int, endY: Int) {
+private fun World.curvedSwipe(startX: Int, startY: Int, middleX: Int, middleY: Int, endX: Int, endY: Int) {
     down(startX, startY)
-    move(startX, startY, midX, midY, steps = 6, rest = false)
-    move(midX, midY, endX, endY, steps = 12, rest = true)
+    move(startX, startY, middleX, middleY, steps = 6, rest = false)
+    move(middleX, middleY, endX, endY, steps = 12, rest = true)
     up(endX, endY)
     settle()
 }
 
-private fun World.runNestedSlantCases(rtl: Boolean) {
-    val side = if (rtl) 1 else -1
-    val startX = if (rtl) 220 else 820
+private fun World.runNestedSlantCases(mirrored: Boolean) {
+    val side = if (mirrored) 1 else -1
+    val startX = if (mirrored) 220 else 820
     val startY = 1050
-    fun angle(deg: Double, total: Double = 550.0) {
-        val rad = Math.toRadians(deg)
-        swipeFrom(startX, startY, (side * total * cos(rad)).toInt(), -(total * sin(rad)).toInt())
+    fun angle(degrees: Double, total: Double = 550.0) {
+        val radians = Math.toRadians(degrees)
+        swipeFrom(startX, startY, (side * total * cos(radians)).toInt(), -(total * sin(radians)).toInt())
     }
-    val pagerStart = if (rtl) 1000 else 0
-    val pagerNext = if (rtl) 0 else 1000
+    val pagerStart = if (mirrored) 1000 else 0
+    val pagerNext = if (mirrored) 0 else 1000
 
     fun resetPager(node: Int, scroll: Int = 0) {
         show {
             rest(node, emptyList(), 0)
             if (scroll != 0) scrollTo(scroll, 0, 0, false)
         }
-        show { rest(node, listOf(0f, 1000f), if (rtl) 1 else 0) }
+        show { rest(node, listOf(0f, 1000f), if (mirrored) 1 else 0) }
     }
 
     // 1. scroll in pager: larger share wins, and curved swipes stay locked to the first winner.
@@ -51,7 +51,7 @@ private fun World.runNestedSlantCases(rtl: Boolean) {
         make(2, Writer.SCROLL).put(1, 2, 0).place(2, pagerStart, 0, 1000, 1200).scroll(2, false, 1000, 4000)
         box(2, 3, 0, 0, 0, 1000, 4000, 0xFFFF0000).hears(3, 1)
         box(1, 4, 1, pagerNext, 0, 1000, 1200, 0xFF00FF00).hears(4, 1)
-        rest(1, listOf(0f, 1000f), if (rtl) 1 else 0)
+        rest(1, listOf(0f, 1000f), if (mirrored) 1 else 0)
     }
     angle(35.0)
     until("scroll in pager: 35deg turned pager") { find(1)!!.scrollX == pagerNext }
@@ -79,7 +79,7 @@ private fun World.runNestedSlantCases(rtl: Boolean) {
         make(11, Writer.SCROLL).put(10, 11, 0).place(11, 0, 0, 1000, 1200).scroll(11, true, 2000, 1200)
         box(11, 12, 0, pagerStart, 0, 1000, 1200, 0xFF0000FF).hears(12, 1)
         box(11, 13, 1, pagerNext, 0, 1000, 1200, 0xFF00FF00).hears(13, 1)
-        rest(11, listOf(0f, 1000f), if (rtl) 1 else 0)
+        rest(11, listOf(0f, 1000f), if (mirrored) 1 else 0)
     }
     angle(35.0)
     until("pager in list: 35deg turned pager") { find(11)!!.scrollX == pagerNext }
@@ -125,7 +125,7 @@ private fun World.runNestedSlantCases(rtl: Boolean) {
         make(32, Writer.SCROLL).put(31, 32, 0).place(32, 0, 0, 1000, 1200).scroll(32, false, 1000, 4000)
         box(32, 33, 0, 0, 0, 1000, 4000, 0xFFFF0000).hears(33, 1)
         box(30, 34, 1, pagerNext, 0, 1000, 1200, 0xFF00FF00).hears(34, 1)
-        rest(30, listOf(0f, 1000f), if (rtl) 1 else 0)
+        rest(30, listOf(0f, 1000f), if (mirrored) 1 else 0)
     }
     // 35deg turns pager; neither drag(.Down) nor list moves.
     events.clear()
@@ -171,11 +171,11 @@ private fun World.runNestedSlantCases(rtl: Boolean) {
 
 internal val swipeTests: List<Pair<String, World.() -> Unit>> = listOf(
     "slanted swipes decide once for nested scrolls, pagers and drags" to {
-        runNestedSlantCases(rtl = false)
+        runNestedSlantCases(mirrored = false)
     },
 
     "mirrored: slanted swipes decide once for nested scrolls, pagers and drags" to {
-        runNestedSlantCases(rtl = true)
+        runNestedSlantCases(mirrored = true)
     },
 
     "a slightly slanted start in a plain list still scrolls" to {

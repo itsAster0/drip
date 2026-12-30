@@ -3316,8 +3316,14 @@ fn drag_rests(places: [Rest]) -> [num] {
   var out: [num] = []
   for one in places {
     match one {
-      .Points(at) => { out.push(0.0); out.push(at) }
-      .Part(part) => { out.push(1.0); out.push(part) }
+      .Points(at) => {
+        out.push(0.0)
+        out.push(at)
+      }
+      .Part(part) => {
+        out.push(1.0)
+        out.push(part)
+      }
     }
   }
   return out
