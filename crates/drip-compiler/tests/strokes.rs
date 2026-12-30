@@ -284,3 +284,92 @@ fn main() { go(Home()) }
 "#;
     compile(source).expect("has strokes should compile");
 }
+
+#[test]
+fn two_strokes_in_one_batch_draw_two_separate_lines() {
+    let source = r#"
+state lines: [PathStep] = []
+
+view SketchPad() {
+  box(width: 200, height: 200, fill: .card) {
+    canvas("Sketch pad", width: .fill, height: .fill) { _, _ =>
+      if lines.len == 0 { return [] }
+      return [path(lines, line: .ink, stroke: 3, round: true)]
+    }
+    strokes { points =>
+      var now = lines
+      for point in points {
+        if point.time == 0 {
+          now.push(.Move(point.x, point.y))
+        } else {
+          now.push(.Line(point.x, point.y))
+        }
+      }
+      lines = now
+    }
+  }
+}
+
+screen Home() { SketchPad() }
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(source, false);
+    let pad = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find(|(_, node)| node.hears & hears::STROKES != 0)
+        .map(|(&id, _)| id)
+        .expect("expected SketchPad box hearing strokes");
+    let two_strokes = [
+        StrokePoint {
+            x: 10.0,
+            y: 10.0,
+            force: 0.5,
+            time: 0,
+        },
+        StrokePoint {
+            x: 50.0,
+            y: 10.0,
+            force: 0.5,
+            time: 10,
+        },
+        StrokePoint {
+            x: 10.0,
+            y: 60.0,
+            force: 0.5,
+            time: 0,
+        },
+        StrokePoint {
+            x: 50.0,
+            y: 60.0,
+            force: 0.5,
+            time: 12,
+        },
+    ];
+    phone.send_strokes(pad, &two_strokes);
+    let canvas_shapes = phone
+        .window
+        .screen
+        .nodes
+        .values()
+        .find_map(|node| match &node.content {
+            Some(drip_engine::layout::Content::Canvas(shapes)) => Some(shapes),
+            _ => None,
+        })
+        .expect("expected canvas shapes");
+    assert_eq!(canvas_shapes.len(), 1);
+    let drip_engine::layout::Form::Path(steps) = &canvas_shapes[0].form else {
+        panic!("expected a path shape");
+    };
+    assert_eq!(
+        steps,
+        &vec![
+            drip_engine::layout::Step::Move([10.0, 10.0]),
+            drip_engine::layout::Step::Line([50.0, 10.0]),
+            drip_engine::layout::Step::Move([10.0, 60.0]),
+            drip_engine::layout::Step::Line([50.0, 60.0]),
+        ]
+    );
+}

@@ -3289,11 +3289,13 @@ pub view action(name: text, run: () -> nil) { }
 /// A `private` text doesn't build. A part has only one of `carry`, `hold` or `action`. A screen reader gets a "Copy" action instead.
 pub view carry(words: text) { }
 /// Hears plain text dropped onto the part around it: `takes { words => draft = words }`.
-/// Takes plain text up to 100000 units only, and hears nothing while disabled.
+/// Takes non-empty plain text up to 100000 letters only (never URIs or Intents), and hears nothing while disabled.
 pub view takes(run: (text) -> nil) { }
-/// One place of a finger in a `strokes` batch: `x` and `y` in units from where reading begins and from the top, `force` from 0 to 1, and `time` in milliseconds since the stroke began.
+/// One place of a finger in a `strokes` batch: `x` and `y` in units from where reading begins and from the top, `force` from 0 to 1, and
+/// `time` in milliseconds since the stroke began (`0` at the first point of each new stroke, at least `1` after).
 pub type StrokePoint { x: num, y: num, force: num, time: int }
 /// Collects finger moves over the part around it for drawing on a `canvas`: `box { canvas("Pad", width: .fill, height: 240) { .. }  strokes { points => .. } }`.
+/// `time` is `0` at the first point of each stroke (and at least `1` after), so start a new line whenever `point.time == 0`.
 /// Delivers at most once a frame and takes the finger from scrolls around it. Disabled parts hear nothing.
 pub view strokes(run: ([StrokePoint]) -> nil) { }
 pub enum Way { Across, Down, Both }

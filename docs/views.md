@@ -492,8 +492,8 @@ state, updates and closing work as for any view, and there is little that is new
 | `touch(down: spot => { .. }, up: spot => { .. })` | Fires when a finger goes down on the part around it, and once when it leaves (also when a scroll takes it, the part leaves, the app goes away or the window loses focus). Never keeps a `tap` or a scroll from working. Disabled parts hear nothing. `has touch` guards it |
 | `tap_twice { spot => .. }` | Runs after two taps in a row on the part around it. Only a part that has `tap_twice` delays its single `tap`, by Android's double-tap timeout. A screen reader gets it as an action named `about` (default `tr("Double tap")`). `has tap_twice` guards it |
 | `carry(words)` | Lets a long press drag plain text out of the part around it to this or another app. A `private` text doesn't build. A part has only one of `carry`, `hold` and `action` (E072). A screen reader and a keyboard get a "Copy" action instead, and an app should still offer a button or paste path. `has carry` guards it |
-| `takes { words => .. }` | Hears plain text (at most 100,000 code units) dropped onto the part around it. Disabled parts hear nothing. Because a screen reader or keyboard can't drag between windows, also offer paste or a button. `has takes` guards it |
-| `strokes { points => .. }` | Collects finger moves and their history on the part around it (for example a `box` holding a `canvas`), delivering `[StrokePoint]` with `x`, `y` (in units, mirrored in right-to-left), `force` (0 to 1) and `time` (ms since the stroke began) at most once a frame. Takes the finger from scrolls around it. Queued batches merge up to 256 points, thinning the oldest in between while keeping the first and last. Disabled parts hear nothing. `has strokes` guards it |
+| `takes { words => .. }` | Hears non-empty plain text (at most 100,000 letters, from `item.text` only — never opening URIs or Intents) dropped onto the part around it. Disabled parts hear nothing. Because a screen reader or keyboard can't drag between windows, also offer paste or a button. `has takes` guards it |
+| `strokes { points => .. }` | Collects finger moves and their history on the part around it (for example a `box` holding a `canvas`), delivering `[StrokePoint]` with `x`, `y` (in units, mirrored in right-to-left), `force` (0 to 1) and `time` (`0` at the first point of each new stroke, at least `1` after) at most once a frame. Takes the finger from scrolls around it. Past 256 points a batch thins evenly while keeping every stroke's first and last point. Disabled parts hear nothing. `has strokes` guards it. See [below](#drawing-with-strokes) |
 | `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
 | `on ..` | Its block as a function, and when to call it. Any view can have one |
 
@@ -540,6 +540,34 @@ view SongRow(name: text) {
   two would never come. Beside a `tooltip`, `hold` gets the finger, and the tooltip comes with a mouse and a screen reader.
 - In a test, `press_long("Blue")` does it, with `by:` as for `press`. It isn't called `hold` for the same reason as `press`: that is a part already.
 - `has hold` says whether the build that a user has can do it.
+
+### Drawing with strokes
+
+`time` is `0` at the first point of each stroke and at least `1` for every later point of that stroke. Starting a `.Move` whenever `point.time == 0` draws two separate lines cleanly, even when both strokes arrive in one batch:
+
+```
+state lines: [PathStep] = []
+
+view SketchPad() {
+  box(width: .fill, height: 240, fill: .card) {
+    canvas("Sketch pad", width: .fill, height: .fill) { _, _ =>
+      if lines.len == 0 { return [] }
+      return [path(lines, line: .ink, stroke: 3, round: true)]
+    }
+    strokes { points =>
+      var now = lines
+      for point in points {
+        if point.time == 0 {
+          now.push(.Move(point.x, point.y))
+        } else {
+          now.push(.Line(point.x, point.y))
+        }
+      }
+      lines = now
+    }
+  }
+}
+```
 
 ### `on` in a view
 
