@@ -9,6 +9,7 @@ import android.graphics.Rect
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -423,7 +424,7 @@ internal class CanvasPart(screen: Screen) : Leaf(screen), Mover, Follower {
     private fun syncShaderTracks() {
         val shaders = screen.shaders
         var list: ArrayList<ShaderTrack>? = null
-        if (shaders != null) {
+        if (Build.VERSION.SDK_INT >= 33 && shaders != null) {
             for (i in shapes.indices) {
                 val shape = shapes[i]
                 for (c in 0..1) {

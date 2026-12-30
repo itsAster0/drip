@@ -133,7 +133,14 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             }
             return
         }
-        super.draw(canvas)
+        val paint = if (screen.capturing) effects?.softwareColorPaint() else null
+        if (paint != null) {
+            val saved = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            super.draw(canvas)
+            canvas.restoreToCount(saved)
+        } else {
+            super.draw(canvas)
+        }
     }
 
     internal fun drawSelfForSnapshot(canvas: Canvas) {
@@ -530,12 +537,14 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private fun syncShaderTracks() {
         val fillRaw = toColours[Look.FILL]
         val list = ArrayList<ShaderTrack>(0)
-        if (Colours.isShader(fillRaw)) {
-            screen.shaders?.paint(Colours.index(fillRaw))?.uniforms?.forEach {
-                if (it is ShaderUniform.TrackVal) list += it.track
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (Colours.isShader(fillRaw)) {
+                screen.shaders?.paint(Colours.index(fillRaw))?.uniforms?.forEach {
+                    if (it is ShaderUniform.TrackVal) list += it.track
+                }
             }
+            effects?.collectShaderTracks(list)
         }
-        effects?.collectShaderTracks(list)
         if (list.isEmpty()) {
             if (shaderTracks != null) {
                 shaderTracks?.clear(this)

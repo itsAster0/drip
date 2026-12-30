@@ -206,7 +206,7 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
         return combined
     }
 
-    private fun softwareColorPaint(): Paint? {
+    internal fun softwareColorPaint(): Paint? {
         val combined = combinedColorMatrix() ?: return null
         val paint = layerPaint ?: Paint().also { layerPaint = it }
         paint.colorFilter = ColorMatrixColorFilter(combined)
