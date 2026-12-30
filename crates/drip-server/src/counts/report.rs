@@ -36,7 +36,10 @@ impl ReleasePhones {
         }
         if self.recent == 0 {
             let about = if self.total_estimate { "about " } else { "" };
-            return format!("0 phones today ({about}{} total)", grouped(self.total));
+            return format!(
+                "0 phones on the last day ({about}{} in all)",
+                grouped(self.total)
+            );
         }
         let about = if self.recent_estimate || self.total_estimate {
             "about "
@@ -45,7 +48,7 @@ impl ReleasePhones {
         };
         let plural = if self.recent == 1 { "" } else { "s" };
         format!(
-            "{about}{} phone{plural} ({}% today, {} total)",
+            "{about}{} phone{plural} on the last day ({}%, {} in all)",
             grouped(self.recent),
             self.share,
             grouped(self.total)

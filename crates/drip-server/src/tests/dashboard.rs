@@ -1308,9 +1308,9 @@ fn counts_page_shows_per_release_phones_share_and_14_day_table() {
     // Releases table shows per-release phones, today share, total, and inline bar SVG.
     for fragment in [
         "<th scope=\"col\">Phones</th>",
-        "3 phones (75% today, 3 total)",
-        "2 phones (50% today, 2 total)",
-        "0 phones today (3 total)",
+        "3 phones on the last day (75%, 3 in all)",
+        "2 phones on the last day (50%, 2 in all)",
+        "0 phones on the last day (3 in all)",
         "<svg class=\"bar\"",
         "width=\"75\"",
         "width=\"50\"",
@@ -1326,9 +1326,18 @@ fn counts_page_shows_per_release_phones_share_and_14_day_table() {
     // `GET /api/in.example/counts` (`drip counts`) also includes per-release phone lines.
     let (status, text) = r.text("GET /api/in.example/counts", &r.owner(), b"");
     assert_eq!(status, 200);
-    assert!(text.contains("3 phones (75% today, 3 total)"), "{text}");
-    assert!(text.contains("2 phones (50% today, 2 total)"), "{text}");
-    assert!(text.contains("0 phones today (3 total)"), "{text}");
+    assert!(
+        text.contains("3 phones on the last day (75%, 3 in all)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("2 phones on the last day (50%, 2 in all)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("0 phones on the last day (3 in all)"),
+        "{text}"
+    );
 }
 
 #[test]

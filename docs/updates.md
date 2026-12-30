@@ -775,7 +775,8 @@ server-rendered HTML.
       (last reported UTC day, plus `day_releases: BTreeMap<String, BTreeMap<u64, u64>>` for the last 14 UTC days).
     - Expose `phones` (last day and total) and `%` share of last-day reporting phones per release in `Report::rows()` and `Report::text()`.
   - In `crates/drip-server/src/dashboard/counts.rs`:
-    - Add a **Phones** column to the **Releases** table showing `"about 1,240 phones (62% today, 1,890 total)"` with an accessible server-rendered
+    - Add a **Phones** column to the **Releases** table showing `"about 1,240 phones on the last day (62%, 1,890 in all)"` with an
+      accessible server-rendered
       inline `<svg class="bar">` (same CSP-safe pattern as `dashboard.rs:787`, zero JS).
     - Add a **Releases by day (last 14 days)** section with a server-rendered stacked `<svg>` chart and HTML table beneath it, noting plainly that a
       phone which updates during a day counts in both releases for that day.
