@@ -5336,5 +5336,8 @@ fn widest_word_joins_styled_pieces_and_splits_at_pictures() {
     let joined_w = i32::from_le_bytes(raw[0..4].try_into().unwrap());
     let pic_w = i32::from_le_bytes(raw[12..16].try_into().unwrap());
     assert_eq!(joined_w, 120, "un + believable = 12 * 10");
-    assert_eq!(pic_w, 50, "max(hi=20, pic=40, there=50) = 50, not hithere=70");
+    assert_eq!(
+        pic_w, 50,
+        "max(hi=20, pic=40, there=50) = 50, not hithere=70"
+    );
 }
