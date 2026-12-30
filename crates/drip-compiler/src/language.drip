@@ -2839,6 +2839,9 @@ pub view says(role: Role, label: text = "", value: text = "", on: bool = false, 
 pub view above(close: () -> nil, beside: bool = false, shade: num = 0.4, body: view) { }
 /// What is inside goes on behind the bars of the phone and the keyboard, and keeps clear of them by itself with `edges()`.
 pub view behind_bars(body: view) { }
+/// Keeps all of the part around this line above the keyboard while a field in it has the focus, and not only the field.
+/// When the part is taller than the room that is left, the field with the cursor counts more.
+pub view in_sight() { }
 // Android's own tooltip for the part around it.
 view tip(about: text) { }
 // A finger that moves across the part around it changes the value. How far it went counts and not where it began, so a touch alone

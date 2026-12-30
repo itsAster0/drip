@@ -1416,6 +1416,7 @@ impl Views {
         self.says.retain(|it| it.1 != v);
         self.tips.retain(|it| it.1 != v);
         self.carries.retain(|it| it.1 != v);
+        self.in_sights.retain(|it| it.1 != v);
         self.slips.retain(|it| it.1 != v);
         any
     }

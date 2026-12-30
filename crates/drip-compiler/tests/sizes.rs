@@ -378,3 +378,103 @@ fn main() { open(Home()) }
     assert!(phone.window.shows("ok behind"));
     assert!(!phone.window.shows("no behind"));
 }
+
+#[test]
+fn in_sight_keeps_whole_part_above_keyboard_and_prefers_field_when_taller() {
+    let win = window_with_edges(400, 800, 1.0, [0, 0, 0, 0], 0, false);
+    let mut phone = Phone::with(
+        r#"
+screen Home() {
+  state name = ""
+  scroll(width: .fill, height: .fill) {
+    column(width: .fill) {
+      box(height: 360) { text("Top") }
+      column(width: .fill) {
+        in_sight()
+        input(name, hint: "Name") { value => name = value }
+        box(height: 120) { text("Submit below") }
+      }
+      box(height: 300) { text("Bottom") }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &win,
+    );
+    // Focus the field, then open a 350px keyboard (450px left above it).
+    let field = phone.window.field("Name", |_| None).expect("field");
+    let mut focus = vec![7u8];
+    focus.extend(field.to_le_bytes());
+    focus.push(1);
+    phone.live.deliver(&mut phone.said, &focus).unwrap();
+    let with_keyboard = window_with_edges(400, 800, 1.0, [0, 0, 0, 0], 350, false);
+    phone.live.deliver(&mut phone.said, &with_keyboard).unwrap();
+    phone.present();
+
+    // The whole column (input + 120px Submit below) must be above y = 450.
+    let submit = phone.text_place("Submit below");
+    assert!(
+        submit[1] + submit[3] <= 450,
+        "expected Submit below above keyboard (450), got {submit:?}"
+    );
+    let field_place = phone.place(field);
+    assert!(
+        field_place[1] >= 0 && field_place[1] + field_place[3] <= 450,
+        "expected field in sight above keyboard, got {field_place:?}"
+    );
+
+    // Now test a part taller than the room left: the field itself counts more.
+    let mut tall = Phone::with(
+        r#"
+screen Home() {
+  state note = ""
+  scroll(width: .fill, height: .fill) {
+    column(width: .fill) {
+      column(width: .fill) {
+        in_sight()
+        box(height: 500) { text("Tall header") }
+        input(note, hint: "Note") { value => note = value }
+        box(height: 500) { text("Tall footer") }
+      }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &win,
+    );
+    let note_field = tall.window.field("Note", |_| None).expect("note field");
+    let mut focus_note = vec![7u8];
+    focus_note.extend(note_field.to_le_bytes());
+    focus_note.push(1);
+    tall.live.deliver(&mut tall.said, &focus_note).unwrap();
+    tall.live.deliver(&mut tall.said, &with_keyboard).unwrap();
+    tall.present();
+    let note_place = tall.place(note_field);
+    assert!(
+        note_place[1] >= 0 && note_place[1] + note_place[3] <= 450,
+        "when part is taller than remaining room, field stays in sight: {note_place:?}"
+    );
+}
+
+#[test]
+fn has_in_sight_compiles_and_is_true() {
+    let phone = Phone::new(
+        r#"
+screen Home() {
+  column {
+    if has in_sight {
+      in_sight()
+      text("has in_sight")
+    } else {
+      text("no in_sight")
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.window.shows("has in_sight"));
+    assert!(!phone.window.shows("no in_sight"));
+}

@@ -247,6 +247,8 @@ enum Means {
     DisplaySize,
     /// Content inside goes behind the phone's bars and keyboard.
     BehindBars,
+    /// Keeps the enclosing part above the keyboard while a field inside has the focus.
+    InSight,
     Nothing,
 }
 
@@ -289,7 +291,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 82] = {
+const MEANS: [(&str, Means); 83] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -303,6 +305,7 @@ const MEANS: [(&str, Means); 82] = {
         ("draw.dressed", Means::Dressed),
         ("draw.above", Means::Above),
         ("draw.behind_bars", Means::BehindBars),
+        ("draw.in_sight", Means::InSight),
         ("draw.text", Means::Text),
         ("draw.paragraph", Means::Paragraph),
         ("draw.link", Means::Link),
@@ -758,6 +761,10 @@ pub struct Views {
     says: Vec<(Id, u32)>,
     /// The parts that a `tooltip` is about, each with the view that says so and its line
     tips: Vec<(Id, u32, u32)>,
+    /// The parts marked with `in_sight()`, each with the view that told it.
+    in_sights: Vec<(Id, u32)>,
+    /// Last focus and part bounds already scrolled into sight, so manual scrolling isn't undone.
+    in_sight_seen: Option<(Id, Id, i32, i32, i32, i32)>,
     /// The nodes that have one, which can be a button inside of such a part
     tipped: Vec<Id>,
     /// The parts that `carry` text out on a long press, each with the view that says so and its line.
@@ -913,6 +920,8 @@ impl Views {
             tipped: Vec::new(),
             carries: Vec::new(),
             carried: Vec::new(),
+            in_sights: Vec::new(),
+            in_sight_seen: None,
             slips: Vec::new(),
             slipping: Vec::new(),
             slip_shows: Vec::new(),

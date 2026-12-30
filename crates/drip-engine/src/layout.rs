@@ -1952,6 +1952,14 @@ impl Tree {
         matches!(self.nodes[n].kind, Some(Kind::Scroll { .. })).then_some(self.nodes[n].inside)
     }
 
+    /// Top and bottom padding of a scroll in pixels, including bars and keyboard when clear.
+    pub fn scroll_pads_y(&self, scroll: Id) -> [i32; 2] {
+        let Ok(n) = self.known(scroll) else {
+            return [0, 0];
+        };
+        self.pads(n, Y).map(|side| side as i32)
+    }
+
     /// Converts logical reading-start scroll coordinates to physical `[x, y]` for the renderer.
     pub fn physical_scroll(&self, id: Id, logical: [i32; 2]) -> [i32; 2] {
         let Ok(n) = self.known(id) else {

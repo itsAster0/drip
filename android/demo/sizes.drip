@@ -1,3 +1,18 @@
+screen InSightScreen() {
+  state answer = ""
+  scroll(width: .fill, height: .fill) {
+    column(width: .fill, pad: 12, gap: 12) {
+      box(height: 360, fill: .card, pad: 8) { text("Spacer above") }
+      column(width: .fill, fill: .card, pad: 12, gap: 12) {
+        in_sight()
+        input(answer, hint: "Answer") { value => answer = value }
+        box(height: 90, fill: .accent, pad: 8) { text("Action below") }
+      }
+      box(height: 360, fill: .card, pad: 8) { text("Spacer below") }
+    }
+  }
+}
+
 screen BehindScreen() {
   behind_bars {
     let e = edges()
@@ -28,6 +43,7 @@ screen Home() {
     row(gap: 8) {
       button("Edges") { go(EdgesScreen()) }
       button("Behind") { go(BehindScreen()) }
+      button("InSight") { go(InSightScreen()) }
     }
     box(width: .Least, fill: .card, pad: 8) {
       text("short superlongword")

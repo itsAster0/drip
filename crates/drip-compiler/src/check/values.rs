@@ -2522,6 +2522,7 @@ impl<'a> Checker<'a> {
             ["Size", "Least"] => Some(Ok("Size.Least".into())),
             ["edges"] => Some(Ok("edges".into())),
             ["behind_bars"] => Some(Ok("behind_bars".into())),
+            ["in_sight"] => Some(Ok("in_sight".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),
             ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),

@@ -366,6 +366,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
             "look height 0 4",
             "window.edges",
             "draw.behind_bars",
+            "draw.in_sight",
         ],
     );
     s.write_build_list(1, &old_list);
@@ -474,6 +475,14 @@ screen Home() {
     } else {
       text(\"fallback behind\")
     }
+    if has in_sight {
+      column {
+        in_sight()
+        text(\"sight\")
+      }
+    } else {
+      text(\"fallback in_sight\")
+    }
   }
 }
 fn main() { open(Home()) }
@@ -505,6 +514,7 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback least"));
     assert!(checked.texts.iter().any(|t| t == "fallback edges"));
     assert!(checked.texts.iter().any(|t| t == "fallback behind"));
+    assert!(checked.texts.iter().any(|t| t == "fallback in_sight"));
 }
 
 /// An app that lacks anything at all refuses a release that uses it, and only that.

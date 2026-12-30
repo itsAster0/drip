@@ -1,5 +1,6 @@
 package drip.test
 
+import android.os.SystemClock
 import android.view.View
 import drip.renderer.BoxPart
 import drip.renderer.ScrollPart
@@ -87,5 +88,30 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         same(0, edgeY, "content in behind_bars starts at top edge 0")
         same(winH, bgH, "behind_bars background fills full window height")
         check(safeY > 0) { "self-padded content with edges().top should be below status bar, got y=$safeY" }
+    },
+    "sizes: in_sight keeps whole part above the keyboard" to {
+        press("InSight")
+        until("in_sight screen") { showing("Answer") != null && showing("Action below") != null }
+        press("Answer")
+        until("keyboard opens") { keyboardOpen() }
+        settle()
+        SystemClock.sleep(450)
+        val (actionBottom, keyboardTop) = main {
+            val action = showing("Action below")!!.parent as BoxPart
+            val place = IntArray(2).also(action::getLocationInWindow)
+            val insets = renderer.view.rootWindowInsets!!
+            val keyboardHeight = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            listOf(place[1] + action.height, renderer.view.height - keyboardHeight)
+        }
+        check(actionBottom <= keyboardTop + 2) {
+            "expected Action below ($actionBottom) to stay above keyboard top ($keyboardTop)"
+        }
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        until("keyboard closes") { !keyboardOpen() }
     },
 )

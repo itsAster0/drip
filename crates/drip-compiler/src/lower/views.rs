@@ -9,7 +9,7 @@ use drip_code::told::{
 use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 38] = [
+const PARTS: [&str; 39] = [
     "arranged",
     "canvas",
     "labels",
@@ -42,6 +42,7 @@ const PARTS: [&str; 38] = [
     "says",
     "above",
     "behind_bars",
+    "in_sight",
     "phone",
     "swipe",
     "pages",

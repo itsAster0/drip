@@ -342,6 +342,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.says.retain(|it| it.1 != v);
         self.views.tips.retain(|it| it.1 != v);
         self.views.carries.retain(|it| it.1 != v);
+        self.views.in_sights.retain(|it| it.1 != v);
         self.views.slips.retain(|it| it.1 != v);
         self.views.private_views.remove(&v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
@@ -1409,9 +1410,112 @@ impl<I: Interpreter + Draws> Live<I> {
         // What a layout read counts for the sources too, so it's asked before those are looked at.
         self.layout(out, tree, measure)?;
         self.run_scroll_shows(out, tree, measure)?;
+        self.keep_in_sight(tree);
         self.paint_canvases(out, tree);
         self.place_beside(out, tree, measure)?;
         self.lift_toast(out, tree, measure)
+    }
+
+    /// Scrolls an enclosing upright scroll so the whole `in_sight()` part stays above the keyboard while a field in it has the focus.
+    fn keep_in_sight(&mut self, tree: &mut Tree) {
+        let focused = self.views.focused;
+        let keyboard = self
+            .views
+            .raw_window
+            .as_ref()
+            .map_or(0, |window| window.keyboard);
+        if focused == NONE || keyboard <= 0 || self.views.in_sights.is_empty() {
+            self.views.in_sight_seen = None;
+            return;
+        }
+        let mut part = NONE;
+        let mut scroll = NONE;
+        let mut step = focused;
+        while let Some(parent) = tree.parent(step) {
+            if self.views.in_sights.iter().any(|&(node, _)| node == step) {
+                part = step;
+            }
+            if tree.scroll_axis(parent) == Some(1) {
+                scroll = parent;
+                break;
+            }
+            step = parent;
+        }
+        if part == NONE || scroll == NONE {
+            self.views.in_sight_seen = None;
+            return;
+        }
+        let Some([_, scroll_height]) = tree.size(scroll) else {
+            return;
+        };
+        let Some([_, inside_height]) = tree.scroll_inside(scroll) else {
+            return;
+        };
+        let Some(([_, part_top], [_, part_height])) = tree.in_scroll(part, scroll, &[]) else {
+            return;
+        };
+        let Some(([_, field_top], [_, field_height])) = tree.in_scroll(focused, scroll, &[]) else {
+            return;
+        };
+        let seen = (
+            focused,
+            part,
+            keyboard,
+            scroll_height,
+            part_top,
+            part_height,
+        );
+        if self.views.in_sight_seen == Some(seen) {
+            return;
+        }
+        self.views.in_sight_seen = Some(seen);
+
+        let [pad_top, pad_bottom] = tree.scroll_pads_y(scroll);
+        let window_height = tree.size(WINDOW).map_or(i32::MAX, |size| size[1]);
+        let scroll_y = tree.in_window(scroll).map_or(0, |place| place[1]);
+        let above_keyboard = (window_height - keyboard - scroll_y).max(pad_top);
+        let band_bottom = (scroll_height - pad_bottom).min(above_keyboard);
+        let band_height = (band_bottom - pad_top).max(0);
+        let now = tree.scroll_offset(scroll).unwrap_or(0) as i32;
+        let visible_top = now + pad_top;
+        let visible_bottom = now + band_bottom;
+        let part_bottom = part_top + part_height;
+        let field_bottom = field_top + field_height;
+
+        let target = if part_height <= band_height {
+            if part_bottom > visible_bottom {
+                part_bottom - band_bottom
+            } else if part_top < visible_top {
+                part_top - pad_top
+            } else {
+                return;
+            }
+        } else if field_height >= band_height {
+            field_top - pad_top
+        } else if field_bottom > visible_bottom {
+            field_bottom - band_bottom
+        } else if field_top < visible_top {
+            field_top - pad_top
+        } else {
+            return;
+        };
+        let limit = (inside_height - scroll_height).max(0);
+        let target = target.clamp(0, limit);
+        if target == now {
+            return;
+        }
+        let smooth = !self.views.is_less_motion();
+        let _ = tree.scroll_to(scroll, [0, target], smooth);
+        if let Some(rows) = self
+            .views
+            .lists
+            .iter_mut()
+            .flatten()
+            .find(|rows| rows.node == scroll)
+            && let Some(list) = rows.list.as_mut()
+        {
+            list.jump_to(i64::from(target));
+        }
     }
 
     /// Resolves pending `where.show(key, at:)` requests and refines in-flight smooth `list` scrolls as unknown heights become known.
@@ -2327,6 +2431,7 @@ impl<I: Interpreter + Draws> Live<I> {
         views.says.retain(|it| it.1 != v);
         views.tips.retain(|it| it.1 != v);
         views.carries.retain(|it| it.1 != v);
+        views.in_sights.retain(|it| it.1 != v);
         views.slips.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
@@ -2364,6 +2469,13 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Tip => {
                     let node = views.tapped(v, at);
                     views.tips.push((node, v, part.line));
+                    continue;
+                }
+                Means::InSight => {
+                    let node = views.tapped(v, at);
+                    if node != NONE {
+                        views.in_sights.push((node, v));
+                    }
                     continue;
                 }
                 Means::Slip => {

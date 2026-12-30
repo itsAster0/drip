@@ -207,7 +207,7 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
         },
         // Non-drawing built-in views ignore all look fields.
         "says" | "tap" | "tap_at" | "touch" | "tap_twice" | "hold" | "action" | "carry"
-        | "takes" | "strokes" | "page" => PartRule {
+        | "takes" | "strokes" | "page" | "in_sight" => PartRule {
             uses: 0,
             fade: false,
             grow: false,
