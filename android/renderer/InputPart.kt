@@ -13,6 +13,8 @@ import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -35,6 +37,11 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     private var composing: Composing? = null
     private var byEngine = false
     private val natural = TextPaint()
+    private val touchSlop = ViewConfiguration.get(screen.context).scaledTouchSlop
+    private var touchY = 0f
+
+    /** True when this focused field just grew taller and needs to be kept above the keyboard. */
+    var grew = false
 
     init {
         background = null
@@ -62,7 +69,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
                 if (isFocused && nextField()?.requestFocus() != true) restart()
                 return@setOnEditorActionListener true
             }
-            val oneLine = form?.lines == 1
+            val oneLine = form?.let { it.lines == 1 || it.hidden } ?: true
             // A real keyboard sends the key twice, down and up.
             if (oneLine && (event == null || event.action == KeyEvent.ACTION_DOWN)) node?.let(screen.events::submit)
             oneLine
@@ -73,7 +80,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         val old = form
         val new = field.form
         form = new
-        val oneLine = new.lines == 1
+        val oneLine = new.lines == 1 || new.hidden
         if (old == null || !old.typesLike(new)) setKind(new, oneLine)
         if (old == null || old.style != new.style || !old.typesLike(new) || old.lines != new.lines) setStyle(new, oneLine)
         if (old?.hint != new.hint) hint = new.hint
@@ -145,6 +152,9 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         setTextSize(TypedValue.COMPLEX_UNIT_PX, style.size)
         letterSpacing = style.spacing / style.size
         fontFeatureSettings = if (style.bits and 4 != 0) "tnum" else null
+        isVerticalScrollBarEnabled = !oneLine
+        if (!oneLine) scrollBarStyle = SCROLLBARS_INSIDE_OVERLAY
+        setHorizontallyScrolling(oneLine)
         gravity = if (oneLine) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.TOP or Gravity.START
         // As in a measured text, the letters are in the middle of their line.
         val more = if (style.lineHeight > 0) style.lineHeight - natural.fontMetricsInt.run { descent - ascent } else 0f
@@ -283,9 +293,52 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
 
     override fun onFocusChanged(on: Boolean, direction: Int, from: Rect?) {
         entering = false
+        if (!on) grew = false
         composing?.letGo()
         super.onFocusChanged(on, direction, from)
         if (!screen.quiet) node?.let { screen.events.focus(it, on) }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(w, h, oldW, oldH)
+        if (isFocused && oldH > 0 && h > oldH) grew = true
+    }
+
+    /** Brings the field (or its cursor line if taller than the viewport) into sight above the keyboard. */
+    fun keepInSight(immediate: Boolean = true) {
+        val target = (parent as? BoxPart) ?: this
+        val scroll = generateSequence(parent) { it.parent }.filterIsInstance<ScrollPart>().firstOrNull { !it.across }
+        if (scroll != null && target.height > scroll.height && layout != null) {
+            val sel = selectionEnd.coerceIn(0, text.length)
+            val line = layout.getLineForOffset(sel)
+            val top = (layout.getLineTop(line) + totalPaddingTop - scrollY).coerceIn(0, height)
+            val bottom = (layout.getLineBottom(line) + totalPaddingTop - scrollY).coerceIn(top, height)
+            requestRectangleOnScreen(Rect(0, top, width, bottom), immediate)
+        } else {
+            target.requestRectangleOnScreen(Rect(0, 0, target.width, target.height), immediate)
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val multi = form?.let { it.lines != 1 && !it.hidden } == true
+        if (multi && (canScrollVertically(-1) || canScrollVertically(1))) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchY = event.y
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.y - touchY
+                    if ((dy > touchSlop && !canScrollVertically(-1)) || (dy < -touchSlop && !canScrollVertically(1))) {
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+        }
+        return super.onTouchEvent(event)
     }
 
     // `EditText` asks for a layout when its text or its style changes. The engine has given it a place already, so it only

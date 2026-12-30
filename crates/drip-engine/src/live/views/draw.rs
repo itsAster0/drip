@@ -740,6 +740,17 @@ impl<I: Interpreter + Draws> Live<I> {
 
     /// The enter key. When a field does nothing with it, the user is done typing.
     fn submit(&mut self, out: &mut impl Outside, field: Id) {
+        let multiline = self
+            .views
+            .tree
+            .as_ref()
+            .and_then(|tree| tree.content_of(field))
+            .is_some_and(
+                |c| matches!(c, Content::Input(input) if input.lines != 1 && !input.is_hidden()),
+            );
+        if multiline {
+            return;
+        }
         let line = self.views.heard_by(field);
         let submits = |(v, line, _): (u32, u32, _)| {
             let tale = &self.views.view(v).tale;

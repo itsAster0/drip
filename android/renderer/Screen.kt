@@ -181,6 +181,10 @@ internal class Screen(
         for (i in changes.indices) show(changes[i], preCaptured?.get(i))
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
+        (root.findFocus() as? InputPart)?.takeIf { it.grew }?.let {
+            it.grew = false
+            it.keepInSight(immediate = true)
+        }
         // Another page can be here now, or this one has another size.
         for (i in slips.indices) slips[i].rest()
         wakeShaders()

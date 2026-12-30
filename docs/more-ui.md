@@ -24,7 +24,7 @@ Four parts are built at the same time. This page says what each one makes, and g
   so a column of numbers stands straight. They count for `text`, `link`, `counting`, `button` and the pieces of a `paragraph`, and the first and the last for `input` too.
 - [ ] **Icons and pictures in a `paragraph`**, between the letters. Without a size, one is as tall as the letters next to it.
 - [x] **`shrink_to: 12`** in a look: the letters get smaller, down to this size, until the text fits into its `lines` or its fixed `height`. The engine tries at most 6 sizes, and keeps the answer.
-- [ ] **`input` with more lines:** `lines: 5` in its look grows from one line to five, and then scrolls inside. Enter begins a new line there.
+- [x] **`input` with more lines:** `lines: 5` in its look grows from one line to five, and then scrolls inside. Enter begins a new line there.
 - [ ] **The cursor:** `input(value, selection: at, select: new => { at = new }) { .. }` with `type Selection { from: int, to: int }`, counted as `text.len` counts. A `secret` field tells nothing.
 - [ ] **`text(value, selectable: true)`** and `paragraph(selectable: true)`: the user can mark and copy it, with Android's own handles and menu. A `private` value there is a mistake of the build.
 

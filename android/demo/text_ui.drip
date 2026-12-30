@@ -9,6 +9,27 @@ screen Shrink() {
   }
 }
 
+screen Multiline() {
+  state note = ""
+  state submits = 0
+
+  scroll(height: .fill) {
+    column(pad: 16, gap: 12) {
+      text("Submits: {submits}")
+      box(height: 520) {
+        text("Spacer")
+      }
+      input(
+        note,
+        hint: "Notes",
+        lines: 5,
+        submit: () => { submits += 1 }
+      ) { next => note = next }
+      button("Send") { submits += 1 }
+    }
+  }
+}
+
 screen Home() {
   state draft = "1111"
 
@@ -30,6 +51,7 @@ screen Home() {
     }
     input(draft, hint: "EvenInput", slanted: true, even_digits: true) { next => draft = next }
     button("Shrink") { go(Shrink()) }
+    button("Multiline") { go(Multiline()) }
   }
 }
 

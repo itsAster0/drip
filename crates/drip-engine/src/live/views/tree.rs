@@ -736,13 +736,18 @@ impl Views {
             // The keyboard would learn a name or a code, and offer it somewhere else.
             let plain = purpose != Purpose::Any || !tale.is_true(line, told::input::CORRECTS);
             let bit = |is: bool, bit| if is { bit } else { 0 };
-            let bits = bit(tale.is_true(line, told::input::SECRET), Input::HIDDEN)
+            let hidden = tale.is_true(line, told::input::SECRET);
+            let lines = set.int(field::LINES).unwrap_or(1).clamp(0, 1000) as u16;
+            let one_line = lines == 1 || hidden;
+            let bits = bit(hidden, Input::HIDDEN)
                 | bit(plain, Input::PLAIN)
                 | bit(tale.is_true(line, told::input::CAPITALS), Input::CAPITALS);
             let enter = usize::try_from(tale.int(line, told::input::ENTER)).unwrap_or(0);
             let enter = match ENTERS.get(enter).copied().unwrap_or_default() {
-                // Only a field that does nothing with it leads to the next one.
-                Enter::Auto if tale.held(line, told::input::SUBMIT).is_some() => Enter::Done,
+                // Only a one-line field that does nothing with it leads to the next one.
+                Enter::Auto if one_line && tale.held(line, told::input::SUBMIT).is_some() => {
+                    Enter::Done
+                }
                 enter => enter,
             };
             let mut input_style = style(looks, tree.unit() * font_scale, inside);
@@ -754,7 +759,7 @@ impl Views {
                 style: input_style,
                 hint_color: looks.color_of(worn.theme, named("hint")),
                 kind: KEYBOARDS.get(kind).copied().unwrap_or_default(),
-                lines: set.int(field::LINES).unwrap_or(1).clamp(0, 1000) as u16,
+                lines,
                 on: !tale.is_true(line, told::input::DISABLED),
                 purpose,
                 bits,

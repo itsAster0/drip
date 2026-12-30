@@ -1,5 +1,6 @@
 package drip.test
 
+import android.view.KeyEvent
 import android.widget.EditText
 import drip.renderer.TextPart
 
@@ -56,5 +57,80 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(fixedSize < 24f * unit && fixedSize >= 10f * unit) { "fixed height should shrink: $fixedSize" }
             check(fixed.lines!!.height <= Math.round(42 * unit) + 2) { "fixed height content=${fixed.lines!!.height} <= ${42 * unit}" }
         }
+    },
+
+    "text_ui: multiline input grows to 5 lines, scrolls inside, keeps Enter as newline and stays above keyboard" to {
+        until("home") { showing("Multiline") != null }
+        press("Multiline")
+        until("multiline") { showing("Notes") != null }
+        press("Notes")
+        until("keyboard open") { keyboardOpen() }
+        settle()
+
+        fun fieldHeight() = main { (showing("Notes") as EditText).height }
+        fun fieldBottomInWindow(): Int = main {
+            val f = showing("Notes") as EditText
+            val loc = IntArray(2)
+            f.getLocationInWindow(loc)
+            loc[1] + f.height
+        }
+        fun visibleBottom(): Int = main {
+            val insets = renderer.view.rootWindowInsets
+            val kb = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetBottom
+            }
+            renderer.view.height - kb
+        }
+
+        val h1 = fieldHeight()
+        check(fieldBottomInWindow() <= visibleBottom() + 4) {
+            "initial field bottom ${fieldBottomInWindow()} > visible ${visibleBottom()}"
+        }
+
+        type("one")
+        key(KeyEvent.KEYCODE_ENTER)
+        type("two")
+        until("two lines") { (showing("Notes") as? EditText)?.text?.toString() == "one\ntwo" }
+        settle()
+        val h2 = fieldHeight()
+        check(h2 > h1) { "2 lines ($h2) should be taller than 1 line ($h1)" }
+        check(fieldBottomInWindow() <= visibleBottom() + 8) {
+            "growing field bottom ${fieldBottomInWindow()} > visible ${visibleBottom()}"
+        }
+
+        key(KeyEvent.KEYCODE_ENTER)
+        type("three")
+        key(KeyEvent.KEYCODE_ENTER)
+        type("four")
+        key(KeyEvent.KEYCODE_ENTER)
+        type("five")
+        until("five lines") { (showing("Notes") as? EditText)?.text?.toString() == "one\ntwo\nthree\nfour\nfive" }
+        settle()
+        val h5 = fieldHeight()
+        check(h5 > h2) { "5 lines ($h5) should be taller than 2 lines ($h2)" }
+        check(fieldBottomInWindow() <= visibleBottom() + 8) {
+            "5-line field bottom ${fieldBottomInWindow()} > visible ${visibleBottom()}"
+        }
+        shows("Submits: 0")
+
+        // Lines 6 and 7 should NOT grow the field past 5 lines, and should scroll inside.
+        key(KeyEvent.KEYCODE_ENTER)
+        type("six")
+        key(KeyEvent.KEYCODE_ENTER)
+        type("seven")
+        until("seven lines") {
+            (showing("Notes") as? EditText)?.text?.toString() == "one\ntwo\nthree\nfour\nfive\nsix\nseven"
+        }
+        settle()
+        val h7 = fieldHeight()
+        check(kotlin.math.abs(h7 - h5) <= 2) { "7 lines ($h7) should cap at 5 lines ($h5)" }
+        val scrollsInside = main {
+            val f = showing("Notes") as EditText
+            f.canScrollVertically(-1) || f.canScrollVertically(1)
+        }
+        same(true, scrollsInside, "multiline field past 5 lines scrolls inside itself")
+        shows("Submits: 0")
     },
 )

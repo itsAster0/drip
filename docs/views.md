@@ -188,6 +188,7 @@ the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the
 it sets anything loses nothing that was typed meanwhile. A tap on its edge puts the keyboard there.
 The enter key runs its `submit`, and the keyboard stays for the next line of a chat. Without a `submit`, that key goes to the
 next field when there is one below, and otherwise ends the typing. `enter: .send` gives it another word.
+With `lines: 5` (any number above 1, or 0 for no limit) in its look, a non-`secret` field grows from one line up to that many lines by what `measure` says, and then scrolls inside itself; Enter begins a new line there and `submit` comes only from a button. While it grows, the field and its cursor stay above the keyboard.
 
 **`purpose` says what a field is for**: `.user_name` `.password` `.new_password` or `.code`. Then a password manager or a message fills it in, as if it was
 typed, and the keyboard learns nothing. It's apart from `secret`, which only hides what is typed: a button can show the password by changing that. `most: 6` keeps

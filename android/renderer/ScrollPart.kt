@@ -30,7 +30,8 @@ private const val MOST_PASSED = 7
 internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollViewStyle), Source {
     override val access = Access(this, screen)
 
-    private var across = false
+    internal var across = false
+        private set
     val sideways get() = across
     private var insideWidth = 0
     private var insideHeight = 0
@@ -254,8 +255,17 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             }
             wishes = false
         }
-        // The keyboard takes space from the field that opened it, unless a `scroll_to` just chose where to go.
-        if (length < settled && !hadWish) findFocus()?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
+        // The keyboard takes space from the field that opened it, or a growing multiline field needs more room above the keyboard.
+        val focused = if (!hadWish) findFocus() else null
+        if (focused != null && (length < settled || (focused is InputPart && focused.grew))) {
+            if (focused is InputPart) {
+                val grew = focused.grew
+                focused.grew = false
+                focused.keepInSight(immediate = grew)
+            } else {
+                focused.requestRectangleOnScreen(Rect(0, 0, focused.width, focused.height))
+            }
+        }
         settled = length
         checkMarks()
     }
