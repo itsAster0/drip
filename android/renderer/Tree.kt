@@ -278,7 +278,13 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 if (name !in phones) fail("this app has no view \"$name\"", nameAt)
                 changes += Change(kind, node, PhoneData(name, raw()))
             }
-            LIGHT, TAKES_BACK -> changes += Change(kind, null, flag = bool())
+            LIGHT -> {
+                val flagsAt = at
+                val flags = u8()
+                if (flags > 3) fail("a light byte that isn't 0 to 3", flagsAt)
+                changes += Change(kind, null, a = flags)
+            }
+            TAKES_BACK -> changes += Change(kind, null, flag = bool())
             SCALE -> changes += Change(kind, null, floatArrayOf(f32(0.001f, 100f, "a unit"), f32(0.001f, 100f, "a font scale")))
             ZOOM -> {
                 val node = child()

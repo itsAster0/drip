@@ -96,11 +96,16 @@ impl Tree {
             self.shaders_dev.put(&mut out);
             put_short(&self.shaders.now, &mut out);
         }
-        if let Some(light) = self.light.now
-            && (self.light.take_changed() || bare)
+        self.behind_bars.set(self.has_behind_bars());
+        let light_changed = self.light.take_changed();
+        let behind_changed = self.behind_bars.take_changed();
+        if (self.light.now.is_some() || self.behind_bars.now)
+            && (light_changed || behind_changed || bare)
         {
             change::LIGHT.put(&mut out);
-            light.put(&mut out);
+            let flags =
+                u8::from(self.light.now.unwrap_or(false)) | (u8::from(self.behind_bars.now) << 1);
+            flags.put(&mut out);
         }
         // A new renderer leaves it to Android at first.
         if self.takes_back.take_changed() || bare && self.takes_back.now {

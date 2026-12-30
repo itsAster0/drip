@@ -48,9 +48,7 @@ class Renderer(
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            if (Build.VERSION.SDK_INT >= 28) From28.cutout(window)
         }
-        if (Build.VERSION.SDK_INT >= 29) From29.noBarContrast(window)
         // Android 15 does this by itself too.
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.TRANSPARENT
@@ -63,9 +61,18 @@ class Renderer(
         }
     }
 
-    /** Dark letters in Android's bars on a light page. */
-    private fun bars(light: Boolean) {
+    private var behindBars = false
+    private var savedCutout = -1
+    private var savedStatusContrast = true
+    private var savedNavigationContrast = true
+
+    /** Dark letters in Android's bars on a light page, and cutout/contrast changes only while `behind_bars` is on screen. */
+    private fun bars(light: Boolean, behind: Boolean) {
         val window = activity.window
+        if (behind != behindBars) {
+            behindBars = behind
+            applyBehindBars(window, behind)
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             From30.bars(window, light)
             return
@@ -74,6 +81,29 @@ class Renderer(
         window.decorView.run {
             val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             systemUiVisibility = if (light) systemUiVisibility or both else systemUiVisibility and both.inv()
+        }
+    }
+
+    private fun applyBehindBars(window: android.view.Window, behind: Boolean) {
+        if (behind) {
+            if (Build.VERSION.SDK_INT >= 29) {
+                savedStatusContrast = From29.statusContrast(window)
+                savedNavigationContrast = From29.navigationContrast(window)
+                From29.barContrast(window, false, false)
+            }
+            // Android 15 enforces ALWAYS for every app, and setting another mode throws there.
+            if (Build.VERSION.SDK_INT in 28..34) {
+                savedCutout = From28.cutout(window)
+                val mode = if (Build.VERSION.SDK_INT >= 30) From30.ALWAYS_CUTOUT else From28.SHORT_EDGES_CUTOUT
+                From28.setCutout(window, mode)
+            }
+        } else {
+            if (Build.VERSION.SDK_INT >= 29) {
+                From29.barContrast(window, savedStatusContrast, savedNavigationContrast)
+            }
+            if (Build.VERSION.SDK_INT in 28..34 && savedCutout >= 0) {
+                From28.setCutout(window, savedCutout)
+            }
         }
     }
 
@@ -95,6 +125,10 @@ class Renderer(
      */
     fun close() {
         screen.close()
+        if (behindBars) {
+            behindBars = false
+            applyBehindBars(activity.window, false)
+        }
         takeBack(false)
         // The activity can stay, with a `FailedPage`.
         activity.window.decorView.setOnGenericMotionListener(null)

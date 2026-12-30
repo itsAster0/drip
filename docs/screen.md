@@ -49,7 +49,7 @@ the end, each a `u8` and its values:
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
 | 19 | `follow` | node, count `u8`, that many follows | Values of a `box` (or `opacity` of a `text`, `counting` or `canvas`) that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
 | 20 | `rest` | node, count `u16`, that many places `f32`, place `u16`, motion `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
-| 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
+| 21 | `light` | flags `u8` (`0..=3`) | Bit 0: whether the page is light (dark letters in the phone's bars). Bit 1: whether any `behind_bars` part is on the screen (turns off bar contrast scrim and opens display cutout on Android 9–14 while on screen, restoring both when gone). It has nothing to do with one node |
 | 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |
 | 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
 | 24 | `tip` | node, text | What a `box` is, in Android's [tooltip](#a-tooltip). Empty ends it |

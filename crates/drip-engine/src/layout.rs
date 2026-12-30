@@ -519,6 +519,10 @@ pub struct Tree {
     paints: Field<Vec<ShaderFill>>,
     /// Whether the page is light, for the letters of the phone's own bars. Not known before the first theme.
     light: Field<Option<bool>>,
+    /// Whether any `behind_bars` subtree is currently attached to the window.
+    behind_bars: Field<bool>,
+    /// Live nodes marked with `behind_bars`, empty for apps that never use it.
+    behind_bars_nodes: Vec<Id>,
     /// Whether the app does something with the phone's back.
     takes_back: Field<bool>,
     /// Effective `(unit, font_scale)` sent to the renderer when display scaling is active.
@@ -725,6 +729,8 @@ impl Tree {
             shaders_dev: false,
             paints: Field::new(Vec::new()),
             light: Field::new(None),
+            behind_bars: Field::new(false),
+            behind_bars_nodes: Vec::new(),
             takes_back: Field::new(false),
             scale: Field::new(None),
             bare: false,
@@ -1049,6 +1055,10 @@ impl Tree {
         while let Some(id) = left.pop() {
             let n = slot(id);
             self.nodes[n].alive = false;
+            if self.nodes[n].behind_bars {
+                self.nodes[n].behind_bars = false;
+                self.behind_bars_nodes.retain(|&kept| kept != id);
+            }
             left.append(&mut self.nodes[n].kids);
             if self.paint[n].made {
                 self.gone.push(id);
@@ -1174,10 +1184,29 @@ impl Tree {
         let n = self.known(id)?;
         if self.nodes[n].behind_bars != on {
             self.nodes[n].behind_bars = on;
+            if on {
+                self.behind_bars_nodes.push(id);
+            } else {
+                self.behind_bars_nodes.retain(|&kept| kept != id);
+            }
             self.keep_clear(id);
             self.mark_dirty(id);
         }
         Ok(())
+    }
+
+    pub(super) fn has_behind_bars(&self) -> bool {
+        self.behind_bars_nodes.iter().any(|&id| {
+            let mut step = id;
+            while step != NOBODY && step != WINDOW {
+                let node = &self.nodes[slot(step)];
+                if !node.alive {
+                    return false;
+                }
+                step = node.parent;
+            }
+            step == WINDOW
+        })
     }
 
     fn mark_stale(&mut self, id: Id) {

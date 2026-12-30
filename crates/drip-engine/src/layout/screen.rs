@@ -62,6 +62,8 @@ pub struct Screen {
     pub focus: Id,
     /// Whether the page is light.
     pub light: Option<bool>,
+    /// Whether any `behind_bars` part is on the screen.
+    pub behind_bars: bool,
     /// Whether the app wants the phone's back. Else Android leaves the app.
     pub takes_back: bool,
     /// Effective `(unit, font_scale)` from `scale` changes.
@@ -101,6 +103,7 @@ impl Screen {
             paints: Vec::new(),
             focus: WINDOW,
             light: None,
+            behind_bars: false,
             takes_back: false,
             scale: None,
             phones: None,
@@ -547,7 +550,15 @@ impl Screen {
                 node.outline = (!outline.first.is_empty()).then_some(outline);
             }
             change::COLORS => self.colors = get_short(r)?,
-            change::LIGHT => self.light = Some(bool::get(r)?),
+            change::LIGHT => {
+                let flags_at = r.at;
+                let flags = u8::get(r)?;
+                if flags > 3 {
+                    return r.wrong(flags_at, "a light byte that isn't 0 to 3");
+                }
+                self.light = Some(flags & 1 != 0);
+                self.behind_bars = flags & 2 != 0;
+            }
             change::TAKES_BACK => self.takes_back = bool::get(r)?,
             change::SCALE => {
                 let unit = f32::get_within(r, 0.001, 100.0)?;

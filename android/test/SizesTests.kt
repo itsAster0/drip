@@ -75,6 +75,9 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         same(0, number(closed, "keyboard"), "keyboard closed: $closed")
     },
     "sizes: behind_bars reaches window edges while self-padded stays clear" to {
+        val contrastBefore = main {
+            if (android.os.Build.VERSION.SDK_INT >= 29) activity.window.isNavigationBarContrastEnforced else null
+        }
         press("Behind")
         until("behind_bars screen") { showing("At zero edge") != null && showing("Safe inside") != null }
         val (edgeY, safeY, backgroundHeight, windowHeight) = main {
@@ -83,11 +86,20 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             val background = edge.parent as BoxPart
             val edgePlace = IntArray(2).also(edge::getLocationInWindow)
             val safePlace = IntArray(2).also(safe::getLocationInWindow)
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                same(false, activity.window.isNavigationBarContrastEnforced, "bar contrast off while behind_bars is shown")
+            }
             listOf(edgePlace[1], safePlace[1], background.height, renderer.view.height)
         }
         same(0, edgeY, "content in behind_bars starts at top edge 0")
         same(windowHeight, backgroundHeight, "behind_bars background fills full window height")
         check(safeY > 0) { "self-padded content with edges().top should be below status bar, got y=$safeY" }
+        press("Back")
+        until("back to home after behind_bars") { showing("Behind") != null }
+        if (contrastBefore != null && android.os.Build.VERSION.SDK_INT >= 29) {
+            val contrastAfter = main { activity.window.isNavigationBarContrastEnforced }
+            same(contrastBefore, contrastAfter, "bar contrast restored when behind_bars leaves")
+        }
     },
     "sizes: in_sight keeps whole part above the keyboard" to {
         press("InSight")

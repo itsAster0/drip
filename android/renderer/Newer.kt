@@ -65,19 +65,26 @@ internal object From28 {
     fun hardwareBitmap(picture: Picture, width: Int, height: Int): Bitmap =
         Bitmap.createBitmap(picture, width, height, Bitmap.Config.HARDWARE)
 
-    fun cutout(window: Window) {
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
+    const val SHORT_EDGES_CUTOUT: Int = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+
+    fun cutout(window: Window): Int = window.attributes.layoutInDisplayCutoutMode
+
+    fun setCutout(window: Window, mode: Int) {
+        window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = mode }
     }
 }
 
 @TargetApi(29)
 internal object From29 {
     @Suppress("DEPRECATION")
-    fun noBarContrast(window: Window) {
-        window.isStatusBarContrastEnforced = false
-        window.isNavigationBarContrastEnforced = false
+    fun statusContrast(window: Window): Boolean = window.isStatusBarContrastEnforced
+
+    fun navigationContrast(window: Window): Boolean = window.isNavigationBarContrastEnforced
+
+    @Suppress("DEPRECATION")
+    fun barContrast(window: Window, status: Boolean, navigation: Boolean) {
+        window.isStatusBarContrastEnforced = status
+        window.isNavigationBarContrastEnforced = navigation
     }
 
     fun cursor(view: TextView, ink: Int) {
@@ -121,12 +128,11 @@ internal object From29 {
 
 @TargetApi(30)
 internal object From30 {
+    const val ALWAYS_CUTOUT: Int = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+
     fun fill(window: Window) {
         @Suppress("DEPRECATION") // Android 15 does this by itself.
         window.setDecorFitsSystemWindows(false)
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
     }
 
     fun edges(insets: WindowInsets) = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())

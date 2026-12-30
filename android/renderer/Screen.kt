@@ -36,7 +36,7 @@ internal class Screen(
     val colours: Colours,
     val phones: Map<String, PhoneMaker>,
     deliver: (ByteBuffer) -> Unit,
-    private val light: (Boolean) -> Unit,
+    private val light: (Boolean, Boolean) -> Unit,
     private val takesBack: (Boolean) -> Unit,
 ) {
     val events = Events(deliver)
@@ -357,7 +357,7 @@ internal class Screen(
             SLIP -> (view as BoxPart).slip(change.value as Float, change.a, change.flag)
             OUTLINE -> (view as BoxPart).outline(change.value as OutlineData?)
             EVENT -> told(change.a).go(change.value as Float)
-            LIGHT -> light(change.flag)
+            LIGHT -> light(change.a and 1 != 0, change.a and 2 != 0)
             TAKES_BACK -> takesBack(change.flag)
             SCALE -> (change.value as FloatArray).let { scale(it[0], it[1]) }
             ZOOM -> (change.value as FloatArray).let { (view as BoxPart).zooms(it[0], it[1]) }

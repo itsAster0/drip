@@ -4936,6 +4936,25 @@ fn behind_bars_reaches_window_edges_while_normal_keeps_clear() {
     assert_eq!(tree.size(background_box), Some([400, 800]));
     assert_eq!(tree.in_window(foreground_box), Some([10, 40]));
     assert_eq!(tree.size(foreground_box), Some([370, 640]));
+
+    // LIGHT bit 1 tells the renderer whether any `behind_bars` part is on screen, and clears when gone.
+    let mut screen = Screen::new();
+    tree.set_light(true);
+    let shown = tree.present(&mut ruler).unwrap();
+    screen.apply(&shown).unwrap();
+    assert_eq!(screen.light, Some(true));
+    assert!(screen.behind_bars);
+
+    tree.remove(second_page).unwrap();
+    let plain_page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    put(&mut tree, plain_page, Kind::Box, sized(FILL, FILL));
+    let gone = tree.present(&mut ruler).unwrap();
+    screen.apply(&gone).unwrap();
+    assert_eq!(screen.light, Some(true));
+    assert!(!screen.behind_bars);
+
+    // Wire validation: light flags > 3 are refused.
+    assert!(screen.apply(&[1, change::LIGHT, 4]).is_err());
 }
 
 #[test]
