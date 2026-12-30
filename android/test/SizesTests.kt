@@ -270,12 +270,14 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
     },
     "sizes: clipped cuts drawing and touches by path and morphs between shapes" to {
         press("Clipped")
-        until("clipped screen") { showing("Diamond") != null && showing("Morphed") != null }
-        val (diamondBox, morphBox, diamondRect, morphRect) = main {
+        until("clipped screen") { showing("Diamond") != null && showing("Morphed") != null && showing("Ring") != null }
+        val (diamondBox, morphBox, diamondBounds, morphBounds, ringBounds) = main {
             val diamond = showing("Diamond")!!.parent as BoxPart
             val morph = showing("Morphed")!!.parent as BoxPart
+            val ring = showing("Ring")!!.parent as BoxPart
             val diamondPlace = IntArray(2).also(diamond::getLocationInWindow)
             val morphPlace = IntArray(2).also(morph::getLocationInWindow)
+            val ringPlace = IntArray(2).also(ring::getLocationInWindow)
             check(diamond.isHardwareAccelerated) { "clipped box should stay hardware accelerated" }
             same(View.LAYER_TYPE_NONE, diamond.layerType, "clipped box must not fall back to a software layer")
             listOf(
@@ -283,14 +285,15 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
                 morph,
                 listOf(diamondPlace[0], diamondPlace[1], diamond.width, diamond.height),
                 listOf(morphPlace[0], morphPlace[1], morph.width, morph.height),
+                listOf(ringPlace[0], ringPlace[1], ring.width, ring.height),
             )
         }
         @Suppress("UNCHECKED_CAST")
-        val diamondBounds = diamondRect as List<Int>
+        val (diamondX, diamondY, diamondWidth, diamondHeight) = diamondBounds as List<Int>
         @Suppress("UNCHECKED_CAST")
-        val morphBounds = morphRect as List<Int>
-        val (diamondX, diamondY, diamondWidth, diamondHeight) = diamondBounds
-        val (morphX, morphY) = morphBounds
+        val (morphX, morphY) = morphBounds as List<Int>
+        @Suppress("UNCHECKED_CAST")
+        val (ringX, ringY, ringWidth, ringHeight) = ringBounds as List<Int>
 
         // Visual clip: corner of the diamond box shows blue background, center shows red fill.
         val firstShot = pixels()
@@ -309,9 +312,25 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         // Touch clip: tapping outside the diamond misses; tapping inside increments hits.
         tap(diamondX + 8, diamondY + 8)
         settle()
-        same(true, main { showing("hits=0") != null }, "tap outside diamond clip must not hit")
+        same(true, main { showing("hits=0 ring=0") != null }, "tap outside diamond clip must not hit")
         tap(diamondX + diamondWidth / 2, diamondY + diamondHeight / 2)
-        until("tap inside diamond hits") { showing("hits=1") != null }
+        until("tap inside diamond hits") { showing("hits=1 ring=0") != null }
+
+        // Multi-part ring morph (curved circle ring -> square ring at at=0.5):
+        // Hole center stays blue (no bridging line) and misses taps; ring band is amber and hits taps.
+        val ringHole = firstShot.getPixel(ringX + ringWidth / 2, ringY + ringHeight / 2)
+        val ringBand = firstShot.getPixel(ringX + ringWidth / 2, ringY + ringHeight / 8)
+        check(blueOf(ringHole) > redOf(ringHole) + 80) {
+            "expected open blue hole at center of morphed ring, got #${Integer.toHexString(ringHole)}"
+        }
+        check(redOf(ringBand) > blueOf(ringBand) + 80) {
+            "expected amber fill on morphed ring band, got #${Integer.toHexString(ringBand)}"
+        }
+        tap(ringX + ringWidth / 2, ringY + ringHeight / 2)
+        settle()
+        same(true, main { showing("hits=1 ring=0") != null }, "tap inside ring hole must not hit")
+        tap(ringX + ringWidth / 2, ringY + ringHeight / 8)
+        until("tap on ring band hits") { showing("hits=1 ring=1") != null }
 
         // Morphing between triangle (3 lines) and square (4 lines) via PathMeasure:
         // At at=0 (triangle), top-left corner is clipped (blue); at at=1 (square), top-left corner is green.

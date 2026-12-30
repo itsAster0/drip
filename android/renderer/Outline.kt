@@ -109,6 +109,8 @@ internal class OutlineClip(data: OutlineData) {
     private val directKinds: ByteArray?
     private val fromCoords: FloatArray?
     private val toCoords: FloatArray?
+    private val fromParts: Array<FloatArray>?
+    private val toParts: Array<FloatArray>?
     private var nowAt = -1f
 
     private val hitRegion = Region()
@@ -123,33 +125,48 @@ internal class OutlineClip(data: OutlineData) {
             directKinds = null
             fromCoords = null
             toCoords = null
+            fromParts = null
+            toParts = null
             data.first.writeTo(path)
             nowAt = 0f
         } else if (data.first.sameKinds(second)) {
             directKinds = data.first.kinds
             fromCoords = data.first.coords
             toCoords = second.coords
+            fromParts = null
+            toParts = null
             setAt(data.at)
         } else {
             val firstPath = Path().also(data.first::writeTo)
             val secondPath = Path().also(second::writeTo)
+            val mostParts = maxOf(countParts(firstPath), countParts(secondPath))
+            val samplesPerPart = minOf(MORPH_SAMPLES, maxOf(24, (MORPH_SAMPLES * 2) / maxOf(1, mostParts)))
+            val firstSampled = sampleParts(firstPath, samplesPerPart)
+            val secondSampled = sampleParts(secondPath, samplesPerPart)
+            val totalParts = maxOf(firstSampled.size, secondSampled.size)
             directKinds = null
-            fromCoords = sampleEvenly(firstPath)
-            toCoords = sampleEvenly(secondPath)
+            fromCoords = null
+            toCoords = null
+            fromParts = Array(totalParts) { index ->
+                if (index < firstSampled.size) firstSampled[index] else collapsedCenter(secondSampled[index])
+            }
+            toParts = Array(totalParts) { index ->
+                if (index < secondSampled.size) secondSampled[index] else collapsedCenter(firstSampled[index])
+            }
             setAt(data.at)
         }
     }
 
     /** Updates the morphed path to [value] (0..1). Returns true when the path changed. */
     fun setAt(value: Float): Boolean {
-        val from = fromCoords ?: return false
-        val to = toCoords ?: return false
         val clamped = value.coerceIn(0f, 1f)
         if (clamped == nowAt) return false
-        nowAt = clamped
-        hitDirty = true
         val kinds = directKinds
         if (kinds != null) {
+            val from = fromCoords ?: return false
+            val to = toCoords ?: return false
+            nowAt = clamped
+            hitDirty = true
             path.rewind()
             var place = 0
             for (i in kinds.indices) {
@@ -182,8 +199,17 @@ internal class OutlineClip(data: OutlineData) {
                     STEP_CLOSE -> path.close()
                 }
             }
-        } else if (from.isNotEmpty() && to.isNotEmpty()) {
-            path.rewind()
+            return true
+        }
+        val firstParts = fromParts ?: return false
+        val secondParts = toParts ?: return false
+        nowAt = clamped
+        hitDirty = true
+        path.rewind()
+        for (partIndex in firstParts.indices) {
+            val from = firstParts[partIndex]
+            val to = secondParts[partIndex]
+            if (from.size < 2 || to.size < 2) continue
             path.moveTo(mix(from[0], to[0], clamped), mix(from[1], to[1], clamped))
             var place = 2
             while (place + 1 < from.size) {
@@ -211,36 +237,55 @@ internal class OutlineClip(data: OutlineData) {
     private companion object {
         fun mix(start: Float, end: Float, part: Float): Float = start + (end - start) * part
 
-        fun sampleEvenly(source: Path): FloatArray {
-            val lengths = ArrayList<Float>()
+        fun countParts(source: Path): Int {
             val measure = PathMeasure(source, false)
-            var total = 0f
+            var count = 0
+            do {
+                if (measure.length > 0f) count++
+            } while (measure.nextContour())
+            return count
+        }
+
+        fun sampleParts(source: Path, samplesPerPart: Int): List<FloatArray> {
+            val parts = ArrayList<FloatArray>()
+            val measure = PathMeasure(source, false)
+            val spot = FloatArray(2)
             do {
                 val length = measure.length
-                lengths += length
-                total += length
-            } while (measure.nextContour())
-            if (total <= 0f) return FloatArray(0)
-            val points = FloatArray(MORPH_SAMPLES * 2)
-            val spot = FloatArray(2)
-            val walk = PathMeasure(source, false)
-            var contourIndex = 0
-            var passed = 0f
-            var contourLength = lengths[0]
-            for (i in 0 until MORPH_SAMPLES) {
-                val target = total * i / MORPH_SAMPLES
-                while (contourIndex + 1 < lengths.size && passed + contourLength < target) {
-                    passed += contourLength
-                    contourIndex++
-                    walk.nextContour()
-                    contourLength = lengths[contourIndex]
+                if (length <= 0f) continue
+                val points = FloatArray(samplesPerPart * 2)
+                for (i in 0 until samplesPerPart) {
+                    val distance = length * i / samplesPerPart
+                    measure.getPosTan(distance, spot, null)
+                    points[i * 2] = spot[0]
+                    points[i * 2 + 1] = spot[1]
                 }
-                val local = (target - passed).coerceIn(0f, contourLength)
-                walk.getPosTan(local, spot, null)
-                points[i * 2] = spot[0]
-                points[i * 2 + 1] = spot[1]
+                parts += points
+            } while (measure.nextContour())
+            return parts
+        }
+
+        fun collapsedCenter(part: FloatArray): FloatArray {
+            val count = part.size / 2
+            if (count == 0) return FloatArray(0)
+            var sumX = 0f
+            var sumY = 0f
+            var place = 0
+            while (place + 1 < part.size) {
+                sumX += part[place]
+                sumY += part[place + 1]
+                place += 2
             }
-            return points
+            val centerX = sumX / count
+            val centerY = sumY / count
+            val collapsed = FloatArray(part.size)
+            place = 0
+            while (place + 1 < collapsed.size) {
+                collapsed[place] = centerX
+                collapsed[place + 1] = centerY
+                place += 2
+            }
+            return collapsed
         }
     }
 }

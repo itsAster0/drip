@@ -10,20 +10,71 @@ fn square_path(width: num, height: num) -> [PathStep] {
   [.Move(0, 0), .Line(width, 0), .Line(width, height), .Line(0, height), .Close]
 }
 
+fn circle_ring_path(width: num, height: num) -> [PathStep] {
+  let center_x = width / 2
+  let center_y = height / 2
+  let outer = width * 0.48
+  let inner = width * 0.24
+  let outer_curve = outer * 0.55228475
+  let inner_curve = inner * 0.55228475
+  [
+    // Outer circle clockwise.
+    .Move(center_x, center_y - outer),
+    .Curve(center_x + outer_curve, center_y - outer, center_x + outer, center_y - outer_curve, center_x + outer, center_y),
+    .Curve(center_x + outer, center_y + outer_curve, center_x + outer_curve, center_y + outer, center_x, center_y + outer),
+    .Curve(center_x - outer_curve, center_y + outer, center_x - outer, center_y + outer_curve, center_x - outer, center_y),
+    .Curve(center_x - outer, center_y - outer_curve, center_x - outer_curve, center_y - outer, center_x, center_y - outer),
+    .Close,
+    // Inner hole counter-clockwise.
+    .Move(center_x, center_y - inner),
+    .Curve(center_x - inner_curve, center_y - inner, center_x - inner, center_y - inner_curve, center_x - inner, center_y),
+    .Curve(center_x - inner, center_y + inner_curve, center_x - inner_curve, center_y + inner, center_x, center_y + inner),
+    .Curve(center_x + inner_curve, center_y + inner, center_x + inner, center_y + inner_curve, center_x + inner, center_y),
+    .Curve(center_x + inner, center_y - inner_curve, center_x + inner_curve, center_y - inner, center_x, center_y - inner),
+    .Close,
+  ]
+}
+
+fn square_ring_path(width: num, height: num) -> [PathStep] {
+  let inset = width * 0.25
+  [
+    // Outer square clockwise.
+    .Move(0, 0),
+    .Line(width, 0),
+    .Line(width, height),
+    .Line(0, height),
+    .Close,
+    // Inner hole counter-clockwise.
+    .Move(inset, inset),
+    .Line(inset, height - inset),
+    .Line(width - inset, height - inset),
+    .Line(width - inset, inset),
+    .Close,
+  ]
+}
+
 screen ClippedScreen() {
   state hits = 0
+  state ring_hits = 0
   state open_shape = false
-  column(width: .fill, height: .fill, fill: #1D4ED8, pad: 16, gap: 16) {
-    text("hits={hits}")
-    box(width: 180, height: 180, fill: #EF4444) {
+  column(width: .fill, height: .fill, fill: #1D4ED8, pad: 16, gap: 12) {
+    text("hits={hits} ring={ring_hits}")
+    box(width: 160, height: 160, fill: #EF4444) {
       clipped(by: diamond_path)
       tap { hits += 1 }
       text("Diamond")
     }
     button("Morph") { open_shape = !open_shape }
-    box(width: 160, height: 160, fill: #22C55E) {
-      clipped(by: triangle_path, to: square_path, at: if open_shape { 1 } else { 0 })
-      text("Morphed")
+    row(gap: 12) {
+      box(width: 140, height: 140, fill: #22C55E) {
+        clipped(by: triangle_path, to: square_path, at: if open_shape { 1 } else { 0 })
+        text("Morphed")
+      }
+      box(width: 160, height: 160, fill: #F59E0B) {
+        clipped(by: circle_ring_path, to: square_ring_path, at: 0.5)
+        tap { ring_hits += 1 }
+        text("Ring")
+      }
     }
   }
 }
