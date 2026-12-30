@@ -5135,6 +5135,55 @@ fn outline_change_validates_bounds_and_follow_value_seven() {
     ((MOST_OUTLINE_STEPS + 1) as u32).put(&mut too_many);
     assert!(screen.apply(&too_many).is_err());
 
+    // Wire validation: a still outline can hold more than 2,000 steps (up to 50,000).
+    let still_large = vec![Step::Close; MOST_MOVING_OUTLINE_STEPS + 500];
+    let mut still_ok = vec![1, change::OUTLINE];
+    box_node.put(&mut still_ok);
+    0.0f32.put(&mut still_ok);
+    (still_large.len() as u32).put(&mut still_ok);
+    for step in &still_large {
+        step.put(&mut still_ok);
+    }
+    0u32.put(&mut still_ok);
+    screen.apply(&still_ok).unwrap();
+    assert_eq!(
+        screen.nodes[&box_node]
+            .outline
+            .as_ref()
+            .unwrap()
+            .first
+            .len(),
+        still_large.len()
+    );
+
+    // Wire validation: a moving outline (non-empty second) allows 2,000 steps across both, refuses 2,001.
+    let half = MOST_MOVING_OUTLINE_STEPS / 2;
+    let mut moving_ok = vec![1, change::OUTLINE];
+    box_node.put(&mut moving_ok);
+    0.5f32.put(&mut moving_ok);
+    (half as u32).put(&mut moving_ok);
+    for _ in 0..half {
+        Step::Close.put(&mut moving_ok);
+    }
+    (half as u32).put(&mut moving_ok);
+    for _ in 0..half {
+        Step::Close.put(&mut moving_ok);
+    }
+    screen.apply(&moving_ok).unwrap();
+
+    let mut moving_too_many = vec![1, change::OUTLINE];
+    box_node.put(&mut moving_too_many);
+    0.5f32.put(&mut moving_too_many);
+    ((half + 1) as u32).put(&mut moving_too_many);
+    for _ in 0..=half {
+        Step::Close.put(&mut moving_too_many);
+    }
+    (half as u32).put(&mut moving_too_many);
+    for _ in 0..half {
+        Step::Close.put(&mut moving_too_many);
+    }
+    assert!(screen.apply(&moving_too_many).is_err());
+
     // Wire validation: outline on window is refused.
     let mut on_window = vec![1, change::OUTLINE];
     WINDOW.put(&mut on_window);

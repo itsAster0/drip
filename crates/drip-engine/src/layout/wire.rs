@@ -988,10 +988,11 @@ pub struct Stop {
     pub color: Color,
 }
 
-/// The most stops in a canvas gradient, the most intervals in a dash pattern, and the most steps in an outline path.
+/// The most stops in a canvas gradient, the most intervals in a dash pattern, and the most steps in a still or moving outline path.
 pub const MOST_STOPS: usize = 32;
 pub const MOST_DASH: usize = 32;
 pub const MOST_OUTLINE_STEPS: usize = 50_000;
+pub const MOST_MOVING_OUTLINE_STEPS: usize = 2_000;
 
 /// Clip path (and optional target path for morphing) for a box, sent in change 37 (`outline`).
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -1057,6 +1058,9 @@ impl Wire for Outline {
         let second = get_outline_steps(r)?;
         if first.is_empty() && !second.is_empty() {
             return r.wrong(start, "an outline needs a first path before a second");
+        }
+        if !second.is_empty() && first.len() + second.len() > MOST_MOVING_OUTLINE_STEPS {
+            return r.wrong(start, "too many steps in a moving outline");
         }
         Ok(Outline { at, first, second })
     }

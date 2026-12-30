@@ -1,9 +1,10 @@
 //! Part C tests from source to rendered screen: `.Least`, `edges()`, `behind_bars`, `in_sight()`, `sized`, and `clipped`.
 
+use drip_code::Bug;
 use drip_code::border::{APP, Interpreter};
 use drip_compiler::{Source, build_to_run, check};
 use drip_engine::layout::{Content, Id, WINDOW};
-use drip_engine::live::{Live, Out, Outside};
+use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
 
@@ -28,6 +29,7 @@ struct Phone {
     live: Live<Vm>,
     window: Window,
     said: Said,
+    stops: Vec<String>,
 }
 
 fn checked(text: &str) -> Result<drip_compiler::typed::App, String> {
@@ -68,9 +70,23 @@ impl Phone {
             live,
             window: Window::default(),
             said,
+            stops: (0..)
+                .map_while(|at| built.stop(at))
+                .map(str::to_owned)
+                .collect(),
         };
         phone.present();
         phone
+    }
+
+    fn bugs(&mut self) -> Vec<String> {
+        let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
+        let count = self.said.0.drain(..).filter(bug).count();
+        let last = self.live.vm.failure().map(|(_, it)| match it.bug {
+            Bug::Stop(number) => self.stops[number as usize].clone(),
+            bug => format!("{bug:?}"),
+        });
+        vec![last.unwrap_or_default(); count]
     }
 
     fn present(&mut self) {
@@ -755,4 +771,94 @@ fn main() { open(Home()) }
     let text_id = phone.find_text("top secret").unwrap();
     let box_id = phone.window.screen.nodes[&text_id].parent.unwrap();
     assert_eq!(phone.window.screen.nodes[&box_id].says.state & 16, 0);
+}
+
+#[test]
+fn clipped_moving_caps_total_steps_at_two_thousand_while_still_allows_more() {
+    // Still clip path with 3,000 steps (> 2,000, <= 50,000) works without any bug.
+    let mut still = Phone::new(
+        r#"
+fn many_steps(count: int) -> [PathStep] {
+  var out: [PathStep] = [.Move(0, 0)]
+  var step = 1
+  while step < count - 1 {
+    out.push(.Line(10, 10))
+    step += 1
+  }
+  out.push(.Close)
+  return out
+}
+screen Home() {
+  box(width: 100, height: 100) {
+    clipped(by: (width, height) => many_steps(3000))
+    text("Still")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(still.bugs().is_empty());
+    let still_box = still.window.screen.nodes[&still.find_text("Still").unwrap()]
+        .parent
+        .unwrap();
+    assert_eq!(
+        still.window.screen.nodes[&still_box]
+            .outline
+            .as_ref()
+            .unwrap()
+            .first
+            .len(),
+        3000
+    );
+
+    // Moving clip path with 2,000 steps across both shapes works.
+    let mut moving_ok = Phone::new(
+        r#"
+fn many_steps(count: int) -> [PathStep] {
+  var out: [PathStep] = [.Move(0, 0)]
+  var step = 1
+  while step < count - 1 {
+    out.push(.Line(10, 10))
+    step += 1
+  }
+  out.push(.Close)
+  return out
+}
+screen Home() {
+  box(width: 100, height: 100) {
+    clipped(by: (width, height) => many_steps(1000), to: (width, height) => many_steps(1000), at: 0.5)
+    text("MovingOk")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(moving_ok.bugs().is_empty());
+
+    // Moving clip path with 2,001 steps across both shapes reports a clear bug.
+    let mut moving_over = Phone::new(
+        r#"
+fn many_steps(count: int) -> [PathStep] {
+  var out: [PathStep] = [.Move(0, 0)]
+  var step = 1
+  while step < count - 1 {
+    out.push(.Line(10, 10))
+    step += 1
+  }
+  out.push(.Close)
+  return out
+}
+screen Home() {
+  box(width: 100, height: 100) {
+    clipped(by: (width, height) => many_steps(1001), to: (width, height) => many_steps(1000), at: 0.5)
+    text("MovingOver")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert_eq!(
+        moving_over.bugs(),
+        ["A moving clip path can have at most 2,000 steps across both shapes"]
+    );
 }

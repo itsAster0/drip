@@ -3684,7 +3684,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let width = f64::from(size[0]) / f64::from(unit);
             let height = f64::from(size[1]) / f64::from(unit);
             let mut all_reads = Vec::new();
-            let mut run_path = |live: &mut Self, function: Held| -> Vec<Step> {
+            let mut run_path = |live: &mut Self, function: Held, most: usize| -> Vec<Step> {
                 let was = std::mem::replace(&mut live.views.drawing, view);
                 let good = live.run_told_with(
                     out,
@@ -3692,7 +3692,11 @@ impl<I: Interpreter + Draws> Live<I> {
                     start,
                     APP,
                     &[function],
-                    vec![Value::Num(width), Value::Num(height)],
+                    vec![
+                        Value::Num(width),
+                        Value::Num(height),
+                        Value::Int(most as i64),
+                    ],
                 );
                 live.views.drawing = was;
                 let mut read = Vec::new();
@@ -3711,9 +3715,17 @@ impl<I: Interpreter + Draws> Live<I> {
                     })
                     .unwrap_or_default()
             };
-            let first = run_path(self, by);
+            let first_limit = if to.is_some() {
+                crate::layout::MOST_MOVING_OUTLINE_STEPS
+            } else {
+                crate::layout::MOST_OUTLINE_STEPS
+            };
+            let first = run_path(self, by, first_limit);
             let second = match to {
-                Some(to) if !first.is_empty() => run_path(self, to),
+                Some(to) if !first.is_empty() => {
+                    let left = crate::layout::MOST_MOVING_OUTLINE_STEPS.saturating_sub(first.len());
+                    run_path(self, to, left)
+                }
                 _ => Vec::new(),
             };
             if let Some(one) = self.views.clips[at].as_mut() {

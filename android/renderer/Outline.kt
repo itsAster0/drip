@@ -5,6 +5,7 @@ import android.graphics.PathMeasure
 import android.graphics.Region
 
 internal const val MOST_OUTLINE_STEPS = 50_000
+internal const val MOST_MOVING_OUTLINE_STEPS = 2_000
 private const val OUTLINE_BOUND = 100_000f
 private const val MORPH_SAMPLES = 96
 
@@ -58,6 +59,9 @@ internal fun Reader.outline(): OutlineData? {
     val second = rawOutlinePath()
     if (first.isEmpty && !second.isEmpty) {
         fail("an outline needs a first path before a second", start)
+    }
+    if (!second.isEmpty && first.kinds.size + second.kinds.size > MOST_MOVING_OUTLINE_STEPS) {
+        fail("too many steps in a moving outline", start)
     }
     if (first.isEmpty) return null
     return OutlineData(fraction, first, second.takeIf { !it.isEmpty })

@@ -334,7 +334,16 @@ impl<'t> Lower<'t> {
             Some(value) => self.expr_as(value, ty),
             None => self.zeros(ty),
         };
-        let told = told_only(ty);
+        let told = if part == "clipped" {
+            let Type::Fn(inputs, _) = ty else {
+                unreachable!("clipped draws with a function");
+            };
+            let mut with_most = inputs.to_vec();
+            with_most.push(Type::Int);
+            Type::Fn(with_most.into(), Type::Nil.into())
+        } else {
+            told_only(ty)
+        };
         // It has a place of its own, for one that gives something that can't be used.
         let (ty, owner) = (ty.clone(), self.f.code.owner);
         let tells = self.function(match part {
@@ -451,14 +460,27 @@ impl<'t> Lower<'t> {
         for input in inputs.iter() {
             from.extend(self.input(input));
         }
+        let most = self.input(&Type::Int);
         let at = self.types.function(ty);
         self.report_type();
         let steps = self.call_value_of(at, from, result);
-        let good = self.call_language("outline_steps", &[], steps.clone(), &Type::Bool);
+        let mut check = steps.clone();
+        check.extend(most.clone());
+        let good = self.call_language("outline_steps", &[], check, &Type::Bool);
         let (yes, no) = (self.block(), self.block());
         let test = good[0];
         self.end(End::If { test, yes, no });
         self.begin(no);
+        let moving = self.call_language("outline_is_moving", &[], most, &Type::Bool);
+        let (moving_yes, moving_no) = (self.block(), self.block());
+        self.end(End::If {
+            test: moving[0],
+            yes: moving_yes,
+            no: moving_no,
+        });
+        self.begin(moving_yes);
+        self.stop("A moving clip path can have at most 2,000 steps across both shapes");
+        self.begin(moving_no);
         self.stop("A clip path can have at most 50,000 steps");
         self.begin(yes);
         self.tell("draw.outline", steps, vec![]);

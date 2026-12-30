@@ -25,9 +25,10 @@ pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, Count, Dash, DragState, Effect, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
-    InputKind, Joining, Look, MOST_DROPPED, MOST_EFFECTS, MOST_OUTLINE_STEPS, MOST_STROKE_POINTS,
-    Mistake, Motion, Outline, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill,
-    ShaderTrack, ShaderUniform, Shape, Step, Stop, StrokePoint, Style, TextAlign, Window,
+    InputKind, Joining, Look, MOST_DROPPED, MOST_EFFECTS, MOST_MOVING_OUTLINE_STEPS,
+    MOST_OUTLINE_STEPS, MOST_STROKE_POINTS, Mistake, Motion, Outline, Paragraph, Piece, Pressed,
+    Purpose, Role, Says, ShaderFill, ShaderTrack, ShaderUniform, Shape, Step, Stop, StrokePoint,
+    Style, TextAlign, Window,
 };
 pub(crate) use write::only_longest_rising;
 
@@ -2144,19 +2145,26 @@ impl Tree {
             } else {
                 0.0
             };
+            let moving = !outline.second.is_empty();
+            let first_limit = if moving {
+                MOST_MOVING_OUTLINE_STEPS
+            } else {
+                MOST_OUTLINE_STEPS
+            };
             let first: Vec<Step> = outline
                 .first
                 .into_iter()
-                .take(MOST_OUTLINE_STEPS)
+                .take(first_limit)
                 .filter_map(clean_step)
                 .collect();
             if first.is_empty() {
                 return None;
             }
+            let second_limit = MOST_MOVING_OUTLINE_STEPS.saturating_sub(first.len());
             let second: Vec<Step> = outline
                 .second
                 .into_iter()
-                .take(MOST_OUTLINE_STEPS)
+                .take(second_limit)
                 .filter_map(clean_step)
                 .collect();
             Some(Box::new(Outline {
