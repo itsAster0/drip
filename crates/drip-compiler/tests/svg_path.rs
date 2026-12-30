@@ -3,7 +3,7 @@
 
 use drip_code::Bug;
 use drip_code::border::{APP, Interpreter};
-use drip_code::svg_path::{self, Step as SvgStep};
+use drip_compiler::svg_path::{self, Step as SvgStep};
 use drip_compiler::{Source, build_to_run, check};
 use drip_engine::layout::{Content, Form, Shape, Step};
 use drip_engine::live::{End, Live, Out, Outside};
@@ -339,7 +339,7 @@ fn main() { go(Home()) }
             _ => panic!("step mismatch: {sa:?} vs {sb:?}"),
         }
     }
-    // Also verify drip_code::svg_path directly produces the same steps
+    // Also verify drip_compiler::svg_path directly produces the same steps
     let rust_steps = svg_path::parse("M0 10 A10 10 0 0120 10").unwrap();
     assert_eq!(rust_steps.len(), a.len());
     assert!(matches!(rust_steps[0], SvgStep::Move(0.0, 10.0)));

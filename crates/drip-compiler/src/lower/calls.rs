@@ -793,20 +793,20 @@ impl<'t> Lower<'t> {
         let list_ty = Type::List(Rc::new(step_ty));
         let types = self.slots(&list_ty);
         let list = self.fresh(What::Do(Op::NewL), types[0], vec![]);
-        let Ok(steps) = drip_code::svg_path::parse(words) else {
+        let Ok(steps) = crate::svg_path::parse(words) else {
             return (vec![list], list_ty);
         };
         let cases = self.types.cases(path_step, &[].into());
         self.report_type();
         for step in steps {
             let (case, values) = match step {
-                drip_code::svg_path::Step::Move(x, y) => {
+                crate::svg_path::Step::Move(x, y) => {
                     (0, vec![vec![self.num(x)], vec![self.num(y)]])
                 }
-                drip_code::svg_path::Step::Line(x, y) => {
+                crate::svg_path::Step::Line(x, y) => {
                     (1, vec![vec![self.num(x)], vec![self.num(y)]])
                 }
-                drip_code::svg_path::Step::Curve(x1, y1, x2, y2, x, y) => (
+                crate::svg_path::Step::Curve(x1, y1, x2, y2, x, y) => (
                     2,
                     vec![
                         vec![self.num(x1)],
@@ -817,7 +817,7 @@ impl<'t> Lower<'t> {
                         vec![self.num(y)],
                     ],
                 ),
-                drip_code::svg_path::Step::Close => (3, vec![]),
+                crate::svg_path::Step::Close => (3, vec![]),
             };
             let slots = self.case(&cases, case, values);
             let item = self.one_slot(slots);

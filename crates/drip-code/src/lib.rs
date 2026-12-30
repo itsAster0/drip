@@ -180,7 +180,6 @@ pub mod needs;
 pub mod pack;
 pub mod settings;
 mod states;
-pub mod svg_path;
 pub mod told;
 pub mod views;
 

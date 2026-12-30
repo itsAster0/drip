@@ -783,7 +783,7 @@ impl<'a> Checker<'a> {
         let Some(words) = written(arg) else {
             return;
         };
-        if let Err(err) = drip_code::svg_path::parse(words) {
+        if let Err(err) = crate::svg_path::parse(words) {
             let at = svg_error_span(self.source(arg.span), arg.span, err.at, err.end);
             self.error(
                 "E070",

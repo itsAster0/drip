@@ -30,6 +30,7 @@ pub mod settings;
 pub mod shader;
 mod show;
 mod ssa;
+pub mod svg_path;
 #[cfg(test)]
 mod tests;
 mod texts;
