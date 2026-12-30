@@ -28,7 +28,7 @@ use drip_compiler::native::{done, phones};
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id, opens};
 use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
 use drip_engine::release::{
-    Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path,
+    Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, is_slug, lacks, list_path,
     packed_file_path, sha256,
 };
 use drip_release::{
@@ -342,7 +342,8 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
                 && let Some(newest) = kept.builds.iter().max_by_key(|build| build.number)
             {
                 let target = air_for(newest, &air).map(|it| &it.list);
-                let latest = target.unwrap_or_else(|| latest_for_inside(newest, &kept.sent));
+                let latest =
+                    target.unwrap_or_else(|| latest_for_inside(newest, &kept.sent, &kept.history));
                 let ver = if target.is_some() {
                     plan.version.clone()
                 } else {
@@ -440,6 +441,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         let sent = Sent {
             version: plan.version.clone(),
             back_to: None,
+            preview: None,
         };
         let lines = scripts.lines.borrow();
         note(&to, &sent, &releases, |release| {
@@ -477,8 +479,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
 
 /// The release with a module that belongs inside `build`: what it runs now, or the build's own
 /// inside release when the newest release for it is `to_app` (which carries no module).
-pub fn latest_for_inside<'a>(build: &'a Build, past: &'a [List]) -> &'a List {
-    let latest = runs(build, past);
+/// Previews are always excluded via [`runs`].
+pub fn latest_for_inside<'a>(build: &'a Build, past: &'a [List], history: &History) -> &'a List {
+    let latest = runs(build, past, history);
     if latest.to_app {
         &build.app.list
     } else {
@@ -539,7 +542,7 @@ fn refresh_inside(
     };
     let latest = fresh
         .map(|it| &it.list)
-        .unwrap_or_else(|| latest_for_inside(build, &kept.sent));
+        .unwrap_or_else(|| latest_for_inside(build, &kept.sent, &kept.history));
     let inside_list = list_inside(&build.app.list, latest)?;
     let inside_bytes = bytes_of(&inside_list)?;
     let ver = match fresh {
@@ -662,7 +665,7 @@ fn guard_of(it: &Can) -> Option<String> {
 }
 
 /// The app with what its plugins need.
-struct Scripts<'a> {
+pub(crate) struct Scripts<'a> {
     app: &'a app::App,
     typed: &'a App,
     /// Where it starts.
@@ -679,7 +682,7 @@ struct Scripts<'a> {
     /// What scripts may name of Android, and what this app allows of it.
     names: Option<needs::Android>,
     /// Which line each instruction comes from, for each module that was made.
-    lines: RefCell<BTreeMap<Name, Vec<u8>>>,
+    pub(crate) lines: RefCell<BTreeMap<Name, Vec<u8>>>,
     /// Cached compilation from `permissions()`, keyed by capability `short_name()`, so `plan()` doesn't compile the same build twice.
     cached: RefCell<Option<(String, Made)>>,
     /// Warnings for fonts, pictures or icons whose name is worked out at runtime.
@@ -695,14 +698,14 @@ struct Use {
     place: Spot,
 }
 
-struct Compiled {
-    made: Made,
+pub(crate) struct Compiled {
+    pub(crate) made: Made,
     needs: Vec<Use>,
     assets: Vec<(AssetKind, String, Spot)>,
 }
 
 impl<'a> Scripts<'a> {
-    fn new(app: &'a app::App, typed: &'a App, manifest: &Manifest) -> Result<Self> {
+    pub(crate) fn new(app: &'a app::App, typed: &'a App, manifest: &Manifest) -> Result<Self> {
         let main = main_of(app, typed).map_err(one)?;
         let (code, missing) = native::find(app, typed);
         if !missing.is_empty() {
@@ -817,7 +820,7 @@ impl<'a> Scripts<'a> {
     }
 
     /// The app as it would be built now.
-    fn build(&self, manifest: &Manifest, key: Key) -> Result<drip_release::App> {
+    pub(crate) fn build(&self, manifest: &Manifest, key: Key) -> Result<drip_release::App> {
         let mut list = List {
             app: manifest.app.clone(),
             key,
@@ -856,7 +859,7 @@ impl<'a> Scripts<'a> {
     }
 
     /// Makes the module for builds that can do what is in the list.
-    fn compile(&self, can: &List, who: &str) -> Result<Compiled, String> {
+    pub(crate) fn compile(&self, can: &List, who: &str) -> Result<Compiled, String> {
         let mut prefixes = BTreeMap::new();
         let mut extensions = BTreeMap::new();
         for (&id, &file) in &self.doers {
@@ -1203,7 +1206,7 @@ impl<'a> Scripts<'a> {
         })
     }
 
-    fn asset_warnings(&self) -> String {
+    pub(crate) fn asset_warnings(&self) -> String {
         self.asset_warnings.borrow().iter().cloned().collect()
     }
 
@@ -1222,7 +1225,7 @@ impl<'a> Scripts<'a> {
     }
 
     /// Reuses the module compiled during `permissions()` when `can` has the same capabilities.
-    fn take_cached(&self, can: &List) -> Option<Made> {
+    pub(crate) fn take_cached(&self, can: &List) -> Option<Made> {
         let mut cached = self.cached.borrow_mut();
         if cached
             .as_ref()
@@ -1235,7 +1238,7 @@ impl<'a> Scripts<'a> {
     }
 
     /// Compares what the scripts need with the finished manifest and the app's bundled files.
-    fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
+    pub(crate) fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
         let compiled = self.compile(now, "the new build").map_err(one)?;
         let android = compiled.made.list.features.keys();
         let android = android.filter(|it| it.kind == Kind::Android);
@@ -1338,7 +1341,7 @@ pub struct Kept {
     pub sent: Vec<List>,
     pub history: History,
     /// The saved values that may be lost, which the developer wrote down.
-    gone: BTreeSet<String>,
+    pub(crate) gone: BTreeSet<String>,
 }
 
 impl Kept {
@@ -1472,7 +1475,14 @@ impl Kept {
 
     /// The signed form of a list, when it's among the newest for the web server.
     pub fn signed(&self, list: &List, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-        let folder = self.folder.join("server").join(&list.made_for);
+        let folder = match self.history.preview_of(list.number) {
+            Some(slug) => self
+                .folder
+                .join("server/preview")
+                .join(slug)
+                .join(&list.made_for),
+            None => self.folder.join("server").join(&list.made_for),
+        };
         if !folder.is_dir() {
             return Ok(None);
         }
@@ -1642,6 +1652,29 @@ pub fn serve(
     ))
 }
 
+/// Writes what a preview release needs in `waiting/server/files` and
+/// `waiting/server/preview/<slug>/<short>/<turn>.list`, never touching `main`'s `.list`.
+pub fn serve_preview(
+    folder: &Path,
+    slug: &str,
+    releases: &[&Release],
+    signed: &[Signed],
+    turns: Range<u32>,
+) -> Result<()> {
+    let server = folder.join("server");
+    for release in releases {
+        write_modules(&server, release)?;
+    }
+    let preview_dir = server.join("preview").join(slug);
+    for release in signed {
+        for turn in turns.clone() {
+            let path = preview_dir.join(list_path(&release.short_name, turn));
+            write(&path, &release.bytes)?;
+        }
+    }
+    Ok(())
+}
+
 /// Notes what was sent. All of these have the same number. `lines` gives the lines of a release.
 pub fn note(
     folder: &Path,
@@ -1649,9 +1682,13 @@ pub fn note(
     releases: &[&Release],
     lines: impl Fn(&Release) -> Option<Vec<u8>>,
 ) -> Result<()> {
+    debug_assert!(!(sent.back_to.is_some() && sent.preview.is_some()));
     let mut text = format!("version {}\n", sent.version);
     if let Some(back) = sent.back_to {
         text += &format!("back to {back}\n");
+    }
+    if let Some(slug) = &sent.preview {
+        text += &format!("preview {slug}\n");
     }
     // The lists come last, so that none is there without the rest.
     for release in releases {
@@ -1701,6 +1738,7 @@ fn read_note(folder: &Path, number: u64) -> Result<Sent> {
     let mut sent = Sent {
         version: format!("release {number}"),
         back_to: None,
+        preview: None,
     };
     if !path.exists() {
         return Ok(sent);
@@ -1710,12 +1748,20 @@ fn read_note(folder: &Path, number: u64) -> Result<Sent> {
             sent.version = version.into();
         } else if let Some(to) = line.strip_prefix("back to ").and_then(BackTo::read) {
             sent.back_to = Some(to);
+        } else if let Some(slug) = line.strip_prefix("preview ").filter(|it| is_slug(it)) {
+            sent.preview = Some(slug.into());
         } else {
             return Err(one(format!(
                 "{}: `{line}` isn't what `drip release` wrote",
                 path.display()
             )));
         }
+    }
+    if sent.back_to.is_some() && sent.preview.is_some() {
+        return Err(one(format!(
+            "{}: a release can't have both `back to` and `preview`",
+            path.display()
+        )));
     }
     Ok(sent)
 }
@@ -1795,7 +1841,7 @@ struct EnvSnapshot {
 fn read_prev_env(kept: &Kept) -> Result<Option<EnvSnapshot>> {
     let mut prev: Option<u64> = None;
     for list in &kept.sent {
-        if kept.history.went_back(list.number) {
+        if kept.history.went_back(list.number) || kept.history.is_preview(list.number) {
             continue;
         }
         let path = kept.folder.join(format!("sent/{}.env", list.number));

@@ -7,10 +7,11 @@ use std::fmt::{self, Write};
 
 use drip_code::{check, decode, is_older};
 use drip_engine::release::{
-    Key, List, MAX_SIGNATURE, Name, Signer, Verify, accept, lacks, open, saved_changes, sha256,
+    Key, List, MAX_SIGNATURE, Name, Signer, Verify, accept, is_slug, lacks, open, saved_changes,
+    sha256,
 };
 
-use crate::{BackTo, Build, back, runs, same_content, when};
+use crate::{BackTo, Build, History, back, runs, same_content, when};
 
 /// The most bytes of a signed slip. One with a list for each of 200 kinds of builds has less.
 pub const MAX_SLIP: usize = 64 << 10;
@@ -31,6 +32,8 @@ pub struct Slip {
     /// having seen the newest.
     pub after: Option<Name>,
     pub back_to: Option<BackTo>,
+    /// The preview slug if `drip preview` made this release (`preview/<slug>`). Never set with `back_to`.
+    pub preview: Option<String>,
     pub lists: Vec<Listed>,
     /// The build for the store that came with it: its number, its list, and what its native halves contain.
     pub build: Option<(u32, Name, Name)>,
@@ -65,6 +68,9 @@ impl Slip {
         }
         if let Some(back) = self.back_to {
             let _ = writeln!(out, "back to {back}");
+        }
+        if let Some(slug) = &self.preview {
+            let _ = writeln!(out, "preview {slug}");
         }
         for Listed { list, went } in &self.lists {
             let _ = match went {
@@ -101,6 +107,12 @@ impl Slip {
                 "back" => {
                     slip.back_to = Some(BackTo::read(rest.strip_prefix("to ")?)?);
                 }
+                "preview" => {
+                    if !is_slug(rest) {
+                        return None;
+                    }
+                    slip.preview = Some(rest.into());
+                }
                 "air" => slip.lists.push(Listed {
                     list: name()?,
                     went: Went::Air(name()?),
@@ -122,7 +134,10 @@ impl Slip {
             }
         }
         let shown = |text: &str| !text.is_empty() && !text.contains(char::is_control);
-        let good = shown(&slip.app) && shown(&slip.version) && shown(&slip.by);
+        let good = shown(&slip.app)
+            && shown(&slip.version)
+            && shown(&slip.by)
+            && !(slip.back_to.is_some() && slip.preview.is_some());
         (good && slip.by.chars().count() <= MAX_BY && slip.encode() == text).then_some(slip)
     }
 
@@ -202,7 +217,10 @@ pub fn permission(app: &str, until: u64) -> String {
 }
 
 /// Whether this list went to a build over the air when it was made. `past` has all lists.
-pub fn went_by_air(builds: &[Build], past: &[List], list: &List) -> bool {
+pub fn went_by_air(builds: &[Build], past: &[List], history: &History, list: &List) -> bool {
+    if history.is_preview(list.number) {
+        return true;
+    }
     let before: Vec<List> = past
         .iter()
         .filter(|it| it.number < list.number)
@@ -212,7 +230,7 @@ pub fn went_by_air(builds: &[Build], past: &[List], list: &List) -> bool {
         let inside = &build.app.list;
         inside.number < list.number
             && inside.short_name() == list.made_for
-            && !same_content(runs(build, &before), list)
+            && !same_content(runs(build, &before, history), list)
     })
 }
 
@@ -341,10 +359,21 @@ pub fn take(
         (Signer::First, _) => known.key.clone(),
         // One after the other, so that no turn is ever skipped and nobody uses them up.
         (Signer::Second, Some(new)) if Some(new.turn) == known.key.turn.checked_add(1) => {
+            if slip.preview.is_some() {
+                return wrong("A preview release can't change the first key");
+            }
             new.clone()
         }
         _ => return wrong("The second key only signs the release that brings the next first key"),
     };
+    if slip.preview.is_some() {
+        if slip.build.is_some() {
+            return wrong("A preview release can't carry a store build");
+        }
+        if !lists.iter().all(|(went, _)| matches!(went, Went::Air(_))) {
+            return wrong("A preview release can only carry over-the-air lists");
+        }
+    }
     let mut olds = vec![];
     let mut builds = vec![];
     for (_, old) in known.slips.values() {

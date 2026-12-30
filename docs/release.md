@@ -512,6 +512,7 @@ other phones, and 10 of 100 are in within what chance allows.
 | `cpu` | The architecture `libdrip.so` was compiled for (`arm64`, `arm32`, `x86`) | Exact match |
 | `maker` | `Build.MANUFACTURER`, trimmed | Case-insensitive exact match |
 | `model` | `Build.MODEL`, trimmed | Case-insensitive exact match |
+| `group` | Local group set by `Updates.set_group`, kept in `releases.group` (never backed up, never sent in any header, address, count, crash report or `drip bug` text) | Lowercase exact match (`[a-z0-9][a-z0-9-]{0,29}`) |
 
 All clauses in a rule must fit; several values after one word mean one of them. **A word that a phone doesn't know means "not me"**, and a value it doesn't recognize for a known word doesn't match either. **Whatever is wrong with `.next`** (share above 100, rule longer than 1,024 bytes, bad UTF-8 or syntax, bad signature, wrong app or build), `.list` counts.
 
@@ -533,6 +534,9 @@ All clauses in a rule must fit; several values after one word mean one of them. 
 | After a change the phone looks at once, but for that reason only once a minute | Somebody who taps "Try new versions" wants to see one. A script that changes it in a loop asks no more |
 | Leaving a channel removes nothing. One that is ready still starts | A phone never takes an older release, so it has something of `beta` until `main` has passed it, with or without the one that waits |
 | A release that a phone has taken stays there when the server stops it | [Going back](#going-back) is the way to repair those |
+| `Updates.join` takes regular channel names and `preview/<slug>`, and nothing else with `/`; an app build's own channel may never be a preview | Previews are temporary and must always have a regular `own` channel beside them |
+| Only `410 Gone` on a joined preview's `.list` leaves that preview and removes `releases.channel` | `404` also means there is nothing for this build yet, and `410` on `own` or a non-preview joined channel changes nothing. A static bucket cannot answer `410`, so phones there keep asking (one small question per look, and `own` is still asked). After leaving, the phone keeps the preview's higher number until its own channel has a newer release |
+| `Updates.set_group` keeps the group only in `releases.group` (after `shown()`) and passes it locally to Rust | The group never leaves the phone in any request, count, crash report or bug trace, and an unshown crashing release leaves the previous group untouched |
 
 **What it costs.** An app without a channel asks for nothing more. One with a channel and no share asks one question more for each look: 147 bytes
 to the server and 186 back, measured on the emulator with `drip-server` and without HTTPS. It goes over the connection that the second question uses too, when what is in front of the
@@ -565,7 +569,8 @@ says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the
 | `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
 | `Updates.setup(..)` | Looks earlier or more often, may start a ready release when the user comes back, and sets `ready_wait` |
 | `Updates.ready()` | Tells the engine that a new release finished its startup work and is ready to stay |
-| `Updates.channel()`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined, and joining or leaving one |
+| `Updates.channel()`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined (`beta`, `preview/<slug>`, or `nil`), and joining or leaving one |
+| `Updates.group()`, `Updates.set_group(..)` | The phone's local group (`"qa"`, or `nil`), for `--for "group .."` rules on any channel; never leaves the phone |
 | `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
 
 | Decision | Reason |

@@ -1192,6 +1192,7 @@ fn prune_handles_back_to_app_without_consuming_keep_slot_and_keeps_build_inside(
         by: dev.name.into(),
         after: state(&keeper).slips.last_key_value().map(|it| it.1.0),
         back_to: Some(BackTo::App),
+        preview: None,
         lists: vec![Listed {
             list: to_app_name,
             went: Went::Air(to_app_signed_name),
@@ -1221,6 +1222,92 @@ fn prune_handles_back_to_app_without_consuming_keep_slot_and_keeps_build_inside(
         keeper
             .store
             .read(&format!("files/{}", hashes[&1]))
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn prune_keeps_active_preview_and_prunes_ended_preview() {
+    let temp = Temp::new("prune-preview");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), dev.name)
+        .unwrap();
+    let r1 = dev.release(&state(&keeper), 1, 1);
+    for (part, bytes) in &r1.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    keeper.take(APP, &r1.signed).unwrap();
+
+    // Active preview release 2 with its own module.
+    let p2 = dev.preview_release(&state(&keeper), 2, 200, "old-preview");
+    for (part, bytes) in &p2.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    keeper.take_preview(APP, &p2.signed, 7 * 86_400).unwrap();
+    let preview_file = p2.list.files[0].name;
+
+    backdate_all_files(&temp.0, NOW - 40 * 86_400);
+
+    // While the preview is still active (before expiry), prune MUST keep its module.
+    let plan_live = prune::plan(
+        &*keeper.store,
+        PruneOptions {
+            keep: 1,
+            older_than: 86_400,
+        },
+        NOW + 2 * 86_400,
+    )
+    .unwrap();
+    assert!(
+        plan_live.remove.iter().all(|c| c.name != preview_file),
+        "active preview file must be pinned"
+    );
+
+    // Expire the preview via tick.
+    now.store(NOW + 8 * 86_400, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert!(!state(&keeper).channels.contains_key("preview/old-preview"));
+
+    // Now prune MUST remove the ended preview's module while keeping r1.
+    let at_prune = NOW + 40 * 86_400;
+    let plan_ended = prune::plan(
+        &*keeper.store,
+        PruneOptions {
+            keep: 10,
+            older_than: 86_400,
+        },
+        at_prune,
+    )
+    .unwrap();
+    assert!(
+        plan_ended.remove.iter().any(|c| c.name == preview_file),
+        "ended preview file should be pruned: {:?}",
+        plan_ended.remove
+    );
+    let done = prune::apply(&*keeper.store, &plan_ended, &|| at_prune).unwrap();
+    assert_eq!(done.removed, 1);
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{preview_file}"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{}", r1.list.files[0].name))
             .unwrap()
             .is_some()
     );

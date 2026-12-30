@@ -6,8 +6,8 @@ use drip_engine::release::{Key, Name, Verify, sha256};
 use drip_release::{Keys, permission, signed_by, verify};
 use drip_server::curl::{Aside, basics, curl, is_address};
 use drip_server::{
-    Book, Change, Part, Rollout, encode_release_with, hex, new_app, read_parts, shown_ask,
-    shown_parts, span,
+    Book, Change, Part, Rollout, encode_release_preview, encode_release_with, hex, new_app,
+    read_parts, shown_ask, shown_parts, span,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -355,6 +355,22 @@ impl Server {
             self.ask("POST", &path, None, Some(signed))
                 .map(|it| late(&it))
         }
+    }
+
+    /// Sends a preview release and creates or extends its `preview/<slug>` channel for `ttl` seconds.
+    pub fn send_preview(
+        &self,
+        parts: &BTreeMap<Part, Vec<u8>>,
+        signed: &[u8],
+        ttl: u64,
+    ) -> Result<String, No> {
+        for part in self.lacks(&parts.keys().copied().collect())? {
+            self.put(part, &parts[&part])?;
+        }
+        let path = format!("api/{}/releases/preview", self.app);
+        let body = encode_release_preview(ttl, signed);
+        self.ask("POST", &path, Some(&self.as_owner()?), Some(&body))
+            .map(|it| late(&it))
     }
 }
 

@@ -392,8 +392,15 @@ impl Keeper {
                     self.store.replace(path, &bytes)?;
                 }
             }
-            // By channel, short name and turn.
+            // By channel, short name and turn (skipping `<app>/preview/` which is one level deeper).
+            let preview_root = format!("{app}/preview");
+            let preview_prefix = format!("{preview_root}/");
             for path in self.store.list_deep(app, 2)? {
+                if !path.starts_with(&preview_prefix) && !shown.contains_key(&path) {
+                    self.store.remove(&path)?;
+                }
+            }
+            for path in self.store.list_deep(&preview_root, 2)? {
                 if !shown.contains_key(&path) {
                     self.store.remove(&path)?;
                 }
@@ -630,11 +637,26 @@ impl Keeper {
 
     /// Takes a release whose parts are here. drip-release decides whether it's right.
     pub fn take(&self, app: &str, signed: &[u8]) -> Result<Done> {
-        self.take_with(app, signed, None)
+        self.take_release(app, signed, None, None)
     }
 
     /// Takes a release with an optional rollout override (when `drip release --send` passes `--share` or `--for`).
     pub fn take_with(&self, app: &str, signed: &[u8], rollout: Option<Rollout>) -> Result<Done> {
+        self.take_release(app, signed, rollout, None)
+    }
+
+    /// Takes a preview release and creates or extends its `preview/<slug>` channel atomically.
+    pub fn take_preview(&self, app: &str, signed: &[u8], ttl: u64) -> Result<Done> {
+        self.take_release(app, signed, None, Some(ttl))
+    }
+
+    fn take_release(
+        &self,
+        app: &str,
+        signed: &[u8],
+        rollout: Option<Rollout>,
+        preview_ttl: Option<u64>,
+    ) -> Result<Done> {
         let disk = RefCell::new(None);
         // A new release is compared with the lists of all older ones. They are read together, as soon as somebody asks for one of them: by
         // then the signature was right.
@@ -724,6 +746,7 @@ impl Keeper {
                     air: it.air,
                     room: it.room,
                     rollout: rollout.clone(),
+                    preview_ttl,
                 };
                 (it.slip.by, Change::Release(Box::new(landed)))
             }))
@@ -816,6 +839,21 @@ impl Keeper {
             }
         }
         for name in book.state.channels.keys() {
+            let expired = |state: &State| {
+                state
+                    .channels
+                    .get(name)
+                    .is_some_and(|it| it.expired_at((self.now)()))
+            };
+            if expired(&book.state) {
+                let (book, did) = self.change(app, |book| {
+                    Ok(expired(&book.state).then(|| (PLAN.into(), Change::Expire(name.clone()))))
+                })?;
+                if did {
+                    self.done(book);
+                }
+                continue;
+            }
             let begin_due = |state: &State| {
                 state
                     .channels

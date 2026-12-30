@@ -8,10 +8,12 @@ use crate::rollback::ask;
 use crate::server::Server;
 use drip_engine::release::Rule;
 use drip_release::{History, when};
-use drip_server::words::{behind_warning, guarded, has_in, new_ones, room, stopped, told, will_in};
+use drip_server::words::{
+    behind_warning, guarded, has_in, moment, new_ones, room, stopped, told, will_in,
+};
 use drip_server::{
-    Book, Change, Hours, LocalZone, Shares, State, parse_moment, read_guard, read_remind,
-    shown_span,
+    Book, Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment, preview_slug,
+    read_guard, read_preview_ttl, read_remind, shown_span,
 };
 use std::path::Path;
 
@@ -88,8 +90,41 @@ fn channel(asked: &cli::Channel) -> Result<String> {
         Some(text) => Some(parse_moment(text, &zone).map_err(one)?),
         None => None,
     };
-    let change = if asked.add {
-        Change::Channel(name.clone())
+    let change = if asked.end {
+        if preview_slug(name).is_none() {
+            return Err(one(format!(
+                "`--end` is only for preview channels (`preview/<slug>`), not `{name}`"
+            )));
+        }
+        Change::Expire(name.clone())
+    } else if asked.add {
+        if preview_slug(name).is_some() {
+            let ttl = match &asked.ttl {
+                Some(text) => read_preview_ttl(text).map_err(one)?,
+                None => DEFAULT_PREVIEW_TTL,
+            };
+            Change::Preview {
+                channel: name.clone(),
+                ttl,
+            }
+        } else {
+            if asked.ttl.is_some() {
+                return Err(one(
+                    "`--ttl` is only for preview channels (`preview/<slug>`)".into(),
+                ));
+            }
+            Change::Channel(name.clone())
+        }
+    } else if let Some(ttl_text) = &asked.ttl {
+        if preview_slug(name).is_none() {
+            return Err(one(
+                "`--ttl` is only for preview channels (`preview/<slug>`)".into(),
+            ));
+        }
+        Change::Preview {
+            channel: name.clone(),
+            ttl: read_preview_ttl(ttl_text).map_err(one)?,
+        }
     } else if asked.stop {
         Change::Stop(name.clone())
     } else if let Some(when) = &asked.stop_bad {
@@ -226,6 +261,9 @@ fn shown(book: &Book, at: u64, zone: &LocalZone) -> String {
     let state = &book.state;
     let mut out = String::new();
     for (name, channel) in &state.channels {
+        if preview_slug(name).is_some() {
+            continue;
+        }
         out += &format!("{name} {}\n", has_in(state, channel, Some(zone)));
         if let Some(warn) = behind_warning(state, name, channel, at) {
             out += &format!("    {warn}\n");
@@ -236,6 +274,21 @@ fn shown(book: &Book, at: u64, zone: &LocalZone) -> String {
         let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
         if !stopped.is_empty() {
             out += &format!("    stopped: release {}\n", stopped.join(", "));
+        }
+    }
+    let previews: Vec<(&String, &drip_server::Channel)> = state
+        .channels
+        .iter()
+        .filter(|(name, _)| preview_slug(name).is_some())
+        .collect();
+    if !previews.is_empty() {
+        out += "Previews:\n";
+        for (name, channel) in previews {
+            let end = channel
+                .expires_at
+                .map(|t| format!(", ends on {}", moment(t, Some(zone))))
+                .unwrap_or_default();
+            out += &format!("  {name} {}{end}\n", has_in(state, channel, Some(zone)));
         }
     }
     let releases = state.slips.len();

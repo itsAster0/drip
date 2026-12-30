@@ -122,7 +122,7 @@ pub fn show(
 }
 
 fn previous_sent<'a>(kept: &'a Kept, build: &'a drip_release::Build) -> &'a List {
-    let running = runs(build, &kept.sent);
+    let running = runs(build, &kept.sent, &kept.history);
     // `runs` returns `build.app.list` (every capability the build supports) before any OTA release
     // has landed; prefer the matching `sent/<n>-<short>.list` so features and permissions compare
     // what the previous release actually used, not everything the APK supports.

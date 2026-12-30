@@ -131,6 +131,9 @@ fn bring(
     if let Some(back) = slip.back_to {
         about += &format!("back to {back}\n");
     }
+    if let Some(slug) = &slip.preview {
+        about += &format!("preview {slug}\n");
+    }
     whole(
         &sent.join(format!("{}.about", slip.number)),
         about.as_bytes(),

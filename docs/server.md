@@ -243,6 +243,7 @@ at 1798224250
 by Ann
 after <SHA-256 of the signed slip before>
 back to 7            # or `back to app` for `drip rollback --to-app`
+preview login-fix    # for `drip preview`; never together with `back to`
 air <SHA-256 of the list> <SHA-256 of it with its signature>
 inside <SHA-256 of a list that is only in the app for the store>
 past <SHA-256 of a list from before the app came here, without a signature>
@@ -314,6 +315,7 @@ Beside a share, a channel's release can have a **rule** (`--for`), a **moment to
 | `cpu` | Processor kind: `arm64`, `arm32`, `x86` | `cpu arm64`, `cpu arm32 x86` |
 | `maker` | Phone manufacturer, case-insensitive exact match | `maker acme`, `maker 'hmd global'` |
 | `model` | Phone model, case-insensitive exact match | `model 'pixel 8' 'pixel 8 pro'` |
+| `group` | Local group set on the phone by `Updates.set_group`, lowercase exact match (`[a-z0-9][a-z0-9-]{0,29}`), works on every channel | `group qa`, `group qa staff` |
 
 A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,024 bytes in total. A word may not appear twice, and unknown words are refused by the server and `drip`. Adding a new fact later is one entry in the shared fact table: older phones read an unknown word in `.next` as "not me" ([release.md](release.md#channels-and-shares)).
 
@@ -357,6 +359,16 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
 - **Wrong clock, outage, or timezone bug**: server tests drive `Keeper` with a controlled clock across `--at`, `--cancel`, `--stop` (including clearing a waiting change for the same release and preserving a different waiting release), `--steps` boundaries (weekends, after-hours recovery, multi-step waits after downtime) and the 30-day reminder.
 - **Two programs on one bucket, or two people at once**: tested with two `Keeper`s seeing the same `begin` and `step` moment simultaneously and with stops in between (each happens once, because only one creates the log file and the other sees it already applied), `seen` conflict checks (409 "Somebody was faster"), and against a bucket store.
 - **Dashboard injection or CSRF**: tested with `<script>` in rule values, missing/wrong tokens, foreign `Sec-Fetch-Site`, and every new button/form over HTTP without script.
+
+### Previews that end by themselves
+
+`drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--note ..]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `https://<server>/<app>/preview/<slug>` and a terminal QR code (up to 134 bytes; longer addresses print a sentence and the address only).
+
+- **Isolated from normal releases.** A preview's signed slip and `release/sent/<n>.about` carry `preview <slug>` (never together with `back to`). The server takes such a slip only into `preview/<slug>`, refuses to put it into any other channel, and refuses non-preview slips in a preview channel. `drip release`, `drip release --diff`, `drip release --inside`, `drip rollback`, `@` and `@-1` all leave previews out, and `--to` with a preview version is refused. Rollbacks are never placed into preview channels, because phones in a preview also check their own channel. Release numbers still count up over previews too, because a phone never takes a lower number.
+- **Saved values stay untouched.** `drip preview` stops if any `saved` value or type is new or different from non-preview releases, or if anything is `gone`. Pass `--allow-saved` to let it through: what testers save stays on their phones, and later releases are checked against it.
+- **Limits and expiry.** `--ttl` goes from `1h` to `90d` (default `14d`), and a server allows at most 50 active previews per app at once. Use `drip channel app.drip preview/<slug> --ttl 30d` to give a preview more time, or `--end` to end it early. The dashboard shows previews apart from regular channels with their end time, and has buttons to end or extend them (logged and confirmed like any other change).
+- **Landing page (`/<app>/preview/<slug>`).** Plain HTML with no scripts, a strict `Content-Security-Policy` and `Cache-Control: no-store`. It shows only the app id, slug and end time, and gives the same `404` whether a slug never existed or already ended. Its button opens `<app-id>://preview/<slug>` (or shows only the channel name to type when the app id cannot be a URI scheme, such as one with `_`).
+- **After it ends.** `drip-server` removes `<app>/preview/<slug>/*` and answers `410 Gone` for its `.list`. On `410 Gone` (and never on `404`), a phone leaves the preview channel and deletes `releases.channel`. A static bucket cannot answer `410`, so phones there keep asking (one small request per look, while their own channel is still asked too). Because a phone never takes a lower number, testers keep the preview's code until their own channel has a higher release number. Ended preview modules may be removed by `drip-server prune` like any other unreferenced files.
 
 ### Stopping a bad release by itself
 

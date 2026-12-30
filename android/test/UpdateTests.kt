@@ -162,8 +162,13 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         }
         heads += "$path $said"
         val from = said["range"]?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
-        // `<app>/<channel>/<short name>/0.list`
-        val list = has?.let { path.split("/") }?.takeIf { it.size == 4 }
+        // `<app>/<channel>/<short name>/0.list` or `<app>/preview/<slug>/<short name>/0.list`
+        val parts = has?.let { path.split("/") }
+        val list = when {
+            parts?.size == 4 -> listOf(parts[0], parts[1], parts[2], parts[3])
+            parts?.size == 5 && parts[1] == "preview" -> listOf(parts[0], "${parts[1]}/${parts[2]}", parts[3], parts[4])
+            else -> null
+        }
         list?.let { same("drip.demo", it[0], "the app in $path") }
         val name = list?.let { it[1] + it[3].removePrefix("0") }
         // Pre-packed `.gz` is asked with `identity`; a whole plain file may come gzipped.
@@ -701,6 +706,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Which")
             shows("on its own channel")
             same(false, File(runner.targetContext.noBackupFilesDir, "releases.channel").exists(), "a channel on the disk")
+            same(false, File(runner.targetContext.noBackupFilesDir, "releases.group").exists(), "a group on the disk")
         }
     },
 
@@ -1206,6 +1212,178 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("there is no update", lookOnce())
             same(1, server.returned304.get(), "MD5 ETag got 304")
             same(verifiesBeforeMd5, Updates.verifyCalls.get(), "MD5 304 skips ECDSA verify")
+        }
+    },
+
+    "updates: expired preview channel returns phone to main" to {
+        good("One 0", 1)
+        // `Updates` constructor refuses `preview/*` as the app build's own channel.
+        val refusedOwn = try {
+            Updates(runner.targetContext, server = "https://releases.example.com", channel = "preview/login-fix", assets = "updates")
+            false
+        } catch (_: IllegalArgumentException) {
+            true
+        }
+        check(refusedOwn) { "Updates constructor must refuse preview/* as own channel" }
+
+        DemoActivity.channel = "main"
+        val channelFile = File(runner.targetContext.noBackupFilesDir, "releases.channel")
+        Folder(this, 5).use { server ->
+            server.etagMode = "SHA-256"
+            server.has = mapOf("preview/login-fix.list" to 2, "main.list" to 1)
+            restart()
+            good("One 0", 1)
+            same("there is no update", looks(0))
+
+            // Every bad preview name (empty slug, double slash, .., extra slash, uppercase, 31 chars, %) is refused.
+            hits("Bad preview")
+            shows("on its own channel")
+            same(false, channelFile.exists(), "bad preview must not write releases.channel")
+
+            // Join `preview/login-fix` -> fetches release 2 and persists `releases.channel`.
+            Server.forget()
+            server.asked.clear()
+            hits("Join preview")
+            shows("on preview/login-fix")
+            until("preview release 2 downloaded") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
+            same("preview/login-fix", channelFile.readText())
+            restart()
+            good("Two 0", 2)
+            hits("Which")
+            shows("on preview/login-fix")
+
+            // 0. Active preview `.list` supports `ETag` / `304 Not Modified` and skips ECDSA verify
+            // (`server/1` has no list on disk so `main.list` is 404).
+            server.returned304.set(0)
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            val verifiesBefore304 = Updates.verifyCalls.get()
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            same(1, server.returned304.get(), "active preview .list got 304")
+            same(0, Updates.verifyCalls.get() - verifiesBefore304, "304 on preview .list skips ECDSA verify")
+
+            // 1. HTTP 404 on a preview `.list` does NOT leave the preview (could mean nothing for this build yet).
+            server.has = mapOf("main.list" to 1)
+            server.says = { null }
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            hits("Which")
+            shows("on preview/login-fix")
+            same("preview/login-fix", channelFile.readText())
+
+            // 2. HTTP 410 on `own` channel does NOT leave the joined channel.
+            server.says = { path -> "410 Gone".takeIf { "/main/" in path && path.endsWith(".list") } }
+            Server.forget()
+            hits("Check")
+            hits("Which")
+            shows("on preview/login-fix")
+            same("preview/login-fix", channelFile.readText())
+
+            // 3. HTTP 410 on a non-preview joined channel (`beta`) does NOT leave `beta`.
+            hits("Join beta")
+            shows("on beta")
+            same("beta", channelFile.readText())
+            server.says = { path -> "410 Gone".takeIf { "/beta/" in path && path.endsWith(".list") } }
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            hits("Which")
+            shows("on beta")
+            same("beta", channelFile.readText())
+
+            // 4. Rejoin `preview/login-fix` via disk, cache its ETag, then HTTP 410 on `preview/login-fix`'s `.list`
+            // (even with `If-None-Match` sent) leaves it and deletes `releases.channel`!
+            server.has = mapOf("preview/login-fix.list" to 2, "main.list" to 1)
+            server.says = { null }
+            channelFile.writeText("preview/login-fix")
+            restart { File(runner.targetContext.noBackupFilesDir, "releases.looked").delete() }
+            good("Two 0", 2)
+            until("preview etag warmed") { DemoActivity.looks.isNotEmpty() }
+            server.heads.clear()
+            server.says = { path -> "410 Gone".takeIf { "/preview/login-fix/" in path && path.endsWith(".list") } }
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            check(server.heads.any { "preview/login-fix/" in it && "if-none-match" in it }) {
+                "expected If-None-Match before 410 Gone: ${server.heads}"
+            }
+            hits("Which")
+            shows("on its own channel")
+            same(false, channelFile.exists(), "410 on preview must delete releases.channel")
+
+            // 5. Phone keeps preview release 2 until `main` has a higher release (5), then takes 5 without asking preview again.
+            server.says = { null }
+            server.has = mapOf("main.list" to 5)
+            server.asked.clear()
+            Server.forget()
+            hits("Check")
+            shows("ready urgent: Release five")
+            check(server.asked.none { "preview/" in it }) { "must not poll expired preview again: ${server.asked}" }
+            hits("Update")
+            good("Five 0", 5)
+        }
+    },
+
+    "updates: local group matches rule without leaving phone and rolls back if unshown" to {
+        good("One 0", 1)
+        DemoActivity.channel = "main"
+        val groupFile = File(runner.targetContext.noBackupFilesDir, "releases.group")
+        Folder(this, 5).use { server ->
+            server.has = mapOf("main.next" to 2, "main.list" to 1)
+            server.share = 100
+            server.rule = "group qa"
+            restart()
+            good("One 0", 1)
+            same("there is no update", looks(0))
+
+            // Invalid group name changes nothing.
+            hits("Bad group")
+            shows("no group")
+            same(false, groupFile.exists(), "invalid group must not write releases.group")
+
+            // Setting `"QA"` normalizes to `"qa"`, persists, matches `group qa` locally, and brings release 2.
+            Server.forget()
+            server.heads.clear()
+            hits("Group QA")
+            shows("group qa")
+            until("group rule brought release 2") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
+            same("qa", groupFile.readText())
+
+            // `group` NEVER leaves the phone in any HTTP request header, URL, or counts body.
+            for (head in server.heads) {
+                check("qa" !in head.lowercase() && "group" !in head.lowercase()) { "group leaked in HTTP: $head" }
+            }
+            val app = activity.engine.plugins!!.app
+            CountsCore.of(app).run {
+                drain()
+                sendDue(app.info, force = true)
+            }
+            for (body in server.countsBodies) {
+                check("group" !in body.lowercase() && "qa" !in body.lowercase()) { "group leaked in counts: $body" }
+            }
+
+            // Release 2 starts and keeps `qa` across restarts.
+            restart()
+            good("Two 0", 2)
+            hits("Group now")
+            shows("group qa")
+
+            // Release 4 crashes before first screen after calling `Updates.set_group("broken")`:
+            // phone rolls back to release 2 AND `releases.group` stays `"qa"` (never `"broken"`).
+            server.rule = ""
+            server.has = mapOf("main.list" to 4)
+            Server.forget()
+            hits("Check")
+            shows("ready urgent: ")
+            hits("Update")
+            good("Two 0", 2)
+            hits("Group now")
+            shows("group qa")
+            same("qa", groupFile.readText(), "unshown release must not overwrite releases.group")
         }
     },
 )

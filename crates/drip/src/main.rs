@@ -24,6 +24,8 @@ mod older;
 mod others;
 mod paint;
 mod plugin;
+mod preview;
+mod qr;
 mod release;
 mod replay;
 mod rollback;
@@ -143,6 +145,7 @@ fn run(command: Command) -> ExitCode {
         }
         Command::Keys(app) => release::keys(&app.file),
         Command::Release(it) => release::command(it),
+        Command::Preview(it) => preview::command(it),
         Command::Built { app, files } => built::built(&app.app.file, &app.manifest, &files),
         Command::Rollback(it) => rollback::command(it),
         Command::Sync(it) => sync::command(&it.app.app.file, &it.app.manifest, it.restore),

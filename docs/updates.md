@@ -645,30 +645,51 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
 
 ### Exact bytes, fields and commands
 
-- **Preview channel names & TTL:**
+- **Preview channel names, isolation & TTL:**
   - `is_channel(name)` allows either a regular name `[a-z0-9][a-z0-9-]{0,29}` OR `preview/<slug>` where `<slug>` matches `[a-z0-9][a-z0-9-]{0,29}`
-    (max 38 bytes; bump `counts/disk.rs:109` channel cap from `30` to `40`).
-  - `Updates(...)` constructor (`android/engine/Updates.kt:47`) **refuses** `preview/` as the build's `own` channel — previews can only be joined.
-  - `Channel` (`crates/drip-server/src/state.rs:571`) gains `expires_at: Option<u64>`.
-  - New `Change` variants in `crates/drip-server/src/state.rs:226`:
-    - `Change::Preview { name: String, expires_at: u64 }` (TTL from `1h` to `90d`, default `14d`; updates `expires_at` if channel exists).
-    - `Change::Expire(String)` (written by `Keeper::tick()` as `PLAN = "the plan"` once `now >= expires_at`; removes channel from `state.channels`,
-      so `Keeper::show()` deletes `<app>/preview/<slug>/*`).
-  - HTTP routing (`crates/drip-server/src/lib.rs:375`): add 5-segment match `([app, "preview", slug, short_name, list], _)` and clean
-    `list_deep(&format!("{app}/preview"), 2)` in `Keeper::show()`.
-  - Expired preview response: `drip-server` returns `410 Gone` for `/<app>/preview/<slug>/<short>/<turn>.list` when `preview/<slug>` was expired in
-    the log (or `404` on static buckets).
-  - **Phone return to `main`:** when `joined` starts with `preview/` and its `.list` returns `410 Gone` (or `404` while `own` returns `200`),
-    `Server.kt` clears `joined` back to `null` (`main`) and deletes `releases.channel`.
-- **`drip preview` command and QR code:**
-  - `drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--yes] [--try] [--note ..]`:
-    - Creates/renews `preview/<slug>` with `--ttl` (requires login), compiles and signs the release, sends it directly to `preview/<slug>` (never
-      `main`), and prints:
-      - Join URL: `https://<server>/<app>/preview/<slug>` (plain HTML landing page on `drip-server` with an Android intent/App Link
-        `drip-preview://<app>/<slug>` and manual join instructions; no JS).
-      - Terminal QR code rendered with Unicode half-blocks (`▀`, `▄`, `█`, ` `) via a ~160-line plain-Rust Version 1–6 Byte-mode EC-L encoder
-        in `crates/drip/src/qr.rs` (0 new crates, verified in tests against the existing `[dev-dependencies]` `qrcode` crate!).
-  - `drip channel app.drip preview/<slug> --add --ttl 14d` also works directly.
+    (max 38 bytes; bump `counts/disk.rs:109` channel cap from `30` to `40`). No other `/` is allowed; `preview` itself is reserved.
+  - `Updates(...)` constructor (`android/engine/Updates.kt`, `Channels.kt`) **refuses** `preview/` as the build's `own` channel — previews can
+    only be joined.
+  - **Signed preview isolation:** a release made by `drip preview` carries `preview <slug>` in its signed slip and in `release/sent/<n>.about`
+    (mutually exclusive with `back to`). From this follows:
+    - The server accepts such a slip only into `preview/<slug>` (never any other channel, share, schedule or dashboard choice), and a slip without
+      `preview <slug>` never lands in a preview channel.
+    - `History::good`, `runs()`, `plan()`, `back()`, `back_to_app()`, `latest_for_inside()`, `--diff` and env comparison leave previews out, so
+      `@`, `@-1`, `drip rollback`, `drip rollback --to-app` and `drip release --inside` never pick a preview, and `--to` with a preview version is
+      refused with a clear sentence.
+    - A rollback is never put into preview channels (a phone in a preview always polls its own channel too).
+    - Release numbers still count up over all releases including previews, because a phone never takes a lower number.
+  - `Channel` (`crates/drip-server/src/state.rs`) gains `expires_at: Option<u64>`, and `State` keeps `expired_previews: BTreeSet<String>`.
+  - A server refuses more than 50 active previews per app at a time with a clear sentence. Ended preview files may be pruned like any other
+    unreferenced files (and previews don't consume the `--keep N` rollback window).
+  - New `Change` variants in `crates/drip-server/src/state.rs`:
+    - `Change::Preview { channel: String, ttl: u64 }` (TTL from `1h` to `90d`, default `14d`; creates or extends `preview/<slug>`).
+    - `Change::Expire(String)` (written by `Keeper::tick()` as `PLAN = "the plan"` once `now >= expires_at`, or early by a login from CLI or
+      dashboard; removes the channel from `state.channels` and adds it to `expired_previews`, so `Keeper::show()` deletes `<app>/preview/<slug>/*`).
+  - HTTP routing (`crates/drip-server/src/lib.rs`): 5-segment match `([app, "preview", slug, short_name, list], _)` and landing page
+    `([app, "preview", slug], _)`; `Keeper::show()` cleans both regular channels and `<app>/preview/<slug>/<short>/*`.
+  - Expired preview response: `drip-server` returns `410 Gone` for `/<app>/preview/<slug>/<short>/<turn>.list` (even with `If-None-Match`) when
+    `preview/<slug>` was expired in the log.
+  - **Phone return to `main`:** ONLY `410 Gone` on a joined preview channel's `.list` ends that preview on the phone: `Server.kt` clears `joined`
+    to `null` and deletes `releases.channel`. A `404` does **not** end it (because `404` also means there is nothing for this build yet). Static
+    buckets cannot return `410`, so phones there keep asking (one small request per look, while their own channel is still asked too). A `410` on
+    the phone's own channel or on a non-preview joined channel changes nothing. After a preview ends, a phone keeps the preview's code until its own
+    channel has a higher release number.
+- **`drip preview`, landing page, dashboard and QR code:**
+  - `drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--note ..]`:
+    - Stops when a saved value or a type in one is new or different from non-preview releases, or when anything is `gone`, unless `--allow-saved`
+      is given (which warns what stays on testers' phones and that later releases are checked against it).
+    - Creates/renews `preview/<slug>` with `--ttl` (requires login), compiles and signs the release with `preview <slug>`, sends it to
+      `preview/<slug>` (never `main`), states that phones keep the preview's number after expiry until their own channel passes it, and prints:
+      - Join URL: `https://<server>/<app>/preview/<slug>` (plain HTML landing page on `drip-server`: no scripts, strict CSP,
+        `Cache-Control: no-store`, shows only app id, slug and end time; identical 404 for never-existed and expired slugs; button opens
+        `<app-id>://preview/<slug>` when the id is a valid URI scheme, or shows only the channel name to type when `_` or another non-scheme
+        character is present).
+      - Terminal QR code holding the `https` landing page address, rendered with Unicode half-blocks (`▀`, `▄`, `█`, ` `) via a plain-Rust Version
+        1–6 Byte-mode EC-L encoder in `crates/drip/src/qr.rs` (up to 134 bytes, 0 new crates, verified for every length 1..=134 against the
+        `[dev-dependencies]` `qrcode` crate; addresses above 134 bytes print a clear sentence and only the address).
+  - `drip channel app.drip preview/<slug> --ttl 14d` extends an active preview, `--end` ends it early, and the dashboard shows previews apart from
+    channels with their end time, plus buttons to end early or extend (login, confirm, log).
 - **Local `group` (`Updates.set_group` + `--for "group ..."`):**
   - `language.drip:1680-1697` (`effect Updates`, no new syntax):
     - `group() -> text?` — returns current local group (`nil` if none).
@@ -737,8 +758,9 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
   1. Testers who installed preview 11 have `state.least = 11` and stay on preview 11 even after `preview/<slug>` expires, until `main` ships release
      12 (unless item 3's pre-signed revert `R_11` is served during a grace window before channel deletion!).
   2. Any new `saved` value added in preview 11 enters `release/sent` and would trigger "saved `foo` is gone" errors on `main`!
-  - **Fix:** `drip preview` should **refuse** any `saved` schema additions/changes unless `--allow-saved` is passed, AND when item 3 is present,
-    auto-attach a pre-signed revert list `R_N` that `drip-server` serves for 7 days after `expires_at` before deleting the preview channel.
+  - **Fix:** `drip preview` refuses any `saved` schema additions/changes or `gone` names unless `--allow-saved` is passed. After a preview ends,
+    phones leave the preview channel on `410 Gone` and keep its code until their own channel has a higher release number. Pre-signed revert (`R_N`,
+    7-day grace window) waits for the owner's decision under item 3.
 
 ---
 
@@ -1074,6 +1096,8 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [ ] 5. Patches, if the measurement says so
 - [ ] 6. Previews that end, and groups
+  - Done: `preview <slug>` in signed slips and `.about` with isolation from `History::good`, `runs()`, `plan`, `back`, `back_to_app`, `--diff`, `--inside`, rollbacks and other channels; `preview/<slug>` channels (`--ttl` 1h to 90d, max 50 active, `410 Gone` on expiry, `prune` of ended previews), `drip preview` with saved-value guard (`--allow-saved`), landing page (`/<app>/preview/<slug>`, `<app-id>://preview/<slug>`), plain-Rust Version 1–6 QR encoder, dashboard preview management (end/extend), `Updates.join("preview/..")` with `410 Gone` return to `main`, and local `Updates.group()` / `Updates.set_group(..)` with `--for "group .."`; unit, integration and emulator tests, and docs.
+  - Waits for the owner's decision: pre-signed revert (`R_N` served for 7 days after a preview ends, waiting on the item 3 revert decision).
 - [x] 7. `prune`, `--diff`, and phones for each release
 - [ ] 8. Pictures that come when they are needed
 
@@ -1086,7 +1110,8 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
   away a good release.
 - **`Updates.set_group(..)` and `Updates.group()`**, as `join` and `channel`.
 - **`release/air_assets`** is a file, as `release/gone` is. No new syntax.
-- **A preview can't change saved values** unless `--allow-saved` says so, and phones come back to `main` for 7 more days after it ended.
+- **A preview can't change saved values** unless `--allow-saved` says so. After a preview ends, phones leave it on `410 Gone` and keep its code
+  until their own channel has a higher number; a 7-day pre-signed revert waits for the owner's decision under item 3.
 - **Patches begin with a measurement** on real changes of `samples/weather`. They are only built when they are at most 60% of the packed file.
 
 ## For the owner

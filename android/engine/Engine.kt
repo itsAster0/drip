@@ -604,6 +604,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 server?.join(inputs[0] as String?, goesBack)
                 answer(call, listOf())
             }
+            "Updates.group" -> answer(call, listOf(server?.group))
+            "Updates.set_group" -> {
+                server?.setGroup(inputs[0] as String?, goesBack)
+                answer(call, listOf())
+            }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
     }

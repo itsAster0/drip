@@ -58,7 +58,15 @@ fn go_back(
     } else {
         let name = to.unwrap_or("@-1");
         let found = channel::find(name, history, state.map(|it| &it.state))?;
-        let last = history.last().expect("one was found");
+        if let Some(slug) = history.preview_of(found) {
+            return Err(one(format!(
+                "Release {found} (version {}) is a preview (`preview/{slug}`), so you can't go back to it",
+                history.version(found)
+            )));
+        }
+        let last = history
+            .last()
+            .ok_or_else(|| one("Nothing was released here yet".into()))?;
         if history.back_to(found) == Some(BackTo::App) {
             if history.back_to(last) == Some(BackTo::App) {
                 return Err(one(format!("Release {last} is back to the app already")));
@@ -161,6 +169,7 @@ fn go_back(
     let sent = Sent {
         version: plan.plan.version.clone(),
         back_to: Some(target),
+        preview: None,
     };
     // A bug in the old code has the lines that it had, including for `--to-app`.
     note(&folder, &sent, &air, |release| {

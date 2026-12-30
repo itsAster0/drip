@@ -1084,6 +1084,12 @@ impl Real {
         );
     }
 
+    fn book_of(&self, app: &str) -> Book {
+        let (status, body) = self.ask(&format!("GET /api/{app}"), &self.owner(), b"");
+        assert_eq!(status, 200);
+        Book::read(&body).unwrap()
+    }
+
     fn book(&self) -> Book {
         let (status, body) = self.ask(&format!("GET /api/{APP}"), &self.key(), b"");
         assert_eq!(status, 200);
@@ -1653,6 +1659,7 @@ fn shared_table_of_rules_on_server_and_phone() {
                 cpu: parts[2].into(),
                 maker: parts[3].into(),
                 model: parts[4].into(),
+                group: parts.get(5).copied().unwrap_or("").into(),
             };
             let rule = current.as_ref().unwrap();
             if !rule.is_empty() {
@@ -2500,6 +2507,493 @@ fn the_server_keeps_the_list_for_each_drip() {
         .expect("the newer one has its list");
     assert_eq!(new_served, r4_signed);
     assert_eq!(List::for_phone(&new_served[4 + 3..]).unwrap().number, 4);
+}
+
+impl Developer {
+    pub(crate) fn preview_release(
+        &self,
+        state: &State,
+        number: u64,
+        change: i64,
+        slug: &str,
+    ) -> Parcel {
+        self.preview_release_for(APP, state, number, change, slug)
+    }
+
+    pub(crate) fn preview_release_for(
+        &self,
+        app: &str,
+        state: &State,
+        number: u64,
+        change: i64,
+        slug: &str,
+    ) -> Parcel {
+        let module = module(change);
+        let file = File {
+            name: sha256(&module),
+            size: module.len() as u32,
+        };
+        let mut list = List {
+            app: app.into(),
+            number,
+            made_at: NOW,
+            key: self.key.clone(),
+            files: vec![file],
+            ..can(&self.key)
+        };
+        list.app = app.into();
+        list.made_for = list.short_name();
+        let bytes = list.encode().unwrap();
+        let name = sha256(&bytes);
+        let mut parts = BTreeMap::from([(Part::File(file.name), module)]);
+        let signed = (self.sign)(&bytes);
+        let signed_name = sha256(&signed);
+        parts.insert(Part::Paper(signed_name), signed);
+        let slip = Slip {
+            app: app.into(),
+            number,
+            version: format!("1.{}", number - 1),
+            at: NOW,
+            by: self.name.into(),
+            after: state.slips.last_key_value().map(|it| it.1.0),
+            back_to: None,
+            preview: Some(slug.into()),
+            lists: vec![Listed {
+                list: name,
+                went: Went::Air(signed_name),
+            }],
+            build: None,
+        };
+        Parcel {
+            parts,
+            signed: (self.sign)(slip.encode().as_bytes()),
+            list,
+        }
+    }
+}
+
+impl Real {
+    pub(crate) fn send_preview(&self, parcel: &Parcel, ttl: u64) -> (u16, String) {
+        self.send_preview_for(APP, parcel, ttl)
+    }
+
+    pub(crate) fn send_preview_for(&self, app: &str, parcel: &Parcel, ttl: u64) -> (u16, String) {
+        for (part, bytes) in &parcel.parts {
+            let path = match part {
+                Part::File(name) => format!("PUT /api/{app}/files/{name}"),
+                Part::Paper(name) => format!("PUT /api/{app}/papers/{name}"),
+            };
+            assert_eq!(self.text(&path, &self.owner(), bytes), (200, String::new()));
+        }
+        let body = encode_release_preview(ttl, &parcel.signed);
+        self.text(
+            &format!("POST /api/{app}/releases/preview"),
+            &self.owner(),
+            &body,
+        )
+    }
+}
+
+#[test]
+fn preview_channel_expires_at_ttl_and_returns_410() {
+    let temp = Temp::new("preview-ttl-410");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), dev.name)
+        .unwrap();
+    let r1 = dev.release(&state(&keeper), 1, 1);
+    for (part, bytes) in &r1.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    keeper.take(APP, &r1.signed).unwrap();
+
+    let p2 = dev.preview_release(&state(&keeper), 2, 2, "login-fix");
+    for (part, bytes) in &p2.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    keeper.take_preview(APP, &p2.signed, 7 * 86_400).unwrap();
+
+    let short = p2.list.made_for.clone();
+    let home = temp.0.join("home");
+    new(&home).unwrap();
+    let logins = Logins::new(&home);
+    let mut settings = Settings::new(&home);
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    settings.store = temp.0.clone();
+    settings.https = false;
+    let clock = now.clone();
+    let server_keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let running = start(server_keeper, logins, settings).unwrap();
+    let addr = running.address;
+
+    let get_with = |path: &str, extra: &str| {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let req = format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let status: u16 = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, head.to_string(), body.to_string())
+    };
+    let get = |path: &str| get_with(path, "");
+
+    // Active preview serves 200 with ETag on `.list` and 200 on landing page.
+    let list_url = format!("/{APP}/preview/login-fix/{short}/0.list");
+    let (list_status, list_head, _) = get(&list_url);
+    assert_eq!(list_status, 200);
+    let etag = list_head
+        .lines()
+        .find_map(|line| line.strip_prefix("ETag: "))
+        .expect("preview .list must include ETag")
+        .to_string();
+    assert_eq!(
+        get_with(&list_url, &format!("If-None-Match: {etag}\r\n")).0,
+        304
+    );
+    let (status, head, body) = get(&format!("/{APP}/preview/login-fix"));
+    assert_eq!(status, 200);
+    assert!(head.contains("Cache-Control: no-store"), "{head}");
+    assert!(
+        head.contains("Content-Security-Policy: default-src 'none'"),
+        "{head}"
+    );
+    assert!(!body.contains("<script"), "{body}");
+    assert!(body.contains("in.example://preview/login-fix"), "{body}");
+    assert!(body.contains("Ends on "), "{body}");
+
+    // Unknown slug returns 404 on both `.list` and landing page.
+    assert_eq!(
+        get(&format!("/{APP}/preview/never-was/{short}/0.list")).0,
+        404
+    );
+    let missing_page = get(&format!("/{APP}/preview/never-was"));
+    assert_eq!(missing_page.0, 404);
+
+    // Advance past TTL and run tick -> channel expires, files removed, `.list` returns 410 Gone
+    // even when a phone sends its cached `If-None-Match`.
+    now.store(NOW + 7 * 86_400 + 1, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert!(!state(&keeper).channels.contains_key("preview/login-fix"));
+    assert_eq!(get(&list_url).0, 410);
+    assert_eq!(
+        get_with(&list_url, &format!("If-None-Match: {etag}\r\n")).0,
+        410
+    );
+    // Landing page for expired slug returns the EXACT same 404 body as a never-existed slug.
+    let expired_page = get(&format!("/{APP}/preview/login-fix"));
+    assert_eq!(expired_page.0, 404);
+    assert_eq!(expired_page.2, missing_page.2);
+
+    // Non-preview channel missing list returns 404, never 410.
+    assert_eq!(get(&format!("/{APP}/main/{short}/99.list")).0, 404);
+    running.stop();
+}
+
+#[test]
+fn preview_isolation_rollback_skip_and_limit_of_50() {
+    let temp = Temp::new("preview-rules");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), dev.name)
+        .unwrap();
+    let put_all = |parcel: &Parcel| {
+        for (part, bytes) in &parcel.parts {
+            keeper.put(APP, *part, bytes).unwrap();
+        }
+    };
+    let r1 = dev.release(&state(&keeper), 1, 1);
+    put_all(&r1);
+    keeper.take(APP, &r1.signed).unwrap();
+    let r2 = dev.release(&state(&keeper), 2, 2);
+    put_all(&r2);
+    keeper.take(APP, &r2.signed).unwrap();
+
+    // Preview release 3 lands ONLY in `preview/feat`, never in `main`.
+    let p3 = dev.preview_release(&state(&keeper), 3, 3, "feat");
+    put_all(&p3);
+    keeper.take_preview(APP, &p3.signed, 7 * 86_400).unwrap();
+    assert_eq!(state(&keeper).channels["main"].at(), 2);
+    assert_eq!(state(&keeper).channels["preview/feat"].at(), 3);
+
+    // Refused: giving preview release 3 to `main` or another preview channel.
+    let seen = keeper.book(APP).unwrap().count();
+    let give_main = Change::Give {
+        channel: "main".into(),
+        release: 3,
+        shares: Shares::all(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    };
+    assert!(keeper.ask(APP, seen, &give_main, "Ann").is_err());
+
+    // Add another preview channel `preview/other` and check cross-preview and normal-into-preview refusals.
+    let add_other = Change::Preview {
+        channel: "preview/other".into(),
+        ttl: 3600,
+    };
+    keeper.ask(APP, seen, &add_other, "Ann").unwrap();
+    let seen = keeper.book(APP).unwrap().count();
+    let give_other = Change::Give {
+        channel: "preview/other".into(),
+        release: 3,
+        shares: Shares::all(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    };
+    assert!(keeper.ask(APP, seen, &give_other, "Ann").is_err());
+    let give_normal_to_preview = Change::Give {
+        channel: "preview/other".into(),
+        release: 2,
+        shares: Shares::all(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    };
+    assert!(
+        keeper
+            .ask(APP, seen, &give_normal_to_preview, "Ann")
+            .is_err()
+    );
+    // Refused: setting default new-release channel to a preview channel or creating regular channel `preview`.
+    assert!(
+        keeper
+            .ask(
+                APP,
+                seen,
+                &Change::New {
+                    channel: "preview/feat".into(),
+                    shares: Shares::all(),
+                    rule: Rule::all(),
+                    hours: None,
+                },
+                "Ann"
+            )
+            .is_err()
+    );
+    assert!(
+        keeper
+            .ask(APP, seen, &Change::Channel("preview".into()), "Ann")
+            .is_err()
+    );
+
+    // Rollback release 4 (back to 1) goes to `main` and NEVER into `preview/feat` or `preview/other`.
+    let r4 = dev.changed(
+        &state(&keeper),
+        4,
+        1,
+        |_| {},
+        |slip| slip.back_to = Some(BackTo::Release(1)),
+    );
+    put_all(&r4);
+    keeper.take(APP, &r4.signed).unwrap();
+    assert_eq!(state(&keeper).channels["main"].at(), 4);
+    assert_eq!(state(&keeper).channels["preview/feat"].at(), 3);
+    assert_eq!(state(&keeper).channels["preview/other"].at(), 0);
+
+    // `lists_up_to` for `main` must NOT contain preview release 3 even though 3 <= 4.
+    let main_list = state(&keeper).lists_up_to("main", 3);
+    let r2_signed_name = state(&keeper).air[&2][0].signed;
+    assert_eq!(main_list.values().next(), Some(&r2_signed_name));
+
+    // TTL bounds: < 1h and > 90d are refused.
+    assert!(read_preview_ttl("59m").is_err());
+    assert!(read_preview_ttl("91d").is_err());
+    assert_eq!(read_preview_ttl("1h"), Ok(3_600));
+    assert_eq!(read_preview_ttl("90d"), Ok(90 * 86_400));
+
+    // Limit of 50 active previews per app: we already have 2 (`feat`, `other`), add 48 more -> 50 ok, 51st refused.
+    for i in 3..=50 {
+        let seen = keeper.book(APP).unwrap().count();
+        let ch = format!("preview/p-{i}");
+        keeper
+            .ask(
+                APP,
+                seen,
+                &Change::Preview {
+                    channel: ch,
+                    ttl: 3600,
+                },
+                "Ann",
+            )
+            .unwrap();
+    }
+    let seen = keeper.book(APP).unwrap().count();
+    let over = keeper
+        .ask(
+            APP,
+            seen,
+            &Change::Preview {
+                channel: "preview/p-51".into(),
+                ttl: 3600,
+            },
+            "Ann",
+        )
+        .unwrap_err();
+    assert!(over.to_string().contains("50 active previews"), "{over}");
+}
+
+#[test]
+fn preview_channel_refuses_path_traversal_and_nested_slashes_and_handles_underscore_app() {
+    let real = real("preview-hostile", |_| {});
+    let under_app = "in.my_app";
+    let add_under = new_app(under_app, real.dev.key.clone(), real.dev.second.clone()).encode();
+    assert_eq!(
+        real.text(
+            &format!("POST /api/{under_app}"),
+            &real.owner(),
+            add_under.as_bytes()
+        ),
+        (200, String::new())
+    );
+    let r1 = {
+        let module = module(1);
+        let file = File {
+            name: sha256(&module),
+            size: module.len() as u32,
+        };
+        let mut list = List {
+            app: under_app.into(),
+            number: 1,
+            made_at: NOW,
+            key: real.dev.key.clone(),
+            files: vec![file],
+            ..can(&real.dev.key)
+        };
+        list.app = under_app.into();
+        list.made_for = list.short_name();
+        let bytes = list.encode().unwrap();
+        let name = sha256(&bytes);
+        let native = b"engine\n".to_vec();
+        let native_name = sha256(&native);
+        let slip = Slip {
+            app: under_app.into(),
+            number: 1,
+            version: "1.0".into(),
+            at: NOW,
+            by: "Ann".into(),
+            lists: vec![Listed {
+                list: name,
+                went: Went::Inside,
+            }],
+            build: Some((1, name, native_name)),
+            ..Slip::default()
+        };
+        Parcel {
+            parts: BTreeMap::from([
+                (Part::File(file.name), module),
+                (Part::Paper(name), bytes),
+                (Part::Paper(native_name), native),
+            ]),
+            signed: (real.dev.sign)(slip.encode().as_bytes()),
+            list,
+        }
+    };
+    for (part, bytes) in &r1.parts {
+        let path = match part {
+            Part::File(n) => format!("PUT /api/{under_app}/files/{n}"),
+            Part::Paper(n) => format!("PUT /api/{under_app}/papers/{n}"),
+        };
+        assert_eq!(real.text(&path, &real.owner(), bytes), (200, String::new()));
+    }
+    assert_eq!(
+        real.text(&format!("POST /api/{under_app}/releases"), "", &r1.signed),
+        (200, String::new())
+    );
+    let p2 = real
+        .dev
+        .preview_release_for(under_app, &real.book_of(under_app).state, 2, 2, "fix");
+    assert_eq!(
+        real.send_preview_for(under_app, &p2, 3600),
+        (200, String::new())
+    );
+
+    // Landing page for app with `_` must NOT render a `<scheme>://` link, only the name to type.
+    let (status, body) = real.text(&format!("GET /{under_app}/preview/fix"), "", &[]);
+    assert_eq!(status, 200);
+    assert!(!body.contains("://preview/"), "{body}");
+    assert!(body.contains("preview/fix"), "{body}");
+
+    // Hostile paths on HTTP must all return 400 or 404.
+    let short = p2.list.made_for.clone();
+    for bad in [
+        format!("GET /{under_app}/preview//{short}/0.list"),
+        format!("GET /{under_app}/preview/../{short}/0.list"),
+        format!("GET /{under_app}/preview/x/y/{short}/0.list"),
+        format!("GET /{under_app}/Preview/fix/{short}/0.list"),
+        format!("GET /{under_app}/preview/{}/{short}/0.list", "a".repeat(31)),
+        format!("GET /{under_app}/preview/a%20b/{short}/0.list"),
+        format!("GET /{under_app}/preview/"),
+        format!("GET /{under_app}/preview/Preview"),
+        format!("GET /{under_app}/preview/{}", "a".repeat(31)),
+    ] {
+        let (code, _) = real.text(&bad, "", &[]);
+        assert!(matches!(code, 400 | 404), "{bad} -> {code}");
+    }
+
+    // Counts accepts valid `preview/fix` channel and rejects bad preview channels.
+    let good_counts = format!(
+        "drip counts 1\nmsg 0123456789abcdef\napp {under_app}\nrelease 2\nchannel preview/fix\nday 2026-12-26\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n"
+    );
+    assert_eq!(
+        real.text(
+            &format!("POST /{under_app}/counts"),
+            "",
+            good_counts.as_bytes()
+        )
+        .0,
+        200
+    );
+    for bad_ch in [
+        "preview/",
+        "preview//x",
+        "preview/../x",
+        "preview/x/y",
+        "Preview/x",
+        &format!("preview/{}", "a".repeat(31)),
+        "preview/a%20b",
+    ] {
+        let bad_counts = format!(
+            "drip counts 1\nmsg fedcba9876543210\napp {under_app}\nrelease 2\nchannel {bad_ch}\nday 2026-12-26\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n"
+        );
+        assert_eq!(
+            real.text(
+                &format!("POST /{under_app}/counts"),
+                "",
+                bad_counts.as_bytes()
+            )
+            .0,
+            400,
+            "counts must reject channel {bad_ch}"
+        );
+    }
 }
 
 #[test]

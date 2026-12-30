@@ -352,6 +352,24 @@ impl Online {
         second: Option<&Path>,
         rollout: Option<&Rollout>,
     ) -> Result<String> {
+        self.send_inner(project, kept, key, second, rollout, None)
+    }
+
+    /// Sends what is missing there, and then the preview release that waits, creating or extending
+    /// its preview channel for `ttl` seconds atomically.
+    pub fn send_preview(&self, project: &Path, kept: &Kept, key: &Key, ttl: u64) -> Result<String> {
+        self.send_inner(project, kept, key, None, None, Some(ttl))
+    }
+
+    fn send_inner(
+        &self,
+        project: &Path,
+        kept: &Kept,
+        key: &Key,
+        second: Option<&Path>,
+        rollout: Option<&Rollout>,
+        preview_ttl: Option<u64>,
+    ) -> Result<String> {
         let keys = Keys::new(project);
         let by = name_of(project);
         let mut state: Option<&State> = self.book.as_ref().map(|it| &it.state);
@@ -387,7 +405,11 @@ impl Online {
         });
         let (slip, parts, signed) = parcel(&new, number, after, second)?;
         write(&waiting.join("slip"), &signed)?;
-        match self.server.send(&parts, &signed, rollout) {
+        let sent = match preview_ttl {
+            Some(ttl) => self.server.send_preview(&parts, &signed, ttl),
+            None => self.server.send(&parts, &signed, rollout),
+        };
+        match sent {
             Ok(late) => said += &late,
             // The server has refused it, so nobody has it.
             Err(no) if no.status.is_some_and(|it| (400..500).contains(&it)) => {
@@ -458,7 +480,9 @@ fn parcel(
         let bytes = from.sent_bytes(list)?;
         let name = sha256(&bytes);
         let mut signed = from.signed(list, &bytes)?;
-        if signed.is_none() && list.key.public == first && went_by_air(&all.builds, &all.sent, list)
+        if signed.is_none()
+            && list.key.public == first
+            && went_by_air(&all.builds, &all.sent, &all.history, list)
         {
             // Only the newest signed list of each build is kept here. The bytes that are signed are the same, so this one is as good.
             signed = Some(keys.signed(None, &bytes).map_err(one)?);
@@ -515,6 +539,7 @@ fn parcel(
         by: by.into(),
         after,
         back_to: from.history.back_to(number),
+        preview: from.history.preview_of(number).map(Into::into),
         lists,
         build,
     };

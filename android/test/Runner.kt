@@ -82,7 +82,7 @@ class Runner : Instrumentation() {
             var result = try {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
-                for (name in listOf("widgets", "releases", "releases.looked", "releases.channel", "releases.chance", "refused", "counts")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
+                for (name in listOf("widgets", "releases", "releases.looked", "releases.channel", "releases.group", "releases.chance", "refused", "counts")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
                 runCatching {
                     java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("drip-counts-id") }
                 }

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
 use drip_engine::release::{Key, Name, Rule, list_path, sha256};
+pub use drip_engine::release::{is_channel, is_slug, preview_slug};
 use drip_release::{Air, BackTo, Known, Sent, Slip, when};
 
 use crate::guard::{Guard, read_guard};
@@ -14,6 +15,14 @@ use crate::time::Hours;
 const MAX_STEPS: usize = 10;
 /// The longest that one step or `--at` may wait.
 const MAX_WAIT: u64 = 90 * 86_400;
+/// Shortest allowed lifetime of a preview channel (`1h`).
+pub const MIN_PREVIEW_TTL: u64 = 3_600;
+/// Longest allowed lifetime of a preview channel (`90d`).
+pub const MAX_PREVIEW_TTL: u64 = 90 * 86_400;
+/// Default lifetime of a preview channel (`14d`).
+pub const DEFAULT_PREVIEW_TTL: u64 = 14 * 86_400;
+/// Maximum number of active preview channels per app at a time.
+pub const MAX_PREVIEWS: usize = 50;
 /// When `drip channel` and the dashboard warn that phones outside a rule have had nothing new.
 pub const DEFAULT_REMIND: u64 = 30 * 86_400;
 pub const MAX_REMIND: u64 = 365 * 86_400;
@@ -107,6 +116,18 @@ pub fn read_remind(text: &str) -> Result<Option<u64>, String> {
     secs.map(Some).ok_or_else(|| {
         format!("`{text}` isn't a reminder time. Write `off` or a time from `1d` to `365d`, such as `30d`")
     })
+}
+
+/// Parses `--ttl` for a preview channel: a duration from `1h` to `90d`.
+pub fn read_preview_ttl(text: &str) -> Result<u64, String> {
+    let text = text.trim();
+    span(text)
+        .filter(|it| (MIN_PREVIEW_TTL..=MAX_PREVIEW_TTL).contains(it))
+        .ok_or_else(|| {
+            format!(
+                "`{text}` isn't a preview lifetime. Write a time from `1h` to `90d`, such as `14d`"
+            )
+        })
 }
 
 /// To which part of the phones something goes, and what follows by itself: `10, 50 after 6h, 100 after 1d`. Each wait begins when the step
@@ -205,12 +226,6 @@ pub fn shown_span(seconds: u64) -> String {
     )
 }
 
-/// Whether a phone can have this as its channel: it's a folder on the server.
-pub fn is_channel(name: &str) -> bool {
-    let good = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
-    (1..=30).contains(&name.len()) && !name.starts_with('-') && name.bytes().all(good)
-}
-
 /// The id of an app. With the point it's never the same as another folder of the server.
 pub fn is_app(name: &str) -> bool {
     let good = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -277,6 +292,13 @@ pub enum Change {
     },
     /// After how long to warn that phones outside a rule have had nothing new (`None` is `off`).
     Remind(Option<u64>),
+    /// Creates or extends a preview channel `preview/<slug>` for `ttl` seconds from the entry time.
+    Preview {
+        channel: String,
+        ttl: u64,
+    },
+    /// Ends a preview channel (automatically on expiry or early by a logged-in user).
+    Expire(String),
 }
 
 /// A release that was taken.
@@ -291,6 +313,8 @@ pub struct Landed {
     pub room: u64,
     /// When `drip release --send` overrides the app's defaults in the same step.
     pub rollout: Option<Rollout>,
+    /// For a preview release: how long `preview/<slug>` stays live from the entry time, in seconds.
+    pub preview_ttl: Option<u64>,
 }
 
 impl Change {
@@ -314,6 +338,9 @@ impl Change {
                 );
                 if let Some(rollout) = &it.rollout {
                     let _ = writeln!(out, "rollout {}", rollout.encode());
+                }
+                if let Some(ttl) = it.preview_ttl {
+                    let _ = writeln!(out, "preview_ttl {}", shown_span(ttl));
                 }
                 for defaults in &it.switches {
                     let _ = writeln!(out, "switches {}", hex(defaults));
@@ -395,6 +422,10 @@ impl Change {
             }
             Change::Remind(None) => "remind off\n".into(),
             Change::Remind(Some(secs)) => format!("remind {}\n", shown_span(*secs)),
+            Change::Preview { channel, ttl } => {
+                format!("preview {channel} {}\n", shown_span(*ttl))
+            }
+            Change::Expire(channel) => format!("expire {channel}\n"),
         }
     }
 
@@ -418,6 +449,10 @@ impl Change {
                 let room = more.next()?.strip_prefix("room ")?.parse().ok()?;
                 let rollout = match more.next_if(|it| it.starts_with("rollout ")) {
                     Some(line) => Some(Rollout::decode(line.strip_prefix("rollout ")?)?),
+                    None => None,
+                };
+                let preview_ttl = match more.next_if(|it| it.starts_with("preview_ttl ")) {
+                    Some(line) => Some(read_preview_ttl(line.strip_prefix("preview_ttl ")?).ok()?),
                     None => None,
                 };
                 let mut switches = vec![];
@@ -446,6 +481,7 @@ impl Change {
                     air: air.collect::<Option<_>>()?,
                     room,
                     rollout,
+                    preview_ttl,
                 }))
             }
             "channel" => Change::Channel(rest.into()),
@@ -509,6 +545,18 @@ impl Change {
             "begin" => Change::Begin(rest.into()),
             "step" => Change::Step(rest.into()),
             "remind" => Change::Remind(read_remind(rest).ok()?),
+            "preview" => {
+                let (channel, ttl) = two(rest)?;
+                preview_slug(&channel)?;
+                Change::Preview {
+                    channel,
+                    ttl: read_preview_ttl(&ttl).ok()?,
+                }
+            }
+            "expire" => {
+                preview_slug(rest)?;
+                Change::Expire(rest.into())
+            }
             _ => return None,
         };
         // There is one way to write each, so nothing in a file can mean less than it says.
@@ -580,6 +628,8 @@ pub struct Channel {
     pub behind_since: Option<u64>,
     /// When one on its way stops by itself.
     pub guard: Option<Guard>,
+    /// When this preview channel ends (UTC seconds since 1970). `None` for regular channels.
+    pub expires_at: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -679,6 +729,11 @@ impl Channel {
         self.waiting.as_ref().is_some_and(|w| w.at <= now)
     }
 
+    /// Whether a preview channel has reached its end at `now`.
+    pub fn expired_at(&self, now: u64) -> bool {
+        self.expires_at.is_some_and(|end| end <= now)
+    }
+
     /// How many whole days phones outside a rule have been behind, once `limit` is reached.
     pub fn behind_days(&self, now: u64, limit: Option<u64>) -> Option<u64> {
         let limit = limit?;
@@ -700,6 +755,8 @@ pub struct State {
     pub slips: BTreeMap<u64, (Name, Slip)>,
     pub air: BTreeMap<u64, Vec<Air>>,
     pub channels: BTreeMap<String, Channel>,
+    /// Preview channels (`preview/<slug>`) that ended, so `drip-server` answers `410 Gone` on `.list`.
+    pub expired_previews: BTreeSet<String>,
     /// Where new releases go, and how.
     pub new_to: String,
     pub new_shares: Shares,
@@ -728,6 +785,7 @@ impl State {
             switches: Default::default(),
             air: BTreeMap::new(),
             channels: BTreeMap::from([(MAIN.into(), Channel::default())]),
+            expired_previews: BTreeSet::new(),
             new_to: MAIN.into(),
             new_shares: Shares::all(),
             new_rule: Rule::all(),
@@ -757,6 +815,14 @@ impl State {
         self.clone().channel(name).map(|_| &self.channels[name])
     }
 
+    /// How many preview channels are currently active.
+    pub fn preview_count(&self) -> usize {
+        self.channels
+            .keys()
+            .filter(|name| preview_slug(name).is_some())
+            .count()
+    }
+
     /// Does one change, or says why it can't be. Whoever asks first and the program that does it both use this.
     pub fn apply(&mut self, change: &Change, now: u64) -> Result<(), String> {
         match change {
@@ -769,7 +835,15 @@ impl State {
                         "The name `switches` is reserved for the public switches file".into(),
                     );
                 }
-                if !is_channel(name) {
+                if name == "preview" {
+                    return Err("The name `preview` is reserved for preview channels".into());
+                }
+                if preview_slug(name).is_some() {
+                    return Err(format!(
+                        "`{name}` is a preview channel. Add it with `--ttl` or `drip preview`"
+                    ));
+                }
+                if !is_slug(name) {
                     return Err(format!(
                         "`{name}` can't be a channel. A name has 1 to 30 of a-z, 0-9 and `-`"
                     ));
@@ -784,6 +858,43 @@ impl State {
                 };
                 self.channels.insert(name.clone(), channel);
             }
+            Change::Preview { channel: name, ttl } => {
+                if preview_slug(name).is_none() {
+                    return Err(format!(
+                        "`{name}` isn't a preview channel. Use `preview/<slug>` with 1 to 30 of a-z, 0-9 and `-`"
+                    ));
+                }
+                if !(MIN_PREVIEW_TTL..=MAX_PREVIEW_TTL).contains(ttl) {
+                    return Err("A preview lifetime has to be from `1h` to `90d`".into());
+                }
+                let end = now.saturating_add(*ttl);
+                if let Some(existing) = self.channels.get_mut(name) {
+                    existing.expires_at = Some(end);
+                } else {
+                    if self.preview_count() >= MAX_PREVIEWS {
+                        return Err(format!(
+                            "This app already has {MAX_PREVIEWS} active previews. End one before making another"
+                        ));
+                    }
+                    self.channels.insert(
+                        name.clone(),
+                        Channel {
+                            expires_at: Some(end),
+                            ..Channel::default()
+                        },
+                    );
+                }
+                self.expired_previews.remove(name);
+            }
+            Change::Expire(name) => {
+                if preview_slug(name).is_none() {
+                    return Err(format!("`{name}` isn't a preview channel"));
+                }
+                if self.channels.remove(name).is_none() {
+                    return Err(format!("There is no active preview `{name}`"));
+                }
+                self.expired_previews.insert(name.clone());
+            }
             Change::Give {
                 channel: name,
                 release,
@@ -792,11 +903,23 @@ impl State {
                 hours,
                 at,
             } => {
-                let there = self.slips.contains_key(release);
-                let channel = self.channel(name)?;
-                if !there {
-                    return Err(format!("There is no release {release} here"));
+                let slip = self
+                    .slips
+                    .get(release)
+                    .map(|(_, s)| s.clone())
+                    .ok_or_else(|| format!("There is no release {release} here"))?;
+                if let Some(slug) = &slip.preview {
+                    if preview_slug(name) != Some(slug.as_str()) {
+                        return Err(format!(
+                            "Release {release} is a preview for `preview/{slug}` and can't go to `{name}`"
+                        ));
+                    }
+                } else if preview_slug(name).is_some() {
+                    return Err(format!(
+                        "Release {release} isn't a preview for `{name}` and can't go into a preview channel"
+                    ));
                 }
+                let channel = self.channel(name)?;
                 if *release <= channel.at() {
                     return Err(format!(
                         "`{name}` has release {} for all phones, and they take no older one\n  Fix: `drip rollback .. --send` makes a new release with the old code",
@@ -915,6 +1038,9 @@ impl State {
                 rule,
                 hours,
             } => {
+                if preview_slug(channel).is_some() {
+                    return Err("New releases can't go to a preview channel by default".into());
+                }
                 self.channel(channel)?;
                 self.new_to.clone_from(channel);
                 self.new_shares.clone_from(shares);
@@ -945,24 +1071,53 @@ impl State {
         if slip.back_to.is_some() && it.rollout.is_some() {
             return Err("Going back is a repair and always goes to all phones at once".into());
         }
-        for name in self.lands_in(&slip) {
-            let rollout = self.rollout_of(&slip, it.rollout.as_ref());
-            let channel = self.channel(&name)?;
-            if slip.back_to.is_some() {
-                channel.waiting = None;
+        if let Some(slug) = &slip.preview {
+            if it.rollout.is_some() {
+                return Err(
+                    "A preview release can't use `--share`, `--for`, `--at` or `--steps`".into(),
+                );
             }
-            match rollout.at {
-                Some(at) => {
-                    channel.schedule(
-                        number,
-                        at,
-                        &rollout.shares,
-                        &rollout.rule,
-                        rollout.hours,
-                        now,
-                    )?;
+            let target = format!("preview/{slug}");
+            if let Some(ttl) = it.preview_ttl {
+                self.apply(
+                    &Change::Preview {
+                        channel: target.clone(),
+                        ttl,
+                    },
+                    now,
+                )?;
+            } else if !self.channels.contains_key(&target) {
+                return Err(format!(
+                    "Preview channel `{target}` isn't open. Use `drip preview` or add it with `--ttl` first"
+                ));
+            }
+            let channel = self.channel(&target)?;
+            channel.give(number, &Shares::all(), &Rule::all(), None, now);
+        } else {
+            if it.preview_ttl.is_some() {
+                return Err("Only a preview release can set a preview lifetime".into());
+            }
+            for name in self.lands_in(&slip) {
+                let rollout = self.rollout_of(&slip, it.rollout.as_ref());
+                let channel = self.channel(&name)?;
+                if slip.back_to.is_some() {
+                    channel.waiting = None;
                 }
-                None => channel.give(number, &rollout.shares, &rollout.rule, rollout.hours, now),
+                match rollout.at {
+                    Some(at) => {
+                        channel.schedule(
+                            number,
+                            at,
+                            &rollout.shares,
+                            &rollout.rule,
+                            rollout.hours,
+                            now,
+                        )?;
+                    }
+                    None => {
+                        channel.give(number, &rollout.shares, &rollout.rule, rollout.hours, now)
+                    }
+                }
             }
         }
         self.switches
@@ -974,9 +1129,12 @@ impl State {
         Ok(())
     }
 
-    /// The channels that a new release goes to. One that goes back is for each channel where phones may have what it undoes, or a repair
-    /// would only reach those who try things first.
+    /// The channels that a new release goes to. One that goes back is for each regular channel where phones may have what it undoes, or a repair
+    /// would only reach those who try things first. Preview channels never receive rollbacks or regular releases.
     pub fn lands_in(&self, slip: &Slip) -> Vec<String> {
+        if let Some(slug) = &slip.preview {
+            return vec![format!("preview/{slug}")];
+        }
         let Some(back) = slip.back_to else {
             return vec![self.new_to.clone()];
         };
@@ -996,14 +1154,17 @@ impl State {
                         .find_map(|(&n, (_, s))| (s.back_to == Some(BackTo::App)).then_some(n))
                         .unwrap_or(0);
                     top > last_app
-                        && self
-                            .air
-                            .range(last_app + 1..=top)
-                            .any(|(_, lists)| !lists.is_empty())
+                        && self.air.range(last_app + 1..=top).any(|(&n, lists)| {
+                            !lists.is_empty()
+                                && self.slips.get(&n).is_none_or(|(_, s)| s.preview.is_none())
+                        })
                 }
             }
         };
-        let all = self.channels.iter().filter(|(_, it)| undone(it));
+        let all = self
+            .channels
+            .iter()
+            .filter(|(name, it)| preview_slug(name).is_none() && undone(it));
         all.map(|(name, _)| name.clone()).collect()
     }
 
@@ -1030,9 +1191,9 @@ impl State {
     pub fn shown(&self) -> BTreeMap<String, Shown> {
         let mut all = BTreeMap::new();
         for (name, channel) in &self.channels {
-            let lists = self.lists_up_to(channel.at());
+            let lists = self.lists_up_to(name, channel.at());
             if let Some(going) = &channel.going {
-                for (path, signed) in self.lists_up_to(going.release) {
+                for (path, signed) in self.lists_up_to(name, going.release) {
                     if lists.get(&path) != Some(&signed) {
                         let path = path.strip_suffix(".list").expect("list_path ends so");
                         let next = Some((going.share, going.rule.clone()));
@@ -1049,11 +1210,18 @@ impl State {
         all
     }
 
-    pub(crate) fn lists_up_to(&self, number: u64) -> BTreeMap<String, Name> {
+    pub(crate) fn lists_up_to(&self, channel_name: &str, number: u64) -> BTreeMap<String, Name> {
+        let target_preview = preview_slug(channel_name);
         let mut all = BTreeMap::new();
-        for it in self.air.range(..=number).flat_map(|it| it.1) {
-            for turn in it.from..=it.to {
-                all.insert(list_path(&it.short_name, turn), it.signed);
+        for (&rel, air) in self.air.range(..=number) {
+            let rel_preview = self.slips.get(&rel).and_then(|(_, s)| s.preview.as_deref());
+            if rel_preview != target_preview {
+                continue;
+            }
+            for it in air {
+                for turn in it.from..=it.to {
+                    all.insert(list_path(&it.short_name, turn), it.signed);
+                }
             }
         }
         all
@@ -1062,9 +1230,9 @@ impl State {
     /// Every signed list paper currently served to phones or waiting to begin (`--at`).
     pub fn live_papers(&self) -> BTreeSet<Name> {
         let mut all: BTreeSet<Name> = self.shown().values().map(|it| it.signed).collect();
-        for channel in self.channels.values() {
+        for (name, channel) in &self.channels {
             if let Some(waiting) = &channel.waiting {
-                all.extend(self.lists_up_to(waiting.release).into_values());
+                all.extend(self.lists_up_to(name, waiting.release).into_values());
             }
         }
         all
@@ -1077,6 +1245,7 @@ impl State {
             let sent = Sent {
                 version: slip.version.clone(),
                 back_to: slip.back_to,
+                preview: slip.preview.clone(),
             };
             (slip.number, sent)
         });

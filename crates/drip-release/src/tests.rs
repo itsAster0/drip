@@ -886,6 +886,7 @@ fn history(last: u64, backs: &[(u64, u64)]) -> History {
         let sent = Sent {
             version: format!("1.{}", number - 1),
             back_to: back.map(|it| BackTo::Release(it.1)),
+            preview: None,
         };
         (number, sent)
     });
@@ -1267,6 +1268,7 @@ fn a_slip_is_read_in_one_way_only() {
         by: "Ann B".into(),
         after: Some(name(1)),
         back_to: Some(BackTo::Release(7)),
+        preview: None,
         lists: vec![
             Listed {
                 list: name(2),
@@ -1333,6 +1335,7 @@ fn removed_builds_never_reuse_a_build_number_or_go_backwards() {
                         Sent {
                             version: v.into(),
                             back_to: back.map(BackTo::Release),
+                            preview: None,
                         },
                     )
                 })
@@ -1601,6 +1604,7 @@ fn history_and_slip_back_to_app() {
             Sent {
                 version: "1.0".into(),
                 back_to: None,
+                preview: None,
             },
         ),
         (
@@ -1608,6 +1612,7 @@ fn history_and_slip_back_to_app() {
             Sent {
                 version: "1.1".into(),
                 back_to: None,
+                preview: None,
             },
         ),
         (
@@ -1615,6 +1620,7 @@ fn history_and_slip_back_to_app() {
             Sent {
                 version: "1.2".into(),
                 back_to: Some(BackTo::App),
+                preview: None,
             },
         ),
         (
@@ -1622,6 +1628,7 @@ fn history_and_slip_back_to_app() {
             Sent {
                 version: "1.3".into(),
                 back_to: None,
+                preview: None,
             },
         ),
     ]);
@@ -1646,6 +1653,7 @@ fn history_and_slip_back_to_app() {
         by: "Ann".into(),
         after: Some(name(1)),
         back_to: Some(BackTo::App),
+        preview: None,
         lists: vec![Listed {
             list: name(2),
             went: Went::Air(name(3)),
@@ -1678,6 +1686,7 @@ fn history_and_slip_back_to_app() {
         by: "Ann".into(),
         after: None,
         back_to: None,
+        preview: None,
         lists: vec![Listed {
             list: build_name,
             went: Went::Inside,
@@ -1728,6 +1737,7 @@ fn history_and_slip_back_to_app() {
         by: "Ann".into(),
         after: Some(sha256(&signed_slip1)),
         back_to: Some(BackTo::App),
+        preview: None,
         lists: vec![Listed {
             list: to_app_name,
             went: Went::Air(to_app_signed_name),
@@ -1886,6 +1896,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
             Sent {
                 version: "1.0".into(),
                 back_to: None,
+                preview: None,
             },
         ),
         (
@@ -1893,6 +1904,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
             Sent {
                 version: "1.1".into(),
                 back_to: None,
+                preview: None,
             },
         ),
         (
@@ -1900,6 +1912,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
             Sent {
                 version: "1.2".into(),
                 back_to: None,
+                preview: None,
             },
         ),
         (
@@ -1907,6 +1920,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
             Sent {
                 version: "1.3".into(),
                 back_to: Some(BackTo::App),
+                preview: None,
             },
         ),
     ]));
@@ -2016,6 +2030,7 @@ fn code_for_after_back_to_app_terminates_when_inside_list_is_missing() {
             Sent {
                 version: "1.2".into(),
                 back_to: Some(BackTo::App),
+                preview: None,
             },
         ),
         (
@@ -2023,10 +2038,211 @@ fn code_for_after_back_to_app_terminates_when_inside_list_is_missing() {
             Sent {
                 version: "2.1".into(),
                 back_to: None,
+                preview: None,
             },
         ),
     ]));
     // Going back to release 3 must not infinitely recurse when release 4 (`can.number`) is absent from `past`.
     let done = go_back(std::slice::from_ref(&b2), &past, &hist, 3).unwrap();
     assert_eq!(the_list(&done).files, b2.app.list.files);
+}
+
+#[test]
+fn preview_slip_roundtrips_and_refuses_bad_slugs_or_back_to() {
+    let name = |it: u8| Name([it; 32]);
+    let slip = Slip {
+        app: "in.example".into(),
+        number: 3,
+        version: "1.2".into(),
+        at: NOW,
+        by: "Ann".into(),
+        after: Some(name(1)),
+        back_to: None,
+        preview: Some("login-fix".into()),
+        lists: vec![Listed {
+            list: name(2),
+            went: Went::Air(name(3)),
+        }],
+        build: None,
+    };
+    let text = slip.encode();
+    assert!(text.contains("preview login-fix\n"), "{text}");
+    assert_eq!(Slip::decode(text.as_bytes()), Some(slip));
+    // Mutual exclusion with `back to`.
+    let both = text.replacen("preview login-fix\n", "back to 1\npreview login-fix\n", 1);
+    assert_eq!(Slip::decode(both.as_bytes()), None);
+    // Bad slugs refused.
+    for bad in [
+        "preview ",
+        "preview -a",
+        "preview Login",
+        "preview a/b",
+        "preview a%20b",
+        &format!("preview {}", "a".repeat(31)),
+    ] {
+        let altered = text.replacen("preview login-fix", bad, 1);
+        assert_eq!(Slip::decode(altered.as_bytes()), None, "{bad}");
+    }
+}
+
+#[test]
+fn history_runs_plan_and_back_leave_previews_out_while_numbers_count_up() {
+    let app = http(1);
+    let b1 = build(1, app.clone());
+    let r1 = kept(1, &app, |_| ());
+    let r2_preview = kept(2, &app, |_| ());
+    let past = [r1.clone(), r2_preview.clone()];
+    let hist = History::new(BTreeMap::from([
+        (
+            1,
+            Sent {
+                version: "1.0".into(),
+                back_to: None,
+                preview: None,
+            },
+        ),
+        (
+            2,
+            Sent {
+                version: "1.1".into(),
+                back_to: None,
+                preview: Some("login-fix".into()),
+            },
+        ),
+    ]));
+    // History::good excludes previews.
+    assert_eq!(hist.find("@"), Ok(1));
+    assert!(hist.find("@-1").is_err());
+    assert!(hist.is_preview(2));
+    assert!(!hist.is_preview(1));
+    // `runs` leaves previews out, so build 1 still runs release 1.
+    assert_eq!(runs(&b1, &past, &hist).number, 1);
+    // `plan` with the EXACT SAME code as preview 2 still ships release 3 over the air (never "nothing to do")!
+    let planned = super::plan(
+        std::slice::from_ref(&b1),
+        &app,
+        &past,
+        &hist,
+        NOW,
+        &About::default(),
+        |_, _| {
+            Ok(Made {
+                list: r2_preview.clone(),
+                modules: vec![module(2)],
+                ..Made::default()
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(planned.number, 3);
+    assert!(matches!(planned.groups[0].way, Way::Air(_)), "{planned}");
+    // `back` refuses going back to a preview release.
+    let err = go_back(std::slice::from_ref(&b1), &past, &hist, 2).unwrap_err();
+    assert!(
+        err.iter()
+            .any(|it| it.contains("preview") && it.contains("login-fix")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn plan_preview_stops_on_new_changed_or_gone_saved_values() {
+    let mut app = http(1);
+    app.list.saved.insert("app.count".into(), Type::Int);
+    app.list.types.insert(
+        "app.Item".into(),
+        Shape::Record(vec![Field {
+            name: "a".into(),
+            ty: Type::Int,
+            default: false,
+        }]),
+    );
+    app.list
+        .saved
+        .insert("app.item".into(), Type::Named("app.Item".into()));
+    let b1 = build(1, app.clone());
+    let r1 = kept(1, &app, |l| {
+        l.saved.clone_from(&app.list.saved);
+        l.types.clone_from(&app.list.types);
+    });
+    let hist = history(1, &[]);
+    let run_preview = |change: &dyn Fn(&mut List)| {
+        let mut src = r1.clone();
+        change(&mut src);
+        super::plan_preview(
+            std::slice::from_ref(&b1),
+            &app,
+            std::slice::from_ref(&r1),
+            &hist,
+            &src,
+            NOW,
+            &About::default(),
+            |_, _| {
+                Ok(Made {
+                    list: src.clone(),
+                    modules: vec![module(2)],
+                    ..Made::default()
+                })
+            },
+        )
+        .unwrap()
+    };
+
+    // Unchanged saved values -> empty saved_changes.
+    let same = run_preview(&|_| {});
+    assert_eq!(same.plan.number, 2);
+    assert!(same.saved_changes.is_empty(), "{:?}", same.saved_changes);
+
+    // New saved value -> reported.
+    let added = run_preview(&|l| {
+        l.saved.insert("app.draft".into(), Type::Text);
+    });
+    assert!(
+        added
+            .saved_changes
+            .iter()
+            .any(|it| it.contains("app.draft") && it.contains("new")),
+        "{:?}",
+        added.saved_changes
+    );
+
+    // Compatible field addition with default -> still reported for a preview!
+    let extra_field = run_preview(&|l| {
+        l.types.insert(
+            "app.Item".into(),
+            Shape::Record(vec![
+                Field {
+                    name: "a".into(),
+                    ty: Type::Int,
+                    default: false,
+                },
+                Field {
+                    name: "b".into(),
+                    ty: Type::Int,
+                    default: true,
+                },
+            ]),
+        );
+    });
+    assert!(
+        extra_field
+            .saved_changes
+            .iter()
+            .any(|it| it.contains("app.item") && it.contains("differs")),
+        "{:?}",
+        extra_field.saved_changes
+    );
+
+    // Marking a saved value gone -> reported.
+    let with_gone = run_preview(&|l| {
+        l.gone.insert("app.count".into());
+    });
+    assert!(
+        with_gone
+            .saved_changes
+            .iter()
+            .any(|it| it.contains("app.count") && it.contains("gone")),
+        "{:?}",
+        with_gone.saved_changes
+    );
 }

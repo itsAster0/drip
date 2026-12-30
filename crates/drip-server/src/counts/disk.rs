@@ -115,7 +115,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<(Day, BTreeSet<String>)> {
         }
     }
     for _ in 0..rows {
-        let (r, b, c) = (input.n()?, input.text(16)?, input.text(30)?);
+        let (r, b, c) = (input.n()?, input.text(16)?, input.text(40)?);
         if !b.is_empty() && !hex(b, 16) || !c.is_empty() && !is_channel(c) {
             return None;
         }

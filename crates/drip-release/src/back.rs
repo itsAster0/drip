@@ -48,13 +48,15 @@ pub struct Sent {
     pub version: String,
     /// What this release went back to, if it was a rollback.
     pub back_to: Option<BackTo>,
+    /// The preview slug if `drip preview` made this release (`preview/<slug>`). Never set with `back_to`.
+    pub preview: Option<String>,
 }
 
 /// Every release so far, by its number, and which of them count when somebody goes back.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     all: BTreeMap<u64, Sent>,
-    /// Those that weren't undone, the newest last. One that went back stands where the release was whose code it has.
+    /// Those that weren't undone and aren't previews, the newest last. One that went back stands where the release was whose code it has.
     good: Vec<u64>,
 }
 
@@ -62,6 +64,9 @@ impl History {
     pub fn new(all: BTreeMap<u64, Sent>) -> Self {
         let mut history = History { all, good: vec![] };
         for (&number, sent) in &history.all {
+            if sent.preview.is_some() {
+                continue;
+            }
             match sent.back_to {
                 Some(BackTo::App) => history.good.clear(),
                 Some(BackTo::Release(to)) => {
@@ -82,6 +87,16 @@ impl History {
     /// What this release went back to, if it was a rollback.
     pub fn back_to(&self, number: u64) -> Option<BackTo> {
         self.all.get(&number).and_then(|it| it.back_to)
+    }
+
+    /// The preview slug of this release, if `drip preview` made it.
+    pub fn preview_of(&self, number: u64) -> Option<&str> {
+        self.all.get(&number).and_then(|it| it.preview.as_deref())
+    }
+
+    /// Whether `drip preview` made this release.
+    pub fn is_preview(&self, number: u64) -> bool {
+        self.preview_of(number).is_some()
     }
 
     /// The release that this one has its code from. Nearly always that is itself.
@@ -175,6 +190,7 @@ impl History {
             match good {
                 Some(0) => format!("{version} (`@`)"),
                 Some(back) => format!("{version} (`@-{back}`)"),
+                None if self.is_preview(*number) => format!("{version} (preview)"),
                 None => format!("{version} (undone)"),
             }
         });
@@ -222,12 +238,17 @@ pub fn back(
         history,
         moved,
     } = *before;
+    if let Some(slug) = history.preview_of(to) {
+        return Err(vec![format!(
+            "Release {to} is a preview (`preview/{slug}`), so you can't go back to it"
+        )]);
+    }
     let to = history.code_of(to);
     let newest = builds.iter().max_by_key(|build| build.number);
     let newest = newest.ok_or(vec!["No app build is in use".to_string()])?;
     let inside = builds.iter().map(|build| &build.app.list);
     let old: Vec<&List> = inside.chain(past).collect();
-    let next = next(&newest.app.list.app, key, &old, made_at, about)?;
+    let next = next(&newest.app.list.app, key, &old, history, made_at, about)?;
     // What phones may have saved since. One that went back wrote nothing that isn't in an older one.
     let later = |list: &List| {
         let mut later: Vec<&List> = old
@@ -265,7 +286,10 @@ pub fn back(
             groups.push(of(Way::Store(why)));
             continue;
         }
-        let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
+        let has: Vec<&List> = same
+            .iter()
+            .map(|build| runs(build, past, history))
+            .collect();
         let same_as_code = |other: &List| {
             other.files == code.files
                 && other.exports == code.exports
@@ -377,7 +401,7 @@ pub fn back_to_app(
     let newest = newest.ok_or(vec!["No app build is in use".to_string()])?;
     let inside = builds.iter().map(|build| &build.app.list);
     let old: Vec<&List> = inside.chain(past).collect();
-    let next = next(&newest.app.list.app, key, &old, made_at, about)?;
+    let next = next(&newest.app.list.app, key, &old, history, made_at, about)?;
     // What phones may have saved since. One that went back wrote nothing that isn't in an older one.
     let later = |list: &List| {
         let mut later: Vec<&List> = old
@@ -399,7 +423,10 @@ pub fn back_to_app(
             short_name: short_name.clone(),
             way,
         };
-        let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
+        let has: Vec<&List> = same
+            .iter()
+            .map(|build| runs(build, past, history))
+            .collect();
         let already_inside = same.iter().zip(&has).all(|(build, it)| {
             if it.key != *key {
                 return false;
@@ -547,9 +574,9 @@ fn code_for<'a>(
     history: &History,
     to: u64,
 ) -> Option<&'a List> {
-    let own = past
-        .iter()
-        .filter(|it| it.made_for == short_name && it.number <= to);
+    let own = past.iter().filter(|it| {
+        it.made_for == short_name && it.number <= to && !history.is_preview(it.number)
+    });
     if let Some(own) = own.max_by_key(|it| it.number) {
         // Its list leaves out what couldn't be read then.
         return match history.back_to(own.number) {
@@ -564,7 +591,9 @@ fn code_for<'a>(
                 .or_else(|| (!can.to_app && !can.files.is_empty()).then_some(can)),
         };
     }
-    let mut made = past.iter().filter(|it| it.number == to);
+    let mut made = past
+        .iter()
+        .filter(|it| it.number == to && !history.is_preview(it.number));
     let fits = made.clone().find(|it| lacks(can, it).is_empty());
     fits.or_else(|| made.next())
 }
