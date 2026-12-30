@@ -1167,7 +1167,7 @@ impl Phone {
                 } else {
                     download.piece(releases, 0, &all).unwrap();
                 }
-                download.ended(releases)
+                download.ended(releases, None)
             };
             match next.unwrap() {
                 Next::Get(next) => want = next,
@@ -2564,4 +2564,140 @@ fn put_writes_prepacked_gz_with_immutable_cache_in_bucket() {
         !fake.files.lock().unwrap().contains_key(&gz_key),
         "request must never pack or write .gz on the fly"
     );
+}
+
+#[test]
+fn etag_and_if_none_match_return_304_for_a_list_only() {
+    let real = real("etag-304", |_| {});
+    real.add();
+    let p1 = real.dev.release(&real.state(), 1, 1);
+    assert_eq!(real.send(&p1), (200, String::new()));
+    let p2 = real.dev.release(&real.state(), 2, 2);
+    assert_eq!(real.send(&p2), (200, String::new()));
+
+    // Put release 3 on `.next` at 10% so `.next` exists alongside `.list`.
+    let ask = |change: Change| {
+        let asked = shown_ask(real.book().count(), &change);
+        let what = format!("POST /api/{APP}/changes");
+        assert_eq!(real.text(&what, &real.owner(), asked.as_bytes()).0, 200);
+    };
+    ask(Change::New {
+        channel: "main".into(),
+        shares: Shares::read("10").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+    });
+    let p3 = real.dev.release(&real.state(), 3, 3);
+    assert_eq!(real.send(&p3), (200, String::new()));
+
+    let short = can(&real.dev.key).short_name();
+    let raw_get = |path: &str, extra: &str| -> (u16, String, Vec<u8>) {
+        let req = format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+        let mut stream = TcpStream::connect(real.running.address).unwrap();
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = std::str::from_utf8(&response[..split]).unwrap().to_string();
+        let status: u16 = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        (status, head, response[split + 4..].to_vec())
+    };
+
+    // 1. `.list` returns 200 with quoted SHA-256 ETag.
+    let list_path = format!("/{APP}/main/{short}/0.list");
+    let (status, head, body) = raw_get(&list_path, "");
+    let expected_etag = format!("\"{}\"", sha256(&body));
+    assert_eq!(status, 200);
+    assert!(
+        head.contains(&format!("ETag: {expected_etag}\r\n")),
+        "{head}"
+    );
+
+    // 2. Matching `If-None-Match` (strong or weak `W/`) returns 304 Not Modified with empty body.
+    for inm in [expected_etag.clone(), format!("W/{expected_etag}")] {
+        let (status, head, body) = raw_get(&list_path, &format!("If-None-Match: {inm}\r\n"));
+        assert_eq!(status, 304, "{head}");
+        assert!(body.is_empty(), "304 must have empty body");
+        assert!(
+            head.lines()
+                .any(|line| line == format!("ETag: {expected_etag}")),
+            "{head}"
+        );
+        assert!(
+            head.lines().any(|line| line == "Cache-Control: no-cache"),
+            "{head}"
+        );
+    }
+
+    // 3. Stale `If-None-Match` returns 200 with full body.
+    let stale = format!("\"{}\"", "0".repeat(64));
+    let (status, _, body2) = raw_get(&list_path, &format!("If-None-Match: {stale}\r\n"));
+    assert_eq!((status, body2), (200, body.clone()));
+
+    // 4. `.next` NEVER emits an ETag and NEVER returns 304, even with matching SHA-256.
+    let next_path = format!("/{APP}/main/{short}/0.next");
+    let (status, head, next_body) = raw_get(&next_path, "");
+    assert_eq!(status, 200);
+    assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");
+    let next_etag = format!("\"{}\"", sha256(&next_body));
+    let (status, head, next_body2) =
+        raw_get(&next_path, &format!("If-None-Match: {next_etag}\r\n"));
+    assert_eq!((status, next_body2), (200, next_body));
+    assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");
+
+    // 5. `/<app>/switches` NEVER emits an ETag and NEVER returns 304.
+    let sw_path = format!("/{APP}/switches");
+    let (status, head, sw_body) = raw_get(&sw_path, "");
+    assert_eq!(status, 200);
+    assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");
+    let sw_etag = format!("\"{}\"", sha256(&sw_body));
+    let (status, _, sw_body2) = raw_get(&sw_path, &format!("If-None-Match: {sw_etag}\r\n"));
+    assert_eq!((status, sw_body2), (200, sw_body));
+
+    // 6. When release 3 promotes to 100% on `.list`, the old ETag gets 200 with the new list!
+    ask(Change::Share {
+        channel: "main".into(),
+        shares: Shares::read("100").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    });
+    let (status, head, new_body) =
+        raw_get(&list_path, &format!("If-None-Match: {expected_etag}\r\n"));
+    assert_eq!(status, 200);
+    assert_ne!(new_body, body);
+    let new_etag = format!("\"{}\"", sha256(&new_body));
+    assert!(head.contains(&format!("ETag: {new_etag}\r\n")), "{head}");
+}
+
+#[test]
+fn malformed_or_duplicate_if_none_match_is_refused() {
+    let real = real("bad-inm", |_| {});
+    real.add();
+    let p1 = real.dev.release(&real.state(), 1, 1);
+    assert_eq!(real.send(&p1), (200, String::new()));
+    let p2 = real.dev.release(&real.state(), 2, 2);
+    assert_eq!(real.send(&p2), (200, String::new()));
+    let short = can(&real.dev.key).short_name();
+    let list_path = format!("/{APP}/main/{short}/0.list");
+
+    let too_long = format!("If-None-Match: \"{}\"\r\n", "a".repeat(260));
+    for bad in [
+        "If-None-Match: \"a\"\r\nIf-None-Match: \"b\"\r\n",
+        "If-None-Match:\r\n",
+        "If-None-Match: not-quoted\r\n",
+        "If-None-Match: \"bad\x01tag\"\r\n",
+        &too_long,
+    ] {
+        let req = format!("GET {list_path} HTTP/1.1\r\nHost: x\r\n{bad}\r\n");
+        assert_eq!(real.raw(req.as_bytes()).0, 400, "{bad}");
+    }
 }

@@ -68,7 +68,7 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
             val bytes = runner.context.assets.open("switch_server/${want.path}").use { it.readBytes() }
             val rest = bytes.copyOfRange(want.from.toInt(), bytes.size)
             piece(want.from, rest, rest.size)
-            true
+            drip.engine.Came(drip.engine.Came.BODY)
         })
         check(next != null) { "no second release" }
         restart()

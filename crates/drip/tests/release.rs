@@ -170,7 +170,7 @@ impl Project {
             let from = want.from as usize;
             let to = file.len().min(from + want.most as usize);
             download.piece(releases, want.from, &file[from..to])?;
-            match download.ended(releases)? {
+            match download.ended(releases, None)? {
                 Next::Get(next) => want = next,
                 done => return Ok(done),
             }

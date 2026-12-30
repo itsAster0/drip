@@ -3,6 +3,7 @@ package drip.test
 import android.accessibilityservice.AccessibilityService
 import android.widget.TextView
 import drip.demo.DemoActivity
+import drip.engine.Came
 import drip.engine.Languages
 import drip.engine.Server
 import drip.engine.UpdateState
@@ -35,17 +36,17 @@ private fun World.server(number: Int, change: (Want, ByteArray) -> ByteArray = {
         val rest = all.copyOfRange(want.from.toInt(), all.size)
         check(rest.size <= want.most) { "${want.path}: ${rest.size} bytes, and ${want.most} are the most" }
         piece(want.from, rest, rest.size)
-        true
+        Came(Came.BODY)
     } catch (_: FileNotFoundException) {
-        false
+        Came(Came.MISSING)
     }
 }
 
 private fun World.updates() = Updates(runner.targetContext, assets = "updates")
-private fun World.takes(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean) = updates().look(get) != null
+private fun World.takes(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came) = updates().look(get) != null
 private fun World.brings(number: Int) = check(takes(server(number))) { "release $number didn't come" }
 
-private fun World.refuses(why: String, get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean) {
+private fun World.refuses(why: String, get: (Want, (Long, ByteArray, Int) -> Unit) -> Came) {
     val said = try {
         "${updates().look(get)}"
     } catch (error: IllegalStateException) {
@@ -103,6 +104,10 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
 
     /** Status returned for pre-packed `.gz` files when [servesGz] is false (404 on static servers, 403 on buckets). */
     var missingGzStatus = "404 No"
+
+    /** Emits `ETag` and honors `If-None-Match` (`304 Not Modified`) when non-null: `"SHA-256"`, `"MD5"`, or custom literal. */
+    var etagMode: String? = null
+    val returned304 = AtomicInteger()
 
     init {
         Thread {
@@ -166,7 +171,22 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
             return out.write(packed, 0, minOf(cut, packed.size))
         }
         val start = if (knowsRange) from else 0
+        val etag = etagMode?.takeIf { !path.startsWith("files/") }?.let { mode ->
+            when (mode) {
+                "SHA-256", "MD5" -> {
+                    val digest = MessageDigest.getInstance(mode).digest(all)
+                    "\"${digest.joinToString("") { "%02x".format(it) }}\""
+                }
+                else -> mode
+            }
+        }
+        val inm = said["if-none-match"]
+        if (etag != null && inm != null && inm.removePrefix("W/") == etag && path.endsWith(".list")) {
+            returned304.incrementAndGet()
+            return say("HTTP/1.1 304 Not Modified\r\nETag: $etag\r\nCache-Control: no-cache\r\n\r\n")
+        }
         say(if (start > 0) "HTTP/1.1 206 Part\r\nContent-Range: bytes $start-${all.size - 1}/${all.size}\r\n" else "HTTP/1.1 200 OK\r\n")
+        if (etag != null) say("ETag: $etag\r\n")
         say("Content-Length: ${all.size - start}\r\n\r\n")
         out.write(all, start, if (path.startsWith("files/")) minOf(cut, all.size - start) else all.size - start)
     }
@@ -901,6 +921,70 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             // Returning visibly while idle starts release 2!
             main { activity.engine.active() }
             good("Two 0", 2)
+        }
+    },
+
+    "updates: 304 skips the signature check" to {
+        good("One 0", 1)
+        val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
+        Folder(this, 2).use { server ->
+            server.etagMode = "SHA-256"
+            restart()
+            good("One 0", 1)
+            same("an update is here for the next start", looks(0))
+            restart()
+            good("Two 0", 2)
+
+            val updatesObj = updates()
+            val said = LinkedBlockingQueue<String>()
+            fun lookOnce(): String {
+                val one = Server(updatesObj, DemoActivity.server!!, File(runner.targetContext.noBackupFilesDir, "releases"), said::put)
+                note.delete()
+                one.begins()
+                val line = said.poll(20, TimeUnit.SECONDS)!!
+                one.ends()
+                return line
+            }
+
+            // 1. First look on running release 2 gets 200 (`Here`) and caches the SHA-256 ETag.
+            val verifiesBefore200 = Updates.verifyCalls.get()
+            same("there is no update", lookOnce())
+            same(0, server.returned304.get(), "first look on release 2 gets 200")
+            val verifiesAfter200 = Updates.verifyCalls.get()
+            check(verifiesAfter200 > verifiesBefore200) { "expected ECDSA verify on 200 ($verifiesBefore200 -> $verifiesAfter200)" }
+
+            // 2. Second look sends `If-None-Match`, gets 304, and skips ECDSA verification completely!
+            same("there is no update", lookOnce())
+            same(1, server.returned304.get(), "second look got 304")
+            same(verifiesAfter200, Updates.verifyCalls.get(), "304 must skip ECDSA verify")
+
+            // 3. Hostile cookie ETag is NEVER stored or sent back.
+            server.etagMode = "\"phone-cookie-999\""
+            server.number = 5
+            same("an update is here for the next start", lookOnce())
+            restart()
+            good("Five 0", 5)
+
+            server.heads.clear()
+            same("there is no update", lookOnce())
+            same("there is no update", lookOnce())
+            check(server.heads.none { "if-none-match" in it || "phone-cookie-999" in it }) {
+                "hostile cookie ETag leaked: ${server.heads}"
+            }
+
+            // 4. Unsolicited 304 (when phone sent no `If-None-Match`) counts as a failed request, not unchanged!
+            server.says = { "304 Not Modified" }
+            same("no update: the server said 304", lookOnce())
+
+            // 5. MD5 ETag (S3/R2 style) is accepted and also skips verify on 304.
+            server.says = { null }
+            server.etagMode = "MD5"
+            server.returned304.set(0)
+            same("there is no update", lookOnce())
+            val verifiesBeforeMd5 = Updates.verifyCalls.get()
+            same("there is no update", lookOnce())
+            same(1, server.returned304.get(), "MD5 ETag got 304")
+            same(verifiesBeforeMd5, Updates.verifyCalls.get(), "MD5 304 skips ECDSA verify")
         }
     },
 )

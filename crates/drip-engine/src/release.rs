@@ -5,6 +5,7 @@
 
 mod compare;
 mod download;
+mod etags;
 mod list;
 mod rule;
 mod sha256;

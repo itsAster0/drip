@@ -24,7 +24,24 @@ class Release(
  * Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. [here] of [all] missing bytes have come.
  * After one that is [spare] another list comes, so any error of the server only means that it hasn't this one.
  */
-internal class Want(val path: String, val from: Long, val most: Long, val here: Long = 0, val all: Long = 0, val spare: Boolean = false)
+internal class Want(
+    val path: String,
+    val from: Long,
+    val most: Long,
+    val here: Long = 0,
+    val all: Long = 0,
+    val spare: Boolean = false,
+    val etag: String? = null,
+)
+
+/** Answer of one server request: `0 = Missing`, `1 = Body`, `2 = Unchanged` (304). */
+internal data class Came(val status: Int, val etag: String = "") {
+    companion object {
+        const val MISSING = 0
+        const val BODY = 1
+        const val UNCHANGED = 2
+    }
+}
 
 /** `Update` in the file of the language. */
 internal sealed class UpdateState {
@@ -103,17 +120,17 @@ class Updates(
     /** What waits for the next start of an engine. */
     @Synchronized
     internal fun ready(): UpdateState.Ready? {
-        came(place, 0, true)
+        came(place, 0, Came.BODY, EMPTY)
         return ready
     }
 
     /**
      * Looks for an update, and gives the one that waits for the next start of an engine then. [get] asks the server and gives what comes to
-     * its second input, as the place of the first byte and the bytes with their count. It says whether the server has such a file. [loads] hears
-     * how much of all is here, from 0 to 1.
+     * its second input, as the place of the first byte and the bytes with their count. It returns whether the file was missing, came with a body,
+     * or was unchanged (`304`). [loads] hears how much of all is here, from 0 to 1.
      */
     @Synchronized
-    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean, loads: (Double) -> Unit = {}): UpdateState.Ready? {
+    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came, loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
         val spoken = language ?: appContext?.let(Languages::current) ?: Locale.getDefault().toLanguageTag()
         val lines = channels?.lines(spoken).orEmpty().encodeToByteArray()
@@ -122,7 +139,7 @@ class Updates(
             val next = want ?: return ready
             val before = next.here - next.from
             if (next.all > 0) loads(next.here.toDouble() / next.all)
-            val there = get(next) { at, bytes, count ->
+            val answer = get(next) { at, bytes, count ->
                 for (from in 0 until count step ROOM) {
                     val size = minOf(ROOM, count - from)
                     room.clear()
@@ -131,7 +148,9 @@ class Updates(
                 }
                 if (next.all > 0) loads((before + at + count).toDouble() / next.all)
             }
-            came(place, look, there)
+            val tagBytes = answer.etag.encodeToByteArray()
+            val tagBuffer = if (tagBytes.isEmpty()) EMPTY else ByteBuffer.allocateDirect(tagBytes.size).put(tagBytes)
+            came(place, look, answer.status, tagBuffer)
         }
     }
 
@@ -144,7 +163,9 @@ class Updates(
         want = if (kind == 1) {
             val (from, most, here, all) = List(4) { bytes.getLong() }
             val spare = bytes.get().toInt() == 1
-            Want(bytes.text(), from, most, here, all, spare)
+            val path = bytes.text()
+            val etag = bytes.text().ifEmpty { null }
+            Want(path, from, most, here, all, spare, etag)
         } else {
             null
         }
@@ -154,6 +175,7 @@ class Updates(
     /** Whether the owner of a public key signed a list, by the phone's own ECDSA. Gets the key, the list and the signature. */
     @Suppress("unused")
     private fun verify(asked: ByteBuffer): ByteBuffer {
+        verifyCalls.incrementAndGet()
         val bytes = asked.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
         val (key, list, signature) = List(3) { bytes.part() }
         val good = try {
@@ -172,10 +194,13 @@ class Updates(
 
     private external fun look(place: ByteBuffer, channels: ByteBuffer): Long
     private external fun piece(place: ByteBuffer, look: Long, at: Long, bytes: ByteBuffer, size: Int)
-    private external fun came(place: ByteBuffer, look: Long, there: Boolean)
+    private external fun came(place: ByteBuffer, look: Long, status: Int, etag: ByteBuffer)
 
-    private companion object {
+    internal companion object {
         const val ROOM = 1 shl 16
+        val EMPTY: ByteBuffer = ByteBuffer.allocateDirect(0)
+        /** How many times [verify] ran, for tests confirming `304` skips ECDSA verification. */
+        val verifyCalls = java.util.concurrent.atomic.AtomicInteger()
 
         fun Context.asset(name: String) = assets.open(name).use { it.readBytes() }
 

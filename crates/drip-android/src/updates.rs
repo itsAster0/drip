@@ -406,9 +406,14 @@ pub fn piece(folder: &Path, look: i64, at: u64, bytes: &[u8]) -> Result<(), Stri
     })
 }
 
-/// The server has sent all of them, or it hasn't what was asked for and nothing is `there`. Gives what to ask for next. Without a look, which
-/// is 0, it only says what waits for the next start.
-pub fn came(folder: &Path, look: i64, there: bool) -> Result<Wants, String> {
+/// Status codes passed to [`came`]: missing (`0`), full body (`1`), or `304 Not Modified` (`2`).
+pub const MISSING: i32 = 0;
+pub const BODY: i32 = 1;
+pub const UNCHANGED: i32 = 2;
+
+/// The server has sent all of them (`BODY`), hasn't what was asked for (`MISSING`), or said `304 Not Modified` (`UNCHANGED`).
+/// Gives what to ask for next. Without a look, which is 0, it only says what waits for the next start.
+pub fn came(folder: &Path, look: i64, status: i32, etag: Option<&str>) -> Result<Wants, String> {
     if look == 0 {
         let updates = find(folder);
         let held = lock(&updates);
@@ -416,10 +421,11 @@ pub fn came(folder: &Path, look: i64, there: bool) -> Result<Wants, String> {
         return Ok(ready.map_or(Wants::Nothing, Wants::Ready));
     }
     with(folder, look, |download, releases| {
-        let next = if there {
-            download.ended(releases)?
-        } else {
-            download.missing(releases)?
+        let next = match status {
+            MISSING => download.missing(releases)?,
+            BODY => download.ended(releases, etag)?,
+            UNCHANGED => download.unchanged(releases)?,
+            _ => return Err(Error::NotWanted),
         };
         Ok(match next {
             Next::Get(want) => {
@@ -658,7 +664,7 @@ mod tests {
                 piece(&self.releases(), look, from as u64, &all[from..half])?;
                 piece(&self.releases(), look, half as u64, &all[half..])?;
                 asked.push(path.clone());
-                wants = came(&self.releases(), look, true)?;
+                wants = came(&self.releases(), look, BODY, None)?;
             }
             Ok(wants)
         }
@@ -739,7 +745,15 @@ mod tests {
         let short = &app.0.made_for;
         let at = |list: &str| format!("in.example/{list}").replace('S', short);
         assert_eq!(path(&wants), (at("beta/S/0.next"), true));
-        let next = |there| came(&place.releases(), number, there).unwrap();
+        let next = |there| {
+            came(
+                &place.releases(),
+                number,
+                if there { BODY } else { MISSING },
+                None,
+            )
+            .unwrap()
+        };
         assert_eq!(path(&next(false)), (at("beta/S/0.list"), true));
         assert_eq!(path(&next(false)), (at("main/S/0.next"), true));
         assert_eq!(path(&next(false)), (at("main/S/0.list"), false));
@@ -781,7 +795,10 @@ mod tests {
                 Ok(Wants::Ready(ready.clone()))
             );
             assert_eq!(place.brings(&app), Ok(Wants::Ready(ready.clone())));
-            assert_eq!(came(&place.releases(), 0, true), Ok(Wants::Ready(ready)));
+            assert_eq!(
+                came(&place.releases(), 0, BODY, None),
+                Ok(Wants::Ready(ready))
+            );
         });
         assert_eq!((ended, test.troubles), (Ok(()), vec![]));
         assert_eq!(test.releases, [(1, false); 2], "nothing is new about it");
@@ -1229,11 +1246,11 @@ mod tests {
         piece(&place.releases(), second, 0, b"a").unwrap();
         // Another start picks anew.
         place.shows(&app, "one 0");
-        assert!(came(&place.releases(), second, true).is_err());
+        assert!(came(&place.releases(), second, BODY, None).is_err());
         // One with a mistake is over too.
         let (third, _) = look(&place.releases(), None).unwrap();
         assert!(
-            came(&place.releases(), third, true)
+            came(&place.releases(), third, BODY, None)
                 .unwrap_err()
                 .contains("signature")
         );
@@ -1500,7 +1517,7 @@ mod tests {
             inbox.send(Came::Event(Window::begins()));
             sees(screens, "one 1");
             // `came(folder, 0)` reports release 2 immediately as Ready with weight and note.
-            let ready = came(&place.releases(), 0, true).unwrap();
+            let ready = came(&place.releases(), 0, BODY, None).unwrap();
             match ready {
                 Wants::Ready(it) => {
                     assert_eq!(it.number, 2);
