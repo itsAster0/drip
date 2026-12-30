@@ -669,6 +669,81 @@ pub view show(moved: () -> nil) { phone("Map", moved: moved) }
     }
 }
 
+/// The box of a `sized` is a new one after another screen lay over it, and its size isn't known before the layout. What is in it waits
+/// for that, and keeps its state.
+#[test]
+fn a_sized_comes_back_after_another_screen() {
+    let main = r#"
+state count = 0
+view Inner(name: text) {
+  state own = 0
+  text("{name} {count} {own}")
+  button("Bump {name}") { own += 1 }
+}
+view Days() {
+  sized(width: .fill, height: 200) { wide, _ =>
+    Inner("outer")
+    sized(width: .fill, height: 80) { _, _ => Inner("inner") }
+  }
+}
+screen Home() {
+  Days()
+  button("Next") { go(Other()) }
+}
+screen Other() {
+  text("Other")
+  button("Count") { count += 1 }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::of(app(main));
+    assert!(phone.has("outer 0 0") && phone.has("inner 0 0"));
+    for turn in 1..4 {
+        phone.press("Bump outer", "");
+        phone.press("Bump inner", "");
+        assert!(phone.has(&format!("inner {} {turn}", turn - 1)));
+        phone.press("Next", "");
+        assert!(!phone.has(&format!("inner {} {turn}", turn - 1)));
+        // What it reads changes while nobody sees it.
+        phone.press("Count", "");
+        phone.back();
+        assert!(phone.has(&format!("outer {turn} {turn}")));
+        assert!(phone.has(&format!("inner {turn} {turn}")));
+    }
+}
+
+/// The same for the page of a pager that was too far away to be there.
+#[test]
+fn a_sized_comes_back_with_its_page() {
+    let main = r#"
+state at = 0
+view Day(n: int) {
+  state own = 0
+  sized(width: .fill, height: 100) { wide, _ =>
+    text("Day {n} {own}")
+    button("Bump {n}") { own += 1 }
+  }
+}
+screen Home() {
+  pager((0..30).map(it => it), at, new => { at = new }, height: 300) { n => Day(n) }
+  button("Far") { at = 20 }
+  button("Near") { at = 0 }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::of(app(main));
+    phone.press("Bump 0", "");
+    assert!(phone.has("Day 0 1"));
+    for _ in 0..2 {
+        phone.press("Far", "");
+        phone.stands(None);
+        assert!(phone.has("Day 20 0") && !phone.has("Day 0 1"));
+        phone.press("Near", "");
+        phone.stands(None);
+        assert!(phone.has("Day 0 1"));
+    }
+}
+
 /// What is inside a native view is like anything else on the screen, and the native view hears nothing of it.
 #[test]
 fn a_native_view_holds_others() {

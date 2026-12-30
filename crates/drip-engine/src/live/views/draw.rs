@@ -2381,6 +2381,8 @@ impl<I: Interpreter + Draws> Live<I> {
                 && let Some(one) = self.views.sized[part.of as usize].as_ref()
                 && one.view != NONE
                 && one.node != NONE
+                // After a sleep the box is a new one, and `draw_sized` puts the body in as soon as its size is known.
+                && self.views.view(one.view).root == one.node
             {
                 let child = one.view;
                 self.redraw(out, tree, child, false);
