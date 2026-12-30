@@ -43,6 +43,7 @@ internal class Captures(private val screen: Screen) {
             screen.events.captured(token, false, reason)
             return
         }
+        val suspended = if (Build.VERSION.SDK_INT < 31) ArrayList<BoxPart>().also { suspendLayers(view, it) } else null
         val bitmap = try {
             if (Build.VERSION.SDK_INT >= 28) {
                 val picture = Picture()
@@ -71,6 +72,10 @@ internal class Captures(private val screen: Screen) {
         } catch (why: Throwable) {
             screen.events.captured(token, false, "Android can't draw the picture: ${why.message ?: why.javaClass.simpleName}")
             return
+        } finally {
+            if (suspended != null) {
+                for (i in suspended.indices) suspended[i].restoreEffectLayer()
+            }
         }
         saveInBackground(token, bitmap)
     }
@@ -150,6 +155,13 @@ internal class Captures(private val screen: Screen) {
         } catch (_: Throwable) {
             bitmap.recycle()
             if (!closed) screen.events.captured(token, false, "the screen closed before the capture finished")
+        }
+    }
+
+    private fun suspendLayers(view: View, target: ArrayList<BoxPart>) {
+        if (view is BoxPart && view.suspendEffectLayer()) target += view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) suspendLayers(view.getChildAt(i), target)
         }
     }
 

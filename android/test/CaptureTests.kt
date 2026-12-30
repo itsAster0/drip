@@ -240,31 +240,102 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
             exitBitmap.recycle()
         }
 
-        // 4. Capturing a box with a colour-table effect keeps its colour filter in the saved PNG on every Android.
-        show {
-            make(32, Writer.BOX).put(0, 32, 6).place(32, 0, 280, 120, 64)
-                .look(32, Skin(fill = Ink.of(0xFFE02020)))
-            // Change 38: 1 effect, kind 1 (Colors), tinted pure green (0,0,0,0,0 / 0,0,0,0,1 / 0,0,0,0,0 / 0,0,0,1,0).
-            u8(38).i32(32).u8(1).u8(1)
+        // 4. Capturing boxes with non-idempotent colour tables (brighter +0.25 -> +64) applies each table
+        //    exact-once at root, one level down, and two levels down, and a second capture never reads a stale cache.
+        fun Writer.brighterEffect(node: Int, amount: Float) {
+            u8(38).i32(node).u8(1).u8(1)
             for (value in floatArrayOf(
-                0f, 0f, 0f, 0f, 0f,
-                0f, 0f, 0f, 0f, 1f,
-                0f, 0f, 0f, 0f, 0f,
+                1f, 0f, 0f, 0f, amount,
+                0f, 1f, 0f, 0f, amount,
+                0f, 0f, 1f, 0f, amount,
                 0f, 0f, 0f, 1f, 0f,
             )) f32(value)
         }
+        show {
+            // Node 32: root with brighter(0.25) on #202020 (32 -> 96; doubled would be 160).
+            make(32, Writer.BOX).put(0, 32, 6).place(32, 0, 280, 80, 48)
+                .look(32, Skin(fill = Ink.of(0xFF202020)))
+                .brighterEffect(32, 0.25f)
+            // Node 33: plain root -> 1-level child 34 (#202020, brighter 0.25 -> 96)
+            //                     -> 1-level plain mid 35 -> 2-level leaf 36 (#202020, brighter 0.25 -> 96)
+            //                     -> 1-level brighter mid 37 -> 2-level brighter leaf 38 (#202020 -> 160)
+            //                     -> 1-level brighter box 39 holding mutable child 40 (red -> blue).
+            make(33, Writer.BOX).put(0, 33, 7).place(33, 0, 340, 240, 48)
+                .look(33, Skin(fill = Ink.of(0xFF000000)))
+            make(34, Writer.BOX).put(33, 34, 0).place(34, 0, 0, 60, 48)
+                .look(34, Skin(fill = Ink.of(0xFF202020)))
+                .brighterEffect(34, 0.25f)
+            make(35, Writer.BOX).put(33, 35, 1).place(35, 60, 0, 60, 48)
+            make(36, Writer.BOX).put(35, 36, 0).place(36, 0, 0, 60, 48)
+                .look(36, Skin(fill = Ink.of(0xFF202020)))
+                .brighterEffect(36, 0.25f)
+            make(37, Writer.BOX).put(33, 37, 2).place(37, 120, 0, 60, 48)
+                .brighterEffect(37, 0.25f)
+            make(38, Writer.BOX).put(37, 38, 0).place(38, 0, 0, 60, 48)
+                .look(38, Skin(fill = Ink.of(0xFF202020)))
+                .brighterEffect(38, 0.25f)
+            make(39, Writer.BOX).put(33, 39, 3).place(39, 180, 0, 60, 48)
+                .brighterEffect(39, 0.25f)
+            make(40, Writer.BOX).put(39, 40, 0).place(40, 0, 0, 60, 48)
+                .look(40, Skin(fill = Ink.of(0xFFE02020)))
+        }
+        settle()
         events.clear()
-        check(mistake(Writer.block().u8(39).i32(53).i32(32).take()) == null) { "capture for tinted box must be accepted" }
-        until("tinted capture finished") { events.any { it.startsWith("captured 53 1 ") } }
-        val tintedPath = events.first { it.startsWith("captured 53 1 ") }.removePrefix("captured 53 1 ")
-        val tintedBitmap = BitmapFactory.decodeFile(tintedPath) ?: throw Wrong("failed to decode tinted PNG at $tintedPath")
+        check(mistake(Writer.block().u8(39).i32(53).i32(32).take()) == null) { "capture for root brighter box must be accepted" }
+        until("root brighter capture finished") { events.any { it.startsWith("captured 53 1 ") } }
+        val rootBrightPath = events.first { it.startsWith("captured 53 1 ") }.removePrefix("captured 53 1 ")
+        val rootBright = BitmapFactory.decodeFile(rootBrightPath) ?: throw Wrong("failed to decode root brighter PNG")
         try {
-            val mid = tintedBitmap.getPixel(tintedBitmap.width / 2, tintedBitmap.height / 2)
-            check(Color.green(mid) > 220 && Color.red(mid) < 30 && Color.blue(mid) < 30) {
-                "captured box with .Colors(tinted green) should be green, got #${Integer.toHexString(mid)}"
+            val mid = rootBright.getPixel(rootBright.width / 2, rootBright.height / 2)
+            check(Color.red(mid) in 86..106 && Color.green(mid) in 86..106 && Color.blue(mid) in 86..106) {
+                "root brighter(0.25) on #202020 should be ~96 (applied once), got #${Integer.toHexString(mid)}"
             }
         } finally {
-            tintedBitmap.recycle()
+            rootBright.recycle()
+        }
+
+        events.clear()
+        check(mistake(Writer.block().u8(39).i32(54).i32(33).take()) == null) { "capture for nested brighter boxes must be accepted" }
+        until("nested brighter capture finished") { events.any { it.startsWith("captured 54 1 ") } }
+        val nestedPath = events.first { it.startsWith("captured 54 1 ") }.removePrefix("captured 54 1 ")
+        val nested = BitmapFactory.decodeFile(nestedPath) ?: throw Wrong("failed to decode nested brighter PNG")
+        try {
+            val y = nested.height / 2
+            val oneDown = nested.getPixel(nested.width / 8, y)
+            val twoDown = nested.getPixel(nested.width * 3 / 8, y)
+            val bothBright = nested.getPixel(nested.width * 5 / 8, y)
+            val firstMutable = nested.getPixel(nested.width * 7 / 8, y)
+            check(Color.red(oneDown) in 86..106 && Color.green(oneDown) in 86..106) {
+                "1-level child brighter(0.25) should be ~96 (not doubled), got #${Integer.toHexString(oneDown)}"
+            }
+            check(Color.red(twoDown) in 86..106 && Color.green(twoDown) in 86..106) {
+                "2-level child brighter(0.25) should be ~96 (not doubled), got #${Integer.toHexString(twoDown)}"
+            }
+            check(Color.red(bothBright) in 148..172 && Color.green(bothBright) in 148..172) {
+                "nested brighter(0.25)+brighter(0.25) should be ~160 (applied once each), got #${Integer.toHexString(bothBright)}"
+            }
+            check(Color.red(firstMutable) > 220 && Color.blue(firstMutable) < 120) {
+                "first capture of mutable child should be red+bright, got #${Integer.toHexString(firstMutable)}"
+            }
+        } finally {
+            nested.recycle()
+        }
+
+        // Replace red child 40 with blue and capture node 33 again: must show blue, never stale red from a cache.
+        show { look(40, Skin(fill = Ink.of(0xFF2040D0))) }
+        settle()
+        events.clear()
+        check(mistake(Writer.block().u8(39).i32(55).i32(33).take()) == null) { "second capture after change must be accepted" }
+        until("second capture finished") { events.any { it.startsWith("captured 55 1 ") } }
+        val updatedPath = events.first { it.startsWith("captured 55 1 ") }.removePrefix("captured 55 1 ")
+        val updated = BitmapFactory.decodeFile(updatedPath) ?: throw Wrong("failed to decode updated PNG")
+        try {
+            val secondMutable = updated.getPixel(updated.width * 7 / 8, updated.height / 2)
+            check(Color.blue(secondMutable) > 220 && Color.red(secondMutable) in 80..115) {
+                "second capture must reflect changed blue child (no stale red cache), got #${Integer.toHexString(secondMutable)}"
+            }
+        } finally {
+            updated.recycle()
         }
 
         // 5. Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.

@@ -53,6 +53,20 @@ internal class BoxEffects(private val box: BoxPart, private val screen: Screen) 
     val hasShader get() = list.any { it is BoxEffect.Shader }
     val clipsEffects get() = box.hasOutlineClip && (clipChain != null || clipLayerPaint != null)
 
+    /**
+     * Temporarily clears a pre-Android-12 hardware layer during `capture` so Android never builds
+     * or reads a software drawing cache and never applies `layerPaint` a second time.
+     */
+    fun suspendLayer(): Boolean {
+        if (!hasLayer) return false
+        box.setLayerType(View.LAYER_TYPE_NONE, null)
+        return true
+    }
+
+    fun restoreLayer() {
+        if (hasLayer) box.setLayerType(View.LAYER_TYPE_HARDWARE, layerPaint)
+    }
+
     fun show(new: List<BoxEffect>) {
         list = new
         apply()

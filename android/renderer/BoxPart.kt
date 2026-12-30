@@ -113,6 +113,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         for (i in coloursOut.indices) coloursOut[i] = colour(i)
     }
 
+    internal fun suspendEffectLayer(): Boolean = effects?.suspendLayer() == true
+
+    internal fun restoreEffectLayer() {
+        effects?.restoreLayer()
+    }
+
     override fun draw(canvas: Canvas) {
         if (flight != null) return
         val clip = outlineClip
