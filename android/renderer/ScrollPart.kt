@@ -25,9 +25,10 @@ private const val MOST_PASSED = 7
 
 /**
  * Scrolls one way, with the physics and the edges of Android's own `ScrollView`. Scroll boxes inside each other, and views
- * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use.
+ * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use. It has no scroll bar,
+ * and doesn't take Android's style of a `ScrollView`, which would bring one.
  */
-internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollViewStyle), Source {
+internal class ScrollPart(screen: Screen) : Group(screen), Source {
     override val access = Access(this, screen)
 
     internal var across = false
@@ -240,8 +241,6 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         this.across = across
         insideWidth = width
         insideHeight = height
-        isVerticalScrollBarEnabled = !across
-        isHorizontalScrollBarEnabled = false
     }
 
     // What the engine wants waits for the end of the block, because the sizes that limit it may come later.
@@ -275,9 +274,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     fun settle(fromKeyboard: Boolean = false) {
         val askedWish = wish
         val hadWish = askedWish != null
-        placing = askedWish?.way == 0
         askedWish?.let { scroll(if (across) it.x else it.y, it.way) }
-        placing = false
         wish = null
         // A finger needs nothing for this: it only moves the page by what the finger moves. A fling counts from its start.
         val by = if (across) byX else byY
@@ -342,17 +339,6 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var settled = 0
     private var wishUnderKeyboard = false
     private var keyboardWish: Wish? = null
-
-    /** The engine puts it where it was before, which nobody did by hand. */
-    private var placing = false
-
-    /** Android shows the bar for a moment when a part is new, for longer than after a move. On each page that a pager brings that would flash. */
-    public override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean {
-        if (placing || startDelay > scrollBarDefaultDelayBeforeFade && isPaged) return false
-        return super.awakenScrollBars(startDelay, invalidate)
-    }
-
-    private val isPaged get() = generateSequence(parent) { it.parent }.any { it is ScrollPart && it.places.isNotEmpty() }
 
     private fun move(to: Int) {
         val place = to.coerceIn(0, range)

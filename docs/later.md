@@ -14,6 +14,7 @@ later breaks no code.
 | More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
 | The lock screen, and [more for widgets](widgets.md#why-like-this) | Widgets on the home screen are there | An app that needs it |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
+| A scroll bar for a `scroll` or `list` that asks for one | A field of its look | An app that wants one. Now there is none |
 | Relative time in words (`ago(when)`) | `"5 minutes ago"` | A plugin, because it needs translations ([languages](languages.md#later-or-in-a-plugin)) |
 | A message when a kept function outlives its view | A function made in a view and kept in a file's `state` stops at its first pause once that view is gone, and nothing says so. Made in a `fn` outside the view, it runs to its end | An app that trips over it |
 | Passing or storing a `Source<T>` as a value | `fn show_status(s: Source<T>)` | A local `let s = seats(bus)` works; dynamic source values wait for an app that needs them |

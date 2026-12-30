@@ -4,7 +4,7 @@ use crate::native::files_in;
 use crate::release::{Kept, Result, at, folder_of, one, read, say, write};
 use crate::send::{described, differences, settle, two_made_it};
 use crate::server::Server;
-use drip_engine::release::{File, List, Name, file_path, sha256};
+use drip_engine::release::{File, List, Name, file_path, packed_file_path, sha256};
 use drip_release::{Manifest, Slip, Went};
 use drip_server::{Part, State};
 use std::collections::{BTreeMap, BTreeSet};
@@ -164,6 +164,12 @@ fn module(
     match server.get(Part::File(file.name)) {
         Ok(bytes) => {
             whole(&release.join("server").join(file_path(file.name)), &bytes)?;
+            if let Ok(Some(packed)) = drip_server::pack::pack(&bytes) {
+                whole(
+                    &release.join("server").join(packed_file_path(file.name)),
+                    &packed,
+                )?;
+            }
             Ok(true)
         }
         Err(no) if !required && no.status == Some(404) => {
@@ -280,6 +286,9 @@ fn give_back(
     }
     let mut here: BTreeMap<Name, Vec<u8>> = BTreeMap::new();
     for path in files_in(release).map_err(one)? {
+        if path.extension().is_some_and(|it| it == "gz") {
+            continue;
+        }
         let bytes = read(&path)?;
         here.insert(sha256(&bytes), bytes);
     }
@@ -312,7 +321,9 @@ fn give_back(
 
 /// Never half a file: a new one gets its name when all of it is written.
 fn whole(path: &Path, bytes: &[u8]) -> Result<()> {
-    let new = path.with_extension("new");
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".new");
+    let new = std::path::PathBuf::from(name);
     write(&new, bytes)?;
     fs::rename(&new, path).map_err(|error| at(path, error))
 }

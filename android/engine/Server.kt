@@ -4,17 +4,21 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipException
 import kotlin.concurrent.withLock
 
 /**
@@ -360,8 +364,18 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         else -> UpdateState.Failed(4, why)
     }
 
-    /** Asks the server for one file, and says whether it has it. */
-    private fun get(want: Want, piece: (Long, ByteArray, Int) -> Unit): Boolean {
+    /** Knows whether the server's answer came to its end. A connection that breaks off throws instead, when the server told a length. */
+    private class Whole(input: InputStream) : FilterInputStream(input) {
+        var ended = false
+            private set
+
+        override fun read() = super.read().also { if (it < 0) ended = true }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int) = super.read(buffer, offset, length).also { if (it < 0) ended = true }
+    }
+
+    /** Asks the server for one file, and returns whether it was missing, came with a body, or was unchanged (`304`). */
+    private fun get(want: Want, piece: (Long, ByteArray, Int) -> Unit): Came {
         val connection = URL(address + want.path).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = WAIT
@@ -369,44 +383,115 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             connection.useCaches = false
             // The page of a hotel's network, or another server than the one that the app was built for.
             connection.instanceFollowRedirects = false
-            // A whole file may come packed, and is unpacked here. The places in a packed one are others, so the rest of a file that broke off comes
-            // plain. Without this line Android would unpack on its own, and nobody could tell.
-            val packs = want.from == 0L && want.path.startsWith("files/")
+            val isFile = want.path.startsWith("files/")
+            val isPackedFile = isFile && want.path.endsWith(".gz")
+            val isList = want.path.endsWith(".list")
+            // A pre-packed `.gz` comes as raw bytes (`identity`) and is unpacked here; a whole plain file may still come gzipped.
+            // Resumed downloads (`from > 0`) always come plain so offsets match the bytes on disk.
+            val packs = want.from == 0L && isFile && !isPackedFile
             connection.setRequestProperty("Accept-Encoding", if (packs) "gzip" else "identity")
             // Android's own would tell the phone's model.
             connection.setRequestProperty("User-Agent", "drip")
             if (want.from > 0) connection.setRequestProperty("Range", "bytes=${want.from}-")
+            // Only `.list` ever sends `If-None-Match`; `.next` and files are always fetched whole.
+            val askedTag = want.etag?.takeIf { isList && want.from == 0L }
+            if (askedTag != null) connection.setRequestProperty("If-None-Match", "\"$askedTag\"")
             val code = connection.responseCode
             var at = when {
-                code == 200 -> 0
+                code == 304 && askedTag != null -> {
+                    // Drain any empty stream cleanly so keep-alive connections can be reused.
+                    try {
+                        connection.inputStream?.close()
+                    } catch (_: IOException) {
+                    }
+                    return Came(Came.UNCHANGED)
+                }
+                code == 200 -> 0L
                 code == 206 && connection.getHeaderField("Content-Range").orEmpty().startsWith("bytes ${want.from}-") -> want.from
                 // A bucket says 403 when it hasn't something, unless one may ask it for all names.
-                want.spare && code in 400..599 || code == 404 && !want.path.startsWith("files/") -> {
+                want.spare && code in 400..599 || code == 404 && !isFile -> {
                     // A connection is only used again when all of its answer was read, and the next question comes at once.
-                    connection.errorStream?.use { page -> repeat(4) { if (page.read(ByteArray(1024)) < 0) return false } }
-                    return false
+                    connection.errorStream?.use { page -> repeat(4) { if (page.read(ByteArray(1024)) < 0) return Came(Came.MISSING) } }
+                    return Came(Came.MISSING)
                 }
                 else -> throw IOException("the server said $code")
             }
-            val packed = when (val how = connection.contentEncoding?.lowercase()) {
+            val headerPacked = when (val how = connection.contentEncoding?.lowercase()) {
                 null, "identity" -> false
-                "gzip" -> packs || throw IOException("the server packed what was asked for plain")
-                else -> throw IOException("the server packed it as $how")
+                "gzip" -> when {
+                    // Never accept `Content-Encoding: gzip` on a `.gz` URL; fall back to the plain file once.
+                    isPackedFile -> return Came(Came.MISSING)
+                    packs -> true
+                    else -> throw IOException("the server packed what was asked for plain")
+                }
+                else -> if (isPackedFile) return Came(Came.MISSING) else throw IOException("the server packed it as $how")
             }
+            val rawEtag = if (isList && code == 200) connection.getHeaderField("ETag")?.takeIf { it.length <= 128 } else null
+            val shaDigest = if (rawEtag != null) MessageDigest.getInstance("SHA-256") else null
+            val md5Digest = if (rawEtag != null) MessageDigest.getInstance("MD5") else null
+            val unpack = isPackedFile || headerPacked
             val end = want.from + want.most
             val bytes = ByteArray(1 shl 16)
-            connection.inputStream.let { if (packed) GZIPInputStream(it, 1 shl 15) else it }.use {
-                while (at < end) {
-                    val count = it.read(bytes, 0, minOf(bytes.size.toLong(), end - at).toInt())
-                    if (count < 0) break
-                    piece(at, bytes, count)
-                    at += count
+            val whole = Whole(connection.inputStream)
+            try {
+                val input = if (unpack) GZIPInputStream(whole, 1 shl 15) else whole
+                input.use {
+                    while (at < end) {
+                        val count = it.read(bytes, 0, minOf(bytes.size.toLong(), end - at).toInt())
+                        if (count < 0) break
+                        shaDigest?.update(bytes, 0, count)
+                        md5Digest?.update(bytes, 0, count)
+                        piece(at, bytes, count)
+                        at += count
+                    }
+                    // Stop any gzip bomb strictly at the signed file size.
+                    if (unpack && at == end && it.read() >= 0) {
+                        if (isPackedFile) return Came(Came.MISSING)
+                        throw IOException("the file is larger than the list says")
+                    }
                 }
+            } catch (error: IOException) {
+                // A `.gz` that is broken, or came to its end too early, is the server's mistake and stays one. So the plain file comes instead, or
+                // each look would ask for the same bytes again. After a connection that broke off, the next look goes on in the plain one.
+                if (isPackedFile && (error is ZipException || whole.ended)) {
+                    return Came(Came.MISSING)
+                }
+                throw error
             }
-            return true
+            // Keep an ETag only when it matches SHA-256 or MD5 of the exact bytes that arrived; return our own lowercase hex.
+            val verifiedTag = if (rawEtag != null && shaDigest != null && md5Digest != null) {
+                matchingHash(rawEtag, shaDigest.digest(), md5Digest.digest())
+            } else {
+                ""
+            }
+            return Came(Came.BODY, verifiedTag)
         } finally {
             connection.disconnect()
         }
+    }
+
+    /** Returns canonical lowercase hex if [raw] matches [sha256] (64 hex) or [md5] (32 hex), else empty string. */
+    private fun matchingHash(raw: String, sha256: ByteArray, md5: ByteArray): String {
+        val trimmed = raw.trim()
+        val quoted = trimmed.removePrefix("W/")
+        if (quoted.length < 2 || !quoted.startsWith("\"") || !quoted.endsWith("\"")) return ""
+        val inner = quoted.substring(1, quoted.length - 1)
+        val shaHex = sha256.toHex()
+        if (inner.length == 64 && inner.equals(shaHex, ignoreCase = true)) return shaHex
+        val md5Hex = md5.toHex()
+        if (inner.length == 32 && inner.equals(md5Hex, ignoreCase = true)) return md5Hex
+        return ""
+    }
+
+    private fun ByteArray.toHex(): String {
+        val digits = "0123456789abcdef"
+        val out = CharArray(size * 2)
+        for (index in indices) {
+            val byte = this[index].toInt() and 0xff
+            out[index * 2] = digits[byte ushr 4]
+            out[index * 2 + 1] = digits[byte and 0x0f]
+        }
+        return String(out)
     }
 
     companion object {

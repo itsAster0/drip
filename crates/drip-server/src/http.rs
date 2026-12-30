@@ -11,6 +11,8 @@ use crate::store::is_plain;
 const MAX_HEAD: usize = 8 << 10;
 const MAX_HEADERS: usize = 64;
 const MAX_PATH: usize = 700;
+/// The most bytes of an `If-None-Match` header value.
+const MAX_IF_NONE_MATCH: usize = 256;
 
 /// The line of a request and its headers.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -30,6 +32,8 @@ pub struct Head {
     pub origin: Option<String>,
     /// `same-origin` when a page of this server asks. Every newer browser says it, and no page can change it.
     pub site: Option<String>,
+    /// What follows `If-None-Match: `, for `304 Not Modified` on `.list`.
+    pub if_none_match: Option<String>,
     /// It waits for a word before it sends the rest.
     waits: bool,
     pub watch: Option<String>,
@@ -43,6 +47,8 @@ pub struct Answer {
     /// The body is packed with `gzip`.
     pub packed: bool,
     pub from: usize,
+    /// Quoted strong entity tag (e.g. `"<sha256>"`) emitted on `.list` responses only.
+    pub etag: Option<String>,
     /// For what a browser shows: its headers, with what kind of file it is and how long it may be kept.
     pub headers: Option<String>,
 }
@@ -55,6 +61,7 @@ impl Answer {
             forever: false,
             packed: false,
             from: 0,
+            etag: None,
             headers: None,
         }
     }
@@ -88,6 +95,7 @@ fn parse(head: &[u8]) -> Option<Head> {
         cookie: None,
         origin: None,
         site: None,
+        if_none_match: None,
         waits: false,
         watch: None,
     };
@@ -115,6 +123,12 @@ fn parse(head: &[u8]) -> Option<Head> {
             "cookie" => &mut head.cookie,
             "origin" => &mut head.origin,
             "sec-fetch-site" => &mut head.site,
+            "if-none-match" => {
+                if !valid_if_none_match(value) {
+                    return None;
+                }
+                &mut head.if_none_match
+            }
             "accept-encoding" => {
                 head.unpacks |= unpacks(value);
                 continue;
@@ -156,6 +170,38 @@ fn parse(head: &[u8]) -> Option<Head> {
         head.watch = None;
     }
     Some(head)
+}
+
+/// Whether `value` is a syntactically valid `If-None-Match` header within [`MAX_IF_NONE_MATCH`].
+/// Accepts `*` or comma-separated entity-tags (`"..."` or `W/"..."`) of printable ASCII without
+/// quotes or backslashes inside.
+fn valid_if_none_match(value: &str) -> bool {
+    if value.is_empty() || value.len() > MAX_IF_NONE_MATCH {
+        return false;
+    }
+    if value == "*" {
+        return true;
+    }
+    value.split(',').all(|item| {
+        let item = item.trim();
+        let quoted = item.strip_prefix("W/").unwrap_or(item);
+        let Some(inner) = quoted.strip_prefix('"').and_then(|it| it.strip_suffix('"')) else {
+            return false;
+        };
+        inner
+            .bytes()
+            .all(|byte| matches!(byte, 0x21..=0x7e) && !matches!(byte, b'"' | b'\\'))
+    })
+}
+
+/// Whether `if_none_match` matches `etag` (a quoted strong tag such as `"<sha256>"`) after
+/// stripping any optional `W/` weak prefix.
+pub fn etag_matches(if_none_match: &str, etag: &str) -> bool {
+    if_none_match.split(',').any(|item| {
+        let item = item.trim();
+        let stripped = item.strip_prefix("W/").unwrap_or(item);
+        stripped == etag
+    })
 }
 
 /// Whether `gzip` is among what an `Accept-Encoding` takes. With `q=0` it's what somebody doesn't want.
@@ -271,6 +317,26 @@ impl Connection {
         only_head: bool,
         patience: Duration,
     ) -> io::Result<()> {
+        if answer.status == 304 {
+            let mut head = String::from(
+                "HTTP/1.1 304 Not Modified\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
+            );
+            if let Some(etag) = &answer.etag {
+                head += &format!("ETag: {etag}\r\n");
+            }
+            head += "Cache-Control: no-cache\r\n\r\n";
+            let end = Instant::now() + patience;
+            self.write(head.as_bytes(), end)?;
+            self.stream.shutdown(Shutdown::Write)?;
+            let end = end.min(Instant::now() + Duration::from_secs(2));
+            let mut chunk = [0; 16 << 10];
+            for _ in 0..512 {
+                if self.read(&mut chunk, end)? == 0 {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         let all = answer.body.len();
         let (status, from) = match answer.from {
             from if answer.status != 200 || from == 0 => (answer.status, 0),
@@ -289,6 +355,9 @@ impl Connection {
         };
         if answer.packed {
             head += "Content-Encoding: gzip\r\n";
+        }
+        if let Some(etag) = &answer.etag {
+            head += &format!("ETag: {etag}\r\n");
         }
         if let Some(headers) = &answer.headers {
             head += headers;
@@ -357,6 +426,7 @@ fn reason(status: u16) -> &'static str {
         200 => "OK",
         206 => "Partial Content",
         303 => "See Other",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -485,6 +555,46 @@ mod tests {
                 None,
                 "{first}"
             );
+        }
+    }
+
+    #[test]
+    fn malformed_or_duplicate_if_none_match_is_refused() {
+        let head = |rest: &str| parse(format!("GET /a HTTP/1.1\r\n{rest}").as_bytes());
+        assert_eq!(
+            head("If-None-Match: \"abc123\"")
+                .unwrap()
+                .if_none_match
+                .as_deref(),
+            Some("\"abc123\"")
+        );
+        assert_eq!(
+            head("If-None-Match: W/\"abc123\"")
+                .unwrap()
+                .if_none_match
+                .as_deref(),
+            Some("W/\"abc123\"")
+        );
+        assert!(etag_matches("\"abc\"", "\"abc\""));
+        assert!(etag_matches("W/\"abc\"", "\"abc\""));
+        assert!(etag_matches("\"zzz\", W/\"abc\"", "\"abc\""));
+        assert!(!etag_matches("*", "\"abc\""));
+        assert!(!etag_matches("\"other\"", "\"abc\""));
+
+        let too_long = format!("If-None-Match: \"{}\"", "a".repeat(MAX_IF_NONE_MATCH));
+        for bad in [
+            "If-None-Match:",
+            "If-None-Match:   ",
+            "If-None-Match: unquoted",
+            "If-None-Match: \"unterminated",
+            "If-None-Match: \"a\" \"b\"",
+            "If-None-Match: \"a\\b\"",
+            "If-None-Match: \"a\"\r\nIf-None-Match: \"b\"",
+            "If-None-Match: \"a\"\r\nif-none-match: \"a\"",
+            "If-None-Match: \"a\x07b\"",
+            &too_long,
+        ] {
+            assert_eq!(head(bad), None, "{bad}");
         }
     }
 

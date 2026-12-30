@@ -47,6 +47,8 @@ pub struct Fake {
     /// Anybody may read.
     pub public: AtomicBool,
     pub asked: Mutex<Vec<String>>,
+    /// Request headers received on the last PUT to each bucket path.
+    pub put_headers: Mutex<BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 impl Fake {
@@ -61,6 +63,7 @@ impl Fake {
             careless: AtomicBool::new(false),
             public: AtomicBool::new(false),
             asked: Mutex::default(),
+            put_headers: Mutex::default(),
         });
         let here = fake.clone();
         thread::spawn(move || {
@@ -185,6 +188,10 @@ impl Fake {
                 if new && files.contains_key(&path) && !self.careless.load(Ordering::SeqCst) {
                     return (412, error("PreconditionFailed"), None);
                 }
+                self.put_headers
+                    .lock()
+                    .unwrap()
+                    .insert(path.clone(), heads.clone());
                 files.insert(path, (body, self.now()));
                 (200, vec![], None)
             }

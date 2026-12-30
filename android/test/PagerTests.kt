@@ -98,11 +98,7 @@ internal val pagerTests: List<Pair<String, World.() -> Unit>> = listOf(
         val again = main { pager.parts().filterIsInstance<ScrollPart>().first { it !== pager && it.isShown } }
         check(again !== page) { "it was never away" }
         same(300, main { again.scrollY }, "where it was read")
-        main {
-            val moved = android.view.ViewConfiguration.getScrollDefaultDelay()
-            check(!again.awakenScrollBars(moved * 4, false)) { "a page that comes shows its scroll bar" }
-            check(again.awakenScrollBars(moved, false)) { "one that is moved shows none" }
-        }
+        check(main { !again.isVerticalScrollBarEnabled && !again.isHorizontalScrollBarEnabled }) { "it has a scroll bar" }
     },
 
     "turning: what a jump passed isn't kept" to {

@@ -5,6 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::time::Duration;
 
+use super::etags::{self, Etags};
 use super::state::{Id, Phase, Run, State};
 use super::{
     Error, File, List, Name, Signer, Verify, Weight, accept, can_run, list_path, open_with, sha256,
@@ -715,6 +716,25 @@ impl Releases {
         list_path(&self.inside.short_name(), self.state.key.turn)
     }
 
+    pub(super) fn etags(&self) -> Etags {
+        etags::load(
+            &*self.disk,
+            etags::context(&self.inside, &self.state, self.trying),
+        )
+    }
+
+    pub(super) fn save_etags(&mut self, cache: &Etags) {
+        etags::save(&mut *self.disk, cache);
+    }
+
+    /// True when `name` is the list currently running or ready for the next start (not `before`).
+    pub(super) fn is_here_now(&self, name: Name) -> bool {
+        self.trying
+            .or(self.state.good)
+            .is_some_and(|it| it.name == name)
+            || self.state.next.is_some_and(|it| it.name == name)
+    }
+
     /// How many bytes of a missing file came before, also before a restart.
     pub(super) fn begun(&mut self, file: &File) -> u64 {
         let name = part_file(file.name);
@@ -745,6 +765,14 @@ impl Releases {
         self.disk.append(&name, bytes)?;
         *here = end;
         Ok(())
+    }
+
+    /// Discards any partial download for `file`, such as after a broken `.gz` falls back to plain.
+    pub(super) fn abandon_part(&mut self, file: &File) {
+        let _ = self.disk.remove(&part_file(file.name));
+        if let Some(coming) = &mut self.coming {
+            coming.part = None;
+        }
     }
 
     /// Checks a file that came in pieces.
@@ -819,7 +847,7 @@ impl Releases {
     /// Removes every file that no kept release needs. Only once `state` is safe on the disk, or else an older one could
     /// come back and miss its files.
     fn remove_litter(&mut self) -> io::Result<()> {
-        let mut needed = BTreeSet::from([STATE.to_string()]);
+        let mut needed = BTreeSet::from([STATE.to_string(), etags::FILE.to_string()]);
         if self.run.is_some() {
             needed.insert(RUN.to_string());
         }
@@ -876,7 +904,7 @@ fn write_run_fast(disk: &mut dyn Disk, bytes: &[u8]) -> io::Result<()> {
 
 /// Under this name there is either what was there before or all of `bytes`. The name itself is only safe from a loss of
 /// power after `sync_folder`.
-fn write_whole(disk: &mut dyn Disk, name: &str, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_whole(disk: &mut dyn Disk, name: &str, bytes: &[u8]) -> io::Result<()> {
     let new = format!("{name}.new");
     let mut write = || {
         disk.create(&new)?;

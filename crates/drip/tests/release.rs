@@ -144,14 +144,33 @@ impl Project {
     fn look(&self, releases: &mut Releases) -> Result<Next, Error> {
         let (mut download, mut want) = Download::new(releases, None);
         loop {
-            // The server has nothing for this build.
-            let Ok(file) = std::fs::read(self.0.join("release/server").join(&want.path)) else {
-                return Ok(Next::Nothing);
+            let Ok(raw) = std::fs::read(self.0.join("release/server").join(&want.path)) else {
+                match download.missing(releases)? {
+                    Next::Get(next) => {
+                        want = next;
+                        continue;
+                    }
+                    done => return Ok(done),
+                }
+            };
+            let file = if want.path.ends_with(".gz") {
+                match drip_server::pack::gunzip(&raw, want.most as usize) {
+                    Ok(plain) => plain,
+                    Err(_) => match download.missing(releases)? {
+                        Next::Get(next) => {
+                            want = next;
+                            continue;
+                        }
+                        done => return Ok(done),
+                    },
+                }
+            } else {
+                raw
             };
             let from = want.from as usize;
             let to = file.len().min(from + want.most as usize);
             download.piece(releases, want.from, &file[from..to])?;
-            match download.ended(releases)? {
+            match download.ended(releases, None)? {
                 Next::Get(next) => want = next,
                 done => return Ok(done),
             }
@@ -3976,4 +3995,81 @@ fn inside_after_rollback_to_app_writes_build_module_and_records_insides() {
         ok && try_out.contains("Release 5, version 1.4") && try_out.contains("Over the air"),
         "{try_out}"
     );
+}
+
+#[test]
+fn release_and_sync_write_prepacked_gz_and_repair_damaged_gz() {
+    let p = Project::new("prepacked-sync");
+    p.release();
+    // Build 1 goes to `release/app/files/` WITHOUT `.gz` (APK is already zipped).
+    let app_files: Vec<_> = std::fs::read_dir(p.0.join("release/app/files"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(app_files.len(), 1);
+    assert!(!app_files[0].ends_with(".gz"));
+
+    // Release 2 goes over the air: `release/server/files/` gets both plain and `.gz`.
+    p.write("app.drip", &SCRIPT.replace("\"/\"", "\"/two\""));
+    p.release();
+    let short = p.build(1).short_name();
+    let list2 = List::decode(&p.read(&format!("release/sent/2-{short}.list"))).unwrap();
+    let hash2 = list2.files[0].name;
+    let plain2 = p.read(&format!("release/server/files/{hash2}"));
+    let gz2 = p.read(&format!("release/server/files/{hash2}.gz"));
+    assert!(gz2.len() < plain2.len());
+    assert_eq!(
+        drip_server::pack::gunzip(&gz2, plain2.len()).unwrap(),
+        plain2
+    );
+
+    // Send to a local `drip-server`, then damage `.gz` on the server and verify `drip sync` repairs it.
+    let srv_home = p.0.join("srv");
+    drip_server::new(&srv_home).unwrap();
+    std::fs::write(srv_home.join("settings"), "listen 127.0.0.1:0\nhttps off\n").unwrap();
+    let login = drip_server::Logins::new(&srv_home).add("owner").unwrap();
+    let settings = drip_server::Settings::read(&srv_home).unwrap();
+    let running = drip_server::start(
+        drip_server::open(&settings).unwrap(),
+        drip_server::Logins::new(&srv_home),
+        settings,
+    )
+    .unwrap();
+    p.write(
+        "release/settings",
+        &format!("server http://{}\n", running.address),
+    );
+    p.write(".keys/login", &format!("{login}\n"));
+    let (ok, out) = p.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+    ]);
+    assert!(ok, "{out}");
+
+    let server_gz = srv_home.join(format!("store/files/{hash2}.gz"));
+    assert!(server_gz.exists());
+    // Damage `.gz` on the server -> `drip sync` detects and repairs it.
+    std::fs::write(&server_gz, b"broken gz bytes").unwrap();
+    let (ok, out) = p.drip(&["sync", "app.drip", "AndroidManifest.xml"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("had lost 1 files"), "{out}");
+    let repaired = std::fs::read(&server_gz).unwrap();
+    assert_eq!(
+        drip_server::pack::gunzip(&repaired, plain2.len()).unwrap(),
+        plain2
+    );
+
+    // Delete local `release/server/files/*` and verify `drip sync` recreates both plain and `.gz` locally.
+    std::fs::remove_dir_all(p.0.join("release/server/files")).unwrap();
+    let (ok, out) = p.drip(&["sync", "app.drip", "AndroidManifest.xml"]);
+    assert!(ok, "{out}");
+    assert!(p.0.join(format!("release/server/files/{hash2}")).exists());
+    assert!(
+        p.0.join(format!("release/server/files/{hash2}.gz"))
+            .exists()
+    );
+    running.stop();
 }

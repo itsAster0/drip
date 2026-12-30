@@ -1,6 +1,7 @@
 //! Gets a release from a plain web server. The engine has no network, so it says which bytes it wants, and the app's native code
 //! asks for them. A script has no part in it: a broken one must not be able to stop its own repair.
 
+use super::etags::{Etags, matching_hash};
 use super::rule::{Facts, NEXT_HEAD, decode_next};
 use super::store::Offer;
 use super::{Error, File, MAX_LIST, MAX_SIGNATURE, Name, Releases, sha256};
@@ -17,6 +18,11 @@ pub fn list_path(short_name: &str, turn: u32) -> String {
 /// Where a file of a release is on the server.
 pub fn file_path(name: Name) -> String {
     format!("files/{name}")
+}
+
+/// Where the pre-packed `gzip` copy of a release file is on the server.
+pub fn packed_file_path(name: Name) -> String {
+    format!("files/{name}.gz")
 }
 
 /// For an app whose server has channels, as `docs/server.md` describes them. The files are in `<app>/<channel>/` there.
@@ -60,6 +66,8 @@ pub struct Want {
     pub most: u64,
     /// Another list comes after it. So any error that the server answers with only means that it isn't there.
     pub spare: bool,
+    /// Cached lowercase hex hash (32-hex MD5 or 64-hex SHA-256) for `If-None-Match` on `.list` only.
+    pub etag: Option<String>,
 }
 
 /// Where a list may be.
@@ -87,6 +95,9 @@ pub struct Download {
     list: Vec<u8>,
     /// The lists that are still to come. The last one is on its way.
     places: Vec<Place>,
+    etags: Etags,
+    /// Whether the request currently in flight sent `If-None-Match` (a 304 is only valid then).
+    asked_etag: bool,
     chance: Vec<u8>,
     facts: Facts,
     best: Option<Offer>,
@@ -94,6 +105,10 @@ pub struct Download {
     why: Option<Error>,
     /// What is still missing. The last one is on its way. Nothing before the lists are here.
     files: Option<Vec<File>>,
+    /// The request in flight is for the pre-packed `.gz` copy of the current file.
+    trying_packed: bool,
+    /// The current file already tried its `.gz` copy, so a fallback asks for plain once.
+    tried_packed: bool,
     /// The bytes of all files that were missing, of those that are whole by now, and of the one on its way.
     total: u64,
     done: u64,
@@ -132,14 +147,18 @@ impl Download {
                 is_share: false,
             });
         }
-        let download = Download {
+        let mut download = Download {
             list: Vec::new(),
             places,
+            etags: releases.etags(),
+            asked_etag: false,
             chance,
             facts,
             best: None,
             why: None,
             files: None,
+            trying_packed: false,
+            tried_packed: false,
             total: 0,
             done: 0,
             current: 0,
@@ -148,14 +167,20 @@ impl Download {
         (download, want)
     }
 
-    fn list_wanted(&self) -> Option<Want> {
+    fn list_wanted(&mut self) -> Option<Want> {
         let place = self.places.last()?;
         let head = if place.is_share { NEXT_HEAD } else { 0 };
+        // Only `.list` ever sends `If-None-Match`; `.next` is always fetched whole.
+        let etag = (!place.is_share)
+            .then(|| self.etags.get(&place.path).map(str::to_string))
+            .flatten();
+        self.asked_etag = etag.is_some();
         Some(Want {
             path: place.path.clone(),
             from: 0,
             most: (MOST + head) as u64,
             spare: self.places.len() > 1,
+            etag,
         })
     }
 
@@ -190,33 +215,82 @@ impl Download {
     }
 
     /// The server has sent everything. A list is checked before any file is asked for, and each file before the next one.
-    pub fn ended(&mut self, releases: &mut Releases) -> Result<Next, Error> {
+    /// `etag` is the server's `ETag` header (if any) for a `.list` response; it is kept only if it matches the SHA-256 or
+    /// MD5 of the received bytes, the signature verified, and the release is `Here` (running now or ready).
+    pub fn ended(&mut self, releases: &mut Releases, etag: Option<&str>) -> Result<Next, Error> {
+        self.asked_etag = false;
         let Some(files) = &mut self.files else {
-            self.compare(releases);
+            self.compare(releases, etag);
             return self.next_list(releases);
         };
-        let file = files.last().ok_or(Error::NotWanted)?;
+        let file = files.last().cloned().ok_or(Error::NotWanted)?;
         let size = u64::from(file.size);
-        releases.whole(file)?;
-        files.pop();
-        self.done += size;
-        self.current = 0;
-        self.next_file(releases)
+        match releases.whole(&file) {
+            Ok(()) => {
+                files.pop();
+                self.trying_packed = false;
+                self.tried_packed = false;
+                self.done += size;
+                self.current = 0;
+                self.next_file(releases)
+            }
+            // A broken or wrong `.gz` falls back to the plain file once, never looping.
+            Err(Error::Damaged | Error::Missing(_)) if self.trying_packed => {
+                releases.abandon_part(&file);
+                self.trying_packed = false;
+                self.current = 0;
+                self.next_file(releases)
+            }
+            Err(error) => Err(error),
+        }
     }
 
-    /// The server hasn't the list that was asked for.
-    pub fn missing(&mut self, releases: &mut Releases) -> Result<Next, Error> {
-        if self.files.is_some() {
+    /// The server answered `304 Not Modified` to a `.list` request that sent `If-None-Match`.
+    /// An unsolicited `304` (on `.next`, a file, or a `.list` that sent no `If-None-Match`) fails.
+    pub fn unchanged(&mut self, releases: &mut Releases) -> Result<Next, Error> {
+        if self.files.is_some() || !self.asked_etag {
             return Err(Error::NotWanted);
         }
+        let Some(place) = self.places.last() else {
+            return Err(Error::NotWanted);
+        };
+        if place.is_share {
+            return Err(Error::NotWanted);
+        }
+        self.asked_etag = false;
+        self.list.clear();
         self.places.pop();
         self.next_list(releases)
     }
 
+    /// The server hasn't the list or pre-packed file that was asked for.
+    pub fn missing(&mut self, releases: &mut Releases) -> Result<Next, Error> {
+        self.asked_etag = false;
+        if let Some(files) = &self.files {
+            if !self.trying_packed {
+                return Err(Error::NotWanted);
+            }
+            let file = files.last().cloned().ok_or(Error::NotWanted)?;
+            releases.abandon_part(&file);
+            self.trying_packed = false;
+            self.current = 0;
+            return self.next_file(releases);
+        }
+        if let Some(place) = self.places.pop()
+            && !place.is_share
+        {
+            self.etags.remove(&place.path);
+            if self.etags.is_dirty() {
+                releases.save_etags(&self.etags);
+            }
+        }
+        self.next_list(releases)
+    }
+
     /// Keeps the list that has come, when it's newer than the best one so far.
-    fn compare(&mut self, releases: &Releases) {
+    fn compare(&mut self, releases: &mut Releases, etag: Option<&str>) {
         let list = std::mem::take(&mut self.list);
-        let Some(Place { is_share, .. }) = self.places.pop() else {
+        let Some(Place { path, is_share }) = self.places.pop() else {
             return;
         };
         let (share, signed) = if is_share {
@@ -230,6 +304,7 @@ impl Download {
         } else {
             (None, &list[..])
         };
+        let mut store_etag = false;
         match releases.check(signed) {
             Ok(offer) => {
                 if share.is_some_and(|it| !is_in(&self.chance, offer.number(), it)) {
@@ -246,10 +321,29 @@ impl Download {
             }
             // What a server has is the newest one for this build, and that can be the one inside the app, or one that waits already.
             Err(Error::Here) if share.is_some() => _ = self.places.pop(),
-            Err(Error::Here | Error::Older { .. }) => {}
+            Err(Error::Here) => {
+                // Only cache an ETag for `.list` when the phone runs this release or has it ready,
+                // never for `before`, `.next`, or any unverified/older/failed list.
+                if let Some(name) = signed_list_name(signed)
+                    && releases.is_here_now(name)
+                {
+                    store_etag = true;
+                }
+            }
+            Err(Error::Older { .. }) => {}
             // Nobody signs a share, so whatever is wrong with one is no reason to say that the look failed.
             Err(why) if share.is_none() || why == Error::Failed => self.why = Some(why),
             Err(_) => {}
+        }
+        if !is_share {
+            if store_etag && let Some(hash) = etag.and_then(|tag| matching_hash(tag, &list)) {
+                self.etags.set(&path, hash);
+            } else {
+                self.etags.remove(&path);
+            }
+            if self.etags.is_dirty() {
+                releases.save_etags(&self.etags);
+            }
         }
     }
 
@@ -278,13 +372,34 @@ impl Download {
         };
         let from = releases.begun(file);
         self.current = from;
+        if from == 0 && !self.tried_packed {
+            self.trying_packed = true;
+            self.tried_packed = true;
+            return Ok(Next::Get(Want {
+                path: packed_file_path(file.name),
+                from: 0,
+                most: u64::from(file.size),
+                spare: true,
+                etag: None,
+            }));
+        }
+        self.trying_packed = false;
         Ok(Next::Get(Want {
             path: file_path(file.name),
             from,
             most: u64::from(file.size) - from,
             spare: false,
+            etag: None,
         }))
     }
+}
+
+/// SHA-256 of the unsigned list inside a verified `length || signature || list` payload.
+fn signed_list_name(signed: &[u8]) -> Option<Name> {
+    let (length, rest) = signed.split_first_chunk::<4>()?;
+    let length = u32::from_le_bytes(*length) as usize;
+    let unsigned = rest.get(length..)?;
+    Some(sha256(unsigned))
 }
 
 #[cfg(test)]
@@ -386,7 +501,7 @@ mod tests {
                     self.sent += piece.len();
                     download.piece(releases, at as u64, piece)?;
                 }
-                match download.ended(releases)? {
+                match download.ended(releases, None)? {
                     Next::Get(next) => want = next,
                     done => return Ok(done),
                 }
@@ -493,7 +608,7 @@ mod tests {
         download
             .piece(&mut releases, 0, &signed(&new.list))
             .unwrap();
-        download.ended(&mut releases).unwrap();
+        download.ended(&mut releases, None).unwrap();
         let long = download.piece(&mut releases, 0, &[7; 16]);
         assert_eq!(long, Err(Error::NotWanted));
         assert_eq!(
@@ -618,7 +733,7 @@ mod tests {
         download
             .piece(&mut releases, 0, &signed(&new.list))
             .unwrap();
-        let first = match download.ended(&mut releases).unwrap() {
+        let first = match download.ended(&mut releases, None).unwrap() {
             Next::Get(want) => want,
             other => panic!("expected file, got {other:?}"),
         };
@@ -626,36 +741,38 @@ mod tests {
         let first_bytes = new
             .files
             .iter()
-            .find(|bytes| file_path(sha256(bytes)) == first.path)
+            .find(|bytes| packed_file_path(sha256(bytes)) == first.path)
             .unwrap();
         download.piece(&mut releases, 0, &first_bytes[..5]).unwrap();
         assert_eq!(download.progress(), (5, 30));
-        // Cut off and resume on a fresh Download.
+        // Cut off and resume on a fresh Download: resumed files always ask for the plain path.
         let (mut download, _) = Download::new(&releases, None);
         download
             .piece(&mut releases, 0, &signed(&new.list))
             .unwrap();
-        let resumed = match download.ended(&mut releases).unwrap() {
+        let resumed = match download.ended(&mut releases, None).unwrap() {
             Next::Get(want) => want,
             other => panic!("expected resumed file, got {other:?}"),
         };
+        assert_eq!(resumed.path, file_path(sha256(first_bytes)));
         assert_eq!(resumed.from, 5);
+        assert!(!resumed.spare);
         assert_eq!(download.progress(), (5, 30));
         download.piece(&mut releases, 5, &first_bytes[5..]).unwrap();
         let done_first = first_bytes.len() as u64;
         assert_eq!(download.progress(), (done_first, 30));
-        let second = match download.ended(&mut releases).unwrap() {
+        let second = match download.ended(&mut releases, None).unwrap() {
             Next::Get(want) => want,
             other => panic!("expected second file, got {other:?}"),
         };
         let second_bytes = new
             .files
             .iter()
-            .find(|bytes| file_path(sha256(bytes)) == second.path)
+            .find(|bytes| packed_file_path(sha256(bytes)) == second.path)
             .unwrap();
         download.piece(&mut releases, 0, second_bytes).unwrap();
         assert_eq!(download.progress(), (30, 30));
-        assert_eq!(download.ended(&mut releases), Ok(Next::Ready));
+        assert_eq!(download.ended(&mut releases, None), Ok(Next::Ready));
     }
 
     /// Phones of a channel, each with a number that it made by chance.
@@ -1041,5 +1158,588 @@ mod tests {
         server.files.insert(path, next);
         assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
         assert_eq!(ready(&releases), Some(4));
+    }
+
+    #[test]
+    fn gz_file_falls_back_to_plain_on_404_and_resumes_plain() {
+        let new = release(4, &["the module bytes that resume"]);
+        let file = new.list.files[0];
+        let gz_path = packed_file_path(file.name);
+        let plain_path = file_path(file.name);
+
+        // 1. Missing `.gz` (404/403) falls back to plain once and finishes.
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let first = match download.ended(&mut releases, None).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!((&first.path, first.from, first.spare), (&gz_path, 0, true));
+        assert_eq!(first.most, u64::from(file.size));
+        let fallback = match download.missing(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain fallback, got {other:?}"),
+        };
+        assert_eq!(
+            (&fallback.path, fallback.from, fallback.spare),
+            (&plain_path, 0, false)
+        );
+        // Plain missing is an error, never a loop.
+        assert_eq!(download.missing(&mut releases), Err(Error::NotWanted));
+        download.piece(&mut releases, 0, &new.files[0]).unwrap();
+        assert_eq!(download.ended(&mut releases, None), Ok(Next::Ready));
+
+        // 2. Wrong bytes from `.gz` fall back to plain once; wrong plain fails cleanly without looping.
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let first = match download.ended(&mut releases, None).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!(first.path, gz_path);
+        let wrong = vec![b'X'; new.files[0].len()];
+        download.piece(&mut releases, 0, &wrong).unwrap();
+        let fallback = match download.ended(&mut releases, None).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain fallback after damaged .gz, got {other:?}"),
+        };
+        assert_eq!(
+            (&fallback.path, fallback.from, fallback.spare),
+            (&plain_path, 0, false)
+        );
+        download.piece(&mut releases, 0, &wrong).unwrap();
+        assert_eq!(download.ended(&mut releases, None), Err(Error::Damaged));
+
+        // 3. A cut `.gz` download that wrote partial plain bytes resumes from the plain file with `Range`.
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let first = match download.ended(&mut releases, None).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!(first.path, gz_path);
+        download
+            .piece(&mut releases, 0, &new.files[0][..10])
+            .unwrap();
+        // Look ends because connection broke; next look resumes plain at offset 10.
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let resumed = match download.ended(&mut releases, None).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain resume, got {other:?}"),
+        };
+        assert_eq!(
+            (&resumed.path, resumed.from, resumed.spare),
+            (&plain_path, 10, false)
+        );
+        assert_eq!(resumed.most, u64::from(file.size) - 10);
+        download
+            .piece(&mut releases, 10, &new.files[0][10..])
+            .unwrap();
+        assert_eq!(download.ended(&mut releases, None), Ok(Next::Ready));
+    }
+
+    #[test]
+    fn gzip_bomb_stops_at_signed_file_size() {
+        let new = release(4, &["signed payload"]);
+        let file = new.list.files[0];
+        let plain_path = file_path(file.name);
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&new.list))
+            .unwrap();
+        let want = match download.ended(&mut releases, None).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .gz want, got {other:?}"),
+        };
+        assert_eq!(want.path, packed_file_path(file.name));
+        assert_eq!(want.most, u64::from(file.size));
+        // Hostile unpacked stream trying to push one byte past the signed size is refused.
+        let oversized = vec![0u8; file.size as usize + 1];
+        assert_eq!(
+            download.piece(&mut releases, 0, &oversized),
+            Err(Error::NotWanted)
+        );
+        // Even if partial bytes arrived before the bomb was detected, falling back abandons `.part`
+        // and starts the plain file cleanly at offset 0.
+        download.piece(&mut releases, 0, &[0u8; 4]).unwrap();
+        assert_eq!(
+            download.piece(&mut releases, 4, &vec![0u8; file.size as usize]),
+            Err(Error::NotWanted)
+        );
+        let fallback = match download.missing(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected plain fallback, got {other:?}"),
+        };
+        assert_eq!(
+            (&fallback.path, fallback.from, fallback.spare),
+            (&plain_path, 0, false)
+        );
+        download.piece(&mut releases, 0, &new.files[0]).unwrap();
+        assert_eq!(download.ended(&mut releases, None), Ok(Next::Ready));
+    }
+
+    /// Hostile: an ETag that is not the SHA-256 or MD5 of the exact `.list` bytes, or came with an
+    /// unverified, older, failed, or `before` list, is NEVER stored or sent back.
+    #[test]
+    fn an_etag_that_is_no_hash_of_the_list_is_never_sent_back() {
+        let four = release(4, &["four"]);
+        let five = release(5, &["five"]);
+        let disk = Pretend::new(1);
+        let mut server = Server::default();
+        server.put(&four);
+        let (mut releases, _) = start(&disk, sample());
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running, Some(four.clone()));
+        releases.shown().unwrap();
+        releases.went_well().unwrap();
+
+        let list_bytes = signed(&four.list);
+        let true_sha = sha256(&list_bytes).to_string();
+        let true_md5 = super::super::etags::md5_hex(&list_bytes);
+
+        // 1. Hostile ETags on a valid `Here` `.list` must never be stored or echoed back.
+        for hostile in [
+            "\"phone-cookie-42\"",
+            "\"65a1b2c3-1f4\"",
+            &format!("\"{}\"", "0".repeat(64)),
+            &format!("\"{}\"", "0".repeat(32)),
+            &format!("\"{true_md5}-2\""),
+            &true_sha.to_ascii_uppercase(),
+            &format!("\"{true_sha}\r\nX-Track: 1\""),
+        ] {
+            let (mut download, want) = Download::new(&releases, None);
+            assert_eq!(want.etag, None, "before hostile {hostile}");
+            download.piece(&mut releases, 0, &list_bytes).unwrap();
+            assert_eq!(
+                download.ended(&mut releases, Some(hostile)),
+                Ok(Next::Nothing)
+            );
+            let (_, next_want) = Download::new(&releases, None);
+            assert_eq!(
+                next_want.etag, None,
+                "hostile ETag {hostile} must never be sent back"
+            );
+        }
+
+        // 2. Server-chosen uppercase / weak `W/` prefix never echoes back verbatim; only canonical lowercase hex does.
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &list_bytes).unwrap();
+        let mixed = format!("W/\"{}\"", true_sha.to_ascii_uppercase());
+        assert_eq!(
+            download.ended(&mut releases, Some(&mixed)),
+            Ok(Next::Nothing)
+        );
+        let (_, next_want) = Download::new(&releases, None);
+        assert_eq!(next_want.etag.as_deref(), Some(true_sha.as_str()));
+
+        // 3. Invalid signature with true SHA-256 of the forged bytes must NOT store an ETag (and drops any prior one).
+        let forged = signed_by(b"Eve", &four.list);
+        let forged_sha = format!("\"{}\"", sha256(&forged));
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &forged).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&forged_sha)),
+            Err(Error::Signature)
+        );
+        let (_, next_want) = Download::new(&releases, None);
+        assert_eq!(next_want.etag, None, "forged list must never cache ETag");
+
+        // 4. `Older` list (release 3) with true SHA-256 must NOT store an ETag.
+        let older_bytes = signed(&release(3, &["old"]).list);
+        let older_sha = format!("\"{}\"", sha256(&older_bytes));
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &older_bytes).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&older_sha)),
+            Ok(Next::Nothing)
+        );
+        let (_, next_want) = Download::new(&releases, None);
+        assert_eq!(next_want.etag, None, "Older list must never cache ETag");
+
+        // 5. `state.before` (release 4 after advancing to release 5) is NOT running or ready, so it must NOT cache ETag.
+        server.put(&five);
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running, Some(five));
+        releases.shown().unwrap();
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &list_bytes).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&format!("\"{true_sha}\""))),
+            Ok(Next::Nothing)
+        );
+        let (_, next_want) = Download::new(&releases, None);
+        assert_eq!(next_want.etag, None, "before release must never cache ETag");
+    }
+
+    /// Hostile: `.next` is never cached and never sends `If-None-Match`, even when valid, `Here`,
+    /// and carrying the exact SHA-256 of the `.next` bytes.
+    #[test]
+    fn next_never_keeps_an_etag() {
+        let four = release(4, &["four"]);
+        let disk = Pretend::new(1);
+        let channels = Channels {
+            own: "main".into(),
+            joined: None,
+            chance: b"phone-1".into(),
+            facts: Facts::default(),
+        };
+        let mut server = Server {
+            channels: Some(channels.clone()),
+            ..Server::default()
+        };
+        server.give("main", &four, None);
+        let (mut releases, _) = start(&disk, sample());
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running, Some(four.clone()));
+        releases.shown().unwrap();
+
+        let next_bytes =
+            super::super::encode_next(100, &super::super::Rule::all(), &signed(&four.list));
+        let next_sha = format!("\"{}\"", sha256(&next_bytes));
+        let (mut download, want) = Download::new(&releases, Some(&channels));
+        assert!(want.path.ends_with(".next"));
+        assert_eq!(want.etag, None);
+        download.piece(&mut releases, 0, &next_bytes).unwrap();
+        // Even though `.next` verified as `Here` with its true SHA-256 ETag, it must NEVER be stored.
+        assert_eq!(
+            download.ended(&mut releases, Some(&next_sha)),
+            Ok(Next::Nothing)
+        );
+
+        let (_, want_again) = Download::new(&releases, Some(&channels));
+        assert!(want_again.path.ends_with(".next"));
+        assert_eq!(want_again.etag, None, ".next must never send If-None-Match");
+    }
+
+    /// Hostile: a `304 Not Modified` that nobody asked for counts as a failed request, not unchanged.
+    #[test]
+    fn unsolicited_304_is_refused_as_failed_request() {
+        let four = release(4, &["four"]);
+        let channels = Channels {
+            own: "main".into(),
+            joined: None,
+            chance: b"phone-1".into(),
+            facts: Facts::default(),
+        };
+        let (mut releases, _) = start(&Pretend::new(1), sample());
+
+        // 1. On `.list` with no cached ETag (`want.etag == None`).
+        let (mut download, want) = Download::new(&releases, None);
+        assert_eq!(want.etag, None);
+        assert_eq!(download.unchanged(&mut releases), Err(Error::NotWanted));
+
+        // 2. On `.next` (never sends ETag).
+        let (mut download, want) = Download::new(&releases, Some(&channels));
+        assert!(want.path.ends_with(".next") && want.etag.is_none());
+        assert_eq!(download.unchanged(&mut releases), Err(Error::NotWanted));
+
+        // 3. On a file download.
+        let (mut download, _) = Download::new(&releases, None);
+        download
+            .piece(&mut releases, 0, &signed(&four.list))
+            .unwrap();
+        let want = match download.ended(&mut releases, None).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected file want, got {other:?}"),
+        };
+        assert!(want.path.starts_with("files/") && want.etag.is_none());
+        assert_eq!(download.unchanged(&mut releases), Err(Error::NotWanted));
+    }
+
+    #[test]
+    fn unchanged_304_skips_parse_and_verify() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let four = release(4, &["four"]);
+        let disk = Pretend::new(1);
+        let mut server = Server::default();
+        server.put(&four);
+        let (mut releases, _) = start(&disk, sample());
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+
+        let verify_calls = Arc::new(AtomicUsize::new(0));
+        let counter = verify_calls.clone();
+        let start_counting = |disk: &Pretend| {
+            let counter = counter.clone();
+            let verify = Box::new(move |key: &[u8], list: &[u8], sig: &[u8]| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                sha256(&[key, list].concat()).0.as_slice() == sig
+            });
+            Releases::start_on(
+                Box::new(disk.clone()),
+                sample(),
+                b"second".into(),
+                verify,
+                true,
+            )
+            .unwrap()
+        };
+
+        // 1. Running release 4 (`shown()`): Look 1 caches SHA-256 ETag; Look 2 gets 304 with 0 verify calls.
+        let (mut releases, running) = start_counting(&disk);
+        assert_eq!(running, Some(four.clone()));
+        releases.shown().unwrap();
+        verify_calls.store(0, Ordering::SeqCst);
+
+        let list_bytes = signed(&four.list);
+        let sha_etag = sha256(&list_bytes).to_string();
+        let md5_etag = super::super::etags::md5_hex(&list_bytes);
+
+        let (mut download, want) = Download::new(&releases, None);
+        assert_eq!(want.etag, None);
+        download.piece(&mut releases, 0, &list_bytes).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&format!("\"{sha_etag}\""))),
+            Ok(Next::Nothing)
+        );
+        assert_eq!(verify_calls.load(Ordering::SeqCst), 1);
+
+        // Look 2 sends the cached SHA-256 ETag; 304 skips parse and verify completely!
+        let (mut download, want) = Download::new(&releases, None);
+        assert_eq!(want.etag.as_deref(), Some(sha_etag.as_str()));
+        assert_eq!(download.unchanged(&mut releases), Ok(Next::Nothing));
+        assert_eq!(
+            verify_calls.load(Ordering::SeqCst),
+            1,
+            "304 must not invoke verify"
+        );
+
+        // 2. MD5 ETag (as S3/R2 sends for single-part objects) also works and skips verify on 304.
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &list_bytes).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&format!("\"{md5_etag}\""))),
+            Ok(Next::Nothing)
+        );
+        let before = verify_calls.load(Ordering::SeqCst);
+        let (mut download, want) = Download::new(&releases, None);
+        assert_eq!(want.etag.as_deref(), Some(md5_etag.as_str()));
+        assert_eq!(download.unchanged(&mut releases), Ok(Next::Nothing));
+        assert_eq!(verify_calls.load(Ordering::SeqCst), before);
+
+        // 3. With channels: `.next` is STILL fetched first with no ETag even when `.list` has a cached ETag,
+        //    so a paused release that goes on in `.next` is seen immediately.
+        let channels = Channels {
+            own: "main".into(),
+            joined: None,
+            chance: b"phone-1".into(),
+            facts: Facts::default(),
+        };
+        let (mut download, want) = Download::new(&releases, Some(&channels));
+        assert!(want.path.ends_with(".next") && want.etag.is_none());
+        let list_want = match download.missing(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .list want, got {other:?}"),
+        };
+        assert!(list_want.path.ends_with(".list") && list_want.etag.is_none());
+        download.piece(&mut releases, 0, &list_bytes).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&format!("\"{sha_etag}\""))),
+            Ok(Next::Nothing)
+        );
+        let before = verify_calls.load(Ordering::SeqCst);
+        let (mut download, next_want) = Download::new(&releases, Some(&channels));
+        assert!(next_want.path.ends_with(".next") && next_want.etag.is_none());
+        let list_want = match download.missing(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .list want, got {other:?}"),
+        };
+        assert_eq!(list_want.etag.as_deref(), Some(sha_etag.as_str()));
+        assert_eq!(download.unchanged(&mut releases), Ok(Next::Nothing));
+        assert_eq!(verify_calls.load(Ordering::SeqCst), before);
+
+        // 4. Missing (404) on `.list` drops its cached ETag.
+        let (mut download, _) = Download::new(&releases, Some(&channels));
+        let _ = download.missing(&mut releases).unwrap();
+        assert_eq!(download.missing(&mut releases), Ok(Next::Nothing));
+        let (mut download, _) = Download::new(&releases, Some(&channels));
+        let list_want = match download.missing(&mut releases).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected .list want, got {other:?}"),
+        };
+        assert_eq!(list_want.etag, None);
+    }
+
+    #[test]
+    fn another_release_or_key_drops_the_etag() {
+        let four = release(4, &["four"]);
+        let five = release(5, &["five"]);
+        let disk = Pretend::new(1);
+        let mut server = Server::default();
+        server.put(&four);
+        let (mut releases, _) = start(&disk, sample());
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running, Some(four.clone()));
+        releases.shown().unwrap();
+
+        // Populate ETag cache for release 4.
+        let list4 = signed(&four.list);
+        let sha4 = sha256(&list4).to_string();
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &list4).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&format!("\"{sha4}\""))),
+            Ok(Next::Nothing)
+        );
+        assert_eq!(
+            Download::new(&releases, None).1.etag.as_deref(),
+            Some(sha4.as_str())
+        );
+
+        // 1. Downloading release 5 (`state.next` changes) drops the stale ETag.
+        server.put(&five);
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(Download::new(&releases, None).1.etag, None);
+
+        // Cache ETag while release 5 is waiting (`Ready`), then verify restart into release 5 drops it.
+        let list5 = signed(&five.list);
+        let sha5 = sha256(&list5).to_string();
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &list5).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&format!("\"{sha5}\""))),
+            Ok(Next::Ready)
+        );
+        // While waiting on release 5, 304 still returns Ready!
+        let (mut download, want) = Download::new(&releases, None);
+        assert_eq!(want.etag.as_deref(), Some(sha5.as_str()));
+        assert_eq!(download.unchanged(&mut releases), Ok(Next::Ready));
+
+        // 2. Restarting into release 5 changes context_hash -> drops ETag.
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running, Some(five.clone()));
+        releases.shown().unwrap();
+        assert_eq!(Download::new(&releases, None).1.etag, None);
+
+        // Repopulate ETag on release 5.
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &list5).unwrap();
+        assert_eq!(
+            download.ended(&mut releases, Some(&format!("\"{sha5}\""))),
+            Ok(Next::Nothing)
+        );
+        assert_eq!(
+            Download::new(&releases, None).1.etag.as_deref(),
+            Some(sha5.as_str())
+        );
+
+        // 3. New APK build (`inside.number` changes) drops ETag.
+        let mut newer_apk = sample();
+        newer_apk.number = 6;
+        let (apk_releases, _) = start(&disk, newer_apk);
+        assert_eq!(Download::new(&apk_releases, None).1.etag, None);
+
+        // 4. Key rotation (`key.turn` advances) drops ETag.
+        let mut rotated = release(6, &["six"]);
+        rotated.list.key = key(1);
+        let rotated_bytes = signed_by(b"second", &rotated.list);
+        let (mut download, _) = Download::new(&releases, None);
+        download.piece(&mut releases, 0, &rotated_bytes).unwrap();
+        let _ = download.ended(&mut releases, None).unwrap();
+        download.piece(&mut releases, 0, &rotated.files[0]).unwrap();
+        assert_eq!(download.ended(&mut releases, None), Ok(Next::Ready));
+        assert_eq!(Download::new(&releases, None).1.etag, None);
+    }
+
+    #[test]
+    fn interrupted_file_download_does_not_cache_list_etag() {
+        let four = release(4, &["the whole module bytes"]);
+        let disk = Pretend::new(1);
+        let (mut releases, _) = start(&disk, sample());
+
+        let list_bytes = signed(&four.list);
+        let sha_etag = format!("\"{}\"", sha256(&list_bytes));
+        let (mut download, want) = Download::new(&releases, None);
+        assert_eq!(want.etag, None);
+        download.piece(&mut releases, 0, &list_bytes).unwrap();
+        let file_want = match download.ended(&mut releases, Some(&sha_etag)).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected file want, got {other:?}"),
+        };
+        assert_eq!(file_want.path, packed_file_path(four.list.files[0].name));
+        // Only half the file arrives before the download is interrupted.
+        download
+            .piece(&mut releases, 0, &four.files[0][..8])
+            .unwrap();
+        drop(download);
+
+        // Next look MUST NOT send `If-None-Match` (so it never skips finishing the download).
+        let (mut download, next_want) = Download::new(&releases, None);
+        assert_eq!(
+            next_want.etag, None,
+            "interrupted download must never cache list ETag"
+        );
+        download.piece(&mut releases, 0, &list_bytes).unwrap();
+        let resumed = match download.ended(&mut releases, Some(&sha_etag)).unwrap() {
+            Next::Get(want) => want,
+            other => panic!("expected resumed file want, got {other:?}"),
+        };
+        assert_eq!(resumed.path, file_path(four.list.files[0].name));
+        assert_eq!(resumed.from, 8);
+        download
+            .piece(&mut releases, 8, &four.files[0][8..])
+            .unwrap();
+        assert_eq!(download.ended(&mut releases, None), Ok(Next::Ready));
+    }
+
+    #[test]
+    fn power_loss_while_writing_etags_never_corrupts_state_or_blocks_updates() {
+        let four = release(4, &["four"]);
+        let disk = Pretend::new(11);
+        let mut server = Server::default();
+        server.put(&four);
+        let (mut releases, _) = start(&disk, sample());
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running, Some(four.clone()));
+        releases.shown().unwrap();
+        releases.went_well().unwrap();
+
+        let list_bytes = signed(&four.list);
+        let sha_etag = format!("\"{}\"", sha256(&list_bytes));
+        for _ in 0..8 {
+            let (mut download, _) = Download::new(&releases, None);
+            download.piece(&mut releases, 0, &list_bytes).unwrap();
+            assert_eq!(
+                download.ended(&mut releases, Some(&sha_etag)),
+                Ok(Next::Nothing)
+            );
+            disk.world().lose_power();
+            disk.world().restart();
+            let (mut restarted, running) = start(&disk, sample());
+            assert_eq!(running, Some(four.clone()));
+            restarted.shown().unwrap();
+            restarted.went_well().unwrap();
+            let (mut download, want) = Download::new(&restarted, None);
+            // Either the cache survived (and 304 works) or it was lost (and 200 works cleanly).
+            if want.etag.is_some() {
+                assert_eq!(download.unchanged(&mut restarted), Ok(Next::Nothing));
+            } else {
+                download.piece(&mut restarted, 0, &list_bytes).unwrap();
+                assert_eq!(
+                    download.ended(&mut restarted, Some(&sha_etag)),
+                    Ok(Next::Nothing)
+                );
+            }
+            releases = restarted;
+        }
     }
 }
