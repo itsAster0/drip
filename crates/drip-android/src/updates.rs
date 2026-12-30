@@ -115,6 +115,9 @@ impl Running {
     ) -> Result<(Option<Self>, Vec<u8>), String> {
         let list = List::for_phone(&inside.list);
         let list = list.map_err(|why| format!("the list in the app: {why}"))?;
+        if list.to_app {
+            return Err("the list in the app can't be back to the app".into());
+        }
         // If the two don't belong together, nothing that the list promises is sure.
         if !matches!(&list.files[..], [file] if file.name == sha256(&inside.module)) {
             return Err("the module in the app isn't the one of its list".into());
@@ -2033,5 +2036,25 @@ mod tests {
         assert_eq!(place.brings(&two), Ok(Wants::Nothing));
         assert_eq!(place.brings_ready(&four).number, 4);
         place.shows(&app, "four 4");
+    }
+
+    #[test]
+    fn to_app_list_inside_app_is_refused() {
+        let place = Place::new("to-app-inside-bad");
+        let app = release(
+            1,
+            "screen Home() { text(\"one\") }\nfn main() { open(Home()) }",
+        );
+        let mut bad_list = app.0.clone();
+        bad_list.to_app = true;
+        bad_list.files.clear();
+        bad_list.gone.clear();
+        let bad = Made(bad_list, app.1);
+        let (ended, _) = place.runs(&bad, true, |_, _| {});
+        let why = ended.expect_err("a to_app list inside an app must be refused");
+        assert!(
+            why.contains("can't be back to the app"),
+            "unexpected error: {why}"
+        );
     }
 }

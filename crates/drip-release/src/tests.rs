@@ -120,7 +120,11 @@ fn with_camera(mut app: App) -> App {
 }
 
 fn build(number: u32, app: App) -> Build {
-    Build { number, app }
+    Build {
+        number,
+        app,
+        insides: vec![],
+    }
 }
 
 /// Stands for the compiler: `if has camera.Camera.scan { .. } else { .. }` in the second of three modules.
@@ -1776,4 +1780,253 @@ fn history_and_slip_back_to_app() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
+    let app = http(1);
+    let mut b1 = build(1, app.clone());
+    b1.insides = vec![2];
+    let past = [
+        kept(1, &app, |_| ()),
+        kept(2, &app, |it| {
+            it.saved.insert("app.only_two".into(), Type::Int);
+        }),
+        kept(3, &app, |it| {
+            it.saved.insert("app.only_two".into(), Type::Int);
+            it.saved.insert("app.only_three".into(), Type::Text);
+        }),
+    ];
+    let moved = BTreeMap::new();
+
+    // While on release 2 (which was put inside build 1 with `--inside`), `--to-app` stops before signing.
+    let hist2 = history(2, &[]);
+    let before2 = Before {
+        past: &past[..2],
+        history: &hist2,
+        moved: &moved,
+    };
+    let why = back_to_app(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before2,
+        NOW,
+        &About::default(),
+    )
+    .unwrap_err();
+    assert!(
+        why.iter()
+            .any(|it| it.contains("Release 2") && it.contains("without `--to-app`")),
+        "{why:?}"
+    );
+
+    // On release 3, `--to-app` succeeds, warns for saved changes against release 2, and names `--inside`.
+    let hist3 = history(3, &[]);
+    let before3 = Before {
+        past: &past,
+        history: &hist3,
+        moved: &moved,
+    };
+    let done = back_to_app(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before3,
+        NOW,
+        &About::default(),
+    )
+    .unwrap();
+    let text = done.to_string();
+    assert!(
+        text.contains("  Build 1 goes back to release 1\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  Apps made with `--inside` go back to release 2\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("`app.only_three` came with release 3"),
+        "{text}"
+    );
+
+    // Unreadable saved change against `--inside` release 2 alone (not in release 1) stops `--to-app`.
+    let bad_past = [
+        past[0].clone(),
+        past[1].clone(),
+        kept(3, &app, |it| {
+            it.saved.insert("app.only_two".into(), Type::Text);
+        }),
+    ];
+    let bad_before = Before {
+        past: &bad_past,
+        history: &hist3,
+        moved: &moved,
+    };
+    let why = back_to_app(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &bad_before,
+        NOW,
+        &About::default(),
+    )
+    .unwrap_err();
+    assert!(
+        why.iter()
+            .any(|it| it.contains("app.only_two") && it.contains("another type")),
+        "{why:?}"
+    );
+
+    // After release 4 (`to_app`), `plan()` and `back(..., to = 1)` must NOT treat build 1 as
+    // already having release 1's code, because `--inside` phones are running release 2!
+    let r4_list = the_list(&done).clone();
+    let past_with_r4 = [past[0].clone(), past[1].clone(), past[2].clone(), r4_list];
+    let hist4 = History::new(BTreeMap::from([
+        (
+            1,
+            Sent {
+                version: "1.0".into(),
+                back_to: None,
+            },
+        ),
+        (
+            2,
+            Sent {
+                version: "1.1".into(),
+                back_to: None,
+            },
+        ),
+        (
+            3,
+            Sent {
+                version: "1.2".into(),
+                back_to: None,
+            },
+        ),
+        (
+            4,
+            Sent {
+                version: "1.3".into(),
+                back_to: Some(BackTo::App),
+            },
+        ),
+    ]));
+    let planned = super::plan(
+        std::slice::from_ref(&b1),
+        &app,
+        &past_with_r4,
+        &hist4,
+        NOW,
+        &About::default(),
+        |_, _| {
+            Ok(Made {
+                list: past[0].clone(),
+                modules: vec![module(1)],
+                ..Made::default()
+            })
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(planned.groups[0].way, Way::Air(_)),
+        "plan must send release 1 to --inside phones still on release 2: {planned}"
+    );
+    let back1 = go_back(std::slice::from_ref(&b1), &past_with_r4, &hist4, 1).unwrap();
+    assert!(
+        matches!(back1.plan.groups[0].way, Way::Air(_)),
+        "rollback to 1 must send to --inside phones still on release 2: {back1}"
+    );
+
+    // Two builds sharing the SAME `short_name`: build 1 (release 1) and build 2 (release 3).
+    let b1_plain = build(1, http(1));
+    let mut b2_app = http(3);
+    b2_app.list.files = kept(3, &b2_app, |_| ()).files;
+    let b2_plain = build(2, b2_app.clone());
+    assert_eq!(
+        b1_plain.app.list.short_name(),
+        b2_plain.app.list.short_name()
+    );
+    let same_short_past = [
+        kept(1, &b1_plain.app, |_| ()),
+        kept(2, &b1_plain.app, |_| ()),
+        kept(3, &b2_app, |_| ()),
+        kept(4, &b2_app, |_| ()),
+    ];
+    // Leaving release 3 stops because release 3 is inside build 2.
+    let before_same_3 = Before {
+        past: &same_short_past[..3],
+        history: &hist3,
+        moved: &moved,
+    };
+    let why = back_to_app(
+        &[b1_plain.clone(), b2_plain.clone()],
+        &key(0, b"first"),
+        &before_same_3,
+        NOW,
+        &About::default(),
+    )
+    .unwrap_err();
+    assert!(
+        why.iter().any(|it| it.contains("Release 3")
+            && it.contains("build 2")
+            && it.contains("without `--to-app`")),
+        "{why:?}"
+    );
+    // Leaving release 4 succeeds and names both builds' target releases.
+    let hist_same_4 = history(4, &[]);
+    let before_same_4 = Before {
+        past: &same_short_past,
+        history: &hist_same_4,
+        moved: &moved,
+    };
+    let both = back_to_app(
+        &[b1_plain, b2_plain],
+        &key(0, b"first"),
+        &before_same_4,
+        NOW,
+        &About::default(),
+    )
+    .unwrap();
+    let text = both.to_string();
+    assert!(
+        text.contains("  Build 1 goes back to release 1\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  Build 2 goes back to release 3\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn code_for_after_back_to_app_terminates_when_inside_list_is_missing() {
+    let app = http(4);
+    let mut b2 = build(2, app.clone());
+    b2.app.list.files = kept(4, &app, |_| ()).files;
+    b2.app.list.made_for = b2.app.list.short_name();
+    // `past` has release 3 (`BackTo::App`) and release 5 (OTA), but is missing release 4 (`can.number`).
+    let mut r3 = kept(3, &app, |_| ());
+    r3.to_app = true;
+    r3.files.clear();
+    r3.gone.clear();
+    let r5 = kept(5, &app, |_| ());
+    let past = [r3, r5];
+    let hist = History::new(BTreeMap::from([
+        (
+            3,
+            Sent {
+                version: "1.2".into(),
+                back_to: Some(BackTo::App),
+            },
+        ),
+        (
+            5,
+            Sent {
+                version: "2.1".into(),
+                back_to: None,
+            },
+        ),
+    ]));
+    // Going back to release 3 must not infinitely recurse when release 4 (`can.number`) is absent from `past`.
+    let done = go_back(std::slice::from_ref(&b2), &past, &hist, 3).unwrap();
+    assert_eq!(the_list(&done).files, b2.app.list.files);
 }

@@ -341,7 +341,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
                 && let Some(newest) = kept.builds.iter().max_by_key(|build| build.number)
             {
                 let target = air_for(newest, &air).map(|it| &it.list);
-                let latest = target.unwrap_or_else(|| runs(newest, &kept.sent));
+                let latest = target.unwrap_or_else(|| latest_for_inside(newest, &kept.sent));
                 let ver = if target.is_some() {
                     plan.version.clone()
                 } else {
@@ -409,7 +409,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     }
     let mut build_list = vec![];
     if let Some(store) = &plan.store {
-        build_list = bytes_of(&list_inside(&now.list, &store.inside.list))?;
+        build_list = bytes_of(&list_inside(&now.list, &store.inside.list)?)?;
         let inside = to.join("app");
         if inside.exists() {
             kept.keep_modules()?;
@@ -474,18 +474,52 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     Ok(said)
 }
 
+/// The release with a module that belongs inside `build`: what it runs now, or the build's own
+/// inside release when the newest release for it is `to_app` (which carries no module).
+pub fn latest_for_inside<'a>(build: &'a Build, past: &'a [List]) -> &'a List {
+    let latest = runs(build, past);
+    if latest.to_app {
+        &build.app.list
+    } else {
+        latest
+    }
+}
+
 /// The list that an app build carries: all that it can do, and the release inside it.
-pub fn list_inside(can: &List, release: &List) -> List {
+/// Refuses a `to_app` list or one without modules, which can never run inside an app.
+pub fn list_inside(can: &List, release: &List) -> Result<List> {
+    if release.to_app || release.files.is_empty() {
+        return Err(one(format!(
+            "Release {} has no module of its own, so it can't go inside an app",
+            release.number
+        )));
+    }
     let mut list = release.clone();
     list.features.clone_from(&can.features);
     list.permissions.clone_from(&can.permissions);
     list.types.extend(can.types.clone());
-    list
+    Ok(list)
 }
 
 fn air_for<'a>(build: &Build, air: &[&'a Release]) -> Option<&'a Release> {
     let short = build.app.list.short_name();
     air.iter().copied().find(|it| it.list.made_for == short)
+}
+
+/// Writes `builds/<build>.inside` atomically (`.new` then rename) with sorted, unique release
+/// numbers, one per line. Called before replacing `release/app` so a stop in the middle never
+/// leaves `release/app` holding an unrecorded release.
+fn record_inside(folder: &Path, build: &Build, number: u64) -> Result<()> {
+    if number == build.app.list.number {
+        return Ok(());
+    }
+    let mut all: BTreeSet<u64> = build.insides.iter().copied().collect();
+    all.insert(number);
+    let text: String = all.into_iter().map(|it| format!("{it}\n")).collect();
+    let path = folder.join(format!("builds/{}.inside", build.number));
+    let new = path.with_extension("inside.new");
+    write(&new, text.as_bytes())?;
+    fs::rename(&new, &path).map_err(|error| at(&path, error))
 }
 
 /// Puts the newest release for the newest native build into `release/app` without making a new build for the store.
@@ -504,15 +538,17 @@ fn refresh_inside(
     };
     let latest = fresh
         .map(|it| &it.list)
-        .unwrap_or_else(|| runs(build, &kept.sent));
-    let inside_list = list_inside(&build.app.list, latest);
+        .unwrap_or_else(|| latest_for_inside(build, &kept.sent));
+    let inside_list = list_inside(&build.app.list, latest)?;
     let inside_bytes = bytes_of(&inside_list)?;
     let ver = match fresh {
         Some(_) => fresh_version.to_string(),
         None => kept.version_of(build, latest.number),
     };
     let current = kept.folder.join("app");
-    if to == kept.folder && current.join("release.list").exists() {
+    let needs_record =
+        latest.number != build.app.list.number && !build.insides.contains(&latest.number);
+    if to == kept.folder && current.join("release.list").exists() && !needs_record {
         let same_list =
             fs::read(current.join("release.list")).ok().as_deref() == Some(&inside_bytes);
         let same_files = latest.files.iter().all(|file| {
@@ -555,6 +591,8 @@ fn refresh_inside(
     write(&target.join("release.list"), &inside_bytes)?;
     write(&target.join("second.der"), &second)?;
     write(&target.join("version"), ver.as_bytes())?;
+    // Record first, then replace `release/app` (or stage in `waiting/builds` for `move_in`).
+    record_inside(to, build, latest.number)?;
     if to == kept.folder {
         kept.replace_app(&target)?;
     }
@@ -1344,6 +1382,12 @@ impl Kept {
                 let (name, contents) = line.rsplit_once(' ')?;
                 Some((name.to_string(), Name::read(contents)?))
             });
+            let inside_path = path.with_extension("inside");
+            let insides = if inside_path.exists() {
+                read_insides(&inside_path)?
+            } else {
+                vec![]
+            };
             builds.push(Build {
                 number: number.ok_or_else(|| wrong(&path))?,
                 app: drip_release::App {
@@ -1352,6 +1396,7 @@ impl Kept {
                         .collect::<Option<_>>()
                         .ok_or_else(|| wrong(&native_path))?,
                 },
+                insides,
             });
         }
         let sent = lists("sent")?;
@@ -1614,6 +1659,28 @@ fn lines_in(folder: &Path, list: &List) -> PathBuf {
     folder.join("sent").join(name)
 }
 
+fn read_insides(path: &Path) -> Result<Vec<u64>> {
+    let wrong = || {
+        one(format!(
+            "{} isn't what `drip release` wrote",
+            path.display()
+        ))
+    };
+    let text = String::from_utf8(read(path)?).map_err(|_| wrong())?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let number: u64 = line.parse().map_err(|_| wrong())?;
+        if number == 0 || line != number.to_string() {
+            return Err(wrong());
+        }
+        if out.last().is_some_and(|&prev| number <= prev) {
+            return Err(wrong());
+        }
+        out.push(number);
+    }
+    Ok(out)
+}
+
 /// What `note` wrote about a release. The number has to do as the name of one without that.
 fn read_note(folder: &Path, number: u64) -> Result<Sent> {
     let path = folder.join("sent").join(format!("{number}.about"));
@@ -1842,4 +1909,56 @@ fn write_env_hashes(folder: &Path, number: u64, entries: &[EnvEntry]) -> Result<
         }
     }
     write(&folder.join(format!("sent/{number}.env")), out.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drip_engine::release::File;
+
+    #[test]
+    fn list_inside_refuses_to_app_and_empty_files() {
+        let can = List {
+            app: "in.example".into(),
+            number: 1,
+            files: vec![File {
+                name: sha256(b"m"),
+                size: 1,
+            }],
+            ..List::default()
+        };
+        let to_app = List {
+            number: 3,
+            to_app: true,
+            files: vec![],
+            ..can.clone()
+        };
+        let err = list_inside(&can, &to_app).unwrap_err();
+        assert!(err[0].contains("has no module of its own"), "{err:?}");
+
+        let empty = List {
+            number: 4,
+            files: vec![],
+            ..can.clone()
+        };
+        assert!(list_inside(&can, &empty).is_err());
+        assert!(list_inside(&can, &can).is_ok());
+    }
+
+    #[test]
+    fn read_insides_checks_order_and_duplicates() {
+        let dir = std::env::temp_dir().join(format!("drip-insides-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("1.inside");
+
+        fs::write(&path, "2\n5\n").unwrap();
+        assert_eq!(read_insides(&path), Ok(vec![2, 5]));
+
+        for bad in ["0\n", "5\n2\n", "2\n2\n", "02\n", "abc\n"] {
+            fs::write(&path, bad).unwrap();
+            assert!(read_insides(&path).is_err(), "{bad:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

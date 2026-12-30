@@ -60,6 +60,8 @@ pub fn mark(app: &App) -> String {
 pub struct Build {
     pub number: u32,
     pub app: App,
+    /// Extra release numbers placed into `release/app` for this build with `--inside` (sorted, none twice).
+    pub insides: Vec<u64>,
 }
 
 /// What the compiler makes for one kind of build.
@@ -220,12 +222,20 @@ pub fn plan(
         } else if same.iter().zip(&has).all(|(build, list)| {
             if list.to_app {
                 let inside = &build.app.list;
-                inside.files == release.list.files
-                    && list.exports == release.list.exports
-                    && list.hosts == release.list.hosts
-                    && list.saved == release.list.saved
-                    && list.gone == release.list.gone
-                    && list.key == release.list.key
+                let matches = |other: &List| {
+                    other.files == release.list.files
+                        && other.exports == release.list.exports
+                        && other.hosts == release.list.hosts
+                        && other.saved == release.list.saved
+                        && other.gone == release.list.gone
+                        && other.key == release.list.key
+                };
+                matches(inside)
+                    && build.insides.iter().all(|&num| {
+                        past.iter()
+                            .find(|it| it.number == num && it.made_for == short_name && !it.to_app)
+                            .is_some_and(matches)
+                    })
             } else {
                 same_content(list, &release.list)
             }

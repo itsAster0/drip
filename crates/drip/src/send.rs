@@ -524,6 +524,19 @@ fn parcel(
 /// Puts what waits into its place, the lists of `sent` last. When this stops in between, the next one goes on.
 fn move_in(project: &Path) -> Result<()> {
     let (release, waiting) = (project.join("release"), waiting(project));
+    // Record `--inside` releases in `release/builds` before replacing `release/app` so a stop in
+    // the middle never leaves `release/app` holding an unrecorded release.
+    let waiting_builds = waiting.join("builds");
+    if waiting_builds.is_dir() {
+        for path in files_in(&waiting_builds).map_err(one)? {
+            if path.extension().is_some_and(|it| it == "inside") {
+                let to = release.join(path.strip_prefix(&waiting).expect("it's in there"));
+                let folder = to.parent().unwrap_or(Path::new(""));
+                let moved = fs::create_dir_all(folder).and_then(|()| fs::rename(&path, &to));
+                moved.map_err(|error| at(&to, error))?;
+            }
+        }
+    }
     let app = waiting.join("app");
     if app.exists() {
         Kept::read(&release)?.replace_app(&app)?;

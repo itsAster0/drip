@@ -290,7 +290,7 @@ giving a key to the server.
 
 ### Exact bytes, fields and commands
 
-- **`List` additions** (`crates/drip-engine/src/release/list.rs`, replaces `DREL` v3 with v4 — no v3 kept):
+- **`List` additions** (`crates/drip-engine/src/release/list.rs`, `DREL` v4):
   - Append two fields right after `notes` (before `exports`):
     - `to_app: u8` (`0` = normal module files, `1` = run the module inside the APK; `List::decode` enforces `to_app == 1 => files.is_empty()` and
       `gone.is_empty()`).
@@ -363,7 +363,7 @@ giving a key to the server.
 
 ### What is replaced, and `model/` impact
 
-- Replaces `DREL` v3 with v4 (adds `to_app` and `revert_from` before `exports`; no v3 support kept).
+- `DREL` v4 adds `to_app` (and `revert_from` when pre-signed revert lands) before `exports`.
 - `model/` and `drip-code`: **untouched** (the inside module was already checked and is unchanged).
 
 ### Tests
@@ -1060,7 +1060,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] 1. Crashes told apart, and a rollback after the first 10 seconds
 - [ ] 2. Packed files that lie ready, and an answer that nothing changed
 - [ ] 3. Back to the version in the app, and a way back signed in advance
-  - Done: `to_app` in `DREL` v4 (no v3 kept), phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
+  - Done: `to_app` in `DREL` v4, phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, `--inside` tracking in `release/builds/<n>.inside`, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
   - Waits for the owner's decision: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [ ] 5. Patches, if the measurement says so

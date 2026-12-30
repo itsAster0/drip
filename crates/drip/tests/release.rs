@@ -3866,3 +3866,114 @@ fn rollback_to_app_checks_saved_writes_back_to_app_and_diff_works() {
         b"version 1.4\nback to app\n"
     );
 }
+
+#[test]
+fn inside_after_rollback_to_app_writes_build_module_and_records_insides() {
+    // Part 1: `rollback --to-app` followed by `release --inside` writes build 1's own release
+    // (with its module, never `to_app = 1`) into `release/app`, and phones still take the `to_app` list.
+    let project = Project::new("inside-after-to-app");
+    let inside = || List::decode(&project.read("release/app/release.list")).unwrap();
+    let built = || {
+        let args = ["built", "app.drip", "AndroidManifest.xml"];
+        project.drip(&[&args[..], &FINISHED[..]].concat())
+    };
+    project.release();
+    puts_together(&project);
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/two\""));
+    project.release();
+    let (ok, out) = project.rollback(&["--to-app", "--yes"]);
+    assert!(ok, "{out}");
+
+    // Revert script to build 1's code so `plan()` has nothing new and `--inside` refreshes from `kept.sent`.
+    project.write("app.drip", SCRIPT);
+    let (ok, preview) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--inside",
+        "--try",
+    ]);
+    assert!(
+        ok && preview.contains("would get release 1 (Drip build 1, version 1.0)"),
+        "{preview}"
+    );
+    // Remove only `release.list` so `refresh_inside` actually rebuilds `release/app` from release 1's module.
+    std::fs::remove_file(project.0.join("release/app/release.list")).unwrap();
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--inside"]);
+    assert!(
+        ok && out.contains("now has release 1 (Drip build 1, version 1.0)"),
+        "{out}"
+    );
+    let app_list = inside();
+    assert!(!app_list.to_app);
+    assert_eq!(app_list.number, 1);
+    assert_eq!(app_list.files.len(), 1);
+    let mod_bytes = project.read(&format!("release/app/files/{}", app_list.files[0].name));
+    assert_eq!(
+        drip_engine::release::sha256(&mod_bytes),
+        app_list.files[0].name
+    );
+    assert!(!project.0.join("release/builds/1.inside").exists());
+    assert_eq!(
+        built(),
+        (
+            true,
+            "Build 1 can do what its list says: 4 native files, 1 permissions and release 1\n"
+                .into()
+        )
+    );
+    // A phone with that `release/app` is offered the `to_app` release 3 as usual.
+    let (mut releases, running) = project.phone("phone-after-inside", 1);
+    assert_eq!(running, None);
+    assert_eq!(project.look(&mut releases), Ok(Next::Ready));
+    assert_eq!(releases.ready().map(|it| it.number), Some(3));
+
+    // Part 2: `--inside` records release numbers in `release/builds/1.inside`; `back_to_app` stops
+    // when leaving a recorded `--inside` release, names it otherwise, and `plan` respects it.
+    let project = Project::new("inside-records");
+    project.release();
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/two\""));
+    project.release();
+    let (ok, _) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--inside",
+        "--try",
+    ]);
+    assert!(ok);
+    assert!(!project.0.join("release/builds/1.inside").exists());
+
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--inside"]);
+    assert!(ok && out.contains("now has release 2"), "{out}");
+    assert_eq!(project.read("release/builds/1.inside"), b"2\n");
+
+    // `--to-app` while leaving release 2 (which is in `builds/1.inside`) stops before signing.
+    let before = project.files();
+    let (ok, why) = project.rollback(&["--to-app", "--yes"]);
+    assert!(!ok, "{why}");
+    assert!(
+        why.contains("Release 2") && why.contains("without `--to-app`"),
+        "{why}"
+    );
+    assert_eq!(project.files(), before);
+
+    // Release 3 (OTA): now `--to-app` succeeds (release 4) and names `--inside` release 2.
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/three\""));
+    project.release();
+    let (ok, out) = project.rollback(&["--to-app", "--yes"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Build 1 goes back to release 1")
+            && out.contains("Apps made with `--inside` go back to release 2"),
+        "{out}"
+    );
+
+    // Reverting to release 1's code still produces release 5 because `--inside` phones are on release 2.
+    project.write("app.drip", SCRIPT);
+    let (ok, try_out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(
+        ok && try_out.contains("Release 5, version 1.4") && try_out.contains("Over the air"),
+        "{try_out}"
+    );
+}
