@@ -1,0 +1,1085 @@
+# Better updates over the air
+
+A plan for eight improvements to [releases over the air](release.md) and [the release server](server.md), checked against today's code, followed by
+four shorter sketches (`C`, `A`, `B`, `D`), the build order, and open decisions for the owner.
+
+## Rules for all of it
+
+- **No crates from outside** in `drip-engine`, `drip-android`, `drip-release`, `drip-server` or `drip` without the owner's yes. `./check` enforces
+  this for every crate except `drip`.
+- **The engine stays small.** No signing key ever touches a server. Nothing in update requests lets a phone be recognised or tracked.
+- **No new syntax in the language.** Where a choice could use new syntax, a file or built-in effect alternative is given and the syntax choice sits
+  under [For the owner](#for-the-owner).
+- **Nothing has shipped, so old wire and disk forms are replaced cleanly** across `drip-code`, `drip-engine`, `drip-release`, `drip-server`, `drip`
+  and Android in the same commit, with no legacy decoders kept.
+- **The proof in `model/` and the bytecode check stay true.** Every item below states whether it touches `model/` or `drip-code`.
+- **Security invariant.** Neither an old signed list, a revert list for another release, a list of another app or channel, nor a patch may ever move
+  a phone to code its signer did not intend for that phone.
+
+---
+
+## 1. Crashes told apart, and a rollback after the first 10 seconds
+
+**For somebody who makes an app.** A user who force-closes or swipes away an update before its first paint no longer wastes the two-try budget and
+throws away a good release. A release that crashes five times in a row after 10 seconds or in the background rolls back automatically and reports the
+crashes to `counts`, so `--stop-bad` sees them. An app can call `Updates.ready()` to hold back "this release works" until initial setup finishes, up
+to a hard time limit.
+
+### What is there today
+
+- `crates/drip-engine/src/release/store.rs:16-18`: `TRIES = 2` (before `shown`), `BAD_STARTS = 3` (before `went_well`).
+- `crates/drip-engine/src/release/store.rs:179-205, 233-268`: `pick()` and `pick_new()` increment `state.tries` before running a new release and
+  append `1` byte to `<name>.starts` for a good release. `went_well()` (`store.rs:345`) deletes `<name>.starts` and stops tracking crashes.
+- `crates/drip-android/src/updates.rs:17, 218-291`: `WELL = 10s`. `Running::works()` calls `went_well()` at 10 s; `engine.rs:414` calls it on
+  `News::Background`; `engine.rs:451, 498` call `ended()` on clean exit after `Step::Nothing`. Crashes after 10 s or in the background are ignored.
+- `android/engine/Engine.kt:163-199, 460-464, 546-573`: in-process engine failures catch `Throwable` in `Engine.run` without killing the OS process,
+  so `getHistoricalProcessExitReasons()` has no record for them.
+- `plugins/counts_android/native/CountsCore.kt:839-856`: `exitKind(context, pid)` **already** uses `getHistoricalProcessExitReasons(packageName, pid,
+  1)` on API 30+ to classify `REASON_CRASH`, `REASON_CRASH_NATIVE` and `REASON_ANR` as `CRASH` and all others as `CUT`.
+- `plugins/counts_android/native/CountsCore.kt:341-356`: `finalizeCurrentLocked()` deletes `open` at `onWell` (10 s or background), so late and
+  background crashes never reach `counts` or `--stop-bad` (`crates/drip-server/src/guard.rs:83-94`).
+- `crates/drip-server/src/counts.rs:90-104`: `Totals::valid()` requires `bad <= starts`, so a late crash reported in a later batch after `starts` was
+  flushed cannot send `starts = 0, bad = 1` without a wire update.
+
+### Exact bytes, fields and commands
+
+- **New file `releases/run`** (atomic rename, unsynced on phase advance, synced only on fatal or `state` change; added to `needed` in
+  `store.rs:597` `remove_litter()`):
+  - `DRUN` (4 bytes), `version: u8 = 1`, `pid: u32` (little-endian), `release_name: [u8; 32]` (SHA-256 of running list, zeros for inside),
+    `phase: u8` (`0 = Trying`, `1 = Early`, `2 = Settled`), `engine_fatal: u8` (`0` or `1`), `clean_end: u8` (`0` or `1`). Total: 44 bytes.
+- **Updated `releases/state`** (`crates/drip-engine/src/release/state.rs:6, 18-36`, replaces `DRST` v1):
+  - Add `late_crashes: u8` (consecutive real crashes of `good` after `Settled`, limit `LATE_CRASHES = 5`) and `unconfirmed: u8` (total starts of
+    `tried` without reaching `shown`, safety cap `MAX_UNCONFIRMED = 8` even when exit reason is `Clean` or `Unknown`).
+- **JNI start input** (`crates/drip-android/src/lib.rs:124`, `android/engine/Updates.kt:86`):
+  - Pass `pid: u32` and `last_exit: u8` (`0 = Unknown` on API 26–29 or missing history, `1 = Clean`, `2 = Crash` for `REASON_CRASH`,
+    `REASON_CRASH_NATIVE`, `REASON_ANR`) from Kotlin to `Releases::start_for` by reading the `pid` at offset 5..9 of `releases/run` before Rust locks
+    it and querying `ActivityManager.getHistoricalProcessExitReasons(packageName, oldPid, 1)` on API 30+.
+- **Engine fatal hook**: when `engine::run` returns `Err` (`crates/drip-android/src/engine.rs:496`) or `app.done` closes with `Step::Nothing`,
+  `Running::failed()` sets `engine_fatal = 1` in `releases/run` before returning to `Engine.kt`.
+- **Optional `Updates.ready()`** (in `crates/drip-compiler/src/language.drip:1670-1697`, no new syntax):
+  - Add `ready()` (tell) to `pub effect Updates` and `ready_wait: duration = 15s` (clamped to `1s..=30s`) to `UpdateSetup`.
+  - `App::new` detects `Updates.ready` in `module.effects`. If absent, `shown()` fires on first painted frame (`News::Drawn`), unchanged. If
+    present, `Running` stays in `Step::DrawnWait` (`saved.hold()` active) until `Updates.ready()` arrives or `ready_wait` elapses.
+  - On `ready_wait` expiry with no bug and no crash, promote to `Step::Good` so offline use does not roll back a working release; if any script bug
+    happened while waiting, fail the try at once and trigger `goesBack`.
+- **Late crashes in `counts`**:
+  - `CountsCore` writes a 1-line `alive` file (`pid|app|build|release|channel|day`) when `finalizeCurrentLocked(crashed = false)` deletes `open`. On
+    next start, if `alive` has `pid != myPid` and `exitKind(old.pid) == CRASH`, increment a new `late_crashes` counter (`late_crashes <n>` line in
+    `drip counts 1`, parsed in `crates/drip-server/src/counts.rs:146`, persisted by replacing `DC2` in `counts/disk.rs:15`, and folded into `bad` in
+    `Report::starts` at `counts/report.rs:115` so `Guard::is_bad` sees it while keeping `bad <= starts` valid for early starts).
+  - Keeping `alive` inside `CountsCore` avoids adding any new JNI or `AppObserver` (`android/plugin/App.kt:85`) traffic.
+
+### Order of checks on the phone, and power loss
+
+1. Kotlin reads `old_pid` from `releases/run` (if present and 44 bytes) and resolves `last_exit` via `getHistoricalProcessExitReasons` on API 30+.
+2. `Releases::start_for` locks the releases folder, reads `state` and `run`.
+3. If `run` exists and matches `state.tried`:
+   - If `engine_fatal == 1` or `last_exit == Crash` or (`last_exit == Unknown` on API 26–29): keep the `state.tries` increment (at `>= 2`, fail
+     `tried`).
+   - If `last_exit == Clean` (or `Unknown` on API 30+): refund `state.tries` (`saturating_sub(1)`), increment `state.unconfirmed` (fail if `>= 8`).
+4. If `run` exists and matches `state.good`:
+   - If `phase == Early` and (`engine_fatal == 1` or `last_exit == Crash` or `last_exit == Unknown` on API 26–29): increment early `<name>.starts`
+     (fail at `>= 3`). If `last_exit == Clean`: remove `<name>.starts`.
+   - If `phase == Settled`: if `engine_fatal == 1` or `last_exit == Crash`, increment `state.late_crashes` (fail `good` at `>= 5`); if
+     `last_exit == Clean` or `clean_end == 1`, reset `state.late_crashes = 0`.
+5. `pick()` selects the release, writes `state` (synced on transition) and writes fresh `run` (`pid`, `release_name`, `phase`, `0`, `0`).
+6. At `shown()` (and `Updates.ready()` if used): `state.shown()` promotes `tried`, resets `unconfirmed = 0` and `late_crashes = 0`, sets
+   `run.phase = 1`.
+7. At `went_well()` (10 s or background): removes `<name>.starts`, updates `run.phase = 2` (does **not** delete `run`).
+8. **Power loss:**
+   - Before step 5 `state` sync: previous `state` holds; next boot re-evaluates `run` idempotently.
+   - After step 5 `state` sync, before `run` write: `run` has old PID or is missing -> treated as `Unknown`, `tries` not refunded on API < 30,
+     `unconfirmed` caps loops on API 30+.
+   - During `run` write: `write_whole` (`.new` + rename) leaves old or new `run`, never half bytes.
+   - After step 7 (battery dies while app runs): `getHistoricalProcessExitReasons` on Android 11+ reports no crash (`Unknown`), so a dead battery
+     neither increments `late_crashes` nor resets a real crash streak.
+
+### Who could attack, and which check stops it
+
+- **Broken or malicious signed release trying to dodge rollback by calling `Process.killProcess` / `System.exit(0)` before first screen:**
+  `MAX_UNCONFIRMED = 8` caps unconfirmed tries even when Android reports `REASON_EXIT_SELF` or `Clean`, so no release can trap the user in a boot
+  loop.
+- **Script trying to hang `Updates.ready()` forever to keep `saved.hold()` active or block updates:** hard ceiling `ready_wait` clamped to `30s` in
+  native Rust (`updates.rs`), never trust script duration; a script bug before `ready()` fails the try immediately.
+- **Attacker sending forged `late_crashes` to `POST /<app>/counts`:** bounded by the same 50-per-id-per-day cap (`counts.rs:293`), 5-phone minimum
+  (`guard.rs:13`), and `--stop-bad` only pausing `.next` (see item 3 for auto-revert risk).
+
+### What is replaced, and `model/` impact
+
+- Replaces `DRST` v1 with the new `state` layout (no v1 decoder kept). `<name>.starts` stays for `Early` crashes (or folds into `state.early_crashes`
+  so `state` is the single truth; folding into `state` removes `<name>.starts` completely).
+- `model/` and `drip-code` bytecode verifier: **untouched**. `Updates.ready` is a standard built-in effect in `language.drip`, automatically gated by
+  `Kind::Tell` / `lacks()` for older app builds (`if has Updates.ready { Updates.ready() }`).
+
+### Tests
+
+- `crates/drip-engine/src/release/tests.rs`:
+  - `clean_exit_before_first_screen_does_not_fail_release`
+  - `repeated_unconfirmed_clean_exits_hit_safety_cap` (hostile)
+  - `crash_after_ten_seconds_rolls_back_after_five_in_a_row`
+  - `clean_exit_resets_late_crash_streak`
+  - `api_below_30_unknown_exit_still_counts_as_bad_start`
+  - `power_loss_around_run_marker_never_loops`
+- `crates/drip-android/src/updates.rs`:
+  - `updates_ready_holds_saved_until_called`
+  - `updates_ready_timeout_promotes_without_bug_and_fails_with_bug` (hostile)
+- `crates/drip-server/src/tests/counts.rs`:
+  - `late_crashes_trip_stop_bad_and_respect_per_id_limit` (hostile)
+- `android/test/UpdateTests.kt`:
+  - `updates: clean kill before paint keeps release, native crash rolls back`
+  - `updates: five late crashes roll back and tell counts`
+
+### Cost and dependencies
+
+- **Cost:** ~1.5 KB DEX (`Engine.kt`, `Updates.kt`, `CountsCore.kt`), ~2 KB `libdrip.so`; cold start adds ~0.3–1 ms on API 30+ (one IPC to
+  `ActivityManager.getHistoricalProcessExitReasons` only when `releases/run` has a different PID, 0 ms on warm in-process starts); ~320 lines Rust,
+  ~140 lines Kotlin.
+- **Depends on:** nothing. Touches `drip-engine/src/release/{state,store}.rs`, `drip-android/src/{updates,engine,app,lib}.rs`,
+  `android/engine/{Updates,Engine}.kt`, `plugins/counts_android/native/CountsCore.kt`, `crates/drip-server/src/counts*`.
+
+### Doubts
+
+- **Timeout behavior of `Updates.ready()`:** Fail-open (promote after `ready_wait` if no bug) protects offline users from rolling back a healthy app,
+  but lets a release deadlocked on a spinner pass as good. Fail-closed (rollback on timeout) catches deadlocked spinners, but rolls back healthy
+  updates whenever a user opens the app offline if the developer tied `Updates.ready()` to a network call. Because a deadlocked spinner is less
+  common than opening an app offline, fail-open + immediate fail on any script bug is safer; the owner should confirm.
+- **`REASON_ANR` false positives:** Low-end phones can ANR once under heavy background load. Five consecutive crashes (not five total) avoids false
+  rollbacks, and resetting the streak on any clean exit keeps it strict.
+
+---
+
+## 2. Files that are packed already, and `ETag` / `If-None-Match` (304)
+
+**For somebody who makes an app.** Static buckets and CDNs without `drip-server` in front serve gzipped modules (~3× smaller) while keeping range
+resume working on cut downloads. Unchanged polls for `.list`, `.next` and `switches` return `304 Not Modified` with zero body bytes, zero list
+parsing and zero ECDSA signature checks.
+
+### What is there today
+
+- `crates/drip-server/src/pack.rs:1-75`: `drip-server` gzips `files/<sha256>` on the fly via `gzip -9 -c` with an 8-item RAM LRU.
+- `crates/drip-server/src/bucket.rs:95-103`: `Bucket::once` writes `files/*` plain with `Cache-Control: public, max-age=31536000, immutable`, no
+  `.gz` sidecar (`docs/server.md:123`).
+- `crates/drip/src/release.rs:1522-1546`: `serve()` writes only plain `release/server/files/<sha256>`.
+- `android/engine/Server.kt:364-419`: sends `Accept-Encoding: gzip` on `files/` when `from == 0`, sends no `If-None-Match`, and throws
+  `IOException("the server said 304")` on HTTP 304 (`Server.kt:389`).
+- `crates/drip-server/src/http.rs:64-145, 268-302, 355-374`: `Head` has no `if_none_match`; `Answer` has no `etag`; `reason()` lacks `304`.
+- `crates/drip-server/src/lib.rs:365-374, 497-505`: `/<app>/switches` and `.list`/`.next` return no `ETag` and never return `304`.
+- `plugins/switches_android/native/SwitchesAnswer.kt:69-115`: sends no `If-None-Match` and ignores everything except `200`.
+
+### Exact bytes, fields and commands
+
+- **Pre-packed files `files/<sha256>.gz`:**
+  - `drip release` (`crates/drip/src/release.rs:1522`) and `drip-server` (`keeper.rs:433` `put`) compress each module once with `gzip -9 -n -c` (`-n`
+    drops filename and mtime for reproducible bytes) and write `files/<sha256>.gz` whenever `gz.len() < plain.len()`.
+  - `Bucket::once` (`bucket.rs:95`) sets `Cache-Control: public, max-age=31536000, immutable` and `Content-Type: application/octet-stream` (never
+    `Content-Encoding: gzip` on `.gz`, so S3/CDNs do not double-encode or strip it). Plain `files/<sha256>` stays unchanged for `Range` resume.
+  - `drip-server` (`lib.rs:467` `file()`) serves `files/<sha256>.gz` straight from the store (retiring the 8-entry RAM cache in `pack.rs`) and still
+    answers `GET files/<sha256>` with `Accept-Encoding: gzip` by serving the stored `.gz` with `Content-Encoding: gzip`.
+  - On the phone (`crates/drip-engine/src/release/download.rs:273` `next_file`, `Server.kt:364`): when `from == 0`, `Download` asks for
+    `files/<sha256>.gz` first and falls back to `files/<sha256>` on `missing()` (403/404), keeping the state machine testable in Rust. On
+    `from > 0` (resumed download), it asks only for plain `files/<sha256>` with `Range: bytes=<from>-`.
+  - Unpacking `.gz` streams through `GZIPInputStream` capped strictly at `want.most` (`file.size`) bytes, then verified by SHA-256 of the plain bytes.
+- **`ETag` and `If-None-Match` (304):**
+  - Server (`http.rs`, `lib.rs`): on `200` for `.list`, `.next` and `/<app>/switches`, emit `ETag: "<sha256-of-body>"` (quoted 64-hex). Parse
+    `If-None-Match` in `http.rs::parse` (max 256 bytes, reject duplicate header or control chars). Compare after stripping optional `W/` prefix; if
+    equal, reply `HTTP/1.1 304 Not Modified\r\nETag: "..."\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n` with empty body.
+  - Phone cache file `releases/etags` (beside `state`, added to `needed` in `store.rs:597` `remove_litter()`):
+    - Magic `DETG` (4 B), `version: u8 = 1`, `context_hash: [u8; 32]` (SHA-256 of `(running_id, ready_id, key.turn, facts_lines)`), `count: u8`
+      (<= 8), entries: `path_len: u16`, `path`, `etag_len: u8` (1..=128), `etag` (printable ASCII, no control chars), trailing `sha256` (32 B).
+    - **Rule:** store an `ETag` for a `.list` or `.next` path **only** when that response reached a settled no-download decision (`Here`, `Older`,
+      `Failed`, or excluded by rule/share) and `coming` is `None`. Never store an `ETag` for a release whose download broke off mid-file.
+    - Whenever `context_hash` changes (language, group, new release installed/ready/failed, new APK, new key turn), drop stale entries automatically.
+  - `Want` (`download.rs:51`) gains `etag: Option<String>`. `Server.kt` sends `If-None-Match: <etag>` when present, captures response `ETag` on `200`,
+    and reports `unchanged` on `304` (`Updates.came(place, look, status: Int, etag: ByteBuffer)` where `status` is `0 = Missing`, `1 = Body`,
+    `2 = Unchanged`). On `Unchanged`, `Download::unchanged()` pops that `Place` without parsing or calling `verify`.
+  - `SwitchesAnswer.kt` keeps `noBackupFilesDir/switches.etag` (written atomically only after `readSwitches` succeeds), sends `If-None-Match`, and on
+    `304` advances `next = elapsedRealtime() + pause` without parsing or firing `events.changed`.
+
+### Order of checks on the phone, and power loss
+
+1. `Download::new` loads `releases/etags`; if `context_hash` mismatches or file is corrupt, treats it as empty.
+2. For each list `Place`, attaches cached `etag` (if any) to `Want`.
+3. `Server.kt` sends `GET` with `If-None-Match`.
+   - `304`: calls `Download::unchanged()` -> pops `Place`, zero list parse, zero ECDSA verify, moves to next `Place`.
+   - `200`: streams bytes (capped at `most`), passes response `ETag` to `Download::ended()`, which verifies ECDSA + checks list, and only records
+     `ETag` if settled with no missing files.
+   - `404`/`403` (spare): deletes any cached `ETag` for that path and pops `Place`.
+4. For missing files at `from == 0`: fetches `files/<sha256>.gz`, streams gunzip capped at `file.size`, verifies `sha256(plain) == file.name`. On
+   404/403 or corrupt gzip stream, falls back to plain `files/<sha256>`.
+5. **Power loss:** `releases/etags` is a pure cache written atomically via `write_whole` (no `sync_folder` needed). If lost or corrupt, the next
+   look simply fetches `200` once and repopulates it.
+
+### Security and `model/` impact
+
+- **Zip bomb / double-gzip on `.gz`:** `Server.kt` caps unpacked reads at `want.most` (`file.size` from the signed `List`) and refuses
+  `Content-Encoding: gzip` on a `.gz` URL. Plain bytes must match the signed SHA-256.
+- **ETag privacy note:** A hostile server or proxy could serve a distinct `ETag` per phone to recognize it on the next poll. `drip-server` always
+  emits the content SHA-256; for untrusted CDNs, `releases/etags` is cleared on channel change and capped at 128 ASCII bytes (see Doubts).
+- **What is replaced:** `crates/drip-server/src/pack.rs` RAM cache is replaced by pre-packed `.gz` in the store; `Updates.came(.., there: Boolean)`
+  is replaced by `came(.., status: Int, etag: ByteBuffer)`.
+- **`model/` and `drip-code`:** untouched.
+
+### Tests
+
+- `crates/drip-engine/src/release/download.rs`:
+  - `unchanged_304_skips_parse_and_verify`
+  - `facts_change_invalidates_cached_next_etag`
+  - `interrupted_file_download_does_not_cache_list_etag`
+  - `gz_file_falls_back_to_plain_on_404_and_resumes_plain`
+  - `gzip_bomb_stops_at_signed_file_size` (hostile)
+- `crates/drip-server/src/tests.rs`:
+  - `etag_and_if_none_match_return_304_for_list_next_and_switches`
+  - `malformed_or_duplicate_if_none_match_is_refused` (hostile)
+  - `put_writes_prepacked_gz_with_immutable_cache_in_bucket`
+- `android/test/UpdateTests.kt`:
+  - `updates: 304 skips signature check and switches 304 skips reload`
+  - `updates: static bucket serves prepacked gz and resumes plain`
+
+### Cost and dependencies
+
+- **Cost:** ~1 KB DEX (`Server.kt`, `Updates.kt`, `SwitchesAnswer.kt`), ~2 KB `libdrip.so`; 0 ms added at cold start (saves ~1–3 ms ECDSA + radio
+  bytes on every unchanged poll); ~220 lines Rust, ~90 lines Kotlin; store grows by ~30% for `.gz` sidecars.
+- **Depends on:** nothing (coordinates with item 6 to include `group` in `context_hash`). Touches `drip-engine/src/release/download.rs`,
+  `drip-server/src/{http,pack,bucket,lib}.rs`, `drip/src/release.rs`, `android/engine/{Server,Updates}.kt`, `plugins/switches_android/`.
+
+### Doubts
+
+- **ETag tracking by a hostile origin/CDN:** HTTP `If-None-Match` inherently echoes back a server-chosen token. Against a compromised CDN, the only
+  zero-tracking defense is requiring `ETag == "\"<sha256(body)>\""` on the phone (rejecting any ETag that does not equal the SHA-256 of the bytes
+  just received!). **That actually works for `drip-server`**, and only fails for raw S3 buckets (which emit MD5 ETags). Worth deciding under For the
+  owner: enforce `ETag == sha256(body)` or accept S3 MD5 ETags too?
+- **Extra 404 on old servers for `.gz`:** If a phone asks `files/<sha>.gz` first against a plain folder that wasn't packed, it pays one 404 before
+  falling back to `files/<sha>`. Since nothing has shipped and both `drip release` and `drip-server` write `.gz`, every real deployment has `.gz`.
+
+---
+
+## 3. Back to the version in the app, and a pre-signed revert list
+
+**For somebody who makes an app.** `drip rollback app.drip AndroidManifest.xml --to-app --send` sends a signed list under 1 KB that brings phones
+straight back to the release inside their APK with no module download, while still checking saved values. At `drip release --send`, you can pre-sign
+a single-purpose revert list (from N back to N-1 or to the app) so the dashboard and `--stop-bad` can pull back phones already on N without ever
+giving a key to the server.
+
+### What is there today
+
+- `crates/drip-engine/src/release/list.rs:41-70`: `List` has no `to_app` or `revert_from` fields; `files` always lists module files.
+- `crates/drip-engine/src/release.rs:170-210`: `accept()` checks `key`, `can_run`, `made_for`, `saved_changes`. `can_run()` rejects
+  `release.number <= inside.number`.
+- `crates/drip-engine/src/release/store.rs:276-284, 405-470`: `load()` always reads `list.files` from disk; `is_newer()` rejects `id.number < has`.
+- `crates/drip-android/src/updates.rs:157-159`: requires `modules.len() == 1`.
+- `crates/drip-release/src/back.rs:164-275`: `back()` always requires an older sent release and its module files on disk.
+- `crates/drip-release/src/slip.rs:22-35, 285-430`: `Slip` has `air`, `inside`, `past`, `build`, no pre-signed revert papers.
+- `crates/drip-server/src/guard.rs:83-150`, `crates/drip-server/src/state.rs:835-940`: `--stop-bad` and `--stop` only clear `.next`; phones already on
+  release N keep N (`docs/server.md:367`).
+
+### Exact bytes, fields and commands
+
+- **`List` additions** (`crates/drip-engine/src/release/list.rs`, replaces `DREL` v3 with v4 — no v3 kept):
+  - Append two fields right after `notes` (before `exports`):
+    - `to_app: u8` (`0` = normal module files, `1` = run the module inside the APK; `List::decode` enforces `to_app == 1 => files.is_empty()` and
+      `gone.is_empty()`).
+    - `revert_from: u64` (`0` = normal forward release; `N > 0` = pre-signed single-purpose revert valid **only** when the phone is running, trying,
+      or has ready release `N`).
+  - `List::decode` enforces: if `revert_from != 0`, then `number == revert_from`, `important_at == 0`, `urgent_at == 0`, and `gone.is_empty()`.
+  - Size of a `--to-app` list: header + app + key + `saved` types of `inside` (~250–700 bytes, under 1 KB).
+- **Commands:**
+  - `drip rollback app.drip AndroidManifest.xml --to-app [--send] [--yes] [--try] [--note ..]`:
+    - Builds one `to_app = true, revert_from = 0, number = last + 1` list per active build group using that build's `inside` list.
+    - Runs `unread()` (`back.rs:337`) and `told()` (`back.rs:358`) comparing `inside` against every release since `inside.number`, prints all
+      saved-value warnings, stops if any saved value became unreadable, and strips only fields-dropped-without-default names from `list.saved` (exact
+      same rule as `back.rs:258`).
+    - Records `back to 0` (meaning `inside`) in `sent/<n>.about` and `Slip` (`back to app`).
+  - `drip release app.drip AndroidManifest.xml --send [--revert-to-app | --no-revert]`:
+    - By default with `--send` (or opt-in `--with-revert`, see For the owner), for each `Way::Air` group at release `N`, signs a second list `R_N`
+      with `number = N`, `revert_from = N`, `made_for = short_name`, `key = current`, and either the code of `N-1` (what that build ran before `N`,
+      checked with `back::unread`) or `to_app = true` (if no previous OTA release exists or `--revert-to-app` is passed).
+    - `Slip` gains optional lines `revert <list-sha> <signed-sha>` (one per build group). `drip_release::take()` checks: signed by `Signer::First`,
+      `list.revert_from == slip.number`, `list.number == slip.number`, `list.made_for` matches an `air` group of the same slip, `list.files` are
+      either empty (`to_app = true`) or already present on the server (`N-1`'s modules), and `saved_changes` passes against release `N`.
+- **Server activation (`drip-server`):**
+  - `Landed` stores `revert: Vec<Air>` (the pre-signed revert papers, never a key).
+  - New `Change::Revert { channel: String, release: u64 }` (from dashboard button "Bring back phones on release N", `drip channel <ch> --revert`, or
+    from `Change::Bad` when the channel has `--stop-bad` with `--revert-bad` enabled).
+  - When `Revert` is active for release `N`: `.list` stays at `channel.at()` (release `N-1`), and `.next` serves `R_N` with `share = 100`, empty rule.
+    Phones on `<= N-1` ignore `R_N` and read `.list`; phones on `N` match `revert_from == N` and take `R_N` at once. Once release `N+1` lands,
+    `Revert` clears automatically.
+  - Note: if a phone couldn't write `.chance`, `Download::new` still fetches `.next` whenever `running.number > inside.number` (so a phone on `N` can
+    receive `R_N` even without `.chance`, only skipping partial-share draws).
+
+### Order of checks on the phone, and power loss
+
+1. `open()` verifies ECDSA signature before reading any list bytes.
+2. **Revert guard (before `accept`):** if `list.revert_from != 0`:
+   - Must be `Signer::First` (never `Signer::Second`).
+   - Must match `running.number == revert_from`, or `state.next` / `state.tried` has `number == revert_from`.
+   - Must NOT already be `Error::Here` or `Error::Failed`.
+   - If the phone is not on `revert_from`, return `Error::NotTarget` (treated as skip in `.next`, falls through to `.list`).
+3. `accept()` verifies `list.key == state.key`, `list.app == inside.app`, `list.made_for == inside.short_name()`, `lacks(inside, list)` empty, and
+   `saved_changes(running, list)` empty (runs for BOTH `--to-app` and `R_N`!).
+4. If `list.to_app`: `Download` downloads 0 files -> `Releases::finish()`. If `R_N` points to `N-1`'s module, `Releases::take` checks disk first
+   (often `before` already holds `N-1`'s module -> 0 bytes downloaded!).
+5. At `Releases::finish()` for `R_N`: writes `<R_N>.list`, sets `state.next = Some(R_N)`, adds the reverted `N`'s `Id` to `state.failed` (so the
+   server can never re-offer `N`), keeps `state.least >= N`, syncs `state`.
+6. At next `Releases::start`: `load(id)` sees `list.to_app == true` and returns `inside`'s module bytes (checked against `inside.list` at startup,
+   `updates.rs:102`) paired with `list` (so `running.number == list.number`, keeping `state.least` high).
+7. **Power loss:**
+   - Before `state` sync in `finish()`: phone still runs `N`; next look fetches `R_N` again.
+   - After `state` sync, before `shown()`: `R_N` is tried up to 2 times like any release; `saved.hold()` stays active until `shown()`. If `R_N`
+     itself fails twice, phone falls back to `before` or `inside`.
+
+### Who could attack, and which check stops it
+
+- **Compromised server replays `R_10` against a phone on release 11 (or 50) to downgrade it:** stopped by TWO checks: `running.number (11) !=
+  revert_from (10)` AND `list.number (10) < state.least (11)`.
+- **Compromised server serves `R_10` to a phone on release 9:** stopped by `running.number (9) != revert_from (10)`; phone skips `.next` and uses
+  `.list`.
+- **Compromised server serves `R_10` of another app or another build `short_name`:** stopped by `app`, `made_for` and `key` checks in `accept()`.
+- **Compromised server tampers with `to_app` or `revert_from` bits or swaps `R_10` with an older release 2:** stopped by ECDSA signature over the
+  entire `DREL` bytes.
+- **Compromised server activates `R_10` while release 10 is actually healthy:** a server holding `R_10` *can* move phones on 10 back to 9 (that is the
+  delegated capability). It cannot inject code, cannot go further back than 9 (or `inside`), and cannot stop release 11 once shipped.
+- **Stranger sends forged `POST /<app>/counts` to trigger `--stop-bad` + auto-revert:** if `--stop-bad` activates `R_10` automatically, an
+  unauthenticated flood of 5 fake phone IDs forces phones on 10 back to 9 and puts 10 in `state.failed` (blocking resume of 10!). Mitigation: keep
+  auto-revert opt-in (`--revert-bad` separate from `--stop-bad`), or require a human click on the dashboard.
+
+### What is replaced, and `model/` impact
+
+- Replaces `DREL` v3 with v4 (adds `to_app` and `revert_from` before `exports`; no v3 support kept).
+- `model/` and `drip-code`: **untouched** (the inside module was already checked and is unchanged).
+
+### Tests
+
+- `crates/drip-engine/src/release/tests.rs`:
+  - `to_app_list_runs_inside_module_with_zero_downloads_and_advances_least`
+  - `to_app_list_still_checks_saved_types`
+  - `to_app_list_with_files_is_refused` (hostile)
+  - `presigned_revert_moves_phone_from_n_to_n_minus_1_and_marks_n_failed`
+  - `presigned_revert_for_n_is_refused_on_n_plus_1_and_n_minus_1` (hostile)
+  - `presigned_revert_with_second_key_is_refused` (hostile)
+- `crates/drip-release/src/tests.rs`:
+  - `rollback_to_app_warns_about_saved_changes_and_stays_under_1kb`
+  - `slip_rejects_revert_targeting_wrong_release_or_build` (hostile)
+- `crates/drip-server/src/tests.rs`:
+  - `dashboard_and_stop_bad_activate_presigned_revert_without_key`
+- `android/test/UpdateTests.kt`:
+  - `updates: rollback to app runs apk module without file download`
+
+### Cost and dependencies
+
+- **Cost:** ~0.5 KB DEX, ~3 KB `libdrip.so`; 0 ms added at cold start; ~380 lines Rust, ~20 lines Kotlin.
+- **Depends on:** none (item 1 improves the crash signal feeding `--stop-bad`, and item 6 can reuse `R_N` when a preview TTL expires, but both build
+  independently). Touches `drip-engine/src/release/{list,store,download}.rs`, `drip-engine/src/release.rs`, `drip-release/src/{back,slip,lib}.rs`,
+  `drip/src/{rollback,release,send}.rs`, `drip-server/src/{state,keeper,dashboard,guard}.rs`.
+
+### Doubts
+
+- **Auto-revert driven by unauthenticated `counts`:** `docs/counts.md:158` explicitly relies on `--stop-bad` being harmless under forged counts
+  ("only pauses rollout"). Letting `--stop-bad` publish `R_10` automatically breaks that guarantee: 5 forged requests could permanently fail release
+  10 on every phone that received it. Recommendation: `--stop-bad` pauses only; add explicit `--revert-bad` (off by default) and a dashboard button
+  "Bring back phones on release N" behind login + confirmation.
+- **Pre-signing cost with hardware keys (item 4):** Signing an extra revert list per build group at every `drip release --send` doubles the number
+  of signatures (e.g. extra YubiKey touches). Making pre-signed revert a flag (`--with-revert`) or default-on only with non-interactive signers keeps
+  hardware-key ergonomics sane.
+
+---
+
+## 4. Signing outside, encrypted keys by default, and `drip release --refresh`
+
+**For somebody who makes an app.** Keys no longer sit unencrypted on disk: `drip keys` encrypts `.keys/release.pem` and `.keys/second.pem` with a
+passphrase by default, and writes `.keys/release.der` so `--try` and `drip built` need no passphrase. Teams can sign with KMS, a YubiKey/PKCS#11
+token or any wrapper via `DRIP_SIGN_CMD` / `--sign-cmd` with no new crates. `drip release --refresh` re-signs the current module hashes with a fresh
+date so phones can tell "quiet month" from "blocked network".
+
+### What is there today
+
+- `crates/drip-release/src/sign.rs:47-69, 131-142`: `Keys::make()` calls `openssl ecparam -name prime256v1 -genkey -noout -out` — plain unencrypted
+  PEM on disk (`docs/release.md:457`).
+- `crates/drip-release/src/sign.rs:102-115`: `Keys::build_public()` already reads `.keys/release.der` when no private key is present.
+- `crates/drip-release/src/sign.rs:157-161`: `sign()` invokes `openssl dgst -sha256 -sign <private>` directly; no external signer hook exists.
+- `crates/drip/src/server.rs:124-150`: `as_developer()` signs `drip permission 1` with `Keys::signed()`.
+- `crates/drip-release/src/lib.rs:558-566`: `same_content()` returns `Way::Nothing` when code and saved values didn't change, so nothing can re-sign
+  the same hashes with a new `made_at` (`docs/release.md:452`).
+
+### Exact bytes, fields and commands
+
+- **Encrypted keys by default (`drip keys`):**
+  - Replace `generate()` (`sign.rs:131`) with `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -aes-256-cbc -out <path>`
+    (file created with mode `0600` before invoking `openssl`).
+  - Always write `.keys/release.der` beside `.keys/release.pem` (and `.keys/second.der` beside `.keys/second.pem`).
+  - `Keys::first_public()` reads `.keys/release.der` first (falls back to `openssl ec -pubout` only if `.der` is absent), so `--try`, `drip built`,
+    and `drip sync` never prompt for a passphrase.
+  - Passphrase entry for local encrypted PEM: `drip` prompts once on `/dev/tty` (echo off via `stty -echo` + restore guard) per command invocation
+    and feeds the passphrase to `openssl dgst -sha256 -sign <pem> -pass stdin <temp-payload-file>` (payload written in a `0700` temp folder, deleted
+    immediately, zero secrets in argv or env, zero `unsafe`). Only an explicit `drip keys --no-passphrase` creates an unencrypted key (for tests).
+- **External signer (`--sign-cmd <cmd>` / `DRIP_SIGN_CMD`, and `--sign-second-cmd` / `DRIP_SIGN_SECOND_CMD`):**
+  - Replaces `.keys/release.pem` when set; `.keys/release.der` is still required on disk as the pinned public key.
+  - Precedence: `--sign-cmd` flag overrides `DRIP_SIGN_CMD` env var, which overrides local `.keys/release.pem`.
+  - Invocation: `/bin/sh -c <cmd>` with:
+    - `stdin`: exact raw bytes to sign (the `DREL` list, `drip slip 1` text, or `drip permission 1` text).
+    - Environment variables:
+      - `DRIP_SIGN_KIND`: `list` | `revert` | `slip` | `permission`
+      - `DRIP_SIGN_APP`: app id
+      - `DRIP_SIGN_KEY`: `first` | `second`
+      - `DRIP_SIGN_SHA256`: 64-hex lowercase SHA-256 of `stdin` (so AWS/GCP KMS or PKCS#11 wrappers can sign the 32-byte digest directly, bypassing
+        KMS's 4096-byte raw-message cap while `DREL` lists can be up to 256 KB).
+    - `stdout`: raw ASN.1 DER ECDSA-P256-SHA256 signature (`1..=72` bytes).
+    - Non-zero exit or bad length -> hard error with trimmed `stderr`.
+  - **Mandatory post-sign verification:** `drip-release` immediately runs `sign::verify(&pinned_public_der, payload, &sig)` (`sign.rs:164`). Wrong
+    key, raw 64-byte `(r||s)` instead of DER, or corrupted bytes stop the release before anything is written or uploaded.
+  - **Batching note:** `Server::as_developer()` caches the 4-minute `Drip-Key` permission (`crates/drip/src/server.rs:134`), so a single-build
+    `drip release --send` makes 3 signer calls (`permission`, `list`, `slip`) — or 2 if `.keys/login` handles reads/uploads and `--sign-cmd` signs
+    only `list` and `slip`.
+- **`drip release --refresh`:**
+  - `drip release app.drip AndroidManifest.xml --refresh [--send] [--yes] [--try] [--sign-cmd ..]`
+  - Reads the latest sent list per active build group from `release/sent` (does **not** recompile scripts, just like `drip rollback`), keeps the exact
+    same `files`, `features`, `saved`, `gone`, `hosts`, `exports`, `important_at`, `urgent_at`, and `notes`, sets `number = last + 1` and
+    `made_at = now()`, signs, and writes/sends.
+  - Records `refresh of <base_code_number>` in `sent/<n>.about` and `Slip` (`refresh of <n>`), so `History::code_of()` (`back.rs:45`) maps it to
+    `<base>` and `@-1` skips refreshes just like rollbacks.
+  - On phones already running `<base>`: `Releases::take` (`store.rs:436`) sees every module hash is already on disk -> 0 bytes of modules downloaded;
+    the new signed list updates `state.seen = list.made_at`, resetting `Releases::age()`.
+
+### Order of checks on the phone, and power loss
+
+- **Unchanged on the phone.** Phones see ordinary P-256 ECDSA DER signatures and an ordinary `DREL` list with `number = last + 1` and existing module
+  hashes. On `finish()`, `state.seen` updates atomically with `state.next`; on `shown()`, `state.good` advances and `remove_litter()` keeps the same
+  module files. Power loss at any step behaves identically to any release (`docs/release.md:36-50`).
+
+### Who could attack, and which check stops it
+
+- **Attacker with read access to developer disk, backup or dotfile sync:** previously stole unencrypted `.keys/release.pem` and could sign arbitrary
+  apps; now stopped by PKCS#8 AES-256-CBC passphrase (or no private key on disk at all with KMS/YubiKey via `DRIP_SIGN_CMD`).
+- **Misconfigured or hijacked `DRIP_SIGN_CMD` returning another key's signature:** stopped before writing/sending by immediate `sign::verify` against
+  pinned `.keys/release.der` (and `kept.last_key()` in `release/sent`).
+- **Malicious server holding back `--refresh` (freeze attack):** cannot forge a newer `made_at` without the key; phones expose the stale
+  `Releases::age()` so the app or monitoring detects the freeze.
+- **Malicious server replaying an old `--refresh`:** stopped by `state.least` (`id.number < has` rejected).
+
+### What is replaced, and `model/` impact
+
+- Replaces unencrypted `Keys::make()` default in `crates/drip-release/src/sign.rs`. Old `Keys::signed` takes a `Signer` config (external command or
+  local PEM + passphrase provider).
+- `model/` and `drip-code`: **untouched**.
+
+### Tests
+
+- `crates/drip-release/src/tests.rs`:
+  - `external_sign_cmd_signs_list_and_passes_env_and_sha256`
+  - `external_sign_cmd_wrong_key_or_raw_rs_is_refused` (hostile)
+  - `external_sign_cmd_nonzero_exit_writes_nothing` (hostile)
+  - `keys_make_encrypts_pem_and_writes_release_der`
+  - `refresh_reuses_exact_hashes_updates_date_and_skips_in_history`
+- `crates/drip/tests/release.rs`:
+  - `release_try_and_built_work_with_only_release_der`
+  - `release_refresh_needs_no_script_compile_and_zero_phone_file_downloads`
+
+### Cost and dependencies
+
+- **Cost:** 0 bytes in APK; 0 ms at phone cold start; ~280 lines Rust in `drip-release` and `drip`, 0 lines Kotlin, 0 new crates.
+- **Depends on:** nothing. Touches `crates/drip-release/src/{sign,slip,back,lib}.rs`, `crates/drip/src/{cli,release,rollback,server,send}.rs`,
+  `crates/drip-server/src/state.rs` (for `refresh of` in `Slip`).
+
+### Doubts
+
+- **OpenSSL 3 vs macOS LibreSSL differences:** `openssl genpkey ... -aes-256-cbc` uses PBKDF2 in OpenSSL 3 and older EVP_BytesToKey in some LibreSSL
+  builds. We should verify the exact `openssl pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA256` flags on both macOS and Linux CI so keys generated
+  on macOS open cleanly on Linux and vice versa.
+- **Passphrase prompting without a crate:** Reading a passphrase once via `stty -echo` on `/dev/tty` works on Unix/macOS, not Windows (Drip targets
+  macOS/Linux today). Passing `-pass stdin` requires writing the public payload (list/slip, not secret) to a `0700` temp file; that's safe because
+  the payload isn't secret and `verify()` already does this (`sign.rs:164`).
+- **`--refresh` increments the release number:** Every periodic refresh (e.g. weekly) bumps `number` and `version` (`42.3 -> 42.4`) even when no code
+  changed, and causes every phone to restart into "release 42.4" once. If `Download` sees a `refresh` where `list.files == running.files` (and same
+  `saved`/`hosts`/`exports`), updating `state.seen` directly without forcing a `Ready` restart banner (`Weight::Usual`) avoids user-visible churn
+  while still proving liveness.
+
+---
+
+## 5. Small patches (`patches/<from-sha256>/<to-sha256>`)
+
+**For somebody who makes an app.** Updating a 100 KB app after a small edit downloads a patch of a few kilobytes instead of the whole module. Patch
+generation and application take ~150 lines of plain Rust with no crates; if a patch is missing, corrupt or fails SHA-256 against the signed list, the
+phone silently falls back to the whole file.
+
+### What is there today
+
+- `crates/drip-engine/src/release/download.rs:19-21, 273-286`: `Download` only knows `files/<sha256>`.
+- `crates/drip-engine/src/release/store.rs:424-480`: `begun`, `piece`, `whole` stream into `<sha256>.part`, check `is(file, &bytes)` and rename.
+- `crates/drip/src/release.rs:1522` and `crates/drip-server/src/lib.rs:365, 467`: only store and serve `files/<sha256>`.
+
+### Exact bytes, fields and commands
+
+- **Patch format (`crates/drip-engine/src/release/patch.rs`, `#![forbid(unsafe_code)]`, ~150 lines total for make + apply):**
+  - Header (73 bytes):
+    - `DPAT` (4 B)
+    - `version: u8 = 1` (1 B)
+    - `from: [u8; 32]` (SHA-256 of base file)
+    - `to: [u8; 32]` (SHA-256 of expected output file)
+    - `to_size: u32` little-endian (`<= MAX_FILE`, must equal `file.size` from the signed `List`)
+  - Body: sequence of commands until EOF:
+    - `0x00` `off: u32` `len: u32` — **Copy** `base[off..off + len]` (`len > 0`, `off.checked_add(len) <= base.len()`,
+      `out.len().checked_add(len) <= to_size`).
+    - `0x01` `len: u32` `[u8; len]` — **Insert** `len` literal bytes (`len > 0`, `pos.checked_add(len) <= patch.len()`,
+      `out.len().checked_add(len) <= to_size`).
+  - Trailer check: at EOF, `out.len() == to_size` and `sha256(&out) == to`. Any violation returns `Err`.
+- **Generator (`patch::make(base: &[u8], target: &[u8]) -> Vec<u8>`):**
+  - Fixed-window (16-byte) hash index over `base` (single-slot table of 65,536 `u32` offsets -> 256 KB, O(n) time), greedy forward match extension
+    emitting `Copy` (for matches >= 16 bytes) and `Insert` (merging consecutive literals).
+  - Keep a patch only when `gzip(patch).len() < gzip(target).len() * 70 / 100` (and `patch.len() < target.len()`), so useless patches are never
+    written or served.
+- **Paths & where patches are made:**
+  - Path: `patches/<from-sha256>/<to-sha256>` (and `.gz` under item 2). Immutable: `Cache-Control: public, max-age=31536000, immutable`.
+  - Depth-2 route on `drip-server`: `GET/HEAD /patches/<from>/<to>` (both validated with `Name::read`).
+  - Generated for the last `K = 5` distinct module hashes of each build group (plus `inside`'s module):
+    - By `drip release` into `release/server/patches/<from>/<to>` (for static buckets / plain servers).
+    - By `drip-server` in `Keeper::show` / `take` from already-stored `files/<from>` and `files/<to>` (so developers don't upload patches over the
+      network — the server builds them deterministically from its own `files/`).
+
+### Order of checks on the phone, and power loss
+
+1. Signed `List` is already verified by ECDSA. `Download::next_file` picks missing `file = (to, to_size)`.
+2. Candidate base `from`: if `releases.begun(file) == 0` (no partial full-file download already on disk) and `running` has a verified file `from`
+   (loaded from disk or `inside` module) with `from != to`:
+   - Ask for `Want { path: "patches/<from>/<to>", from: 0, most: min(to_size, MAX_FILE), spare: true }` (also supports `.gz` from item 2).
+3. Patch streams into `<to>.patch` (capped at `to_size` bytes).
+   - On 404/403 or network cut: remove `<to>.patch`, immediately ask for whole `files/<to>` (`spare: false`).
+4. When patch download ends:
+   - Verify header `from == from_name`, `to == file.name`, `to_size == file.size <= MAX_FILE`.
+   - Load `base` bytes and verify `sha256(base) == from_name`.
+   - Run `patch::apply(base, patch_bytes, file.size)` -> bounded output `Vec` (`<= file.size`).
+   - **Verify `out.len() == file.size && sha256(&out) == file.name` against the signed `List`.**
+   - On ANY failure: delete `<to>.patch`, do NOT fail the look — fall back immediately to whole `files/<to>`!
+   - On success: `write_whole(&file.name.to_string(), &out)` (`.new` -> sync -> rename), delete `<to>.patch`, continue to `finish()`.
+5. **Power loss:**
+   - During patch download or `apply()`: `<to>.patch` is ignored at startup and cleaned by `remove_litter()`. Base file `from` is never modified.
+   - During `write_whole`: atomic `.new` rename; `state` has not changed yet.
+
+### Who could attack, and which check stops it
+
+- **Network or compromised server alters unsigned patch bytes to inject code:** stopped by `sha256(&out) == file.name` against the ECDSA-signed
+  `List`.
+- **Hostile patch tries OOM / decompression bomb (`to_size = 4 GB` or repeated `Copy` of 4 MB):** stopped because download is capped at `file.size`,
+  `to_size` must equal `file.size <= MAX_FILE`, and every `Copy`/`Insert` checks `out.len().checked_add(len) <= to_size`.
+- **Hostile patch uses integer overflow (`off = u32::MAX, len = 10`):** stopped by `checked_add` and safe slice bounds (`#![forbid(unsafe_code)]`).
+- **Hostile server serves corrupt patches to block updates:** stopped because a single failed patch falls straight back to `files/<to>` within the
+  same look.
+
+### What is replaced, and `model/` impact
+
+- Nothing is replaced; patches are a strictly additive transport optimization under `files/`.
+- `model/` and `drip-code`: **untouched** (reconstructed module bytes are byte-for-byte identical to the signed module, then checked by
+  `drip_code::check` as always).
+
+### Tests
+
+- `crates/drip-engine/src/release/patch.rs`:
+  - `patch_roundtrip_on_small_edits_and_real_compiled_modules`
+  - `patch_rejects_wrong_hash_bad_magic_and_trailing_bytes` (hostile)
+  - `patch_rejects_oob_copy_overflow_and_size_bomb` (hostile)
+  - `random_corrupted_patches_never_panic_or_exceed_cap` (hostile fuzz)
+- `crates/drip-engine/src/release/download.rs`:
+  - `download_applies_patch_and_falls_back_to_whole_file_on_404_or_corrupt_patch`
+- `crates/drip-server/src/tests.rs`:
+  - `server_builds_and_serves_immutable_patches_for_last_five_releases`
+- `android/test/UpdateTests.kt`:
+  - `updates: patch updates app in fewer bytes and falls back when damaged`
+
+### Cost and dependencies
+
+- **Cost:** 0 bytes DEX, ~4 KB `libdrip.so`; 0 ms at cold start (~1–2 ms during background download to apply a 124 KB patch); ~250 lines Rust,
+  ~10 lines Kotlin.
+- **Depends on:** item 2 recommended (so patches can also be served `.gz` on static buckets), though standalone works over `Accept-Encoding: gzip`.
+  Touches `drip-engine/src/release/{patch,download,store}.rs`, `drip-server/src/{lib,keeper,bucket}.rs`, `drip/src/release.rs`.
+
+### Doubts
+
+- **Real savings on Drip bytecode:** Drip modules are already small (27–124 kB plain, ~9–40 kB gzipped; `docs/release.md:504`). If an edit inserts
+  one string in the text pool or shifts function indices, 2-byte/4-byte indices throughout the bytecode can shift by +1, hurting a plain
+  `Copy`/`Insert` diff compared to a pointer-aware diff (bsdiff). **Measure before keeping:** run `patch::make` + `gzip` on 10 real one-function
+  edits of `samples/weather` (124 kB) and Mate; if median `gzip(patch)` isn't at least 40% smaller than `gzip(whole)`, defer item 5 until apps grow
+  into the megabyte range.
+
+---
+
+## 6. Channels for a preview, `drip preview` with link and QR, and local `group`
+
+**For somebody who makes an app.** `drip preview app.drip AndroidManifest.xml login-fix --ttl 14d` pushes a build to a self-expiring channel
+`preview/login-fix` and prints a link and a terminal QR code for testers; after 14 days the server ends the channel and phones return to `main`.
+An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group qa"` targets testers without sending any tag to the server.
+
+### What is there today
+
+- `crates/drip-server/src/state.rs:209-212`, `android/engine/Channels.kt:87-88`: `is_channel()` allows only `[a-z0-9][a-z0-9-]{0,29}` — **no `/`**!
+- `crates/drip-server/src/lib.rs:375`, `crates/drip-server/src/keeper.rs:391`: routes expect 4 segments (`/[app]/[channel]/[short]/[list]`) and
+  `list_deep(app, 2)`.
+- `crates/drip-server/src/counts.rs:197`, `counts/disk.rs:109`: `counts` validates `channel` with `is_channel()` and max length `30`.
+- `docs/server.md:284`: ordinary channels can never be removed.
+- `crates/drip-engine/src/release/rule.rs:17-60`: `Facts` has 5 fields (`android`, `language`, `cpu`, `maker`, `model`); `parse_wire()`
+  (`rule.rs:280`) already treats unknown rule words as `Clause::Unknown` ("not me").
+- `android/engine/Channels.kt:56-65`, `crates/drip-android/src/updates.rs:330`: passes 8 newline-separated lines from Kotlin to Rust.
+- `crates/drip/Cargo.toml:33`: `qrcode` is a `[dev-dependency]` only (for testing the camera scanner), not a normal dependency.
+
+### Exact bytes, fields and commands
+
+- **Preview channel names & TTL:**
+  - `is_channel(name)` allows either a regular name `[a-z0-9][a-z0-9-]{0,29}` OR `preview/<slug>` where `<slug>` matches `[a-z0-9][a-z0-9-]{0,29}`
+    (max 38 bytes; bump `counts/disk.rs:109` channel cap from `30` to `40`).
+  - `Updates(...)` constructor (`android/engine/Updates.kt:47`) **refuses** `preview/` as the build's `own` channel — previews can only be joined.
+  - `Channel` (`crates/drip-server/src/state.rs:571`) gains `expires_at: Option<u64>`.
+  - New `Change` variants in `crates/drip-server/src/state.rs:226`:
+    - `Change::Preview { name: String, expires_at: u64 }` (TTL from `1h` to `90d`, default `14d`; updates `expires_at` if channel exists).
+    - `Change::Expire(String)` (written by `Keeper::tick()` as `PLAN = "the plan"` once `now >= expires_at`; removes channel from `state.channels`,
+      so `Keeper::show()` deletes `<app>/preview/<slug>/*`).
+  - HTTP routing (`crates/drip-server/src/lib.rs:375`): add 5-segment match `([app, "preview", slug, short_name, list], _)` and clean
+    `list_deep(&format!("{app}/preview"), 2)` in `Keeper::show()`.
+  - Expired preview response: `drip-server` returns `410 Gone` for `/<app>/preview/<slug>/<short>/<turn>.list` when `preview/<slug>` was expired in
+    the log (or `404` on static buckets).
+  - **Phone return to `main`:** when `joined` starts with `preview/` and its `.list` returns `410 Gone` (or `404` while `own` returns `200`),
+    `Server.kt` clears `joined` back to `null` (`main`) and deletes `releases.channel`.
+- **`drip preview` command and QR code:**
+  - `drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--yes] [--try] [--note ..]`:
+    - Creates/renews `preview/<slug>` with `--ttl` (requires login), compiles and signs the release, sends it directly to `preview/<slug>` (never
+      `main`), and prints:
+      - Join URL: `https://<server>/<app>/preview/<slug>` (plain HTML landing page on `drip-server` with an Android intent/App Link
+        `drip-preview://<app>/<slug>` and manual join instructions; no JS).
+      - Terminal QR code rendered with Unicode half-blocks (`▀`, `▄`, `█`, ` `) via a ~160-line plain-Rust Version 1–6 Byte-mode EC-L encoder
+        in `crates/drip/src/qr.rs` (0 new crates, verified in tests against the existing `[dev-dependencies]` `qrcode` crate!).
+  - `drip channel app.drip preview/<slug> --add --ttl 14d` also works directly.
+- **Local `group` (`Updates.set_group` + `--for "group ..."`):**
+  - `language.drip:1680-1697` (`effect Updates`, no new syntax):
+    - `group() -> text?` — returns current local group (`nil` if none).
+    - `set_group(name: text?) -> nil` (Drip has no arity overloading, so `group` + `set_group` mirrors `channel` + `join`; see For the owner).
+  - Name rule: `[a-z0-9][a-z0-9-]{0,29}`, case-insensitive normalized to lowercase; invalid name is ignored and logged to `told`.
+  - Storage: `noBackupFilesDir/releases.group` (`AtomicFile` in `Channels.kt`, persisted only at `settles()` after `shown()`, just like
+    `releases.channel`!).
+  - Wire to Rust: `Channels.lines()` grows from 8 lines to **9 lines** (9th line is `group`); `updates::channels()` reads 9 lines; `Facts` gains
+    `group: String`; `Fact::ALL` adds `Fact::Group` (`"group"`), matching exact lowercase string (supports multiple values: `group qa staff`).
+  - Changing group triggers a rate-limited look (sharing `last.changed` 1-minute cooldown with `join`) and clears cached `.next` ETags (item 2).
+
+### Order of checks on the phone, and power loss
+
+1. Script calls `Updates.set_group("qa")` (or `Updates.join("preview/login-fix")` from a preview link handler).
+2. In memory `Channels` updates `group` / `joined`; if `!isNew`, writes `releases.group` / `releases.channel` atomically via `AtomicFile`. If
+   `isNew`, holds in memory until `Releases::shown()` -> `Server.settles()`.
+3. Next look passes the 9-line `Facts` to Rust. `Download` checks `preview/<slug>` (`.next`, `.list`) and then `own` (`main`'s `.next`, `.list`).
+4. For any `.next`, `Rule::parse_wire` evaluates `group` locally before ECDSA verify. `group` never leaves the phone in any header or URL.
+5. **Power loss:** `AtomicFile` guarantees old or new `releases.group` / `releases.channel`; if a new release crashes before `shown()`, neither file
+   was written, so the phone reverts cleanly.
+
+### Who could attack, and which check stops it
+
+- **Broken or malicious script looping `Updates.set_group` / `Updates.join`:** rate-limited to 1 look per minute (`Server.kt:251`); `own` (`main`)
+  is always polled too so no script can strand a phone on a dead preview channel; unshown releases never persist channel or group.
+- **Someone scanning or guessing a preview QR/URL:** `preview/<slug>` is public like `beta`, holds no secrets, and expires automatically at `--ttl`.
+  Signed with the app key, so nobody can upload to a preview channel without the signing key and a server login.
+- **Hostile server dropping `--for "group qa"` from `.next`:** `.next` is unsigned (same as today), so the server can widen a signed release to
+  other phones on that channel, never forge code or downgrade. Note: fetching a module file unique to `group qa` still reveals to the server that
+  the phone matched `group qa` (same privacy limit documented in `docs/release.md:478`).
+
+### What is replaced, and `model/` impact
+
+- Replaces the 8-line `Channels.lines` contract with 9 lines across `Channels.kt` and `updates.rs:330` (both compiled together, no legacy 8-line
+  branch kept).
+- `model/` and `drip-code`: **untouched**. `Updates.set_group` / `Updates.group` are built-in effects, checked by `lacks()` for older builds.
+
+### Tests
+
+- `crates/drip-engine/src/release/rule_cases.txt` & `crates/drip-server/src/tests.rs`:
+  - `shared_table_of_rules_on_server_and_phone` (extended with `group qa`, `group qa staff`, invalid group names)
+- `crates/drip-server/src/tests.rs`:
+  - `preview_channel_expires_at_ttl_and_returns_410`
+  - `preview_channel_refuses_path_traversal_and_nested_slashes` (hostile)
+- `crates/drip/src/qr.rs`:
+  - `qr_encoder_matches_dev_qrcode_crate_for_preview_urls`
+- `crates/drip-android/src/updates.rs`:
+  - `channels_come_as_nine_lines_with_local_group`
+- `android/test/UpdateTests.kt`:
+  - `updates: expired preview channel returns phone to main`
+  - `updates: local group matches rule without leaving phone and rolls back if unshown` (hostile)
+
+### Cost and dependencies
+
+- **Cost:** ~1.5 KB DEX (`Channels.kt`, `Server.kt`, `Engine.kt`), ~1 KB `libdrip.so`; 0 ms at cold start; ~420 lines Rust (including ~160 lines QR
+  encoder in `drip`), ~80 lines Kotlin, 0 new crates.
+- **Depends on:** item 2 (if ETags are built, `group` goes into `context_hash`); item 3 (optional: attaching a pre-signed revert `R_N` lets expired
+  previews pull testers back to `main` immediately). Touches `drip-engine/src/release/rule*`, `drip-android/src/updates.rs`, `android/engine/`,
+  `drip-server/src/{state,keeper,lib,counts,dashboard,words}.rs`, `drip/src/{cli,channel,qr}.rs`.
+
+### Doubts
+
+- **Global release numbers and `saved` pollution from abandoned previews (largest design snag here!):** Today, release numbers are global per app and
+  `drip release` checks `saved` types against every release in `release/sent` (`drip-release/src/lib.rs:160`). If a developer runs `drip preview` for
+  an experimental PR (release 11) and later abandons that PR:
+  1. Testers who installed preview 11 have `state.least = 11` and stay on preview 11 even after `preview/<slug>` expires, until `main` ships release
+     12 (unless item 3's pre-signed revert `R_11` is served during a grace window before channel deletion!).
+  2. Any new `saved` value added in preview 11 enters `release/sent` and would trigger "saved `foo` is gone" errors on `main`!
+  - **Fix:** `drip preview` should **refuse** any `saved` schema additions/changes unless `--allow-saved` is passed, AND when item 3 is present,
+    auto-attach a pre-signed revert list `R_N` that `drip-server` serves for 7 days after `expires_at` before deleting the preview channel.
+
+---
+
+## 7. `drip-server prune`, `drip release --diff`, and per-release phone counts
+
+**For somebody who makes an app.** `drip-server prune --keep N --older-than D` reclaims old module and patch storage safely across all apps while
+never touching logs, papers or anything reachable by channels, `.next`, builds or rollback windows. `drip release --diff` shows source, size,
+capability and saved-value changes before signing. `/dashboard/<app>/counts` (and `drip counts`) shows how many phones are on each release in plain
+server-rendered HTML.
+
+### What is there today
+
+- `crates/drip-server/src/main.rs:8-13`: only `new`, `login`, `logout`, `check`, `run` — no `prune`.
+- `crates/drip-server/src/store.rs:14-44`: `Store` has `read`, `create`, `replace`, `remove`, `list`, `list_deep`, no file age/mtime helper.
+- `crates/drip/src/sync.rs:127-200`: `modules()` downloads every module of every release in `release/sent`, and `give_back()` re-uploads every
+  module missing from the server — pruning without updating `sync` would break `drip sync`!
+- `crates/drip/src/release.rs:307-332`: `drip release --try` prints counts only, no diff. `crates/drip/src/rollback.rs:194-212` already decodes
+  embedded sources from `sent/<n>-<short>.lines`.
+- `crates/drip-server/src/counts.rs:128-135` & `counts/disk.rs:41-55`: **`Day.people: BTreeMap<u64, Sketch>` is already collected and persisted per
+  release!**
+- `crates/drip-server/src/counts/report.rs:73-112`: `Report::add()` currently folds `day.people.values()` into daily/monthly totals and drops the
+  per-release `Sketch`, so `dashboard/counts.rs:25-41` shows starts/bugs/memory per release but no phone count per release!
+
+### Exact bytes, fields and commands
+
+- **`drip-server prune <folder> --keep N --older-than D [--try] [--yes]`:**
+  - Defaults: `--keep 10` (must be `>= 1`), `--older-than 30d` (must be `>= 1d`, parsed by `state::span()`).
+  - Add `Store::modified(&self, path: &str) -> io::Result<Option<u64>>` (filesystem mtime in `Folder`, `<LastModified>` in `Bucket::names()`).
+  - **Pin set (computed across ALL apps in `apps/` before deleting anything, because `files/` and `patches/` are shared!):**
+    1. Every module hash referenced by any list in `state.shown()` (all channels' `.list` and `.next`, including active reverts).
+    2. Every module hash referenced by any `channel.waiting` (`--at`) release.
+    3. Every module hash referenced by every `slip.build` (all app builds recorded in `slips`, matching `release/builds`!).
+    4. Every module hash referenced by the newest `N` distinct code releases of each app (`--keep N`, counting rollback windows) OR any release with
+       `slip.at >= now - D`.
+    5. Every `air_assets` hash (item 8) referenced by any pinned release above.
+  - **What may be deleted:**
+    - `files/<sha256>` and `files/<sha256>.gz` NOT in the pin set AND whose `modified` age is `>= max(D, 1h)` (the 1-hour floor guarantees an
+      in-flight `drip release --send` uploading parts before its slip lands is never deleted!).
+    - `patches/<from>/<to>` (and `.gz`) where `<to>` is not among the newest `N` releases or either `<from>`/`<to>` is unpinned, and age `>= 1h`.
+  - **Never deleted:** `apps/<id>/log/*`, `apps/<id>/state`, `apps/<id>/papers/*`, `sessions/*`, `counts/*`, `damaged/*`.
+  - **Coordination with `drip sync` (`crates/drip/src/sync.rs:127-200`):**
+    - Handle HTTP 404 in `sync::modules()` for releases older than `keep`: print `"Skipped X pruned old modules"` instead of failing `drip sync`, and
+      in `give_back()` only re-upload modules for releases reachable by channels or the newest `keep` (or when `--restore` is passed).
+  - `--try` lists exact counts and total bytes that would be freed and changes nothing.
+- **`drip release app.drip AndroidManifest.xml --diff [--full]`:**
+  - Read-only (no key, no server needed; works standalone like `--try` or alongside normal `drip release` before the confirmation prompt).
+  - For each `Way::Air` group, compares the planned `Release` against `prev = runs(build, &kept.sent)`:
+    - Source files added / removed / changed with `+added -removed` line counts (from `sent/<prev>-<short>.lines` via `Lines::decode`; `--diff --full`
+      prints a compact unified diff using a ~60-line LCS/Myers diff in plain Rust, no new crate).
+    - Module size delta: plain bytes, `.gz` bytes (item 2), and patch bytes from `prev` (item 5).
+    - Added/removed `features`, `hosts`, `permissions`, `saved`, `gone`, `exports` (switches defaults), and `air_assets` (item 8).
+    - Changed env fingerprints (`check_env_changes`, `release.rs:1729`), weight and notes.
+- **Per-release phone counts on `/dashboard/<app>/counts` (and `drip counts`):**
+  - In `crates/drip-server/src/counts/report.rs`:
+    - Add `release_people: BTreeMap<u64, Sketch>` (joined across all retained days for each release) and `recent_people: BTreeMap<u64, Sketch>`
+      (last reported UTC day, plus `day_releases: BTreeMap<String, BTreeMap<u64, u64>>` for the last 14 UTC days).
+    - Expose `phones` (last day and total) and `%` share of last-day reporting phones per release in `Report::rows()` and `Report::text()`.
+  - In `crates/drip-server/src/dashboard/counts.rs`:
+    - Add a **Phones** column to the **Releases** table showing `"about 1,240 phones (62% today, 1,890 total)"` with an accessible server-rendered
+      inline `<svg class="bar">` (same CSP-safe pattern as `dashboard.rs:787`, zero JS).
+    - Add a **Releases by day (last 14 days)** section with a server-rendered stacked `<svg>` chart and HTML table beneath it, noting plainly that a
+      phone which updates during a day counts in both releases for that day.
+
+### Order of checks on the phone, and power loss
+
+- None of item 7 runs on the phone (`0` phone changes).
+- On the server, `drip-server prune` is crash-safe: it computes the complete pin set across all apps first, checks `modified` age before each
+  `store.remove()`, and never touches `log/` or `papers/`. If killed midway, re-running `prune` finishes removing remaining unpinned files; if an
+  error occurs reading any app's book or papers, `prune` aborts **before** deleting any file!
+
+### Security and `model/` impact
+
+- **Partial app failure during `prune`:** if any app in `apps/` is damaged or unreadable, `prune` MUST abort without deleting anything so shared
+  `files/<sha256>` belonging to that app are never lost.
+- **HTML escaping on `/dashboard/<app>/counts`:** all values go through `Page::text` / `put!()` (`dashboard.rs:48-84`) under existing strict CSP
+  (`default-src 'none'; style-src 'self'`, `dashboard.rs:37`).
+- **What is replaced:** `Report::add()` keeps `release_people` instead of discarding per-release `day.people` keys.
+- **`model/` and `drip-code`:** untouched.
+
+### Tests
+
+- `crates/drip-server/src/tests.rs`:
+  - `prune_keeps_channels_next_waiting_builds_and_window_and_never_touches_log_or_papers`
+  - `prune_respects_shared_files_across_two_apps_and_aborts_on_damaged_app` (hostile)
+  - `prune_spares_recent_unreferenced_uploads_inside_grace_window` (hostile)
+- `crates/drip-server/src/tests/dashboard.rs`:
+  - `counts_page_shows_per_release_phones_share_and_14_day_table`
+- `crates/drip/tests/release.rs`:
+  - `release_diff_shows_sources_sizes_features_and_saved_changes`
+  - `sync_handles_pruned_old_modules_without_failing`
+
+### Cost and dependencies
+
+- **Cost:** 0 bytes in APK; 0 ms at phone cold start; ~480 lines Rust (`prune` ~200, `--diff` ~180, counts report/HTML ~100), 0 lines Kotlin, 0 new
+  crates.
+- **Depends on:** nothing (if items 2, 3, 5, 8 land later, each adds 5–10 lines to `prune`'s pin set and `--diff`'s size line). Touches
+  `drip-server/src/{main,store,bucket,counts/report,dashboard/counts}.rs`, `drip/src/{cli,release,sync}.rs`.
+
+### Doubts
+
+- **Knowing which builds are still in `release/builds`:** The server sees every build ever shipped in `slips`, not when a developer deletes build 1
+  from `release/builds` in git. Pinning every `slip.build` forever is safe (each build's inside module is ~50–120 KB), and an optional
+  `--drop-builds-older-than` can wait until a real server has hundreds of store builds.
+- **Multi-day phone counts per release:** Summing a release's `Sketch` across 90 days counts every phone that *ever* ran release 8 in the last 90
+  days, which makes old releases look bigger than they are *today*. Showing **last reported UTC day** prominently beside **all retained days**
+  prevents misreading old releases as still active.
+
+---
+
+## 8. Large files on demand (`air_assets`)
+
+**For somebody who makes an app.** Large pictures opted into `air_assets` ship over the air without a store build and without slowing down updates
+or cold starts: they download only when a screen needs them, are checked by SHA-256 on arrival and again before first decode in each process, and
+never get hashed at startup. App fonts, UI icons and sounds always stay inside the APK.
+
+### What is there today
+
+- `docs/release.md:254-272`, `crates/drip/src/assets.rs:10-25`: all `fonts/*.ttf`, `pictures/*`, `icons/*.png` and `sounds/*` live in the APK's
+  `assets/` folder and are recorded as `Kind::Asset` features (`drip-engine/src/release/list.rs:105`) and hashed into `builds/<n>.native` (`assets`).
+- `android/renderer/ImagePart.kt:207-212`: `Pictures.load()` reads from `File(source)` if `source` starts with `/`, else `context.assets.open`.
+- `android/renderer/Texts.kt:272-286`: `Texts.face()` reads `fonts/<name>.ttf` from `context.assets`.
+- `crates/drip/src/built.rs:124-160`: checks that APK assets match `Kind::Asset` features.
+
+### Exact bytes, fields and commands
+
+- **Opt-in without new language syntax:**
+  - New file `release/air_assets` (beside `release/gone` and `release/settings`, tracked in git; see [For the owner](#for-the-owner) for the
+    alternative `app.drip` setting):
+    ```text
+    limit 16 MB
+    pictures/hero.webp
+    pictures/onboarding/step1.webp
+    ```
+  - Rules enforced by `drip check` / `drip release`:
+    - Only paths under `pictures/` are allowed (`fonts/`, `icons/` and `sounds/` are **refused** with a clear error: they stay in the APK).
+    - No `..`, no leading `/`, no hidden segments, no duplicates.
+    - Hard ceilings: at most `64` entries, `4 MB` per file, `32 MB` total (`limit` defaults to `16 MB`, max `32 MB`).
+    - Files listed in `release/air_assets` are **excluded** from `Kind::Asset` and from `builds/<n>.native` `"assets"` hash (and from `drip built`'s
+      APK asset check!), and instead require engine capability `Kind::Engine("air_assets")` (so older APKs without the on-demand fetcher keep waiting
+      for a store build unless guarded with `if has picture("..")`).
+- **`List` additions** (`crates/drip-engine/src/release/list.rs`, same `DREL` v4 as item 3):
+  - Add `air_assets: BTreeMap<String, File>` (sorted by path: `path: text`, `sha256: [u8; 32]`, `size: u32`) right after `files` (or after `notes`).
+  - Kept strictly **separate** from `list.files` so `Releases::start` never hashes them and `Download` never fetches them eagerly.
+  - `List::short_name()` does NOT include `air_assets` (only `Kind::Engine("air_assets")` in `features` affects `short_name`).
+- **Server storage:**
+  - Stored in the existing content-addressed `files/<sha256>` store (uploaded in `drip release --send` as `Part::File`, copied to
+    `release/server/files/<sha256>` for static hosts). No new server route needed; `drip-server prune` (item 7) includes `list.air_assets` in its pin
+    set.
+- **Phone storage & runtime (`android/engine/AirAssets.kt` + `ImagePart.kt`):**
+  - Cache folder: `noBackupFilesDir/air_assets/<sha256>` (separate from `releases/`).
+  - At `Engine` start (`Say::Release` or a new `Say::AirAssets` message sent once when `air_assets` is non-empty): Rust sends the verified
+    `path -> (sha256, size)` table of the running release to Kotlin (0 bytes sent for apps with no `air_assets`).
+  - In `Pictures.get(source, size, done)` (`android/renderer/ImagePart.kt:179-193`):
+    - If `source` is in the running release's `air_assets` map -> delegate to `AirAssets.fetch(sha256, size)` on a background worker thread, then
+      decode the verified local file and call `done(decoded)` on the main thread.
+    - If `source` is NOT in `air_assets` -> existing `context.assets` / `/` path unchanged.
+  - Eviction: after `Releases::shown()` succeeds, a background pass deletes files in `noBackupFilesDir/air_assets/` whose hash is not referenced by
+    `good`, `before`, `tried` or `next` (and if total exceeds the app's cap, evicts oldest-accessed non-active files).
+
+### Order of checks on the phone, and power loss
+
+1. **Cold start (`Releases::start`):** verifies `List` signature and hashes ONLY `list.files` (bytecode modules). **`air_assets` are never opened or
+   hashed at cold start.**
+2. **First decode of `source` in a process (`AirAssets.fetch`):**
+   - Look up `(sha256, size)` from the running release's signed `List`.
+   - If `sha256` is already in this process's `verified: ConcurrentHashMap<String, Boolean>` set and the file exists -> decode directly.
+   - Else if `air_assets/<sha256>` exists on disk -> stream and check `length == size && sha256(bytes) == sha256` **before decoding**. If valid,
+     insert into `verified` and decode. If corrupted/truncated, delete file and fall through to step 3.
+3. **Download on miss (coalesced per `sha256`):**
+   - `GET <server>/files/<sha256>` (HTTPS only, `User-Agent: drip`, no redirects, 15 s timeout, cap at `size` bytes, `Range` resume via `.part` if
+     interrupted).
+   - Write to `<sha256>.new`, verify `length == size && sha256(bytes) == sha256` **on arrival**, `fsync`, rename to `<sha256>`, mark `verified`,
+     decode, and draw.
+   - On network error or hash mismatch: delete `.new`, return `null` to `ImagePart` (shows empty/fallback without crashing; retries on
+     `News::Online` or next screen visit).
+4. **Power loss:**
+   - During download: `.part` or `.new` left behind; final `<sha256>` never exists until full hash check + `fsync` + rename.
+   - After rename: next cold start skips hashing; first decode in the new process re-verifies SHA-256 before passing bytes to Android's image decoder.
+
+### Security and `model/` impact
+
+- **Tampered network or disk image targeting Android's `BitmapFactory`/`ImageDecoder` (native C++ decoders):** stopped by mandatory SHA-256 check on
+  arrival AND again before first decode in each process against the ECDSA-signed `List`.
+- **Oversized asset filling disk or RAM:** bounded by signed `size <= 4 MB`, `32 MB` total cap in `List::decode`, and `ImagePart`'s existing
+  subsampling (`sample()` at `ImagePart.kt:229`).
+- **Path traversal (`pictures/../../secret`):** rejected by `assets::is_valid_name` in `List::decode` and by addressing disk files strictly by 64-hex
+  `<sha256>`.
+- **What is replaced:** `DREL` `List` gains `air_assets`; no older format kept.
+- **`model/` and `drip-code`:** **untouched** (only adds one `Can` capability `"air_assets"` for `Kind::Engine`).
+
+### Tests
+
+- `crates/drip-engine/src/release/list.rs`:
+  - `air_assets_roundtrip_and_refuses_fonts_icons_sounds_and_traversal` (hostile)
+  - `air_assets_enforces_count_file_and_total_size_caps` (hostile)
+- `crates/drip-engine/src/release/tests.rs`:
+  - `cold_start_never_reads_or_hashes_air_assets`
+- `crates/drip/tests/release.rs`:
+  - `air_assets_ship_over_the_air_without_store_build_and_old_apk_waits`
+- `android/test/UpdateTests.kt`:
+  - `updates: air asset downloads on demand, verifies on first decode, and redownloads if damaged on disk` (hostile)
+
+### Cost and dependencies
+
+- **Cost:** ~3 KB DEX (`AirAssets.kt`, `ImagePart.kt`, `Engine.kt`), ~1.5 KB `libdrip.so`; **0 ms at cold start** (1–4 ms SHA-256 once per image on
+  first decode); ~220 lines Rust, ~210 lines Kotlin, 0 new crates.
+- **Depends on:** item 3 (shares the `DREL` v4 update so `List` changes once) and item 7 (`prune` pins `air_assets`). Touches
+  `drip-engine/src/release/list.rs`, `drip/src/{assets,release,built}.rs`, `drip-android/src/{updates,values}.rs`,
+  `android/engine/{Engine,AirAssets}.kt`, `android/renderer/ImagePart.kt`.
+
+### Doubts
+
+- **Offline blanks after an update:** Because `air_assets` are not downloaded eagerly with the update, a user who updates on Wi-Fi and later opens a
+  screen offline sees blank placeholders for any new `air_assets` picture not yet visited. An optional `Updates.prefetch_assets()` or keeping
+  critical onboarding art in the APK is needed to avoid surprise blanks.
+- **Overlap with `plugins/pictures.drip`:** Apps can already fetch large media over HTTP with the `pictures` plugin. `air_assets` is only worth the
+  engine surface if apps actually want release-pinned, signed, rollback-safe large illustrations rather than normal CDN URLs.
+
+---
+
+## Shorter sketches for later (C, A, B, D)
+
+### C. Clean up what a bad release saved
+
+**The hole (`docs/release.md:438`).** `Saved::hold()` (`crates/drip-engine/src/saved.rs:166`, `crates/drip-android/src/engine.rs:306`) only delays
+disk writes until `shown()`. Once a release passes its first screen, anything it writes goes straight into `filesDir/saved` and
+`noBackupFilesDir/device-*` (`saved/files.rs:13-15`). If that release later crashes 3 times (or 5 times under item 1) or is rolled back, corrupt
+values it wrote stay on disk. Restoring an entire pre-update copy of `saved` would throw away legitimate user work made since the update
+(`docs/release.md:134`).
+
+**How it could work.** Keep a compact pre-update copy of `saved` + `device-*` (`saved.prev.<n>`, bounded to the app's `saved` cap) taken right before
+`Releases::shown()` promotes release `N`, and tag each written record in `saved/format.rs` with the `release_number: u64` that wrote it. A signed
+repair release (or `drip rollback --reset <name>`) can list specific `reset` keys in `List`: on load, any listed key whose last writer was in the
+bad release range is restored from `saved.prev` (or reset to its initial value if newly created), leaving every other user edit intact. For automatic
+crash-rollback before `Updates.ready()`, `saved.hold()` already prevents bad writes from touching disk.
+
+**Still to decide:**
+- Should automatic crash-rollback ever revert user data without a signed `reset` list from the developer, or only on an explicit repair release?
+- How much extra disk budget is acceptable for `saved.prev` on low-storage phones (doubling up to 32 MB)?
+- Should `reset` live in `release/reset` (no syntax) or be passed as `--reset app.cart` on `drip rollback` / `drip release`?
+
+### A. Send only the safe part of a change
+
+**The gap (`docs/later.md:746`).** In `crates/drip-release/src/lib.rs:171-215`, `plan()` compiles the whole working tree for each capability group.
+If a commit fixes a parser bug and also adds a camera scanner without `if has Camera.scan`, older builds without the camera plugin get `Way::Store`
+and miss the parser fix too.
+
+**How it could work.** Today every release ships one merged module (`crates/drip-android/src/updates.rs:158`), and `release/sent/<n>-<short>.lines`
+already preserves the full source files of the previous release. When a build group hits `Way::Store`, `drip release --partial` can partition the
+`.drip` file graph: take the previous release's source files for the minimal subgraph reaching the unsupported capability, keep the new source files
+for everything else, typecheck the hybrid app, verify all `saved` rules, run the app's `drip test` suite on the hybrid, and emit one ordinary signed
+`List` + single module for that build group. Neither the phone nor the server changes at all.
+
+**Still to decide:**
+- Must `--partial` always be opt-in, and must it stop when *any* file in the kept subgraph shares a `saved` state or modified `type` with a new file?
+- What should happen to tests that exercise the new capability when running `drip test` on the hybrid build (skip tests gated by `has`, or require
+  a passing non-gated subset)?
+- Is source-level mixing into one module enough, or will multi-module releases ever be needed?
+
+### B. Load screens that are used rarely only when they are needed
+
+**The gap (`docs/later.md:255` nr 7).** Today an app compiles to a single module (`updates.rs:158`), downloaded in full and verified by
+`drip_code::check` on every cold start (`engine.rs:297`). `List.files` already allows up to `MAX_FILES = 1000` (`release.rs:25`), and `drip-vm` +
+`model/Drip/Tasks.lean` already support multiple modules in one world.
+
+**How it could work.** Compile marked cold screens (e.g. onboarding, annual summary, help) into separate modules listed in `List.lazy_files` (with
+SHA-256 and size, skipped during eager update download and cold-start hashing). When `go(RareScreen(..))` runs and the screen's chunk isn't loaded
+yet, the engine suspends the navigation, native code fetches `files/<sha256>` on demand, checks SHA-256 against the signed `List`, runs
+`drip_code::check`, links the module into `Live`, and opens the screen (returning an error or fallback view if offline). This **does** touch
+`drip-code`, `drip-vm`, `drip-android/src/updates.rs:158`, and `model/` (`Tasks.lean` / `Live.lean` for cross-module screen opens).
+
+**Still to decide:**
+- Do real Drip apps ever grow large enough to justify this? Across `samples/*`, whole modules are 27–124 kB (`docs/release.md:504`), where lazy
+  loading adds complexity and offline failure modes for almost no byte savings.
+- How would a screen be marked lazy: new syntax (`lazy screen`) or a `release/lazy` list?
+- What does the user see if they tap a lazy screen while offline?
+
+### D. The last minutes before a bug, with the user's yes
+
+**The gap (`docs/later.md:251` nr 2).** `crates/drip-android/src/replay.rs:27, 109` records only when `Replay.record(true)` was turned on *before* the
+app started, from tick 0 up to 2 MB, and then stops (`full`). Bugs that happen 20 minutes into a normal session with recording off leave only a stack
+trace (`Bug 3:7 0:2`).
+
+**How it could work.** Keep a small in-memory ring buffer (64–128 KB, or last 3–5 minutes) using `Recorder`'s existing `private`-scrubbing rules
+(`replay.rs:255-360, 629`). Nothing is written to disk or sent unless the user explicitly agrees (e.g. tapping "Send bug trace" after seeing a
+preview). Because a mid-session ring lacks initial state, there are two tiers:
+- **Tier 1 (Trace only, ~150 lines):** human-readable timeline of scrubbed events, screen names, effect names/errors, and bugs — readable by a
+  developer, not executable in `drip replay`.
+- **Tier 2 (Replayable checkpoint):** periodic snapshot of non-private `state` + `saved` every ~2 minutes plus the ring since the snapshot — lets
+  `drip replay` reproduce mid-session bugs, at higher RAM/CPU cost and higher risk of capturing unexpected non-`private` fields.
+
+**Still to decide:**
+- Tier 1 (trace only) vs Tier 2 (full replay from middle)?
+- Opt-in per app (e.g. `Replay.ring(true)` or a setting) vs always on, after measuring frame-time overhead on a real phone?
+- How much non-`private` user text (search queries, form fields) should be redacted in an always-on ring even with user consent?
+
+---
+
+## The order to build in
+
+Structured in four phases so at most **two people** work in parallel without touching the same files.
+
+- **Phase 1 (disjoint tracks):**
+  - *Track A — Item 1 (crash reasons, late rollback, `Updates.ready()`):* `drip-engine/release/{state,store}.rs`, `drip-android/src/`,
+    `android/engine/{Engine,Updates}.kt`, `plugins/counts_android/`, `drip-server/src/counts*`.
+  - *Track B — Item 4 (`DRIP_SIGN_CMD`, encrypted PEM default, `--refresh`):* `drip-release/src/{sign,slip,back,lib}.rs`,
+    `drip/src/{cli,release,rollback,server,send}.rs`. (Land `counts` server wire before Track B edits `drip-server/state.rs` for `refresh of`.)
+- **Phase 2 (`DREL` v4 lands once, then server/transport in parallel):**
+  - *Track A — Item 3 (`--to-app` and pre-signed revert):* `drip-engine/release/{list,store}.rs`, `drip-release/{back,slip}.rs`, `drip/rollback.rs`,
+    `drip-server/{state,guard,dashboard}.rs`.
+  - *Track B — Item 2 (pre-packed `.gz` and `ETag`/`304`):* `drip-server/{http,pack,bucket,lib}.rs`, `android/engine/Server.kt`,
+    `switches_android/`. (Coordinate the small `download.rs` + `Updates.kt` handoff once Track A finishes `DREL` v4.)
+- **Phase 3 (disjoint tracks):**
+  - *Track A — Item 6 (`preview/<name> --ttl`, `drip preview` + QR, local `group`):* `rule.rs`, `Channels.kt`,
+    `drip-server/{state,keeper,words}.rs`, `drip/src/{cli,channel,qr}.rs`.
+  - *Track B — Item 7 (`drip-server prune`, `drip release --diff`, per-release counts):*
+    `drip-server/{main,store,bucket,counts/report,dashboard/counts}.rs`, `drip/src/{release,sync}.rs`.
+- **Phase 4 (disjoint tracks):**
+  - *Track A — Item 8 (`air_assets` on demand):* reuses `DREL` v4 and `prune`'s pin set; `ImagePart.kt`, `AirAssets.kt`,
+    `drip/src/{assets,built}.rs`.
+  - *Track B — Item 5 (`patches/<from>/<to>`):* measure compression first on `samples/*`; `patch.rs`, `download.rs`, `drip-server/keeper.rs`.
+
+After phase 4, revisit `C`, `D`, `A`, `B` in that order only if real apps hit those limits (`C` and `D` help every real app; `A` and `B` wait until
+apps outgrow `if has` and 124 kB modules).
+
+---
+
+## For the owner
+
+Decisions only the owner should make, with advice on each — above all each new step in how keys are handled.
+
+1. **Key generation default (Item 4).** Encrypt `.keys/release.pem` and `.keys/second.pem` with a PKCS#8 passphrase by default (`--no-passphrase`
+   opt-in), vs keep unencrypted PEM and rely on `DRIP_SIGN_CMD`.
+   *Advice:* **Encrypt by default** and always write `.keys/release.der` so `--try` and `drip built` need no passphrase. Plain keys on developer
+   laptops are the single biggest theft risk today.
+2. **External signer protocol & second key (Item 4).** Raw stdin + `DRIP_SIGN_SHA256` env var (`DRIP_SIGN_CMD`), and whether `DRIP_SIGN_SECOND_CMD`
+   is also supported for offline HSM/YubiKey second keys.
+   *Advice:* **Support both `DRIP_SIGN_CMD` and `DRIP_SIGN_SECOND_CMD`** with `DRIP_SIGN_SHA256` in env (needed for AWS/GCP KMS > 4 KB lists) and
+   mandatory post-sign `verify` against `.keys/*.der`.
+3. **Auto-revert on `--stop-bad` (Item 3).** Let `--stop-bad` automatically publish pre-signed `R_N`, vs require a separate `--revert-bad` flag or a
+   human dashboard click.
+   *Advice:* **Keep `--stop-bad` pause-only by default; add opt-in `--revert-bad`** plus a dashboard button. `counts` is unauthenticated, so
+   auto-revert lets 5 forged posts permanently mark release `N` failed on phones.
+4. **Pre-signed revert at `drip release --send` (Item 3).** Sign `R_N` by default on every `--send`, vs opt-in `--with-revert`.
+   *Advice:* **Default on for local/KMS signers, `--no-revert` to skip** (or opt-in when `DRIP_SIGN_CMD` is interactive like a YubiKey so developers
+   don't double-tap on every release).
+5. **`Updates.ready()` timeout behavior (Item 1).** Fail-open (promote at `ready_wait` if no bug/crash) vs fail-closed (treat timeout as failed try).
+   *Advice:* **Fail-open at `ready_wait` (15 s default, 30 s cap), fail-closed on any script bug or crash.** Prevents offline users from rolling back
+   healthy apps that wait on network before calling `ready()`.
+6. **ETag privacy vs S3 compatibility (Item 2).** Accept any quoted ETag (works with S3 MD5 ETags, theoretical proxy tracking) vs require
+   `ETag == sha256(body)` (zero tracking, breaks raw S3 304).
+   *Advice:* **Accept quoted ETags (<= 128 ASCII chars)** and clear on channel change. Raw S3 buckets are a stated goal of item 2, and a hostile
+   server already sees IP and timing.
+7. **Abandoned preview releases & `saved` (Item 6).** Forbid new/changed `saved` values in `drip preview` by default (with `--allow-saved`), and
+   serve pre-signed `R_N` for 7 days on TTL expiry.
+   *Advice:* **Yes to both.** Without this, an abandoned PR preview pollutes `release/sent` `saved` checks forever and strands testers on a higher
+   release number until `main` passes it.
+8. **Effect names for local `group` (Item 6).** `Updates.group() -> text?` + `Updates.set_group(name: text?) -> nil`, vs
+   `Updates.group(name: text?) -> nil` + `Updates.current_group() -> text?`.
+   *Advice:* **`Updates.group() -> text?` and `Updates.set_group(name: text?) -> nil`** — matches `Updates.channel() -> text?` and
+   `Updates.join(channel: text?)` without overloading.
+9. **Whether `air_assets` uses a file or `app.drip` syntax (Item 8).** Plain `release/air_assets` file (no new language syntax) vs
+   `air_assets { ... }` block in `app.drip` (new syntax).
+   *Advice:* **Start with `release/air_assets`** (mirrors `release/gone` and `release/settings`, zero parser/compiler syntax). Only add `app.drip`
+   syntax if `drip check` needs IDE autocomplete for it.
+10. **Keep Item 5 (`patches/`) gated on real measurements.** Build immediately vs prototype `patch.rs` and keep only if
+    `gzip(patch) <= 0.6 * gzip(whole)` on real edits.
+    *Advice:* **Measure first** on `samples/weather` (124 kB) and Mate. If constant-pool shifts make plain copy/insert patches barely smaller than
+    `.gz`, skip item 5 until apps get larger.
