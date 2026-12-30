@@ -241,7 +241,7 @@ version 42.7
 at 1798224250
 by Ann
 after <SHA-256 of the signed slip before>
-back to 7
+back to 7            # or `back to app` for `drip rollback --to-app`
 air <SHA-256 of the list> <SHA-256 of it with its signature>
 inside <SHA-256 of a list that is only in the app for the store>
 past <SHA-256 of a list from before the app came here, without a signature>

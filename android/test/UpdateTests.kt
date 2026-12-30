@@ -971,4 +971,27 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(sawUndone) { "expected undone 2 in ${server.countsBodies}" }
         }
     },
+
+    "updates: rollback to app runs apk module without file download" to {
+        good("One 0", 1)
+        brings(2)
+        restart()
+        good("Two 0", 2)
+        hits("Tap")
+        good("Two 1", 2)
+
+        // Release 6 is `drip rollback --to-app`: tiny signed list, zero module downloads.
+        Folder(this, 6).use { server ->
+            restart()
+            same("an update is here for the next start", looks(0))
+            same(listOf("list"), server.asked.toList(), "to-app must download no files")
+            restart()
+            good("One 1", 6)
+            same(6L, activity.engine.plugins!!.app.info.release, "counts sees release 6")
+            // Older releases 2 and 5 are refused because `least` is now 6.
+            same(false, takes(server(2)), "release 2 stays refused after to-app")
+            same(false, takes(server(5)), "release 5 stays refused after to-app")
+            same(false, takes(server(6)), "release 6 is already running")
+        }
+    },
 )

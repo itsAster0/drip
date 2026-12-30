@@ -304,7 +304,7 @@ giving a key to the server.
     - Runs `unread()` (`back.rs:337`) and `told()` (`back.rs:358`) comparing `inside` against every release since `inside.number`, prints all
       saved-value warnings, stops if any saved value became unreadable, and strips only fields-dropped-without-default names from `list.saved` (exact
       same rule as `back.rs:258`).
-    - Records `back to 0` (meaning `inside`) in `sent/<n>.about` and `Slip` (`back to app`).
+    - Records `back to app` in both `sent/<n>.about` and `Slip` (via `BackTo::App`, never using `0`).
   - `drip release app.drip AndroidManifest.xml --send [--revert-to-app | --no-revert]`:
     - By default with `--send` ([when the owner says yes](#for-the-owner)), for each `Way::Air` group at release `N`, signs a second list `R_N`
       with `number = N`, `revert_from = N`, `made_for = short_name`, `key = current`, and either the code of `N-1` (what that build ran before `N`,
@@ -1060,6 +1060,8 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] 1. Crashes told apart, and a rollback after the first 10 seconds
 - [ ] 2. Packed files that lie ready, and an answer that nothing changed
 - [ ] 3. Back to the version in the app, and a way back signed in advance
+  - Done: `to_app` in `DREL` v4 (no v3 kept), phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
+  - Waits for the owner's decision: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [ ] 5. Patches, if the measurement says so
 - [ ] 6. Previews that end, and groups
