@@ -181,12 +181,33 @@ internal class Screen(
                 from.flight?.cancel()
             }
         }
-        for (i in changes.indices) show(changes[i], preCaptured?.get(i))
+        var captureRequests: ArrayList<Pair<Int, Node>>? = null
+        for (i in changes.indices) {
+            val change = changes[i]
+            if (change.kind == CAPTURE) {
+                val list = captureRequests ?: ArrayList<Pair<Int, Node>>(1).also { captureRequests = it }
+                list += change.a to change.node!!
+            } else {
+                show(change, preCaptured?.get(i))
+            }
+        }
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
         (root.findFocus() as? InputPart)?.takeIf { it.grew }?.let {
             it.grew = false
             it.keepInSight(immediate = true)
+        }
+        // Record captures synchronously before any later block can change the views.
+        captureRequests?.let { requests ->
+            val engine = captures ?: Captures(this).also { captures = it }
+            for (i in requests.indices) {
+                val view = requests[i].second.view
+                if (view != null) {
+                    engine.record(requests[i].first, view)
+                } else {
+                    events.captured(requests[i].first, false, "the part left the screen before it could be captured")
+                }
+            }
         }
         // Another page can be here now, or this one has another size.
         for (i in slips.indices) slips[i].rest()
@@ -299,7 +320,6 @@ internal class Screen(
                 @Suppress("UNCHECKED_CAST")
                 (view as BoxPart).showEffects(change.value as List<BoxEffect>)
             }
-            CAPTURE -> (captures ?: Captures(this).also { captures = it }).start(change.a, view!!)
             OFFERS -> {
                 @Suppress("UNCHECKED_CAST")
                 (view as BoxPart).offers = change.value as List<String>
@@ -373,7 +393,6 @@ internal class Screen(
         }
         part.node = null
         unsettled -= view
-        captures?.dropped(view)
         unregisterShaderView(view)
         if (view is Group) {
             for (i in 0 until view.childCount) drop(view.getChildAt(i))

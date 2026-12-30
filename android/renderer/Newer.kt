@@ -2,10 +2,12 @@ package drip.renderer
 
 import android.annotation.TargetApi
 import android.app.Activity
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
+import android.graphics.Picture
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
@@ -58,6 +60,9 @@ internal object From28 {
     fun pane(view: View, title: CharSequence?) {
         view.accessibilityPaneTitle = title
     }
+
+    fun hardwareBitmap(picture: Picture, width: Int, height: Int): Bitmap =
+        Bitmap.createBitmap(picture, width, height, Bitmap.Config.HARDWARE)
 }
 
 @TargetApi(29)

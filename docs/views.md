@@ -1154,7 +1154,7 @@ screen Day(slots: [Slot], now: text) {
 `capture("ticket")` captures the visible part with `mark: "ticket"` as a `Still` (`has capture`), with its `image`, `words` and marked `spots` relative to the captured part, so sharing, saving and `image(shot.image)` work just as with `still(..)`.
 
 - **Checked before drawing and again by the renderer.** It fails with a clear message when no part on screen has that mark, when the part exceeds the `still` size limits (4,000 units per side or 16,000,000 pixels), or when anything inside it is `private`, a `secret` field with text in it, or a native view of a plugin. Private parts outside the marked part do not block it, and an empty `secret` field is allowed.
-- **No frame held up, no bitmap kept.** The renderer copies the pixels via `PixelCopy` (or falls back to drawing the view), writes the PNG on a background thread, recycles the bitmap immediately, and reports back through `captured`. Concurrent captures, page switches and cancelled tasks all finish cleanly.
+- **No overlap, no later block, no bitmap kept.** The renderer records only the marked view and what is inside it right when its block is shown (into a `Picture` turned into a hardware bitmap through the GPU from Android 9 on, or a plain bitmap before), reads it back and writes the PNG on a background thread, recycles every bitmap right after, and answers through `captured`. Overlapping views from outside and later blocks cannot enter the picture. Concurrent captures, page switches and cancelled tasks all finish cleanly.
 
 | Decision | Reason |
 |---|---|

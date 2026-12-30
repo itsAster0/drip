@@ -15,20 +15,23 @@ private fun allShownTexts(view: View, target: MutableList<String>) {
     }
 }
 
+private fun latestCaptureFile(folder: File, exclude: Set<String> = emptySet()): File =
+    folder.listFiles { it.name.startsWith("capture") && it.name.endsWith(".png") && it.path !in exclude }
+        ?.maxByOrNull { it.lastModified() }
+        ?: throw Wrong("no new capture PNG file found in ${folder.path}")
+
 val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
-    "capture_demo: captures real PNG, enforces privacy and secret rules, and handles concurrent captures" to {
+    "capture_demo: captures real PNG, excludes overlapping views, enforces privacy and secret rules, and handles concurrent captures" to {
         shows("Capture")
         settle()
 
-        // 1. Capture marked ticket card -> PNG file on disk with real blue pixels, words and spots.
+        // 1. Capture marked ticket card -> PNG file on disk with real blue pixels, yellow seat, words and spots.
         press("Snap ticket")
         shows("snapped:Flight 42, 12A|spots=2")
         val folder = File(activity.cacheDir, "stills")
-        val file = folder.listFiles { it.name.startsWith("capture") && it.name.endsWith(".png") }
-            ?.maxByOrNull { it.lastModified() }
-            ?: throw Wrong("no capture PNG file found in ${folder.path}")
-        check(file.exists() && file.length() > 100) { "captured PNG file missing or empty at ${file.path}" }
-        val decoded = BitmapFactory.decodeFile(file.path) ?: throw Wrong("failed to decode captured PNG at ${file.path}")
+        val ticketFile = latestCaptureFile(folder)
+        check(ticketFile.exists() && ticketFile.length() > 100) { "captured PNG file missing or empty at ${ticketFile.path}" }
+        val decoded = BitmapFactory.decodeFile(ticketFile.path) ?: throw Wrong("failed to decode captured PNG at ${ticketFile.path}")
         try {
             check(decoded.width > 50 && decoded.height > 30) { "unexpected bitmap size ${decoded.width}x${decoded.height}" }
             val rightBlue = decoded.getPixel(decoded.width * 3 / 4, decoded.height / 2)
@@ -54,15 +57,42 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         shot("capture-ticket")
 
-        // 2. Missing mark fails cleanly.
-        press("Snap missing")
-        shows("missing:no part on the screen has mark")
+        // 2. Capture marked box covered by red private text, green secret field, and green box behind:
+        //    only the marked box's blue pixels appear; zero red or green pixels from outside enter the PNG.
+        val beforeCovered = folder.listFiles()?.map { it.path }?.toSet().orEmpty()
+        press("Snap covered")
+        shows("covered_ok:Safe")
+        val coveredFile = latestCaptureFile(folder, beforeCovered)
+        val coveredBitmap = BitmapFactory.decodeFile(coveredFile.path) ?: throw Wrong("failed to decode covered PNG")
+        try {
+            var bluePixels = 0
+            var leakedRed = 0
+            var leakedGreen = 0
+            for (y in 0 until coveredBitmap.height step 2) {
+                for (x in 0 until coveredBitmap.width step 2) {
+                    val pixel = coveredBitmap.getPixel(x, y)
+                    if (Color.alpha(pixel) < 10) continue
+                    if (Color.blue(pixel) > 150 && Color.red(pixel) < 80 && Color.green(pixel) < 100) bluePixels++
+                    if (Color.red(pixel) > 180 && Color.blue(pixel) < 80) leakedRed++
+                    if (Color.green(pixel) > 150 && Color.blue(pixel) < 80) leakedGreen++
+                }
+            }
+            check(bluePixels >= 200) { "covered box should have blue pixels, got $bluePixels" }
+            check(leakedRed == 0) { "overlapping red private box leaked $leakedRed pixels into capture" }
+            check(leakedGreen == 0) { "overlapping green secret field or behind box leaked $leakedGreen pixels into capture" }
+        } finally {
+            coveredBitmap.recycle()
+        }
 
-        // 3. Private text inside marked box is refused.
+        // 3. Missing mark fails cleanly without echoing the mark.
+        press("Snap missing")
+        shows("missing:no part on the screen has that mark")
+
+        // 4. Private text inside marked box is refused.
         press("Snap private")
         shows("private:can't capture something that is private")
 
-        // 4. Empty secret field is allowed, filled secret field is refused.
+        // 5. Empty secret field is allowed, filled secret field is refused.
         press("Snap pin")
         shows("pin_allowed")
         press("Fill pin")
@@ -70,11 +100,11 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Snap pin")
         shows("pin_blocked:can't capture a secret field")
 
-        // 5. Concurrent captures (`together`) both finish cleanly.
+        // 6. Concurrent captures (`together`) both finish cleanly.
         press("Snap both")
         shows("both:Flight 42, 12A+VIP")
 
-        // 6. Switching page right after starting capture ends cleanly without troubles.
+        // 7. Switching page right after starting capture ends cleanly without troubles.
         press("Snap and leave")
         press("Go second")
         shows("Second page")
@@ -86,31 +116,111 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "troubles")
     },
 
-    "capture wire: renderer double-checks secret fields and plugin views and refuses damaged change 39" to {
+    "capture wire: isolates view from overlapping siblings and immediate follow-up blocks, double-checks secrets and plugins, and refuses damaged change 39" to {
         show {
-            make(1, Writer.BOX).put(0, 1, 0).place(1, 0, 0, 120, 48)
+            // Node 10: green background behind node 11.
+            make(10, Writer.BOX).put(0, 10, 0).place(10, 0, 0, 120, 64)
+                .look(10, Skin(fill = Ink.of(0xFF00E040)))
+            // Node 11: clean blue rounded marked box to capture.
+            make(11, Writer.BOX).put(0, 11, 1).place(11, 0, 0, 120, 64)
+                .look(11, Skin(fill = Ink.of(0xFF2040D0), corners = listOf(12f, 12f, 12f, 12f)))
+            // Node 12: bright-red box overlapping ON TOP of node 11 with a private text, secret field, and native plugin view.
+            make(12, Writer.BOX).put(0, 12, 2).place(12, 0, 0, 120, 64)
+                .look(12, Skin(fill = Ink.of(0xFFE02020)))
+            make(13, Writer.TEXT).put(12, 13, 0).place(13, 0, 0, 120, 20)
+                .show(13, Words("PRIVATE", Font(16f, Ink.of(0xFFFFFF00))))
+            make(14, Writer.INPUT).put(12, 14, 1).place(14, 0, 20, 120, 22)
+                .input(14, run = 0, value = "secret123", hint = "PIN", font = Font(16f, Ink.of(0xFF000000)), hintInk = Ink.NONE, bits = 1)
+            make(15, Writer.PHONE).put(12, 15, 2).place(15, 0, 42, 120, 22)
+                .phone(15, "words", "plugin-overlay".encodeToByteArray())
+
+            // Node 1: box containing a secret input (inside -> refused).
+            make(1, Writer.BOX).put(0, 1, 3).place(1, 0, 80, 120, 48)
             make(2, Writer.INPUT).put(1, 2, 0).place(2, 0, 0, 120, 48)
             input(2, run = 0, value = "secret123", hint = "PIN", font = Font(16f, Ink.of(0xFF000000)), hintInk = Ink.NONE, bits = 1)
-            make(3, Writer.BOX).put(0, 3, 1).place(3, 0, 60, 120, 48)
+
+            // Node 3: box containing a native plugin view (inside -> refused).
+            make(3, Writer.BOX).put(0, 3, 4).place(3, 0, 140, 120, 48)
             make(4, Writer.PHONE).put(3, 4, 0).place(4, 0, 0, 120, 48)
             phone(4, "words", "native".encodeToByteArray())
         }
         settle()
         events.clear()
 
-        // Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.
+        // 1. Capturing node 11 while covered by red box + private text + secret field + plugin view (and over green box 10):
+        //    must succeed and contain ONLY node 11's blue pixels, zero red/green/yellow leakage.
+        check(mistake(Writer.block().u8(39).i32(50).i32(11).take()) == null) { "capture for node 11 must be accepted" }
+        until("overlap capture finished") { events.any { it.startsWith("captured 50 1 ") } }
+        val overlapPath = events.first { it.startsWith("captured 50 1 ") }.removePrefix("captured 50 1 ")
+        val overlapBitmap = BitmapFactory.decodeFile(overlapPath) ?: throw Wrong("failed to decode overlap PNG at $overlapPath")
+        try {
+            var bluePixels = 0
+            var leakedOther = 0
+            for (y in 0 until overlapBitmap.height) {
+                for (x in 0 until overlapBitmap.width) {
+                    val pixel = overlapBitmap.getPixel(x, y)
+                    if (Color.alpha(pixel) < 10) continue
+                    if (Color.blue(pixel) > 150 && Color.red(pixel) < 80 && Color.green(pixel) < 100) bluePixels++
+                    else if (Color.red(pixel) > 120 || Color.green(pixel) > 120) leakedOther++
+                }
+            }
+            check(bluePixels >= 1000) { "node 11 should be blue, got $bluePixels blue pixels" }
+            check(leakedOther == 0) { "overlapping siblings (private text, secret field, plugin view, background) leaked $leakedOther pixels" }
+        } finally {
+            overlapBitmap.recycle()
+        }
+
+        // 2. Back-to-back blocks: Block 1 captures clean blue node 11, and Block 2 IMMEDIATELY mutates node 11
+        //    to red and inserts a private text + filled secret input inside it before the main thread drains the queue.
+        //    Because recording happens synchronously inside Block 1's show(changes), capture 51 must succeed with ONLY blue pixels.
+        val block1 = Writer.block().u8(39).i32(51).i32(11).take()
+        val block2 = Writer.block()
+            .look(11, Skin(fill = Ink.of(0xFFFF0000)))
+            .make(20, Writer.TEXT).put(11, 20, 0).place(20, 0, 0, 120, 32)
+            .show(20, Words("PRIVATE AFTER", Font(16f, Ink.of(0xFFFFFF00))))
+            .make(21, Writer.INPUT).put(11, 21, 1).place(21, 0, 32, 120, 32)
+            .input(21, run = 0, value = "secret999", hint = "PIN", font = Font(16f, Ink.of(0xFF000000)), hintInk = Ink.NONE, bits = 1)
+            .take()
+        events.clear()
+        onEngine {
+            renderer.present(block1)
+            renderer.present(block2)
+        }
+        until("back-to-back capture finished") { events.any { it.startsWith("captured 51 ") } }
+        val raceEvent = events.first { it.startsWith("captured 51 ") }
+        check(raceEvent.startsWith("captured 51 1 ")) { "Block 1 capture must not see Block 2's secret input, got: $raceEvent" }
+        val racePath = raceEvent.removePrefix("captured 51 1 ")
+        val raceBitmap = BitmapFactory.decodeFile(racePath) ?: throw Wrong("failed to decode race PNG at $racePath")
+        try {
+            var bluePixels = 0
+            var leakedRed = 0
+            for (y in 0 until raceBitmap.height) {
+                for (x in 0 until raceBitmap.width) {
+                    val pixel = raceBitmap.getPixel(x, y)
+                    if (Color.alpha(pixel) < 10) continue
+                    if (Color.blue(pixel) > 150 && Color.red(pixel) < 80) bluePixels++
+                    if (Color.red(pixel) > 150 && Color.blue(pixel) < 80) leakedRed++
+                }
+            }
+            check(bluePixels >= 1000) { "Block 1 capture should have blue pixels, got $bluePixels" }
+            check(leakedRed == 0) { "Block 2 red fill / private text leaked $leakedRed pixels into Block 1 capture" }
+        } finally {
+            raceBitmap.recycle()
+        }
+
+        // 3. Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.
         check(mistake(Writer.block().u8(39).i32(42).i32(1).take()) == null) { "valid change 39 for secret box must be accepted" }
         until("renderer refused secret input capture") {
             events.any { it.startsWith("captured 42 0 ") }
         }
 
-        // Directly asking renderer to capture a box with a PhonePart must reply ok=0.
+        // 4. Directly asking renderer to capture a box with a PhonePart must reply ok=0.
         check(mistake(Writer.block().u8(39).i32(43).i32(3).take()) == null) { "valid change 39 for plugin box must be accepted" }
         until("renderer refused plugin view capture") {
             events.any { it.startsWith("captured 43 0 ") }
         }
 
-        // Damaged change 39 blocks refused: token 0, window node, missing node.
+        // 5. Damaged change 39 blocks refused: token 0, window node, missing node.
         check(mistake(Writer.block().u8(39).i32(0).i32(1).take()) != null) { "token 0 must be refused" }
         check(mistake(Writer.block().u8(39).i32(1).i32(0).take()) != null) { "window node must be refused" }
         check(mistake(Writer.block().u8(39).i32(1).i32(999).take()) != null) { "missing node must be refused" }

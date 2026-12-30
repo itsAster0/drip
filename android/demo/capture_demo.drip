@@ -1,8 +1,9 @@
 // Demo app for `capture("mark")`: captures a marked card, shows it back as an image,
-// checks private and secret refusals, runs concurrent captures and handles page changes.
+// checks private and secret refusals, overlapping external views, concurrent captures and page changes.
 
 state secret_note: private text = "hidden value"
 state pin = ""
+state fixed_pin = "4321"
 state status = "ready"
 state preview: Image? = nil
 
@@ -27,6 +28,18 @@ screen CaptureDemo() {
       }
       box(mark: "badge", width: 80, height: 64, fill: #18A050, pad: 8) {
         text("VIP", ink: #FFFFFF)
+      }
+      stack(width: 100, height: 64) {
+        box(width: 100, height: 64, fill: #00E040) { }
+        box(mark: "covered", width: 100, height: 64, fill: #2040D0, corners: 10) {
+          text("Safe", ink: #FFFFFF)
+        }
+        box(width: 100, height: 32, fill: #E02020) {
+          text(secret_note, ink: #FFFFFF)
+        }
+        box(width: 100, height: 32, move_y: 32, fill: #00C030) {
+          input(fixed_pin, secret: true, hint: "PIN") { value => fixed_pin = value }
+        }
       }
     }
 
@@ -54,6 +67,13 @@ screen CaptureDemo() {
           return
         }
         status = "both:{ticket_shot.words}+{badge_shot.words}"
+      }
+      button("Snap covered") {
+        let shot = capture("covered") else err {
+          status = "covered_err:{err.message}"
+          return
+        }
+        status = "covered_ok:{shot.words}"
       }
     }
 

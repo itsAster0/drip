@@ -272,14 +272,25 @@ fn main() { go(Home()) }
         1.0,
     );
 
-    // 1. Missing mark fails immediately without emitting change 39.
+    // 1. Missing mark fails immediately without emitting change 39, logging, or echoing the mark.
+    rig.said.0.clear();
     rig.press("Missing");
     assert!(rig.frame().is_empty());
     rig.frame();
     assert!(
-        rig.shows("missing:no part on the screen has mark"),
+        rig.shows("missing:no part on the screen has that mark"),
         "{}",
         rig.window.screen
+    );
+    assert!(
+        !rig.shows("nope"),
+        "missing-mark error must not echo user mark:\n{}",
+        rig.window.screen
+    );
+    assert!(
+        rig.said.0.iter().all(|out| !matches!(out, Out::Log { .. })),
+        "missing-mark error must never be logged: {:?}",
+        rig.said.0
     );
 
     // 2. Private text OUTSIDE "safe" does not block capturing "safe".

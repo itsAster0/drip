@@ -166,10 +166,10 @@ impl<I: Interpreter + Draws> Live<I> {
 
     fn validate_capture(&self, tree: &Tree, mark: &str) -> Result<(Id, [i32; 2]), String> {
         let Some(node) = self.views.find_marked_node(tree, mark) else {
-            return Err(format!("no part on the screen has mark {mark:?}"));
+            return Err("no part on the screen has that mark".into());
         };
         let Some(origin) = tree.in_window(node) else {
-            return Err(format!("no part on the screen has mark {mark:?}"));
+            return Err("no part on the screen has that mark".into());
         };
         let [width, height] = tree.size(node).unwrap_or([0, 0]);
         if width <= 0 || height <= 0 {
