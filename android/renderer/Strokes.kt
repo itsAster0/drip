@@ -27,10 +27,10 @@ internal class Strokes(private val box: BoxPart, private val screen: Screen) {
                 if (!active) return false
                 val history = event.historySize
                 for (at in 0 until history) {
-                    val elapsed = (event.getHistoricalEventTime(at) - downTime).toInt().coerceAtLeast(0)
+                    val elapsed = (event.getHistoricalEventTime(at) - downTime).toInt().coerceAtLeast(1)
                     add(event.getHistoricalX(at), event.getHistoricalY(at), event.getHistoricalPressure(at), elapsed)
                 }
-                val elapsed = (event.eventTime - downTime).toInt().coerceAtLeast(0)
+                val elapsed = (event.eventTime - downTime).toInt().coerceAtLeast(1)
                 add(event.x, event.y, event.pressure, elapsed)
                 schedule()
                 return true
@@ -38,7 +38,7 @@ internal class Strokes(private val box: BoxPart, private val screen: Screen) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!active) return false
                 active = false
-                val elapsed = (event.eventTime - downTime).toInt().coerceAtLeast(0)
+                val elapsed = (event.eventTime - downTime).toInt().coerceAtLeast(1)
                 add(event.x, event.y, event.pressure, elapsed)
                 schedule()
                 return true
@@ -50,23 +50,57 @@ internal class Strokes(private val box: BoxPart, private val screen: Screen) {
     private fun add(x: Float, y: Float, pressure: Float, elapsed: Int) {
         if (!x.isFinite() || !y.isFinite()) return
         val force = if (pressure.isFinite()) pressure.coerceIn(0f, 1f) else 0f
-        if (count < MOST_POINTS) {
-            xs[count] = x
-            ys[count] = y
-            forces[count] = force
-            times[count] = elapsed
-            count++
-        } else {
-            // Keep the first point (index 0) and thin out the oldest interior point (index 1).
-            System.arraycopy(xs, 2, xs, 1, MOST_POINTS - 2)
-            System.arraycopy(ys, 2, ys, 1, MOST_POINTS - 2)
-            System.arraycopy(forces, 2, forces, 1, MOST_POINTS - 2)
-            System.arraycopy(times, 2, times, 1, MOST_POINTS - 2)
-            xs[MOST_POINTS - 1] = x
-            ys[MOST_POINTS - 1] = y
-            forces[MOST_POINTS - 1] = force
-            times[MOST_POINTS - 1] = elapsed
+        if (count == MOST_POINTS) thin()
+        xs[count] = x
+        ys[count] = y
+        forces[count] = force
+        times[count] = elapsed
+        count++
+    }
+
+    /**
+     * Thins a full batch evenly in place before appending the next point.
+     * Matches `merge_strokes` in Rust and `docs/screen.md`: keeps the first point, the last point, every stroke start
+     * (`time == 0`) and every stroke end (the point right before a `time == 0`), and drops every second interior point
+     * between them starting with the first.
+     */
+    private fun thin() {
+        var written = 0
+        var dropNext = false
+        for (at in 0 until count) {
+            val pinned = at == 0 || at == count - 1 || times[at] == 0 || times[at + 1] == 0
+            if (pinned) {
+                dropNext = true
+            } else if (dropNext) {
+                dropNext = false
+                continue
+            } else {
+                dropNext = true
+            }
+            if (written != at) {
+                xs[written] = xs[at]
+                ys[written] = ys[at]
+                forces[written] = forces[at]
+                times[written] = times[at]
+            }
+            written++
         }
+        if (written == count) {
+            // Every point was a stroke boundary; keep index 0, the last point, and every even index between them.
+            written = 0
+            for (at in 0 until count) {
+                if (at == 0 || at == count - 1 || at % 2 == 0) {
+                    if (written != at) {
+                        xs[written] = xs[at]
+                        ys[written] = ys[at]
+                        forces[written] = forces[at]
+                        times[written] = times[at]
+                    }
+                    written++
+                }
+            }
+        }
+        count = written
     }
 
     private fun schedule() {

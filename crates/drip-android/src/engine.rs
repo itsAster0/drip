@@ -108,7 +108,9 @@ impl Inbox {
 }
 
 /// Combines two queued `strokes` events (nr 25) for the same node so the engine gets one batch when it catches up.
-/// Past `MOST_STROKE_POINTS`, the oldest points in between are dropped while the first and last stay.
+/// Uses the same thinning rule as `Strokes.kt` and `docs/screen.md`: when the batch is full (256 points) before adding a point,
+/// every pinned point (first, last, every stroke start `time == 0`, and every point right before a `time == 0`) stays, and every
+/// second interior point between them (starting with the first) is dropped.
 pub fn merge_strokes(previous: &mut Vec<u8>, incoming: &[u8]) -> bool {
     const HEADER: usize = 7;
     const POINT: usize = 16;
@@ -129,29 +131,61 @@ pub fn merge_strokes(previous: &mut Vec<u8>, incoming: &[u8]) -> bool {
     {
         return false;
     }
-    let total = old_count + new_count;
-    if total <= MOST_STROKE_POINTS {
-        previous.extend_from_slice(&incoming[HEADER..]);
-        previous[5..7].copy_from_slice(&(total as u16).to_le_bytes());
-        return true;
+    let mut count = old_count;
+    for at in 0..new_count {
+        if count == MOST_STROKE_POINTS {
+            count = thin_stroke_bytes(previous, count);
+        }
+        let from = HEADER + at * POINT;
+        previous.extend_from_slice(&incoming[from..from + POINT]);
+        count += 1;
     }
-    // Keep point 0 (the first) and the last `MOST_STROKE_POINTS - 1` points across both buffers.
-    let keep_tail = MOST_STROKE_POINTS - 1;
-    let mut merged = Vec::with_capacity(HEADER + MOST_STROKE_POINTS * POINT);
-    merged.extend_from_slice(&previous[..5]);
-    merged.extend_from_slice(&(MOST_STROKE_POINTS as u16).to_le_bytes());
-    merged.extend_from_slice(&previous[HEADER..HEADER + POINT]);
-    if new_count >= keep_tail {
-        let skip = new_count - keep_tail;
-        merged.extend_from_slice(&incoming[HEADER + skip * POINT..]);
-    } else {
-        let from_old = keep_tail - new_count;
-        let skip = old_count - from_old;
-        merged.extend_from_slice(&previous[HEADER + skip * POINT..]);
-        merged.extend_from_slice(&incoming[HEADER..]);
-    }
-    *previous = merged;
+    previous[5..7].copy_from_slice(&(count as u16).to_le_bytes());
     true
+}
+
+fn thin_stroke_bytes(buffer: &mut Vec<u8>, count: usize) -> usize {
+    const HEADER: usize = 7;
+    const POINT: usize = 16;
+    let time_of = |buf: &[u8], index: usize| -> i32 {
+        let at = HEADER + index * POINT + 12;
+        i32::from_le_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]])
+    };
+    let mut written = 0usize;
+    let mut drop_next = false;
+    for at in 0..count {
+        let pinned =
+            at == 0 || at == count - 1 || time_of(buffer, at) == 0 || time_of(buffer, at + 1) == 0;
+        if pinned {
+            drop_next = true;
+        } else if drop_next {
+            drop_next = false;
+            continue;
+        } else {
+            drop_next = true;
+        }
+        if written != at {
+            let src = HEADER + at * POINT;
+            let dst = HEADER + written * POINT;
+            buffer.copy_within(src..src + POINT, dst);
+        }
+        written += 1;
+    }
+    if written == count {
+        written = 0;
+        for at in 0..count {
+            if at == 0 || at == count - 1 || at % 2 == 0 {
+                if written != at {
+                    let src = HEADER + at * POINT;
+                    let dst = HEADER + written * POINT;
+                    buffer.copy_within(src..src + POINT, dst);
+                }
+                written += 1;
+            }
+        }
+    }
+    buffer.truncate(HEADER + written * POINT);
+    written
 }
 
 /// The app around the engine, as the engine's thread sees it.
@@ -821,25 +855,31 @@ mod tests {
     }
 
     #[test]
-    fn inbox_merges_queued_strokes_and_thins_oldest_keeping_first_and_last() {
-        let packet = |node: u32, times: &[i32]| {
+    fn inbox_merges_queued_strokes_and_thins_evenly_keeping_stroke_boundaries() {
+        let packet = |node: u32, items: &[(f32, f32, f32, i32)]| {
             let mut bytes = vec![25u8];
             bytes.extend(node.to_le_bytes());
-            bytes.extend((times.len() as u16).to_le_bytes());
-            for &time in times {
-                bytes.extend((time as f32).to_le_bytes());
-                bytes.extend((time as f32 * 2.0).to_le_bytes());
-                bytes.extend(0.5f32.to_le_bytes());
+            bytes.extend((items.len() as u16).to_le_bytes());
+            for &(x, y, force, time) in items {
+                bytes.extend(x.to_le_bytes());
+                bytes.extend(y.to_le_bytes());
+                bytes.extend(force.to_le_bytes());
                 bytes.extend(time.to_le_bytes());
             }
             bytes
         };
 
-        // Two batches for the same node under the limit combine into one event.
+        // 1. Two small batches for the same node combine; a different node stays separate.
         let inbox = Inbox::default();
-        assert!(inbox.send(Came::Event(packet(7, &[0, 4]))));
-        assert!(inbox.send(Came::Event(packet(7, &[8, 12]))));
-        assert!(inbox.send(Came::Event(packet(9, &[0]))));
+        assert!(inbox.send(Came::Event(packet(
+            7,
+            &[(0.0, 0.0, 0.5, 0), (4.0, 8.0, 0.5, 4)]
+        ))));
+        assert!(inbox.send(Came::Event(packet(
+            7,
+            &[(8.0, 16.0, 0.5, 8), (12.0, 24.0, 0.5, 12)]
+        ))));
+        assert!(inbox.send(Came::Event(packet(9, &[(1.0, 2.0, 0.5, 0)]))));
         let queued = inbox.more();
         assert_eq!(queued.len(), 2);
         let Came::Event(first) = &queued[0] else {
@@ -856,24 +896,86 @@ mod tests {
             vec![0, 4, 8, 12]
         );
 
-        // Past MOST_STROKE_POINTS (256), the oldest interior points drop while first and last stay.
-        let batch_a: Vec<i32> = (0..150).collect();
-        let batch_b: Vec<i32> = (150..300).collect();
-        assert!(inbox.send(Came::Event(packet(7, &batch_a))));
-        assert!(inbox.send(Came::Event(packet(7, &batch_b))));
+        // 2. One long curve (300 points, split 150 + 150): thins evenly across 0..=255 to [0, 2, 4, ..., 254, 255] + 256..=299 (173 points).
+        let curve: Vec<(f32, f32, f32, i32)> = (0..300)
+            .map(|step| (step as f32, ((step * 7) % 100) as f32, 0.5, step))
+            .collect();
+        assert!(inbox.send(Came::Event(packet(7, &curve[..150]))));
+        assert!(inbox.send(Came::Event(packet(7, &curve[150..]))));
         let queued = inbox.more();
         assert_eq!(queued.len(), 1);
         let Came::Event(merged) = &queued[0] else {
-            panic!("expected merged strokes event");
+            panic!("expected merged curve");
         };
         let drip_engine::layout::Event::Strokes { points, .. } =
             drip_engine::layout::Event::read(merged).unwrap()
         else {
-            panic!("expected decoded merged strokes");
+            panic!("expected decoded curve");
         };
-        assert_eq!(points.len(), MOST_STROKE_POINTS);
-        assert_eq!(points[0].time, 0);
-        assert_eq!(points[1].time, 45);
-        assert_eq!(points[MOST_STROKE_POINTS - 1].time, 299);
+        let mut expected_curve: Vec<i32> = (0..=254).step_by(2).collect();
+        expected_curve.push(255);
+        expected_curve.extend(256..300);
+        assert_eq!(points.len(), expected_curve.len());
+        assert_eq!(
+            points.iter().map(|point| point.time).collect::<Vec<_>>(),
+            expected_curve
+        );
+        assert_eq!(
+            points
+                .iter()
+                .map(|point| point.y as i32)
+                .collect::<Vec<_>>(),
+            expected_curve
+                .iter()
+                .map(|step| (step * 7) % 100)
+                .collect::<Vec<_>>()
+        );
+
+        // 3. Three strokes in one batch (100 pts at y=10, 3 pts at y=20, 160 pts at y=30; total 263 pts, split 120 + 143):
+        // every stroke start (time == 0) and stroke end (99, 10, 159) stays intact.
+        let mut three = Vec::new();
+        for step in 0..100 {
+            three.push((step as f32, 10.0, 0.5, step));
+        }
+        three.push((0.0, 20.0, 0.5, 0));
+        three.push((5.0, 20.0, 0.5, 5));
+        three.push((10.0, 20.0, 0.5, 10));
+        for step in 0..160 {
+            three.push((step as f32, 30.0, 0.5, step));
+        }
+        assert!(inbox.send(Came::Event(packet(7, &three[..120]))));
+        assert!(inbox.send(Came::Event(packet(7, &three[120..]))));
+        let queued = inbox.more();
+        assert_eq!(queued.len(), 1);
+        let Came::Event(merged) = &queued[0] else {
+            panic!("expected merged three strokes");
+        };
+        let drip_engine::layout::Event::Strokes { points, .. } =
+            drip_engine::layout::Event::read(merged).unwrap()
+        else {
+            panic!("expected decoded three strokes");
+        };
+        let mut expected_three: Vec<(i32, i32)> = Vec::new();
+        for step in (0..=98).step_by(2) {
+            expected_three.push((10, step));
+        }
+        expected_three.push((10, 99));
+        expected_three.push((20, 0));
+        expected_three.push((20, 10));
+        for step in (0..=150).step_by(2) {
+            expected_three.push((30, step));
+        }
+        expected_three.push((30, 152));
+        for step in 153..160 {
+            expected_three.push((30, step));
+        }
+        assert_eq!(points.len(), expected_three.len());
+        assert_eq!(
+            points
+                .iter()
+                .map(|point| (point.y as i32, point.time))
+                .collect::<Vec<_>>(),
+            expected_three
+        );
     }
 }
