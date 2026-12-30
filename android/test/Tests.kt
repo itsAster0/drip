@@ -776,11 +776,13 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         settle()
         keys("ada")
         heard("typed 1 3 ada")
-        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+        // On Android 8 the enter key of a number pad writes a line break.
+        val enters = if (Build.VERSION.SDK_INT >= 30) listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER) else listOf(KeyEvent.KEYCODE_ENTER)
+        for (code in enters) {
             key(code)
             heard("focus 2 1")
             settle()
-            same(true, main { find(2)!!.isFocused }, "the password has the focus")
+            same(true, main { find(2)!!.isFocused }, "the password has the focus after key $code, and heard $events")
             show { focus(1) }
             until("the first one again") { find(1)!!.isFocused }
             settle()

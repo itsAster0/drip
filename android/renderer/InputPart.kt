@@ -90,8 +90,8 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         })
         setOnEditorActionListener { _, action, event ->
             val oneLine = form?.let { it.lines == 1 || it.hidden } ?: true
-            val isNext = action == EditorInfo.IME_ACTION_NEXT ||
-                (action == EditorInfo.IME_NULL && oneLine && (form?.enter == 1 || (form?.enter == 0 && nextField() != null)))
+            // For a real keyboard, older Androids don't say what the key of this field does.
+            val isNext = action == EditorInfo.IME_ACTION_NEXT || (action == EditorInfo.IME_NULL && oneLine && form?.enter == 1)
             if (isNext) {
                 // A real keyboard sends the key twice, down and up.
                 if (event == null || event.action == KeyEvent.ACTION_DOWN) {
