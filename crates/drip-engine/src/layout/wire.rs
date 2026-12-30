@@ -1253,12 +1253,13 @@ pub enum Event {
         at: [f32; 2],
     },
     Long(u32),
-    /// How far since it began, and the speed in pixels a second.
+    /// How far since it began, the speed in pixels a second when let go (0 before), and where in the box the finger went down.
     Drag {
         node: u32,
         state: DragState,
         by: [f32; 2],
         speed: [f32; 2],
+        from: [f32; 2],
     },
     Scrolled {
         node: u32,
@@ -1359,6 +1360,7 @@ impl Event {
                 state: Wire::get(r)?,
                 by: Wire::get(r)?,
                 speed: Wire::get(r)?,
+                from: Wire::get(r)?,
             },
             4 => Event::Scrolled {
                 node: Wire::get(r)?,

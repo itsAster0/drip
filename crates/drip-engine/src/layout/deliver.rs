@@ -107,6 +107,9 @@ impl Tree {
             Event::Tap { at, .. } if self.right_to_left => {
                 at[0] = self.nodes[n].size[0] as f32 - at[0];
             }
+            Event::Drag { from, .. } if self.right_to_left => {
+                from[0] = self.nodes[n].size[0] as f32 - from[0];
+            }
             Event::Rests { place, .. } => match self.rests(n, *place) {
                 Some(at) => *place = at as u16,
                 None => return Ok(None),

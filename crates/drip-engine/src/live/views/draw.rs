@@ -617,8 +617,12 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Arrives(node)) => self.arrived(out, node),
             Some(Event::Back) => self.press_back(out),
             Some(Event::Drag {
-                node, state, by, ..
-            }) => self.dragged(out, node, state, by),
+                node,
+                state,
+                by,
+                speed,
+                from,
+            }) => self.dragged(out, node, state, by, speed, from),
             Some(Event::Rests { node, place }) => self.rested(out, node, place),
             Some(Event::Stands { node, place }) => {
                 let turn = self.views.turns.iter_mut().find(|it| it.node == node);

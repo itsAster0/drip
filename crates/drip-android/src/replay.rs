@@ -60,7 +60,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
 pub const EVENTS: [Shape; 22] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
-    event(DRAG, "drag", true, "bffff"),
+    event(DRAG, "drag", true, "bffffff"),
     event(SCROLLED, "scrolled", true, "ii"),
     // And the text.
     event(TYPED, "typed", true, "i"),

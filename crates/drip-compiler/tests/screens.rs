@@ -1166,10 +1166,14 @@ impl Phone {
 
     /// A finger on a node: 0 begins, 1 moves, 2 ends, 3 something else took it. `by` is how far it went since it began.
     fn drag(&mut self, node: u32, state: u8, by: [f32; 2]) {
+        self.drag_full(node, state, by, [0.0, 0.0], [0.0, 0.0]);
+    }
+
+    fn drag_full(&mut self, node: u32, state: u8, by: [f32; 2], speed: [f32; 2], from: [f32; 2]) {
         let mut bytes = vec![3];
         bytes.extend(node.to_le_bytes());
         bytes.push(state);
-        for number in [by[0], by[1], 0.0, 0.0] {
+        for number in [by[0], by[1], speed[0], speed[1], from[0], from[1]] {
             bytes.extend(number.to_le_bytes());
         }
         self.live.deliver(&mut self.said, &bytes).unwrap();
@@ -8357,4 +8361,94 @@ fn main() { open(Home()) }
     assert!(phone.has("beta:0:0"), "{}", phone.window.screen);
     phone.press("Alpha", "");
     assert!(phone.has("alpha:0:1"), "{}", phone.window.screen);
+}
+
+#[test]
+fn drag_reports_origin_and_release_speed_and_mirrors_in_rtl() {
+    let source = r#"
+state log_move = ""
+state log_end = ""
+state log_rest = ""
+
+behavior FreeDrag() {
+  let d = drag(.Both)
+  action("Reset") { log_end = "" }
+  on d.began { log_move = "b:{round(d.from_x)},{round(d.from_y)}:{round(d.speed_x)},{round(d.speed_y)}" }
+  on d.moved { log_move = "m:{round(d.from_x)},{round(d.from_y)}:{round(d.speed_x)},{round(d.speed_y)}" }
+  on d.end { log_end = "e:{round(d.from_x)},{round(d.from_y)}:{round(d.speed_x)},{round(d.speed_y)}" }
+}
+
+behavior RestDrag() {
+  let d = drag(.Across, rest: [0, 100])
+  action("Reset") { log_rest = "" }
+  on d.end { at => log_rest = "r:{round(at)}:{round(d.from_x)},{round(d.from_y)}:{round(d.speed_x)},{round(d.speed_y)}" }
+}
+
+screen Home() {
+  column {
+    text(log_move)
+    text(log_end)
+    text(log_rest)
+    box(width: 200, height: 100) {
+      text("Free")
+      FreeDrag()
+    }
+    box(width: 200, height: 100) {
+      text("Rest")
+      RestDrag()
+    }
+  }
+}
+
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(source);
+    let free = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find(|(_, n)| n.hears == (hears::DRAG_ACROSS | hears::DRAG_DOWN))
+        .map(|(&id, _)| id)
+        .unwrap();
+    let rest = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find(|(_, n)| n.hears == (hears::DRAG_ACROSS | hears::AFTER_SCROLLS))
+        .map(|(&id, _)| id)
+        .unwrap();
+
+    // Before release, speed is always 0 even if non-zero speed bytes arrive.
+    phone.drag_full(free, 0, [0.0, 0.0], [500.0, 600.0], [40.0, 25.0]);
+    assert!(phone.has("b:40,25:0,0"), "{}", phone.window.screen);
+    phone.drag_full(free, 1, [30.0, 20.0], [800.0, -400.0], [40.0, 25.0]);
+    assert!(phone.has("m:40,25:0,0"), "{}", phone.window.screen);
+    // On release, speed is in units/s (unit == 1 here) and clamped at 50_000.
+    phone.drag_full(free, 2, [30.0, 20.0], [1200.0, -90000.0], [40.0, 25.0]);
+    assert!(phone.has("e:40,25:1200,-50000"), "{}", phone.window.screen);
+    // Taken away reports 0 speed.
+    phone.drag_full(free, 0, [0.0, 0.0], [0.0, 0.0], [10.0, 15.0]);
+    phone.drag_full(free, 3, [10.0, 10.0], [900.0, 900.0], [10.0, 15.0]);
+    assert!(phone.has("e:10,15:0,0"), "{}", phone.window.screen);
+
+    // Drag with rest carries origin and release speed into `on drag.end` (and projects speed_y = 0 for .Across).
+    phone.drag_full(rest, 0, [0.0, 0.0], [0.0, 0.0], [30.0, 50.0]);
+    phone.drag_full(rest, 2, [80.0, 0.0], [750.0, 999.0], [30.0, 50.0]);
+    let mut rests = vec![11u8];
+    rests.extend(rest.to_le_bytes());
+    rests.extend(1u16.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &rests).unwrap();
+    phone.draw();
+    assert!(phone.has("r:100:30,50:750,0"), "{}", phone.window.screen);
+
+    // In right-to-left (mirrored), from_x mirrors across width (200 - 40 = 160) and speed_x negates.
+    let mut rtl = Window::begins();
+    rtl[39] = 1; // right_to_left = true
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    phone.drag_full(free, 0, [0.0, 0.0], [0.0, 0.0], [40.0, 25.0]);
+    phone.drag_full(free, 2, [-30.0, 20.0], [-600.0, 300.0], [40.0, 25.0]);
+    assert!(phone.has("e:160,25:600,300"), "{}", phone.window.screen);
 }

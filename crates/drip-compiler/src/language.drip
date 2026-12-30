@@ -3275,8 +3275,19 @@ pub view hold(run: () -> nil) { }
 /// long press offer all of them by their names.
 pub view action(name: text, run: () -> nil) { }
 pub enum Way { Across, Down, Both }
-/// How far the part is from its own place, and how large it is. With `.Across` only `x` changes (`y` is 0); with `.Down` only `y`; with `.Both` both follow the finger.
-pub type Drag { x: num, y: num, width: num, height: num }
+/// How far the part is from its own place, how large it is, where in the part the finger went down (`from_x`, `from_y`), and its speed in
+/// units a second when it let go (`speed_x`, `speed_y`, 0 before). With `.Across` only `x` and `speed_x` change; with `.Down` only `y` and
+/// `speed_y`; with `.Both` both follow the finger.
+pub type Drag {
+  x: num
+  y: num
+  width: num
+  height: num
+  from_x: num
+  from_y: num
+  speed_x: num
+  speed_y: num
+}
 /// A finger on the part around it, which moves with `look { move_x: drag.x }`. When it lets go, the part comes to rest at one of the places in
 /// `rest`, or goes back to 0. It begins at the first one, and what scrolls inside goes first. `rest` isn't used with `.Both`. With `place` the
 /// script says at which place in `rest` it is (taking the closest one when none is equal): another place goes there, and when the block of

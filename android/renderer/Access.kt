@@ -136,7 +136,7 @@ internal class Access(private val view: View, private val screen: Screen) {
         step = if (value == before) minOf(1f, step * 2) else STEP
         before = value
         val across = way * step * view.width * if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
-        for (state in 0..2) screen.events.drag(node, state, if (state == 0) 0f else across, 0f, 0f, 0f)
+        for (state in 0..2) screen.events.drag(node, state, if (state == 0) 0f else across, 0f, 0f, 0f, view.width / 2f, view.height / 2f)
         return true
     }
 

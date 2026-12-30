@@ -28,8 +28,9 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
     fun tap(node: Node, x: Float, y: Float) = start(1).putInt(node.id).putFloat(x).putFloat(y).send()
     fun long(node: Node) = start(2).putInt(node.id).send()
 
-    fun drag(node: Node, state: Int, x: Float, y: Float, speedX: Float, speedY: Float) =
-        start(3).putInt(node.id).put(state.toByte()).putFloat(x).putFloat(y).putFloat(speedX).putFloat(speedY).send()
+    fun drag(node: Node, state: Int, x: Float, y: Float, speedX: Float, speedY: Float, fromX: Float, fromY: Float) =
+        start(3).putInt(node.id).put(state.toByte()).putFloat(x).putFloat(y).putFloat(speedX).putFloat(speedY)
+            .putFloat(fromX).putFloat(fromY).send()
 
     fun scrolled(node: Node, x: Int, y: Int) = start(4).putInt(node.id).putInt(x).putInt(y).send()
 

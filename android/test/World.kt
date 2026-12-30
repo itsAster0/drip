@@ -28,7 +28,7 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
         event.getFloat()
     }
     2 -> "long ${event.getInt()}"
-    3 -> "drag ${event.getInt()} ${event.get()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()}"
+    3 -> "drag ${event.getInt()} ${event.get()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()}"
     4 -> "scrolled ${event.getInt()} ${event.getInt()} ${event.getInt()}"
     5 -> "typed ${event.getInt()} ${event.getInt()} " + ByteArray(event.getInt()).also { event.get(it) }.decodeToString()
     6 -> "submit ${event.getInt()}"

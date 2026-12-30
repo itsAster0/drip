@@ -497,8 +497,10 @@ state, updates and closing work as for any view, and there is little that is new
   something to look at needs none. A slider needs none either: `says(.Slider)` can be moved without a finger. In a test, `press("Remove", by: "Milk")` does it.
 - A part that goes both ways listens to the way in which the finger went first.
 - **Something that draws in a behaviour doesn't build**, because it would lie anywhere in the part. `says` is fine.
-- `drag.x` and `drag.y` always say how far the part is from its own place, and `drag.width` and `drag.height` how large the part is. With `.Across`
-  only `x` changes (`y` is 0); with `.Down` only `y` (`x` is 0); with `.Both` both follow the finger. When something else takes the finger, such as a
+- `drag.x` and `drag.y` always say how far the part is from its own place, `drag.width` and `drag.height` how large the part is, `drag.from_x` and
+  `drag.from_y` where in the part the finger went down, and `drag.speed_x` and `drag.speed_y` the speed in units a second when it let go (0 before).
+  With `.Across` only `x` and `speed_x` change (`y` and `speed_y` are 0); with `.Down` only `y` and `speed_y`; with `.Both` both follow the finger.
+  In right-to-left, `x`, `from_x` and `speed_x` mirror with the reading direction. When something else takes the finger, such as a
   scroll, a drag without `rest` is back at 0. With `rest`, `on drag.end` hears the place where it comes to rest, also after a scroll took the finger;
   without `rest`, it hears `x` for `.Across`, `y` for `.Down`, and the distance `sqrt(x^2 + y^2)` for `.Both`. `on drag.moved` runs in the frame of
   the finger. When its block still waits, only the newest place is kept for it.

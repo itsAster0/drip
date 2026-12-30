@@ -2738,12 +2738,13 @@ fn events() -> Vec<(Vec<u8>, Event)> {
         ),
         ([&[2][..], &five].concat(), Event::Long(5)),
         (
-            [&[3][..], &five, &[1], &one, &half, &half, &one].concat(),
+            [&[3][..], &five, &[1], &one, &half, &half, &one, &one, &half].concat(),
             Event::Drag {
                 node: 5,
                 state: DragState::Moves,
                 by: [1.0, 0.5],
                 speed: [0.5, 1.0],
+                from: [1.0, 0.5],
             },
         ),
         (

@@ -38,6 +38,8 @@ pub(super) enum When {
 const _: () = assert!(on_open::START == on_drag::START && on_open::RUN == on_drag::RUN);
 /// A finger that trembles turns nothing. In units.
 const TURN: f64 = 24.0;
+/// Largest reported drag speed, in units a second.
+const MAX_SPEED: f64 = 50_000.0;
 /// Which way a `drag` follows the finger.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Axis {
@@ -503,6 +505,8 @@ impl<I: Interpreter + Draws> Live<I> {
         node: Id,
         state: DragState,
         by: [f32; 2],
+        speed: [f32; 2],
+        from: [f32; 2],
     ) {
         let tree = self.views.tree.as_ref().expect("it's there between frames");
         let unit = f64::from(tree.unit()).max(f64::MIN_POSITIVE);
@@ -513,6 +517,26 @@ impl<I: Interpreter + Draws> Live<I> {
         let by = match state {
             DragState::TakenAway if !rests => [0.0; 2],
             _ => by.map(|it| f64::from(it) / unit),
+        };
+        let from_units = from.map(|it| {
+            let v = f64::from(it) / unit;
+            if v.is_finite() {
+                v.clamp(-1e6, 1e6)
+            } else {
+                0.0
+            }
+        });
+        let speed_units = if state == DragState::Ends {
+            speed.map(|it| {
+                let v = f64::from(it) / unit;
+                if v.is_finite() {
+                    v.clamp(-MAX_SPEED, MAX_SPEED)
+                } else {
+                    0.0
+                }
+            })
+        } else {
+            [0.0; 2]
         };
         // A part without a size can't be dragged, and nothing should be divided by 0.
         let [width, height] = size.map(|it| f64::from(it.max(1)) / unit);
@@ -532,24 +556,38 @@ impl<I: Interpreter + Draws> Live<I> {
         let prev = had.map_or([0.0; 2], |it| it.by);
         let ends = matches!(state, DragState::Ends | DragState::TakenAway);
         self.views.slid = (!ends).then_some(Slid { node, by, way });
+        if ends {
+            self.views.drag_end = Some((node, from_units, speed_units));
+        }
         let Some(chosen) = way else { return };
         for drag in drags
             .into_iter()
             .filter(|it| it.way == chosen || it.way == Axis::Both)
         {
             let ([x, y], far) = drag.way.project(by);
+            let ([sx, sy], _) = drag.way.project(speed_units);
             let (old, _) = drag.way.project(prev);
             let moved = old != [x, y];
-            let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
-            let value = [record, Value::Num(far)];
+            let live_record = Value::Record(
+                [x, y, width, height, from_units[0], from_units[1], 0.0, 0.0]
+                    .map(Value::Num)
+                    .to_vec(),
+            );
+            let live_value = [live_record, Value::Num(far)];
             if begins {
-                self.tell_drag(out, &drag, 0, &value);
+                self.tell_drag(out, &drag, 0, &live_value);
             }
             if moved {
-                self.tell_drag(out, &drag, MOVED, &value);
+                self.tell_drag(out, &drag, MOVED, &live_value);
             }
             if ends && drag.rests.is_empty() {
-                self.tell_drag(out, &drag, ENDED, &value);
+                let end_record = Value::Record(
+                    [x, y, width, height, from_units[0], from_units[1], sx, sy]
+                        .map(Value::Num)
+                        .to_vec(),
+                );
+                let end_value = [end_record, Value::Num(far)];
+                self.tell_drag(out, &drag, ENDED, &end_value);
             }
         }
     }
@@ -560,6 +598,11 @@ impl<I: Interpreter + Draws> Live<I> {
         let unit = f64::from(tree.unit()).max(f64::MIN_POSITIVE);
         let size = tree.size(node).unwrap_or_default();
         let [width, height] = size.map(|it| f64::from(it.max(1)) / unit);
+        let (from, speed) = self
+            .views
+            .drag_end
+            .filter(|it| it.0 == node)
+            .map_or(([0.0; 2], [0.0; 2]), |it| (it.1, it.2));
         for drag in self.views.dragged(node) {
             let Some(&at) = drag.rests.get(usize::from(place)) else {
                 continue;
@@ -568,7 +611,12 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.views.let_go.push(node);
             }
             let [x, y] = drag.way.rested(at);
-            let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
+            let ([sx, sy], _) = drag.way.project(speed);
+            let record = Value::Record(
+                [x, y, width, height, from[0], from[1], sx, sy]
+                    .map(Value::Num)
+                    .to_vec(),
+            );
             self.tell_drag(out, &drag, ENDED, &[record, Value::Num(at)]);
         }
     }
@@ -616,11 +664,20 @@ impl<I: Interpreter + Draws> Live<I> {
         let size = tree.size(node).unwrap_or_default();
         let [width, height] = size.map(|it| f64::from(it.max(1)) / unit);
         let place = tree.rest(node).map_or(0, |it| it.at);
+        let from = self
+            .views
+            .drag_end
+            .filter(|it| it.0 == node)
+            .map_or([0.0; 2], |it| it.1);
         for drag in self.views.dragged(node) {
             // One without places is back where it began.
             let at = drag.rests.get(place).copied().unwrap_or(0.0);
             let [x, y] = drag.way.rested(at);
-            let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
+            let record = Value::Record(
+                [x, y, width, height, from[0], from[1], 0.0, 0.0]
+                    .map(Value::Num)
+                    .to_vec(),
+            );
             self.tell_drag(out, &drag, RESTED, &[record, Value::Num(at)]);
         }
     }

@@ -18,6 +18,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private var downTime = -1L
     private var startX = 0f
     private var startY = 0f
+    private var downLocalX = 0f
+    private var downLocalY = 0f
+    private var lastScreenX = 0f
+    private var lastScreenY = 0f
+    private var lastMoveTime = 0L
     var on = false
         private set
 
@@ -149,6 +154,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 downTime = event.downTime
                 finger = event.getPointerId(0)
                 start(event)
+                downLocalX = event.x
+                downLocalY = event.y
+                lastScreenX = startX
+                lastScreenY = startY
+                lastMoveTime = event.eventTime
                 speed?.recycle()
                 speed = VelocityTracker.obtain()
                 leavesAxes = 0
@@ -171,37 +181,50 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 finger = event.getPointerId(if (event.actionIndex == 0) 1 else 0)
                 startX = event.screenX(finger) - beforeX
                 startY = event.screenY(finger) - beforeY
+                lastScreenX = event.screenX(finger)
+                lastScreenY = event.screenY(finger)
+                lastMoveTime = event.eventTime
                 speed?.clear()
             }
         }
         speed?.addOnScreen(event)
         when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> if (on) {
-                carry(event)
-                tell(1, event)
-            } else if (canIntercept(event)) {
-                backX.stop()
-                backY.stop()
-                on = true
-                // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
-                val dx = event.screenX(finger) - startX
-                val dy = event.screenY(finger) - startY
-                start(event)
-                if (axes == (DRAG_ACROSS or DRAG_DOWN)) {
-                    val dist = hypot(dx, dy)
-                    if (dist > slop) {
-                        val keep = (dist - slop) / dist
-                        startX -= dx * keep
-                        startY -= dy * keep
-                    }
-                } else if (axes == DRAG_ACROSS) {
-                    startX -= dx - slop * sign(dx)
-                } else {
-                    startY -= dy - slop * sign(dy)
+            MotionEvent.ACTION_MOVE -> {
+                val sx = event.screenX(finger)
+                val sy = event.screenY(finger)
+                val still = 2f * screen.unit
+                if (abs(sx - lastScreenX) > still || abs(sy - lastScreenY) > still) {
+                    lastScreenX = sx
+                    lastScreenY = sy
+                    lastMoveTime = event.eventTime
                 }
-                box.parent?.requestDisallowInterceptTouchEvent(true)
-                carry(event)
-                tell(0, event)
+                if (on) {
+                    carry(event)
+                    tell(1, 0f, 0f)
+                } else if (canIntercept(event)) {
+                    backX.stop()
+                    backY.stop()
+                    on = true
+                    // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
+                    val dx = sx - startX
+                    val dy = sy - startY
+                    start(event)
+                    if (axes == (DRAG_ACROSS or DRAG_DOWN)) {
+                        val dist = hypot(dx, dy)
+                        if (dist > slop) {
+                            val keep = (dist - slop) / dist
+                            startX -= dx * keep
+                            startY -= dy * keep
+                        }
+                    } else if (axes == DRAG_ACROSS) {
+                        startX -= dx - slop * sign(dx)
+                    } else {
+                        startY -= dy - slop * sign(dy)
+                    }
+                    box.parent?.requestDisallowInterceptTouchEvent(true)
+                    carry(event)
+                    tell(0, 0f, 0f)
+                }
             }
             MotionEvent.ACTION_UP -> end(2, event)
             MotionEvent.ACTION_CANCEL -> end(3, event)
@@ -270,8 +293,15 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         uprightScroll = null
         if (was) {
             if (state == 2) carry(event)
-            tell(state, event)
-            if (state == 3) settle(0f, 0f, released = false) else settle(speedX(), speedY())
+            var vx = 0f
+            var vy = 0f
+            if (state == 2 && event.eventTime - lastMoveTime <= STILL_MS) {
+                speed?.computeCurrentVelocity(1000, screen.fastest)
+                vx = speedX()
+                vy = speedY()
+            }
+            tell(state, vx, vy)
+            if (state == 3) settle(0f, 0f, released = false) else settle(vx, vy)
         } else {
             backX.resume()
             backY.resume()
@@ -293,13 +323,12 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         if (speed != null) end(3, event)
     }
 
-    private fun speedX() = speed?.getXVelocity(finger) ?: 0f
-    private fun speedY() = speed?.getYVelocity(finger) ?: 0f
+    private fun speedX() = (speed?.getXVelocity(finger) ?: 0f).let { if (it.isFinite()) it.coerceIn(-screen.fastest, screen.fastest) else 0f }
+    private fun speedY() = (speed?.getYVelocity(finger) ?: 0f).let { if (it.isFinite()) it.coerceIn(-screen.fastest, screen.fastest) else 0f }
 
-    private fun tell(state: Int, event: MotionEvent) {
+    private fun tell(state: Int, vx: Float, vy: Float) {
         val node = box.node ?: return
-        speed?.computeCurrentVelocity(1000, screen.fastest)
-        screen.events.drag(node, state, x, y, speedX(), speedY())
+        screen.events.drag(node, state, x, y, vx, vy, downLocalX, downLocalY)
     }
 
     // A scroll inside
@@ -321,10 +350,10 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
             // The end of the scroll brings it to its place.
             backX.stop()
             backY.stop()
-            box.node?.let { screen.events.drag(it, 0, x, y, 0f, 0f) }
+            box.node?.let { screen.events.drag(it, 0, x, y, 0f, 0f, downLocalX, downLocalY) }
         }
         if (across) put(new, 0f) else put(0f, new)
-        box.node?.let { screen.events.drag(it, 1, x, y, 0f, 0f) }
+        box.node?.let { screen.events.drag(it, 1, x, y, 0f, 0f, downLocalX, downLocalY) }
         return Math.round(old - new)
     }
 
@@ -342,18 +371,23 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     fun flung(x: Float, y: Float): Boolean {
         val place = if (across) this.x else this.y
         if (!nested || places.any { abs(it - place) < 0.5f }) return false
-        flingX = -x
-        flingY = -y
+        flingX = (-x).coerceIn(-screen.fastest, screen.fastest)
+        flingY = (-y).coerceIn(-screen.fastest, screen.fastest)
         return true
     }
 
     fun left() {
         if (!nested) return
         nested = false
-        box.node?.let { screen.events.drag(it, 2, x, y, flingX, flingY) }
+        box.node?.let { screen.events.drag(it, 2, x, y, flingX, flingY, downLocalX, downLocalY) }
         settle(flingX, flingY)
         flingX = 0f
         flingY = 0f
+    }
+
+    private companion object {
+        /** A finger held still for longer than this before release has zero speed. */
+        const val STILL_MS = 100L
     }
 }
 

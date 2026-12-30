@@ -738,6 +738,8 @@ pub struct Views {
     slip_shows: Vec<(u32, i64)>,
     /// What a finger moves now.
     slid: Option<Slid>,
+    /// Where the finger went down and its release speed for the last ended drag, in units, for `on drag.end` / `on drag.rested`.
+    drag_end: Option<(Id, [f64; 2], [f64; 2])>,
     trails: Vec<Trails>,
     /// The events of plugins that something has followed. Their places are the numbers that the renderer knows.
     events: Vec<Rc<str>>,
@@ -877,6 +879,7 @@ impl Views {
             slip_shows: Vec::new(),
             tipped: Vec::new(),
             slid: None,
+            drag_end: None,
             trails: Vec::new(),
             events: Vec::new(),
             scroll_marks: Vec::new(),

@@ -1,0 +1,29 @@
+state moved_info = "none"
+state ended_info = "none"
+
+behavior Free() {
+  let d = drag(.Both)
+  action("Reset") {
+    moved_info = "none"
+    ended_info = "none"
+  }
+  on d.moved {
+    moved_info = "m:{round(d.from_x)},{round(d.from_y)}:{round(d.speed_x)},{round(d.speed_y)}"
+  }
+  on d.end {
+    ended_info = "e:{round(d.from_x)},{round(d.from_y)}:{round(d.speed_x)},{round(d.speed_y)}"
+  }
+}
+
+screen Home() {
+  column(pad: 16, gap: 12) {
+    text(moved_info)
+    text(ended_info)
+    box(width: 240, height: 240, fill: .card) {
+      text("Pad")
+      Free()
+    }
+  }
+}
+
+fn main() { go(Home()) }
