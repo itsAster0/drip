@@ -15,6 +15,7 @@ import drip.plugin.Record
 import drip.plugin.Slots
 import drip.plugin.Wakes
 import drip.plugin.Word
+import drip.renderer.Pictures
 import drip.renderer.Stills
 import java.io.File
 import java.nio.ByteBuffer
@@ -72,6 +73,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     constructor(folder: File) : this(folder, folder, folder)
 
     private val number = open()
+    private val deviceFolder = device
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val permissions = plugins?.let { Permissions(it.app, ::answer) }
     private var audience: Channels? = null
@@ -136,6 +138,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private var server: Server? = null
     @Volatile
     private var updates: Updates? = null
+    @Volatile
+    private var airAssets: AirAssets? = null
     private var watchFirst = false
     private var started = false
     private var shown = false
@@ -191,6 +195,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             server?.failed()
             error
         }
+        airAssets?.close()
+        airAssets = null
         server?.ends()
         close()
         // Nobody can add one any more.
@@ -339,6 +345,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     /** The network is back, so what failed is fetched again. */
     fun online() {
+        airAssets?.online()
         tell(Bytes().byte(4))
     }
 
@@ -435,7 +442,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             // Before this, nobody has a folder for what comes.
             6 -> {
                 // A look for updates belongs to the user's time in the app. A job has little of its own.
-                if (release == null && phone !== nobody) server?.begins()
+                if (release == null) {
+                    airAssets?.close()
+                    airAssets = null
+                    if (phone !== nobody) server?.begins()
+                }
                 val number = bytes.getLong()
                 val madeFor = bytes.text()
                 val isNew = bytes.get().toInt() == 1
@@ -481,6 +492,39 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 if (yes) (listening ?: HashSet<String>().also { listening = it }).add(event)
                 else listening?.remove(event)
                 plugins?.listening(event, yes)
+            }
+            15 -> {
+                val count = bytes.getInt()
+                val entries = LinkedHashMap<String, AirAssets.Entry>(count)
+                repeat(count) {
+                    val path = bytes.text()
+                    val hash = bytes.text()
+                    val size = bytes.getInt()
+                    val width = bytes.getInt()
+                    val height = bytes.getInt()
+                    entries[path] = AirAssets.Entry(hash, size, width, height)
+                }
+                airAssets?.close()
+                val loader = AirAssets(
+                    folder = File(deviceFolder, "air_assets"),
+                    entries = entries,
+                    server = server,
+                    serverKey = updates?.serverUrl ?: "",
+                    isUnmetered = { AirAssets.isUnmetered(plugins?.app?.context) },
+                )
+                airAssets = loader
+                Pictures.air = loader
+            }
+            16 -> {
+                val count = bytes.getInt()
+                val keep = HashSet<String>(count)
+                repeat(count) { keep.add(bytes.text()) }
+                val active = airAssets
+                if (active != null) {
+                    active.onShown(keep)
+                } else {
+                    AirAssets.evictAsync(File(deviceFolder, "air_assets"), keep)
+                }
             }
             else -> throw IllegalStateException("the engine said $kind")
         }

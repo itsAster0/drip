@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.view.Choreographer
 import android.widget.TextView
 import drip.demo.DemoActivity
+import drip.engine.AirAssets
 import drip.engine.Came
 import drip.engine.Engine
 import drip.engine.From30
@@ -13,6 +14,8 @@ import drip.engine.Server
 import drip.engine.UpdateState
 import drip.engine.Updates
 import drip.engine.Want
+import drip.renderer.ImagePart
+import drip.renderer.Pictures
 import java.io.File
 import java.io.FileNotFoundException
 import java.math.BigInteger
@@ -1208,4 +1211,398 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(verifiesBeforeMd5, Updates.verifyCalls.get(), "MD5 304 skips ECDSA verify")
         }
     },
+
+    "updates: air asset downloads on demand, verifies on first decode, and redownloads if damaged on disk" to {
+        val hillsBytes = runner.targetContext.assets.open("hills.png").use { it.readBytes() }
+        val bellBytes = runner.targetContext.assets.open("icons/bell.png").use { it.readBytes() }
+        val heroHash = AirAssets.sha256Hex(hillsBytes)
+        val bellHash = AirAssets.sha256Hex(bellBytes)
+        val airDir = File(runner.targetContext.noBackupFilesDir, "air_assets")
+
+        // Block hero.png initially so we can prove the layout box is reserved BEFORE the picture arrives (no jump!).
+        AirServer(this, 1).use { server ->
+            val heroAsked = CountDownLatch(1)
+            val heroRelease = CountDownLatch(1)
+            server.onRequest = { path ->
+                if (path == "files/$heroHash") {
+                    heroAsked.countDown()
+                    heroRelease.await(15, TimeUnit.SECONDS)
+                }
+            }
+            // Keep metered during on-demand test so background prefetch does not race with hero.png.
+            AirAssets.unmeteredOf = { false }
+            restart("air_app") {
+                for (name in listOf("releases", "releases.looked", "air_assets")) {
+                    File(runner.targetContext.noBackupFilesDir, name).deleteRecursively()
+                }
+                Server.forget()
+                AirAssets.forget()
+                AirAssets.unmeteredOf = { false }
+            }
+            good("Air One", 1)
+            check(heroAsked.await(15, TimeUnit.SECONDS)) { "hero.png was not asked on demand" }
+
+            // Layout box is ALREADY non-zero before hero.png arrives, and isPictured is still false!
+            val beforeRect = main {
+                val part = activity.renderer.view.parts().filterIsInstance<ImagePart>().single { it.contentDescription == "Hero" }
+                check(!part.isPictured) { "hero should still be waiting" }
+                check(part.width > 0 && part.height > 0) { "hero box was ${part.width}x${part.height} before arrival" }
+                intArrayOf(part.left, part.top, part.width, part.height)
+            }
+            heroRelease.countDown()
+
+            // Once hero.png arrives, it draws with the EXACT same layout box (zero jump!).
+            until("hero pictured") {
+                activity.renderer.view.parts().filterIsInstance<ImagePart>()
+                    .any { it.contentDescription == "Hero" && it.isPictured }
+            }
+            val afterRect = main {
+                val part = activity.renderer.view.parts().filterIsInstance<ImagePart>().single { it.contentDescription == "Hero" }
+                intArrayOf(part.left, part.top, part.width, part.height)
+            }
+            check(beforeRect.contentEquals(afterRect)) {
+                "hero jumped from ${beforeRect.toList()} to ${afterRect.toList()}"
+            }
+
+            // Network rules: User-Agent: drip, Accept-Encoding: identity, no `.gz` ever asked for hero!
+            val heroHeads = server.heads.filter { it.startsWith("files/$heroHash ") }
+            check(heroHeads.size == 1) { "expected 1 hero request, got $heroHeads" }
+            check("user-agent=drip" in heroHeads[0] && "accept-encoding=identity" in heroHeads[0]) {
+                "wrong headers: ${heroHeads[0]}"
+            }
+            check(server.asked.none { it.endsWith("$heroHash.gz") }) { "asked .gz for picture: ${server.asked}" }
+
+            // Two paths sharing the same file (`extra.png` and `shared.png` both hash to bellHash) download ONLY ONCE!
+            hits("Show Extra")
+            until("extra and shared pictured") {
+                val parts = activity.renderer.view.parts().filterIsInstance<ImagePart>()
+                parts.any { it.contentDescription == "Extra" && it.isPictured } &&
+                    parts.any { it.contentDescription == "Shared" && it.isPictured }
+            }
+            same(1, server.asked.count { it == "files/$bellHash" }, "shared picture downloaded once")
+            check(server.maxConcurrent.get() <= 1) { "concurrent picture downloads: ${server.maxConcurrent.get()}" }
+
+            // Damage hero.png on disk between two starts (simulating a new process by clearing `AirAssets.verified`).
+            // On the next start, SHA-256 detects the damage BEFORE decoding, deletes it, and re-downloads cleanly!
+            val cachedHero = File(airDir, heroHash)
+            check(cachedHero.isFile) { "cached hero missing" }
+            val corrupted = hillsBytes.copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 0xff).toByte() }
+            server.asked.clear()
+            server.onRequest = {}
+            restart("air_app") {
+                cachedHero.writeBytes(corrupted)
+                AirAssets.verified.clear()
+                AirAssets.unmeteredOf = { false }
+            }
+            good("Air One", 1)
+            until("re-downloaded hero pictured") {
+                activity.renderer.view.parts().filterIsInstance<ImagePart>()
+                    .any { it.contentDescription == "Hero" && it.isPictured }
+            }
+            same(1, server.asked.count { it == "files/$heroHash" }, "damaged file was re-downloaded")
+            check(cachedHero.readBytes().contentEquals(hillsBytes)) { "re-downloaded bytes did not restore hero" }
+        }
+    },
+
+    "updates: air asset refuses bad hash, wrong length, resumes cut, and survives full disk" to {
+        val hillsBytes = runner.targetContext.assets.open("hills.png").use { it.readBytes() }
+        val heroHash = AirAssets.sha256Hex(hillsBytes)
+        val airDir = File(runner.targetContext.noBackupFilesDir, "air_assets")
+
+        // Too-many-pixels check in `Pictures` (5000x5000 = 25 MP > 16 MP cap, and side > 16384).
+        same(false, Pictures.fitsPixels(5000, 5000), "25 MP rejected")
+        same(false, Pictures.fitsPixels(16_385, 1), "side > 16384 rejected")
+        val giantPng = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+            0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x13, 0x88.toByte(), 0x00, 0x00, 0x13, 0x88.toByte(),
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        )
+        same(null, Pictures.decode(giantPng, 100, soft = false), "giant picture refused")
+
+        AirServer(this, 1).use { server ->
+            // 1. Hostile wrong hash on arrival: refused, stays blank, nothing written to `<heroHash>`.
+            val wrongBytes = hillsBytes.copyOf().also { it[0] = (it[0].toInt() xor 0xff).toByte() }
+            server.overrideBytes = { if (it == "files/$heroHash") wrongBytes else null }
+            restart("air_app") {
+                for (name in listOf("releases", "releases.looked", "air_assets")) {
+                    File(runner.targetContext.noBackupFilesDir, name).deleteRecursively()
+                }
+                Server.forget()
+                AirAssets.forget()
+                AirAssets.unmeteredOf = { false }
+            }
+            good("Air One", 1)
+            until("wrong hash requested") { server.asked.contains("files/$heroHash") }
+            android.os.SystemClock.sleep(300)
+            check(!File(airDir, heroHash).exists()) { "wrong-hash file must not be saved" }
+            check(main { activity.renderer.view.parts().filterIsInstance<ImagePart>().single { it.contentDescription == "Hero" }.isPictured }.not())
+
+            // 2. Hostile too-long response (signed size + 32 bytes): refused.
+            server.asked.clear()
+            server.overrideBytes = { if (it == "files/$heroHash") hillsBytes + ByteArray(32) { 7 } else null }
+            main { activity.engine.online() }
+            until("too-long requested") { server.asked.contains("files/$heroHash") }
+            android.os.SystemClock.sleep(300)
+            check(!File(airDir, heroHash).exists()) { "too-long file must not be saved" }
+
+            // 3. Hostile too-short response: refused.
+            server.asked.clear()
+            server.overrideBytes = { if (it == "files/$heroHash") hillsBytes.copyOf(hillsBytes.size / 2) else null }
+            main { activity.engine.online() }
+            until("too-short requested") { server.asked.contains("files/$heroHash") }
+            android.os.SystemClock.sleep(300)
+            check(!File(airDir, heroHash).exists()) { "too-short file must not be saved" }
+
+            // 4. Cut and resumed via `Range` (also covers power-loss after writing `.part` and stale `.new`!):
+            // First write a stale `.new` file (power loss before rename) and cut the download at 512 bytes.
+            airDir.mkdirs()
+            File(airDir, "$heroHash.part").delete()
+            val staleNew = File(airDir, "$heroHash.new").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            server.asked.clear()
+            server.heads.clear()
+            server.overrideBytes = { null }
+            server.cutAt = { if (it == "files/$heroHash") 512 else Int.MAX_VALUE }
+            main { activity.engine.online() }
+            until("cut download attempted") { server.asked.contains("files/$heroHash") }
+            until("partial file on disk") { File(airDir, "$heroHash.part").let { it.isFile && it.length() == 512L } }
+            check(!File(airDir, heroHash).exists()) { "incomplete file must not be committed" }
+
+            // Second try resumes from byte 512 with `Range: bytes=512-` and draws!
+            server.cutAt = { Int.MAX_VALUE }
+            main { activity.engine.online() }
+            until("resumed hero pictured") {
+                activity.renderer.view.parts().filterIsInstance<ImagePart>()
+                    .any { it.contentDescription == "Hero" && it.isPictured }
+            }
+            check(server.heads.any { it.startsWith("files/$heroHash ") && "range=bytes=512-" in it }) {
+                "expected Range resume from 512, heads=${server.heads}"
+            }
+            check(!File(airDir, "$heroHash.part").exists()) { ".part should be deleted after commit" }
+
+            // 5. Power loss leaving a corrupted `.part` recovers cleanly on the next start; stale `.new` is evicted.
+            restart("air_app") {
+                File(airDir, heroHash).delete()
+                File(airDir, "$heroHash.part").writeBytes(ByteArray(200) { 0x55 })
+                staleNew.writeBytes(byteArrayOf(9, 9, 9))
+                AirAssets.verified.clear()
+                AirAssets.unmeteredOf = { false }
+            }
+            good("Air One", 1)
+            until("stale .new evicted on shown") { !staleNew.exists() }
+            // Corrupted `.part` fails SHA-256 and gets deleted on first try, then succeeds cleanly on retry.
+            until("corrupt .part deleted") { !File(airDir, "$heroHash.part").exists() }
+            main { activity.engine.online() }
+            until("recovered hero pictured") {
+                activity.renderer.view.parts().filterIsInstance<ImagePart>()
+                    .any { it.contentDescription == "Hero" && it.isPictured }
+            }
+
+            // 6. Full / unwritable disk (`air_assets` path blocked by a regular file): picture stays empty, app runs fine!
+            restart("air_app") {
+                airDir.deleteRecursively()
+                airDir.writeText("not a directory")
+                AirAssets.verified.clear()
+                AirAssets.unmeteredOf = { false }
+            }
+            good("Air One", 1)
+            android.os.SystemClock.sleep(300)
+            check(DemoActivity.troubles.isEmpty()) { "full disk caused trouble: ${DemoActivity.troubles}" }
+            airDir.delete()
+        }
+    },
+
+    "updates: air asset prefetches unmetered after shown, asks 404 once, and cancels on undo" to {
+        val hillsBytes = runner.targetContext.assets.open("hills.png").use { it.readBytes() }
+        val bellBytes = runner.targetContext.assets.open("icons/bell.png").use { it.readBytes() }
+        val heroHash = AirAssets.sha256Hex(hillsBytes)
+        val bellHash = AirAssets.sha256Hex(bellBytes)
+        val slowHash = AirAssets.sha256Hex(makeAirTestBmp(0x80))
+        val airDir = File(runner.targetContext.noBackupFilesDir, "air_assets")
+
+        // 1. First start offline (no server): picture stays blank with reserved box and zero crash!
+        DemoActivity.server = null
+        restart("air_app") {
+            for (name in listOf("releases", "releases.looked", "air_assets")) {
+                File(runner.targetContext.noBackupFilesDir, name).deleteRecursively()
+            }
+            Server.forget()
+            AirAssets.forget()
+        }
+        good("Air One", 1)
+        main {
+            val part = activity.renderer.view.parts().filterIsInstance<ImagePart>().single { it.contentDescription == "Hero" }
+            check(!part.isPictured && part.width > 0 && part.height > 0) { "offline hero box wrong" }
+        }
+
+        // 2. Server returns 404 for hero: asked AT MOST ONCE per process, then retried once on `online()`!
+        AirServer(this, 1).use { server ->
+            server.statusOf = { if (it == "files/$heroHash") "404 No" else null }
+            AirAssets.unmeteredOf = { false }
+            restart("air_app") {
+                for (name in listOf("releases", "releases.looked", "air_assets")) {
+                    File(runner.targetContext.noBackupFilesDir, name).deleteRecursively()
+                }
+                Server.forget()
+                AirAssets.forget()
+                AirAssets.unmeteredOf = { false }
+            }
+            good("Air One", 1)
+            until("first 404") { server.asked.count { it == "files/$heroHash" } == 1 }
+            // Restarting the activity in the same process does NOT ask the server again for the 404 file!
+            restart("air_app") { AirAssets.unmeteredOf = { false } }
+            good("Air One", 1)
+            android.os.SystemClock.sleep(300)
+            same(1, server.asked.count { it == "files/$heroHash" }, "404 asked at most once in process")
+
+            // Once the server has it AND `online()` fires, it retries and draws!
+            server.statusOf = { null }
+            main { activity.engine.online() }
+            until("hero pictured after online") {
+                activity.renderer.view.parts().filterIsInstance<ImagePart>()
+                    .any { it.contentDescription == "Hero" && it.isPictured }
+            }
+
+            // 3. Metered network does NOT prefetch off-screen `extra.png` (`bellHash`); unmetered DOES after `shown()`!
+            android.os.SystemClock.sleep(300)
+            check(!File(airDir, bellHash).exists()) { "metered network must not prefetch off-screen picture" }
+            AirAssets.unmeteredOf = { true }
+            main { activity.engine.online() }
+            until("unmetered prefetched bell") { File(airDir, bellHash).isFile }
+            check(server.maxConcurrent.get() <= 1) { "concurrent downloads during prefetch" }
+
+            // 4. Release 3 is undone while its picture (`slow.bmp`) is on its way:
+            // Download is cancelled cleanly, phone rolls back to release 1, and release 3's `.part`/files are evicted!
+            server.number = 3
+            DemoActivity.looks = CopyOnWriteArrayList()
+            restart("air_app") {
+                File(runner.targetContext.noBackupFilesDir, "releases.looked").delete()
+                Server.forget()
+            }
+            until("release 3 downloaded") { DemoActivity.looks.any { "an update is here" in it } }
+
+            val slowStarted = CountDownLatch(1)
+            val slowUnblock = CountDownLatch(1)
+            server.onRequest = { path ->
+                if (path == "files/$slowHash") {
+                    slowStarted.countDown()
+                    slowUnblock.await(15, TimeUnit.SECONDS)
+                }
+            }
+            // Start release 3 once: two crashes before `Updates.ready()` while `slow.bmp` is in flight undo it!
+            // `DemoActivity.failed` sees `engine.goesBack` and automatically starts the next try, then rolls back.
+            restart("air_app") { AirAssets.unmeteredOf = { false } }
+            repeat(2) { round ->
+                until("Air Three shown round $round") {
+                    activity.engine.release?.number == 3L && "Air Three" in activity.renderer.view.words()
+                }
+                check(slowStarted.await(10, TimeUnit.SECONDS)) { "slow.bmp did not start downloading" }
+                val previousEngine = activity.engine
+                hits("Crash")
+                until("engine restarted after crash round $round") { activity.engine !== previousEngine }
+            }
+            slowUnblock.countDown()
+            good("Air One", 1)
+            // After fallback release 1 calls `shown()`, release 3's `slowHash` is evicted while release 1's `heroHash` stays!
+            until("slow evicted") {
+                !File(airDir, slowHash).exists() && !File(airDir, "$slowHash.part").exists()
+            }
+            check(File(airDir, heroHash).isFile) { "release 1 hero must stay after rollback eviction" }
+        }
+    },
 )
+
+/** Matches the 4x4 24-bit BMP written by `tools/apk` for `air_app` test releases. */
+private fun makeAirTestBmp(fill: Int): ByteArray {
+    val header = byteArrayOf(
+        'B'.code.toByte(), 'M'.code.toByte(), 102, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+        40, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 0, 24, 0,
+        0, 0, 0, 0, 48, 0, 0, 0, 0x13, 0x0b, 0, 0, 0x13, 0x0b, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+    )
+    return header + ByteArray(48) { fill.toByte() }
+}
+
+/** Local HTTP server serving `air_server/<number>` with per-request hooks for hostile `air_assets` tests. */
+private class AirServer(private val world: World, @Volatile var number: Int) : AutoCloseable {
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val asked = CopyOnWriteArrayList<String>()
+    val heads = CopyOnWriteArrayList<String>()
+    private val inFlight = AtomicInteger()
+    val maxConcurrent = AtomicInteger()
+
+    @Volatile var statusOf: (String) -> String? = { null }
+    @Volatile var overrideBytes: (String) -> ByteArray? = { null }
+    @Volatile var cutAt: (String) -> Int = { Int.MAX_VALUE }
+    @Volatile var onRequest: (String) -> Unit = {}
+
+    init {
+        Thread {
+            while (true) {
+                val client = try {
+                    socket.accept()
+                } catch (_: java.io.IOException) {
+                    break
+                }
+                Thread {
+                    try {
+                        client.use(::serve)
+                    } catch (_: java.io.IOException) {
+                    }
+                }.apply { isDaemon = true }.start()
+            }
+        }.apply { isDaemon = true }.start()
+        DemoActivity.server = "http://127.0.0.1:${socket.localPort}/air"
+    }
+
+    private fun serve(client: Socket) {
+        val reader = client.getInputStream().bufferedReader()
+        val first = reader.readLine() ?: return
+        val path = first.split(" ").getOrNull(1)?.removePrefix("/air/") ?: return
+        val headers = generateSequence { reader.readLine().takeIf(String::isNotEmpty) }
+            .associate { it.substringBefore(": ").lowercase() to it.substringAfter(": ") }
+        heads += "$path $headers"
+        asked += path
+        val isPicture = path.startsWith("files/") && !path.endsWith(".gz")
+        if (isPicture) {
+            val now = inFlight.incrementAndGet()
+            while (true) {
+                val prev = maxConcurrent.get()
+                if (now <= prev || maxConcurrent.compareAndSet(prev, now)) break
+            }
+        }
+        try {
+            onRequest(path)
+            val out = client.getOutputStream()
+            statusOf(path)?.let { code ->
+                out.write("HTTP/1.1 $code\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                return
+            }
+            val bytes = overrideBytes(path) ?: try {
+                world.runner.context.assets.open("air_server/$number/$path").use { it.readBytes() }
+            } catch (_: FileNotFoundException) {
+                out.write("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                return
+            }
+            val from = headers["range"]?.removePrefix("bytes=")?.removeSuffix("-")?.toIntOrNull() ?: 0
+            val start = if (from in 0 until bytes.size) from else 0
+            val limit = cutAt(path)
+            val toSend = minOf(limit, bytes.size - start)
+            val head = StringBuilder()
+            if (start > 0) {
+                head.append("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-${bytes.size - 1}/${bytes.size}\r\n")
+            } else {
+                head.append("HTTP/1.1 200 OK\r\n")
+            }
+            // Announce full remaining length so a cut connection behaves like a real mid-stream drop.
+            head.append("Content-Length: ${bytes.size - start}\r\n\r\n")
+            out.write(head.toString().toByteArray())
+            out.write(bytes, start, toSend)
+            out.flush()
+        } finally {
+            if (isPicture) inFlight.decrementAndGet()
+        }
+    }
+
+    override fun close() = socket.close()
+}

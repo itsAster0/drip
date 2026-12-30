@@ -44,6 +44,9 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
     /** How much larger it is seen than it is, in a box that zooms. */
     private var larger = 1f
 
+    /** Unregisters an online retry watcher for a missing air picture. */
+    private var stopWatching: (() -> Unit)? = null
+
     fun sharpen(scale: Float) {
         larger = scale
         settle()
@@ -51,6 +54,8 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
 
     fun show(new: Picture) {
         if (picture?.source != new.source) {
+            stopWatching?.invoke()
+            stopWatching = null
             ready = null
             asked = 0
         }
@@ -67,16 +72,27 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
         val small = ready?.let { it.bitmap.width < it.width } ?: false
         if (asked > 0 && !(small && size > asked)) return
         val first = asked == 0
+        val loader = Pictures.air
+        val isAir = loader != null && loader.has(source)
         // Without a size it is made as large as the window.
         asked = if (size == 0) screen.pictures.largest else size
         screen.pictures.get(source, asked) { found ->
             val node = node
             if (node == null || picture?.source != source) return@get
             if (found != null) {
+                stopWatching?.invoke()
+                stopWatching = null
                 ready = found
                 invalidate()
+            } else if (isAir && stopWatching == null) {
+                stopWatching = loader.watchOnline {
+                    if (this.node != null && picture?.source == source && ready == null) {
+                        asked = 0
+                        settle()
+                    }
+                }
             }
-            if (first) screen.events.pictured(node, found?.width ?: 0, found?.height ?: 0)
+            if (first && (found != null || !isAir)) screen.events.pictured(node, found?.width ?: 0, found?.height ?: 0)
             // It may have grown in the meantime.
             settle()
         }
@@ -143,6 +159,8 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
 
     override fun reset() {
         super.reset()
+        stopWatching?.invoke()
+        stopWatching = null
         picture = null
         ready = null
         shaderBitmap = null
@@ -155,6 +173,13 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
 
 /** A picture in memory, and how large its file says it is. */
 internal class Decoded(val bitmap: Bitmap, val width: Int, val height: Int)
+
+/** Loads over-the-air pictures on demand for `image` parts on a screen. */
+internal interface AirLoader {
+    fun has(source: String): Boolean
+    fun load(source: String, size: Int, done: (Decoded?) -> Unit)
+    fun watchOnline(callback: () -> Unit): () -> Unit
+}
 
 /** Loads pictures: those of the app, or from a file of a plugin, whose name begins with `/`. */
 internal class Pictures(private val screen: Screen) {
@@ -182,8 +207,20 @@ internal class Pictures(private val screen: Screen) {
         kept.get(source)?.let {
             if (it.bitmap.width == it.width || max(it.bitmap.width, it.bitmap.height) >= size) return done(it)
         }
+        val capped = min(size, 2 * largest)
+        val loader = air
+        if (loader != null && loader.has(source)) {
+            loader.load(source, capped) { found ->
+                screen.main.post {
+                    if (closed) return@post
+                    if (found != null) kept.put(source, found)
+                    done(found)
+                }
+            }
+            return
+        }
         worker.execute {
-            val found = load(screen.context, source, min(size, 2 * largest))
+            val found = load(screen.context, source, capped)
             screen.main.post {
                 if (closed) return@post
                 if (found != null) kept.put(source, found)
@@ -200,6 +237,20 @@ internal class Pictures(private val screen: Screen) {
     }
 
     companion object {
+        private const val MOST_SIDE = 16_384
+        private const val MOST_PIXELS = 16_000_000L
+
+        /** Set by `Engine` when the running release ships pictures over the air. */
+        @Volatile
+        var air: AirLoader? = null
+
+        fun clearAir(expected: AirLoader) {
+            if (air === expected) air = null
+        }
+
+        internal fun fitsPixels(width: Int, height: Int): Boolean =
+            width in 1..MOST_SIDE && height in 1..MOST_SIDE && width.toLong() * height.toLong() <= MOST_PIXELS
+
         /**
          * Null for a file that is missing or damaged. The engine hears of it as a size of 0. With [soft], a canvas in memory can draw it, and not
          * only the graphics chip.
@@ -213,16 +264,27 @@ internal class Pictures(private val screen: Screen) {
             null
         }
 
-        private fun decode(data: ByteArray, size: Int, soft: Boolean): Decoded? {
-            if (Build.VERSION.SDK_INT >= 28) return From28.decode(data, soft) { width, height -> sample(width, height, size) }
-            val options = BitmapFactory.Options()
-            options.inJustDecodeBounds = true
-            BitmapFactory.decodeByteArray(data, 0, data.size, options)
-            val width = options.outWidth
-            val height = options.outHeight
-            options.inJustDecodeBounds = false
-            options.inSampleSize = sample(width, height, size)
-            return BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { Decoded(it, width, height) }
+        internal fun decode(data: ByteArray, size: Int, soft: Boolean): Decoded? = try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                From28.decode(data, soft) { width, height -> sample(width, height, size) }
+            } else {
+                val options = BitmapFactory.Options()
+                options.inJustDecodeBounds = true
+                BitmapFactory.decodeByteArray(data, 0, data.size, options)
+                val width = options.outWidth
+                val height = options.outHeight
+                if (!fitsPixels(width, height)) {
+                    null
+                } else {
+                    options.inJustDecodeBounds = false
+                    options.inSampleSize = sample(width, height, size)
+                    BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { Decoded(it, width, height) }
+                }
+            }
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
         }
 
         /** The largest half, quarter and so on that still has [size] pixels on its short side. */

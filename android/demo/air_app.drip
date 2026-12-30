@@ -1,0 +1,20 @@
+// Release 1 of the app in the tests for over-the-air pictures.
+
+state show_extra = false
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text("Air One", .title)
+    image(picture("hero.png"), about: "Hero")
+    text("Below Hero")
+    if show_extra {
+      image(picture("extra.png"), about: "Extra")
+      image(picture("shared.png"), about: "Shared")
+    }
+    button("Show Extra") { show_extra = true }
+  }
+}
+
+fn main() {
+  open(Home())
+}
