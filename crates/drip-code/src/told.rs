@@ -407,6 +407,11 @@ fields! {
     MARK 46 "mark" KEY;
 }
 
+/// Whether it's a field of `Look`, and not what a call says besides. New ones go to the end, so they stand behind those.
+pub const fn is_look(field: u16) -> bool {
+    (field as usize) < FIELDS.len() && field != field::SHARED && field != field::MARK
+}
+
 /// The slots of [`field::FILL`].
 pub const FILL_COLOR: u16 = 0;
 pub const FILL_SHADER: u16 = 1;

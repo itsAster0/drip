@@ -551,7 +551,7 @@ fn main() { Mail.send(Mail.read("one", copy: "two"), copy: "three") }"#,
 /// What a look and the settings have in the file of the language is what the engine knows, in that order. Their places are their numbers.
 #[test]
 fn the_engine_knows_each_look_and_setting() {
-    use drip_code::told::{FIELDS, WHENS, field};
+    use drip_code::told::{FIELDS, WHENS, is_look};
     let language = include_str!("../src/language.drip");
     let fields = |name: &str| -> Vec<&str> {
         let from = language
@@ -573,8 +573,8 @@ fn the_engine_knows_each_look_and_setting() {
             .filter(|it| it.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
             .collect()
     };
-    let own = &FIELDS[..usize::from(field::SHARED)];
-    let mut want: Vec<&str> = own.iter().map(|it| it.name).collect();
+    let own = FIELDS.iter().filter(|it| is_look(it.id));
+    let mut want: Vec<&str> = own.map(|it| it.name).collect();
     let mut look = fields("Look");
     want.sort_unstable();
     look.sort_unstable();

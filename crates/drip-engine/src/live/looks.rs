@@ -10,8 +10,7 @@ use drip_code::views::{Told, named, number_of, unpack_named_color};
 use std::rc::Rc;
 
 /// The fields of a look. The two after them are no part of it.
-const FIELDS: usize = field::SHARED as usize;
-const _: () = assert!(FIELDS + 2 == told::FIELDS.len());
+const FIELDS: usize = told::FIELDS.len();
 
 /// What was told for one field, with `Nil` where nothing was.
 type Slots<'t> = [Told<'t>; SLOTS as usize];

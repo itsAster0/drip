@@ -5,7 +5,8 @@ it fails, stop and think again**, don't go on.
 
 Status: steps 1 to 4 are done, and most of steps 5, 6, 7 and 9. Step 10 is being built, and step 8 hasn't started.
 
-Weak parts were made anew in [the rebuild](rebuild.md), which is done. **Next is [Android from Drip](os.md)**, with its own steps.
+Weak parts were made anew in [the rebuild](rebuild.md), which is done. [Android from Drip](os.md) came after it.
+**Next is [more for screens](more-ui.md)**, with its own steps.
 
 | Step | What | Risk it removes |
 |---|---|---|

@@ -908,8 +908,8 @@ mod tests {
 
     #[test]
     fn every_look_field_has_a_group() {
-        use drip_code::told::{FIELDS, field};
-        for field in &FIELDS[..usize::from(field::SHARED)] {
+        use drip_code::told::{FIELDS, is_look};
+        for field in FIELDS.iter().filter(|it| is_look(it.id)) {
             let field = field.name;
             assert_ne!(
                 field_group(field),

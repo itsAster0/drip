@@ -20,7 +20,7 @@ use crate::send::{self, make_waiting};
 use crate::server::Server;
 use crate::targets;
 use drip_code::can::Can;
-use drip_code::told::{FIELDS, field};
+use drip_code::told::{FIELDS, is_look};
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::core_tree::Call;
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
@@ -551,7 +551,7 @@ fn guard_of(it: &Can) -> Option<String> {
     let named = GUARDS.iter().find(|(_, needs)| needs.contains(&&*key));
     match *it {
         _ if named.is_some() => named.map(|it| it.0.into()),
-        Can::Look(id, 0, None) if id < field::SHARED => {
+        Can::Look(id, 0, None) if is_look(id) => {
             Some(format!("look.{}", FIELDS[usize::from(id)].name))
         }
         _ => None,
