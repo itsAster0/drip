@@ -2297,43 +2297,79 @@ impl<I: Interpreter + Draws> Live<I> {
                 continue;
             }
             if part.means == Means::Drag && node != NONE {
-                let places: Vec<f32> = views
-                    .rests(v, part.line)
-                    .iter()
-                    .map(|it| *it as f32 * tree.unit())
-                    .collect();
+                let raw_stops = views.rest_stops(v, part.line);
+                let has_parts = raw_stops.iter().any(|it| it.0);
+                let unit = tree.unit();
                 let (tick, settle) = views.rest_options(tree, v, part.line);
                 let old = tree.rest(node);
-                let same =
-                    matches!(old, Some(Rest { places: Places::At(old), .. }) if *old == places);
                 // Drawn again, it stays where the finger has brought it, unless the script says another place than before.
                 let mut at = old.map_or(0, |it| it.at);
-                let wants = views.wants(v, part.line).map(|it| it as i64);
+                let mut want_pixels: Option<f32> = None;
+                let told_key = if has_parts {
+                    views
+                        .want_place(v, part.line)
+                        .map(|target| (target.to_bits() as i64, target))
+                } else {
+                    views
+                        .wants_in(tree, node, v, part.line)
+                        .map(|index| (index as i64, index as f64))
+                };
                 let told = views.paged.iter_mut().find(|it| it.0 == node);
-                let other = wants != told.as_ref().map(|it| it.1);
-                if let Some(wants) = wants.filter(|_| other) {
-                    at = usize::try_from(wants).unwrap_or(0);
-                    match told {
-                        Some(told) => told.1 = wants,
-                        None => views.paged.push((node, wants)),
+                let other = told_key.map(|it| it.0) != told.as_ref().map(|it| it.1);
+                if let Some((key, value)) = told_key.filter(|_| other) {
+                    if has_parts {
+                        want_pixels = Some(value as f32 * unit);
+                    } else {
+                        at = usize::try_from(key).unwrap_or(0);
                     }
-                } else if wants.is_none() {
+                    match told {
+                        Some(told) => told.1 = key,
+                        None => views.paged.push((node, key)),
+                    }
+                } else if told_key.is_none() {
                     views.paged.retain(|it| it.0 != node);
                 }
-                let at = at.min(places.len().saturating_sub(1));
-                let same = same
+                let at = at.min(raw_stops.len().saturating_sub(1));
+                let places = if has_parts {
+                    let stops: Vec<(bool, f32)> = raw_stops
+                        .iter()
+                        .map(|&(is_part, value)| {
+                            let scaled = if is_part {
+                                value as f32
+                            } else {
+                                value as f32 * unit
+                            };
+                            (is_part, scaled)
+                        })
+                        .collect();
+                    Places::Stops {
+                        stops,
+                        want: want_pixels,
+                    }
+                } else {
+                    Places::At(raw_stops.iter().map(|it| it.1 as f32 * unit).collect())
+                };
+                let same_places = match (old.map(|it| &it.places), &places) {
+                    (Some(Places::At(a)), Places::At(b)) => a == b,
+                    (
+                        Some(Places::Stops { stops: a, .. }),
+                        Places::Stops {
+                            stops: b,
+                            want: None,
+                        },
+                    ) => a == b,
+                    _ => false,
+                };
+                let same = same_places
                     && old.is_some_and(|it| it.at == at && it.tick == tick && it.settle == settle);
-                if !same && !(places.is_empty() && old.is_none()) {
+                if !same && !(raw_stops.is_empty() && old.is_none()) {
                     let rest = Rest {
-                        places: Places::At(places),
+                        places,
                         settle,
                         tick,
                         at,
                     };
-                    let _ = tree.set_places(
-                        node,
-                        Some(rest).filter(|it| it.places != Places::At(Vec::new())),
-                    );
+                    let _ = tree.set_places(node, (!raw_stops.is_empty()).then_some(rest));
                 }
             }
             if part.means == Means::Swipe && node != NONE {

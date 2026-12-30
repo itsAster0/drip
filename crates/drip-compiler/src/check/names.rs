@@ -844,6 +844,7 @@ impl<'a> Checker<'a> {
             list_view: id("list"),
             phone: id("phone"),
             drag: id("drag"),
+            rest: id("Rest"),
             text: id("Text"),
             num: id("Num"),
             list: id("List"),

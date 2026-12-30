@@ -305,7 +305,9 @@ impl<'a> Checker<'a> {
                     span,
                 ))
             }
-            (Type::Int | Type::Num, Type::Named(id, _)) if *id == self.known.moving => {
+            (Type::Int | Type::Num, Type::Named(id, _))
+                if *id == self.known.moving || *id == self.known.rest =>
+            {
                 let inner = if value.ty == Type::Int {
                     expr(ExprKind::ToNum(Box::new(value)), Type::Num, span)
                 } else {
@@ -332,7 +334,11 @@ impl<'a> Checker<'a> {
             (got, want) if got.is_wrong() || want.is_wrong() => true,
             (Type::Int, Type::Num) | (Type::Nil, Type::Maybe(_)) => true,
             (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => true,
-            (Type::Int | Type::Num, Type::Named(id, _)) if *id == self.known.moving => true,
+            (Type::Int | Type::Num, Type::Named(id, _))
+                if *id == self.known.moving || *id == self.known.rest =>
+            {
+                true
+            }
             (Type::Named(from, _), Type::Named(to, _))
                 if *from == self.known.rgb
                     && (*to == self.known.color || *to == self.known.brush) =>
@@ -2239,7 +2245,9 @@ impl<'a> Checker<'a> {
                 (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => {
                     want = ty.clone();
                 }
-                (Type::Int | Type::Num, Type::Named(id, _)) if *id == self.known.moving => {
+                (Type::Int | Type::Num, Type::Named(id, _))
+                    if *id == self.known.moving || *id == self.known.rest =>
+                {
                     want = ty.clone();
                 }
                 (Type::Named(from, _), Type::Named(to, _))
@@ -2503,6 +2511,7 @@ impl<'a> Checker<'a> {
             ["touch"] => Some(Ok("touch".into())),
             ["tap_twice"] => Some(Ok("tap_twice".into())),
             ["slip"] => Some(Ok("slip".into())),
+            ["drag", "part"] => Some(Ok("drag.part".into())),
             ["on", "back"] => Some(Ok("on.back".into())),
             ["Display", "use"] => Some(Ok("Display.use".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),

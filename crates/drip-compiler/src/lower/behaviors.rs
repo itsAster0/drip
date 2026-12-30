@@ -73,8 +73,30 @@ impl<'t> Lower<'t> {
             inputs.push((drag::WAY, self.expr(way)));
         }
         if let Some(Some(rest)) = call.inputs.get(1) {
-            let places = self.expr_as(rest, &Type::List(Type::Num.into()));
-            inputs.push((drag::REST, places));
+            if let ExprKind::List(items) = &rest.kind
+                && items
+                    .iter()
+                    .all(|it| matches!(it.kind, ExprKind::Case { case: 0, .. }))
+            {
+                let nums = Type::List(Type::Num.into());
+                let types = self.slots(&nums);
+                let list = self.fresh(What::Do(Op::NewL), types[0], vec![]);
+                for item in items {
+                    let ExprKind::Case { values, .. } = &item.kind else {
+                        unreachable!()
+                    };
+                    let slots = self.expr_as(&values[0], &Type::Num);
+                    let value = self.one_slot(slots);
+                    self.step(What::Change(Op::Push), Some(list), vec![list, value]);
+                }
+                inputs.push((drag::REST, vec![list]));
+            } else {
+                let rest_ty = Type::List(Type::Named(self.names["Rest"][0], [].into()).into());
+                let raw = self.expr_as(rest, &rest_ty);
+                let encoded =
+                    self.call_language("drag_rests", &[], raw, &Type::List(Type::Num.into()));
+                inputs.push((drag::STOPS, encoded));
+            }
             if let Some(Some(place)) = call.inputs.get(2) {
                 let place = self.expr_as(place, &Type::maybe(Type::Num));
                 inputs.push((drag::PLACED, place));

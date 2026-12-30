@@ -35,7 +35,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 - [x] **`tap_twice { spot => .. }`** besides a `tap`. Only a part that has it waits with the single tap, for as long as Android says.
 - [x] **A slanted swipe** goes to the scroll or to the `drag` that lies closer to its way, and never to both. The first few units decide, for `scroll`, `list`, `pager` and `drag` in each other.
 - [ ] **`pager(.., scroll: at)`** with `let at = scrolled()`: `at.follow([0: 1, 100: 0])` counts in percent of a page, over all pages.
-- [ ] **`rest: [0, .Part(0.5), .Part(1)]`**: places of a `drag` can be parts of the part's own size. A number stands for units, as in `width`. `on drag.end` still gives units.
+- [x] **`rest: [0, .Part(0.5), .Part(1)]`**: places of a `drag` can be parts of the part's own size. A number stands for units, as in `width`. `on drag.end` still gives units.
 - [ ] **A header that gets smaller:** `cut_top` and `cut_bottom` in a look take a number or a track, and hide so many units at that edge, for the eye and for a finger. Nothing is laid out again.
 - [ ] **`slip(74, first: true)`**: the bar takes the way of the finger before the scroll does, so a header is gone or back before the list moves.
 - [ ] **Dragging to another app:** `carry(words)` lets a long press take a text away. `takes { words => .. }` hears a text that was dropped on the part. A `private` text doesn't build.

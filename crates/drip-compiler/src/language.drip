@@ -3295,11 +3295,23 @@ pub type Drag {
   speed_x: num
   speed_y: num
 }
+/// A place where a dragged part can come to rest: units (`Points`, written as a plain number), or a part of the part's own size along the drag (`Part`, such as `.Part(0.5)`).
+pub enum Rest { Points(points: num), Part(part: num) }
+fn drag_rests(places: [Rest]) -> [num] {
+  var out: [num] = []
+  for one in places {
+    match one {
+      .Points(at) => { out.push(0.0); out.push(at) }
+      .Part(part) => { out.push(1.0); out.push(part) }
+    }
+  }
+  return out
+}
 /// A finger on the part around it, which moves with `look { move_x: drag.x }`. When it lets go, the part comes to rest at one of the places in
-/// `rest`, or goes back to 0. It begins at the first one, and what scrolls inside goes first. `rest` isn't used with `.Both`. With `place` the
-/// script says at which place in `rest` it is (taking the closest one when none is equal): another place goes there, and when the block of
-/// `on drag.end` is over, it is there again.
-pub fn drag(way: Way, rest: [num] = [], place: num? = nil, tick: bool = false, settle: Transition? = nil) -> Drag { }
+/// `rest` (units as a plain number, or `.Part(..)` of the part's own size), or goes back to 0. It begins at the first one, and what scrolls inside
+/// goes first. `rest` isn't used with `.Both`. With `place` the script says at which place in `rest` it is (taking the closest one when none is
+/// equal): another place goes there, and when the block of `on drag.end` is over, it is there again.
+pub fn drag(way: Way, rest: [Rest] = [], place: num? = nil, tick: bool = false, settle: Transition? = nil) -> Drag { }
 pub fn began(self: Drag) -> Event<nil> { }
 /// Each time the finger moved. Something else can take it away, and then it's back where it began.
 pub fn moved(self: Drag) -> Event<nil> { }

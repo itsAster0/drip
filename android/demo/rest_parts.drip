@@ -1,0 +1,21 @@
+state ended = -1.0
+state wide = true
+
+behavior Slide() {
+  let finger = drag(.Across, rest: [0, .Part(0.5), .Part(1)])
+  look { move_x: finger.x }
+  on finger.end { place => ended = place }
+}
+
+screen Home() {
+  column(pad: 16, gap: 12, width: .fill, height: .fill) {
+    text("end={round(ended)}")
+    button("Resize") { wide = !wide }
+    box(width: if wide { 300 } else { 200 }, height: 100, fill: .card) {
+      Slide()
+      text("Card")
+    }
+  }
+}
+
+fn main() { go(Home()) }

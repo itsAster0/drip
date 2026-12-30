@@ -899,7 +899,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `slip(74)`, `move_y: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it |
 | `Sensors.roll.follow(points)` | A track over the number that [an event of a plugin](#what-moves-with-the-phone) brings |
 | `place: if busy { 72 } else { 0 }` | For a `drag` with `rest`: the place in `rest` where the script wants it (or the closest one when none is equal). Default `nil` starts at the first place in `rest`. Another place goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
-| `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which. Not used with `.Both` (a compile-time mistake when `way` is `.Both`, and ignored otherwise) |
+| `rest: [0, .Part(0.5), .Part(1)]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which (in units). Plain numbers are units and `.Part(..)` is a part of the part's own size along the drag, updated when the size changes. Not used with `.Both` (a compile-time mistake when `way` is `.Both`, and ignored otherwise). `has drag.part` guards `.Part(..)` |
 | `on drag.rested { place => }` | The part has come all the way to its place. `on drag.end` runs before that, when the finger lets go, so most need only that one |
 | `pager(items, at, next => { at = next }) { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there. On a pager or a drag with resting places, set `settle: 250ms` or `settle: spring(300, damping: 0.9)` to change how it gets there |
 

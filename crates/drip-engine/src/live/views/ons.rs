@@ -360,14 +360,14 @@ impl Views {
     }
 
     /// Each `drag` for a finger on a node.
-    fn dragged(&self, node: Id) -> Vec<Dragged> {
+    fn dragged(&self, tree: &Tree, node: Id) -> Vec<Dragged> {
         let of_node = self.hears.iter().filter(|it| it.0 == node);
         let drags = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Drag);
         let dragged = |&(_, view, line): &(Id, u32, u32)| Dragged {
             view,
             number: self.view(view).tale.int(line as usize, drag::NUMBER),
             way: self.axis(view, line),
-            rests: self.rests(view, line),
+            rests: self.rests_in(tree, node, view, line),
         };
         drags.map(dragged).collect()
     }
@@ -511,7 +511,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let tree = self.views.tree.as_ref().expect("it's there between frames");
         let unit = f64::from(tree.unit()).max(f64::MIN_POSITIVE);
         let size = tree.size(node).unwrap_or_default();
-        let drags = self.views.dragged(node);
+        let drags = self.views.dragged(tree, node);
         let rests = drags.iter().any(|it| !it.rests.is_empty());
         // Back to where it began, when something else took the finger. What rests somewhere tells its place after that.
         let by = match state {
@@ -603,7 +603,7 @@ impl<I: Interpreter + Draws> Live<I> {
             .drag_end
             .filter(|it| it.0 == node)
             .map_or(([0.0; 2], [0.0; 2]), |it| (it.1, it.2));
-        for drag in self.views.dragged(node) {
+        for drag in self.views.dragged(tree, node) {
             let Some(&at) = drag.rests.get(usize::from(place)) else {
                 continue;
             };
@@ -625,7 +625,8 @@ impl<I: Interpreter + Draws> Live<I> {
     pub(super) fn settle_drags(&mut self) {
         let mut let_go = std::mem::take(&mut self.views.let_go);
         let_go.retain(|&node| {
-            let drags = self.views.dragged(node);
+            let tree = self.views.tree.as_ref().expect("it's there between frames");
+            let drags = self.views.dragged(tree, node);
             let runs = |task: u64| self.tasks.iter().any(|it| it.number == task);
             let hears = |on: &&On| {
                 let (tale, line) = (&self.views.view(on.view).tale, on.line as usize);
@@ -641,7 +642,7 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             let of_node = self.views.hears.iter().filter(|it| it.0 == node);
             let mut lines = of_node.filter(|it| self.views.means_of(it.1, it.2) == Means::Drag);
-            let at = lines.find_map(|it| self.views.wants(it.1, it.2));
+            let at = lines.find_map(|it| self.views.wants_in(tree, node, it.1, it.2));
             let tree = self.views.tree.as_mut().expect("it's there between frames");
             if let (Some(at), Some(rest)) = (at, tree.rest(node)) {
                 let rest = Rest {
@@ -669,7 +670,7 @@ impl<I: Interpreter + Draws> Live<I> {
             .drag_end
             .filter(|it| it.0 == node)
             .map_or([0.0; 2], |it| it.1);
-        for drag in self.views.dragged(node) {
+        for drag in self.views.dragged(tree, node) {
             // One without places is back where it began.
             let at = drag.rests.get(place).copied().unwrap_or(0.0);
             let [x, y] = drag.way.rested(at);
@@ -705,25 +706,55 @@ impl Views {
         Axis::from_way(self.way(v, line))
     }
 
-    /// The places where its part can rest, in the order of the script. Ignored for `.Both`.
-    pub(super) fn rests(&self, v: u32, line: u32) -> Vec<f64> {
+    /// The places where its part can rest: `(is_part, value)` in script order. Ignored for `.Both`.
+    pub(super) fn rest_stops(&self, v: u32, line: u32) -> Vec<(bool, f64)> {
         if self.axis(v, line) == Axis::Both {
             return Vec::new();
         }
-        self.view(v).tale.nums(line as usize, drag::REST).collect()
+        let tale = &self.view(v).tale;
+        let mut pairs = tale.nums(line as usize, drag::STOPS);
+        let mut stops = Vec::new();
+        while let (Some(kind), Some(value)) = (pairs.next(), pairs.next()) {
+            stops.push((kind != 0.0, value));
+        }
+        if !stops.is_empty() {
+            return stops;
+        }
+        tale.nums(line as usize, drag::REST)
+            .map(|at| (false, at))
+            .collect()
     }
 
-    /// Which of these places the script says, if it does: the index of the closest place in `rest`.
-    pub(super) fn wants(&self, v: u32, line: u32) -> Option<usize> {
+    /// The places where its part can rest, in units, using the node's current size for `.Part(..)`.
+    pub(super) fn rests_in(&self, tree: &Tree, node: Id, v: u32, line: u32) -> Vec<f64> {
+        let stops = self.rest_stops(v, line);
+        if stops.is_empty() {
+            return Vec::new();
+        }
+        let unit = f64::from(tree.unit()).max(f64::MIN_POSITIVE);
+        let size = tree.size(node).unwrap_or_default();
+        let axis = usize::from(self.axis(v, line) == Axis::Down);
+        let span = f64::from(size[axis]) / unit;
+        stops
+            .into_iter()
+            .map(|(is_part, value)| if is_part { value * span } else { value })
+            .collect()
+    }
+
+    /// The target `place:` in units, if the script set a finite one.
+    pub(super) fn want_place(&self, v: u32, line: u32) -> Option<f64> {
         let tale = &self.view(v).tale;
         if !tale.is_true(line as usize, drag::PLACED) {
             return None;
         }
         let target = tale.num(line as usize, drag::PLACE);
-        if !target.is_finite() {
-            return None;
-        }
-        closest_rest(&self.rests(v, line), target)
+        target.is_finite().then_some(target)
+    }
+
+    /// Which of these places the script says, if it does: the index of the closest place in `rest`.
+    pub(super) fn wants_in(&self, tree: &Tree, node: Id, v: u32, line: u32) -> Option<usize> {
+        let target = self.want_place(v, line)?;
+        closest_rest(&self.rests_in(tree, node, v, line), target)
     }
 
     pub(super) fn rest_options(&self, tree: &mut Tree, v: u32, line: u32) -> (bool, u16) {

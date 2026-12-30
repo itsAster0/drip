@@ -203,6 +203,7 @@ things! {
         SITE 0, "site" Int; NUMBER 1, "" Int; WAY 2, "way" Case(3); REST 3, "rest" Nums;
         PLACED 4, "place" Bool; PLACE 5, "" Num; TICK 6, "tick" Bool;
         SETTLE 7, "settle" Bool; SETTLE_CASE 8, "" Case(2); SETTLE_TIME 9, "" Int; STIFFNESS 10, "" Num; DAMPING 11, "" Num;
+        STOPS 12, "stops" Nums;
     }
     slip "draw.slip" { SITE 0, "site" Int; NUMBER 1, "" Int; HEIGHT 2, "height" Num; }
 

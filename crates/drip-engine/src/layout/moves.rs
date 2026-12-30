@@ -171,6 +171,11 @@ impl Wire for Follow {
 pub enum Places {
     /// Pixels in the direction of reading, or down.
     At(Vec<f32>),
+    /// Pixels (`false`) or parts of this node's size along its drag axis (`true`). `want` picks the closest stop after layout.
+    Stops {
+        stops: Vec<(bool, f32)>,
+        want: Option<f32>,
+    },
     /// Where each child of a scroll begins.
     Children,
     /// For a box: where it is, and as far down as it is tall, which is out of sight at the bottom of the window.
@@ -401,6 +406,21 @@ impl Tree {
                     .zip(0..)
                     .collect()
             }
+            (Some(Places::Stops { stops, .. }), _) => {
+                let across = self.paint[n].hears.now & hears::DRAG_ACROSS != 0;
+                let axis = if across { X } else { Y };
+                let span = node.size[axis] as f32;
+                let mirrored = self.right_to_left && across;
+                let way = if mirrored { -1.0 } else { 1.0 };
+                stops
+                    .iter()
+                    .map(|&(is_part, value)| {
+                        let pixels = if is_part { value * span } else { value };
+                        limited(pixels * way)
+                    })
+                    .zip(0..)
+                    .collect()
+            }
             (Some(Places::Children), Some(Kind::Scroll { across })) => {
                 let axis = if across { X } else { Y };
                 let furthest = (node.inside[axis] - node.size[axis]).max(0);
@@ -455,7 +475,24 @@ impl Tree {
             }
             let follows = self.follows(n);
             let places = self.places(n);
+            let mirrored = self.right_to_left && self.paint[n].hears.now & hears::DRAG_ACROSS != 0;
             let moves = self.paint[n].moves.as_mut().expect("it's a mover");
+            if let Some(Rest {
+                places: Places::Stops { want, .. },
+                at,
+                ..
+            }) = moves.rest.as_mut()
+                && let Some(target) = want.take()
+                && !places.is_empty()
+            {
+                let goal = if mirrored { -target } else { target };
+                if let Some(&(_, chosen)) = places
+                    .iter()
+                    .min_by(|a, b| (a.0 - goal).abs().total_cmp(&(b.0 - goal).abs()))
+                {
+                    *at = chosen;
+                }
+            }
             if follows != moves.follows_sent {
                 start(out, change::FOLLOW, id);
                 (follows.len() as u8).put(out);
@@ -539,7 +576,11 @@ impl Tree {
     pub(super) fn rests(&mut self, n: usize, place: u16) -> Option<usize> {
         let at = self.places(n).get(usize::from(place))?.1;
         let moves = self.paint[n].moves.as_mut()?;
-        moves.rest.as_mut()?.at = at;
+        let rest = moves.rest.as_mut()?;
+        rest.at = at;
+        if let Places::Stops { want, .. } = &mut rest.places {
+            *want = None;
+        }
         if let Some(sent) = &mut moves.rest_sent {
             sent.1 = place;
         }

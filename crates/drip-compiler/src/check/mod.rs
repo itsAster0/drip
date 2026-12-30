@@ -177,6 +177,7 @@ pub(crate) struct Known {
     pub list_view: Id,
     pub phone: Id,
     pub drag: Id,
+    pub rest: Id,
     pub text: Id,
     pub num: Id,
     pub list: Id,

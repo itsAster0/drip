@@ -1507,7 +1507,7 @@ impl Views {
                         super::ons::Axis::Both => hears::DRAG_ACROSS | hears::DRAG_DOWN,
                     };
                     // What rests somewhere is a sheet or a drawer, and a list in it goes first.
-                    way | if self.rests(v, line).is_empty() {
+                    way | if self.rest_stops(v, line).is_empty() {
                         0
                     } else {
                         hears::AFTER_SCROLLS
