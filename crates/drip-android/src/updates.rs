@@ -485,6 +485,7 @@ pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
             cpu: cpu.into(),
             maker: maker.into(),
             model: model.into(),
+            group: String::new(),
         },
     }))
 }

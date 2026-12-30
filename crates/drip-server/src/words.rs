@@ -259,6 +259,38 @@ pub fn will_in(
                 has_in(then, is, zone)
             );
         }
+        Change::Preview { ttl, .. } => {
+            let is = &then.channels[name];
+            let end = is.expires_at.unwrap_or(0);
+            return match state.channels.get(name).and_then(|it| it.expires_at) {
+                Some(old_end) => format!(
+                    "Now `{name}` ends on {}\nAfter this `{name}` ends on {} (in {})\n",
+                    moment(old_end, zone),
+                    moment(end, zone),
+                    shown_span(*ttl)
+                ),
+                None => format!(
+                    "`{name}` is a new preview channel, ending on {} (in {})\n",
+                    moment(end, zone),
+                    shown_span(*ttl)
+                ),
+            };
+        }
+        Change::Expire(_) => {
+            let was = state.channels.get(name);
+            let mut out = String::new();
+            if let Some(was) = was {
+                let end = was
+                    .expires_at
+                    .map(|t| format!(", ending on {}", moment(t, zone)))
+                    .unwrap_or_default();
+                out += &format!("Now `{name}` {}{end}\n", has_in(state, was, zone));
+            }
+            out += &format!(
+                "After this `{name}` is ended.\n  Phones that joined `{name}` leave it on their next look and keep what they have until their own channel has a higher number\n"
+            );
+            return out;
+        }
         _ => {}
     }
     let (was, is) = (state.channels.get(name), &then.channels[name]);
@@ -400,8 +432,18 @@ pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> Strin
                 shares.now
             );
         }
-        Change::Remind(_) | Change::Channel(_) | Change::Guard(..) => {
+        Change::Remind(_) | Change::Channel(_) | Change::Guard(..) | Change::Preview { .. } => {
             return "No phone gets anything else because of this".into();
+        }
+        Change::Expire(_) => {
+            let newest = state.channels.get(name).map_or(0, Channel::newest);
+            return if newest > 0 {
+                format!(
+                    "Phones in `{name}` leave it on their next look and keep release {newest} until their own channel has a higher number"
+                )
+            } else {
+                format!("Phones in `{name}` leave it on their next look")
+            };
         }
         Change::Cancel(_) => {
             let ch = state.channels.get(name);
@@ -597,6 +639,14 @@ pub fn told(book: &Book) -> Vec<Told> {
                         "set the reminder for phones outside a rule to {}",
                         shown_span(*secs)
                     ),
+                    Change::Preview { channel, ttl } => {
+                        if state.channels.contains_key(channel) {
+                            format!("extended preview `{channel}` for {}", shown_span(*ttl))
+                        } else {
+                            format!("made preview `{channel}` for {}", shown_span(*ttl))
+                        }
+                    }
+                    Change::Expire(channel) => format!("ended preview `{channel}`"),
                     Change::App { .. }
                     | Change::Release(_)
                     | Change::Step(_)
@@ -661,12 +711,13 @@ fn made(state: &State) -> String {
     let Some((number, (_, slip))) = state.slips.last_key_value() else {
         return String::new();
     };
-    let back = match slip.back_to {
-        Some(BackTo::Release(to)) => format!(", back to release {to}"),
-        Some(BackTo::App) => ", back to the app".into(),
-        None => String::new(),
+    let extra = match (&slip.back_to, &slip.preview) {
+        (Some(BackTo::Release(to)), _) => format!(", back to release {to}"),
+        (Some(BackTo::App), _) => ", back to the app".into(),
+        (_, Some(slug)) => format!(", for preview `preview/{slug}`"),
+        (None, None) => String::new(),
     };
-    format!("made {}{back}", named(state, *number))
+    format!("made {}{extra}", named(state, *number))
 }
 
 /// `3 hours ago`, or `in 3 hours`. What is long ago has its day.

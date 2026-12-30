@@ -33,7 +33,10 @@ fn compare(project: &Path, manifest_path: &Path, files: &[String]) -> Result<Str
             "a list inside an app can't be back to the app",
         ));
     }
-    let latest = list_inside(&build.app.list, latest_for_inside(build, &kept.sent))?;
+    let latest = list_inside(
+        &build.app.list,
+        latest_for_inside(build, &kept.sent, &kept.history),
+    )?;
     if list != build.app.list && list != latest {
         let why = format!(
             "this isn't the list of build {}, the newest one",

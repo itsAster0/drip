@@ -44,8 +44,10 @@ pub use keeper::{Check, Keeper, OPEN, PLAN, Part, Trouble};
 pub use prune::{PruneDone, PruneOptions, PrunePlan};
 pub use settings::{Log, Logins, Settings, new, random};
 pub use state::{
-    Book, Change, Channel, DEFAULT_REMIND, Entry, Going, Landed, MAIN, MAX_REMIND, Rollout, Shares,
-    State, Step, Waiting, hex, is_app, is_channel, read_remind, shown_span, span, unhex,
+    Book, Change, Channel, DEFAULT_PREVIEW_TTL, DEFAULT_REMIND, Entry, Going, Landed, MAIN,
+    MAX_PREVIEW_TTL, MAX_PREVIEWS, MAX_REMIND, MIN_PREVIEW_TTL, Rollout, Shares, State, Step,
+    Waiting, hex, is_app, is_channel, is_slug, preview_slug, read_preview_ttl, read_remind,
+    shown_span, span, unhex,
 };
 pub use store::{Dated, Folder, Meta, Store, try_out};
 pub use time::{Hours, LocalZone, format_offset, parse_moment};
@@ -261,6 +263,7 @@ impl From<u16> for Stop {
             401 => "This needs the key of the app or a login",
             405 => "This can't be done here",
             408 => "It took too long",
+            410 => "This preview has ended",
             413 => "It's too large",
             429 => "Too many counts. Try later",
             431 => "Its headers are too long",
@@ -380,6 +383,10 @@ impl Server {
                 }
                 Ok(Answer::new(200, bytes))
             }
+            ([app, "preview", slug], _) if gets && is_app(app) => Ok(self.preview_page(app, slug)),
+            ([app, "preview", slug, short_name, list], _) if gets && path[0] != "api" => {
+                self.list(app, &format!("preview/{slug}"), short_name, list)
+            }
             ([app, channel, short_name, list], _) if gets && path[0] != "api" => {
                 self.list(app, channel, short_name, list)
             }
@@ -436,6 +443,16 @@ impl Server {
                 let _inside = self.checks.enter().ok_or(503)?;
                 let before = self.keeper.book(app)?.count();
                 let done = self.keeper.take_with(app, signed, Some(rollout))?;
+                self.changed(before, done)
+            }
+            (["api", app, "releases", "preview"], "POST") => {
+                // Creating or extending a preview channel needs a login as well as the signed preview slip.
+                let _by = self.login(head)?;
+                let raw = body(connection, MAX_SLIP + 256)?;
+                let (ttl, signed) = read_release_preview(&raw).ok_or(400)?;
+                let _inside = self.checks.enter().ok_or(503)?;
+                let before = self.keeper.book(app)?.count();
+                let done = self.keeper.take_preview(app, signed, ttl)?;
                 self.changed(before, done)
             }
             (["api", app, "changes"], "POST") => {
@@ -505,7 +522,18 @@ impl Server {
         }
         let path = format!("{app}/{channel}/{short_name}/{list}");
         let body = self.keeper.store.read(&path).map_err(Trouble::Disk)?;
-        Ok(Answer::new(200, body.ok_or(404)?))
+        if let Some(body) = body {
+            return Ok(Answer::new(200, body));
+        }
+        if preview_slug(channel).is_some()
+            && list.ends_with(".list")
+            && let Ok(book) = self.keeper.book(app)
+            && !book.state.channels.contains_key(channel)
+            && book.state.expired_previews.contains(channel)
+        {
+            return Err(410.into());
+        }
+        Err(404.into())
     }
 
     fn changed(&self, before: u64, done: Done) -> Result<Answer, Stop> {
@@ -604,6 +632,22 @@ fn read_release_with(bytes: &[u8]) -> Option<(Rollout, &[u8])> {
     let head = str::from_utf8(&bytes[..nl]).ok()?;
     let rollout = Rollout::decode(head)?;
     Some((rollout, &bytes[nl + 1..]))
+}
+
+/// Encodes a preview release with its lifetime: `ttl <span\n>` followed by the raw signed slip bytes.
+pub fn encode_release_preview(ttl: u64, signed: &[u8]) -> Vec<u8> {
+    let head = format!("ttl {}\n", shown_span(ttl));
+    let mut out = Vec::with_capacity(head.len() + signed.len());
+    out.extend_from_slice(head.as_bytes());
+    out.extend_from_slice(signed);
+    out
+}
+
+fn read_release_preview(bytes: &[u8]) -> Option<(u64, &[u8])> {
+    let nl = bytes.iter().position(|it| *it == b'\n')?;
+    let head = str::from_utf8(&bytes[..nl]).ok()?;
+    let ttl = read_preview_ttl(head.strip_prefix("ttl ")?).ok()?;
+    Some((ttl, &bytes[nl + 1..]))
 }
 
 /// A change that somebody with a login asks for, with the number of the last change that they have seen.

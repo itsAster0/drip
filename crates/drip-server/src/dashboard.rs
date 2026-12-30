@@ -13,7 +13,10 @@ use crate::guard::read_guard;
 use crate::http::{Answer, Connection, Head};
 use crate::keeper::{Part, Trouble, is_seen};
 use crate::settings::{Sessions, same};
-use crate::state::{Book, Change, Channel, MAIN, Shares, State, is_app, read_remind, shown_span};
+use crate::state::{
+    Book, Change, Channel, MAIN, Shares, State, is_app, is_slug, preview_slug, read_preview_ttl,
+    read_remind, shown_span,
+};
 use crate::store::is_plain;
 use crate::time::{Hours, LocalZone, parse_moment};
 use crate::words::{
@@ -194,7 +197,61 @@ pub fn from_above() -> Answer {
     go("/dashboard", None)
 }
 
+/// Whether an Android application id can be used as an RFC 3986 URI scheme (`<app>://preview/<slug>`).
+/// Application ids with `_` (or not starting with an ASCII letter) are not valid URI schemes.
+fn can_be_scheme(app: &str) -> bool {
+    let mut bytes = app.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'.')
+}
+
 impl Server {
+    /// Public landing page for `/<app>/preview/<slug>`. No scripts, strict CSP, never cached, and
+    /// reveals only the app id, slug and end time. Never reveals whether a missing slug once existed.
+    pub(crate) fn preview_page(&self, app: &str, slug: &str) -> Answer {
+        let now = (self.keeper.now)();
+        let style = self.settings.dashboard;
+        let active_end = is_slug(slug)
+            .then(|| {
+                let book = self.keeper.book(app).ok()?;
+                let channel_name = format!("preview/{slug}");
+                let channel = book.state.channels.get(&channel_name)?;
+                channel.expires_at.filter(|&end| end > now)
+            })
+            .flatten();
+        let make = |title: &str, body: &dyn Fn(&mut Page)| {
+            let mut out = Page(String::new());
+            put!(out; "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+                <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>" (title) "</title>\n");
+            if style {
+                out.html("<link rel=\"stylesheet\" href=\"/dashboard/style\">\n");
+            }
+            out.html("</head>\n<body>\n<main>\n");
+            body(&mut out);
+            out.html("</main>\n</body>\n</html>\n");
+            out.0
+        };
+        let Some(end) = active_end else {
+            let text = make("Preview not found", &|out| {
+                out.html("<div class=\"card\">\n<h1>Preview not found</h1>\n<p>This preview isn't here.</p>\n</div>\n");
+            });
+            return page(404, text);
+        };
+        let channel_name = format!("preview/{slug}");
+        let text = make(&format!("Preview {slug} - {app}"), &|out| {
+            put!(out; "<div class=\"card\">\n<h1>" (app) "</h1>\n<p>Preview <code>" (slug) "</code></p>\n\
+                <p class=\"soft\">Ends on " (when(end)) "</p>\n");
+            if can_be_scheme(app) {
+                let scheme = app.to_ascii_lowercase();
+                put!(out; "<p><a class=\"button\" href=\"" (&scheme) "://preview/" (slug) "\">Open in " (app) "</a></p>\n\
+                    <p class=\"soft small\">Or join <code>" (&channel_name) "</code> in the app.</p>\n");
+            } else {
+                put!(out; "<p>Join <code>" (&channel_name) "</code> in the app.</p>\n");
+            }
+            out.html("</div>\n");
+        });
+        page(200, text)
+    }
     /// Every page, also the one that says what went wrong.
     pub fn dashboard(
         &self,
@@ -387,6 +444,9 @@ impl Server {
                     }
                     Ok(book) => {
                         for (name, channel) in &book.state.channels {
+                            if preview_slug(name).is_some() {
+                                continue;
+                            }
                             out.html("<p class=\"lines\">");
                             out.said(&format!("`{name}` {}", has(&book.state, channel)));
                             out.html("</p>\n");
@@ -395,6 +455,11 @@ impl Server {
                                 out.said(&warn);
                                 out.html("</p>\n");
                             }
+                        }
+                        let previews = book.state.preview_count();
+                        if previews > 0 {
+                            let end = if previews == 1 { "" } else { "s" };
+                            put!(out; "<p class=\"soft small\">" (previews) " active preview" (end) "</p>\n");
                         }
                         if let Some(last) = told(&book).last() {
                             put!(out; "<p class=\"soft small\">");
@@ -431,7 +496,9 @@ impl Server {
             let end = if count == 1 { "" } else { "s" };
             put!(out; "<p class=\"soft\">" (count) " release" (end) ", " (room(state.room)) " of modules</p>\n<h2>Channels</h2>\n");
             for (name, channel) in &state.channels {
-                channel_card(out, &asks, state, name, channel, now);
+                if preview_slug(name).is_none() {
+                    channel_card(out, &asks, state, name, channel, now);
+                }
             }
             out.html("<section class=\"card\">\n<h3>New releases</h3>\n<p>");
             out.said(&new_ones(state));
@@ -444,7 +511,11 @@ impl Server {
             out.html("<details><summary>Let them go somewhere else</summary>\n");
             asks.form(out, "new", |out| {
                 out.html("<label>Channel<select name=\"channel\">");
-                for name in state.channels.keys() {
+                for name in state
+                    .channels
+                    .keys()
+                    .filter(|it| preview_slug(it).is_none())
+                {
                     match *name == state.new_to {
                         true => out.html("<option selected>"),
                         false => out.html("<option>"),
@@ -473,7 +544,20 @@ impl Server {
                 out.html("<label>Its name, with a-z, 0-9 and -<input name=\"channel\" maxlength=\"30\" autocomplete=\"off\" autocapitalize=\"off\" \
                     spellcheck=\"false\" required></label>\n<button>Make it</button>");
             });
-            out.html("</details>\n</section>\n<h2>Releases</h2>\n");
+            out.html("</details>\n</section>\n<h2>Previews</h2>\n");
+            let previews: Vec<(&String, &str, &Channel)> = state
+                .channels
+                .iter()
+                .filter_map(|(name, channel)| Some((name, preview_slug(name)?, channel)))
+                .collect();
+            if previews.is_empty() {
+                out.html("<p class=\"soft\">None active. <code>drip preview app.drip AndroidManifest.xml &lt;name&gt;</code> starts one.</p>\n");
+            } else {
+                for (name, slug, channel) in previews {
+                    preview_card(out, &asks, state, name, slug, channel, now);
+                }
+            }
+            out.html("<h2>Releases</h2>\n");
             if state.slips.is_empty() {
                 out.html("<p>None yet. This sends the first one:</p>\n<pre>drip release app.drip AndroidManifest.xml --send</pre>\n");
             }
@@ -734,6 +818,11 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
             hours: opt_steps(state.new_hours)?,
         },
         "channel" => Change::Channel(channel),
+        "preview" => Change::Preview {
+            channel,
+            ttl: read_preview_ttl(field("ttl")?).map_err(|why| Stop(422, why))?,
+        },
+        "expire" => Change::Expire(channel),
         _ => return Err(400.into()),
     };
     Ok((name, change))
@@ -938,6 +1027,7 @@ fn channel_card(
     let newer = state.slips.range(channel.at() + 1..).rev().take(MANY);
     let going = channel.going.as_ref().map(|it| it.release);
     let newer: Vec<u64> = newer
+        .filter(|(_, (_, slip))| slip.preview.is_none())
         .map(|it| *it.0)
         .filter(|it| Some(*it) != going)
         .collect();
@@ -968,6 +1058,39 @@ fn channel_card(
     out.html("</section>\n");
 }
 
+fn preview_card(
+    out: &mut Page,
+    asks: &Asks,
+    state: &State,
+    name: &str,
+    slug: &str,
+    channel: &Channel,
+    now: u64,
+) {
+    put!(out; "<section class=\"card\" aria-label=\"" (name) "\">\n<div class=\"top\"><h3>" (name) "</h3>\
+        <a href=\"/" (asks.app) "/preview/" (slug) "\">Landing page</a></div>\n<p class=\"lines\">");
+    out.said(&format!("It {}", has(state, channel)));
+    out.html("</p>\n");
+    if let Some(end) = channel.expires_at {
+        if end <= now {
+            put!(out; "<p class=\"soft\">Ended on " (when(end)) "</p>\n");
+        } else {
+            put!(out; "<p class=\"soft\">Ends " (ago(end, now)) ", on " (when(end)) "</p>\n");
+        }
+    }
+    out.html("<div class=\"row\">\n");
+    asks.form(out, "expire", |out| {
+        in_channel(out, name);
+        out.html("<button class=\"stop\">End now</button>");
+    });
+    out.html("</div>\n<details><summary>Give it more time</summary>\n");
+    asks.form(out, "preview", |out| {
+        in_channel(out, name);
+        out.html("<label>Keep for (1h to 90d, such as 14d)<input name=\"ttl\" value=\"14d\" autocomplete=\"off\" spellcheck=\"false\" required></label>\n<button>Give it more time</button>");
+    });
+    out.html("</details>\n</section>\n");
+}
+
 fn show_cards(out: &mut Page, book: &Book, cards: &[Card], now: u64) {
     let state = &book.state;
     // How much each brought is in the log, by its slip.
@@ -976,7 +1099,12 @@ fn show_cards(out: &mut Page, book: &Book, cards: &[Card], now: u64) {
         _ => None,
     });
     let rooms: BTreeMap<Name, u64> = rooms.collect();
-    let newest = state.slips.keys().next_back();
+    let newest = state
+        .slips
+        .iter()
+        .rev()
+        .find(|(_, (_, s))| s.preview.is_none())
+        .map(|(number, _)| number);
     out.html("<ul>\n");
     for (number, list) in cards {
         let (name, slip) = &state.slips[number];
@@ -1008,13 +1136,16 @@ fn show_cards(out: &mut Page, book: &Book, cards: &[Card], now: u64) {
                 }
             }
         }
+        if let Some(slug) = &slip.preview {
+            put!(out; "<p>Preview for <code>preview/" (slug) "</code></p>\n");
+        }
         let places = places(state, *number);
         if !places.is_empty() {
             out.html("<p>");
             out.said(&places);
             out.html("</p>\n");
         }
-        if newest != Some(number) {
+        if newest != Some(number) && slip.preview.is_none() {
             back_to(out, slip);
         }
         out.html("</li>\n");

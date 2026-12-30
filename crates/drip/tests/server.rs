@@ -1383,3 +1383,152 @@ fn rollback_to_app_sends_syncs_and_shows_in_channel() {
     );
     assert_eq!(ben.good(SYNC), "Everything is here and there\n");
 }
+
+#[test]
+fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
+    let place = Place::new("preview-e2e");
+    let ann = place.with_login("Ann");
+    ann.write(
+        "app.drip",
+        "saved count: int = 0\nscreen Home() { text(\"v1 {count}\") }\nfn main() { open(Home()) }\n",
+    );
+    ann.good(SEND);
+
+    // 1. `drip preview` stops on a new saved value unless `--allow-saved`.
+    ann.write(
+        "app.drip",
+        "saved count: int = 0\nsaved draft: text = \"\"\nscreen Home() { text(\"v2 {count} {draft}\") }\nfn main() { open(Home()) }\n",
+    );
+    let stopped = ann.bad("preview app.drip AndroidManifest.xml login-fix --ttl 7d --yes");
+    assert!(
+        stopped.contains("A preview can't change saved values")
+            && stopped.contains("app.draft")
+            && stopped.contains("--allow-saved"),
+        "{stopped}"
+    );
+
+    // 2. Normal preview without saved changes succeeds, prints link + QR + after-end note.
+    ann.write(
+        "app.drip",
+        "saved count: int = 0\nscreen Home() { text(\"preview {count}\") }\nfn main() { open(Home()) }\n",
+    );
+    let out = ann.good("preview app.drip AndroidManifest.xml login-fix --ttl 7d --yes");
+    assert!(out.contains("Sent release 2, version 1.1"), "{out}");
+    assert!(out.contains("Link: http://127.0.0.1:"), "{out}");
+    assert!(out.contains("/in.example/preview/login-fix"), "{out}");
+    assert!(
+        out.contains('█') || out.contains('▀') || out.contains('▄'),
+        "{out}"
+    );
+    assert!(
+        out.contains("keep release 2 until their own channel has a higher number"),
+        "{out}"
+    );
+    assert_eq!(
+        ann.read("release/sent/2.about"),
+        b"version 1.1\npreview login-fix\n"
+    );
+
+    // 3. `drip release --diff` compares against release 1 (not preview 2), and `--inside` leaves
+    // release 1 in `release/app` (never puts preview 2 into `release/app`).
+    let diff = ann.good("release app.drip AndroidManifest.xml --diff");
+    assert!(diff.contains("vs release 1, version 1.0"), "{diff}");
+    let inside = ann.good("release app.drip AndroidManifest.xml --inside --try");
+    assert!(!inside.contains("would get release 2"), "{inside}");
+
+    // 4. `drip rollback --to 1.1` (version of preview 2) is refused with a clear sentence.
+    let bad_back = ann.bad("rollback app.drip AndroidManifest.xml --to 1.1 --yes");
+    assert!(
+        bad_back.contains("preview") && bad_back.contains("login-fix"),
+        "{bad_back}"
+    );
+
+    // 5. `drip release --send` with the EXACT SAME code as preview 2 still ships release 3 to `main`!
+    let main_rel = ann.good(SEND);
+    assert!(
+        main_rel.contains("Sent release 3, version 1.2"),
+        "{main_rel}"
+    );
+
+    // 6. `--allow-saved` lets a saved change through with a warning, and later `drip release` is checked against it.
+    ann.write(
+        "app.drip",
+        "saved count: int = 0\nsaved draft: text = \"\"\nscreen Home() { text(\"p4 {count} {draft}\") }\nfn main() { open(Home()) }\n",
+    );
+    let allowed =
+        ann.good("preview app.drip AndroidManifest.xml saved-exp --ttl 1h --allow-saved --yes");
+    assert!(allowed.contains("Sent release 4, version 1.3"), "{allowed}");
+    // Now trying to ship a release that drops `draft` without `release/gone` fails because later releases are checked against preview 4.
+    ann.write(
+        "app.drip",
+        "saved count: int = 0\nscreen Home() { text(\"v5 {count}\") }\nfn main() { open(Home()) }\n",
+    );
+    let lost_err = ann.bad("release app.drip AndroidManifest.xml --try");
+    assert!(lost_err.contains("app.draft"), "{lost_err}");
+
+    // 7. `drip channel` shows previews apart from channels, supports `--for "group qa"`, `--ttl`, and `--end`.
+    let ch = ann.good("channel app.drip");
+    assert!(ch.contains("Previews:\n"), "{ch}");
+    assert!(ch.contains("preview/login-fix"), "{ch}");
+    assert!(ch.contains("preview/saved-exp"), "{ch}");
+    // `--for "group qa"` works on regular channels too.
+    ann.write(
+        "app.drip",
+        "saved count: int = 0\nsaved draft: text = \"\"\nscreen Home() { text(\"v5 {count} {draft}\") }\nfn main() { open(Home()) }\n",
+    );
+    let (ok, ruled) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--share",
+        "100",
+        "--for",
+        "group qa",
+    ]);
+    assert!(ok, "{ruled}");
+    assert!(ruled.contains("Sent release 5, version 1.4"), "{ruled}");
+    let ch_ruled = ann.good("channel app.drip");
+    assert!(ch_ruled.contains("group qa"), "{ch_ruled}");
+
+    // `--for "group qa"` works on another channel (`beta`) too.
+    ann.good("channel app.drip beta --add --yes");
+    let (ok, beta_ruled) = ann.drip(&[
+        "channel", "app.drip", "beta", "1.4", "--share", "100", "--for", "group qa", "--yes",
+    ]);
+    assert!(ok, "{beta_ruled}");
+    let ch_beta = ann.good("channel app.drip");
+    assert!(
+        ch_beta.contains("beta") && ch_beta.contains("group qa"),
+        "{ch_beta}"
+    );
+
+    // Extend and end preview via `drip channel`.
+    let ext = ann.good("channel app.drip preview/login-fix --ttl 30d --yes");
+    assert!(ext.contains("Done"), "{ext}");
+    let ended = ann.good("channel app.drip preview/login-fix --end --yes");
+    assert!(ended.contains("Done"), "{ended}");
+    let ch_after = ann.good("channel app.drip");
+    assert!(!ch_after.contains("  preview/login-fix "), "{ch_after}");
+
+    // 8. `drip sync` fetches previews with `preview <slug>` in `.about`.
+    let ben = place.with_login("Ben");
+    std::fs::copy(
+        ann.0.join(".keys/release.pem"),
+        ben.0.join(".keys/release.pem"),
+    )
+    .unwrap();
+    std::fs::copy(
+        ann.0.join(".keys/second.der"),
+        ben.0.join(".keys/second.der"),
+    )
+    .unwrap();
+    let synced = ben.good(SYNC);
+    assert!(synced.contains("Gets release 2, version 1.1"), "{synced}");
+    assert_eq!(
+        ben.read("release/sent/2.about"),
+        b"version 1.1\npreview login-fix\n"
+    );
+    assert_eq!(ben.good(SYNC), "Everything is here and there\n");
+}

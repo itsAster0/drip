@@ -45,8 +45,8 @@ const GROUPS: [(&str, &[&str]); 6] = [
     (
         "Release",
         &[
-            "build", "native", "android", "keys", "release", "built", "rollback", "sync",
-            "channel", "switch", "counts",
+            "build", "native", "android", "keys", "release", "preview", "built", "rollback",
+            "sync", "channel", "switch", "counts",
         ],
     ),
     ("More", &["at", "lsp", "completions", "help"]),
@@ -378,6 +378,16 @@ pub enum Command {
   drip release main.drip AndroidManifest.xml --send --note \"Fixes sign-in\"
   drip release main.drip AndroidManifest.xml --send --share \"10, 100 after 1d\"")]
     Release(Release),
+
+    /// Sends a temporary preview build to `preview/<slug>` with a link and QR code
+    ///
+    /// Creates or renews `preview/<slug>` for `--ttl` (1h to 90d, default 14d), checks that saved values don't change (unless `--allow-saved`),
+    /// signs and sends the build only to that preview channel, and prints the landing page link and terminal QR code.
+    #[command(after_help = "Examples:
+  drip preview main.drip AndroidManifest.xml login-fix
+  drip preview main.drip AndroidManifest.xml login-fix --ttl 7d --yes
+  drip preview main.drip AndroidManifest.xml login-fix --try")]
+    Preview(Preview),
 
     /// Says whether the finished app is the one that its list promises
     ///
@@ -761,6 +771,34 @@ pub struct Release {
 }
 
 #[derive(Args)]
+pub struct Preview {
+    #[command(flatten)]
+    pub app: AppAndManifest,
+    /// Preview name: 1 to 30 of a-z, 0-9 and `-`, not starting with `-`
+    pub slug: String,
+    /// How long the preview lasts, from `1h` to `90d` (default `14d`)
+    #[arg(long, value_name = "time")]
+    pub ttl: Option<String>,
+    /// Allow adding, changing or removing saved values (what testers save stays on their phones)
+    #[arg(long)]
+    pub allow_saved: bool,
+    /// Only say what would happen. It needs no key and writes nothing
+    #[arg(long = "try")]
+    pub tries: bool,
+    /// Don't ask
+    #[arg(long)]
+    pub yes: bool,
+    /// What is new, for people
+    #[arg(long, value_name = "text", allow_hyphen_values = true)]
+    pub note: Vec<String>,
+    /// The same in another language of the app
+    #[arg(long, value_names = ["language", "text"], num_args = 2, action = ArgAction::Append, allow_hyphen_values = true)]
+    pub note_in: Vec<String>,
+    #[command(flatten)]
+    pub strict: Strict,
+}
+
+#[derive(Args)]
 pub struct Rollback {
     #[command(flatten)]
     pub app: AppAndManifest,
@@ -815,6 +853,12 @@ pub struct Channel {
     /// Add this channel
     #[arg(long, group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
     pub add: bool,
+    /// Lifetime for a preview channel (`preview/<slug>`), from `1h` to `90d`
+    #[arg(long, value_name = "time", requires = "channel", conflicts_with_all = ROLLOUT)]
+    pub ttl: Option<String>,
+    /// End a preview channel (`preview/<slug>`) now
+    #[arg(long, group = "way", requires = "channel", conflicts_with_all = ROLLOUT, conflicts_with = "ttl")]
+    pub end: bool,
     /// After how long there is a warning about phones outside of a rule, such as `30d`
     #[arg(long, value_name = "time", group = "way", conflicts_with = "channel", conflicts_with_all = ROLLOUT)]
     pub remind: Option<String>,
@@ -893,6 +937,7 @@ impl Command {
             Command::Look(it) if !it.json => &it.app.file,
             Command::Switch(it) if !it.json => &it.app.file,
             Command::Release(it) => &it.app.app.file,
+            Command::Preview(it) => &it.app.app.file,
             Command::Rollback(it) => &it.app.app.file,
             Command::Sync(it) => &it.app.app.file,
             Command::Built { app: it, .. } => &it.app.file,

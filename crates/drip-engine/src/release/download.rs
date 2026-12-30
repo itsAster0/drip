@@ -912,6 +912,7 @@ mod tests {
             cpu: "arm64".into(),
             maker: "Acme".into(),
             model: "Pixel 8".into(),
+            group: "qa".into(),
         };
         for (line_no, raw) in table.lines().enumerate() {
             let line = raw.trim();
@@ -954,13 +955,18 @@ mod tests {
             } else {
                 let (want, rest) = line.split_once(' ').unwrap();
                 let parts: Vec<&str> = rest.split(';').collect();
-                assert_eq!(parts.len(), 5, "line {}: {line}", line_no + 1);
+                assert!(
+                    parts.len() == 5 || parts.len() == 6,
+                    "line {}: {line}",
+                    line_no + 1
+                );
                 let facts = Facts {
                     android: parts[0].parse().unwrap(),
                     language: parts[1].into(),
                     cpu: parts[2].into(),
                     maker: parts[3].into(),
                     model: parts[4].into(),
+                    group: parts.get(5).copied().unwrap_or("").into(),
                 };
                 let rule = current.as_ref().unwrap();
                 let expected = want == "yes";

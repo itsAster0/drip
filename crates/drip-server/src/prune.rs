@@ -288,6 +288,11 @@ fn collect_app_pins(
     let mut distinct_codes = BTreeSet::new();
     let mut kept_slips = vec![];
     for (_, slip) in state.slips.values().rev() {
+        // Active previews stay pinned via `live_papers`; ended previews may be pruned like any
+        // other unreferenced module without consuming the `--keep` rollback window.
+        if slip.preview.is_some() {
+            continue;
+        }
         let code = match slip.back_to {
             Some(BackTo::Release(to)) => Some(to),
             Some(BackTo::App) => None,

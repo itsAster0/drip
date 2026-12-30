@@ -18,8 +18,8 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    Feature, File, Key, Kind, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify,
-    Weight, accept, join, lacks, open, saved_changes, sha256,
+    Feature, File, Key, Kind, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Shape, Signer, Type,
+    Verify, Weight, accept, join, lacks, open, saved_changes, sha256,
 };
 
 pub use back::{Back, BackTo, Before, History, Sent, back, back_to_app};
@@ -145,7 +145,7 @@ pub fn plan(
 ) -> Result<Plan, Vec<String>> {
     let inside = builds.iter().map(|build| &build.app.list);
     let old: Vec<&List> = inside.chain(past).collect();
-    let next = next(&now.list.app, &now.list.key, &old, made_at, about)?;
+    let next = next(&now.list.app, &now.list.key, &old, history, made_at, about)?;
     let number = next.number;
     let mut finish = |can: &List, who: &str| {
         let mut made = make(can, who).map_err(|why| vec![why])?;
@@ -200,7 +200,10 @@ pub fn plan(
         if newest.is_some_and(|last| same.iter().any(|b| b.number == last.number)) {
             prefixes = extensions;
         }
-        let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
+        let has: Vec<&List> = same
+            .iter()
+            .map(|build| runs(build, past, history))
+            .collect();
         let lacks = lacks(&same[0].app.list, &release.list);
         let way = if !lacks.is_empty() {
             Way::Store(
@@ -294,7 +297,7 @@ pub fn plan(
                 .map(|lack| format!("in the new build {lack}"))
                 .collect());
         }
-        let before = newest.map(|build| &runs(build, past).hosts);
+        let before = newest.map(|build| &runs(build, past, history).hosts);
         let fresh = inside.list.hosts.iter();
         new_hosts.extend(
             fresh
@@ -332,11 +335,259 @@ pub fn plan(
     })
 }
 
+/// What [`plan_preview`] returns: the release plan for existing builds, plus any saved-value
+/// additions, type changes or `gone` names compared to non-preview releases.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PreviewPlan {
+    pub plan: Plan,
+    /// Lines describing saved-value changes relative to non-preview releases. Empty means safe
+    /// without `--allow-saved`.
+    pub saved_changes: Vec<String>,
+}
+
+/// Plans a preview release for every active build group that can run it over the air.
+/// Never produces a store build, always emits `Way::Air` for compatible builds (even when code
+/// matches `main`), checks `saved_changes` against all releases (including prior `--allow-saved`
+/// previews), and reports any saved additions, type changes or `gone` names relative to
+/// non-preview releases in [`PreviewPlan::saved_changes`].
+#[allow(clippy::too_many_arguments)]
+pub fn plan_preview(
+    builds: &[Build],
+    now: &App,
+    past: &[List],
+    history: &History,
+    in_source: &List,
+    made_at: u64,
+    about: &About,
+    mut make: impl FnMut(&List, &str) -> Result<Made, String>,
+) -> Result<PreviewPlan, Vec<String>> {
+    let newest = builds
+        .iter()
+        .max_by_key(|build| build.number)
+        .ok_or_else(|| {
+            vec![
+                "No app build is in `release/builds` yet. Ship a release with `drip release` first"
+                    .into(),
+            ]
+        })?;
+    let inside = builds.iter().map(|build| &build.app.list);
+    let old: Vec<&List> = inside.clone().chain(past).collect();
+    let non_preview_old: Vec<&List> = inside
+        .chain(past.iter().filter(|it| !history.is_preview(it.number)))
+        .collect();
+    let next = next(&now.list.app, &now.list.key, &old, history, made_at, about)?;
+    let number = next.number;
+    let now_code = code_of(&now.list);
+    let mut groups = Vec::new();
+    let mut new_hosts = BTreeSet::new();
+    let mut air_lists = Vec::new();
+
+    for (short_name, same) in alike(builds) {
+        if now_code.is_some() && code_of(&same[0].app.list) != now_code {
+            groups.push(Group {
+                builds: same.iter().map(|build| build.number).collect(),
+                short_name,
+                way: Way::Store(vec![OLDER_FORMAT.into()]),
+            });
+            continue;
+        }
+        let numbers = same.iter().map(|build| build.number);
+        let mut made =
+            make(&same[0].app.list, &message::builds(numbers)).map_err(|why| vec![why])?;
+        let lack_notes = std::mem::take(&mut made.lack_notes);
+        let list = List {
+            made_for: same[0].app.list.short_name(),
+            ..next.clone()
+        };
+        let release = Release::new(made, list)?;
+        let mut changes = BTreeMap::new();
+        for list in &old {
+            for why in saved_changes(list, &release.list) {
+                changes.insert(why, list.number);
+            }
+        }
+        if !changes.is_empty() {
+            return Err(changes
+                .into_iter()
+                .map(|(why, number)| {
+                    let list = old.iter().find(|list| list.number == number);
+                    let name = release.list.saved.keys().find(|name| is_about(&why, name));
+                    let fix = match (list, name) {
+                        (Some(list), Some(name)) => message::other_type(name, list, &release.list),
+                        _ => String::new(),
+                    };
+                    format!("saved {why}, unlike in release {number}. {fix}")
+                })
+                .collect());
+        }
+        let has: Vec<&List> = same
+            .iter()
+            .map(|build| runs(build, past, history))
+            .collect();
+        let lacks = lacks(&same[0].app.list, &release.list);
+        let way = if !lacks.is_empty() {
+            Way::Store(
+                lacks
+                    .iter()
+                    .map(|lack| match lack {
+                        Lack::Missing(feature) => lack_notes
+                            .get(feature)
+                            .cloned()
+                            .unwrap_or_else(|| lack.to_string()),
+                        Lack::Changed(feature) => lack_notes
+                            .get(feature)
+                            .map(|note| note.replacen(" is missing", " works differently", 1))
+                            .unwrap_or_else(|| lack.to_string()),
+                        _ => lack.to_string(),
+                    })
+                    .collect(),
+            )
+        } else {
+            for list in has {
+                new_hosts.extend(release.list.hosts.difference(&list.hosts).cloned());
+            }
+            air_lists.push(release.list.clone());
+            Way::Air(release.into())
+        };
+        groups.push(Group {
+            builds: same.iter().map(|build| build.number).collect(),
+            short_name,
+            way,
+        });
+    }
+    groups.sort_by(|a, b| a.builds.cmp(&b.builds));
+    let preview_saved = preview_saved_changes(in_source, &air_lists, &non_preview_old);
+    let version = version_with(newest, history, number);
+    Ok(PreviewPlan {
+        plan: Plan {
+            number,
+            version,
+            about: about.clone(),
+            groups,
+            store: None,
+            newer_engine: false,
+            new_hosts,
+        },
+        saved_changes: preview_saved,
+    })
+}
+
+/// Checks whether a preview adds a saved value, changes a saved value's type or shape compared to
+/// non-preview releases, or marks any saved value as `gone`.
+fn preview_saved_changes(
+    in_source: &List,
+    air_lists: &[List],
+    non_preview_old: &[&List],
+) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    for list in air_lists {
+        for name in &list.gone {
+            found.insert(format!("`{name}` is marked gone"));
+        }
+    }
+    // Newest non-preview definition of each saved value (excluding names only kept as `gone`).
+    let mut latest_old: BTreeMap<&String, (&List, &Type)> = BTreeMap::new();
+    for list in non_preview_old {
+        for (name, ty) in own(list) {
+            let entry = latest_old.entry(name).or_insert((list, ty));
+            if list.number >= entry.0.number {
+                *entry = (list, ty);
+            }
+        }
+    }
+    let check_list = |current: &List, found: &mut BTreeSet<String>| {
+        for (name, ty) in own(current) {
+            let Some((old_list, old_ty)) = latest_old.get(name) else {
+                found.insert(format!("`{name}` is new"));
+                continue;
+            };
+            let mut seen = BTreeSet::new();
+            if !same_saved_type(ty, &current.types, old_ty, &old_list.types, &mut seen) {
+                found.insert(format!("`{name}` differs from release {}", old_list.number));
+            }
+        }
+    };
+    check_list(in_source, &mut found);
+    for list in air_lists {
+        check_list(list, &mut found);
+    }
+    found.into_iter().collect()
+}
+
+/// Strict structural equality of two saved types and every reachable named shape (including
+/// defaults, fields, enum cases and `private` wrappers).
+fn same_saved_type(
+    a: &Type,
+    a_types: &BTreeMap<String, Shape>,
+    b: &Type,
+    b_types: &BTreeMap<String, Shape>,
+    seen: &mut BTreeSet<(String, String)>,
+) -> bool {
+    match (a, b) {
+        (Type::Nil, Type::Nil)
+        | (Type::Int, Type::Int)
+        | (Type::Num, Type::Num)
+        | (Type::Bool, Type::Bool)
+        | (Type::Text, Type::Text)
+        | (Type::Duration, Type::Duration)
+        | (Type::Time, Type::Time)
+        | (Type::Date, Type::Date) => true,
+        (Type::List(x), Type::List(y))
+        | (Type::Opt(x), Type::Opt(y))
+        | (Type::Private(x), Type::Private(y)) => same_saved_type(x, a_types, y, b_types, seen),
+        (Type::Map(k1, v1), Type::Map(k2, v2)) | (Type::Fail(k1, v1), Type::Fail(k2, v2)) => {
+            same_saved_type(k1, a_types, k2, b_types, seen)
+                && same_saved_type(v1, a_types, v2, b_types, seen)
+        }
+        (Type::Func(a_in, a_out), Type::Func(b_in, b_out)) => {
+            a_in.len() == b_in.len()
+                && a_in
+                    .iter()
+                    .zip(b_in)
+                    .all(|(x, y)| same_saved_type(x, a_types, y, b_types, seen))
+                && same_saved_type(a_out, a_types, b_out, b_types, seen)
+        }
+        (Type::Named(na), Type::Named(nb)) => {
+            if !seen.insert((na.clone(), nb.clone())) {
+                return true;
+            }
+            match (a_types.get(na), b_types.get(nb)) {
+                (Some(Shape::Handle), Some(Shape::Handle)) => na == nb,
+                (Some(Shape::New(x)), Some(Shape::New(y))) => {
+                    same_saved_type(x, a_types, y, b_types, seen)
+                }
+                (Some(Shape::Record(fa)), Some(Shape::Record(fb))) => {
+                    fa.len() == fb.len()
+                        && fa.iter().zip(fb).all(|(x, y)| {
+                            x.name == y.name
+                                && x.default == y.default
+                                && same_saved_type(&x.ty, a_types, &y.ty, b_types, seen)
+                        })
+                }
+                (Some(Shape::Enum(ca)), Some(Shape::Enum(cb))) => {
+                    ca.len() == cb.len()
+                        && ca.iter().zip(cb).all(|((na, va), (nb, vb))| {
+                            na == nb
+                                && va.len() == vb.len()
+                                && va
+                                    .iter()
+                                    .zip(vb)
+                                    .all(|(u, v)| same_saved_type(u, a_types, v, b_types, seen))
+                        })
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 /// What every list of the next release has in common.
 fn next(
     app: &str,
     key: &Key,
     old: &[&List],
+    history: &History,
     made_at: u64,
     about: &About,
 ) -> Result<List, Vec<String>> {
@@ -360,7 +611,11 @@ fn next(
         if about.weight >= weight {
             return number;
         }
-        old.iter().map(|list| at(list)).max().unwrap_or(0)
+        old.iter()
+            .filter(|list| !history.is_preview(list.number))
+            .map(|list| at(list))
+            .max()
+            .unwrap_or(0)
     };
     Ok(List {
         app: app.into(),
@@ -391,11 +646,13 @@ pub fn version_with(newest: &Build, history: &History, number: u64) -> String {
     version(newest, number)
 }
 
-/// What a build runs now, if it's up to date.
-pub fn runs<'a>(build: &'a Build, past: &'a [List]) -> &'a List {
+/// What a build runs now, if it's up to date. Previews never count as what phones run.
+pub fn runs<'a>(build: &'a Build, past: &'a [List], history: &History) -> &'a List {
     let inside = &build.app.list;
     let short_name = inside.short_name();
-    let sent = past.iter().filter(|past| past.made_for == short_name);
+    let sent = past
+        .iter()
+        .filter(|past| past.made_for == short_name && !history.is_preview(past.number));
     let sent = sent.max_by_key(|list| list.number);
     sent.filter(|sent| sent.number > inside.number)
         .unwrap_or(inside)

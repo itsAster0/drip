@@ -1481,6 +1481,7 @@ fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
             by: real.dev.name.into(),
             after: st.slips.last_key_value().map(|it| it.1.0),
             back_to: Some(BackTo::App),
+            preview: None,
             lists: vec![Listed {
                 list: name,
                 went: Went::Air(signed_name),
@@ -1519,4 +1520,101 @@ fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
     app_page.has("0 kB new");
     app_page.has("made release 6, version 1.5, back to the app");
     app_page.has("drip rollback app.drip AndroidManifest.xml --to-app --send");
+}
+
+#[test]
+fn dashboard_shows_previews_apart_and_ends_or_extends_them() {
+    let real = real("dash-preview", |s| s.https = false);
+    real.add();
+    real.release(1);
+
+    // Send preview release 2 to `preview/login-fix` with 7d TTL.
+    let p2 = real.dev.preview_release(&real.state(), 2, 2, "login-fix");
+    assert_eq!(real.send_preview(&p2, 7 * 86_400), (200, String::new()));
+
+    let cookie = real.inside();
+    let app_page = real.look(&format!("/{APP}"), &cookie);
+    assert_eq!(app_page.status, 200);
+    // Previews section is separate from Channels.
+    let channels_at = app_page.body.find("<h2>Channels</h2>").unwrap();
+    let previews_at = app_page.body.find("<h2>Previews</h2>").unwrap();
+    let releases_at = app_page.body.find("<h2>Releases</h2>").unwrap();
+    assert!(channels_at < previews_at && previews_at < releases_at);
+    let channels_html = &app_page.body[channels_at..previews_at];
+    let previews_html = &app_page.body[previews_at..releases_at];
+    assert!(
+        !channels_html.contains("preview/login-fix"),
+        "{channels_html}"
+    );
+    assert!(
+        previews_html.contains("preview/login-fix"),
+        "{previews_html}"
+    );
+    assert!(previews_html.contains("Ends "), "{previews_html}");
+    assert!(previews_html.contains("End now"), "{previews_html}");
+    assert!(
+        previews_html.contains("Give it more time"),
+        "{previews_html}"
+    );
+    // Regular channel "Give it another release" must not offer the preview release.
+    assert!(!channels_html.contains("value=\"2\""), "{channels_html}");
+    // Preview release card has no "Go back to it" command.
+    let releases_html = &app_page.body[releases_at..];
+    assert!(
+        releases_html.contains("Preview for <code>preview/login-fix</code>"),
+        "{releases_html}"
+    );
+    assert!(!releases_html.contains("--to 1.1"), "{releases_html}");
+
+    let headers = format!("{OWN}{cookie}");
+    let token = app_page.field("token");
+
+    // Extend preview via dashboard (ask -> confirm -> do -> logged).
+    let seen = real.book().count().to_string();
+    let ask_extend = form(&[
+        ("token", &token),
+        ("seen", &seen),
+        ("what", "preview"),
+        ("channel", "preview/login-fix"),
+        ("ttl", "30d"),
+    ]);
+    let confirm = real.web(&format!("POST /dashboard/{APP}/ask"), &headers, &ask_extend);
+    assert_eq!(confirm.status, 200, "{}", confirm.body);
+    confirm.has("Yes, do it");
+    let encoded_change = confirm.field("change");
+    let do_extend = form(&[
+        ("token", &token),
+        ("seen", &seen),
+        ("change", &encoded_change),
+    ]);
+    let done = real.web(&format!("POST /dashboard/{APP}/do"), &headers, &do_extend);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("extended preview");
+    let new_end = real.state().channels["preview/login-fix"]
+        .expires_at
+        .unwrap();
+    assert!(new_end >= clock() + 29 * 86_400);
+
+    // End preview early via dashboard (ask -> confirm -> do -> logged).
+    let seen = real.book().count().to_string();
+    let ask_end = form(&[
+        ("token", &token),
+        ("seen", &seen),
+        ("what", "expire"),
+        ("channel", "preview/login-fix"),
+    ]);
+    let confirm = real.web(&format!("POST /dashboard/{APP}/ask"), &headers, &ask_end);
+    assert_eq!(confirm.status, 200, "{}", confirm.body);
+    confirm.has("Yes, do it");
+    let encoded_change = confirm.field("change");
+    let do_end = form(&[
+        ("token", &token),
+        ("seen", &seen),
+        ("change", &encoded_change),
+    ]);
+    let done = real.web(&format!("POST /dashboard/{APP}/do"), &headers, &do_end);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("ended preview");
+    assert!(!real.state().channels.contains_key("preview/login-fix"));
+    assert!(real.state().expired_previews.contains("preview/login-fix"));
 }

@@ -535,6 +535,7 @@ fn history(last: u64) -> BTreeMap<String, Vec<u8>> {
             air: it.air,
             room: it.room,
             rollout: None,
+            preview_ttl: None,
         };
         let text = book.next(Change::Release(Box::new(landed)), "Ann", NOW);
         book.add(&text).unwrap();

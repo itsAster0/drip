@@ -19,7 +19,10 @@ use std::io::{self, ErrorKind};
 pub use compare::{Lack, lacks, saved_changes};
 pub use download::{Channels, Download, Next, Want, file_path, is_in, is_in_by, list_path};
 pub use list::{Feature, Field, File, Key, Kind, List, Look, MAX_NOTE_CHARS, Shape, Type, Weight};
-pub use rule::{Fact, Facts, MAX_RULE, NEXT_HEAD, Rule, VersionRange, decode_next, encode_next};
+pub use rule::{
+    Fact, Facts, MAX_RULE, NEXT_HEAD, Rule, VersionRange, decode_next, encode_next, is_channel,
+    is_group, is_slug, preview_slug,
+};
 pub use sha256::{Name, sha256};
 pub use state::{Phase, RUN_LEN, Run};
 pub use store::{LastExit, Ready, Release, Releases, StartInfo};
