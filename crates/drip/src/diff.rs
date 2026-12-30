@@ -49,12 +49,23 @@ pub fn show(
         let prev = previous_sent(kept, first_build);
         let builds = join_builds(&group.builds);
         let prev_version = kept.history.version(prev.number);
+        let note = if prev.to_app { ", back to app" } else { "" };
         let _ = writeln!(
             out,
-            "\nDiff for {builds} (vs release {}, version {prev_version}):",
+            "\nDiff for {builds} (vs release {}, version {prev_version}{note}):",
             prev.number
         );
-        diff_lists(&mut out, kept, prev, release, new_lines, about, env, full);
+        diff_lists(
+            &mut out,
+            kept,
+            prev,
+            Some(&first_build.app.list),
+            release,
+            new_lines,
+            about,
+            env,
+            full,
+        );
         shown_any = true;
     }
 
@@ -62,15 +73,17 @@ pub fn show(
         if let Some(prev_build) = kept.builds.iter().max_by_key(|it| it.number) {
             let prev = previous_sent(kept, prev_build);
             let prev_version = kept.history.version(prev.number);
+            let note = if prev.to_app { ", back to app" } else { "" };
             let _ = writeln!(
                 out,
-                "\nDiff for store build {} (vs release {}, version {prev_version}):",
+                "\nDiff for store build {} (vs release {}, version {prev_version}{note}):",
                 store.build, prev.number
             );
             diff_lists(
                 &mut out,
                 kept,
                 prev,
+                Some(&prev_build.app.list),
                 &store.inside,
                 new_lines,
                 about,
@@ -88,6 +101,7 @@ pub fn show(
                 &mut out,
                 kept,
                 &empty,
+                None,
                 &store.inside,
                 new_lines,
                 about,
@@ -132,6 +146,7 @@ fn diff_lists(
     out: &mut String,
     kept: &Kept,
     prev: &List,
+    inside: Option<&List>,
     next_release: &Release,
     new_lines: &BTreeMap<Name, Vec<u8>>,
     about: &About,
@@ -141,10 +156,14 @@ fn diff_lists(
     let next = &next_release.list;
 
     // Sources (from `.lines` files; never includes `.env` values).
-    write_sources(out, kept, prev, next, new_lines, full);
+    write_sources(out, kept, prev, inside, next, new_lines, full);
 
-    // Module size delta (plain bytes).
-    let prev_bytes: u64 = prev.files.iter().map(|it| u64::from(it.size)).sum();
+    // Module size delta (plain bytes). When `prev` is `to_app`, phones run `inside`'s module.
+    let prev_files = match inside {
+        Some(build) if prev.to_app => &build.files,
+        _ => &prev.files,
+    };
+    let prev_bytes: u64 = prev_files.iter().map(|it| u64::from(it.size)).sum();
     let next_bytes: u64 = next.files.iter().map(|it| u64::from(it.size)).sum();
     if prev.number == 0 {
         let _ = writeln!(out, "  Size: {next_bytes} bytes");
@@ -297,6 +316,7 @@ fn write_sources(
     out: &mut String,
     kept: &Kept,
     prev: &List,
+    inside: Option<&List>,
     next: &List,
     new_lines: &BTreeMap<Name, Vec<u8>>,
     full: bool,
@@ -316,6 +336,11 @@ fn write_sources(
     } else {
         fs::read(kept.lines_of(prev))
             .ok()
+            .or_else(|| {
+                inside
+                    .filter(|_| prev.to_app)
+                    .and_then(|build| fs::read(kept.lines_of(build)).ok())
+            })
             .and_then(|bytes| Lines::decode(&bytes))
             .map(source_map)
     };

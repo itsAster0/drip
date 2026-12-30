@@ -10,7 +10,7 @@ use drip_engine::release::{
     Key, List, MAX_SIGNATURE, Name, Signer, Verify, accept, lacks, open, saved_changes, sha256,
 };
 
-use crate::{Build, back, runs, same_content, when};
+use crate::{BackTo, Build, back, runs, same_content, when};
 
 /// The most bytes of a signed slip. One with a list for each of 200 kinds of builds has less.
 pub const MAX_SLIP: usize = 64 << 10;
@@ -30,7 +30,7 @@ pub struct Slip {
     /// The SHA-256 of the signed slip before this one. So the newest signature is good for all of them, and nobody can send without
     /// having seen the newest.
     pub after: Option<Name>,
-    pub back_to: Option<u64>,
+    pub back_to: Option<BackTo>,
     pub lists: Vec<Listed>,
     /// The build for the store that came with it: its number, its list, and what its native halves contain.
     pub build: Option<(u32, Name, Name)>,
@@ -98,7 +98,9 @@ impl Slip {
                 "at" => slip.at = rest.parse().ok()?,
                 "by" => slip.by = rest.into(),
                 "after" => slip.after = Some(name()?),
-                "back" => slip.back_to = Some(rest.strip_prefix("to ")?.parse().ok()?),
+                "back" => {
+                    slip.back_to = Some(BackTo::read(rest.strip_prefix("to ")?)?);
+                }
                 "air" => slip.lists.push(Listed {
                     list: name()?,
                     went: Went::Air(name()?),
@@ -369,6 +371,20 @@ pub fn take(
         if *went == Went::Past {
             continue;
         }
+        if *went == Went::Inside && list.to_app {
+            return wrong("A list inside a build can't be back to the app");
+        }
+        if matches!(went, Went::Air(_)) {
+            match (slip.back_to, list.to_app) {
+                (Some(BackTo::App), false) => {
+                    return wrong("A `back to app` slip can only carry lists back to the app");
+                }
+                (other, true) if other != Some(BackTo::App) => {
+                    return wrong("A list back to the app needs `back to app` in its slip");
+                }
+                _ => {}
+            }
+        }
         // A build from before a new key came along when its app is new on the server.
         let older = *went == Went::Inside && list.key.turn < key.turn;
         if list.key != key && !older {
@@ -390,6 +406,9 @@ pub fn take(
         }
     }
     if let Some((number, name, native)) = slip.build {
+        if slip.back_to == Some(BackTo::App) {
+            return wrong("A `back to app` release can't carry a store build");
+        }
         let build = read(&slip, name)?;
         let inside = lists.iter().find(|it| it.0 == Went::Inside);
         let fits = inside.is_some_and(|(_, list)| {

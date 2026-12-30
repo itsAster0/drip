@@ -1,7 +1,7 @@
 //! What a person reads about an app: `drip channel` and the dashboard say the same, because both ask this. Names are between backticks.
 
 use drip_engine::release::Rule;
-use drip_release::when;
+use drip_release::{BackTo, when};
 
 use crate::state::{Book, Change, Channel, Shares, State, shown_span};
 use crate::time::{Hours, LocalZone};
@@ -661,8 +661,12 @@ fn made(state: &State) -> String {
     let Some((number, (_, slip))) = state.slips.last_key_value() else {
         return String::new();
     };
-    let back = slip.back_to.map(|it| format!(", back to release {it}"));
-    format!("made {}{}", named(state, *number), back.unwrap_or_default())
+    let back = match slip.back_to {
+        Some(BackTo::Release(to)) => format!(", back to release {to}"),
+        Some(BackTo::App) => ", back to the app".into(),
+        None => String::new(),
+    };
+    format!("made {}{back}", named(state, *number))
 }
 
 /// `3 hours ago`, or `in 3 hours`. What is long ago has its day.

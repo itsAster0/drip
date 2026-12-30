@@ -6,7 +6,7 @@ use crate::others;
 use crate::release::{Kept, Result, at, one, read, write};
 use crate::server::Server;
 use drip_engine::release::{Key, List, Name, Rule, sha256};
-use drip_release::{Keys, Listed, Slip, Went, called, went_by_air, when};
+use drip_release::{BackTo, Keys, Listed, Slip, Went, called, went_by_air, when};
 use drip_server::words::{moment, named, replaced_warning, shown_shares};
 use drip_server::{Book, Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
 use std::collections::{BTreeMap, BTreeSet};
@@ -236,7 +236,7 @@ impl Online {
     /// Says where a new release goes and to whom, before anybody is asked. Without a number nothing is new here.
     pub fn will(
         &self,
-        new: Option<(u64, Option<u64>, bool)>,
+        new: Option<(u64, Option<BackTo>, bool)>,
         rollout: Option<&Rollout>,
     ) -> Result<String> {
         let mut out = String::new();
@@ -514,7 +514,7 @@ fn parcel(
         at: first.made_at,
         by: by.into(),
         after,
-        back_to: Some(from.history.code_of(number)).filter(|it| *it != number),
+        back_to: from.history.back_to(number),
         lists,
         build,
     };

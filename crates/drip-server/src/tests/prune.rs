@@ -35,7 +35,7 @@ fn make_for_app(
     number: u64,
     code: i64,
     made_at: u64,
-    back_to: Option<u64>,
+    back_to: Option<BackTo>,
 ) -> Parcel {
     let module = module(code);
     let file = File {
@@ -138,7 +138,15 @@ fn prune_keeps_channels_next_waiting_builds_and_window_and_never_touches_log_or_
         }
     }
     // Rollback release 8 back to code 6 (same module as release 6).
-    let rollback = make_for_app(&dev, APP, &state(&keeper), 8, 6, old_time, Some(6));
+    let rollback = make_for_app(
+        &dev,
+        APP,
+        &state(&keeper),
+        8,
+        6,
+        old_time,
+        Some(BackTo::Release(6)),
+    );
     send_for_app(&keeper, APP, &rollback);
 
     // Put release 4 on `beta` as `.next` (10%) and release 5 on `sched` as `waiting` (`--at`).
@@ -1101,4 +1109,94 @@ fn prune_detects_release_landing_between_date_check_and_removal() {
     assert!(err.contains(APP), "{err}");
     assert!(err.contains("release 4"), "{err}");
     assert!(err.contains("drip sync"), "{err}");
+}
+
+#[test]
+fn prune_handles_back_to_app_without_consuming_keep_slot_and_keeps_build_inside() {
+    let temp = Temp::new("prune-to-app");
+    let now = clock();
+    let old_time = now - 60 * 86_400;
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || old_time),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+
+    // Release 1 (build 1, pinned forever), release 2 (old unpinned -> pruned),
+    // release 3 & 4 (newest 2 distinct code releases kept by `--keep 2`),
+    // release 5 (`back to app`, 0 files — must not consume a `--keep 2` slot!).
+    let mut hashes = BTreeMap::new();
+    for number in 1..=4 {
+        let parcel = make_for_app(
+            &dev,
+            APP,
+            &state(&keeper),
+            number,
+            number as i64,
+            old_time,
+            None,
+        );
+        hashes.insert(number, parcel.list.files[0].name);
+        send_for_app(&keeper, APP, &parcel);
+    }
+
+    let mut to_app_list = List {
+        number: 5,
+        made_at: old_time,
+        to_app: true,
+        files: vec![],
+        gone: BTreeSet::new(),
+        ..can(&dev.key)
+    };
+    to_app_list.made_for = to_app_list.short_name();
+    let to_app_bytes = to_app_list.encode().unwrap();
+    let to_app_name = sha256(&to_app_bytes);
+    let to_app_signed = (dev.sign)(&to_app_bytes);
+    let to_app_signed_name = sha256(&to_app_signed);
+    let slip5 = Slip {
+        app: APP.into(),
+        number: 5,
+        version: "1.4".into(),
+        at: old_time,
+        by: dev.name.into(),
+        after: state(&keeper).slips.last_key_value().map(|it| it.1.0),
+        back_to: Some(BackTo::App),
+        lists: vec![Listed {
+            list: to_app_name,
+            went: Went::Air(to_app_signed_name),
+        }],
+        build: None,
+    };
+    let parcel5 = Parcel {
+        parts: BTreeMap::from([(Part::Paper(to_app_signed_name), to_app_signed)]),
+        signed: (dev.sign)(slip5.encode().as_bytes()),
+        list: to_app_list,
+    };
+    send_for_app(&keeper, APP, &parcel5);
+    backdate_all_files(&temp.0, old_time);
+
+    let options = PruneOptions {
+        keep: 2,
+        older_than: 30 * 86_400,
+    };
+    let plan = prune::plan(&*keeper.store, options, now).unwrap();
+    // Only release 2's module is removed; build 1's inside + releases 3 & 4 stay pinned.
+    assert_eq!(plan.remove.len(), 1, "{:?}", plan.remove);
+    assert_eq!(plan.remove[0].path, format!("files/{}", hashes[&2]));
+    assert_eq!(plan.kept_files, 3);
+    let done = prune::apply(&*keeper.store, &plan, &move || now).unwrap();
+    assert_eq!(done.removed, 1);
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{}", hashes[&1]))
+            .unwrap()
+            .is_some()
+    );
 }

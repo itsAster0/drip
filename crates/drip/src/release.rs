@@ -31,8 +31,8 @@ use drip_engine::release::{
     Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
 };
 use drip_release::{
-    About, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, class_in, covers,
-    gone, holds, line_for, lost, plan, runs, stays, swapped, version,
+    About, BackTo, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, class_in,
+    covers, gone, holds, line_for, lost, plan, runs, stays, swapped, version,
 };
 use std::cell::RefCell;
 use std::collections::btree_map::Entry;
@@ -441,7 +441,13 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             back_to: None,
         };
         let lines = scripts.lines.borrow();
-        note(&to, &sent, &releases, |module| lines.get(module).cloned())?;
+        note(&to, &sent, &releases, |release| {
+            release
+                .modules
+                .keys()
+                .next()
+                .and_then(|module| lines.get(module).cloned())
+        })?;
         if !env_entries.is_empty() {
             write_env_hashes(&to, plan.number, &env_entries)?;
         }
@@ -1568,31 +1574,32 @@ pub fn serve(
     if signed.is_empty() {
         return Ok(String::new());
     }
+    if releases.iter().all(|it| it.list.to_app) {
+        return Ok(format!("{} is for the web server\n", server.display()));
+    }
     Ok(format!(
         "{} is for the web server. Copy its folder `files` before the rest\n",
         server.display()
     ))
 }
 
-/// Notes what was sent. All of these have the same number. `lines` gives the lines of a module.
+/// Notes what was sent. All of these have the same number. `lines` gives the lines of a release.
 pub fn note(
     folder: &Path,
     sent: &Sent,
     releases: &[&Release],
-    lines: impl Fn(&Name) -> Option<Vec<u8>>,
+    lines: impl Fn(&Release) -> Option<Vec<u8>>,
 ) -> Result<()> {
     let mut text = format!("version {}\n", sent.version);
-    if let Some(number) = sent.back_to {
-        text += &format!("back to {number}\n");
+    if let Some(back) = sent.back_to {
+        text += &format!("back to {back}\n");
     }
     // The lists come last, so that none is there without the rest.
     for release in releases {
         let about = folder.join(format!("sent/{}.about", release.list.number));
         write(&about, text.as_bytes())?;
-        for module in release.modules.keys() {
-            if let Some(lines) = lines(module) {
-                write(&lines_in(folder, &release.list), &lines)?;
-            }
+        if let Some(lines) = lines(release) {
+            write(&lines_in(folder, &release.list), &lines)?;
         }
     }
     for release in releases {
@@ -1620,7 +1627,7 @@ fn read_note(folder: &Path, number: u64) -> Result<Sent> {
     for line in String::from_utf8_lossy(&read(&path)?).lines() {
         if let Some(version) = line.strip_prefix("version ") {
             sent.version = version.into();
-        } else if let Some(Ok(to)) = line.strip_prefix("back to ").map(str::parse) {
+        } else if let Some(to) = line.strip_prefix("back to ").and_then(BackTo::read) {
             sent.back_to = Some(to);
         } else {
             return Err(one(format!(

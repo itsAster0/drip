@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::{About, Back, Group, Plan, Release, Way};
+use crate::{About, Back, BackTo, Group, Plan, Release, Way};
 use drip_engine::release::{List, Shape, Type, Weight};
 
 impl fmt::Display for Plan {
@@ -59,8 +59,11 @@ impl fmt::Display for About {
     }
 }
 
-/// `2 files, 812 bytes`
+/// `2 files, 812 bytes`, or `back to the app, no download` for a `to_app` release.
 fn size(release: &Release) -> String {
+    if release.list.to_app {
+        return "back to the app, no download".into();
+    }
     let bytes: usize = release.modules.values().map(Vec::len).sum();
     let count = release.modules.len();
     let files = if count == 1 { "file" } else { "files" };
@@ -77,8 +80,10 @@ impl fmt::Display for Back {
                 Way::Air(release) => {
                     writeln!(f, "Over the air to {builds}: {}", size(release))?;
                     let (now, then) = &self.changes[&group.short_name];
-                    if then.number < self.to {
-                        let (to, ran) = (self.to, then.number);
+                    if let BackTo::Release(to) = self.to
+                        && then.number < to
+                    {
+                        let ran = then.number;
                         writeln!(f, "  These had release {ran} when release {to} was new")?;
                     }
                     let features =

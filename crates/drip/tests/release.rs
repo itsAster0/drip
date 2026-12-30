@@ -2292,9 +2292,14 @@ impl Project {
             saved.hold();
         }
         let mut shown = Shown::default();
+        let module_list = if list.to_app {
+            self.build(build)
+        } else {
+            list.clone()
+        };
         let mut live = Live::new(
             Vm::empty(LIMITS),
-            self.module(&list),
+            self.module(&module_list),
             Some(saved),
             &mut shown,
         );
@@ -3735,4 +3740,129 @@ fn release_diff_shows_sources_sizes_features_and_saved_changes() {
     assert!(full.contains("  +pub fn path(key: text) -> text"), "{full}");
     assert!(!full.contains("first-top-secret-999"), "{full}");
     assert!(!full.contains("second-top-secret-888"), "{full}");
+}
+
+#[test]
+fn rollback_to_app_checks_saved_writes_back_to_app_and_diff_works() {
+    let project = Project::new("rollback-to-app");
+    project.write("app.drip", BEFORE);
+    project.release();
+    assert_eq!(project.starts(1), (1, "no, nobody 0, 0, 1".into()));
+
+    project.write("app.drip", AFTER);
+    project.write("release/gone", "app.size\n");
+    let (good, text) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--yes",
+        "--note",
+        "Colours",
+    ]);
+    assert!(good, "{text}");
+    assert_eq!(project.starts(1), (1, "old, Ann 1999, 1, 2".into()));
+    assert_eq!(project.starts(1), (2, "old, 1999, no, 2, grey".into()));
+    assert_eq!(project.starts(1), (2, "new, 2001, mine, 2, red".into()));
+
+    // Scripts in the middle of a repair never block `--to-app`.
+    project.write("app.drip", "fn main( {");
+    let before = project.files();
+
+    // `--to` and `--to-app` conflict; rollout flags are refused.
+    assert!(!project.rollback(&["--to", "1.0", "--to-app", "--yes"]).0);
+    assert!(!project.rollback(&["--to-app", "--share", "10", "--yes"]).0);
+
+    // `--try` needs no key and writes nothing.
+    let (good, tried) = project.rollback(&["--to-app", "--try"]);
+    assert!(good && project.files() == before, "{tried}");
+    assert!(
+        tried.contains("brings back the release inside each app")
+            && tried.contains("back to the app, no download")
+            && tried.contains("This was only a try: nothing is signed or written"),
+        "{tried}"
+    );
+
+    // Real `--to-app` with `--note`: writes `back to app`, copies `.lines`, keeps list < 1 KB.
+    let (good, text) = project.rollback(&["--to-app", "--yes", "--note", "Back to app"]);
+    assert!(good, "{text}");
+    for says in [
+        "Release 3, version 1.2, brings back the release inside each app\n",
+        "Note (en): Back to app\n",
+        "Over the air to build 1: back to the app, no download\n",
+        "`app.courses` has `Course.colour` since release 2",
+        "`app.me` begins with its first value where release 2 saved it",
+        "`app.plan` came with release 2",
+        "`app.size` could go since release 2",
+        "`app.weekly` is `app.per_week` since release 2",
+    ] {
+        assert!(text.contains(says), "{says}\n{text}");
+    }
+    assert_eq!(
+        project.read("release/sent/3.about"),
+        b"version 1.2\nback to app\n"
+    );
+    let made_for = project.build(1).made_for;
+    assert_eq!(
+        project.read(&format!("release/sent/3-{made_for}.lines")),
+        project.read(&format!("release/sent/1-{made_for}.lines"))
+    );
+    let list_bytes = project.read(&format!("release/sent/3-{made_for}.list"));
+    let signed_bytes = project.read(&format!("release/server/{made_for}/0.list"));
+    assert!(
+        signed_bytes.len() < 1024,
+        "signed list was {} bytes",
+        signed_bytes.len()
+    );
+    let list = List::decode(&list_bytes).unwrap();
+    assert!(list.to_app && list.files.is_empty() && list.gone.is_empty());
+    assert!(!list.saved.contains_key("app.me"));
+
+    // Running `--to-app` again when already back to app stops cleanly.
+    let (good, again) = project.rollback(&["--to-app", "--yes"]);
+    assert!(
+        !good && again.contains("back to the app already"),
+        "{again}"
+    );
+
+    // Phone downloads ONLY the signed list (0 files!), starts release 3 with inside code and `number == 3`.
+    assert_eq!(project.starts(1), (2, "new, 2001, mine, 2, red".into()));
+    assert_eq!(project.starts(1), (3, "old, nobody 0, 1, 2".into()));
+    assert_eq!(project.starts(1), (3, "old, nobody 0, 1, 2".into()));
+
+    // `--diff` right after `--to-app` shows `back to app` and compares against build 1's inside module size (not 0!).
+    project.write("app.drip", &AFTER.replace("begins == 1", "begins < 2"));
+    let (ok, diff_out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--diff"]);
+    assert!(ok, "{diff_out}");
+    assert!(
+        diff_out.contains("Diff for build 1 (vs release 3, version 1.2, back to app):"),
+        "{diff_out}"
+    );
+    assert!(diff_out.contains("  ~ app.drip (+"), "{diff_out}");
+    assert!(!diff_out.contains("  Size: 0 -> "), "{diff_out}");
+    let inside_size = project.build(1).files[0].size;
+    assert!(
+        diff_out.contains(&format!("  Size: {inside_size} -> ")),
+        "{diff_out}"
+    );
+
+    // Next forward release goes out as release 4 and runs normally on the phone.
+    let text = project.release();
+    assert!(
+        text.contains("Release 4") && text.contains("Over the air"),
+        "{text}"
+    );
+    project.starts(1);
+    assert_eq!(project.starts(1), (4, "new, 2001, mine, 5, red".into()));
+
+    // Default `drip rollback` (`@-1` after release 4 is release 3, which was `back to app`) goes back to app as release 5.
+    let (good, text) = project.rollback(&["--yes"]);
+    assert!(good, "{text}");
+    assert!(
+        text.contains("Release 5, version 1.4, brings back the release inside each app"),
+        "{text}"
+    );
+    assert_eq!(
+        project.read("release/sent/5.about"),
+        b"version 1.4\nback to app\n"
+    );
 }

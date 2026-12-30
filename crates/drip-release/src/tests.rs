@@ -881,7 +881,7 @@ fn history(last: u64, backs: &[(u64, u64)]) -> History {
         let back = backs.iter().find(|it| it.0 == number);
         let sent = Sent {
             version: format!("1.{}", number - 1),
-            back_to: back.map(|it| it.1),
+            back_to: back.map(|it| BackTo::Release(it.1)),
         };
         (number, sent)
     });
@@ -1262,7 +1262,7 @@ fn a_slip_is_read_in_one_way_only() {
         at: NOW,
         by: "Ann B".into(),
         after: Some(name(1)),
-        back_to: Some(7),
+        back_to: Some(BackTo::Release(7)),
         lists: vec![
             Listed {
                 list: name(2),
@@ -1328,7 +1328,7 @@ fn removed_builds_never_reuse_a_build_number_or_go_backwards() {
                         n,
                         Sent {
                             version: v.into(),
-                            back_to: back,
+                            back_to: back.map(BackTo::Release),
                         },
                     )
                 })
@@ -1442,4 +1442,338 @@ fn removed_builds_never_reuse_a_build_number_or_go_backwards() {
     .unwrap();
     assert_eq!(rb.plan.number, 3);
     assert_eq!(rb.plan.version, "2.1");
+}
+
+#[test]
+fn rollback_to_app_warns_about_saved_changes_and_stays_under_1kb() {
+    let me = |shape: Shape| {
+        move |it: &mut List| {
+            it.types.insert("app.Profile".into(), shape.clone());
+            it.saved
+                .insert("app.me".into(), Type::Opt(named("app.Profile").into()));
+        }
+    };
+    let name = ("name", Type::Text, false);
+    let both = me(profile(&[name.clone(), ("pinned", Type::Bool, true)]));
+
+    let mut app = http(1);
+    both(&mut app.list);
+    app.list.saved.insert("app.old".into(), Type::Int);
+    app.list.made_for = app.list.short_name();
+    let builds = [build(1, app.clone())];
+    let past = [
+        kept(1, &app, |_| ()),
+        kept(2, &app, |it| {
+            // Release 2 drops `Profile.name` (no default), adds `app.extra`, and marks `app.old` gone.
+            me(profile(&[("pinned", Type::Bool, true)]))(it);
+            it.saved.insert("app.extra".into(), Type::Text);
+            it.saved.remove("app.old");
+            it.gone.insert("app.old".into());
+        }),
+    ];
+    let hist = history(2, &[]);
+    let moved = BTreeMap::new();
+    let before = Before {
+        past: &past,
+        history: &hist,
+        moved: &moved,
+    };
+    let done = back_to_app(&builds, &key(0, b"first"), &before, NOW, &About::default()).unwrap();
+    assert_eq!(done.to, BackTo::App);
+    let list = the_list(&done);
+    assert!(list.to_app);
+    assert_eq!(list.number, 3);
+    assert!(list.files.is_empty());
+    assert!(list.gone.is_empty());
+    // `app.me` had a field without default dropped in release 2, so it is omitted from `list.saved`.
+    assert!(!list.saved.contains_key("app.me"));
+    assert!(list.saved.contains_key("app.old"));
+    // Encoded list + 72-byte signature ceiling stays well under 1 KB.
+    let encoded = list.encode().unwrap();
+    assert!(encoded.len() + 76 < 1024, "size was {}", encoded.len());
+    every_phone_takes(&builds[0], &past, &done);
+
+    let text = done.to_string();
+    assert!(
+        text.contains("Over the air to build 1: back to the app, no download"),
+        "{text}"
+    );
+    assert!(
+        text.contains("`app.me` begins with its first value"),
+        "{text}"
+    );
+    assert!(text.contains("`app.extra` came with release 2"), "{text}");
+    assert!(
+        text.contains("`app.old` could go since release 2"),
+        "{text}"
+    );
+
+    // Unreadable saved type change stops before signing and names the value and why.
+    let bad_past = [
+        kept(1, &app, |_| ()),
+        kept(2, &app, |it| {
+            it.saved.insert("app.old".into(), Type::Text);
+        }),
+    ];
+    let bad_before = Before {
+        past: &bad_past,
+        history: &hist,
+        moved: &moved,
+    };
+    let why = back_to_app(
+        &builds,
+        &key(0, b"first"),
+        &bad_before,
+        NOW,
+        &About::default(),
+    )
+    .unwrap_err();
+    assert!(
+        why.iter()
+            .any(|it| it.contains("app.old") && it.contains("another type")),
+        "{why:?}"
+    );
+
+    // Multi-build app: each build group gets a `to_app` list for ITS own inside release,
+    // and a build already running its inside release gets `Way::Nothing`.
+    let b1 = http(1);
+    let b2 = with_camera(http(3));
+    let mut b3 = with_camera(http(4));
+    b3.list
+        .permissions
+        .insert("android.permission.CAMERA".into());
+    b3.list.made_for = b3.list.short_name();
+    let multi_builds = [
+        build(1, b1.clone()),
+        build(2, b2.clone()),
+        build(3, b3.clone()),
+    ];
+    let multi_past = [
+        kept(1, &b1, |_| ()),
+        kept(2, &b1, |_| ()),
+        kept(3, &b2, |_| ()),
+        kept(4, &b3, |_| ()),
+        kept(5, &b1, |_| ()),
+        kept(5, &b2, |_| ()),
+    ];
+    let multi_hist = history(5, &[]);
+    let multi_before = Before {
+        past: &multi_past,
+        history: &multi_hist,
+        moved: &moved,
+    };
+    let multi = back_to_app(
+        &multi_builds,
+        &key(0, b"first"),
+        &multi_before,
+        NOW,
+        &About::default(),
+    )
+    .unwrap();
+    assert_eq!(multi.plan.groups.len(), 3);
+    // Build 1 and build 2 each get their own `to_app` list; build 3 never got an OTA so Nothing.
+    match &multi.plan.groups[0].way {
+        Way::Air(rel) => {
+            assert!(rel.list.to_app);
+            assert_eq!(rel.list.made_for, b1.list.short_name());
+        }
+        other => panic!("build 1: {other:?}"),
+    }
+    match &multi.plan.groups[1].way {
+        Way::Air(rel) => {
+            assert!(rel.list.to_app);
+            assert_eq!(rel.list.made_for, b2.list.short_name());
+        }
+        other => panic!("build 2: {other:?}"),
+    }
+    assert_eq!(multi.plan.groups[2].way, Way::Nothing);
+}
+
+#[test]
+fn history_and_slip_back_to_app() {
+    let entries = BTreeMap::from([
+        (
+            1,
+            Sent {
+                version: "1.0".into(),
+                back_to: None,
+            },
+        ),
+        (
+            2,
+            Sent {
+                version: "1.1".into(),
+                back_to: None,
+            },
+        ),
+        (
+            3,
+            Sent {
+                version: "1.2".into(),
+                back_to: Some(BackTo::App),
+            },
+        ),
+        (
+            4,
+            Sent {
+                version: "1.3".into(),
+                back_to: None,
+            },
+        ),
+    ]);
+    let at_three = History::new(entries.range(..=3).map(|(k, v)| (*k, v.clone())).collect());
+    assert_eq!(at_three.find("@"), Ok(3));
+    assert!(at_three.find("@-1").is_err());
+    assert!(at_three.went_back(3));
+    assert_eq!(at_three.back_to(3), Some(BackTo::App));
+
+    let at_four = History::new(entries);
+    assert_eq!(at_four.find("@"), Ok(4));
+    assert_eq!(at_four.find("@-1"), Ok(3));
+    assert!(at_four.find("@-2").is_err());
+
+    // Slip round-trip for `back to app`, and hostile rejections for `back to 0` and mismatched slips.
+    let name = |it: u8| Name([it; 32]);
+    let slip = Slip {
+        app: "in.example".into(),
+        number: 3,
+        version: "1.2".into(),
+        at: NOW,
+        by: "Ann".into(),
+        after: Some(name(1)),
+        back_to: Some(BackTo::App),
+        lists: vec![Listed {
+            list: name(2),
+            went: Went::Air(name(3)),
+        }],
+        build: None,
+    };
+    let text = slip.encode();
+    assert!(text.contains("back to app\n"), "{text}");
+    assert_eq!(Slip::decode(text.as_bytes()), Some(slip));
+    for bad in ["back to 0", "back to app ", "back to  app", "back to -1"] {
+        let altered = text.replacen("back to app", bad, 1);
+        assert_eq!(Slip::decode(altered.as_bytes()), None, "{bad}");
+    }
+
+    // Hostile `slip::take` consistency checks.
+    let verify: Box<Verify> = Box::new(|k, _, sig| sig == k);
+    let sign = |k: &[u8], bytes: &[u8]| join(k, bytes);
+    let k0 = key(0, b"first");
+    let mut build_list = http(1).list;
+    build_list.made_for = build_list.short_name();
+    let build_bytes = build_list.encode().unwrap();
+    let build_name = sha256(&build_bytes);
+    let native = b"engine\n".to_vec();
+    let native_name = sha256(&native);
+    let slip1 = Slip {
+        app: build_list.app.clone(),
+        number: 1,
+        version: "1.0".into(),
+        at: NOW,
+        by: "Ann".into(),
+        after: None,
+        back_to: None,
+        lists: vec![Listed {
+            list: build_name,
+            went: Went::Inside,
+        }],
+        build: Some((1, build_name, native_name)),
+    };
+    let signed_slip1 = sign(b"first", slip1.encode().as_bytes());
+    let slips = BTreeMap::from([(1, (sha256(&signed_slip1), slip1))]);
+    let known = Known {
+        app: &build_list.app,
+        key: &k0,
+        second: b"second",
+        slips: &slips,
+    };
+
+    let mut to_app_list = build_list.clone();
+    to_app_list.number = 2;
+    to_app_list.to_app = true;
+    to_app_list.files.clear();
+    to_app_list.gone.clear();
+    let to_app_bytes = to_app_list.encode().unwrap();
+    let to_app_signed = sign(b"first", &to_app_bytes);
+    let to_app_name = sha256(&to_app_bytes);
+    let to_app_signed_name = sha256(&to_app_signed);
+
+    let mut normal_list = build_list.clone();
+    normal_list.number = 2;
+    let normal_bytes = normal_list.encode().unwrap();
+    let normal_signed = sign(b"first", &normal_bytes);
+    let normal_name = sha256(&normal_bytes);
+    let normal_signed_name = sha256(&normal_signed);
+
+    let papers = BTreeMap::from([
+        (build_name, build_bytes),
+        (native_name, native),
+        (to_app_signed_name, to_app_signed),
+        (normal_signed_name, normal_signed),
+    ]);
+    let paper = |n: Name| papers.get(&n).cloned().ok_or_else(|| "missing".to_string());
+    let file = |_: Name| Err::<Vec<u8>, _>("no files expected".to_string());
+
+    // Valid `back to app` slip succeeds with 0 room and never asks for any module file.
+    let good_slip = Slip {
+        app: build_list.app.clone(),
+        number: 2,
+        version: "1.1".into(),
+        at: NOW,
+        by: "Ann".into(),
+        after: Some(sha256(&signed_slip1)),
+        back_to: Some(BackTo::App),
+        lists: vec![Listed {
+            list: to_app_name,
+            went: Went::Air(to_app_signed_name),
+        }],
+        build: None,
+    };
+    let took = take(
+        &known,
+        &sign(b"first", good_slip.encode().as_bytes()),
+        &*verify,
+        paper,
+        file,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(took.room, 0);
+    assert_eq!(took.air.len(), 1);
+
+    // Hostile: `back to app` slip with a non-`to_app` list is refused.
+    let bad1 = Slip {
+        lists: vec![Listed {
+            list: normal_name,
+            went: Went::Air(normal_signed_name),
+        }],
+        ..good_slip.clone()
+    };
+    assert!(
+        take(
+            &known,
+            &sign(b"first", bad1.encode().as_bytes()),
+            &*verify,
+            paper,
+            file
+        )
+        .is_err()
+    );
+
+    // Hostile: normal slip (no `back to app`) carrying a `to_app` list is refused.
+    let bad2 = Slip {
+        back_to: None,
+        ..good_slip
+    };
+    assert!(
+        take(
+            &known,
+            &sign(b"first", bad2.encode().as_bytes()),
+            &*verify,
+            paper,
+            file
+        )
+        .is_err()
+    );
 }

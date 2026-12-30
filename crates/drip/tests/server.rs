@@ -1328,3 +1328,58 @@ fn sync_handles_pruned_old_modules_without_failing() {
     assert_eq!(restored, "SERVER had lost 2 files, and has them again\n");
     assert_eq!(std::fs::read_dir(&store_files).unwrap().count(), 5);
 }
+
+#[test]
+fn rollback_to_app_sends_syncs_and_shows_in_channel() {
+    let place = Place::new("to-app-server");
+    let ann = place.with_login("Ann");
+    ann.write("app.drip", &script(1));
+    ann.good(SEND);
+    ann.write("app.drip", &script(2));
+    ann.good(SEND);
+
+    let store_files = place.folder.join("home/store/files");
+    let files_before = std::fs::read_dir(&store_files).unwrap().count();
+    let sent =
+        ann.good("rollback app.drip AndroidManifest.xml --to-app --send --yes --note Emergency");
+    assert!(sent.contains("Sent release 3, version 1.2"), "{sent}");
+    // Zero new module files uploaded to `files/`.
+    assert_eq!(
+        std::fs::read_dir(&store_files).unwrap().count(),
+        files_before
+    );
+    assert_eq!(
+        ann.read("release/sent/3.about"),
+        b"version 1.2\nback to app\n"
+    );
+
+    let ch = ann.good("channel app.drip");
+    assert!(
+        ch.contains("main has release 3, version 1.2 for all phones"),
+        "{ch}"
+    );
+    assert!(
+        ch.contains("made release 3, version 1.2, back to the app"),
+        "{ch}"
+    );
+
+    // Ben (fresh clone with keys) syncs and gets release 3 with `back to app` in `.about`.
+    let ben = place.with_login("Ben");
+    std::fs::copy(
+        ann.0.join(".keys/release.pem"),
+        ben.0.join(".keys/release.pem"),
+    )
+    .unwrap();
+    std::fs::copy(
+        ann.0.join(".keys/second.der"),
+        ben.0.join(".keys/second.der"),
+    )
+    .unwrap();
+    let synced = ben.good(SYNC);
+    assert!(synced.contains("Gets release 3, version 1.2"), "{synced}");
+    assert_eq!(
+        ben.read("release/sent/3.about"),
+        b"version 1.2\nback to app\n"
+    );
+    assert_eq!(ben.good(SYNC), "Everything is here and there\n");
+}

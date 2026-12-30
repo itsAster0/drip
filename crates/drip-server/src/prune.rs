@@ -46,7 +46,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use drip_engine::release::{List, MAX_SIGNATURE, Name, sha256};
-use drip_release::Went;
+use drip_release::{BackTo, Went};
 
 use crate::state::{Book, State, is_app};
 use crate::store::Store;
@@ -288,10 +288,17 @@ fn collect_app_pins(
     let mut distinct_codes = BTreeSet::new();
     let mut kept_slips = vec![];
     for (_, slip) in state.slips.values().rev() {
-        let code = slip.back_to.unwrap_or(slip.number);
-        let in_keep = distinct_codes.len() < options.keep || distinct_codes.contains(&code);
+        let code = match slip.back_to {
+            Some(BackTo::Release(to)) => Some(to),
+            Some(BackTo::App) => None,
+            None => Some(slip.number),
+        };
+        let in_keep = match code {
+            Some(code) => distinct_codes.len() < options.keep || distinct_codes.contains(&code),
+            None => true,
+        };
         let in_age = slip.at >= cutoff;
-        if in_keep {
+        if in_keep && let Some(code) = code {
             distinct_codes.insert(code);
         }
         if in_keep || in_age {
