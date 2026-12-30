@@ -32,6 +32,8 @@ internal class InlinePictureSpan(
     private val roundPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var shaderBitmap: Bitmap? = null
     private var shader: BitmapShader? = null
+    private var tintColor = 0
+    private var tintFilter: PorterDuffColorFilter? = null
     private val shaderMatrix = Matrix()
     private val whole = Rect()
     private val wholeRect = RectF()
@@ -81,7 +83,14 @@ internal class InlinePictureSpan(
         this.paint.colorFilter = if (picture.tint == 0L) {
             null
         } else {
-            PorterDuffColorFilter(colours.of(picture.tint), PorterDuff.Mode.SRC_IN)
+            val color = colours.of(picture.tint)
+            val cached = tintFilter
+            if (cached != null && tintColor == color) {
+                cached
+            } else {
+                tintColor = color
+                PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN).also { tintFilter = it }
+            }
         }
 
         val across = boxWidth / bitmap.width
