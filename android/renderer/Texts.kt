@@ -31,11 +31,12 @@ internal class Lines(
 
     /** What it says. The text of [layout] can have a letter more. */
     val words = paragraph.pieces.joinToString("") { it.text }
-    /** Where each link is in [words]: its number, and from where to where. */
+    val hasPictures = paragraph.pieces.any { it.picture != null }
+    /** Where each link is in [layout]: its number, and from where to where. */
     val links: List<Link> = buildList {
         var start = 0
         for (piece in paragraph.pieces) {
-            val end = start + piece.text.length
+            val end = start + if (piece.picture != null) 1 else piece.text.length
             val last = lastOrNull()
             if (piece.link != 0 && end > start) {
                 if (last?.number == piece.link && last.end == start) set(size - 1, Link(piece.link, last.start, end)) else add(Link(piece.link, start, end))
@@ -50,7 +51,7 @@ internal class Lines(
     val baseline get() = layout.getLineBaseline(0)
 
     /** The colour of all of it. A text of several pieces has a span with its own colour on each. */
-    val ink = (paragraph.pieces.singleOrNull()?.style ?: paragraph.style).colour
+    val ink = (paragraph.pieces.singleOrNull()?.takeIf { it.picture == null }?.style ?: paragraph.style).colour
 
     /** No line was broken or cut off for lack of space, so more space changes nothing. */
     private val whole: Boolean
@@ -62,7 +63,7 @@ internal class Lines(
         val last = layout.lineCount - 1
         // With more space, smaller letters could be larger again.
         whole = !shrunk && layout.getEllipsisCount(last) == 0 &&
-            layout.lineCount == words.count { it == '\n' } + 1
+            layout.lineCount == layout.text.count { it == '\n' } + 1
     }
 
     /** Whether a layout for [space] would break the same lines. */
@@ -150,7 +151,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
     /** Width of the widest unbroken word in [paragraph] at its natural size. Only asked under custom layouts. */
     fun widestWord(paragraph: Paragraph): Int {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-        val only = paragraph.pieces.singleOrNull()
+        val only = paragraph.pieces.singleOrNull()?.takeIf { it.picture == null }
         val style = only?.style ?: paragraph.style
         setUp(paint, style, face(style), 1f)
         val text = text(paragraph, Lines.LEFT, 1f)
@@ -179,7 +180,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
 
     private fun layOut(paragraph: Paragraph, space: Int, part: Float): Lines {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-        val only = paragraph.pieces.singleOrNull()
+        val only = paragraph.pieces.singleOrNull()?.takeIf { it.picture == null }
         val style = only?.style ?: paragraph.style
         setUp(paint, style, face(style), part)
 
@@ -207,23 +208,43 @@ internal class Texts(private val context: Context, private val colours: Colours)
     /** The plain text when one style says it all. Android draws that quicker than a text with spans. */
     private fun text(paragraph: Paragraph, side: Int, part: Float): CharSequence {
         val pieces = paragraph.pieces
-        var plain = if (pieces.size == 1) pieces[0].text else buildString { pieces.forEach { append(it.text) } }
-        val heights = if (pieces.isEmpty()) paragraph.style.lineHeight > 0 else pieces.any { it.style.lineHeight > 0 }
+        val hasPictures = pieces.any { it.picture != null }
+        var plain = if (pieces.size == 1 && !hasPictures) {
+            pieces[0].text
+        } else {
+            buildString {
+                for (piece in pieces) {
+                    if (piece.picture != null) append('\uFFFC') else append(piece.text)
+                }
+            }
+        }
+        val heights = if (pieces.isEmpty()) {
+            paragraph.style.lineHeight > 0
+        } else {
+            pieces.any { it.picture == null && it.style.lineHeight > 0 }
+        }
         // Android asks nobody for the height of a line without letters. This one can't be seen.
         if (heights && (plain.isEmpty() || plain.endsWith('\n'))) plain += "\u200B"
         val turns = side != Lines.CENTRE && plain.contains('\n')
         val only = pieces.singleOrNull()
-        val simple = only == null || only.link == 0 && only.style.behind == 0L
-        if (pieces.size < 2 && simple && !heights && !turns) return plain
+        val simple = only == null || only.picture == null && only.link == 0 && only.style.behind == 0L
+        if (pieces.size < 2 && simple && !heights && !turns && !hasPictures) return plain
 
         val text = SpannableStringBuilder(plain)
-        if (pieces.size > 1 || !simple) {
+        if (pieces.size > 1 || !simple || hasPictures) {
             var start = 0
             for (piece in pieces) {
-                val end = start + piece.text.length
-                val span = PieceSpan(piece.style, face(piece.style), part, colours)
-                if (end > start) text.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                start = end
+                val picture = piece.picture
+                if (picture != null) {
+                    val end = start + 1
+                    text.setSpan(InlinePictureSpan(picture, part, colours), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    start = end
+                } else {
+                    val end = start + piece.text.length
+                    val span = PieceSpan(piece.style, face(piece.style), part, colours)
+                    if (end > start) text.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    start = end
+                }
             }
         }
         if (heights) text.setSpan(LineHeights(paragraph, part), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
@@ -304,8 +325,15 @@ private class LineHeights(private val paragraph: Paragraph, private val part: Fl
         var height = 0f
         var from = 0
         for (piece in paragraph.pieces) {
-            val to = from + piece.text.length
-            if (from < end && to > start) height = max(height, wanted(piece.style, natural))
+            val picture = piece.picture
+            val to = from + if (picture != null) 1 else piece.text.length
+            if (from < end && to > start) {
+                if (picture != null) {
+                    height = max(height, ceil(picture.height * part))
+                } else {
+                    height = max(height, wanted(piece.style, natural))
+                }
+            }
             from = to
         }
         if (height == 0f) height = wanted(paragraph.style, natural)

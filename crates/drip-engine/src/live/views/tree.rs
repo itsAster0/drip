@@ -8,10 +8,10 @@ use super::super::{Live, Outside};
 use super::draw::Hands;
 use super::*;
 use crate::layout::{
-    Align, Along, Changes, Color, Columns, Content, Count, Enter, Fit, Input, InputKind, Justify,
-    Kind, Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain, Pressed, Purpose, Reach,
-    Rest, Role, Saying, ShaderFill, ShaderTrack, ShaderUniform, Size, Style, TextAlign, Values,
-    Way, Ways, fits, hears,
+    Align, Along, Changes, Color, Columns, Content, Count, Enter, Fit, InlinePicture, Input,
+    InputKind, Justify, Kind, Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain,
+    Pressed, Purpose, Reach, Rest, Role, Saying, ShaderFill, ShaderTrack, ShaderUniform, Size,
+    Style, TextAlign, Values, Way, Ways, fits, hears,
 };
 use drip_code::told::{self, field};
 use drip_code::views::{Draws, named, number_of};
@@ -645,6 +645,7 @@ impl Views {
                     text: text.to_owned(),
                     style: own,
                     link: 0,
+                    picture: None,
                 }],
             };
             let count = Box::new(count);
@@ -665,7 +666,10 @@ impl Views {
             let mut links = 0;
             let mut pieces = Vec::new();
             for piece in &view.parts[at..part.end as usize] {
-                if !matches!(piece.means, Means::Text | Means::Link) {
+                if !matches!(
+                    piece.means,
+                    Means::Text | Means::Link | Means::Icon | Means::Image
+                ) {
                     continue;
                 }
                 let line = piece.line as usize;
@@ -688,6 +692,56 @@ impl Views {
                     even_digits: set.bool(field::EVEN_DIGITS).or(inside.even_digits),
                     ..inside
                 };
+                if matches!(piece.means, Means::Icon | Means::Image) {
+                    let font = looks.font_of(inside.theme, worn.font);
+                    let letter_size = (font.size * scale).clamp(0.01, 10_000.0);
+                    let fixed = |side| match set.size(side) {
+                        Some(Size::Fixed(units)) => {
+                            Some((units * tree.unit()).clamp(0.01, 10_000.0))
+                        }
+                        _ => None,
+                    };
+                    let (width, height) = match (fixed(field::WIDTH), fixed(field::HEIGHT)) {
+                        (Some(width), Some(height)) => (width, height),
+                        (Some(side), None) | (None, Some(side)) => (side, side),
+                        (None, None) => (letter_size, letter_size),
+                    };
+                    let name = tale.text(line, told::icon::NAME);
+                    let about = tale.text(line, told::icon::ABOUT).to_owned();
+                    let corners =
+                        corners(looks, tree.unit(), tree.right_to_left(), inside.theme, &set);
+                    let picture = if piece.means == Means::Icon {
+                        InlinePicture {
+                            source: format!("icons/{name}.png"),
+                            width,
+                            height,
+                            fit: Fit::Fit,
+                            tint: looks.color_of(inside.theme, worn.ink),
+                            corners,
+                        }
+                    } else {
+                        let fit = match tale.int(line, told::image::FIT) {
+                            1 => Fit::Fit,
+                            2 => Fit::Stretch,
+                            _ => Fit::Fill,
+                        };
+                        InlinePicture {
+                            source: name.to_owned(),
+                            width,
+                            height,
+                            fit,
+                            tint: Color::None,
+                            corners,
+                        }
+                    };
+                    pieces.push(Piece {
+                        text: about,
+                        style: Style::default(),
+                        link: 0,
+                        picture: Some(picture),
+                    });
+                    continue;
+                }
                 let mut style = style(looks, scale, worn);
                 style.behind = looks.color(inside.theme, &set, field::FILL);
                 let mut link = 0;
@@ -705,6 +759,7 @@ impl Views {
                     text: tale.text(line, WORDS).to_owned(),
                     style,
                     link,
+                    picture: None,
                 });
             }
             let paragraph = Paragraph {

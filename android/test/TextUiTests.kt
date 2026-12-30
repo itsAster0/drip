@@ -1,7 +1,9 @@
 package drip.test
 
+import android.text.Spanned
 import android.view.KeyEvent
 import android.widget.EditText
+import drip.renderer.InlinePictureSpan
 import drip.renderer.TextPart
 
 /** Tests for part A: text looks, shrink_to, multiline input, selection, paragraph pictures and selectable text. */
@@ -219,5 +221,83 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
         show { make(4, Writer.BOX).put(0, 4, 3).place(4, 0, 0, 10, 10) }
         check(mistake(Writer.block().select(4, 0, 0, 0).take()) != null) { "expected refusal for change 35 on a box" }
         check(mistake(Writer.block().select(1, 0, -1, 0).take()) != null) { "expected refusal for negative selection" }
+    },
+
+    "text_ui: paragraph inline icons and images measure fixed size, speak about and work next to links" to {
+        until("home") { showing("Pictures") != null }
+        press("Pictures")
+        until("pictures screen") { showing("Opened: 0") != null }
+        val unit = main { renderer.view.resources.displayMetrics.density }
+        val paragraph = main {
+            renderer.view.parts().filterIsInstance<TextPart>().first { it.lines?.hasPictures == true }
+        }
+        main {
+            val lines = paragraph.lines!!
+            val spanned = lines.layout.text as Spanned
+            val spans = spanned.getSpans(0, spanned.length, InlinePictureSpan::class.java)
+            same(3, spans.size, "three inline picture spans")
+            val letterSize = Math.round(20f * unit)
+            check(kotlin.math.abs(spans[0].pixelWidth - letterSize) <= 2) {
+                "default icon width ${spans[0].pixelWidth} near letter height $letterSize"
+            }
+            check(kotlin.math.abs(spans[0].pixelHeight - letterSize) <= 2) {
+                "default icon height ${spans[0].pixelHeight} near letter height $letterSize"
+            }
+            check(kotlin.math.abs(spans[1].pixelWidth - Math.round(32f * unit)) <= 2) {
+                "sized icon width ${spans[1].pixelWidth}"
+            }
+            check(kotlin.math.abs(spans[2].pixelWidth - Math.round(40f * unit)) <= 2) {
+                "image width ${spans[2].pixelWidth}"
+            }
+            check(kotlin.math.abs(spans[2].pixelHeight - Math.round(24f * unit)) <= 2) {
+                "image height ${spans[2].pixelHeight}"
+            }
+
+            // Screen reader reads `about` for described pictures and nothing for undescribed ones.
+            val info = paragraph.createAccessibilityNodeInfo()
+            same(" New Alert Badge Open", info.text?.toString(), "spoken text matches about descriptions")
+        }
+        // Tapping the link next to the inline pictures still fires.
+        val tapSpot = main {
+            val lines = paragraph.lines!!
+            val link = lines.links.single()
+            val layout = lines.layout
+            val line = layout.getLineForOffset(link.start)
+            val centerX = (layout.getPrimaryHorizontal(link.start) + layout.getPrimaryHorizontal(link.end)) / 2f
+            val centerY = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+            val where = IntArray(2)
+            paragraph.getLocationOnScreen(where)
+            Pair(
+                Math.round(where[0] + centerX + lines.shift(paragraph.width)),
+                Math.round(where[1] + centerY),
+            )
+        }
+        tap(tapSpot.first, tapSpot.second)
+        until("link tapped") { showing("Opened: 1") != null }
+    },
+
+    "text_ui wire: paragraph inline picture loads real bitmap and rejects damaged piece kind or size" to {
+        val black = Font(40f, Ink.of(0xFF000000))
+        val words = Words(
+            font = black,
+            pieces = listOf("Hi " to black, "" to black, "!" to black),
+            pictures = mapOf(1 to InlinePicture("hills.png", 48f, 36f, fit = 1, corners = floatArrayOf(8f, 8f, 8f, 8f), about = "Hills")),
+        )
+        show {
+            make(1, Writer.TEXT).put(0, 1, 0).place(1, 20, 100, 600, 120).show(1, words)
+        }
+        main {
+            val part = find(1) as TextPart
+            same("Hi Hills!", part.lines!!.words, "spoken words include picture about")
+            same(true, part.lines!!.hasPictures, "paragraph marks inline pictures")
+        }
+        // Damaged piece kind 2 is rejected.
+        val badKind = Writer.block().u8(6).i32(1).font(black).u8(0).u16(0).u16(1).u8(2).take()
+        check(mistake(badKind) != null) { "expected refusal for piece kind 2" }
+        // Damaged picture width 0 is rejected.
+        val badWidth = Writer.block().u8(6).i32(1).font(black).u8(0).u16(0).u16(1)
+            .u8(1).text("hills.png").f32(0f).f32(20f).u8(0).ink(Ink.NONE)
+            .f32(0f).f32(0f).f32(0f).f32(0f).text("").take()
+        check(mistake(badWidth) != null) { "expected refusal for zero picture width" }
     },
 )

@@ -2015,7 +2015,7 @@ impl Checker<'_> {
                         return;
                     };
                     let name = match &call.to {
-                        Target::Decl(to) if own(*to, &["text", "link"]) => return,
+                        Target::Decl(to) if own(*to, &["text", "link", "icon", "image"]) => return,
                         Target::Decl(to) => format!("`{}`", self.decls[*to].name),
                         _ => "This".into(),
                     };
@@ -2031,7 +2031,7 @@ impl Checker<'_> {
                 "E071",
                 span,
                 format!("{name} doesn't go into a `paragraph`"),
-                "write only `text` and `link` in it, and put this next to it",
+                "write only `text`, `link`, `icon` and `image` in it, and put this next to it",
             );
         }
     }

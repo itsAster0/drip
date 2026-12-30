@@ -446,8 +446,8 @@ view Agree() {
 
 - **A paragraph is one text**, so its lines break as if it was written in one go. Its pieces are the parts that are there already, with their looks: `font`, `ink`, and
   `fill` for a colour behind the letters. A part of its own for pieces would be a second way to say the same.
-- Only `text` and `link` go into it, also in an `if` or a `for`. Anything else doesn't build, because it has no place among letters. `text_align` and `lines`
-  belong to the paragraph.
+- Only `text`, `link`, `icon` and `image` go into it, also in an `if` or a `for`. Anything else doesn't build, because it has no place among letters. `text_align` and `lines`
+  belong to the paragraph. An `icon` or `image` without `width` or `height` is a square as tall as the letters next to it; a screen reader reads its `about` text or nothing.
 - **`link` works alone too.** It's a text and no button, so it takes no more room than its letters. A link is underlined always, because not everyone sees a colour.
 - In a test, `press("terms")` follows the link.
 - What was found in a search is a loop:

@@ -752,6 +752,22 @@ impl<'t> Lower<'t> {
             let key = self.list_key_slot(&of[0]);
             inputs.push((told::list::KEY, Say::Slot(self.int(key))));
         }
+        if name == "paragraph"
+            && let Some(Some(inside)) = body.and_then(|at| call.inputs.get(at))
+        {
+            let mut has_pictures = false;
+            each_expr(Part::Expr(inside), &mut |value| {
+                if let ExprKind::Call(piece) = &value.kind
+                    && let Target::Decl(target) = piece.to
+                    && (self.is_language(target, "icon") || self.is_language(target, "image"))
+                {
+                    has_pictures = true;
+                }
+            });
+            if has_pictures {
+                inputs.push((told::paragraph::PICTURES, Say::Slot(self.bool(true))));
+            }
+        }
         self.looks_of(call, &mut inputs);
         let holds = name == "phone" && content(call).is_some();
         let name = if holds { "holder" } else { name };

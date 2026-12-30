@@ -10,7 +10,12 @@ pub(super) fn scaled_paragraph(para: &Paragraph, ratio: f32) -> Paragraph {
     let mut out = para.clone();
     out.style = scale_style(&out.style, ratio);
     for piece in &mut out.pieces {
-        piece.style = scale_style(&piece.style, ratio);
+        if let Some(picture) = &mut piece.picture {
+            picture.width = (picture.width * ratio).clamp(0.01, 10_000.0);
+            picture.height = (picture.height * ratio).clamp(0.01, 10_000.0);
+        } else {
+            piece.style = scale_style(&piece.style, ratio);
+        }
     }
     out
 }
@@ -28,7 +33,8 @@ fn scale_style(style: &Style, ratio: f32) -> Style {
 pub(super) fn para_base_size(para: &Paragraph) -> f32 {
     para.pieces
         .iter()
-        .map(|p| p.style.size)
+        .filter(|piece| piece.picture.is_none())
+        .map(|piece| piece.style.size)
         .fold(para.style.size, f32::max)
 }
 

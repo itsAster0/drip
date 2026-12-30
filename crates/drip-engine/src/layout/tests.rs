@@ -1263,6 +1263,7 @@ fn numbers_that_make_no_sense_do_no_harm() {
                         ..style
                     },
                     link: number,
+                    picture: None,
                 }],
                 ..Paragraph::default()
             };
@@ -1337,6 +1338,7 @@ fn random_text(rng: &mut Rng) -> Content {
                 ..Style::default()
             },
             link: rng.below(3) as u16,
+            picture: None,
         });
     }
     content
@@ -2680,6 +2682,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &[0],
         &[0, 0],
         &[1, 0],
+        &[0],
         &[3, 0, 0, 0],
         "Hé".as_bytes(),
         &style,

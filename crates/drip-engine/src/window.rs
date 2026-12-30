@@ -237,8 +237,13 @@ impl Paper for Letters {
 
 /// How wide a letter of a text is, and how tall a line.
 fn letter_of(paragraph: &Paragraph) -> (i32, i32) {
-    let styles =
-        std::iter::once(&paragraph.style).chain(paragraph.pieces.iter().map(|it| &it.style));
+    let styles = std::iter::once(&paragraph.style).chain(
+        paragraph
+            .pieces
+            .iter()
+            .filter(|it| it.picture.is_none())
+            .map(|it| &it.style),
+    );
     let mut wide = 0.0f32;
     let mut tall = 0.0f32;
     for style in styles {
@@ -250,17 +255,40 @@ fn letter_of(paragraph: &Paragraph) -> (i32, i32) {
         };
         tall = tall.max(line);
     }
+    for piece in &paragraph.pieces {
+        if let Some(picture) = &piece.picture {
+            tall = tall.max(picture.height);
+        }
+    }
     (wide.ceil() as i32, tall.ceil() as i32)
+}
+
+/// Text seen by the headless line breaker: inline pictures become fixed-width placeholders.
+fn measurable_text(paragraph: &Paragraph, letter: i32) -> String {
+    let mut text = String::new();
+    let unit = letter.max(1) as f32;
+    for piece in &paragraph.pieces {
+        if let Some(picture) = &piece.picture {
+            let cells = (picture.width / unit).ceil().max(1.0) as usize;
+            for _ in 0..cells {
+                text.push('x');
+            }
+        } else {
+            text.push_str(seen(&piece.text));
+        }
+    }
+    text
 }
 
 /// The lines of all of a text, and how many letters the longest has. Less than 0 is no limit for the width.
 fn lines_and_widest(paragraph: &Paragraph, width: i32) -> (i32, usize) {
+    let letter = letter_of(paragraph).0.max(1);
     let fits = if width < 0 {
         usize::MAX
     } else {
-        (width / letter_of(paragraph).0.max(1)).max(1) as usize
+        (width / letter).max(1) as usize
     };
-    let text: String = paragraph.pieces.iter().map(|it| seen(&it.text)).collect();
+    let text = measurable_text(paragraph, letter);
     let (mut lines, mut widest) = (0, 0);
     for text in text.split('\n') {
         let (more, wide) = broken(text, fits);
@@ -282,10 +310,11 @@ pub fn extent_of(paragraph: &Paragraph, width: i32) -> [i32; 2] {
 
 /// The longest word of a text, and how wide it is.
 pub fn widest_word(paragraph: &Paragraph) -> (String, i32) {
-    let text: String = paragraph.pieces.iter().map(|it| seen(&it.text)).collect();
+    let letter = letter_of(paragraph).0;
+    let text = measurable_text(paragraph, letter);
     let words = text.split_whitespace();
     let word = words.max_by_key(|it| it.chars().count()).unwrap_or("");
-    let width = word.chars().count() as i32 * letter_of(paragraph).0;
+    let width = word.chars().count() as i32 * letter;
     (word.into(), width)
 }
 

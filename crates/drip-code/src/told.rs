@@ -93,7 +93,11 @@ things! {
     row "draw.row" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; }
     stack "draw.stack" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; }
     card "draw.card" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; }
-    paragraph "draw.paragraph" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; }
+    paragraph "draw.paragraph" dressed true {
+        SITE 0, "site" Int; NAMED 1, "look" Int;
+        /// Whether any piece is an `icon` or `image`, for `has paragraph.pictures`.
+        PICTURES 2, "" Bool;
+    }
     scroll "draw.scroll" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
         ACROSS 2, "across" Bool;

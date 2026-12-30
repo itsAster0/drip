@@ -2350,15 +2350,17 @@ impl<I: Interpreter + Draws> Live<I> {
                 of: before.map_or(NONE, |it| it.of),
             };
             // The pieces of a paragraph are one text, even when told inside a keyed `for`.
-            let is_piece = matches!(means, Means::Text | Means::Link)
-                && open
-                    .iter()
-                    .rev()
-                    .find(|it| {
-                        it.holder != NONE
-                            && !matches!(fresh[it.holder as usize].means, Means::Loop | Means::Item)
-                    })
-                    .is_some_and(|it| fresh[it.holder as usize].means == Means::Paragraph);
+            let is_piece = matches!(
+                means,
+                Means::Text | Means::Link | Means::Icon | Means::Image
+            ) && open
+                .iter()
+                .rev()
+                .find(|it| {
+                    it.holder != NONE
+                        && !matches!(fresh[it.holder as usize].means, Means::Loop | Means::Item)
+                })
+                .is_some_and(|it| fresh[it.holder as usize].means == Means::Paragraph);
             if part.node == NONE && !is_piece {
                 part.node = self.views.node(tree, means);
                 if part.of != NONE

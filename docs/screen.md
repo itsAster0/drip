@@ -78,8 +78,10 @@ off `bool`. Then `pressed` `bool`: when 1, the opacity, scale, fill, corners, pl
 without asking the engine.
 
 **Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), and a
-count `u16` of pieces. A piece is a text, a style and a link `u16`: 0 is none, and a tap on another one sends its number. Pieces next to each other
-with the same number are one link. The first style is for an empty text.
+count `u16` of pieces. Each piece starts with its kind `u8`:
+- `0` is a text piece: a text, a style and a link `u16` (0 is none, and a tap on another one sends its number; pieces next to each other with the same number are one link).
+- `1` is an inline picture: source text, width `f32` and height `f32` (pixels, 0.01..10,000), fit `u8` (0 fit, 1 fill, 2 stretch), tint colour, corners 4 × `f32` (pixels, 0..100,000), and spoken description text (`about`, empty if none). The renderer reserves the fixed box while measuring without loading the file, and decodes the image asynchronously to draw.
+The first style is for an empty text.
 
 **Style**: font text (empty is the phone's own), size `f32`, weight `u16`, slanted `bool`, line height `f32` (0 is the font's
 own), space between letters `f32`, colour, colour behind the letters, bits `u8` (1 underline, 2 strike through, 4 digits of the same width).

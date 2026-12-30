@@ -503,12 +503,15 @@ records! {
         lines: u8 = 0 to 7,
     }
 
-    #[derive(Default)]
-    Piece {
-        text: String,
-        style: Style,
-        /// What `link` says when it's tapped. 0 is no link, and pieces with the same number are one.
-        link: u16,
+    /// An inline icon or image inside a paragraph.
+    InlinePicture {
+        source: String,
+        width: f32 = 0.01 to 10_000.0,
+        height: f32 = 0.01 to 10_000.0,
+        fit: Fit,
+        tint: Color,
+        /// Top left, top right, bottom right, bottom left.
+        corners: [f32; 4] = 0.0 to 100_000.0,
     }
 
     /// While a finger is on it.
@@ -682,6 +685,66 @@ impl Default for Look {
             blur: 0.0,
             cut_off: false,
             pressed: None,
+        }
+    }
+}
+
+/// One part of a paragraph: either styled text (kind 0 on the wire) or an inline picture (kind 1).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Piece {
+    /// Words of a text piece, or the spoken description (`about`) of a picture piece.
+    pub text: String,
+    pub style: Style,
+    /// What `link` says when it's tapped. 0 is no link, and pieces with the same number are one.
+    pub link: u16,
+    /// Present for an inline picture piece (kind 1 on the wire).
+    pub picture: Option<InlinePicture>,
+}
+
+impl Wire for Piece {
+    fn put(&self, out: &mut Vec<u8>) {
+        match &self.picture {
+            None => {
+                0u8.put(out);
+                self.text.put(out);
+                self.style.put(out);
+                self.link.put(out);
+            }
+            Some(picture) => {
+                1u8.put(out);
+                picture.put(out);
+                self.text.put(out);
+            }
+        }
+    }
+
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        match u8::get(r)? {
+            0 => Ok(Piece {
+                text: Wire::get(r)?,
+                style: Wire::get(r)?,
+                link: Wire::get(r)?,
+                picture: None,
+            }),
+            1 => {
+                let picture = InlinePicture::get(r)?;
+                let about = String::get(r)?;
+                Ok(Piece {
+                    text: about,
+                    style: Style::default(),
+                    link: 0,
+                    picture: Some(picture),
+                })
+            }
+            _ => r.wrong(at, "an unknown kind of piece"),
+        }
+    }
+
+    fn colors(&self) -> usize {
+        match &self.picture {
+            Some(picture) => picture.colors(),
+            None => self.style.colors(),
         }
     }
 }

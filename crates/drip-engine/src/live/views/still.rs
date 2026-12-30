@@ -240,14 +240,18 @@ impl<I: Interpreter + Draws> Live<I> {
         let wrong = |why| format!("the picture can't be laid out: {why:?}");
         let mut block = self.present(out, paper).map_err(wrong)?;
         let images = self.views.images()?;
+        let mut resized = false;
         for (node, source) in &images {
             // One that isn't there has no size, as on a screen.
-            if let Some(size) = paper.image(source) {
+            if let Some(size) = paper.image(source)
+                && let Some(node) = node
+            {
                 let tree = self.views.tree.as_mut().expect("it's there between frames");
                 let _ = tree.set_own_size(*node, size);
+                resized = true;
             }
         }
-        if !images.is_empty() {
+        if resized {
             // All of it once more, because a picture gets one block.
             let tree = self.views.tree.as_mut().expect("it's there between frames");
             tree.begin_again();
@@ -274,14 +278,21 @@ impl<I: Interpreter + Draws> Live<I> {
 
 impl Views {
     /// The images in the tree and where they come from.
-    fn images(&self) -> Result<Vec<(Id, String)>, String> {
+    fn images(&self) -> Result<Vec<(Option<Id>, String)>, String> {
         let tree = self.tree.as_ref().expect("it's there between frames");
         let mut images = vec![];
         let mut open = vec![WINDOW];
         while let Some(node) = open.pop() {
             open.extend(tree.kids(node));
             match tree.content_of(node) {
-                Some(Content::Image { source, .. }) => images.push((node, source.clone())),
+                Some(Content::Image { source, .. }) => images.push((Some(node), source.clone())),
+                Some(Content::Text(paragraph)) => {
+                    for piece in &paragraph.pieces {
+                        if let Some(picture) = &piece.picture {
+                            images.push((None, picture.source.clone()));
+                        }
+                    }
+                }
                 Some(Content::Phone { .. }) => {
                     return Err("a picture can't show a native view of a plugin".into());
                 }

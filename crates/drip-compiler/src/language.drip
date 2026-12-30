@@ -2060,8 +2060,8 @@ pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
 pub view box(body: view) { }
 pub view text(value: private text, bold: bool = false) { }
-/// Texts and links that are one text together, such as `paragraph { text("I agree to the ")  link("terms") { go(Terms()) } }`. A `fill`
-/// on one of them is a colour behind its letters.
+/// Texts, links, icons and pictures that are one text together, such as `paragraph { icon("bell")  text(" New ")  link("terms") { go(Terms()) } }`.
+/// A `fill` on a text or link is a colour behind its letters; an `icon` or `image` without a size is as tall as the letters next to it.
 pub view paragraph(body: view) { }
 /// A text that does something when it's tapped, alone or in a `paragraph`.
 pub view link(label: text, run: () -> nil) { }

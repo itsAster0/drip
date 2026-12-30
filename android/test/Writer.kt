@@ -26,7 +26,24 @@ data class Font(
     val behind: Ink = Ink.NONE,
 )
 
-class Words(val font: Font, val pieces: List<Pair<String, Font>>, val align: Int = 0, val lines: Int = 0, val links: List<Int> = emptyList()) {
+class InlinePicture(
+    val source: String,
+    val width: Float,
+    val height: Float,
+    val fit: Int = 0,
+    val tint: Ink = Ink.NONE,
+    val corners: FloatArray = FloatArray(4),
+    val about: String = "",
+)
+
+class Words(
+    val font: Font,
+    val pieces: List<Pair<String, Font>>,
+    val align: Int = 0,
+    val lines: Int = 0,
+    val links: List<Int> = emptyList(),
+    val pictures: Map<Int, InlinePicture> = emptyMap(),
+) {
     constructor(text: String, font: Font, align: Int = 0, lines: Int = 0) : this(font, listOf(text to font), align, lines)
 }
 
@@ -86,7 +103,16 @@ class Writer {
 
     fun words(words: Words) = apply {
         font(words.font).u8(words.align).u16(words.lines).u16(words.pieces.size)
-        for ((i, piece) in words.pieces.withIndex()) text(piece.first).font(piece.second).u16(words.links.getOrElse(i) { 0 })
+        for ((index, piece) in words.pieces.withIndex()) {
+            val picture = words.pictures[index]
+            if (picture != null) {
+                u8(1).text(picture.source).f32(picture.width).f32(picture.height).u8(picture.fit).ink(picture.tint)
+                picture.corners.forEach(::f32)
+                text(picture.about)
+            } else {
+                u8(0).text(piece.first).font(piece.second).u16(words.links.getOrElse(index) { 0 })
+            }
+        }
     }
 
     fun make(node: Int, part: Int) = u8(1).i32(node).u8(part)

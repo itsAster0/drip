@@ -25,8 +25,41 @@ internal data class Style(
     val bits: Int,
 )
 
-/** Pieces with the same [link] are one, and 0 is none. */
-internal data class Piece(val text: String, val style: Style, val link: Int)
+/** An inline icon or image inside a paragraph. */
+internal class InlinePicture(
+    val source: String,
+    val width: Float,
+    val height: Float,
+    val fit: Int,
+    val tint: Long,
+    val corners: FloatArray,
+) {
+    val uniform = corners[0] == corners[1] && corners[1] == corners[2] && corners[2] == corners[3]
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is InlinePicture) return false
+        return source == other.source &&
+            width == other.width &&
+            height == other.height &&
+            fit == other.fit &&
+            tint == other.tint &&
+            corners.contentEquals(other.corners)
+    }
+
+    override fun hashCode(): Int {
+        var result = source.hashCode()
+        result = 31 * result + width.hashCode()
+        result = 31 * result + height.hashCode()
+        result = 31 * result + fit
+        result = 31 * result + tint.hashCode()
+        result = 31 * result + corners.contentHashCode()
+        return result
+    }
+}
+
+/** Pieces with the same [link] are one, and 0 is none. A picture piece carries its spoken description in [text]. */
+internal data class Piece(val text: String, val style: Style, val link: Int, val picture: InlinePicture? = null)
 
 internal data class Paragraph(val style: Style, val align: Int, val lines: Int, val pieces: List<Piece>)
 
@@ -42,13 +75,33 @@ internal fun Reader.style() = Style(
     bits = u8(7, "the bits of a style"),
 )
 
+internal fun Reader.inlinePicture() = InlinePicture(
+    source = text(),
+    width = f32(0.01f, 10_000f, "a picture width"),
+    height = f32(0.01f, 10_000f, "a picture height"),
+    fit = u8(2, "a picture fit"),
+    tint = colour(),
+    corners = FloatArray(4) { f32(0f, 100_000f, "a corner") },
+)
+
+private val DEFAULT_STYLE = Style("", 16f, 400, false, 0f, 0f, 0L, 0L, 0)
+
 internal fun Reader.paragraph(): Paragraph {
     val style = style()
     val align = u8(2, "an align")
     val lines = u16()
     val count = u16()
     val pieces = ArrayList<Piece>(minOf(count, 16))
-    repeat(count) { pieces += Piece(text(), style(), u16()) }
+    repeat(count) {
+        when (u8(1, "a piece kind")) {
+            0 -> pieces += Piece(text(), style(), u16())
+            1 -> {
+                val picture = inlinePicture()
+                val about = text()
+                pieces += Piece(about, DEFAULT_STYLE, 0, picture)
+            }
+        }
+    }
     return Paragraph(style, align, lines, pieces)
 }
 

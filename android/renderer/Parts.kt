@@ -1,10 +1,12 @@
 package drip.renderer
 
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import android.os.Bundle
@@ -302,16 +304,49 @@ internal open class TextPart(screen: Screen) : Leaf(screen) {
             if (value?.links.isNullOrEmpty()) links = null else if (links == null) links = Links(this, screen)
             // The Tab key stops here, and then at each link.
             isFocusable = links != null
+            loadInlinePictures(value)
             invalidate()
             access.weigh()
             if (changed) access.changed(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT)
         }
+
+    private var inlineBitmaps: HashMap<String, Bitmap>? = null
+
+    private fun loadInlinePictures(value: Lines?) {
+        if (value == null || !value.hasPictures) {
+            inlineBitmaps = null
+            return
+        }
+        val needed = HashMap<String, Int>()
+        for (piece in value.paragraph.pieces) {
+            val picture = piece.picture ?: continue
+            val size = max(1, ceil(max(picture.width, picture.height)).toInt())
+            val before = needed[picture.source] ?: 0
+            if (size > before) needed[picture.source] = size
+        }
+        val map = inlineBitmaps ?: HashMap<String, Bitmap>(needed.size).also { inlineBitmaps = it }
+        map.keys.retainAll(needed.keys)
+        for ((source, size) in needed) {
+            val existing = map[source]
+            if (existing != null && max(existing.width, existing.height) >= size) continue
+            screen.pictures.get(source, size) { found ->
+                val current = lines ?: return@get
+                if (node == null || !current.hasPictures) return@get
+                if (current.paragraph.pieces.none { it.picture?.source == source }) return@get
+                if (found != null) {
+                    (inlineBitmaps ?: HashMap<String, Bitmap>().also { inlineBitmaps = it })[source] = found.bitmap
+                    invalidate()
+                }
+            }
+        }
+    }
 
     /** Several pieces can use different colours, so those are drawn again with every new table. */
     override fun recolour() {
         val lines = lines ?: return
         if (lines.paragraph.pieces.size > 1 || lines.links.isNotEmpty() || Colours.inTable(lines.ink)) invalidate()
         else if (lines.paragraph.pieces.any { Colours.inTable(it.style.behind) }) invalidate()
+        else if (lines.hasPictures && lines.paragraph.pieces.any { it.picture != null && Colours.inTable(it.picture.tint) }) invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -321,7 +356,16 @@ internal open class TextPart(screen: Screen) : Leaf(screen) {
         val shift = lines.shift(width)
         canvas.translate(shift, 0f)
         links?.draw(canvas, lines)
-        lines.layout.draw(canvas)
+        if (lines.hasPictures) {
+            InlinePictureSpan.activeBitmaps = inlineBitmaps
+            try {
+                lines.layout.draw(canvas)
+            } finally {
+                InlinePictureSpan.activeBitmaps = null
+            }
+        } else {
+            lines.layout.draw(canvas)
+        }
         canvas.translate(-shift, 0f)
     }
 
@@ -338,6 +382,7 @@ internal open class TextPart(screen: Screen) : Leaf(screen) {
 
     override fun reset() {
         super.reset()
+        inlineBitmaps = null
         lines = null
     }
 

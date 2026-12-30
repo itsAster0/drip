@@ -3,7 +3,7 @@ package drip.renderer
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.RectF
-import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ClickableSpan
 import android.view.KeyEvent
@@ -23,7 +23,9 @@ internal class Links(private val part: TextPart, private val screen: Screen) {
     private var touched: Pair<Int, String>? = null
     private val held get() = touched?.let { it -> all.firstOrNull { link -> named(link) == it } }
 
-    private fun named(link: Lines.Link) = part.lines!!.words.let { link.number to it.substring(link.start, minOf(link.end, it.length)) }
+    private fun named(link: Lines.Link) = part.lines!!.layout.text.let {
+        link.number to it.subSequence(link.start, minOf(link.end, it.length)).toString()
+    }
 
     /** The one that the keyboard is at. */
     private var at = -1
@@ -65,7 +67,9 @@ internal class Links(private val part: TextPart, private val screen: Screen) {
     private fun closest(x: Float, y: Float): Lines.Link? {
         val lines = part.lines ?: return null
         // A link alone can use all the room that its part has.
-        lines.links.singleOrNull()?.let { if (it.end - it.start == lines.words.length) return it }
+        lines.links.singleOrNull()?.let {
+            if (it.end - it.start == lines.layout.text.length && !lines.hasPictures) return it
+        }
         val left = x - lines.shift(part.width)
         fun far(link: Lines.Link) = places(lines, link).minOf {
             maxOf(it.left - left, left - it.right, 0f) + maxOf(it.top - y, y - it.bottom, 0f)
@@ -122,12 +126,36 @@ internal class Links(private val part: TextPart, private val screen: Screen) {
         val lines = part.lines ?: return ""
         if (lines === spokenOf) return spoken
         spokenOf = lines
-        val text = SpannableString(lines.words)
-        for (link in lines.links) {
-            val span = object : ClickableSpan() {
-                override fun onClick(view: View) = follow(link)
+        val text = SpannableStringBuilder()
+        var activeLink = 0
+        var linkStart = 0
+        for (piece in lines.paragraph.pieces) {
+            val start = text.length
+            text.append(piece.text)
+            val end = text.length
+            if (piece.link != activeLink) {
+                if (activeLink != 0 && start > linkStart) {
+                    val found = lines.links.firstOrNull { it.number == activeLink }
+                    if (found != null) {
+                        val span = object : ClickableSpan() {
+                            override fun onClick(view: View) = follow(found)
+                        }
+                        text.setSpan(span, linkStart, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                activeLink = piece.link
+                linkStart = start
             }
-            text.setSpan(span, link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (piece.link == 0) linkStart = end
+        }
+        if (activeLink != 0 && text.length > linkStart) {
+            val found = lines.links.firstOrNull { it.number == activeLink }
+            if (found != null) {
+                val span = object : ClickableSpan() {
+                    override fun onClick(view: View) = follow(found)
+                }
+                text.setSpan(span, linkStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
         spoken = text
         return text

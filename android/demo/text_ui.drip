@@ -59,6 +59,23 @@ screen Cursor() {
   }
 }
 
+screen Pictures() {
+  state opened = 0
+
+  column(pad: 16, gap: 12) {
+    text("Opened: {opened}")
+    paragraph(font: font("Sans", 20)) {
+      icon("bell")
+      text(" New ")
+      icon("bell", about: "Alert", width: 32, height: 32)
+      text(" ")
+      image(picture("badge.png"), about: "Badge", width: 40, height: 24, fit: .Fit, corners: 6)
+      text(" ")
+      link("Open") { opened += 1 }
+    }
+  }
+}
+
 screen Home() {
   state draft = "1111"
 
@@ -82,6 +99,7 @@ screen Home() {
     button("Shrink") { go(Shrink()) }
     button("Multiline") { go(Multiline()) }
     button("Cursor") { go(Cursor()) }
+    button("Pictures") { go(Pictures()) }
   }
 }
 

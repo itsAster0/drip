@@ -24,9 +24,9 @@ pub use own::{Area, LabelAnchor, Piece as OwnPiece, Placed};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
-    Color, Count, Dash, DragState, Enter, Event, Fit, Form, Gradient, Input, InputKind, Look,
-    Mistake, Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack,
-    ShaderUniform, Shape, Step, Stop, Style, TextAlign, Window,
+    Color, Count, Dash, DragState, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
+    InputKind, Look, Mistake, Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill,
+    ShaderTrack, ShaderUniform, Shape, Step, Stop, Style, TextAlign, Window,
 };
 pub(crate) use write::only_longest_rising;
 
@@ -219,6 +219,7 @@ impl Content {
                         text: text.to_owned(),
                         style: input.style.clone(),
                         link: 0,
+                        picture: None,
                     }],
                 })
             }
@@ -604,6 +605,7 @@ impl Plain<'_> {
             && same(&old.style)
             && same(&piece.style)
             && piece.link == 0
+            && piece.picture.is_none()
     }
 
     fn write(&self, now: &mut Paragraph) {
@@ -627,6 +629,7 @@ impl Plain<'_> {
         now.pieces.resize_with(1, Piece::default);
         put_text(&mut now.pieces[0].text, self.text);
         now.pieces[0].link = 0;
+        now.pieces[0].picture = None;
         dress(&mut now.pieces[0].style);
     }
 }
