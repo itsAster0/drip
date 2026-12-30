@@ -4073,3 +4073,359 @@ fn release_and_sync_write_prepacked_gz_and_repair_damaged_gz() {
     );
     running.stop();
 }
+
+/// Builds a minimal valid PNG header with the given dimensions and distinct bytes per `seed`.
+fn tiny_png(width: u32, height: u32, seed: u8) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(33);
+    bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    bytes.extend_from_slice(&13u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+    bytes.extend_from_slice(&[0, 0, 0, seed]);
+    bytes
+}
+
+#[test]
+fn air_assets_ship_over_the_air_without_store_build_and_rollback_works() {
+    let p = Project::new("air-assets");
+    let app = r#"
+screen Home() {
+  column {
+    image(picture("hero.png"))
+  }
+}
+fn main() { open(Home()) }
+test "dev reads picture from folder" {
+  open(Home())
+}
+"#;
+    p.write("app.drip", app);
+    std::fs::create_dir_all(p.0.join("pictures")).unwrap();
+    let hero1 = tiny_png(320, 180, 1);
+    std::fs::write(p.0.join("pictures/hero.png"), &hero1).unwrap();
+    p.write("release/air_assets", "pictures/hero.png\n");
+
+    // Point (k): `drip test` and `drip check` work seamlessly from the local folder.
+    let (ok, out) = p.drip(&["test", "app.drip"]);
+    assert!(ok, "{out}");
+    let (ok, out) = p.drip(&["check", "app.drip"]);
+    assert!(ok, "{out}");
+
+    // Build 1: `release/app/release.list` carries `air_assets`, `release/app/files` does NOT carry hero.png,
+    // and `release/server/files/<hash>` is written plain with NO `.gz`.
+    let out1 = p.release();
+    assert!(
+        out1.contains("Release 1, version 1.0") && out1.contains("The store needs build 1:"),
+        "{out1}"
+    );
+    let hero1_hash = sha256(&hero1);
+    let inside = List::decode(&p.read("release/app/release.list")).unwrap();
+    assert_eq!(inside.air_assets.len(), 1);
+    let entry1 = &inside.air_assets["pictures/hero.png"];
+    assert_eq!(entry1.name, hero1_hash);
+    assert_eq!(entry1.size, hero1.len() as u32);
+    assert_eq!((entry1.width, entry1.height), (320, 180));
+    assert!(!p.0.join(format!("release/app/files/{hero1_hash}")).exists());
+    assert!(
+        p.0.join(format!("release/server/files/{hero1_hash}"))
+            .exists()
+    );
+    assert!(
+        !p.0.join(format!("release/server/files/{hero1_hash}.gz"))
+            .exists()
+    );
+    // `drip built` passes for a build with `air_assets` (with an empty APK assets folder — hero.png is NOT in APK!).
+    puts_together(&p);
+    let empty_assets = p.0.join("apk-assets");
+    std::fs::create_dir_all(&empty_assets).unwrap();
+    let mut built_args = vec!["built", "app.drip", "AndroidManifest.xml"];
+    built_args.extend_from_slice(&FINISHED);
+    built_args.push("apk-assets");
+    let (ok, built_out) = p.drip(&built_args);
+    assert!(ok, "{built_out}");
+
+    // Point (a) `same_content`: releasing again with unchanged pictures says nothing changed.
+    let (ok, same_out) = p.tried();
+    assert!(ok && same_out.contains("Nothing has changed"), "{same_out}");
+
+    // Change hero.png and add two paths sharing the exact same bytes (banner1 + banner2).
+    let hero2 = tiny_png(640, 360, 2);
+    let shared_banner = tiny_png(400, 120, 3);
+    std::fs::write(p.0.join("pictures/hero.png"), &hero2).unwrap();
+    std::fs::write(p.0.join("pictures/banner1.png"), &shared_banner).unwrap();
+    std::fs::write(p.0.join("pictures/banner2.png"), &shared_banner).unwrap();
+    p.write(
+        "release/air_assets",
+        "pictures/hero.png\npictures/banner1.png\npictures/banner2.png\n",
+    );
+    let app2 = r#"
+screen Home() {
+  column {
+    image(picture("hero.png"))
+    image(picture("banner1.png"))
+    image(picture("banner2.png"))
+  }
+}
+fn main() { open(Home()) }
+"#;
+    p.write("app.drip", app2);
+
+    // Point (a) `--diff` shows changed and added pictures with sizes/dimensions.
+    let (ok, diff_out) = p.drip(&["release", "app.drip", "AndroidManifest.xml", "--diff"]);
+    assert!(ok, "{diff_out}");
+    assert!(
+        diff_out.contains("~ picture: pictures/hero.png"),
+        "{diff_out}"
+    );
+    assert!(
+        diff_out.contains("+ picture: pictures/banner1.png"),
+        "{diff_out}"
+    );
+    assert!(
+        diff_out.contains("+ picture: pictures/banner2.png"),
+        "{diff_out}"
+    );
+
+    // Point (a) size shown before "Send it?": shows 3 pictures with deduplicated bytes (hero2 + shared_banner).
+    let (ok, try_out) = p.tried();
+    assert!(ok, "{try_out}");
+    let dedup_bytes = hero2.len() + shared_banner.len();
+    assert!(
+        try_out.contains("Over the air to build 1:")
+            && try_out.contains(&format!("plus 3 pictures on demand, {dedup_bytes} bytes")),
+        "{try_out}"
+    );
+
+    // Release 2 goes Over the air without a store build!
+    let out2 = p.release();
+    assert!(out2.contains("Over the air to build 1:"), "{out2}");
+    let short = p.build(1).short_name();
+    let list2 = List::decode(&p.read(&format!("release/sent/2-{short}.list"))).unwrap();
+    assert_eq!(list2.air_assets.len(), 3);
+    assert_eq!(
+        list2.air_assets["pictures/banner1.png"].name,
+        list2.air_assets["pictures/banner2.png"].name
+    );
+
+    // Point (a) `drip rollback`: if release 1's picture is missing locally, stop BEFORE signing with clear message.
+    let hero1_path = p.0.join(format!("release/server/files/{hero1_hash}"));
+    let saved_hero1 = std::fs::read(&hero1_path).unwrap();
+    std::fs::remove_file(&hero1_path).unwrap();
+    let before = p.files();
+    let (ok, err) = p.rollback(&["--yes"]);
+    assert!(!ok, "{err}");
+    assert!(
+        err.contains("pictures/hero.png")
+            && err.contains("isn't here:")
+            && err.contains("release/server/files"),
+        "{err}"
+    );
+    assert_eq!(p.files(), before);
+
+    // Restore hero1 -> `drip rollback` succeeds as release 3 bringing back release 1's air_assets.
+    std::fs::write(&hero1_path, &saved_hero1).unwrap();
+    let (ok, back_out) = p.rollback(&["--yes"]);
+    assert!(ok, "{back_out}");
+    let list3 = List::decode(&p.read(&format!("release/sent/3-{short}.list"))).unwrap();
+    assert_eq!(list3.air_assets, inside.air_assets);
+
+    // Release 4 restores app2 + hero2; then `rollback --to-app` produces `to_app = true` with build 1's `air_assets`.
+    let out4 = p.release();
+    assert!(out4.contains("Release 4"), "{out4}");
+    let (ok, to_app_out) = p.rollback(&["--to-app", "--yes"]);
+    assert!(ok, "{to_app_out}");
+    let list5 = List::decode(&p.read(&format!("release/sent/5-{short}.list"))).unwrap();
+    assert!(list5.to_app && list5.files.is_empty() && list5.gone.is_empty());
+    assert_eq!(list5.air_assets, inside.air_assets);
+
+    // Point (b): `--inside` with release 4 (which has a DIFFERENT `pictures/hero.png`) creates a conflict
+    // between build 1's `pictures/hero.png` and inside release 4's `pictures/hero.png`, so `rollback --to-app`
+    // must stop BEFORE signing and say so!
+    let (ok, inside_out) = p.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--inside",
+        "--yes",
+    ]);
+    assert!(ok, "{inside_out}");
+    // Publish release 7 (changed picture) so we aren't currently on the `--inside` release.
+    let hero3 = tiny_png(640, 360, 4);
+    std::fs::write(p.0.join("pictures/hero.png"), &hero3).unwrap();
+    let out7 = p.release();
+    assert!(out7.contains("Release 7"), "{out7}");
+    let before_conflict = p.files();
+    let (ok, conflict_err) = p.rollback(&["--to-app", "--yes"]);
+    assert!(!ok, "{conflict_err}");
+    assert!(
+        conflict_err.contains("pictures/hero.png")
+            && conflict_err.contains("different pictures")
+            && conflict_err.contains("without `--to-app`"),
+        "{conflict_err}"
+    );
+    assert_eq!(p.files(), before_conflict);
+}
+
+#[test]
+fn air_assets_hostile_config_and_non_image_uses_are_refused() {
+    let p = Project::new("air-hostile");
+    std::fs::create_dir_all(p.0.join("pictures")).unwrap();
+    std::fs::write(p.0.join("pictures/hero.png"), tiny_png(100, 100, 1)).unwrap();
+
+    // Point (e): `still` drawing an air_assets picture is refused with file and line by `drip check` and `drip release`.
+    p.write("release/air_assets", "pictures/hero.png\n");
+    p.write(
+        "app.drip",
+        "view Card() { image(picture(\"hero.png\")) }\nscreen Home() {\n  text(\"hi\")\n}\nfn main() {\n  let shot = still(Card(), 100, 100) else { return }\n  open(Home())\n}\n",
+    );
+    let (ok, err) = p.drip(&["check", "app.drip"]);
+    assert!(!ok, "{err}");
+    assert!(
+        err.contains("pictures/hero.png")
+            && err.contains("release/air_assets")
+            && err.contains("still")
+            && err.contains("app.drip:"),
+        "{err}"
+    );
+    let rel_err = p.refused();
+    assert!(rel_err.contains("pictures/hero.png"), "{rel_err}");
+
+    // Point (e): passing an air_assets picture to an effect/plugin is refused with file and line.
+    p.write(
+        "plugins/share.drip",
+        "pub effect Share { send(pic: Image) }\n",
+    );
+    p.write(
+        "app.drip",
+        "use share\nneeds Share\nscreen Home() { text(\"hi\") }\nfn main() {\n  Share.send(picture(\"hero.png\"))\n  open(Home())\n}\n",
+    );
+    let (ok, err) = p.drip(&["check", "app.drip"]);
+    assert!(!ok, "{err}");
+    assert!(
+        err.contains("pictures/hero.png")
+            && err.contains("Share.send")
+            && err.contains("app.drip:5"),
+        "{err}"
+    );
+
+    // Valid screen using `image` for testing hostile `release/air_assets` files.
+    p.write(
+        "app.drip",
+        "screen Home() { image(picture(\"hero.png\")) }\nfn main() { open(Home()) }\n",
+    );
+
+    // Non-picture paths (fonts/icons/sounds), traversal (`..`), and absolute paths are refused.
+    for bad in [
+        "fonts/a.ttf\n",
+        "icons/a.svg\n",
+        "sounds/a.wav\n",
+        "pictures/../escape.png\n",
+        "/etc/passwd\n",
+    ] {
+        p.write("release/air_assets", bad);
+        let (ok, err) = p.drip(&["check", "app.drip"]);
+        assert!(!ok, "expected failure for {bad:?}, got: {err}");
+    }
+
+    // More than 64 entries is refused.
+    let mut entries = String::new();
+    for i in 0..65 {
+        let name = format!("pictures/p{i}.png");
+        std::fs::write(p.0.join(&name), tiny_png(16, 16, i as u8)).unwrap();
+        entries.push_str(&name);
+        entries.push('\n');
+    }
+    p.write("release/air_assets", &entries);
+    let err = p.refused();
+    assert!(err.contains("at most 64"), "{err}");
+
+    // Single picture over 4 MB is refused.
+    p.write("release/air_assets", "pictures/huge.png\n");
+    let mut huge = tiny_png(16, 16, 9);
+    huge.resize((4 << 20) + 1, 0);
+    std::fs::write(p.0.join("pictures/huge.png"), &huge).unwrap();
+    let err = p.refused();
+    assert!(err.contains("4 MB") || err.contains("at most"), "{err}");
+
+    // Corrupt picture bytes are refused.
+    p.write("release/air_assets", "pictures/bad.png\n");
+    std::fs::write(p.0.join("pictures/bad.png"), b"not a real picture").unwrap();
+    let err = p.refused();
+    assert!(err.contains("pictures/bad.png"), "{err}");
+
+    // Too many pixels (>16 MP) is refused.
+    p.write("release/air_assets", "pictures/giant.png\n");
+    std::fs::write(p.0.join("pictures/giant.png"), tiny_png(5000, 5000, 7)).unwrap();
+    let err = p.refused();
+    assert!(err.contains("pixels") || err.contains("too large"), "{err}");
+
+    // `limit` exceeding total cap (>32 MB) is refused, and pictures exceeding `limit` are refused.
+    p.write("release/air_assets", "limit 40 MB\npictures/hero.png\n");
+    let err = p.refused();
+    assert!(err.contains("32 MB"), "{err}");
+    p.write("release/air_assets", "limit 10 B\npictures/hero.png\n");
+    let err = p.refused();
+    assert!(err.contains("limit"), "{err}");
+}
+
+#[test]
+fn air_assets_old_build_with_apk_asset_still_gets_ota() {
+    let p = Project::new("air-old-build");
+    std::fs::create_dir_all(p.0.join("pictures")).unwrap();
+    std::fs::write(p.0.join("pictures/hero.png"), tiny_png(120, 80, 1)).unwrap();
+    p.write(
+        "app.drip",
+        "screen Home() {\n  column {\n    text(\"v1\")\n    image(picture(\"hero.png\"))\n  }\n}\nfn main() { open(Home()) }\n",
+    );
+    // Build 1 ships WITHOUT `release/air_assets` (so `pictures/hero.png` is in APK as `Kind::Asset`).
+    p.release();
+
+    // Simulate an older APK built before engine feature `air_assets` existed by stripping `Can::AirAssets`
+    // from build 1's feature list (note: keeping `Kind::Asset("pictures/hero.png")`).
+    let mut build1 = p.build(1);
+    build1.features.retain(|feature, _| {
+        !(feature.kind == drip_engine::release::Kind::Engine
+            && feature.name == drip_code::can::Can::AirAssets.key())
+    });
+    build1.made_for = build1.short_name();
+    std::fs::write(p.0.join("release/builds/1.list"), build1.encode().unwrap()).unwrap();
+
+    // Point (m): moving `pictures/hero.png` into `release/air_assets` must NOT force old build 1 to wait
+    // for a store release because build 1 already has `pictures/hero.png` in its APK!
+    p.write("release/air_assets", "pictures/hero.png\n");
+    p.write(
+        "app.drip",
+        "screen Home() {\n  column {\n    text(\"v2\")\n    image(picture(\"hero.png\"))\n  }\n}\nfn main() { open(Home()) }\n",
+    );
+    let out2 = p.release();
+    assert!(
+        out2.contains("Over the air to build 1:") && !out2.contains("Needs a new build"),
+        "{out2}"
+    );
+    let short1 = build1.short_name();
+    let list2 = List::decode(&p.read(&format!("release/sent/2-{short1}.list"))).unwrap();
+    assert!(
+        list2.air_assets.is_empty(),
+        "old build without AirAssets uses its APK copy, not list.air_assets"
+    );
+
+    // Adding a brand-new air picture NOT in build 1's APK DOES require a store build for build 1.
+    std::fs::write(p.0.join("pictures/new.png"), tiny_png(120, 80, 2)).unwrap();
+    p.write(
+        "release/air_assets",
+        "pictures/hero.png\npictures/new.png\n",
+    );
+    p.write(
+        "app.drip",
+        "screen Home() {\n  column {\n    image(picture(\"hero.png\"))\n    image(picture(\"new.png\"))\n  }\n}\nfn main() { open(Home()) }\n",
+    );
+    let (ok, try3) = p.tried();
+    assert!(ok, "{try3}");
+    assert!(
+        try3.contains("Only with an app from the store for build 1:")
+            && try3.contains("pictures over the air"),
+        "{try3}"
+    );
+}

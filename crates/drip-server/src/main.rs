@@ -125,6 +125,7 @@ fn check(home: &Path) -> Result<(), String> {
             book.state.room
         );
         check_names(&**store, &format!("apps/{app}/papers"), &mut bad)?;
+        check_live_files(&**store, &app, &book.state, &mut bad)?;
         let state = format!("apps/{app}/state");
         if store.is_public(&state).map_err(|error| at(&state, error))? {
             bad.push(OPEN.into());
@@ -136,6 +137,83 @@ fn check(home: &Path) -> Result<(), String> {
         return Ok(());
     }
     Err(bad.join("\n"))
+}
+
+/// Checks that every module and air-asset file referenced by live channels, waiting releases, or builds exists in `files/`.
+fn check_live_files(
+    store: &dyn Store,
+    app: &str,
+    state: &drip_server::State,
+    bad: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut modules = std::collections::BTreeSet::new();
+    let mut pictures = std::collections::BTreeSet::new();
+    let mut inspect_list = |paper: Name, bytes: &[u8], signed: bool, bad: &mut Vec<String>| {
+        let unsigned = if signed {
+            let Some((len, rest)) = bytes.split_first_chunk::<4>() else {
+                bad.push(format!("apps/{app}/papers/{paper} is damaged"));
+                return;
+            };
+            let len = u32::from_le_bytes(*len) as usize;
+            let Some(body) = rest.get(len..) else {
+                bad.push(format!("apps/{app}/papers/{paper} is damaged"));
+                return;
+            };
+            body
+        } else {
+            bytes
+        };
+        match drip_engine::release::List::decode(unsigned) {
+            Ok(list) => {
+                modules.extend(list.files.iter().map(|it| it.name));
+                pictures.extend(list.air_assets.values().map(|it| it.name));
+            }
+            Err(why) => bad.push(format!("apps/{app}/papers/{paper}: {why}")),
+        }
+    };
+    for signed in state.live_papers() {
+        let path = format!("apps/{app}/papers/{signed}");
+        match store.read(&path).map_err(|error| at(&path, error))? {
+            Some(bytes) if sha256(&bytes) == signed => inspect_list(signed, &bytes, true, bad),
+            Some(_) => {}
+            None => bad.push(format!("{path} is missing")),
+        }
+    }
+    for (_, slip) in state.slips.values() {
+        if let Some((_, build_list, _)) = slip.build {
+            let path = format!("apps/{app}/papers/{build_list}");
+            match store.read(&path).map_err(|error| at(&path, error))? {
+                Some(bytes) if sha256(&bytes) == build_list => {
+                    inspect_list(build_list, &bytes, false, bad)
+                }
+                Some(_) => {}
+                None => bad.push(format!("{path} is missing")),
+            }
+        }
+    }
+    let existing: std::collections::BTreeSet<String> = store
+        .list("files")
+        .map_err(|error| at("files", error))?
+        .into_iter()
+        .collect();
+    for name in modules {
+        let plain = name.to_string();
+        let packed = format!("{plain}.gz");
+        if !existing.contains(&plain) && !existing.contains(&packed) {
+            bad.push(format!(
+                "files/{plain} is missing for {app}. Whoever has the release sends it again with `drip sync`"
+            ));
+        }
+    }
+    for name in pictures {
+        let plain = name.to_string();
+        if !existing.contains(&plain) {
+            bad.push(format!(
+                "files/{plain} is missing for {app}. Whoever has the release sends it again with `drip sync`"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks `files/`: plain `<sha256>` and pre-packed `<sha256>.gz`. Either alone is valid.
@@ -299,4 +377,115 @@ fn run_prune(home: &Path, args: &[&str]) -> Result<(), String> {
 
 fn at(path: &str, error: std::io::Error) -> String {
     format!("{path}: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drip_engine::release::{AirAsset, File, Key, List, sha256};
+    use drip_release::{Keys, Listed, Slip, Went};
+    use drip_server::Part;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn check_catches_missing_and_damaged_air_assets() {
+        let home = std::env::temp_dir().join(format!(
+            "drip-server-check-air-assets-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        drip_server::new(&home).unwrap();
+        let keys_dir = home.join("keys");
+        let keys = Keys::new(&keys_dir);
+        keys.make().unwrap();
+        let first_pub = keys.first_public().unwrap();
+        let second_pub = keys.second_public().unwrap();
+
+        let settings = Settings::read(&home).unwrap();
+        let keeper = open(&settings).unwrap();
+        let app = "in.example";
+        let key = Key {
+            turn: 1,
+            public: first_pub,
+        };
+        keeper.add_app(app, key.clone(), second_pub, "ann").unwrap();
+
+        let module = b"DRIP\x01\x00\x00\x00module".to_vec();
+        let mod_name = sha256(&module);
+        let picture = b"\x89PNG\r\n\x1a\nair picture payload".to_vec();
+        let pic_name = sha256(&picture);
+
+        let mut base = List {
+            app: app.into(),
+            number: 1,
+            made_at: 1000,
+            key: key.clone(),
+            files: vec![File {
+                name: mod_name,
+                size: module.len() as u32,
+            }],
+            air_assets: BTreeMap::from([(
+                "pictures/hero.png".into(),
+                AirAsset {
+                    name: pic_name,
+                    size: picture.len() as u32,
+                    width: 64,
+                    height: 32,
+                },
+            )]),
+            ..List::default()
+        };
+        base.made_for = base.short_name();
+        let list_bytes = base.encode().unwrap();
+        let list_name = sha256(&list_bytes);
+        let engine = b"engine\n".to_vec();
+        let engine_name = sha256(&engine);
+
+        let slip = Slip {
+            app: app.into(),
+            number: 1,
+            version: "1.0".into(),
+            at: 1000,
+            by: "ann".into(),
+            build: Some((1, list_name, engine_name)),
+            lists: vec![Listed {
+                list: list_name,
+                went: Went::Inside,
+            }],
+            ..Slip::default()
+        };
+        let signed_slip = keys.signed(None, slip.encode().as_bytes()).unwrap();
+        let mut parts: BTreeMap<Part, Vec<u8>> = BTreeMap::new();
+        parts.insert(Part::File(mod_name), module);
+        parts.insert(Part::File(pic_name), picture.clone());
+        parts.insert(Part::Paper(list_name), list_bytes);
+        parts.insert(Part::Paper(engine_name), engine);
+
+        for (part, bytes) in parts {
+            keeper.put(app, part, &bytes).unwrap();
+        }
+        keeper.take(app, &signed_slip).unwrap();
+
+        // Healthy store passes `check`.
+        check(&home).unwrap();
+
+        // Missing live air_asset is caught by `check`.
+        let pic_path = home.join(format!("store/files/{pic_name}"));
+        std::fs::remove_file(&pic_path).unwrap();
+        let err = check(&home).unwrap_err();
+        assert!(
+            err.contains(&format!("files/{pic_name} is missing")),
+            "{err}"
+        );
+
+        // Damaged live air_asset is caught by `check`.
+        std::fs::write(&pic_path, b"corrupted").unwrap();
+        let err = check(&home).unwrap_err();
+        assert!(err.contains(&format!("{pic_name} is damaged")), "{err}");
+
+        // Restored air_asset passes `check` again.
+        std::fs::write(&pic_path, &picture).unwrap();
+        check(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

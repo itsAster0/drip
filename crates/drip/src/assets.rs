@@ -1,10 +1,168 @@
 //! Bundled files of an app: `fonts/*.ttf`, `pictures/*` and `icons/*.png`.
 
+use crate::image_size;
 use crate::release::{Result, at, one, read};
-use drip_engine::release::{Name, sha256};
+use drip_engine::release::{
+    AirAsset, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_FILE, Name, is_air_asset_path, sha256,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+
+/// Default total cap (16 MB) when `release/air_assets` has no `limit` line.
+pub const DEFAULT_AIR_LIMIT: u64 = 16 << 20;
+
+/// What `release/air_assets` opts into downloading over the air on demand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AirAssetsConfig {
+    pub limit: u64,
+    pub paths: BTreeSet<String>,
+}
+
+impl Default for AirAssetsConfig {
+    fn default() -> Self {
+        AirAssetsConfig {
+            limit: DEFAULT_AIR_LIMIT,
+            paths: BTreeSet::new(),
+        }
+    }
+}
+
+/// Reads `release/air_assets` if present, checking every path and the `limit` line.
+pub fn read_air_config(root: &Path) -> Result<AirAssetsConfig> {
+    let file = root.join("release/air_assets");
+    if !file.exists() {
+        return Ok(AirAssetsConfig::default());
+    }
+    let text = String::from_utf8(read(&file)?)
+        .map_err(|_| one(format!("{}: isn't UTF-8", file.display())))?;
+    let mut config = AirAssetsConfig::default();
+    let mut has_limit = false;
+    for (at, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let wrong = |why: String| one(format!("{}:{}: {why}", file.display(), at + 1));
+        if let Some(rest) = line.strip_prefix("limit ") {
+            if has_limit {
+                return Err(wrong("`limit` is written twice".into()));
+            }
+            let Some(bytes) = parse_size(rest.trim()) else {
+                return Err(wrong(
+                    "`limit` has to be from 1 KB to 32 MB, such as `limit 16 MB`".into(),
+                ));
+            };
+            if bytes == 0 || bytes > MAX_AIR_ASSETS_TOTAL {
+                return Err(wrong(
+                    "`limit` has to be at most 32 MB, such as `limit 16 MB`".into(),
+                ));
+            }
+            config.limit = bytes;
+            has_limit = true;
+            continue;
+        }
+        if line.starts_with("fonts/") || line.starts_with("icons/") || line.starts_with("sounds/") {
+            return Err(wrong(format!(
+                "`{line}` stays in the app; only `pictures/...` can come over the air"
+            )));
+        }
+        if !is_air_asset_path(line) {
+            return Err(wrong(format!(
+                "`{line}` isn't a valid picture path (use `pictures/...` with no `..`, leading `/` or hidden folders)"
+            )));
+        }
+        if !config.paths.insert(line.to_string()) {
+            return Err(wrong(format!("`{line}` is listed twice")));
+        }
+        if config.paths.len() > MAX_AIR_ASSETS {
+            return Err(wrong(format!(
+                "`release/air_assets` can list at most {MAX_AIR_ASSETS} pictures"
+            )));
+        }
+    }
+    Ok(config)
+}
+
+fn parse_size(text: &str) -> Option<u64> {
+    let mut parts = text.split_whitespace();
+    let number: u64 = parts.next()?.parse().ok()?;
+    let unit = parts.next()?;
+    if parts.next().is_some() || number == 0 {
+        return None;
+    }
+    match unit {
+        "KB" => number.checked_mul(1 << 10),
+        "MB" => number.checked_mul(1 << 20),
+        _ => None,
+    }
+}
+
+/// Reads and checks every picture listed in `release/air_assets`: existence, size, image dimensions and total limit.
+pub fn read_air_files(
+    root: &Path,
+    config: &AirAssetsConfig,
+) -> Result<BTreeMap<String, (AirAsset, Vec<u8>)>> {
+    let mut out = BTreeMap::new();
+    let mut total = 0u64;
+    for rel in &config.paths {
+        let path = root.join(rel);
+        if !path.is_file() {
+            return Err(one(format!(
+                "release/air_assets names `{rel}`, and there is no such file in {}",
+                root.display()
+            )));
+        }
+        let bytes = read(&path)?;
+        if bytes.is_empty() {
+            return Err(one(format!("`{rel}` is empty")));
+        }
+        let size = u32::try_from(bytes.len())
+            .ok()
+            .filter(|size| *size <= MAX_FILE)
+            .ok_or_else(|| {
+                one(format!(
+                    "`{rel}` is {} bytes, and each picture over the air can be at most 4 MB",
+                    bytes.len()
+                ))
+            })?;
+        let Some((width, height)) = image_size::of(&bytes) else {
+            return Err(one(format!(
+                "`{rel}` isn't a readable picture (PNG, JPEG, WebP, GIF or BMP) or has too many pixels"
+            )));
+        };
+        total = total.saturating_add(u64::from(size));
+        if total > config.limit {
+            return Err(one(format!(
+                "Pictures in `release/air_assets` total {total} bytes, over the limit of {} bytes",
+                config.limit
+            )));
+        }
+        out.insert(
+            rel.clone(),
+            (
+                AirAsset {
+                    name: sha256(&bytes),
+                    size,
+                    width,
+                    height,
+                },
+                bytes,
+            ),
+        );
+    }
+    Ok(out)
+}
+
+/// Reads every bundled font, picture, icon and sound inside `root`, excluding paths in `skip`.
+pub fn in_folder_excluding(
+    root: &Path,
+    skip: &BTreeSet<String>,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut out = in_folder(root)?;
+    out.retain(|path, _| !skip.contains(path));
+    Ok(out)
+}
 
 /// Reads every bundled font, picture and icon inside `root`, keyed by its asset path (`fonts/...`, `pictures/...`, `icons/...`).
 pub fn in_folder(root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {

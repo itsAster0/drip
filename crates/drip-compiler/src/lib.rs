@@ -39,7 +39,7 @@ pub mod typed;
 mod uses;
 mod words;
 
-pub use assets::{AssetUse, named_assets};
+pub use assets::{AssetUse, NonImagePicture, named_assets, non_image_pictures};
 pub use at::{Choice, Fit, Place, at, choices};
 pub use build::{
     Ask, Built, Run, SavedType, build, build_exports, build_for, build_for_assets, build_for_caps,

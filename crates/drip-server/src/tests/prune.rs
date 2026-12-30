@@ -1369,3 +1369,129 @@ fn prune_keeps_removes_and_refreshes_gz_together_with_plain() {
             .is_none()
     );
 }
+
+#[test]
+fn prune_pins_air_assets_of_kept_releases_and_frees_old_ones() {
+    let temp = Temp::new("prune-air-assets");
+    let now = clock();
+    let old_time = now - 60 * 86_400;
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || old_time),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+
+    let mut picture_hashes = BTreeMap::new();
+    for number in 1u64..=3 {
+        let current = state(&keeper);
+        let mut parcel = make_for_app(
+            &dev,
+            APP,
+            &current,
+            number,
+            number as i64,
+            old_time + number,
+            None,
+        );
+        let picture = format!("air picture payload for release {number}").into_bytes();
+        let picture_hash = sha256(&picture);
+        picture_hashes.insert(number, picture_hash);
+
+        let mut list = parcel.list.clone();
+        list.air_assets.insert(
+            "pictures/hero.png".into(),
+            drip_engine::release::AirAsset {
+                name: picture_hash,
+                size: picture.len() as u32,
+                width: 64,
+                height: 32,
+            },
+        );
+        let bytes = list.encode().unwrap();
+        let list_name = sha256(&bytes);
+        parcel.parts.insert(Part::File(picture_hash), picture);
+        let mut slip = Slip {
+            app: APP.into(),
+            number,
+            version: format!("1.{}", number - 1),
+            at: old_time + number,
+            by: dev.name.into(),
+            after: current.slips.last_key_value().map(|it| it.1.0),
+            ..Slip::default()
+        };
+        if number == 1 {
+            let list_paper = sha256(&bytes);
+            parcel.parts.insert(Part::Paper(list_paper), bytes);
+            let engine = b"engine\n".to_vec();
+            let engine_paper = sha256(&engine);
+            parcel.parts.insert(Part::Paper(engine_paper), engine);
+            slip.build = Some((1, list_paper, engine_paper));
+            slip.lists.push(Listed {
+                list: list_name,
+                went: Went::Inside,
+            });
+        } else {
+            let signed = (dev.sign)(&bytes);
+            let signed_paper = sha256(&signed);
+            parcel.parts.insert(Part::Paper(signed_paper), signed);
+            slip.lists.push(Listed {
+                list: list_name,
+                went: Went::Air(signed_paper),
+            });
+        }
+        parcel.signed = (dev.sign)(slip.encode().as_bytes());
+        parcel.list = list;
+        send_for_app(&keeper, APP, &parcel);
+    }
+
+    backdate_all_files(&temp.0, old_time);
+
+    let options = PruneOptions {
+        keep: 1,
+        older_than: 30 * 86_400,
+    };
+    let plan = prune::plan(&*keeper.store, options, now).unwrap();
+    let removed_paths: Vec<&str> = plan.remove.iter().map(|it| it.path.as_str()).collect();
+    assert!(
+        removed_paths.contains(&format!("files/{}", picture_hashes[&2]).as_str()),
+        "release 2 picture should be pruned: {removed_paths:?}"
+    );
+    assert!(
+        !removed_paths.contains(&format!("files/{}", picture_hashes[&1]).as_str()),
+        "build 1 inside picture must stay pinned"
+    );
+    assert!(
+        !removed_paths.contains(&format!("files/{}", picture_hashes[&3]).as_str()),
+        "live release 3 picture must stay pinned"
+    );
+
+    let done = prune::apply(&*keeper.store, &plan, &move || now).unwrap();
+    assert_eq!(done.removed, plan.remove.len());
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{}", picture_hashes[&1]))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{}", picture_hashes[&2]))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        keeper
+            .store
+            .read(&format!("files/{}", picture_hashes[&3]))
+            .unwrap()
+            .is_some()
+    );
+}

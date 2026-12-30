@@ -11,6 +11,7 @@ mod costs;
 mod diff;
 mod explain;
 mod guide;
+mod image_size;
 mod json;
 mod lists;
 mod live;

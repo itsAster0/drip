@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use drip_engine::release::{
-    Field, File, Key, Kind, Lack, List, Name, Shape, Type, lacks, saved_changes, sha256,
+    AirAsset, Feature, Field, File, Key, Kind, Lack, List, Look, Name, Shape, Type, lacks,
+    saved_changes, sha256,
 };
 
 use crate::{
@@ -268,6 +269,7 @@ pub fn back(
         let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
         let same_as_code = |other: &List| {
             other.files == code.files
+                && other.air_assets == code.air_assets
                 && other.exports == code.exports
                 && other.hosts == code.hosts
                 && other.key == *key
@@ -304,6 +306,7 @@ pub fn back(
             hosts: code.hosts.clone(),
             permissions: code.permissions.clone(),
             files: code.files.clone(),
+            air_assets: code.air_assets.clone(),
             ..next.clone()
         };
         // What was gone then can have come back since, and has to stay for the release after this one.
@@ -323,6 +326,19 @@ pub fn back(
         for it in &list.files {
             modules.insert(it.name, whole(it, file(it.name)).map_err(|why| vec![why])?);
         }
+        let mut air_assets = BTreeMap::new();
+        for asset in list.air_assets.values() {
+            if !air_assets.contains_key(&asset.name) {
+                let desc = File {
+                    name: asset.name,
+                    size: asset.size,
+                };
+                air_assets.insert(
+                    asset.name,
+                    whole(&desc, file(asset.name)).map_err(|why| vec![why])?,
+                );
+            }
+        }
         let encoded = list.encode();
         encoded.map_err(|why| vec![format!("the list of the release: {why}")])?;
         for it in &has {
@@ -333,7 +349,14 @@ pub fn back(
         let used = |it: &&List| it.number == now.number && it.made_for == short_name;
         let now = past.iter().find(used).unwrap_or(now);
         changes.insert(short_name.clone(), (now.clone(), code.clone()));
-        groups.push(of(Way::Air(Release { list, modules }.into())));
+        groups.push(of(Way::Air(
+            Release {
+                list,
+                modules,
+                air_assets,
+            }
+            .into(),
+        )));
     }
     if !stops.is_empty() {
         return Err(stops.into_iter().collect());
@@ -367,6 +390,7 @@ pub fn back_to_app(
     before: &Before,
     made_at: u64,
     about: &About,
+    mut file: impl FnMut(Name) -> Result<Vec<u8>, String>,
 ) -> Result<Back, Vec<String>> {
     let Before {
         past,
@@ -409,7 +433,10 @@ pub fn back_to_app(
             }
             let own_inside = &build.app.list;
             let same_code = |other: &List| {
-                it.files == other.files && it.exports == other.exports && it.hosts == other.hosts
+                it.files == other.files
+                    && it.air_assets == other.air_assets
+                    && it.exports == other.exports
+                    && it.hosts == other.hosts
             };
             let extras_match = build.insides.iter().all(|&num| {
                 past.iter()
@@ -423,6 +450,7 @@ pub fn back_to_app(
             continue;
         }
         let mut group_targets = vec![];
+        let mut merged_air: BTreeMap<String, (AirAsset, u64)> = BTreeMap::new();
         for (build, running) in same.iter().zip(&has) {
             let base = build.app.list.number;
             let extras: Vec<u64> = build
@@ -461,6 +489,18 @@ pub fn back_to_app(
                 }
             }
             for code in inside_lists {
+                for (path, &asset) in &code.air_assets {
+                    if let Some(&(prev_asset, prev_num)) = merged_air.get(path) {
+                        if prev_asset != asset {
+                            stops.insert(format!(
+                                "Releases {prev_num} and {} inside these builds have different pictures at `{path}`, so `--to-app` can't serve both\n  Fix: use `drip rollback` without `--to-app` instead",
+                                code.number
+                            ));
+                        }
+                    } else {
+                        merged_air.insert(path.clone(), (asset, code.number));
+                    }
+                }
                 let later = later(code);
                 stops.extend(unread(code, &later));
                 saved.extend(told(code, &later, moved));
@@ -468,17 +508,32 @@ pub fn back_to_app(
             group_targets.push((build.number, base, extras));
         }
         let code = inside_used(same.last().expect("a build"), &short_name, past);
+        let merged_air_assets: BTreeMap<String, AirAsset> = merged_air
+            .into_iter()
+            .map(|(path, (asset, _))| (path, asset))
+            .collect();
+        let mut features = code.features.clone();
+        if !merged_air_assets.is_empty() {
+            features.insert(
+                Feature {
+                    kind: Kind::Engine,
+                    name: "air_assets".into(),
+                },
+                Look::empty(),
+            );
+        }
         let mut list = List {
             made_for: short_name.clone(),
             to_app: true,
             exports: code.exports.clone(),
             types: code.types.clone(),
-            features: code.features.clone(),
+            features,
             saved: code.saved.clone(),
             gone: BTreeSet::new(),
             hosts: code.hosts.clone(),
             permissions: code.permissions.clone(),
             files: vec![],
+            air_assets: merged_air_assets,
             ..next.clone()
         };
         // Same rule as `back()`: omit saved names whose type fails `saved_changes` (such as a
@@ -489,8 +544,27 @@ pub fn back_to_app(
                 list.saved.retain(|name, _| !is_about(&why, name));
             }
         }
-        let encoded = list.encode();
-        encoded.map_err(|why| vec![format!("the list of the release: {why}")])?;
+        let mut air_assets = BTreeMap::new();
+        for asset in list.air_assets.values() {
+            if !air_assets.contains_key(&asset.name) {
+                let desc = File {
+                    name: asset.name,
+                    size: asset.size,
+                };
+                match whole(&desc, file(asset.name)) {
+                    Ok(bytes) => {
+                        air_assets.insert(asset.name, bytes);
+                    }
+                    Err(why) => {
+                        stops.insert(why);
+                    }
+                }
+            }
+        }
+        if stops.is_empty() {
+            let encoded = list.encode();
+            encoded.map_err(|why| vec![format!("the list of the release: {why}")])?;
+        }
         for it in &has {
             new_hosts.extend(list.hosts.difference(&it.hosts).cloned());
         }
@@ -503,6 +577,7 @@ pub fn back_to_app(
             Release {
                 list,
                 modules: BTreeMap::new(),
+                air_assets,
             }
             .into(),
         )));

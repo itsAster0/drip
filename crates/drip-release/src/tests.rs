@@ -1482,7 +1482,15 @@ fn rollback_to_app_warns_about_saved_changes_and_stays_under_1kb() {
         history: &hist,
         moved: &moved,
     };
-    let done = back_to_app(&builds, &key(0, b"first"), &before, NOW, &About::default()).unwrap();
+    let done = back_to_app(
+        &builds,
+        &key(0, b"first"),
+        &before,
+        NOW,
+        &About::default(),
+        |_| Err("missing".into()),
+    )
+    .unwrap();
     assert_eq!(done.to, BackTo::App);
     let list = the_list(&done);
     assert!(list.to_app);
@@ -1530,6 +1538,7 @@ fn rollback_to_app_warns_about_saved_changes_and_stays_under_1kb() {
         &bad_before,
         NOW,
         &About::default(),
+        |_| Err("missing".into()),
     )
     .unwrap_err();
     assert!(
@@ -1572,6 +1581,7 @@ fn rollback_to_app_warns_about_saved_changes_and_stays_under_1kb() {
         &multi_before,
         NOW,
         &About::default(),
+        |_| Err("missing".into()),
     )
     .unwrap();
     assert_eq!(multi.plan.groups.len(), 3);
@@ -1812,6 +1822,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
         &before2,
         NOW,
         &About::default(),
+        |_| Err("missing".into()),
     )
     .unwrap_err();
     assert!(
@@ -1833,6 +1844,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
         &before3,
         NOW,
         &About::default(),
+        |_| Err("missing".into()),
     )
     .unwrap();
     let text = done.to_string();
@@ -1868,6 +1880,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
         &bad_before,
         NOW,
         &About::default(),
+        |_| Err("missing".into()),
     )
     .unwrap_err();
     assert!(
@@ -1963,6 +1976,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
         &before_same_3,
         NOW,
         &About::default(),
+        |_| Err("missing".into()),
     )
     .unwrap_err();
     assert!(
@@ -1984,6 +1998,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
         &before_same_4,
         NOW,
         &About::default(),
+        |_| Err("missing".into()),
     )
     .unwrap();
     let text = both.to_string();
@@ -2029,4 +2044,219 @@ fn code_for_after_back_to_app_terminates_when_inside_list_is_missing() {
     // Going back to release 3 must not infinitely recurse when release 4 (`can.number`) is absent from `past`.
     let done = go_back(std::slice::from_ref(&b2), &past, &hist, 3).unwrap();
     assert_eq!(the_list(&done).files, b2.app.list.files);
+}
+
+#[test]
+fn air_assets_affect_same_content_back_to_app_and_slip_take() {
+    use drip_engine::release::AirAsset;
+
+    let pic_a = b"picture-bytes-a".to_vec();
+    let pic_b = b"picture-bytes-b-longer".to_vec();
+    let pic_c = b"picture-bytes-c".to_vec();
+    let asset = |bytes: &[u8]| AirAsset {
+        name: sha256(bytes),
+        size: bytes.len() as u32,
+        width: 320,
+        height: 240,
+    };
+    let air_feature = Feature {
+        kind: Kind::Engine,
+        name: "air_assets".into(),
+    };
+
+    let mut app = http(1);
+    app.list.features.insert(air_feature.clone(), Look::empty());
+    app.list
+        .air_assets
+        .insert("pictures/a.webp".into(), asset(&pic_a));
+    app.list.made_for = app.list.short_name();
+    let mut b1 = build(1, app.clone());
+
+    let mut past = vec![kept(1, &app, |it| {
+        it.features.insert(air_feature.clone(), Look::empty());
+        it.air_assets
+            .insert("pictures/a.webp".into(), asset(&pic_a));
+    })];
+
+    // 1. Same bytecode + same air_assets => Way::Nothing.
+    let same = plan(std::slice::from_ref(&b1), &app, &past, |_| {
+        Ok(Made {
+            list: past[0].clone(),
+            modules: vec![module(1), module(2)],
+            air_assets: BTreeMap::from([(sha256(&pic_a), pic_a.clone())]),
+            ..Made::default()
+        })
+    })
+    .unwrap();
+    assert_eq!(same.groups[0].way, Way::Nothing);
+
+    // 2. Same bytecode + changed air_assets => Way::Air, showing picture size before "Send it?".
+    let mut r2_list = past[0].clone();
+    r2_list
+        .air_assets
+        .insert("pictures/a.webp".into(), asset(&pic_b));
+    let changed = plan(std::slice::from_ref(&b1), &app, &past, |_| {
+        Ok(Made {
+            list: r2_list.clone(),
+            modules: vec![module(1), module(2)],
+            air_assets: BTreeMap::from([(sha256(&pic_b), pic_b.clone())]),
+            ..Made::default()
+        })
+    })
+    .unwrap();
+    let Way::Air(rel2) = &changed.groups[0].way else {
+        panic!("expected Way::Air, got {changed}");
+    };
+    assert!(
+        changed
+            .to_string()
+            .contains(&format!("plus 1 picture on demand, {} bytes", pic_b.len())),
+        "{changed}"
+    );
+    assert_eq!(rel2.air_assets.get(&sha256(&pic_b)), Some(&pic_b));
+    past.push(rel2.list.clone());
+
+    // 3. `back()` brings back older release's air_assets, and stops when a picture is missing.
+    let hist2 = history(2, &[]);
+    let moved = BTreeMap::new();
+    let before2 = Before {
+        past: &past,
+        history: &hist2,
+        moved: &moved,
+    };
+    let missing_pic = back(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before2,
+        1,
+        NOW,
+        &About::default(),
+        |name| {
+            if name == sha256(&module(1)) {
+                Ok(module(1))
+            } else if name == sha256(&module(2)) {
+                Ok(module(2))
+            } else {
+                Err("picture missing".into())
+            }
+        },
+    )
+    .unwrap_err();
+    assert!(
+        missing_pic.iter().any(|it| it.contains("picture missing")),
+        "{missing_pic:?}"
+    );
+
+    let files_map = BTreeMap::from([
+        (sha256(&module(1)), module(1)),
+        (sha256(&module(2)), module(2)),
+        (sha256(&pic_a), pic_a.clone()),
+        (sha256(&pic_b), pic_b.clone()),
+        (sha256(&pic_c), pic_c.clone()),
+    ]);
+    let back1 = back(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before2,
+        1,
+        NOW,
+        &About::default(),
+        |name| files_map.get(&name).cloned().ok_or("missing".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        the_list(&back1).air_assets.get("pictures/a.webp"),
+        Some(&asset(&pic_a))
+    );
+
+    // 4. `back_to_app()` carries inside release's `air_assets`, merges `Build::insides`, and stops on conflict.
+    let to_app_one = back_to_app(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before2,
+        NOW,
+        &About::default(),
+        |name| files_map.get(&name).cloned().ok_or("missing".into()),
+    )
+    .unwrap();
+    let list_to_app = the_list(&to_app_one);
+    assert!(list_to_app.to_app);
+    assert!(list_to_app.files.is_empty());
+    assert!(list_to_app.gone.is_empty());
+    assert_eq!(
+        list_to_app.air_assets.get("pictures/a.webp"),
+        Some(&asset(&pic_a))
+    );
+    assert!(
+        to_app_one.to_string().contains(&format!(
+            "back to the app, plus 1 picture on demand, {} bytes",
+            pic_a.len()
+        )),
+        "{to_app_one}"
+    );
+
+    // Merge non-conflicting `Build::insides` (`pictures/a.webp` in r1, `pictures/c.webp` in r2-inside).
+    let mut r2_extra = kept(2, &app, |it| {
+        it.features.insert(air_feature.clone(), Look::empty());
+        it.air_assets
+            .insert("pictures/a.webp".into(), asset(&pic_a));
+        it.air_assets
+            .insert("pictures/c.webp".into(), asset(&pic_c));
+    });
+    r2_extra.number = 2;
+    let r3_ota = kept(3, &app, |it| {
+        it.features.insert(air_feature.clone(), Look::empty());
+        it.air_assets
+            .insert("pictures/a.webp".into(), asset(&pic_b));
+    });
+    b1.insides = vec![2];
+    let past_merge = [past[0].clone(), r2_extra, r3_ota.clone()];
+    let hist3 = history(3, &[]);
+    let before_merge = Before {
+        past: &past_merge,
+        history: &hist3,
+        moved: &moved,
+    };
+    let merged = back_to_app(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before_merge,
+        NOW,
+        &About::default(),
+        |name| files_map.get(&name).cloned().ok_or("missing".into()),
+    )
+    .unwrap();
+    let merged_list = the_list(&merged);
+    assert_eq!(merged_list.air_assets.len(), 2);
+    assert_eq!(
+        merged_list.air_assets.get("pictures/a.webp"),
+        Some(&asset(&pic_a))
+    );
+    assert_eq!(
+        merged_list.air_assets.get("pictures/c.webp"),
+        Some(&asset(&pic_c))
+    );
+
+    // Conflicting picture under same path between `Build::insides` (r1 has pic_a, r2 has pic_b) stops before signing!
+    let past_conflict = [past[0].clone(), past[1].clone(), r3_ota];
+    let before_conflict = Before {
+        past: &past_conflict,
+        history: &hist3,
+        moved: &moved,
+    };
+    let conflict = back_to_app(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before_conflict,
+        NOW,
+        &About::default(),
+        |name| files_map.get(&name).cloned().ok_or("missing".into()),
+    )
+    .unwrap_err();
+    assert!(
+        conflict
+            .iter()
+            .any(|it| it.contains("pictures/a.webp") && it.contains("different pictures")),
+        "{conflict:?}"
+    );
 }

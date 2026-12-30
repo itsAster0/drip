@@ -244,7 +244,7 @@ impl App {
         all
     }
 
-    /// Named fonts, pictures and icons that do not exist in the app's folder.
+    /// Named fonts, pictures and icons that do not exist in the app's folder, plus `release/air_assets` checks.
     fn missing_assets(&self, app: &typed::App) -> Vec<Error> {
         let mut out = vec![];
         for used in drip_compiler::named_assets(app) {
@@ -261,6 +261,47 @@ impl App {
                     fix: Some(crate::assets::fix(&self.folder, &rel)),
                     ..Error::default()
                 });
+            }
+        }
+        match crate::assets::read_air_config(&self.folder) {
+            Ok(config) if !config.paths.is_empty() => {
+                if let Err(problems) = crate::assets::read_air_files(&self.folder, &config) {
+                    for message in problems {
+                        out.push(Error {
+                            code: "E002".into(),
+                            message,
+                            ..Error::default()
+                        });
+                    }
+                }
+                for used in drip_compiler::non_image_pictures(app) {
+                    if config.paths.contains(&used.path) {
+                        out.push(Error {
+                            code: "E002".into(),
+                            file: used.place.file,
+                            span: used.place.span,
+                            message: format!(
+                                "`{}` is in `release/air_assets`, so {} can't read it; only `image` on a screen loads pictures over the air",
+                                used.path, used.where_used
+                            ),
+                            fix: Some(format!(
+                                "take `{}` out of `release/air_assets` so it stays in the app",
+                                used.path
+                            )),
+                            ..Error::default()
+                        });
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(problems) => {
+                for message in problems {
+                    out.push(Error {
+                        code: "E002".into(),
+                        message,
+                        ..Error::default()
+                    });
+                }
             }
         }
         out
