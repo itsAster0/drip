@@ -72,7 +72,8 @@ the end, each a `u8` and its values:
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
 gets with `phone`.
-A box doesn't cut off its children unless its look says so. A scroll always does.
+A box doesn't cut off its children unless its look says so. A scroll always does. It shows no scroll bar. Only a field with several lines has Android's,
+while its text moves, because nothing else there says that there is more.
 
 **Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`, 3 is a place in the table from `paints` (only on box fill, pressed fill, and canvas figure fill or line).
 
