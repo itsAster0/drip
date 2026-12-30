@@ -760,7 +760,7 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
   2. Any new `saved` value added in preview 11 enters `release/sent` and would trigger "saved `foo` is gone" errors on `main`!
   - **Fix:** `drip preview` refuses any `saved` schema additions/changes or `gone` names unless `--allow-saved` is passed. After a preview ends,
     phones leave the preview channel on `410 Gone` and keep its code until their own channel has a higher release number. Pre-signed revert (`R_N`,
-    7-day grace window) waits for the owner's decision under item 3.
+    7-day grace window) comes with the second half of item 3.
 
 ---
 
@@ -1097,7 +1097,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [ ] 5. Patches, if the measurement says so
 - [ ] 6. Previews that end, and groups
   - Done: `preview <slug>` in signed slips and `.about` with isolation from `History::good`, `runs()`, `plan`, `back`, `back_to_app`, `--diff`, `--inside`, rollbacks and other channels; `preview/<slug>` channels (`--ttl` 1h to 90d, max 50 active, `410 Gone` on expiry, `prune` of ended previews), `drip preview` with saved-value guard (`--allow-saved`), landing page (`/<app>/preview/<slug>`, `<app-id>://preview/<slug>`), plain-Rust Version 1–6 QR encoder, dashboard preview management (end/extend), `Updates.join("preview/..")` with `410 Gone` return to `main`, and local `Updates.group()` / `Updates.set_group(..)` with `--for "group .."`; unit, integration and emulator tests, and docs.
-  - Waits for the owner's decision: pre-signed revert (`R_N` served for 7 days after a preview ends, waiting on the item 3 revert decision).
+  - Comes with the second half of item 3: a pre-signed revert (`R_N`), served for 7 days after a preview ends.
 - [x] 7. `prune`, `--diff`, and phones for each release
 - [ ] 8. Pictures that come when they are needed
 
@@ -1111,7 +1111,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - **`Updates.set_group(..)` and `Updates.group()`**, as `join` and `channel`.
 - **`release/air_assets`** is a file, as `release/gone` is. No new syntax.
 - **A preview can't change saved values** unless `--allow-saved` says so. After a preview ends, phones leave it on `410 Gone` and keep its code
-  until their own channel has a higher number; a 7-day pre-signed revert waits for the owner's decision under item 3.
+  until their own channel has a higher number; a pre-signed revert, served for 7 days, comes with the second half of item 3.
 - **Patches begin with a measurement** on real changes of `samples/weather`. They are only built when they are at most 60% of the packed file.
 
 ## For the owner
