@@ -1,15 +1,14 @@
 # Better updates over the air
 
 A plan for eight improvements to [releases over the air](release.md) and [the release server](server.md), checked against today's code, followed by
-four shorter sketches (`C`, `A`, `B`, `D`), the build order, and open decisions for the owner.
+four shorter sketches (`C`, `A`, `B`, `D`), the build order, what is decided, and what the owner has to decide.
 
 ## Rules for all of it
 
 - **No crates from outside** in `drip-engine`, `drip-android`, `drip-release`, `drip-server` or `drip` without the owner's yes. `./check` enforces
   this for every crate except `drip`.
 - **The engine stays small.** No signing key ever touches a server. Nothing in update requests lets a phone be recognised or tracked.
-- **No new syntax in the language.** Where a choice could use new syntax, a file or built-in effect alternative is given and the syntax choice sits
-  under [For the owner](#for-the-owner).
+- **No new syntax in the language.** Where a choice could use new syntax, the plan takes a file or a built-in effect.
 - **Nothing has shipped, so old wire and disk forms are replaced cleanly** across `drip-code`, `drip-engine`, `drip-release`, `drip-server`, `drip`
   and Android in the same commit, with no legacy decoders kept.
 - **The proof in `model/` and the bytecode check stay true.** Every item below states whether it touches `model/` or `drip-code`.
@@ -52,8 +51,8 @@ to a hard time limit.
     `tried` without reaching `shown`, safety cap `MAX_UNCONFIRMED = 8` even when exit reason is `Clean` or `Unknown`).
 - **JNI start input** (`crates/drip-android/src/lib.rs:124`, `android/engine/Updates.kt:86`):
   - Pass `pid: u32` and `last_exit: u8` (`0 = Unknown` on API 26–29 or missing history, `1 = Clean`, `2 = Crash` for `REASON_CRASH`,
-    `REASON_CRASH_NATIVE`, `REASON_ANR`) from Kotlin to `Releases::start_for` by reading the `pid` at offset 5..9 of `releases/run` before Rust locks
-    it and querying `ActivityManager.getHistoricalProcessExitReasons(packageName, oldPid, 1)` on API 30+.
+    `REASON_CRASH_NATIVE`, `REASON_ANR`, `REASON_INITIALIZATION_FAILURE`) from Kotlin to `Releases::start_for` by reading the `pid` at offset
+    5..9 of `releases/run` before Rust locks it and querying `ActivityManager.getHistoricalProcessExitReasons(packageName, oldPid, 1)` on API 30+.
 - **Engine fatal hook**: when `engine::run` returns `Err` (`crates/drip-android/src/engine.rs:496`) or `app.done` closes with `Step::Nothing`,
   `Running::failed()` sets `engine_fatal = 1` in `releases/run` before returning to `Engine.kt`.
 - **Optional `Updates.ready()`** (in `crates/drip-compiler/src/language.drip:1670-1697`, no new syntax):
@@ -142,7 +141,7 @@ to a hard time limit.
 - **Timeout behavior of `Updates.ready()`:** Fail-open (promote after `ready_wait` if no bug) protects offline users from rolling back a healthy app,
   but lets a release deadlocked on a spinner pass as good. Fail-closed (rollback on timeout) catches deadlocked spinners, but rolls back healthy
   updates whenever a user opens the app offline if the developer tied `Updates.ready()` to a network call. Because a deadlocked spinner is less
-  common than opening an app offline, fail-open + immediate fail on any script bug is safer; the owner should confirm.
+  common than opening an app offline, fail-open + immediate fail on any script bug is safer.
 - **`REASON_ANR` false positives:** Low-end phones can ANR once under heavy background load. Five consecutive crashes (not five total) avoids false
   rollbacks, and resetting the streak on any clean exit keeps it strict.
 
@@ -185,7 +184,7 @@ parsing and zero ECDSA signature checks.
     equal, reply `HTTP/1.1 304 Not Modified\r\nETag: "..."\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n` with empty body.
   - Phone cache file `releases/etags` (beside `state`, added to `needed` in `store.rs:597` `remove_litter()`):
     - Magic `DETG` (4 B), `version: u8 = 1`, `context_hash: [u8; 32]` (SHA-256 of `(running_id, ready_id, key.turn, facts_lines)`), `count: u8`
-      (<= 8), entries: `path_len: u16`, `path`, `etag_len: u8` (1..=128), `etag` (printable ASCII, no control chars), trailing `sha256` (32 B).
+      (<= 8), entries: `path_len: u16`, `path`, `etag_len: u8` (1..=128), `etag` (32 or 64 hex letters), trailing `sha256` (32 B).
     - **Rule:** store an `ETag` for a `.list` or `.next` path **only** when that response reached a settled no-download decision (`Here`, `Older`,
       `Failed`, or excluded by rule/share) and `coming` is `None`. Never store an `ETag` for a release whose download broke off mid-file.
     - Whenever `context_hash` changes (language, group, new release installed/ready/failed, new APK, new key turn), drop stale entries automatically.
@@ -213,8 +212,11 @@ parsing and zero ECDSA signature checks.
 
 - **Zip bomb / double-gzip on `.gz`:** `Server.kt` caps unpacked reads at `want.most` (`file.size` from the signed `List`) and refuses
   `Content-Encoding: gzip` on a `.gz` URL. Plain bytes must match the signed SHA-256.
-- **ETag privacy note:** A hostile server or proxy could serve a distinct `ETag` per phone to recognize it on the next poll. `drip-server` always
-  emits the content SHA-256; for untrusted CDNs, `releases/etags` is cleared on channel change and capped at 128 ASCII bytes (see Doubts).
+- **No `ETag` of the server's own choosing.** It would be a cookie: a server could give each phone another one and know it again. So the phone only
+  keeps an `ETag` that is the SHA-256 or the MD5 of the bytes that came with it, without a `W/` or quotes. `drip-server` sends the first, S3 and R2
+  send
+  the second for a file that was put there in one piece. `Server.kt` works both out with `MessageDigest`. Any other `ETag` is dropped, and the next
+  look fetches the list again. A test sends one of another form and looks that nothing of it comes back (hostile).
 - **What is replaced:** `crates/drip-server/src/pack.rs` RAM cache is replaced by pre-packed `.gz` in the store; `Updates.came(.., there: Boolean)`
   is replaced by `came(.., status: Int, etag: ByteBuffer)`.
 - **`model/` and `drip-code`:** untouched.
@@ -244,10 +246,6 @@ parsing and zero ECDSA signature checks.
 
 ### Doubts
 
-- **ETag tracking by a hostile origin/CDN:** HTTP `If-None-Match` inherently echoes back a server-chosen token. Against a compromised CDN, the only
-  zero-tracking defense is requiring `ETag == "\"<sha256(body)>\""` on the phone (rejecting any ETag that does not equal the SHA-256 of the bytes
-  just received!). **That actually works for `drip-server`**, and only fails for raw S3 buckets (which emit MD5 ETags). Worth deciding under For the
-  owner: enforce `ETag == sha256(body)` or accept S3 MD5 ETags too?
 - **Extra 404 on old servers for `.gz`:** If a phone asks `files/<sha>.gz` first against a plain folder that wasn't packed, it pays one 404 before
   falling back to `files/<sha>`. Since nothing has shipped and both `drip release` and `drip-server` write `.gz`, every real deployment has `.gz`.
 
@@ -290,12 +288,15 @@ giving a key to the server.
       same rule as `back.rs:258`).
     - Records `back to 0` (meaning `inside`) in `sent/<n>.about` and `Slip` (`back to app`).
   - `drip release app.drip AndroidManifest.xml --send [--revert-to-app | --no-revert]`:
-    - By default with `--send` (or opt-in `--with-revert`, see For the owner), for each `Way::Air` group at release `N`, signs a second list `R_N`
+    - By default with `--send` ([when the owner says yes](#for-the-owner)), for each `Way::Air` group at release `N`, signs a second list `R_N`
       with `number = N`, `revert_from = N`, `made_for = short_name`, `key = current`, and either the code of `N-1` (what that build ran before `N`,
       checked with `back::unread`) or `to_app = true` (if no previous OTA release exists or `--revert-to-app` is passed).
     - `Slip` gains optional lines `revert <list-sha> <signed-sha>` (one per build group). `drip_release::take()` checks: signed by `Signer::First`,
       `list.revert_from == slip.number`, `list.number == slip.number`, `list.made_for` matches an `air` group of the same slip, `list.files` are
       either empty (`to_app = true`) or already present on the server (`N-1`'s modules), and `saved_changes` passes against release `N`.
+  - When the code to go back to can't read what `N` saves, no `R_N` is signed. The release goes out all the same, and `drip release` says that this
+    one
+    can't be taken back by a server, and why.
 - **Server activation (`drip-server`):**
   - `Landed` stores `revert: Vec<Air>` (the pre-signed revert papers, never a key).
   - New `Change::Revert { channel: String, release: u64 }` (from dashboard button "Bring back phones on release N", `drip channel <ch> --revert`, or
@@ -377,9 +378,7 @@ giving a key to the server.
   ("only pauses rollout"). Letting `--stop-bad` publish `R_10` automatically breaks that guarantee: 5 forged requests could permanently fail release
   10 on every phone that received it. Recommendation: `--stop-bad` pauses only; add explicit `--revert-bad` (off by default) and a dashboard button
   "Bring back phones on release N" behind login + confirmation.
-- **Pre-signing cost with hardware keys (item 4):** Signing an extra revert list per build group at every `drip release --send` doubles the number
-  of signatures (e.g. extra YubiKey touches). Making pre-signed revert a flag (`--with-revert`) or default-on only with non-interactive signers keeps
-  hardware-key ergonomics sane.
+- **Touches of a key on a stick (item 4):** one more signature for each build at every release. `--no-revert` leaves it out.
 
 ---
 
@@ -434,6 +433,7 @@ date so phones can tell "quiet month" from "blocked network".
   - Reads the latest sent list per active build group from `release/sent` (does **not** recompile scripts, just like `drip rollback`), keeps the exact
     same `files`, `features`, `saved`, `gone`, `hosts`, `exports`, `important_at`, `urgent_at`, and `notes`, sets `number = last + 1` and
     `made_at = now()`, signs, and writes/sends.
+  - A phone that runs the same files, saved values, hosts and exports only takes the new date and number. It asks for no restart and shows nothing.
   - Records `refresh of <base_code_number>` in `sent/<n>.about` and `Slip` (`refresh of <n>`), so `History::code_of()` (`back.rs:45`) maps it to
     `<base>` and `@-1` skips refreshes just like rollbacks.
   - On phones already running `<base>`: `Releases::take` (`store.rs:436`) sees every module hash is already on disk -> 0 bytes of modules downloaded;
@@ -457,6 +457,8 @@ date so phones can tell "quiet month" from "blocked network".
 
 ### What is replaced, and `model/` impact
 
+- **Keys that exist stay as they are and go on working.** `drip keys --protect` puts a passphrase on them: it writes the new file beside the old one,
+  signs and checks something with it, and only then replaces it. The key itself doesn't change, so no phone notices.
 - Replaces unencrypted `Keys::make()` default in `crates/drip-release/src/sign.rs`. Old `Keys::signed` takes a `Signer` config (external command or
   local PEM + passphrase provider).
 - `model/` and `drip-code`: **untouched**.
@@ -487,10 +489,6 @@ date so phones can tell "quiet month" from "blocked network".
 - **Passphrase prompting without a crate:** Reading a passphrase once via `stty -echo` on `/dev/tty` works on Unix/macOS, not Windows (Drip targets
   macOS/Linux today). Passing `-pass stdin` requires writing the public payload (list/slip, not secret) to a `0700` temp file; that's safe because
   the payload isn't secret and `verify()` already does this (`sign.rs:164`).
-- **`--refresh` increments the release number:** Every periodic refresh (e.g. weekly) bumps `number` and `version` (`42.3 -> 42.4`) even when no code
-  changed, and causes every phone to restart into "release 42.4" once. If `Download` sees a `refresh` where `list.files == running.files` (and same
-  `saved`/`hosts`/`exports`), updating `state.seen` directly without forcing a `Ready` restart banner (`Weight::Usual`) avoids user-visible churn
-  while still proving liveness.
 
 ---
 
@@ -647,7 +645,7 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
 - **Local `group` (`Updates.set_group` + `--for "group ..."`):**
   - `language.drip:1680-1697` (`effect Updates`, no new syntax):
     - `group() -> text?` — returns current local group (`nil` if none).
-    - `set_group(name: text?) -> nil` (Drip has no arity overloading, so `group` + `set_group` mirrors `channel` + `join`; see For the owner).
+    - `set_group(name: text?) -> nil` (Drip has no arity overloading, so `group` + `set_group` mirrors `channel` + `join`).
   - Name rule: `[a-z0-9][a-z0-9-]{0,29}`, case-insensitive normalized to lowercase; invalid name is ignored and logged to `told`.
   - Storage: `noBackupFilesDir/releases.group` (`AtomicFile` in `Channels.kt`, persisted only at `settles()` after `shown()`, just like
     `releases.channel`!).
@@ -752,6 +750,8 @@ server-rendered HTML.
   - **What may be deleted:**
     - `files/<sha256>` and `files/<sha256>.gz` NOT in the pin set AND whose `modified` age is `>= max(D, 1h)` (the 1-hour floor guarantees an
       in-flight `drip release --send` uploading parts before its slip lands is never deleted!).
+    - A release that needs a file which is already there gives it a new date (a folder sets the time, a bucket gets it again). Otherwise `prune` could
+      delete an old file between the look for it and the slip. Hostile test: `prune_spares_an_old_file_that_a_release_needs_again`.
     - `patches/<from>/<to>` (and `.gz`) where `<to>` is not among the newest `N` releases or either `<from>`/`<to>` is unpinned, and age `>= 1h`.
   - **Never deleted:** `apps/<id>/log/*`, `apps/<id>/state`, `apps/<id>/papers/*`, `sessions/*`, `counts/*`, `damaged/*`.
   - **Coordination with `drip sync` (`crates/drip/src/sync.rs:127-200`):**
@@ -840,8 +840,7 @@ never get hashed at startup. App fonts, UI icons and sounds always stay inside t
 ### Exact bytes, fields and commands
 
 - **Opt-in without new language syntax:**
-  - New file `release/air_assets` (beside `release/gone` and `release/settings`, tracked in git; see [For the owner](#for-the-owner) for the
-    alternative `app.drip` setting):
+  - New file `release/air_assets` (beside `release/gone` and `release/settings`, tracked in git):
     ```text
     limit 16 MB
     pictures/hero.webp
@@ -926,9 +925,9 @@ never get hashed at startup. App fonts, UI icons and sounds always stay inside t
 
 ### Doubts
 
-- **Offline blanks after an update:** Because `air_assets` are not downloaded eagerly with the update, a user who updates on Wi-Fi and later opens a
-  screen offline sees blank placeholders for any new `air_assets` picture not yet visited. An optional `Updates.prefetch_assets()` or keeping
-  critical onboarding art in the APK is needed to avoid surprise blanks.
+- **Blank pictures without a network.** So after `shown()` the phone fetches those that are missing, one after another, while the network costs
+  nothing.
+  A screen that needs one earlier still asks for it at once. What must always be there stays in the APK.
 - **Overlap with `plugins/pictures.drip`:** Apps can already fetch large media over HTTP with the `pictures` plugin. `air_assets` is only worth the
   engine surface if apps actually want release-pinned, signed, rollback-safe large illustrations rather than normal CDN URLs.
 
@@ -1019,8 +1018,9 @@ Structured in four phases so at most **two people** work in parallel without tou
 - **Phase 1 (disjoint tracks):**
   - *Track A — Item 1 (crash reasons, late rollback, `Updates.ready()`):* `drip-engine/release/{state,store}.rs`, `drip-android/src/`,
     `android/engine/{Engine,Updates}.kt`, `plugins/counts_android/`, `drip-server/src/counts*`.
-  - *Track B — Item 4 (`DRIP_SIGN_CMD`, encrypted PEM default, `--refresh`):* `drip-release/src/{sign,slip,back,lib}.rs`,
-    `drip/src/{cli,release,rollback,server,send}.rs`. (Land `counts` server wire before Track B edits `drip-server/state.rs` for `refresh of`.)
+  - *Track B — Item 7 (`drip-server prune`, `drip release --diff`, per-release counts):*
+    `drip-server/{main,store,bucket,counts/report,dashboard/counts}.rs`, `drip/src/{release,sync}.rs`. The page with counts
+    comes last, on top of what item 1 changes in `counts`.
 - **Phase 2 (`DREL` v4 lands once, then server/transport in parallel):**
   - *Track A — Item 3 (`--to-app` and pre-signed revert):* `drip-engine/release/{list,store}.rs`, `drip-release/{back,slip}.rs`, `drip/rollback.rs`,
     `drip-server/{state,guard,dashboard}.rs`.
@@ -1029,57 +1029,46 @@ Structured in four phases so at most **two people** work in parallel without tou
 - **Phase 3 (disjoint tracks):**
   - *Track A — Item 6 (`preview/<name> --ttl`, `drip preview` + QR, local `group`):* `rule.rs`, `Channels.kt`,
     `drip-server/{state,keeper,words}.rs`, `drip/src/{cli,channel,qr}.rs`.
-  - *Track B — Item 7 (`drip-server prune`, `drip release --diff`, per-release counts):*
-    `drip-server/{main,store,bucket,counts/report,dashboard/counts}.rs`, `drip/src/{release,sync}.rs`.
+  - *Track B — Item 4 (`DRIP_SIGN_CMD`, encrypted PEM default, `--refresh`):* `drip-release/src/{sign,slip,back,lib}.rs`,
+    `drip/src/{cli,release,rollback,server,send}.rs`. Not before the owner said yes.
 - **Phase 4 (disjoint tracks):**
   - *Track A — Item 8 (`air_assets` on demand):* reuses `DREL` v4 and `prune`'s pin set; `ImagePart.kt`, `AirAssets.kt`,
     `drip/src/{assets,built}.rs`.
   - *Track B — Item 5 (`patches/<from>/<to>`):* measure compression first on `samples/*`; `patch.rs`, `download.rs`, `drip-server/keeper.rs`.
 
-After phase 4, revisit `C`, `D`, `A`, `B` in that order only if real apps hit those limits (`C` and `D` help every real app; `A` and `B` wait until
-apps outgrow `if has` and 124 kB modules).
+After phase 4 come `C`, `A`, `B` and `D`, in that order.
+
+- [ ] 1. Crashes told apart, and a rollback after the first 10 seconds
+- [ ] 2. Packed files that lie ready, and an answer that nothing changed
+- [ ] 3. Back to the version in the app, and a way back signed in advance
+- [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
+- [ ] 5. Patches, if the measurement says so
+- [ ] 6. Previews that end, and groups
+- [ ] 7. `prune`, `--diff`, and phones for each release
+- [ ] 8. Pictures that come when they are needed
 
 ---
 
+## Decided while planning
+
+- **`Updates.ready()` that never comes** lets the release pass after `ready_wait`, unless a script failed. Otherwise a phone without a network would
+  throw
+  away a good release.
+- **`Updates.set_group(..)` and `Updates.group()`**, as `join` and `channel`.
+- **`release/air_assets`** is a file, as `release/gone` is. No new syntax.
+- **A preview can't change saved values** unless `--allow-saved` says so, and phones come back to `main` for 7 more days after it ended.
+- **Patches begin with a measurement** on real changes of `samples/weather`. They are only built when they are at most 60% of the packed file.
+
 ## For the owner
 
-Decisions only the owner should make, with advice on each — above all each new step in how keys are handled.
+Each new step in how keys are handled needs a yes before it's built, and so does what a server may do by itself.
 
-1. **Key generation default (Item 4).** Encrypt `.keys/release.pem` and `.keys/second.pem` with a PKCS#8 passphrase by default (`--no-passphrase`
-   opt-in), vs keep unencrypted PEM and rely on `DRIP_SIGN_CMD`.
-   *Advice:* **Encrypt by default** and always write `.keys/release.der` so `--try` and `drip built` need no passphrase. Plain keys on developer
-   laptops are the single biggest theft risk today.
-2. **External signer protocol & second key (Item 4).** Raw stdin + `DRIP_SIGN_SHA256` env var (`DRIP_SIGN_CMD`), and whether `DRIP_SIGN_SECOND_CMD`
-   is also supported for offline HSM/YubiKey second keys.
-   *Advice:* **Support both `DRIP_SIGN_CMD` and `DRIP_SIGN_SECOND_CMD`** with `DRIP_SIGN_SHA256` in env (needed for AWS/GCP KMS > 4 KB lists) and
-   mandatory post-sign `verify` against `.keys/*.der`.
-3. **Auto-revert on `--stop-bad` (Item 3).** Let `--stop-bad` automatically publish pre-signed `R_N`, vs require a separate `--revert-bad` flag or a
-   human dashboard click.
-   *Advice:* **Keep `--stop-bad` pause-only by default; add opt-in `--revert-bad`** plus a dashboard button. `counts` is unauthenticated, so
-   auto-revert lets 5 forged posts permanently mark release `N` failed on phones.
-4. **Pre-signed revert at `drip release --send` (Item 3).** Sign `R_N` by default on every `--send`, vs opt-in `--with-revert`.
-   *Advice:* **Default on for local/KMS signers, `--no-revert` to skip** (or opt-in when `DRIP_SIGN_CMD` is interactive like a YubiKey so developers
-   don't double-tap on every release).
-5. **`Updates.ready()` timeout behavior (Item 1).** Fail-open (promote at `ready_wait` if no bug/crash) vs fail-closed (treat timeout as failed try).
-   *Advice:* **Fail-open at `ready_wait` (15 s default, 30 s cap), fail-closed on any script bug or crash.** Prevents offline users from rolling back
-   healthy apps that wait on network before calling `ready()`.
-6. **ETag privacy vs S3 compatibility (Item 2).** Accept any quoted ETag (works with S3 MD5 ETags, theoretical proxy tracking) vs require
-   `ETag == sha256(body)` (zero tracking, breaks raw S3 304).
-   *Advice:* **Accept quoted ETags (<= 128 ASCII chars)** and clear on channel change. Raw S3 buckets are a stated goal of item 2, and a hostile
-   server already sees IP and timing.
-7. **Abandoned preview releases & `saved` (Item 6).** Forbid new/changed `saved` values in `drip preview` by default (with `--allow-saved`), and
-   serve pre-signed `R_N` for 7 days on TTL expiry.
-   *Advice:* **Yes to both.** Without this, an abandoned PR preview pollutes `release/sent` `saved` checks forever and strands testers on a higher
-   release number until `main` passes it.
-8. **Effect names for local `group` (Item 6).** `Updates.group() -> text?` + `Updates.set_group(name: text?) -> nil`, vs
-   `Updates.group(name: text?) -> nil` + `Updates.current_group() -> text?`.
-   *Advice:* **`Updates.group() -> text?` and `Updates.set_group(name: text?) -> nil`** — matches `Updates.channel() -> text?` and
-   `Updates.join(channel: text?)` without overloading.
-9. **Whether `air_assets` uses a file or `app.drip` syntax (Item 8).** Plain `release/air_assets` file (no new language syntax) vs
-   `air_assets { ... }` block in `app.drip` (new syntax).
-   *Advice:* **Start with `release/air_assets`** (mirrors `release/gone` and `release/settings`, zero parser/compiler syntax). Only add `app.drip`
-   syntax if `drip check` needs IDE autocomplete for it.
-10. **Keep Item 5 (`patches/`) gated on real measurements.** Build immediately vs prototype `patch.rs` and keep only if
-    `gzip(patch) <= 0.6 * gzip(whole)` on real edits.
-    *Advice:* **Measure first** on `samples/weather` (124 kB) and Mate. If constant-pool shifts make plain copy/insert patches barely smaller than
-    `.gz`, skip item 5 until apps get larger.
+1. **A passphrase on new signing keys**, with `--no-passphrase` for whoever doesn't want one. Keys that exist go on working, and `drip keys --protect`
+   adds one. *Advice:* yes. A copied folder is enough to sign today.
+2. **Signing by a command of your own** (`DRIP_SIGN_CMD`, and `DRIP_SIGN_SECOND_CMD` for the second key), for a cloud service or a key on a stick.
+   `drip` checks every signature before it goes anywhere. *Advice:* yes to both.
+3. **A way back that is signed in advance** with every `drip release --send` (`--no-revert` leaves it out). Whoever controls the server could then
+   bring phones from this release back to the one before, and nothing else. *Advice:* yes, on by default, and off for a key that wants a touch each
+   time.
+4. **Who may use it.** *Advice:* a button on the dashboard. `--stop-bad` goes on only pausing, and `--revert-bad` has to be turned on, because
+   anybody can send false counts, and a phone never takes a release again that was taken back.
