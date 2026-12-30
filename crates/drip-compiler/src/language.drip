@@ -2079,12 +2079,24 @@ pub enum PathStep {
   Curve(x1: num, y1: num, x2: num, y2: num, x: num, y: num)
   Close
 }
+/// How another path is combined with the path so far in `joined`.
+pub enum PathOp {
+  /// Union: everything in either path.
+  And(steps: [PathStep])
+  /// Difference: everything in the path so far that isn't in `steps`.
+  Without(steps: [PathStep])
+  /// Intersection: only what is in both paths.
+  Common(steps: [PathStep])
+  /// Exclusive or: what is in one path or the other, not both.
+  Either(steps: [PathStep])
+}
 enum FigureForm {
   Line(x1: num, y1: num, x2: num, y2: num)
   Rect(x: num, y: num, width: num, height: num, corner: num)
   Circle(x: num, y: num, radius: num)
   Arc(x: num, y: num, radius: num, from: num, by: num)
   Path(steps: [PathStep]?)
+  Joined(first: [PathStep]?)
 }
 /// A colour, gradient or shader for a box `fill` or a `canvas` figure's `fill` or `line`.
 /// A plain `Color` (including theme colours such as `.accent`) fits wherever a `Brush` is wanted.
@@ -2114,8 +2126,8 @@ pub fn gradient_arc(
 ) -> Brush {
   Brush.Sweep(x, y, from, by, colors, stops)
 }
-/// Something drawn on a `canvas`, made with `line`, `rect`, `circle`, `arc` or `path`.
-pub type Figure { form: FigureForm, fill: Brush?, line: Brush?, stroke: num, round: bool, dash: [num]? }
+/// Something drawn on a `canvas`, made with `line`, `rect`, `circle`, `arc`, `path` or `joined`.
+pub type Figure { form: FigureForm, fill: Brush?, line: Brush?, stroke: num, round: bool, dash: [num]?, ops: [PathOp]? = nil }
 /// A straight line on a `canvas`.
 pub fn line(
   x1: num
@@ -2182,6 +2194,19 @@ pub fn path(
   dash: [num]? = nil
 ) -> Figure {
   Figure { form: .Path(steps), fill, line, stroke, round, dash }
+}
+/// Combines `first` with each path in `ops` from left to right (`.And`, `.Without`, `.Common`, `.Either`) on a `canvas`.
+/// At most 64 operations per figure. Give `fill`, `line`, or both.
+pub fn joined(
+  first: [PathStep]
+  ops: [PathOp]
+  fill: Brush? = nil
+  line: Brush? = nil
+  stroke: num = 1
+  round: bool = false
+  dash: [num]? = nil
+) -> Figure {
+  Figure { form: .Joined(first), fill, line, stroke, round, dash, ops }
 }
 type SvgNum { value: num, end: int }
 type SvgFlag { on: bool, end: int }
@@ -2540,6 +2565,20 @@ fn figures_steps(all: [Figure]) -> bool {
   for one in all {
     match one.form {
       .Path(steps) => if let list = steps { total += list.len }
+      .Joined(first) => {
+        if let list = first { total += list.len }
+        if let ops = one.ops {
+          if ops.len > 64 { return false }
+          for op in ops {
+            total += match op {
+              .And(s) => s.len
+              .Without(s) => s.len
+              .Common(s) => s.len
+              .Either(s) => s.len
+            }
+          }
+        }
+      }
       _ => {}
     }
   }

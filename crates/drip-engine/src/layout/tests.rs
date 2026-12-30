@@ -3922,6 +3922,99 @@ fn canvas_gradients_dashes_and_border_dash_round_trip_and_validate() {
 }
 
 #[test]
+fn joined_wire_roundtrip_and_limits() {
+    use super::wire::{Form, JoinOp, Shape, Step};
+
+    let mut tree = window(200, 200);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+
+    let first = vec![
+        Step::Move([0.0, 0.0]),
+        Step::Line([40.0, 0.0]),
+        Step::Line([40.0, 40.0]),
+        Step::Close,
+    ];
+    let second = vec![
+        Step::Move([20.0, 20.0]),
+        Step::Line([60.0, 20.0]),
+        Step::Line([60.0, 60.0]),
+        Step::Close,
+    ];
+    let shape = Shape {
+        form: Form::Joined {
+            first: first.clone(),
+            ops: vec![
+                (JoinOp::And, second.clone()),
+                (JoinOp::Without, second.clone()),
+                (JoinOp::Common, second.clone()),
+                (JoinOp::Either, second.clone()),
+            ],
+        },
+        fill: Color::Is(0xff11_2233),
+        line: Color::None,
+        width: 0.0,
+        round: false,
+        fill_gradient: Gradient::None,
+        line_gradient: Gradient::None,
+        dash: Dash::default(),
+    };
+    let canvas_id = put_leaf(
+        &mut tree,
+        WINDOW,
+        Content::Canvas(vec![shape.clone()]),
+        Values::default(),
+    );
+    let bytes = tree.present(ruler).unwrap();
+    screen.apply(&bytes).unwrap();
+    let Content::Canvas(got) = screen.nodes[&canvas_id].content.as_ref().unwrap() else {
+        panic!("expected canvas");
+    };
+    assert_eq!(got, &[shape]);
+
+    let make_bad = |payload: &[u8]| {
+        let mut buf = vec![1, change::CANVAS];
+        canvas_id.put(&mut buf);
+        1u32.put(&mut buf);
+        5u8.put(&mut buf);
+        buf.extend_from_slice(payload);
+        Color::Is(0xff00_0000).put(&mut buf);
+        Color::None.put(&mut buf);
+        0.0f32.put(&mut buf);
+        false.put(&mut buf);
+        0u8.put(&mut buf);
+        0u8.put(&mut buf);
+        0u8.put(&mut buf);
+        buf
+    };
+
+    // 0 operations refused
+    let mut zero_ops = Vec::new();
+    first.put(&mut zero_ops);
+    0u8.put(&mut zero_ops);
+    assert!(screen.apply(&make_bad(&zero_ops)).is_err());
+
+    // 65 operations refused
+    let mut too_many_ops = Vec::new();
+    first.put(&mut too_many_ops);
+    65u8.put(&mut too_many_ops);
+    assert!(screen.apply(&make_bad(&too_many_ops)).is_err());
+
+    // Unknown op kind 4 refused
+    let mut bad_op = Vec::new();
+    first.put(&mut bad_op);
+    1u8.put(&mut bad_op);
+    4u8.put(&mut bad_op);
+    second.put(&mut bad_op);
+    assert!(screen.apply(&make_bad(&bad_op)).is_err());
+
+    // Step count > 50,000 refused
+    let mut too_many_steps = Vec::new();
+    50_001u32.put(&mut too_many_steps);
+    assert!(screen.apply(&make_bad(&too_many_steps)).is_err());
+}
+
+#[test]
 fn shaders_and_paints_wire_roundtrip_and_validation() {
     use super::wire::{ShaderFill, ShaderTrack, ShaderUniform};
 

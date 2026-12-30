@@ -53,7 +53,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 
 ## D. Drawing and pictures
 
-- [ ] **`joined(first, [.And(b), .Without(c), .Common(d), .Either(e)], fill: ..)`** on a `canvas`: paths put together, from the left to the right.
+- [x] **`joined(first, [.And(b), .Without(c), .Common(d), .Either(e)], fill: ..)`** on a `canvas`: paths put together, from the left to the right.
 - [x] **`svg_path("M4 4h16v16z")`** gives the steps of a path. A text that is written out is worked out when the app is built, and a wrong one is a mistake there.
 - [ ] **`effects: [.Blur(8), .Colors(grey(1)), .Shader(ripple(..))]`** in a look, for a box with all that is in it, one after the other. Before Android 12 a blur isn't drawn and colours still are.
   Before Android 13 a shader isn't either.

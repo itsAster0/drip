@@ -86,8 +86,8 @@ The first style is for an empty text.
 **Style**: font text (empty is the phone's own), size `f32`, weight `u16`, slanted `bool`, line height `f32` (0 is the font's
 own), space between letters `f32`, colour, colour behind the letters, bits `u8` (1 underline, 2 strike through, 4 digits of the same width).
 
-**Shape**: 1 line (4 × `f32`), 2 rectangle (4 × `f32`, corner `f32`), 3 circle (3 × `f32`), 4 path (a count `u32` of steps: 0 move
-2 × `f32`, 1 line 2, 2 curve 6, 3 close). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`,
+**Shape**: 1 line (4 × `f32`), 2 rectangle (4 × `f32`, corner `f32`), 3 circle (3 × `f32`), 4 path (a count `u32` of up to 50,000 steps: 0 move
+2 × `f32`, 1 line 2, 2 curve 6, 3 close), 5 joined (a first path as in 4, a count `u8` of 1 to 64 operations, and each an op `u8` — 0 union, 1 difference, 2 intersection, 3 xor — followed by its path; total steps at most 50,000; if `Path.op` returns false, the first path is drawn). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`,
 round ends `bool`, optional fill gradient, optional line gradient, and dashes: a count `u8` (0 for solid, or an even number from 2 to
 32) followed by that many non-negative lengths `f32` in pixels (at most 100,000, sum > 0). A gradient starts with its kind `u8`: 0 is
 none, 1 linear (`x1, y1, x2, y2` `f32`), 2 radial (`cx, cy` `f32`, `radius` `f32` in 0.001..100,000), 3 sweep (`cx, cy` `f32`, `from`

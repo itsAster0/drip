@@ -283,6 +283,8 @@ things! {
     /// The word that an app made, its own name, and the start that runs it.
     word "word" { WORD 0, "" Text; NAME 1, "" Text; START 2, "" Start; }
     word_field "word.field" { NAME 0, "" Text; VALUE 1, "" Any; }
+    /// A `canvas` uses `joined` paths.
+    joined "draw.joined" {}
 }
 
 /// When a part of a look counts, by the number of its bit.

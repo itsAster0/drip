@@ -25,8 +25,8 @@ pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, Count, Dash, DragState, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
-    InputKind, Look, Mistake, Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill,
-    ShaderTrack, ShaderUniform, Shape, Step, Stop, Style, TextAlign, Window,
+    InputKind, JoinOp, Look, Mistake, Motion, Paragraph, Piece, Pressed, Purpose, Role, Says,
+    ShaderFill, ShaderTrack, ShaderUniform, Shape, Step, Stop, Style, TextAlign, Window,
 };
 pub(crate) use write::only_longest_rising;
 

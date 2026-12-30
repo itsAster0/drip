@@ -113,6 +113,9 @@ impl<'t> Lower<'t> {
         {
             return self.lower_svg_path(words);
         }
+        if self.is_language(id, "joined") {
+            self.used_joined = true;
+        }
         if let Some((func, from, result)) = self.plain_call(call) {
             return (self.call_function(func, from, &result), result);
         }

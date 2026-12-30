@@ -783,6 +783,41 @@ impl Wire for Paragraph {
     }
 }
 
+/// Maximum boolean path operations in one `joined` shape, and maximum path steps in one shape.
+pub const MOST_JOINED: usize = 64;
+pub const MOST_PATH_STEPS: usize = 50_000;
+
+/// Boolean path operation in [`Form::Joined`], applied from left to right.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum JoinOp {
+    And,
+    Without,
+    Common,
+    Either,
+}
+
+impl Wire for JoinOp {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            JoinOp::And => 0u8,
+            JoinOp::Without => 1u8,
+            JoinOp::Common => 2u8,
+            JoinOp::Either => 3u8,
+        }
+        .put(out);
+    }
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        Ok(match u8::get(r)? {
+            0 => JoinOp::And,
+            1 => JoinOp::Without,
+            2 => JoinOp::Common,
+            3 => JoinOp::Either,
+            _ => return r.wrong(at, "an unknown path operation"),
+        })
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Form {
     Line([f32; 4]),
@@ -790,6 +825,23 @@ pub enum Form {
     Rectangle([f32; 5]),
     Circle([f32; 3]),
     Path(Vec<Step>),
+    Joined {
+        first: Vec<Step>,
+        ops: Vec<(JoinOp, Vec<Step>)>,
+    },
+}
+
+fn read_steps_limited(r: &mut Reader, limit: usize) -> Result<Vec<Step>, Mistake> {
+    let at = r.at;
+    let count = u32::get(r)? as usize;
+    if count > limit {
+        return r.wrong(at, "a path has too many steps");
+    }
+    let mut steps = Vec::with_capacity(count.min(1024));
+    for _ in 0..count {
+        steps.push(Step::get(r)?);
+    }
+    Ok(steps)
 }
 
 impl Wire for Form {
@@ -799,6 +851,17 @@ impl Wire for Form {
             Form::Rectangle(rectangle) => (2u8.put(out), rectangle.put(out)),
             Form::Circle(circle) => (3u8.put(out), circle.put(out)),
             Form::Path(steps) => (4u8.put(out), steps.put(out)),
+            Form::Joined { first, ops } => {
+                5u8.put(out);
+                first.put(out);
+                let count = ops.len().min(MOST_JOINED);
+                (count as u8).put(out);
+                for (op, steps) in &ops[..count] {
+                    op.put(out);
+                    steps.put(out);
+                }
+                ((), ())
+            }
         };
     }
     fn get(r: &mut Reader) -> Result<Self, Mistake> {
@@ -807,7 +870,24 @@ impl Wire for Form {
             1 => Form::Line(Wire::get(r)?),
             2 => Form::Rectangle(Wire::get(r)?),
             3 => Form::Circle(Wire::get(r)?),
-            4 => Form::Path(Wire::get(r)?),
+            4 => Form::Path(read_steps_limited(r, MOST_PATH_STEPS)?),
+            5 => {
+                let first = read_steps_limited(r, MOST_PATH_STEPS)?;
+                let mut total = first.len();
+                let count_at = r.at;
+                let count = usize::from(u8::get(r)?);
+                if count == 0 || count > MOST_JOINED {
+                    return r.wrong(count_at, "a joined path needs 1 to 64 operations");
+                }
+                let mut ops = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let op = JoinOp::get(r)?;
+                    let steps = read_steps_limited(r, MOST_PATH_STEPS - total)?;
+                    total += steps.len();
+                    ops.push((op, steps));
+                }
+                Form::Joined { first, ops }
+            }
             _ => return r.wrong(at, "an unknown shape"),
         })
     }

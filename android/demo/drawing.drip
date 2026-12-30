@@ -1,0 +1,35 @@
+state runtime_d = "M10 10h60v60h-60z"
+
+screen Home() {
+  column(pad: 16, gap: 12, fill: #FFFFFF, width: .fill, height: .fill) {
+    text("Drawing")
+    canvas("Joined shapes", width: 240, height: 240) { _, _ =>
+      // Two overlapping 60x60 squares: A at (0,0)-(60,60), B at (30,30)-(90,90)
+      let a1 = svg_path("M0 0h60v60h-60z")
+      let b1 = svg_path("M30 30h60v60h-60z")
+      // Top-right cell (+120, 0): Without (A \ B)
+      let a2 = svg_path("M120 0h60v60h-60z")
+      let b2 = svg_path("M150 30h60v60h-60z")
+      // Bottom-left cell (0, +120): Common (A & B)
+      let a3 = svg_path("M0 120h60v60h-60z")
+      let b3 = svg_path("M30 150h60v60h-60z")
+      // Bottom-right cell (+120, +120): Either (A ^ B)
+      let a4 = svg_path("M120 120h60v60h-60z")
+      let b4 = svg_path("M150 150h60v60h-60z")
+      return [
+        joined(a1, [.And(b1)], fill: #E02020)
+        joined(a2, [.Without(b2)], fill: #20A020)
+        joined(a3, [.Common(b3)], fill: #2040E0)
+        joined(a4, [.Either(b4)], fill: #9020B0)
+      ]
+    }
+    canvas("SVG arc", width: 100, height: 80) { _, _ =>
+      [
+        path(svg_path("M10 40 A30 30 0 0170 40Z"), fill: #1060D0)
+        path(svg_path(runtime_d) else [], line: #E02020, stroke: 2)
+      ]
+    }
+  }
+}
+
+fn main() { go(Home()) }

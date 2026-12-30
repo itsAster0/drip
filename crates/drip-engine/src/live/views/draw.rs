@@ -4,8 +4,8 @@ use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::list::Seek;
 use super::*;
 use crate::layout::{
-    Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, LabelAnchor, Look,
-    Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop,
+    Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, JoinOp, LabelAnchor,
+    Look, Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -3253,6 +3253,7 @@ fn canvas_shapes(
             Value::Num(stroke),
             Value::Bool(round),
             dash_raw,
+            ops_raw,
         ] = &fields[..]
         else {
             return None;
@@ -3316,56 +3317,58 @@ fn canvas_shapes(
             }
             4 => {
                 let Value::List(raw) = steps else { continue };
-                total_steps = total_steps.saturating_add(raw.len());
-                if total_steps > MOST_STEPS {
-                    return None;
-                }
-                let mut path = Vec::with_capacity(raw.len());
-                for step in raw {
-                    let Value::Record(parts) = step else {
-                        return None;
-                    };
-                    let [
-                        Value::Int(kind),
-                        Value::Num(x1),
-                        Value::Num(y1),
-                        Value::Num(x2),
-                        Value::Num(y2),
-                        Value::Num(x3),
-                        Value::Num(y3),
-                    ] = &parts[..]
-                    else {
-                        return None;
-                    };
-                    match *kind {
-                        0 => {
-                            let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
-                                skipped += 1;
-                                continue 'figures;
-                            };
-                            path.push(Step::Move([x, y]));
-                        }
-                        1 => {
-                            let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
-                                skipped += 1;
-                                continue 'figures;
-                            };
-                            path.push(Step::Line([x, y]));
-                        }
-                        2 => {
-                            let (Some(a1), Some(b1), Some(a2), Some(b2), Some(a3), Some(b3)) =
-                                (px_x(*x1), px(*y1), px_x(*x2), px(*y2), px_x(*x3), px(*y3))
-                            else {
-                                skipped += 1;
-                                continue 'figures;
-                            };
-                            path.push(Step::Curve([a1, b1, a2, b2, a3, b3]));
-                        }
-                        3 => path.push(Step::Close),
-                        _ => return None,
+                match decode_path_steps(raw, &mut total_steps, &px_x, &px) {
+                    StepDecode::Ok(path) => Form::Path(path),
+                    StepDecode::Skipped => {
+                        skipped += 1;
+                        continue 'figures;
                     }
+                    StepDecode::Stop => return None,
                 }
-                Form::Path(path)
+            }
+            5 => {
+                let Value::List(raw) = steps else { continue };
+                let first = match decode_path_steps(raw, &mut total_steps, &px_x, &px) {
+                    StepDecode::Ok(path) => path,
+                    StepDecode::Skipped => {
+                        skipped += 1;
+                        continue 'figures;
+                    }
+                    StepDecode::Stop => return None,
+                };
+                match ops_raw {
+                    Value::List(raw_ops) if !raw_ops.is_empty() => {
+                        if raw_ops.len() > 64 {
+                            return None;
+                        }
+                        let mut ops = Vec::with_capacity(raw_ops.len());
+                        for raw_op in raw_ops {
+                            let Value::Record(parts) = raw_op else {
+                                return None;
+                            };
+                            let [Value::Int(op_kind), Value::List(op_steps)] = &parts[..] else {
+                                return None;
+                            };
+                            let op = match *op_kind {
+                                0 => JoinOp::And,
+                                1 => JoinOp::Without,
+                                2 => JoinOp::Common,
+                                3 => JoinOp::Either,
+                                _ => return None,
+                            };
+                            match decode_path_steps(op_steps, &mut total_steps, &px_x, &px) {
+                                StepDecode::Ok(path) => ops.push((op, path)),
+                                StepDecode::Skipped => {
+                                    skipped += 1;
+                                    continue 'figures;
+                                }
+                                StepDecode::Stop => return None,
+                            }
+                        }
+                        Form::Joined { first, ops }
+                    }
+                    _ => Form::Path(first),
+                }
             }
             _ => return None,
         };
@@ -3393,6 +3396,67 @@ fn canvas_shapes(
         });
     }
     Some((out, skipped))
+}
+
+enum StepDecode {
+    Ok(Vec<Step>),
+    Skipped,
+    Stop,
+}
+
+fn decode_path_steps(
+    raw: &[Value],
+    total_steps: &mut usize,
+    px_x: &impl Fn(f64) -> Option<f32>,
+    px: &impl Fn(f64) -> Option<f32>,
+) -> StepDecode {
+    *total_steps = total_steps.saturating_add(raw.len());
+    if *total_steps > MOST_STEPS {
+        return StepDecode::Stop;
+    }
+    let mut path = Vec::with_capacity(raw.len());
+    for step in raw {
+        let Value::Record(parts) = step else {
+            return StepDecode::Stop;
+        };
+        let [
+            Value::Int(kind),
+            Value::Num(x1),
+            Value::Num(y1),
+            Value::Num(x2),
+            Value::Num(y2),
+            Value::Num(x3),
+            Value::Num(y3),
+        ] = &parts[..]
+        else {
+            return StepDecode::Stop;
+        };
+        match *kind {
+            0 => {
+                let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                    return StepDecode::Skipped;
+                };
+                path.push(Step::Move([x, y]));
+            }
+            1 => {
+                let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                    return StepDecode::Skipped;
+                };
+                path.push(Step::Line([x, y]));
+            }
+            2 => {
+                let (Some(a1), Some(b1), Some(a2), Some(b2), Some(a3), Some(b3)) =
+                    (px_x(*x1), px(*y1), px_x(*x2), px(*y2), px_x(*x3), px(*y3))
+                else {
+                    return StepDecode::Skipped;
+                };
+                path.push(Step::Curve([a1, b1, a2, b2, a3, b3]));
+            }
+            3 => path.push(Step::Close),
+            _ => return StepDecode::Stop,
+        }
+    }
+    StepDecode::Ok(path)
 }
 
 /// Decodes a `Brush?` into a solid `Color`, a `Color::Shader`, or a `Gradient` in pixels (mirrored for RTL). Returns `None` when undrawable.

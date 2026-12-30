@@ -300,7 +300,8 @@ internal fun Reader.shapes(): List<Shape> {
             1 -> FloatArray(4) { f32() }
             2 -> FloatArray(5) { f32() }
             3 -> FloatArray(3) { f32() }
-            4 -> FloatArray(0).also { path = path() }
+            4 -> FloatArray(0).also { path = path(50_000).first }
+            5 -> FloatArray(0).also { path = joined() }
             else -> fail("there is no shape $kind", at - 1)
         }
         val fill = brush()
@@ -379,9 +380,11 @@ private fun Reader.dash(): android.graphics.DashPathEffect? {
     return android.graphics.DashPathEffect(lengths, 0f)
 }
 
-private fun Reader.path(): Path {
+private fun Reader.path(limit: Int): Pair<Path, Int> {
     val path = Path()
+    val countAt = at
     val steps = i32()
+    if (steps < 0 || steps > limit) fail("a path has too many steps", countAt)
     var read = 0
     while (read != steps) {
         when (val step = u8()) {
@@ -393,7 +396,31 @@ private fun Reader.path(): Path {
         }
         read++
     }
-    return path
+    return path to steps
+}
+
+private fun Reader.joined(): Path {
+    val (first, firstSteps) = path(50_000)
+    var total = firstSteps
+    val countAt = at
+    val count = u8()
+    if (count < 1 || count > 64) fail("a joined path needs 1 to 64 operations", countAt)
+    val result = Path(first)
+    var ok = true
+    for (i in 0 until count) {
+        val opAt = at
+        val op = when (val kind = u8()) {
+            0 -> Path.Op.UNION
+            1 -> Path.Op.DIFFERENCE
+            2 -> Path.Op.INTERSECT
+            3 -> Path.Op.XOR
+            else -> fail("there is no path op $kind", opAt)
+        }
+        val (other, otherSteps) = path(50_000 - total)
+        total += otherSteps
+        if (ok && !result.op(other, op)) ok = false
+    }
+    return if (ok) result else first
 }
 
 /** How long a change takes and how it goes. */

@@ -88,6 +88,7 @@ fn show_content(content: &Content, f: &mut Formatter) -> Result {
                     Form::Rectangle(_) => "rectangle",
                     Form::Circle(_) => "circle",
                     Form::Path(_) => "path",
+                    Form::Joined { .. } => "joined",
                 };
                 write!(f, " {form}")?;
             }

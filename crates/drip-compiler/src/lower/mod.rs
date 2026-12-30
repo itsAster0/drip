@@ -618,6 +618,8 @@ pub(crate) struct Lower<'t> {
     skip: Option<&'t HashSet<Key>>,
     /// Reachable shaders `(fn_id, agsl)` in index order.
     shaders: Vec<(Id, String)>,
+    /// Whether any reachable code calls `joined`.
+    used_joined: bool,
     f: Frame<'t>,
 }
 
@@ -715,7 +717,7 @@ fn lower_with<'t>(
     while let Some((id, job)) = lower.jobs.pop_front() {
         lower.make(id, job);
     }
-    if !lower.shaders.is_empty() || !lower.moves.is_empty() {
+    if !lower.shaders.is_empty() || !lower.moves.is_empty() || lower.used_joined {
         let func = lower.function(Key::Once);
         lower.start_of(func, "once".into());
         lower.others.push(func);
@@ -901,6 +903,7 @@ impl<'t> Lower<'t> {
             language_ons,
             skip,
             shaders: vec![],
+            used_joined: false,
             f: Frame::new(0, Place::default(), code),
         }
     }

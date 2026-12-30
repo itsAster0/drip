@@ -1111,6 +1111,9 @@ impl<'t> Lower<'t> {
             let from = vec![self.int(at as i64), self.text_of(&name)];
             self.tell("event.def", from, vec![]);
         }
+        if self.used_joined {
+            self.tell("draw.joined", vec![], vec![]);
+        }
         self.give(vec![]);
     }
 

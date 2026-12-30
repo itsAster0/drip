@@ -2475,6 +2475,7 @@ impl<'a> Checker<'a> {
         let names: Vec<&str> = path.names.iter().map(|it| it.text.as_str()).collect();
         match names.as_slice() {
             ["canvas"] => Some(Ok("canvas".into())),
+            ["joined"] => Some(Ok("joined".into())),
             ["labels"] => Some(Ok("labels".into())),
             ["arranged"] => Some(Ok("arranged".into())),
             ["shader"] => Some(Ok("shader".into())),
