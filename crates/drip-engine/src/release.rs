@@ -21,7 +21,8 @@ pub use download::{Channels, Download, Next, Want, file_path, is_in, is_in_by, l
 pub use list::{Feature, Field, File, Key, Kind, List, Look, MAX_NOTE_CHARS, Shape, Type, Weight};
 pub use rule::{Fact, Facts, MAX_RULE, NEXT_HEAD, Rule, VersionRange, decode_next, encode_next};
 pub use sha256::{Name, sha256};
-pub use store::{Ready, Release, Releases};
+pub use state::{Phase, RUN_LEN, Run};
+pub use store::{LastExit, Ready, Release, Releases, StartInfo};
 
 /// The most bytes of a list.
 pub const MAX_LIST: usize = 256 << 10;

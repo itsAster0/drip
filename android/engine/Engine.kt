@@ -181,15 +181,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         } catch (error: Throwable) {
             val app = plugins?.app
             if (app != null && app.hasObservers) {
-                val notify = synchronized(this) {
+                synchronized(this) {
                     wellTask?.let(app.handler::removeCallbacks)
                     wellTask = null
-                    !well
                 }
-                if (notify) {
-                    val kind = failureKind(error)
-                    app.dispatch { it.onFailed(kind) }
-                }
+                val kind = failureKind(error)
+                app.dispatch { it.onFailed(kind) }
             }
             server?.failed()
             error

@@ -3,9 +3,94 @@
 use super::{Key, Name, sha256};
 
 const START: &[u8; 4] = b"DRST";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// More releases than this that failed one after the other aren't kept apart.
 const FAILED: usize = 64;
+
+const RUN_START: &[u8; 4] = b"DRUN";
+const RUN_VERSION: u8 = 1;
+/// Exact byte length of `releases/run`.
+pub const RUN_LEN: usize = 52;
+
+/// Where a running release is in its startup lifecycle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Phase {
+    /// New release on trial; first screen (and `Updates.ready()`, if used) not confirmed yet.
+    Trying = 0,
+    /// Good release within its first 10 seconds before settling.
+    Early = 1,
+    /// Good release after 10 seconds or going to the background.
+    Settled = 2,
+}
+
+impl Phase {
+    fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Phase::Trying),
+            1 => Some(Phase::Early),
+            2 => Some(Phase::Settled),
+            _ => None,
+        }
+    }
+}
+
+/// The file `run`: which release this process started, when it began, and how far it got.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Run {
+    pub pid: u32,
+    /// Milliseconds since Unix epoch when this start began, used to ignore reused PIDs.
+    pub started_at: u64,
+    pub release_name: Name,
+    pub phase: Phase,
+    pub engine_fatal: bool,
+    pub clean_end: bool,
+}
+
+impl Run {
+    pub fn encode(&self) -> [u8; RUN_LEN] {
+        let mut out = [0u8; RUN_LEN];
+        out[0..4].copy_from_slice(RUN_START);
+        out[4] = RUN_VERSION;
+        out[5..9].copy_from_slice(&self.pid.to_le_bytes());
+        out[9..17].copy_from_slice(&self.started_at.to_le_bytes());
+        out[17..49].copy_from_slice(&self.release_name.0);
+        out[49] = self.phase as u8;
+        out[50] = u8::from(self.engine_fatal);
+        out[51] = u8::from(self.clean_end);
+        out
+    }
+
+    /// `None` when the bytes are cut, damaged, or from another version.
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let bytes: &[u8; RUN_LEN] = bytes.try_into().ok()?;
+        if &bytes[0..4] != RUN_START || bytes[4] != RUN_VERSION {
+            return None;
+        }
+        let pid = u32::from_le_bytes(bytes[5..9].try_into().ok()?);
+        let started_at = u64::from_le_bytes(bytes[9..17].try_into().ok()?);
+        let release_name = Name(bytes[17..49].try_into().ok()?);
+        let phase = Phase::from_byte(bytes[49])?;
+        let engine_fatal = match bytes[50] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let clean_end = match bytes[51] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Run {
+            pid,
+            started_at,
+            release_name,
+            phase,
+            engine_fatal,
+            clean_end,
+        })
+    }
+}
 
 /// One release: its number and the name of its list.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -24,8 +109,14 @@ pub struct State {
     pub before: Option<Id>,
     /// It was started, and hasn't shown its first screen yet.
     pub tried: Option<Id>,
-    /// How often `tried` was started.
+    /// How often `tried` failed or ended without a known clean exit before its first screen.
     pub tries: u8,
+    /// Total starts of `tried` without reaching its first screen, capping clean kills too.
+    pub unconfirmed: u8,
+    /// Consecutive crashes of `good` before settling (first 10 seconds).
+    pub early_crashes: u8,
+    /// Consecutive real crashes of `good` after settling.
+    pub late_crashes: u8,
     /// All of it is here, for the next start.
     pub next: Option<Id>,
     /// The highest number that was ever good. Nothing below it is taken from the network.
@@ -45,6 +136,9 @@ impl State {
             before: None,
             tried: None,
             tries: 0,
+            unconfirmed: 0,
+            early_crashes: 0,
+            late_crashes: 0,
             next: None,
             least: 0,
             seen: 0,
@@ -68,6 +162,10 @@ impl State {
         let Some(tried) = self.tried.take() else {
             return;
         };
+        self.tries = 0;
+        self.unconfirmed = 0;
+        self.early_crashes = 0;
+        self.late_crashes = 0;
         self.before = self.good.replace(tried);
         self.least = self.least.max(tried.number);
         self.failed.retain(|id| id.number >= self.least);
@@ -89,6 +187,9 @@ impl State {
         out.extend(self.least.to_le_bytes());
         out.extend(self.seen.to_le_bytes());
         out.push(self.tries);
+        out.push(self.unconfirmed);
+        out.push(self.early_crashes);
+        out.push(self.late_crashes);
         for id in [self.good, self.before, self.tried, self.next] {
             out.push(id.is_some().into());
             put(&mut out, id.unwrap_or(NOBODY));
@@ -118,7 +219,8 @@ impl State {
         let (public, rest) = rest.split_at_checked((*length).into())?;
         let (least, rest) = rest.split_first_chunk::<8>()?;
         let (seen, rest) = rest.split_first_chunk::<8>()?;
-        let (tries, mut rest) = rest.split_first()?;
+        let (counts, mut rest) = rest.split_first_chunk::<4>()?;
+        let [tries, unconfirmed, early_crashes, late_crashes] = *counts;
         let mut kept = [None; 4];
         for id in &mut kept {
             let (is_some, after) = rest.split_first()?;
@@ -131,7 +233,7 @@ impl State {
             rest = after;
         }
         let (failed, rest) = rest.as_chunks::<40>();
-        if !rest.is_empty() {
+        if !rest.is_empty() || failed.len() > FAILED {
             return None;
         }
         let [good, before, tried, next] = kept;
@@ -143,7 +245,10 @@ impl State {
             good,
             before,
             tried,
-            tries: *tries,
+            tries,
+            unconfirmed,
+            early_crashes,
+            late_crashes,
             next,
             least: u64::from_le_bytes(*least),
             seen: u64::from_le_bytes(*seen),

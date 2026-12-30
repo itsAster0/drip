@@ -294,14 +294,28 @@ pub fn run<P: Plugins + 'static>(
             (release, module.into())
         }
     };
-    let module = load(&bytes)?;
-    let saved = Saved::open_for(folders, vault, crate::updates::LOCK_WAIT);
-    let mut saved = saved.map_err(|why| match why {
-        drip_engine::saved::Error::Disk(std::io::ErrorKind::WouldBlock) => {
-            "the saved values folder is in use by another process".into()
+    let module = match load(&bytes) {
+        Ok(module) => module,
+        Err(why) => {
+            if let Some(release) = &mut release {
+                release.failed();
+            }
+            return Err(why);
         }
-        other => format!("the saved values: {other}"),
-    })?;
+    };
+    let saved = Saved::open_for(folders, vault, crate::updates::LOCK_WAIT);
+    let mut saved = match saved {
+        Ok(saved) => saved,
+        Err(drip_engine::saved::Error::Disk(std::io::ErrorKind::WouldBlock)) => {
+            return Err("the saved values folder is in use by another process".into());
+        }
+        Err(other) => {
+            if let Some(release) = &mut release {
+                release.failed();
+            }
+            return Err(format!("the saved values: {other}"));
+        }
+    };
     if release.as_ref().is_some_and(Running::is_new) {
         saved.hold();
     }
@@ -493,7 +507,12 @@ pub fn run<P: Plugins + 'static>(
         Ok(())
     })();
     app.stop_listening(phone);
-    ended?;
+    if let Err(why) = ended {
+        if let Some(release) = &mut release {
+            release.failed();
+        }
+        return Err(why);
+    }
     if let Some(release) = &mut release {
         release.ended(&mut |it| phone.say(it));
     }

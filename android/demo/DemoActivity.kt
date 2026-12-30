@@ -208,7 +208,9 @@ class DemoActivity : Activity(), Phone {
                     if (all.assets.list(app)!!.isNotEmpty()) {
                         // A look that ends late belongs to the test that began it.
                         val own = looks
-                        engine.start(Updates(all, server, channel, app) { Log.i("drip", it); own += it }, phone)
+                        val updates = Updates(all, server, channel, app) { Log.i("drip", it); own += it }
+                        onUpdates?.invoke(updates)
+                        engine.start(updates, phone)
                     } else {
                         val lines = runCatching { all.assets.open("$app.lines").use { it.readBytes() } }.getOrNull()
                         engine.start(all.assets.open(app).use { it.readBytes() }, phone, lines)
@@ -229,6 +231,10 @@ class DemoActivity : Activity(), Phone {
 
         /** The one of the app build, for a server that has channels. */
         var channel: String? = null
+
+        /** Optional test hook called on each new [Updates] before [Engine.start]. */
+        @Volatile
+        internal var onUpdates: ((Updates) -> Unit)? = null
 
         /** What became of each look. Each test has a new one. */
         @Volatile

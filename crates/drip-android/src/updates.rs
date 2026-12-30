@@ -4,7 +4,8 @@
 use crate::engine::lock;
 use crate::values::{Say, Wants};
 use drip_engine::release::{
-    Channels, Download, Error, Facts, List, Next, Release, Releases, Rule, Verify, is_in_by, sha256,
+    Channels, Download, Error, Facts, LastExit, List, Next, Release, Releases, Rule, StartInfo,
+    Verify, is_in_by, sha256,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
@@ -29,6 +30,7 @@ pub struct Inside {
     /// The public half of the second key.
     pub second: Vec<u8>,
     pub verify: Box<Verify>,
+    pub start: StartInfo,
 }
 
 struct Updates {
@@ -107,13 +109,14 @@ impl Running {
         let mut held = lock(&updates);
         // A download that is on its way is over. The next look goes on where it was.
         *held = None;
-        let started = Releases::start_for(
+        let started = Releases::start_with_info(
             &inside.folder,
             list,
             inside.second,
             inside.verify,
             screen,
             wait,
+            inside.start,
         );
         let (releases, release) = match started {
             Ok(started) => started,
@@ -285,8 +288,28 @@ impl Running {
 
     /// The engine is over without a mistake. One that closes itself before it has shown anything is as bad as one that crashes.
     pub fn ended(&mut self, say: &mut dyn FnMut(&Say)) {
-        if self.step != Step::Nothing {
+        if self.opened.is_none() {
+            return;
+        }
+        if self.step == Step::Nothing {
+            self.failed();
+            return;
+        }
+        if !self.is_new || self.step == Step::Good {
             self.went_well(say);
+        }
+        if let Some(updates) = lock(&self.updates).as_mut() {
+            updates.releases.ended_cleanly();
+        }
+    }
+
+    /// The engine ended with a fatal error. Marks `releases/run` so the next start counts it even in the same process.
+    pub fn failed(&mut self) {
+        if self.opened.is_none() {
+            return;
+        }
+        if let Some(updates) = lock(&self.updates).as_mut() {
+            updates.releases.failed();
         }
     }
 
@@ -323,6 +346,26 @@ fn current_cpu() -> &'static str {
     {
         ""
     }
+}
+
+/// Decodes the 13-byte process start info from Kotlin (`Updates.startInfo`).
+pub fn start_info(bytes: &[u8]) -> Result<StartInfo, String> {
+    let bytes: &[u8; 13] = bytes
+        .try_into()
+        .map_err(|_| "start info without thirteen bytes".to_string())?;
+    let pid = u32::from_le_bytes(bytes[0..4].try_into().expect("4 bytes"));
+    let started_at = u64::from_le_bytes(bytes[4..12].try_into().expect("8 bytes"));
+    let last_exit = match bytes[12] {
+        0 => LastExit::Unknown,
+        1 => LastExit::Clean,
+        2 => LastExit::Crash,
+        _ => return Err("unknown exit kind".into()),
+    };
+    Ok(StartInfo {
+        pid,
+        started_at,
+        last_exit,
+    })
 }
 
 /// What `Channels.kt` gives: own channel, joined channel, chance number, and the phone's five local facts
@@ -570,6 +613,7 @@ mod tests {
                 list: app.0.encode().unwrap(),
                 second: b"second".into(),
                 verify: Box::new(|key, list, signature| key == b"first" && sign(list) == signature),
+                start: StartInfo::default(),
             }
         }
 
@@ -1154,37 +1198,51 @@ mod tests {
         place.shows(&app, "one 0");
         assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
-        let starts = || {
-            let files = fs::read_dir(place.releases()).unwrap();
-            let names = files.map(|it| it.unwrap().file_name().into_string().unwrap());
-            names.filter(|it| it.ends_with(".starts")).count()
+        let phase = || {
+            let bytes = fs::read(place.releases().join("run")).ok()?;
+            Some(drip_engine::release::Run::decode(&bytes)?.phase)
         };
         let start = || {
             let (running, _) = Running::start(place.inside(&app), true, &mut |_| {}).unwrap();
             running.unwrap()
         };
         let mut running = start();
-        assert_eq!((starts(), running.rests(Duration::ZERO)), (1, Some(WELL)));
+        assert_eq!(
+            (phase(), running.rests(Duration::ZERO)),
+            (Some(drip_engine::release::Phase::Early), Some(WELL))
+        );
         let nearly = Duration::from_millis(9_999);
         running.works(nearly, &mut |_| {});
-        assert_eq!(starts(), 1);
+        assert_eq!(phase(), Some(drip_engine::release::Phase::Early));
         // The download checks something, and the engine doesn't wait for it.
         let held = find(&place.releases());
         let busy = lock(&held);
         running.works(WELL, &mut |_| {});
-        assert_eq!((starts(), running.rests(WELL)), (1, Some(BUSY)));
+        assert_eq!(
+            (phase(), running.rests(WELL)),
+            (Some(drip_engine::release::Phase::Early), Some(BUSY))
+        );
         drop(busy);
         running.works(WELL + BUSY, &mut |_| {});
-        assert_eq!((starts(), running.rests(WELL + BUSY)), (0, None));
+        assert_eq!(
+            (phase(), running.rests(WELL + BUSY)),
+            (Some(drip_engine::release::Phase::Settled), None)
+        );
         // One that began for a job counts from when the user came.
         let (running, _) = Running::start(place.inside(&app), false, &mut |_| {}).unwrap();
         let mut running = running.unwrap();
         running.works(WELL, &mut |_| {});
-        assert_eq!((starts(), running.rests(WELL)), (0, None));
+        assert_eq!((phase(), running.rests(WELL)), (None, None));
         running.opens(WELL);
-        assert_eq!((starts(), running.rests(WELL)), (1, Some(WELL)));
+        assert_eq!(
+            (phase(), running.rests(WELL)),
+            (Some(drip_engine::release::Phase::Early), Some(WELL))
+        );
         running.works(WELL * 2, &mut |_| {});
-        assert_eq!((starts(), running.rests(WELL * 2)), (0, None));
+        assert_eq!(
+            (phase(), running.rests(WELL * 2)),
+            (Some(drip_engine::release::Phase::Settled), None)
+        );
     }
 
     #[test]

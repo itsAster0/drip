@@ -161,13 +161,24 @@ extern "system" fn Java_drip_engine_Engine_run(
             parsed
         } else {
             let parts = values::read_parts(&parts).ok_or(WRONG)?;
-            let [files, device, cache, made, screen, releases, list, second] = parts;
+            let [
+                files,
+                device,
+                cache,
+                made,
+                screen,
+                releases,
+                list,
+                second,
+                start,
+            ] = parts;
             let inside = Inside {
                 folder: folder(releases)?,
                 module,
                 list,
                 second,
                 verify: env.verify(updates)?,
+                start: updates::start_info(&start)?,
             };
             ([files, device, cache], made, screen, Runs::Releases(inside))
         };
