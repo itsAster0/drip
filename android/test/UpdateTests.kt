@@ -874,7 +874,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(52, bytes.size, "releases/run length")
             same("DRUN", String(bytes, 0, 4), "releases/run magic")
             same(0, bytes[49].toInt(), "phase is Trying before paint")
-            // Simulate abrupt OS process kill where `ended_cleanly()` never ran.
+            // Simulate abrupt OS process kill where neither `ended()` nor `failed()` ran.
+            bytes[50] = 0
             bytes[51] = 0
             runFile.writeBytes(bytes)
             return number

@@ -199,7 +199,7 @@ class CountsCore internal constructor(
                 queueFile.delete()
             } else if (!settledCold && current != null) {
                 settledCold = true
-                finishLeftoverLocked()
+                finishLeftoverLocked(current!!.pid)
                 persistOpenLocked(current!!)
                 processUndoneLocked(lastInfo)
             }
@@ -279,10 +279,11 @@ class CountsCore internal constructor(
         lastInfo = info
         if (!info.hasScreen) return
         if (initialized && !isAllowedLocked()) return
-        if (initialized) finishLeftoverLocked()
+        val myPid = pidOf()
+        if (initialized) finishLeftoverLocked(myPid)
         val now = clock()
         val open = OpenStart(
-            pid = pidOf(),
+            pid = myPid,
             startedAt = now,
             app = info.id,
             build = info.build,
@@ -309,7 +310,7 @@ class CountsCore internal constructor(
             if (!isAllowedLocked()) return
             if (!settledCold) {
                 settledCold = true
-                if (finishLeftoverLocked()) shouldSend = true
+                if (finishLeftoverLocked(current?.pid ?: pidOf())) shouldSend = true
                 current?.let(::persistOpenLocked)
                 if (processUndoneLocked(info)) shouldSend = true
             } else {
@@ -369,8 +370,7 @@ class CountsCore internal constructor(
         if (shouldSend && info.server == null && customServer != null) sendInBackground(info)
     }
 
-    private fun finishLeftoverLocked(): Boolean {
-        val currentPid = pidOf()
+    private fun finishLeftoverLocked(currentPid: Int): Boolean {
         val old = readOpenLocked()
         if (old != null) {
             openFile.delete()
