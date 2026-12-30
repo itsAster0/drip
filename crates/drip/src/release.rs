@@ -63,6 +63,10 @@ pub struct Asked {
     pub deny_missing: bool,
     /// Put the newest release for the current native build into `release/app` without a new build for the store.
     pub inside: bool,
+    /// Show what changed against the previous release (needs no key or server when used alone).
+    pub diff: bool,
+    /// Include line-by-line unified source diffs with `--diff`.
+    pub full: bool,
     /// Only for `drip release --send`, instead of what the channel usually does.
     pub rollout: Rollout,
 }
@@ -89,6 +93,8 @@ impl Asked {
             yes: doing.yes,
             deny_missing: false,
             inside: false,
+            diff: false,
+            full: false,
             rollout,
         })
     }
@@ -96,17 +102,21 @@ impl Asked {
 
 pub fn command(it: cli::Release) -> bool {
     let (file, manifest) = (it.app.app.file, it.app.manifest);
+    let standalone_diff =
+        it.diff && !it.doing.send && !it.doing.yes && !it.inside && it.second.is_none();
     let made = Asked::new(&it.doing, it.about, it.rollout).and_then(|asked| {
         let asked = Asked {
             deny_missing: it.strict.on(),
             inside: it.inside,
+            diff: it.diff,
+            full: it.full,
             ..asked
         };
         let second = it.second.as_deref();
         make(&file, Path::new(&manifest), second, &asked)
     });
     let good = say(made);
-    if good && !it.doing.tries {
+    if good && !it.doing.tries && !standalone_diff {
         if it.doing.send {
             let counts = format!("drip counts {file}");
             let channel = format!("drip channel {file}");
@@ -158,6 +168,9 @@ pub fn folder_of(file: &str) -> PathBuf {
 
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
     let (tries, about) = (asked.tries, &asked.about);
+    let standalone_diff =
+        asked.diff && !asked.send && !asked.yes && !asked.inside && second.is_none();
+    let read_only = tries || standalone_diff;
     let has_rollout = asked.rollout.is_given();
     if !asked.send && has_rollout {
         return Err(one(
@@ -197,9 +210,14 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let scripts = Scripts::new(app, &typed, &manifest)?;
     let project = &app.folder;
     let command = format!("{file} {}", manifest_path.display());
-    let (kept, online) = send::begin(project, &manifest.app, &command, asked.send, second)?;
+    let (kept, online) = if asked.diff && !asked.send {
+        // `--diff` without `--send` is local and needs no server or git fetch.
+        (Kept::read(&project.join("release"))?, None)
+    } else {
+        send::begin(project, &manifest.app, &command, asked.send, second)?
+    };
     let send = online.as_ref().filter(|_| asked.send);
-    let env_report = check_env_changes(&kept, &env_entries)?;
+    let (env_report, env_diff) = check_env_changes(&kept, &env_entries)?;
 
     let keys = Keys::new(project);
     let no_key = no_key(file);
@@ -217,7 +235,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         // Refreshing `release/app` from an already-signed release needs no private key.
         kept.key_for(&keys, file, false, true)?
     } else {
-        kept.key_for(&keys, file, second.is_some(), tries)?
+        kept.key_for(&keys, file, second.is_some(), read_only)?
     };
     let now = scripts.build(&manifest, key)?;
     let warnings = scripts.permissions(&now.list, &manifest)?;
@@ -276,6 +294,16 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         );
     }
     said += &stays(names.iter(), old(), &moved, plan.number);
+    if asked.diff {
+        said += &crate::diff::show(
+            &kept,
+            &plan,
+            &scripts.lines.borrow(),
+            about,
+            &env_diff,
+            asked.full,
+        );
+    }
     let air = plan.groups.iter().filter_map(|group| match &group.way {
         Way::Air(release) => Some(&**release),
         _ => None,
@@ -306,28 +334,30 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             rollout.as_ref(),
         )?;
     }
-    if tries {
-        if asked.inside
-            && plan.store.is_none()
-            && let Some(newest) = kept.builds.iter().max_by_key(|build| build.number)
-        {
-            let target = air_for(newest, &air).map(|it| &it.list);
-            let latest = target.unwrap_or_else(|| runs(newest, &kept.sent));
-            let ver = if target.is_some() {
-                plan.version.clone()
-            } else {
-                kept.version_of(newest, latest.number)
-            };
-            said += &format!(
-                "{} would get release {} (Drip build {}, version {ver})\n",
-                kept.folder.join("app").display(),
-                latest.number,
-                newest.number
-            );
-        }
-        said += "This was only a try: nothing is signed or written\n";
-        if !has_key && !(asked.inside && !is_new) {
-            said += &no_key;
+    if read_only {
+        if tries {
+            if asked.inside
+                && plan.store.is_none()
+                && let Some(newest) = kept.builds.iter().max_by_key(|build| build.number)
+            {
+                let target = air_for(newest, &air).map(|it| &it.list);
+                let latest = target.unwrap_or_else(|| runs(newest, &kept.sent));
+                let ver = if target.is_some() {
+                    plan.version.clone()
+                } else {
+                    kept.version_of(newest, latest.number)
+                };
+                said += &format!(
+                    "{} would get release {} (Drip build {}, version {ver})\n",
+                    kept.folder.join("app").display(),
+                    latest.number,
+                    newest.number
+                );
+            }
+            said += "This was only a try: nothing is signed or written\n";
+            if !has_key && !(asked.inside && !is_new) {
+                said += &no_key;
+            }
         }
         return Ok(said);
     }
@@ -1726,16 +1756,21 @@ fn read_prev_env(kept: &Kept) -> Result<Option<EnvSnapshot>> {
     }))
 }
 
-fn check_env_changes(kept: &Kept, current: &[EnvEntry]) -> Result<String> {
-    if current.is_empty() {
-        return Ok(String::new());
-    }
+fn check_env_changes(kept: &Kept, current: &[EnvEntry]) -> Result<(String, crate::diff::EnvDiff)> {
+    let mut diff = crate::diff::EnvDiff::default();
     let Some(prev) = read_prev_env(kept)? else {
-        return Ok(String::new());
+        for entry in current {
+            if entry.is_present() {
+                diff.added.push(entry.name.clone());
+            }
+        }
+        return Ok((String::new(), diff));
     };
     let mut newly_missing = vec![];
     let mut changed = vec![];
+    let mut seen_names = BTreeSet::new();
     for entry in current {
+        seen_names.insert(entry.name.as_str());
         let prev_state = prev.entries.get(&entry.name);
         if matches!(prev_state, Some(Some(_))) && !entry.is_present() {
             newly_missing.push(format!(
@@ -1747,26 +1782,34 @@ fn check_env_changes(kept: &Kept, current: &[EnvEntry]) -> Result<String> {
         let now_hash = entry
             .fingerprint(&prev.salt.0, |bytes| sha256(bytes).0)
             .map(Name);
-        let differs = match (prev_state, now_hash) {
-            (Some(Some(old)), Some(now)) => *old != now,
-            (Some(None) | None, Some(_)) => true,
-            _ => false,
-        };
-        if differs {
-            changed.push(entry.name.clone());
+        match (prev_state, now_hash) {
+            (Some(Some(old)), Some(now)) if *old != now => {
+                changed.push(entry.name.clone());
+                diff.changed.push(entry.name.clone());
+            }
+            (Some(None) | None, Some(_)) => {
+                changed.push(entry.name.clone());
+                diff.added.push(entry.name.clone());
+            }
+            _ => {}
+        }
+    }
+    for old_name in prev.entries.keys() {
+        if !seen_names.contains(old_name.as_str()) {
+            diff.removed.push(old_name.clone());
         }
     }
     if !newly_missing.is_empty() {
         return Err(newly_missing);
     }
     if changed.is_empty() {
-        return Ok(String::new());
+        return Ok((String::new(), diff));
     }
     let mut out = format!("Changed environment names since release {}:\n", prev.number);
     for name in changed {
         out += &format!("  {name}\n");
     }
-    Ok(out)
+    Ok((out, diff))
 }
 
 fn random_salt() -> Result<Name> {

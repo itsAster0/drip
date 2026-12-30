@@ -115,7 +115,9 @@ The server removes days outside `counts_days` (90 by default). A kill can lose t
 minutes, longer during a store outage. A retry on another machine or after a restart can count twice.
 
 `drip counts app.drip` uses the key or login for `GET /api/<app>/counts`. The same report at
-`/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server.
+`/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server,
+reporting phone counts and last-day shares for each release, and a 14-day breakdown of reporting
+phones by release (a phone that updates during a day counts in both releases for that day).
 Files never change, so up to 16 MB of joined days stay in memory and the next look fetches only what is new.
 A day with a damaged file is left out, and the report names it. Other days and apps go on.
 To bound the size of bug lists, only the newest 1,024 release rows fit. Day and month totals include all releases.

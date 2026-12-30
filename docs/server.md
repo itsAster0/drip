@@ -90,7 +90,7 @@ is made at the next start, and every minute. Each start also reads all of the lo
 | When both `state` and the log are damaged, that app is closed for changes | Nobody guesses. Phones keep what they get, other apps go on, and the message names the file |
 | Papers belong to an app, modules to all | A module is known to everybody who has the app. A list says who made it and what people save |
 | A module of an older version of Drip is taken without a look into it | One server has apps of several versions. Their `drip` checked it, and the phone does it again. One of a newer version is refused, so the server is updated first |
-| No release is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes |
+| No release is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes, and [`drip-server prune`](#pruning-old-modules) frees old ones safely |
 
 ## A bucket
 
@@ -228,7 +228,8 @@ Yours wasn't sent, and nothing in `release` has changed
 | The server is told nothing about sources and lines | They stay with the developer, in git |
 
 `drip sync` gets what is missing here: the lists, the modules, and `release/app` for the next app for the store. It checks the newest slip with the key that is here, and all
-else by its SHA-256. It never replaces a release that is here. What the server has lost or damaged, and somebody still has, comes back to it.
+else by its SHA-256. It never replaces a release that is here. What the server has lost or damaged, and somebody still has, comes back to it. Old modules that were removed by
+[`drip-server prune`](#pruning-old-modules) are skipped instead of failing or being uploaded back; pass `--restore` to upload them again.
 
 A slip is text, one line for each part, and there is only one way to write each. In front of it are the length of the signature as `u32` and the signature, as for a list:
 
@@ -539,6 +540,22 @@ For a developer:
 
 **Never a setting**, because it decides whether a release is safe: signatures and SHA-256, the types of saved values, what a build can do, that numbers only go up, and that
 the phone undoes a release that shows nothing. A server with other settings can only be slower or send less.
+
+## Pruning old modules
+
+`drip-server prune <folder> [--keep 10] [--older-than 30d] [--try] [--yes]` removes old unreferenced modules from `files/`, for a folder store or a bucket.
+
+Before deleting anything, it reads every app in `apps/` and keeps every module needed by:
+
+- any channel's `.list` or `.next`,
+- any release waiting to begin (`--at`),
+- any app build ever recorded in a slip, and
+- the newest `--keep` distinct code releases of each app (default `10`, at least `1`) or any release newer than `--older-than` (default `30d`, at least `1d`).
+
+Logs, `state`, `papers/`, `sessions/`, `counts/` and `damaged/` are never deleted. If any app, log, paper, list or file name cannot be read or understood, `prune` stops and deletes nothing.
+It prints how many files and bytes would be freed and asks before deleting (`--yes` skips the question; `--try` changes nothing).
+
+`prune` may run while `drip-server run` serves releases. Any file written or touched within the last hour (or within `--older-than`) is spared. A release that reuses an already-stored module refreshes its modification date when it is at least 12 hours old (`set_modified` in a folder, re-putting the object in a bucket), and `prune` checks the date again right before removing each file. After the last removal, `prune` reads all app books once more and exits with an error naming the file and release if a release landed in that gap and now needs a removed file.
 
 ## When something is wrong
 

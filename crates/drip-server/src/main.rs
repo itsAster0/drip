@@ -1,15 +1,20 @@
 //! `drip-server`: makes the folder of a server, gives logins, and runs it.
 
+use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use drip_server::{Book, Logins, OPEN, Settings, Store, is_app, new, open, start};
+use drip_server::{
+    Book, Logins, OPEN, PruneOptions, Settings, Store, clock, is_app, new, open, prune, shown_span,
+    span, start,
+};
 
 const USAGE: &str = "\
 drip-server new <folder>             Makes the folder of a server, with a file for its settings
 drip-server login <folder> <name>    Makes a login and shows it once. Whoever has it can change channels, shares and stops
 drip-server logout <folder> <name>   Takes a login away, also in every browser. It counts from the next request on
 drip-server check <folder>           Reads everything, says what is damaged and how much room it takes, and changes nothing
+drip-server prune <folder>           Removes old unreferenced modules (--keep 10 --older-than 30d --try --yes)
 drip-server run <folder>             Runs until it's stopped. It speaks HTTP, so something that does HTTPS belongs in front";
 
 fn main() -> ExitCode {
@@ -22,6 +27,7 @@ fn main() -> ExitCode {
         ["login", home, name] => login(Path::new(home), name),
         ["logout", home, name] => home_of(home).and_then(|it| it.remove(name)),
         ["check", home] => check(Path::new(home)),
+        ["prune", home, ref rest @ ..] => run_prune(Path::new(home), rest),
         ["run", home] => run(Path::new(home)),
         _ => {
             eprintln!("{USAGE}");
@@ -147,6 +153,120 @@ fn check_names(store: &dyn Store, folder: &str, bad: &mut Vec<String>) -> Result
             }
         }
     }
+    Ok(())
+}
+
+fn run_prune(home: &Path, args: &[&str]) -> Result<(), String> {
+    let mut options = PruneOptions::default();
+    let mut tries = false;
+    let mut yes = false;
+    let mut position = 0;
+    while position < args.len() {
+        match args[position] {
+            "--keep" => {
+                position += 1;
+                let value = args
+                    .get(position)
+                    .ok_or("`--keep` needs a whole number of at least 1")?;
+                let digits = !value.is_empty() && value.bytes().all(|it| it.is_ascii_digit());
+                let keep = value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|it| digits && *it >= 1)
+                    .ok_or_else(|| {
+                        format!("`{value}` isn't a valid `--keep` count. Write a whole number of at least 1")
+                    })?;
+                options.keep = keep;
+            }
+            "--older-than" => {
+                position += 1;
+                let value = args
+                    .get(position)
+                    .ok_or("`--older-than` needs a time of at least `1d`, such as `30d`")?;
+                let seconds = span(value)
+                    .filter(|it| *it >= prune::MIN_OLDER_THAN)
+                    .ok_or_else(|| {
+                        format!(
+                            "`{value}` isn't a valid `--older-than` time. Write at least `1d`, such as `30d`"
+                        )
+                    })?;
+                options.older_than = seconds;
+            }
+            "--try" => tries = true,
+            "--yes" => yes = true,
+            other => {
+                return Err(format!(
+                    "Unknown option `{other}`\nUsage: drip-server prune <folder> [--keep N] [--older-than D] [--try] [--yes]"
+                ));
+            }
+        }
+        position += 1;
+    }
+    let settings = Settings::read(home)?;
+    let keeper = open(&settings)?;
+    let plan = prune::plan(&*keeper.store, options, clock())?;
+    let app_word = if plan.apps == 1 { "app" } else { "apps" };
+    println!(
+        "Checked {} {app_word} (keep {}, older than {}): {} files kept ({} bytes)",
+        plan.apps,
+        options.keep,
+        shown_span(options.older_than),
+        plan.kept_files,
+        plan.kept_bytes
+    );
+    if plan.recent_files > 0 {
+        let word = if plan.recent_files == 1 {
+            "file"
+        } else {
+            "files"
+        };
+        println!(
+            "Spared {} recent unreferenced {word} ({} bytes)",
+            plan.recent_files, plan.recent_bytes
+        );
+    }
+    if plan.remove.is_empty() {
+        println!("Nothing to remove");
+        return Ok(());
+    }
+    let count = plan.remove.len();
+    let word = if count == 1 { "file" } else { "files" };
+    println!(
+        "Would remove {count} {word}, freeing {} bytes",
+        plan.remove_bytes()
+    );
+    if tries {
+        println!("This was only a try: nothing was removed");
+        return Ok(());
+    }
+    if !yes {
+        if !io::stdin().is_terminal() {
+            return Err(
+                "Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`".into(),
+            );
+        }
+        print!("Remove {count} {word}? Type `yes`: ");
+        let _ = io::stdout().flush();
+        let mut answer = String::new();
+        let _ = io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "yes" | "y") {
+            return Err("Nothing was done".into());
+        }
+    }
+    let done = prune::apply(&*keeper.store, &plan, &clock)?;
+    let removed_word = if done.removed == 1 { "file" } else { "files" };
+    print!(
+        "Removed {} {removed_word}, freed {} bytes",
+        done.removed, done.freed_bytes
+    );
+    if done.spared > 0 {
+        let spared_word = if done.spared == 1 { "file" } else { "files" };
+        print!(
+            ", spared {} {spared_word} needed by a new release",
+            done.spared
+        );
+    }
+    println!();
     Ok(())
 }
 

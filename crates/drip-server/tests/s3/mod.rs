@@ -7,13 +7,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use drip_engine::release::sha256;
 use drip_server::curl::{basics, curl};
+use drip_server::time::{format_http_date, format_iso_utc};
 
 pub const SECRET: &str = "a+secret/that=nobody-may-see";
 
@@ -35,7 +36,9 @@ pub type Plan = Box<dyn Fn(usize, &str) -> Act + Send>;
 
 pub struct Fake {
     pub address: SocketAddr,
-    pub files: Mutex<BTreeMap<String, Vec<u8>>>,
+    pub files: Mutex<BTreeMap<String, (Vec<u8>, u64)>>,
+    /// When non-zero, PUTs stamp this UTC second; when 0, uses the wall clock.
+    pub clock: AtomicU64,
     /// By the number of the request, and what it asks: `PUT /bucket/path`.
     pub plan: Mutex<Plan>,
     pub count: AtomicUsize,
@@ -52,6 +55,7 @@ impl Fake {
         let fake = Arc::new(Fake {
             address: listener.local_addr().unwrap(),
             files: Mutex::default(),
+            clock: AtomicU64::new(0),
             plan: Mutex::new(Box::new(|_, _| Act::Good)),
             count: AtomicUsize::new(0),
             careless: AtomicBool::new(false),
@@ -66,6 +70,25 @@ impl Fake {
             }
         });
         fake
+    }
+
+    fn now(&self) -> u64 {
+        match self.clock.load(Ordering::SeqCst) {
+            0 => drip_server::clock(),
+            at => at,
+        }
+    }
+
+    /// Rewrites the LastModified timestamp of matching objects (e.g. `files/<sha>`), for prune tests.
+    #[allow(dead_code)]
+    pub fn set_modified(&self, suffix: &str, at: u64) {
+        let needle = format!("/{suffix}");
+        let mut files = self.files.lock().unwrap();
+        for (key, (_, modified)) in files.iter_mut() {
+            if key.ends_with(&needle) {
+                *modified = at;
+            }
+        }
     }
 
     /// One request. `None` ends the connection.
@@ -98,16 +121,19 @@ impl Fake {
             self.asked.lock().unwrap().push(what.clone());
             self.plan.lock().unwrap()(number, &what)
         };
-        let (status, answer) = match act {
+        let (status, answer, modified) = match act {
             Act::Lost => return None,
-            Act::Says(status, code) => (status, error(code)),
+            Act::Says(status, code) => (status, error(code), None),
             Act::Good | Act::Unheard => self.answer(&method, &target, &heads, body),
         };
         if act == Act::Unheard {
             return None;
         }
+        let date_header = modified
+            .map(|at| format!("Last-Modified: {}\r\n", format_http_date(at)))
+            .unwrap_or_default();
         let head = format!(
-            "HTTP/1.1 {status} x\r\nContent-Length: {}\r\n\r\n",
+            "HTTP/1.1 {status} x\r\n{date_header}Content-Length: {}\r\n\r\n",
             answer.len()
         );
         stream.write_all(&[head.as_bytes(), &answer].concat()).ok()
@@ -119,7 +145,7 @@ impl Fake {
         target: &str,
         heads: &BTreeMap<String, String>,
         body: Vec<u8>,
-    ) -> (u16, Vec<u8>) {
+    ) -> (u16, Vec<u8>, Option<u64>) {
         let signed = heads.get("authorization").is_some_and(|it| {
             let names = it.split_once("SignedHeaders=").map_or("", |it| it.1);
             let names = names.split(',').next().unwrap_or("");
@@ -129,40 +155,40 @@ impl Fake {
                 && heads.get("x-amz-content-sha256") == Some(&sha256(&body).to_string())
         });
         if !signed && !(self.public.load(Ordering::SeqCst) && method == "GET") {
-            return (403, error("AccessDenied"));
+            return (403, error("AccessDenied"), None);
         }
         let (bucket, rest) = target[1..].split_once('/').unwrap_or((&target[1..], ""));
         let mut files = self.files.lock().unwrap();
         // A bucket is its own name in the map, so a wrong one is found out.
         if method == "PUT" && rest.is_empty() {
-            files.insert(bucket.into(), vec![]);
-            return (200, vec![]);
+            files.insert(bucket.into(), (vec![], self.now()));
+            return (200, vec![], None);
         }
         if !files.contains_key(bucket) {
-            return (404, error("NoSuchBucket"));
+            return (404, error("NoSuchBucket"), None);
         }
         if let Some(query) = rest.strip_prefix('?') {
-            return (200, list(&files, bucket, query));
+            return (200, list(&files, bucket, query), None);
         }
         let path = format!("{bucket}/{rest}");
         match method {
             "GET" => match files.get(&path) {
-                Some(bytes) => (200, bytes.clone()),
-                None => (404, error("NoSuchKey")),
+                Some((bytes, modified)) => (200, bytes.clone(), Some(*modified)),
+                None => (404, error("NoSuchKey"), None),
             },
             "DELETE" => {
                 files.remove(&path);
-                (204, vec![])
+                (204, vec![], None)
             }
             "PUT" => {
                 let new = heads.get("if-none-match").is_some_and(|it| it == "*");
                 if new && files.contains_key(&path) && !self.careless.load(Ordering::SeqCst) {
-                    return (412, error("PreconditionFailed"));
+                    return (412, error("PreconditionFailed"), None);
                 }
-                files.insert(path, body);
-                (200, vec![])
+                files.insert(path, (body, self.now()));
+                (200, vec![], None)
             }
-            _ => (400, error("NotImplemented")),
+            _ => (400, error("NotImplemented"), None),
         }
     }
 }
@@ -173,7 +199,7 @@ fn error(code: &str) -> Vec<u8> {
 }
 
 /// Only five names at a time, so that nobody forgets to ask for the rest.
-fn list(files: &BTreeMap<String, Vec<u8>>, bucket: &str, query: &str) -> Vec<u8> {
+fn list(files: &BTreeMap<String, (Vec<u8>, u64)>, bucket: &str, query: &str) -> Vec<u8> {
     let value = |name: &str| {
         let mut all = query.split('&').filter_map(|it| it.split_once('='));
         all.find(|it| it.0 == name)
@@ -181,6 +207,10 @@ fn list(files: &BTreeMap<String, Vec<u8>>, bucket: &str, query: &str) -> Vec<u8>
     };
     let prefix = value("prefix").unwrap();
     let delimiter = value("delimiter");
+    let limit = value("max-keys")
+        .and_then(|it| it.parse::<usize>().ok())
+        .unwrap_or(5)
+        .min(5);
     let names: BTreeSet<String> = files
         .keys()
         .filter_map(|it| it.strip_prefix(&format!("{bucket}/{prefix}")))
@@ -191,7 +221,7 @@ fn list(files: &BTreeMap<String, Vec<u8>>, bucket: &str, query: &str) -> Vec<u8>
         .collect();
     let after = value("continuation-token").map(|it| it[1..].to_string());
     let mut left = names.into_iter().filter(|it| Some(it) > after.as_ref());
-    let some: Vec<String> = left.by_ref().take(5).collect();
+    let some: Vec<String> = left.by_ref().take(limit).collect();
     let mut out = format!("<?xml version=\"1.0\"?><ListBucketResult><Prefix>{prefix}</Prefix>");
     if left.next().is_some() {
         out += &format!(
@@ -205,7 +235,14 @@ fn list(files: &BTreeMap<String, Vec<u8>>, bucket: &str, query: &str) -> Vec<u8>
         out += &if it.ends_with('/') {
             format!("<CommonPrefixes><Prefix>{prefix}{it}</Prefix></CommonPrefixes>")
         } else {
-            format!("<Contents><Key>{prefix}{it}</Key><Size>1</Size></Contents>")
+            let full = format!("{bucket}/{prefix}{it}");
+            let (size, modified) = files
+                .get(&full)
+                .map_or((0, 0), |(bytes, at)| (bytes.len(), *at));
+            format!(
+                "<Contents><Key>{prefix}{it}</Key><LastModified>{}</LastModified><Size>{size}</Size></Contents>",
+                format_iso_utc(modified)
+            )
         };
     }
     (out + "</ListBucketResult>").into()

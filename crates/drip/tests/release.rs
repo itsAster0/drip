@@ -3627,3 +3627,110 @@ fn plugin_prefix_has_falls_back_to_a_short_call() {
     assert!(module.windows(4).any(|w| w == b"/old"));
     assert!(!module.windows(4).any(|w| w == b"/new"));
 }
+
+#[test]
+fn release_diff_shows_sources_sizes_features_and_saved_changes() {
+    let p = Project::new("diff");
+    p.write(
+        "plugins/http.drip",
+        "pub effect Http(host: text) { get(url: text) -> text!  post(url: text) -> text! }\n",
+    );
+    p.write(
+        "app.drip",
+        "use http\n\
+         needs Http(\"a.com\")\n\
+         env API_KEY: text\n\
+         saved found = \"\"\n\
+         saved old_flag = false\n\
+         fn main() {\n\
+           let key = API_KEY\n\
+           old_flag = true\n\
+           found = Http.get(key) else { return }\n\
+         }\n",
+    );
+    p.write(".env", "API_KEY=first-top-secret-999\n");
+    p.release();
+
+    // Make an OTA change touching sources, features, hosts, saved, gone, and env secret, plus add a new file.
+    p.write(
+        "helper.drip",
+        "pub fn path(key: text) -> text { \"/{key}\" }\n",
+    );
+    p.write("release/gone", "app.old_flag\n");
+    p.write(
+        "app.drip",
+        "use http\n\
+         use helper\n\
+         needs Http(\"a.com\")\n\
+         needs Http(\"b.com\")\n\
+         env API_KEY: text\n\
+         saved found = \"\"\n\
+         saved extra = 0\n\
+         fn main() {\n\
+           let key = helper.path(API_KEY)\n\
+           extra = extra + 1\n\
+           found = Http.post(key) else { return }\n\
+         }\n",
+    );
+    p.write(".env", "API_KEY=second-top-secret-888\n");
+
+    // Remove the signing key and point `release/settings` at a dead server: `--diff` must need neither.
+    std::fs::remove_file(p.0.join(".keys/release.pem")).unwrap();
+    p.write("release/settings", "server http://127.0.0.1:9\nwait 1s\n");
+
+    // `--full` without `--diff` is rejected.
+    let (ok, _) = p.drip(&["release", "app.drip", "AndroidManifest.xml", "--full"]);
+    assert!(!ok);
+
+    // Standalone `--diff` writes nothing, needs no key and no server, and never prints secrets.
+    let before = p.files();
+    let (ok, out) = p.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--diff",
+        "--weight",
+        "important",
+        "--note",
+        "Adds helper",
+    ]);
+    assert!(ok, "{out}");
+    assert_eq!(p.files(), before, "--diff must not modify files");
+    assert!(
+        out.contains("Diff for build 1 (vs release 1, version 1.0):"),
+        "{out}"
+    );
+    assert!(out.contains("  ~ app.drip (+"), "{out}");
+    assert!(out.contains("  + helper.drip (+1 lines)"), "{out}");
+    assert!(out.contains("  Size: ") && out.contains(" -> "), "{out}");
+    assert!(out.contains("  + feature: effect http.Http.post"), "{out}");
+    assert!(out.contains("  - feature: effect http.Http.get"), "{out}");
+    assert!(out.contains("  + host: b.com"), "{out}");
+    assert!(out.contains("  + saved: app.extra (int)"), "{out}");
+    assert!(out.contains("  - saved: app.old_flag (bool)"), "{out}");
+    assert!(out.contains("  + gone: app.old_flag"), "{out}");
+    assert!(out.contains("  Weight: important"), "{out}");
+    assert!(out.contains("  Note (en): Adds helper"), "{out}");
+    assert!(out.contains("  ~ env: API_KEY (changed)"), "{out}");
+    assert!(!out.contains("first-top-secret-999"), "{out}");
+    assert!(!out.contains("second-top-secret-888"), "{out}");
+    assert!(!out.contains("@@ "), "{out}");
+
+    // `--diff --full` includes unified source hunks and still never prints secrets or writes files.
+    let (ok, full) = p.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--diff",
+        "--full",
+    ]);
+    assert!(ok, "{full}");
+    assert_eq!(p.files(), before, "--diff --full must not modify files");
+    assert!(full.contains("  --- app.drip"), "{full}");
+    assert!(full.contains("  +++ app.drip"), "{full}");
+    assert!(full.contains("  @@ "), "{full}");
+    assert!(full.contains("  +saved extra = 0"), "{full}");
+    assert!(full.contains("  +pub fn path(key: text) -> text"), "{full}");
+    assert!(!full.contains("first-top-secret-999"), "{full}");
+    assert!(!full.contains("second-top-secret-888"), "{full}");
+}

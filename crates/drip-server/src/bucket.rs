@@ -14,7 +14,8 @@ use drip_engine::release::sha256;
 use crate::Gate;
 use crate::curl::{Aside, Broken, basics, curl, run};
 use crate::settings::Settings;
-use crate::store::{Store, is_plain};
+use crate::store::{Dated, Meta, Store, is_plain};
+use crate::time::{parse_http_date, parse_iso_utc};
 
 /// The kind of error when the bucket is away, or has too much to do. Everything else that a bucket says needs a person.
 pub const AWAY: ErrorKind = ErrorKind::NotConnected;
@@ -74,6 +75,7 @@ impl Bucket {
         method: &Method,
         target: &str,
         body: &[u8],
+        headers_out: Option<&Path>,
     ) -> io::Result<Result<(u16, Vec<u8>), Broken>> {
         let name = match method {
             Method::Get => "GET",
@@ -82,6 +84,9 @@ impl Bucket {
         };
         let mut config = self.lines(name, body);
         config += &format!("url = \"{}/{target}\"\n", self.address);
+        if let Some(path) = headers_out {
+            config += &format!("dump-header = \"{}\"\n", path.display());
+        }
         let aside;
         if matches!(method, Method::Put | Method::New) {
             aside = Aside::new()?;
@@ -112,9 +117,26 @@ impl Bucket {
     /// One call, and one more when that can do no harm. An answer that says that something is wrong is an error, but for the two that a
     /// caller asks for: that there is no such file, and that there is one.
     fn call(&self, method: Method, target: &str, body: &[u8]) -> io::Result<(u16, Vec<u8>)> {
+        let (status, body, _) = self.call_with_date(method, target, body, false)?;
+        Ok((status, body))
+    }
+
+    fn call_with_date(
+        &self,
+        method: Method,
+        target: &str,
+        body: &[u8],
+        capture_date: bool,
+    ) -> io::Result<(u16, Vec<u8>, Option<u64>)> {
         let mut first = true;
         loop {
-            let said = self.once(&method, target, body)?;
+            let aside = if capture_date {
+                Some(Aside::new()?)
+            } else {
+                None
+            };
+            let head_path = aside.as_ref().map(|it| it.0.join("head"));
+            let said = self.once(&method, target, body, head_path.as_deref())?;
             // Asking for a new file twice could find the own one there, and say that somebody else was faster.
             let twice = !matches!(method, Method::New);
             let again = match &said {
@@ -134,11 +156,12 @@ impl Bucket {
                 io::Error::new(AWAY, format!("the bucket doesn't answer: {}", broken.why))
             })?;
             let code = code(&body);
+            let date = head_path.as_deref().and_then(last_modified_header);
             return match status {
-                200..=299 => Ok((status, body)),
-                412 if matches!(method, Method::New) => Ok((status, body)),
+                200..=299 => Ok((status, body, date)),
+                412 if matches!(method, Method::New) => Ok((status, body, None)),
                 // Without a bucket there is no file either, and then everything would seem to be new.
-                404 if code == "NoSuchKey" => Ok((status, body)),
+                404 if code == "NoSuchKey" => Ok((status, body, None)),
                 _ => Err(refused(status, &code)),
             };
         }
@@ -236,6 +259,11 @@ impl Store for Bucket {
         Ok((status != 404).then_some(body))
     }
 
+    fn read_dated(&self, path: &str) -> io::Result<Option<Dated>> {
+        let (status, body, date) = self.call_with_date(Method::Get, plain(path)?, &[], true)?;
+        Ok((status != 404).then_some((body, date)))
+    }
+
     /// One `curl` for all of them, which keeps its connections. Only what went wrong is asked for alone.
     fn read_all(&self, paths: &[String]) -> io::Result<Vec<Option<Vec<u8>>>> {
         if paths.len() < 2 {
@@ -284,6 +312,56 @@ impl Store for Bucket {
         read.collect()
     }
 
+    fn read_all_dated(&self, paths: &[String]) -> io::Result<Vec<Option<Dated>>> {
+        if paths.len() < 2 {
+            return paths.iter().map(|it| self.read_dated(it)).collect();
+        }
+        let aside = Aside::new()?;
+        let base = self.lines("GET", &[]);
+        let mut config = format!("parallel\nparallel-max = {}\n", self.calls);
+        for (at, path) in paths.iter().enumerate() {
+            if at > 0 {
+                config += "next\n";
+            }
+            let file = aside.0.join(at.to_string());
+            let head = aside.0.join(format!("h-{at}"));
+            config += &base;
+            config += &format!(
+                "max-filesize = {MOST}\nwrite-out = \"{at} %{{http_code}} %{{exitcode}}\\n\"\nurl = \"{}/{}\"\noutput = \"{}\"\ndump-header = \"{}\"\n",
+                self.address,
+                plain(path)?,
+                file.display(),
+                head.display()
+            );
+        }
+        let said = {
+            let busy = || io::Error::new(AWAY, "too many wait for the bucket");
+            let _inside = self.gate.enter().ok_or_else(busy)?;
+            run(&config, MOST).0
+        };
+        let said = String::from_utf8_lossy(&said).into_owned();
+        let good: BTreeSet<&str> = said.lines().collect();
+        let read = paths.iter().enumerate().map(|(at, path)| {
+            let there = good.contains(&*format!("{at} 200 0"));
+            if !there && !good.contains(&*format!("{at} 404 0")) {
+                return self.read_dated(path);
+            }
+            let body = match fs::read(aside.0.join(at.to_string())) {
+                Err(error) if error.kind() == ErrorKind::NotFound => vec![],
+                body => body?,
+            };
+            if there {
+                let date = last_modified_header(&aside.0.join(format!("h-{at}")));
+                return Ok(Some((body, date)));
+            }
+            if code(&body) == "NoSuchKey" {
+                return Ok(None);
+            }
+            self.read_dated(path)
+        });
+        read.collect()
+    }
+
     fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool> {
         let (status, _) = self.call(Method::New, plain(path)?, bytes)?;
         Ok(status != 412)
@@ -314,11 +392,96 @@ impl Store for Bucket {
         Ok(all.into_iter().filter(good).collect())
     }
 
+    fn meta(&self, path: &str) -> io::Result<Option<Meta>> {
+        let path = plain(path)?;
+        let prefix = path.replace('/', "%2F");
+        let target = format!("?list-type=2&max-keys=1&prefix={prefix}");
+        let (_, body) = self.call(Method::Get, &target, &[])?;
+        let text = String::from_utf8_lossy(&body);
+        if !text.contains("<ListBucketResult") {
+            return Err(io::Error::other(
+                "the bucket gave something that isn't a list of files",
+            ));
+        }
+        let Some(block) = between(&text, "<Contents>", "</Contents>").next() else {
+            return Ok(None);
+        };
+        let (key, meta) = parse_contents(block)?;
+        Ok((key == path).then_some(meta))
+    }
+
+    fn list_meta(&self, folder: &str) -> io::Result<Vec<(String, Meta)>> {
+        let prefix_raw = format!("{}/", plain(folder)?);
+        let prefix = prefix_raw.replace('/', "%2F");
+        let mut all: Vec<(String, Meta)> = vec![];
+        let mut next = String::new();
+        for _ in 0..MAX_PAGES {
+            let target = format!("?{next}delimiter=%2F&list-type=2&prefix={prefix}");
+            let (_, body) = self.call(Method::Get, &target, &[])?;
+            let text = String::from_utf8_lossy(&body);
+            let odd = || io::Error::other("the bucket gave something that isn't a list of files");
+            if !text.contains("<ListBucketResult") {
+                return Err(odd());
+            }
+            for block in between(&text, "<Contents>", "</Contents>") {
+                let (key, meta) = parse_contents(block)?;
+                if let Some(name) = key.strip_prefix(&prefix_raw)
+                    && is_plain(name)
+                {
+                    all.push((name.into(), meta));
+                }
+            }
+            if !text.contains("<IsTruncated>true</IsTruncated>") {
+                all.sort_by(|a, b| a.0.cmp(&b.0));
+                return Ok(all);
+            }
+            let open = "<NextContinuationToken>";
+            let token = between(&text, open, "</NextContinuationToken>").next();
+            next = format!("continuation-token={}&", encoded(token.ok_or_else(odd)?));
+        }
+        Err(io::Error::other(
+            "the list of files in the bucket never ends",
+        ))
+    }
+
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        // Putting the same bytes again gives the object a fresh LastModified date in S3.
+        self.replace(path, bytes)
+    }
+
     fn is_public(&self, path: &str) -> io::Result<bool> {
         let config = basics(&self.address, self.call);
         let config = format!("{config}url = \"{}/{}\"\n", self.address, plain(path)?);
         Ok(curl(&config, MOST).is_ok_and(|it| it.0 == 200))
     }
+}
+
+fn last_modified_header(path: &Path) -> Option<u64> {
+    let bytes = fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("last-modified") {
+            return parse_http_date(value.trim());
+        }
+    }
+    None
+}
+
+fn parse_contents(block: &str) -> io::Result<(String, Meta)> {
+    let odd = || io::Error::other("the bucket gave something that isn't a list of files");
+    let key = between(block, "<Key>", "</Key>").next().ok_or_else(odd)?;
+    let size = between(block, "<Size>", "</Size>")
+        .next()
+        .and_then(|it| it.parse::<u64>().ok())
+        .ok_or_else(|| io::Error::other("the bucket gave an unreadable file size"))?;
+    let modified = between(block, "<LastModified>", "</LastModified>")
+        .next()
+        .and_then(parse_iso_utc)
+        .ok_or_else(|| io::Error::other("the bucket gave an unreadable file date"))?;
+    Ok((key.into(), Meta { size, modified }))
 }
 
 /// As a part of an address, from XML.
