@@ -21,7 +21,11 @@ pub use compare::{Lack, lacks, saved_changes};
 pub use download::{
     Channels, Download, Next, Want, file_path, is_in, is_in_by, list_path, packed_file_path,
 };
-pub use list::{Feature, Field, File, Key, Kind, List, Look, MAX_NOTE_CHARS, Shape, Type, Weight};
+pub use list::{
+    AirAsset, Feature, Field, File, Key, Kind, List, Look, MAX_AIR_ASSET_PIXELS,
+    MAX_AIR_ASSET_SIDE, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_NOTE_CHARS, Shape, Type, Weight,
+    is_air_asset_path,
+};
 pub use rule::{Fact, Facts, MAX_RULE, NEXT_HEAD, Rule, VersionRange, decode_next, encode_next};
 pub use sha256::{Name, sha256};
 pub use state::{Phase, RUN_LEN, Run};

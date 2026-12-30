@@ -912,6 +912,11 @@ impl Views {
             };
             tree.set_content(part.node, picture)
                 .expect("it's a picture");
+            if part.means == Means::Image
+                && let Some(&size) = self.air_sizes.get(name)
+            {
+                tree.set_own_size(part.node, size).expect("it's a picture");
+            }
             let about = tale.text(line, told::icon::ABOUT);
             let good = if about.is_empty() {
                 tree.set_says(part.node, None)

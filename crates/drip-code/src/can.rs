@@ -29,6 +29,8 @@ pub enum Can {
     When(u8),
     /// Follow a setting, by its place in [`Settings::fields`].
     Set(u16),
+    /// Fetch signed pictures over the air on demand.
+    AirAssets,
 }
 
 /// What the engine itself is asked for, besides what it's [told](THINGS). What waits for a block at the end of something open is `close`.
@@ -76,6 +78,7 @@ impl Can {
             .chain(looks)
             .chain(whens)
             .chain(settings)
+            .chain([Can::AirAssets])
             .collect()
     }
 
@@ -104,6 +107,7 @@ impl Can {
                 Some(field) => format!("set {}", field.0),
                 None => format!("set {id}"),
             },
+            Can::AirAssets => "air_assets".into(),
         }
     }
 
@@ -261,6 +265,7 @@ impl fmt::Display for Can {
                 Some(field) => write!(f, "the setting `{}`", field.0),
                 None => write!(f, "a newer setting"),
             },
+            Can::AirAssets => write!(f, "pictures over the air"),
         }
     }
 }

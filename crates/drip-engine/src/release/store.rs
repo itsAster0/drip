@@ -581,6 +581,27 @@ impl Releases {
         }
     }
 
+    /// Every air_asset hash referenced by `inside`, `good`, `before`, `tried` or `next`.
+    /// Returns `None` if a kept list couldn't be read, so callers skip eviction rather than deleting a needed file.
+    pub fn needed_air_assets(&self) -> Option<BTreeSet<Name>> {
+        let mut needed: BTreeSet<Name> = self
+            .inside
+            .air_assets
+            .values()
+            .map(|asset| asset.name)
+            .collect();
+        for id in self.state.kept() {
+            match self.read_list(id) {
+                Ok(Some((_, list))) => {
+                    needed.extend(list.air_assets.values().map(|asset| asset.name));
+                }
+                Ok(None) => {}
+                Err(_) => return None,
+            }
+        }
+        Some(needed)
+    }
+
     /// The [saved values](List::gone) that nothing on this phone reads any more, for `Live::remove_gone`. One that another release here
     /// still has isn't among them, because that release can come back. Call it when the first screen is there.
     pub fn gone(&self) -> BTreeSet<String> {
