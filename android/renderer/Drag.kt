@@ -146,11 +146,22 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         backY.stop()
     }
 
+    private fun startNested() {
+        box.startNestedScroll(
+            (if (axes and DRAG_ACROSS != 0) View.SCROLL_AXIS_HORIZONTAL else 0) or
+                (if (axes and DRAG_DOWN != 0) View.SCROLL_AXIS_VERTICAL else 0),
+        )
+    }
+
     /** Sees each event before the parts inside do. True once the drag has begun. */
     fun follow(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (event.downTime == downTime && speed != null) return on
+                if (event.downTime == downTime && speed != null) {
+                    // View.dispatchTouchEvent calls stopNestedScroll on ACTION_DOWN before onTouchEvent.
+                    startNested()
+                    return on
+                }
                 downTime = event.downTime
                 finger = event.getPointerId(0)
                 start(event)
@@ -169,10 +180,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 fromX = x
                 fromY = y
                 // A scroll around the box now leaves this direction to it.
-                box.startNestedScroll(
-                    (if (axes and DRAG_ACROSS != 0) View.SCROLL_AXIS_HORIZONTAL else 0) or
-                        (if (axes and DRAG_DOWN != 0) View.SCROLL_AXIS_VERTICAL else 0),
-                )
+                startNested()
             }
             MotionEvent.ACTION_POINTER_UP -> if (event.getPointerId(event.actionIndex) == finger) {
                 // Another finger goes on from where this one was.

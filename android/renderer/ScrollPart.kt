@@ -547,7 +547,11 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     private fun down(event: MotionEvent) {
-        if (event.downTime == downTime && speed != null) return
+        if (event.downTime == downTime && speed != null) {
+            // View.dispatchTouchEvent calls stopNestedScroll on ACTION_DOWN before onTouchEvent.
+            startNestedScroll(axis)
+            return
+        }
         downTime = event.downTime
         letGo = false
         userTook = true
@@ -645,7 +649,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (!dragging && neighbour < 0 && !leaving) down(event)
+            MotionEvent.ACTION_DOWN -> if (!dragging && neighbour < 0 && !leaving) down(event) else startNestedScroll(axis)
             MotionEvent.ACTION_MOVE -> {
                 speed?.addOnScreen(event)
                 if (!dragging && !letGo && passed(event)) begin(event)
