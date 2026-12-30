@@ -72,10 +72,18 @@ A new app build wins when its own release has the same number or a higher one, o
 A release that came before the new build may go on there, although it was made for the old one: it was checked when it came,
 and what is inside the app is older.
 
-`state` is `DRST`, the version as `u32`, the first key as in the list, the lowest number that is still taken and the date of
-the newest list, both `u64`, and how often the started one was started as one byte. Then four times (good, the good one before,
-started, ready for the next start) a yes or no as one byte, a number and the name of a list. Then the failed ones, at most 64,
-and the SHA-256 of all this.
+`state` is `DRST`, the version as `u32` (2), the first key as in the list, the lowest number that is still taken and the date of
+the newest list, both `u64`, and four one-byte counts: failed tries of the started release, total unconfirmed starts of it (capped
+at 8 even on clean kills), consecutive early crashes of the good release (limit 3), and consecutive late crashes after settling
+(limit 5). Then four times (good, the good one before, started, ready for the next start) a yes or no as one byte, a number and
+the name of a list. Then the failed ones, at most 64, and the SHA-256 of all this.
+
+Beside `state`, a 52-byte file `run` records the running release: `DRUN`, version `1`, `pid: u32`, `started_at: u64` (milliseconds
+since 1970, to ignore reused PIDs), the 32-byte list SHA-256, `phase` (`0` trying, `1` early, `2` settled), `engine_fatal` and
+`clean_end`. On Android 11 and newer, Kotlin reads the previous `pid` and `started_at` from `run` before Rust locks the folder and
+asks `ActivityManager.getHistoricalProcessExitReasons` for that process; a record only counts when its timestamp is not before
+`started_at`. Only a known clean exit refunds a try or resets early crashes. Unknown exits still count in `Trying` (limit 2) and
+`Early` (limit 3) on every Android version, and leave `late_crashes` unchanged in `Settled`.
 
 ### What the start of the engine calls
 
@@ -121,9 +129,11 @@ still get the repair.
 
 ### A release that crashes later
 
-Each start of a good release adds a byte to a small file, and `went_well` removes that. **Three bytes at a start mean three
-starts in a row that didn't end well.** Then the release has failed, and the good one before it runs, or the one inside the app.
-The byte isn't synced, so a start doesn't wait for the disk. After a loss of power a start may be missing from the count.
+Each start of a good release writes `run` in the `Early` phase (unsynced, so a normal start doesn't wait for the disk), and
+`went_well` moves `run` to `Settled` (synced). **Three consecutive early crashes or unknown exits** undo the release, and
+**five consecutive real crashes after settling** (a fatal engine error, or on Android 11+ a crash/ANR/init-failure exit record
+matching the `pid` and start time) undo it too. Any known clean exit resets the streak, while a dead battery (`Unknown` after
+settling) neither increments nor resets it. Then the good one before it runs, or the one inside the app.
 
 **What the older release finds then.** The bad one was good for a while, so it has saved values, and they stay as they are.
 Because of the [rules for saved types](spec.md#when-an-update-changes-them), the older release can read all of them, with one
@@ -439,12 +449,12 @@ stops.drip:12:9: There is no item at this place of a list
 
 ## Where the design has a hole
 
-- **A good release can still be thrown away**, when two starts end before its first screen: the user leaves twice, or the
-  battery dies. The engine can't tell this from a release that
-  shows nothing. The same is true of three starts that the phone or a debugger ends within ten seconds.
-  Going to the home screen and closing the app there is fine once Android has told the app, which took 1.4 seconds on the emulator.
-- **A crash after ten seconds, or after the app was in the background once, counts for nothing.** So does one on a full
-  disk, where the byte can't be written.
+- **On Android 8 to 10, a good release can still be thrown away** when two starts are force-closed before its first screen or
+  three within ten seconds, because those Android versions have no exit reasons. On Android 11 and newer, known clean kills do not
+  waste tries (up to a safety cap of 8 unconfirmed starts), though an exit record that arrives late or after a clock jump still
+  counts conservatively as `Unknown`.
+- **On Android 8 to 10, native crashes after ten seconds are not seen** unless the engine catches them itself (`engine_fatal`). On
+  Android 11 and newer, five consecutive real crashes after settling roll back automatically.
 - **What a crashing release saved stays**, also when it's wrong. And a release that fails can lead back to the one inside
   the app, which can be much older than the saved values: with a new key, after damage, or when both good ones crash.
 - **What the user does before the first screen of a new release is lost** if the app ends there.
@@ -541,13 +551,15 @@ says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the
 |---|---|
 | `Updates.check()` | Looks now, or waits for the look that runs, and gives what came of it |
 | `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
-| `Updates.setup(..)` | Looks earlier or more often, and may start a ready release when the user comes back |
+| `Updates.setup(..)` | Looks earlier or more often, may start a ready release when the user comes back, and sets `ready_wait` |
+| `Updates.ready()` | Tells the engine that a new release finished its startup work and is ready to stay |
 | `Updates.channel()`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined, and joining or leaving one |
 | `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
 
 | Decision | Reason |
 |---|---|
-| `setup` takes `after` from 0 to 3 s and `every` from 1 to 30 minutes, once for each start. Any other time becomes the nearest of these | A release that is broken or stolen can't keep its own repair away |
+| `setup` takes `after` from 0 to 3 s, `every` from 1 to 30 minutes, and `ready_wait` from 1 to 30 s, once for each start. Any other time becomes the nearest of these | A release that is broken or stolen can't keep its own repair away or hold back `saved` for ever |
+| An app that doesn't use `Updates.ready()` promotes on the first painted screen as before; one that uses it holds `saved` until `Updates.ready()` or `ready_wait` (15 s by default) | Apps with async startup can delay "this release works" without slowing apps that don't need it. If `ready_wait` runs out, or the app goes to the background or ends cleanly without a script bug while waiting, the release passes and writes `saved` so short visits don't lose work; any script bug while waiting fails the try at once |
 | A look of native code never waits because a script has just looked | The same |
 | **The server hears a script at most once a minute.** Until then `check` gives what came of the last look. That also counts after a start anew | A loop in a script would ask all the time |
 | After `.Offline` it's five seconds | Nobody was asked, and the user may have a connection by now |

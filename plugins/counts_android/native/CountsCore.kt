@@ -32,7 +32,9 @@ class CountsCore internal constructor(
     private val context: Context? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pidOf: () -> Int = Process::myPid,
-    private val exitOf: (Int) -> ExitKind = { pid -> context?.let { exitKind(it, pid) } ?: ExitKind.CUT },
+    private val exitOf: (Int, Long) -> ExitKind = { pid, startedAt ->
+        context?.let { exitKind(it, pid, startedAt) } ?: ExitKind.CUT
+    },
     internal val phoneId: PhoneId = PhoneId(folder),
 ) : AppObserver {
     private val lock = ReentrantLock()
@@ -41,6 +43,7 @@ class CountsCore internal constructor(
     private var running = false
 
     private val openFile = File(folder, "open")
+    private val aliveFile = File(folder, "alive")
     private val queueFile = File(folder, "queue")
     private val metaFile = File(folder, "meta")
     private val deniedFile = File(folder, "denied")
@@ -64,11 +67,13 @@ class CountsCore internal constructor(
 
     /** Current in-flight screen start, kept in memory until the running module supplies its settings on a cold install or finalized once. */
     private var current: OpenStart? = null
+    private var alive: AliveStart? = null
     private var finalizedCurrent: Boolean = false
     private var settledCold: Boolean = false
 
     private class OpenStart(
         val pid: Int,
+        val startedAt: Long,
         val app: String,
         val build: String,
         val release: Long,
@@ -80,6 +85,16 @@ class CountsCore internal constructor(
         var warned: Boolean = false,
         var lowered: Boolean = false,
         var over: Boolean = false,
+    )
+
+    private class AliveStart(
+        val pid: Int,
+        val startedAt: Long,
+        val app: String,
+        val build: String,
+        val release: Long,
+        val channel: String,
+        val day: String,
     )
 
     private class Bucket(
@@ -94,13 +109,14 @@ class CountsCore internal constructor(
         var bad: Int = 0,
         var bugStarts: Int = 0,
         var crashes: Int = 0,
+        var lateCrashes: Int = 0,
         var cut: Int = 0,
         val memory: IntArray = IntArray(8), // fixed: memory fields in the counts format
         val bugs: LinkedHashMap<String, Int> = LinkedHashMap(),
         val undone: LinkedHashSet<Long> = LinkedHashSet(),
     ) {
-        fun hasBad() = bad > 0 || undone.isNotEmpty()
-        fun isEmpty() = starts == 0 && undone.isEmpty()
+        fun hasBad() = bad > 0 || lateCrashes > 0 || undone.isNotEmpty()
+        fun isEmpty() = starts == 0 && lateCrashes == 0 && undone.isEmpty()
     }
 
     private enum class PostResult { OK, DROP, RETRY }
@@ -151,6 +167,7 @@ class CountsCore internal constructor(
         initialized = false
         settledCold = false
         current = null
+        alive = null
     }
 
     private var intervalMs = 0L
@@ -173,14 +190,16 @@ class CountsCore internal constructor(
             if (phones == Phones.Off || !isAllowedLocked()) deleteId = true
             if (!isAllowedLocked()) {
                 current = null
+                alive = null
                 finalizedCurrent = false
                 settledCold = false
                 queue.clear()
                 openFile.delete()
+                aliveFile.delete()
                 queueFile.delete()
             } else if (!settledCold && current != null) {
                 settledCold = true
-                finishLeftoverLocked()
+                finishLeftoverLocked(current!!.pid)
                 persistOpenLocked(current!!)
                 processUndoneLocked(lastInfo)
             }
@@ -198,10 +217,12 @@ class CountsCore internal constructor(
                 // Create the empty marker before removing files so opt-out survives even a full disk.
                 createDeniedMarkerLocked()
                 current = null
+                alive = null
                 finalizedCurrent = false
                 settledCold = false
                 queue.clear()
                 openFile.delete()
+                aliveFile.delete()
                 queueFile.delete()
                 saveMetaLocked()
             } else {
@@ -258,16 +279,20 @@ class CountsCore internal constructor(
         lastInfo = info
         if (!info.hasScreen) return
         if (initialized && !isAllowedLocked()) return
-        if (initialized) finishLeftoverLocked()
+        val myPid = pidOf()
+        if (initialized) finishLeftoverLocked(myPid)
+        val now = clock()
         val open = OpenStart(
-            pid = pidOf(),
+            pid = myPid,
+            startedAt = now,
             app = info.id,
             build = info.build,
             release = info.release,
             channel = info.channel,
-            day = utcDay(clock()),
+            day = utcDay(now),
         )
         current = open
+        alive = null
         finalizedCurrent = false
         settledCold = initialized
         if (initialized && isAllowedLocked()) {
@@ -285,7 +310,7 @@ class CountsCore internal constructor(
             if (!isAllowedLocked()) return
             if (!settledCold) {
                 settledCold = true
-                if (finishLeftoverLocked()) shouldSend = true
+                if (finishLeftoverLocked(current?.pid ?: pidOf())) shouldSend = true
                 current?.let(::persistOpenLocked)
                 if (processUndoneLocked(info)) shouldSend = true
             } else {
@@ -331,21 +356,40 @@ class CountsCore internal constructor(
             ensureLoadedLocked()
             info = lastInfo
             if (!initialized || !isAllowedLocked()) return
-            finalizeCurrentLocked(crashed = true, cut = false)
+            if (!finalizedCurrent && current != null) {
+                finalizeCurrentLocked(crashed = true, cut = false)
+            } else {
+                val settled = alive ?: readAliveLocked()
+                alive = null
+                aliveFile.delete()
+                if (settled != null) recordLateCrashLocked(settled)
+            }
             shouldSend = isDueLocked(clock())
         }
         // When Updates has a server, Server.failed() triggers onSync on its background thread.
         if (shouldSend && info.server == null && customServer != null) sendInBackground(info)
     }
 
-    private fun finishLeftoverLocked(): Boolean {
-        val old = readOpenLocked() ?: return false
-        openFile.delete()
-        val kind = exitOf(old.pid)
-        val crashed = kind == ExitKind.CRASH
-        val cut = kind == ExitKind.CUT && !old.hadBug
-        recordFinalizedLocked(old, crashed = crashed, cut = cut)
-        return crashed || old.hadBug
+    private fun finishLeftoverLocked(currentPid: Int): Boolean {
+        val old = readOpenLocked()
+        if (old != null) {
+            openFile.delete()
+            aliveFile.delete()
+            alive = null
+            val kind = if (old.pid == currentPid) ExitKind.CUT else exitOf(old.pid, old.startedAt)
+            val crashed = kind == ExitKind.CRASH
+            val cut = kind == ExitKind.CUT && !old.hadBug
+            recordFinalizedLocked(old, crashed = crashed, cut = cut)
+            return crashed || old.hadBug
+        }
+        val settled = readAliveLocked() ?: return false
+        aliveFile.delete()
+        alive = null
+        if (settled.pid != currentPid && exitOf(settled.pid, settled.startedAt) == ExitKind.CRASH) {
+            recordLateCrashLocked(settled)
+            return true
+        }
+        return false
     }
 
     private fun finalizeCurrentLocked(crashed: Boolean, cut: Boolean) {
@@ -354,7 +398,21 @@ class CountsCore internal constructor(
         finalizedCurrent = true
         current = null
         openFile.delete()
+        if (!crashed && !cut) {
+            val settled = AliveStart(open.pid, open.startedAt, open.app, open.build, open.release, open.channel, open.day)
+            alive = settled
+            persistAliveLocked(settled)
+        } else {
+            alive = null
+            aliveFile.delete()
+        }
         recordFinalizedLocked(open, crashed = crashed, cut = cut)
+    }
+
+    private fun recordLateCrashLocked(settled: AliveStart) {
+        val bucket = openBucketLocked(settled.app, settled.build, settled.release, settled.channel, settled.day)
+        bucket.lateCrashes += 1
+        trimAndSaveQueueLocked()
     }
 
     private fun recordFinalizedLocked(open: OpenStart, crashed: Boolean, cut: Boolean) {
@@ -517,6 +575,7 @@ class CountsCore internal constructor(
             sb.append("bad ").append(bucket.bad).append('\n')
             sb.append("bug_starts ").append(bucket.bugStarts).append('\n')
             sb.append("crashes ").append(bucket.crashes).append('\n')
+            if (bucket.lateCrashes > 0) sb.append("late_crashes ").append(bucket.lateCrashes).append('\n')
             if (bucket.cut > 0) sb.append("cut ").append(bucket.cut).append('\n')
             for ((i, n) in bucket.memory.withIndex()) {
                 if (n > 0) sb.append(MEMORY[i]).append(' ').append(n).append('\n')
@@ -639,6 +698,7 @@ class CountsCore internal constructor(
     private fun persistOpenLocked(open: OpenStart) {
         val sb = StringBuilder()
         sb.append("pid=").append(open.pid).append('\n')
+        sb.append("started_at=").append(open.startedAt).append('\n')
         sb.append("app=").append(open.app).append('\n')
         sb.append("build=").append(open.build).append('\n')
         sb.append("release=").append(open.release).append('\n')
@@ -653,9 +713,33 @@ class CountsCore internal constructor(
         writeAtomic(openFile, sb.toString().toByteArray(Charsets.UTF_8))
     }
 
+    private fun persistAliveLocked(settled: AliveStart) {
+        // Written atomically after `open` is removed so power loss never leaves half a line.
+        val line = "${settled.pid}|${settled.startedAt}|${settled.app}|${settled.build}|${settled.release}|${settled.channel}|${settled.day}\n"
+        writeAtomic(aliveFile, line.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun readAliveLocked(): AliveStart? {
+        val line = readText(aliveFile)?.lineSequence()?.firstOrNull() ?: return null
+        val parts = line.split('|')
+        // fixed: seven fields in the alive marker line
+        if (parts.size != 7) return null
+        val fields = parts.iterator()
+        val pid = fields.next().toIntOrNull() ?: return null
+        val startedAt = fields.next().toLongOrNull() ?: return null
+        val app = fields.next()
+        val build = fields.next()
+        val release = fields.next().toLongOrNull() ?: return null
+        val channel = fields.next()
+        val day = fields.next()
+        if (pid <= 0 || startedAt <= 0L || app.isEmpty() || day.isEmpty()) return null
+        return AliveStart(pid, startedAt, app, build, release, channel, day)
+    }
+
     private fun readOpenLocked(): OpenStart? {
         val text = readText(openFile) ?: return null
         var pid = 0
+        var startedAt = 0L
         var app = ""
         var build = ""
         var release = 0L
@@ -672,6 +756,7 @@ class CountsCore internal constructor(
             val v = line.substringAfter('=', "")
             when (k) {
                 "pid" -> pid = v.toIntOrNull() ?: 0
+                "started_at" -> startedAt = v.toLongOrNull() ?: 0L
                 "app" -> app = v
                 "build" -> build = v
                 "release" -> release = v.toLongOrNull() ?: 0L
@@ -686,7 +771,7 @@ class CountsCore internal constructor(
             }
         }
         if (app.isEmpty() || day.isEmpty()) return null
-        return OpenStart(pid, app, build, release, channel, day, hadBug, bugs, peak, warned, lowered, over)
+        return OpenStart(pid, startedAt, app, build, release, channel, day, hadBug, bugs, peak, warned, lowered, over)
     }
 
     private fun readQueueLocked() {
@@ -714,6 +799,7 @@ class CountsCore internal constructor(
                 "bad" -> b.bad = v.toIntOrNull() ?: 0
                 "bug_starts" -> b.bugStarts = v.toIntOrNull() ?: 0
                 "crashes" -> b.crashes = v.toIntOrNull() ?: 0
+                "late_crashes" -> b.lateCrashes = v.toIntOrNull() ?: 0
                 "memory" -> v.split(',').take(b.memory.size).forEachIndexed { i, n -> b.memory[i] = n.toIntOrNull() ?: 0 }
                 "cut" -> b.cut = v.toIntOrNull() ?: 0
                 "bug" -> {
@@ -749,6 +835,7 @@ class CountsCore internal constructor(
             sb.append("bad=").append(b.bad).append('\n')
             sb.append("bug_starts=").append(b.bugStarts).append('\n')
             sb.append("crashes=").append(b.crashes).append('\n')
+            if (b.lateCrashes > 0) sb.append("late_crashes=").append(b.lateCrashes).append('\n')
             sb.append("memory=").append(b.memory.joinToString(",")).append('\n')
             if (b.cut > 0) sb.append("cut=").append(b.cut).append('\n')
             for ((place, count) in b.bugs) sb.append("bug=").append(count).append(' ').append(place).append('\n')
@@ -836,16 +923,18 @@ class CountsCore internal constructor(
             false
         }
 
-        internal fun exitKind(context: Context, pid: Int): ExitKind {
-            if (pid <= 0 || Build.VERSION.SDK_INT < 30) return ExitKind.CUT
+        internal fun exitKind(context: Context, pid: Int, startedAt: Long): ExitKind {
+            if (pid <= 0 || startedAt <= 0L || Build.VERSION.SDK_INT < 30) return ExitKind.CUT
             return try {
                 val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return ExitKind.CUT
                 val list = am.getHistoricalProcessExitReasons(context.packageName, pid, 1)
-                val reason = list.firstOrNull()?.reason ?: return ExitKind.CUT
-                when (reason) {
+                val info = list.firstOrNull() ?: return ExitKind.CUT
+                if (info.pid != pid || info.timestamp < startedAt) return ExitKind.CUT
+                when (info.reason) {
                     ApplicationExitInfo.REASON_CRASH,
                     ApplicationExitInfo.REASON_CRASH_NATIVE,
                     ApplicationExitInfo.REASON_ANR,
+                    ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
                     -> ExitKind.CRASH
                     else -> ExitKind.CUT
                 }

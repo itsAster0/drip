@@ -3,7 +3,10 @@ package drip.test
 import android.accessibilityservice.AccessibilityService
 import android.widget.TextView
 import drip.demo.DemoActivity
+import drip.engine.Engine
+import drip.engine.From30
 import drip.engine.Languages
+import drip.engine.Phone
 import drip.engine.Server
 import drip.engine.UpdateState
 import drip.engine.Updates
@@ -17,9 +20,11 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import plugin.counts_android.CountsCore
 import plugin.hears.Heard
 
 /** What a server has after so many releases. `tools/apk` made them, and `android/demo/updates` has their sources. */
@@ -82,6 +87,9 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     /** Every request, with all that it says. */
     val heads = CopyOnWriteArrayList<String>()
 
+    /** Plain-text bodies posted to `/counts`. */
+    val countsBodies = CopyOnWriteArrayList<String>()
+
     /** Closes the connection after so many bytes of a file. */
     var cut = Int.MAX_VALUE
     var knowsRange = true
@@ -109,10 +117,25 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
 
     private fun answer(one: Socket) {
         val lines = one.getInputStream().bufferedReader()
-        val path = lines.readLine().split(" ")[1].removePrefix("/updates/")
+        val firstLine = lines.readLine() ?: return
+        val firstParts = firstLine.split(" ")
+        val method = firstParts[0]
+        val path = firstParts[1].removePrefix("/updates/")
         val said = generateSequence { lines.readLine().takeIf(String::isNotEmpty) }.associate { it.substringBefore(": ").lowercase() to it.substringAfter(": ") }
         // This server has no WebSocket, as a plain folder or an older one. The app goes on with its timed checks.
         if (path.endsWith("/watch")) return one.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".toByteArray())
+        if (method == "POST" && path.endsWith("/counts")) {
+            val length = said["content-length"]?.toIntOrNull() ?: 0
+            val chars = CharArray(length)
+            var read = 0
+            while (read < length) {
+                val got = lines.read(chars, read, length - read)
+                if (got < 0) break
+                read += got
+            }
+            countsBodies += String(chars, 0, read)
+            return one.getOutputStream().write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".toByteArray())
+        }
         heads += "$path $said"
         val from = said["range"]?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
         // `<app>/<channel>/<short name>/0.list`
@@ -806,6 +829,146 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             // Returning visibly while idle starts release 2!
             main { activity.engine.active() }
             good("Two 0", 2)
+        }
+    },
+
+    "updates: clean kill before paint keeps release, native crash rolls back" to {
+        good("One 0", 1)
+        val runFile = File(runner.targetContext.noBackupFilesDir, "releases/run")
+
+        // Starts a real engine with [pid] and [exitCode], stops before first paint, and clears `clean_end`
+        // to simulate an OS kill (swipe/force-stop or native SIGSEGV) before the first frame.
+        fun killedBeforePaint(pid: Int, exitCode: Int): Long {
+            val engine = Engine(runner.targetContext)
+            val done = CountDownLatch(1)
+            val updates = Updates(runner.targetContext, assets = "updates").apply {
+                pidOf = { pid }
+                exitOf = { _, _ -> exitCode }
+            }
+            engine.start(
+                updates,
+                object : Phone {
+                    override fun present(changes: ByteBuffer) {
+                        engine.close()
+                    }
+                    override fun measure(questions: ByteBuffer): ByteBuffer {
+                        val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(0)
+                        return ByteBuffer.allocateDirect(count * 12)
+                    }
+                    override fun trouble(what: String) = Unit
+                    override fun ended() = done.countDown()
+                    override fun failed(why: Throwable) = done.countDown()
+                },
+            )
+            // Send a window size event so the engine reaches `present` and closes before `News::Drawn`.
+            val window = ByteBuffer.allocateDirect(1 + 10 * 4 + 3).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put(9).putInt(400).putInt(800).putFloat(1f).putFloat(1f)
+                .putInt(0).putInt(0).putInt(0).putInt(0).putInt(0)
+                .put(0).put(0).put(0).putInt(400)
+                .apply { flip() }
+            engine.deliver(window)
+            check(done.await(20, TimeUnit.SECONDS)) { "engine did not stop for pid $pid" }
+            val number = engine.release?.number ?: 0L
+            check(engine.release?.isNew == true) { "release $number should still be new on pid $pid" }
+            val bytes = runFile.readBytes()
+            same(52, bytes.size, "releases/run length")
+            same("DRUN", String(bytes, 0, 4), "releases/run magic")
+            same(0, bytes[49].toInt(), "phase is Trying before paint")
+            // Simulate abrupt OS process kill where neither `ended()` nor `failed()` ran.
+            bytes[50] = 0
+            bytes[51] = 0
+            runFile.writeBytes(bytes)
+            return number
+        }
+
+        // 1. Three clean kills before first paint must NOT throw away release 2 (past TRIES = 2).
+        brings(2)
+        restart {
+            for (pid in 401..403) {
+                same(2L, killedBeforePaint(pid, 1), "clean kill $pid still tries release 2")
+            }
+            DemoActivity.onUpdates = { updates ->
+                updates.pidOf = { 404 }
+                updates.exitOf = { _, _ -> 1 }
+            }
+        }
+        good("Two 0", 2)
+        DemoActivity.onUpdates = null
+
+        // 2. Two native crashes before first paint roll release 5 back to release 2.
+        brings(5)
+        restart {
+            for (pid in 501..502) {
+                same(5L, killedBeforePaint(pid, 2), "native crash $pid tries release 5")
+            }
+            DemoActivity.onUpdates = { updates ->
+                updates.pidOf = { 503 }
+                updates.exitOf = { _, _ -> 2 }
+            }
+        }
+        good("Two 0", 2)
+        DemoActivity.onUpdates = null
+        refuses("didn't work", server(5))
+
+        // 3. Reused PID / future start timestamp returns Unknown (0) on API 30+.
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            same(0, From30.exitReason(runner.targetContext, 999_999, Long.MAX_VALUE), "unknown pid")
+        }
+    },
+
+    "updates: five late crashes roll back and tell counts" to {
+        good("One 0", 1)
+        val runFile = File(runner.targetContext.noBackupFilesDir, "releases/run")
+        Folder(this, 2).use { server ->
+            restart()
+            same("an update is here for the next start", looks(0))
+            restart()
+            good("Two 0", 2)
+
+            repeat(5) { round ->
+                good("Two 0", 2)
+                // Ensure `Counts.begin` and `onStart`/`onShown` finished before moving to background.
+                CountsCore.of(activity.engine.plugins!!.app).drain()
+                main { activity.engine.background() }
+                until("run file settled in round $round") {
+                    runFile.isFile && runFile.length() == 52L && runFile.readBytes()[49].toInt() == 2
+                }
+                CountsCore.of(activity.engine.plugins!!.app).drain()
+                // Fatal engine failure AFTER settling counts as a late crash, not an early crash.
+                activity.engine.deliver(ByteBuffer.allocateDirect(2).put(1).put(2).apply { flip() })
+                until("the page in round $round") {
+                    activity.window.decorView.parts().any { it is TextView && it.text.toString() == "Try again" }
+                }
+                hits("Try again")
+            }
+
+            good("One 0", 1)
+            same(listOf(2L), activity.engine.plugins!!.app.info.undone, "undone from Rust after 5 late crashes")
+            refuses("didn't work", server(2))
+
+            // Flush any queued counts batches to the local server and check `late_crashes` and `bad <= starts`.
+            val app = activity.engine.plugins!!.app
+            CountsCore.of(app).run {
+                drain()
+                sendDue(app.info, force = true)
+            }
+            until("counts late_crashes received") { server.countsBodies.any { "late_crashes " in it } }
+            var totalLate = 0
+            var sawUndone = false
+            for (body in server.countsBodies) {
+                val map = body.lines().filter(String::isNotEmpty).associate {
+                    it.substringBefore(' ') to it.substringAfter(' ', "")
+                }
+                val starts = map["starts"]?.toInt() ?: 0
+                val bad = map["bad"]?.toInt() ?: 0
+                check(bad <= starts) { "bad ($bad) > starts ($starts) in:\n$body" }
+                if (map["release"] == "2") {
+                    totalLate += map["late_crashes"]?.toInt() ?: 0
+                }
+                if (body.lines().any { it == "undone 2" }) sawUndone = true
+            }
+            check(totalLate >= 5) { "expected at least 5 late_crashes for release 2, got $totalLate in ${server.countsBodies}" }
+            check(sawUndone) { "expected undone 2 in ${server.countsBodies}" }
         }
     },
 )

@@ -42,54 +42,64 @@ to a hard time limit.
 
 ### Exact bytes, fields and commands
 
-- **New file `releases/run`** (atomic rename, unsynced on phase advance, synced only on fatal or `state` change; added to `needed` in
-  `store.rs:597` `remove_litter()`):
-  - `DRUN` (4 bytes), `version: u8 = 1`, `pid: u32` (little-endian), `release_name: [u8; 32]` (SHA-256 of running list, zeros for inside),
-    `phase: u8` (`0 = Trying`, `1 = Early`, `2 = Settled`), `engine_fatal: u8` (`0` or `1`), `clean_end: u8` (`0` or `1`). Total: 44 bytes.
-- **Updated `releases/state`** (`crates/drip-engine/src/release/state.rs:6, 18-36`, replaces `DRST` v1):
-  - Add `late_crashes: u8` (consecutive real crashes of `good` after `Settled`, limit `LATE_CRASHES = 5`) and `unconfirmed: u8` (total starts of
-    `tried` without reaching `shown`, safety cap `MAX_UNCONFIRMED = 8` even when exit reason is `Clean` or `Unknown`).
-- **JNI start input** (`crates/drip-android/src/lib.rs:124`, `android/engine/Updates.kt:86`):
-  - Pass `pid: u32` and `last_exit: u8` (`0 = Unknown` on API 26–29 or missing history, `1 = Clean`, `2 = Crash` for `REASON_CRASH`,
-    `REASON_CRASH_NATIVE`, `REASON_ANR`, `REASON_INITIALIZATION_FAILURE`) from Kotlin to `Releases::start_for` by reading the `pid` at offset
-    5..9 of `releases/run` before Rust locks it and querying `ActivityManager.getHistoricalProcessExitReasons(packageName, oldPid, 1)` on API 30+.
-- **Engine fatal hook**: when `engine::run` returns `Err` (`crates/drip-android/src/engine.rs:496`) or `app.done` closes with `Step::Nothing`,
-  `Running::failed()` sets `engine_fatal = 1` in `releases/run` before returning to `Engine.kt`.
-- **Optional `Updates.ready()`** (in `crates/drip-compiler/src/language.drip:1670-1697`, no new syntax):
+- **New file `releases/run`** (atomic rename, unsynced on normal start, synced on `Trying` start, `went_well`, fatal error, or after a crash changes `state`; added to `needed` in `store.rs` `remove_litter()`):
+  - `DRUN` (4 bytes), `version: u8 = 1`, `pid: u32` (little-endian), `started_at: u64` (little-endian milliseconds since Unix epoch, to ignore
+    reused PIDs), `release_name: [u8; 32]` (SHA-256 of running list), `phase: u8` (`0 = Trying`, `1 = Early`, `2 = Settled`), `engine_fatal: u8`
+    (`0` or `1`), `clean_end: u8` (`0` or `1`). Total: 52 bytes.
+- **Updated `releases/state`** (`crates/drip-engine/src/release/state.rs`, replaces `DRST` v1 with v2):
+  - Add `unconfirmed: u8` (total starts of `tried` without reaching `shown`, safety cap `MAX_UNCONFIRMED = 8` even on known `Clean` exits),
+    `early_crashes: u8` (consecutive crashes/unknown exits of `good` before `Settled`, limit `BAD_STARTS = 3`, removing `<name>.starts`), and
+    `late_crashes: u8` (consecutive real crashes of `good` after `Settled`, limit `LATE_CRASHES = 5`).
+- **JNI start input** (`crates/drip-android/src/lib.rs`, `android/engine/Updates.kt`, `android/engine/Newer.kt`):
+  - Pass 13 bytes (`pid: u32`, `started_at: u64`, `last_exit: u8`: `0 = Unknown`, `1 = Clean`, `2 = Crash` for `REASON_CRASH`,
+    `REASON_CRASH_NATIVE`, `REASON_ANR`, `REASON_INITIALIZATION_FAILURE`) from Kotlin to `Releases::start_with_info` by reading `old_pid` (5..9)
+    and `old_started_at` (9..17) of `releases/run` before Rust locks it and querying `ActivityManager.getHistoricalProcessExitReasons(packageName,
+    oldPid, 1)` on API 30+ (through `From30` in `android/engine/Newer.kt`). An exit record only counts when `info.pid == oldPid` and
+    `info.timestamp >= oldStartedAt`; otherwise it is `Unknown`.
+- **Engine fatal hook**: when `engine::run` returns `Err` (`crates/drip-android/src/engine.rs`) or closes with `Step::Nothing`,
+  `Running::failed()` sets `engine_fatal = 1` in `releases/run` (synced) before returning to `Engine.kt`. On clean shutdown, `Running::ended()`
+  sets `clean_end = 1` so same-process restarts never count as failures on any Android version.
+- **Optional `Updates.ready()`** (in `crates/drip-compiler/src/language.drip`, no new syntax):
   - Add `ready()` (tell) to `pub effect Updates` and `ready_wait: duration = 15s` (clamped to `1s..=30s`) to `UpdateSetup`.
   - `App::new` detects `Updates.ready` in `module.effects`. If absent, `shown()` fires on first painted frame (`News::Drawn`), unchanged. If
     present, `Running` stays in `Step::DrawnWait` (`saved.hold()` active) until `Updates.ready()` arrives or `ready_wait` elapses.
-  - On `ready_wait` expiry with no bug and no crash, promote to `Step::Good` so offline use does not roll back a working release; if any script bug
-    happened while waiting, fail the try at once and trigger `goesBack`.
+  - On `ready_wait` expiry, going to the background, or ending the engine cleanly with no bug and no crash while in `Step::DrawnWait`, promote
+    to `Step::Good` and flush `saved` so offline starts and short visits don't lose user work; if any script bug happened while waiting, fail the
+    try at once and trigger `goesBack`.
 - **Late crashes in `counts`**:
-  - `CountsCore` writes a 1-line `alive` file (`pid|app|build|release|channel|day`) when `finalizeCurrentLocked(crashed = false)` deletes `open`. On
-    next start, if `alive` has `pid != myPid` and `exitKind(old.pid) == CRASH`, increment a new `late_crashes` counter (`late_crashes <n>` line in
-    `drip counts 1`, parsed in `crates/drip-server/src/counts.rs:146`, persisted by replacing `DC2` in `counts/disk.rs:15`, and folded into `bad` in
-    `Report::starts` at `counts/report.rs:115` so `Guard::is_bad` sees it while keeping `bad <= starts` valid for early starts).
-  - Keeping `alive` inside `CountsCore` avoids adding any new JNI or `AppObserver` (`android/plugin/App.kt:85`) traffic.
+  - `CountsCore` writes a 1-line `alive` file (`pid|started_at|app|build|release|channel|day`) when `finalizeCurrentLocked(crashed = false)` deletes
+    `open`. On next start, if `alive` has `pid != myPid` and `exitKind(old.pid, old.startedAt) == CRASH` (checking `timestamp >= startedAt`), or on
+    in-process `onFailed` after `onWell`, increment a new `late_crashes` counter (`late_crashes <n>` line in `drip counts 1`, parsed in
+    `crates/drip-server/src/counts.rs`, persisted by replacing `DC2` with `DC3` in `counts/disk.rs`, and folded into `bad` in `Report::starts` at
+    `counts/report.rs` so `Guard::is_bad` sees it while keeping `bad <= starts` valid for early starts).
+  - Keeping `alive` inside `CountsCore` avoids adding any new JNI or `AppObserver` (`android/plugin/App.kt`) traffic.
 
 ### Order of checks on the phone, and power loss
 
-1. Kotlin reads `old_pid` from `releases/run` (if present and 44 bytes) and resolves `last_exit` via `getHistoricalProcessExitReasons` on API 30+.
-2. `Releases::start_for` locks the releases folder, reads `state` and `run`.
-3. If `run` exists and matches `state.tried`:
-   - If `engine_fatal == 1` or `last_exit == Crash` or (`last_exit == Unknown` on API 26–29): keep the `state.tries` increment (at `>= 2`, fail
-     `tried`).
-   - If `last_exit == Clean` (or `Unknown` on API 30+): refund `state.tries` (`saturating_sub(1)`), increment `state.unconfirmed` (fail if `>= 8`).
+1. Kotlin reads `old_pid` and `old_started_at` from `releases/run` (if present and 52 bytes) and resolves `last_exit` via
+   `getHistoricalProcessExitReasons` on API 30+ when `old_pid != current_pid`, requiring `info.timestamp >= old_started_at`.
+2. `Releases::start_with_info` locks the releases folder, reads `state` and `run`.
+3. If `run` exists and matches `state.tried` (`phase == Trying`):
+   - Only a known clean exit (`!engine_fatal && (clean_end || last_exit == Clean)`) refunds `state.tries` (`saturating_sub(1)`); `state.unconfirmed`
+     still counts (fail at `>= 8`).
+   - Both `Crash` (or `engine_fatal == 1`) and `Unknown` (on any Android version, since exit records can arrive late or clocks can move back) keep
+     `state.tries` (fail at `>= 2`).
 4. If `run` exists and matches `state.good`:
-   - If `phase == Early` and (`engine_fatal == 1` or `last_exit == Crash` or `last_exit == Unknown` on API 26–29): increment early `<name>.starts`
-     (fail at `>= 3`). If `last_exit == Clean`: remove `<name>.starts`.
-   - If `phase == Settled`: if `engine_fatal == 1` or `last_exit == Crash`, increment `state.late_crashes` (fail `good` at `>= 5`); if
-     `last_exit == Clean` or `clean_end == 1`, reset `state.late_crashes = 0`.
-5. `pick()` selects the release, writes `state` (synced on transition) and writes fresh `run` (`pid`, `release_name`, `phase`, `0`, `0`).
-6. At `shown()` (and `Updates.ready()` if used): `state.shown()` promotes `tried`, resets `unconfirmed = 0` and `late_crashes = 0`, sets
-   `run.phase = 1`.
-7. At `went_well()` (10 s or background): removes `<name>.starts`, updates `run.phase = 2` (does **not** delete `run`).
+   - If `phase == Trying` or `Early`: a known clean exit resets `state.early_crashes = 0`; any crash or `Unknown` (on any Android version)
+     increments `state.early_crashes` (fail at `>= 3`). If `phase == Trying`, also sync the folder before allowing `saved` writes.
+   - If `phase == Settled`: if `engine_fatal == 1` or `last_exit == Crash`, increment `state.late_crashes` (fail `good` at `>= 5`); if known clean
+     (`!engine_fatal && (clean_end || last_exit == Clean)`), reset `state.late_crashes = 0`; if `Unknown`, leave `state.late_crashes` unchanged.
+5. `pick()` selects the release, writes `state` (synced on transition) and writes fresh `run` (`pid`, `started_at`, `release_name`, `phase`, `0`,
+   `0`). For `pick_new()`, `run` is written before `state` so one `sync_folder()` makes both durable. After a crash changes `state`, the new `run`
+   (or removal of `run` for `start_unseen` / `inside`) is synced so power loss cannot double-count a crash; when `save()` fails on `start_unseen`,
+   `run` stays on disk so the crash is not lost.
+6. At `shown()` (and `Updates.ready()` if used): `state.shown()` promotes `tried`, resets `tries`, `unconfirmed`, `early_crashes` and
+   `late_crashes` to 0, syncs `state`, and sets `run.phase = 1`.
+7. At `went_well()` (10 s or background): resets `early_crashes = 0` if nonzero, writes and syncs `run.phase = 2` (does **not** delete `run`).
 8. **Power loss:**
    - Before step 5 `state` sync: previous `state` holds; next boot re-evaluates `run` idempotently.
-   - After step 5 `state` sync, before `run` write: `run` has old PID or is missing -> treated as `Unknown`, `tries` not refunded on API < 30,
-     `unconfirmed` caps loops on API 30+.
-   - During `run` write: `write_whole` (`.new` + rename) leaves old or new `run`, never half bytes.
+   - During `run` write: `.new` + rename leaves old `run`, new `run`, or an unreadable file (ignored). In `Trying` and `Early`, missing/unknown
+     `run` still counts toward the tight limits (`TRIES = 2`, `BAD_STARTS = 3`), never weakening rollback.
    - After step 7 (battery dies while app runs): `getHistoricalProcessExitReasons` on Android 11+ reports no crash (`Unknown`), so a dead battery
      neither increments `late_crashes` nor resets a real crash streak.
 
@@ -100,13 +110,14 @@ to a hard time limit.
   loop.
 - **Script trying to hang `Updates.ready()` forever to keep `saved.hold()` active or block updates:** hard ceiling `ready_wait` clamped to `30s` in
   native Rust (`updates.rs`), never trust script duration; a script bug before `ready()` fails the try immediately.
-- **Attacker sending forged `late_crashes` to `POST /<app>/counts`:** bounded by the same 50-per-id-per-day cap (`counts.rs:293`), 5-phone minimum
-  (`guard.rs:13`), and `--stop-bad` only pausing `.next` (see item 3 for auto-revert risk).
+- **Attacker sending forged `late_crashes` to `POST /<app>/counts`:** bounded by the same 50-per-id-per-day cap (`counts.rs`), 5-phone minimum
+  (`guard.rs`), and `--stop-bad` only pausing `.next` (see item 3 for auto-revert risk).
 
 ### What is replaced, and `model/` impact
 
-- Replaces `DRST` v1 with the new `state` layout (no v1 decoder kept). `<name>.starts` stays for `Early` crashes (or folds into `state.early_crashes`
-  so `state` is the single truth; folding into `state` removes `<name>.starts` completely).
+- Replaces `DRST` v1 with `DRST` v2 (`unconfirmed`, `early_crashes`, `late_crashes`; no v1 decoder kept) and folds `<name>.starts` completely into
+  `state.early_crashes`.
+- Replaces `DC1`/`DC2` count files with `DC3` carrying `late_crashes` (no older decoder kept).
 - `model/` and `drip-code` bytecode verifier: **untouched**. `Updates.ready` is a standard built-in effect in `language.drip`, automatically gated by
   `Kind::Tell` / `lacks()` for older app builds (`if has Updates.ready { Updates.ready() }`).
 
@@ -117,10 +128,14 @@ to a hard time limit.
   - `repeated_unconfirmed_clean_exits_hit_safety_cap` (hostile)
   - `crash_after_ten_seconds_rolls_back_after_five_in_a_row`
   - `clean_exit_resets_late_crash_streak`
-  - `api_below_30_unknown_exit_still_counts_as_bad_start`
+  - `unknown_exit_counts_as_failure_in_trying_and_early`
+  - `unseen_job_between_crashes_counts_once_and_keeps_crash_when_save_fails`
+  - `in_process_clean_restart_never_counts_as_failure`
   - `power_loss_around_run_marker_never_loops`
 - `crates/drip-android/src/updates.rs`:
   - `updates_ready_holds_saved_until_called`
+  - `updates_ready_background_saves_and_promotes`
+  - `updates_ready_clean_restart_saves_and_promotes`
   - `updates_ready_timeout_promotes_without_bug_and_fails_with_bug` (hostile)
 - `crates/drip-server/src/tests/counts.rs`:
   - `late_crashes_trip_stop_bad_and_respect_per_id_limit` (hostile)
@@ -1042,7 +1057,7 @@ Structured in four phases so at most **two people** work in parallel without tou
 
 After phase 4 come `C`, `A`, `B` and `D`, in that order.
 
-- [ ] 1. Crashes told apart, and a rollback after the first 10 seconds
+- [x] 1. Crashes told apart, and a rollback after the first 10 seconds
 - [ ] 2. Packed files that lie ready, and an answer that nothing changed
 - [ ] 3. Back to the version in the app, and a way back signed in advance
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`

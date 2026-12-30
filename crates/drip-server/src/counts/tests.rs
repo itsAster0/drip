@@ -46,11 +46,20 @@ fn numbers_places_clocks_and_random_bytes() {
         ("id_source keystore\n", ""),
         ("channel main", "channel ../etc"),
         ("crashes 0", "crashes 0\ncrashes 0"),
+        ("crashes 0", "crashes 0\nlate_crashes 51"),
+        ("crashes 0", "crashes 0\nlate_crashes 1\nlate_crashes 1"),
         ("undone 2", "undone 2\nundone 2"),
         ("build 1f0c2a9b4e8d7c6a", "build 1"),
     ] {
         assert!(parse(&BODY.replace(from, to)).is_none(), "{to}");
     }
+    let late_only = "drip counts 1\nmsg 9c4e1a2b3d5f7082\napp in.example\nrelease 1\nday 2026-12-26\nstarts 0\nbad 0\nbug_starts 0\ncrashes 0\nlate_crashes 2\n";
+    let parsed_late = parse(late_only).unwrap();
+    assert_eq!(parsed_late.totals.n[STARTS], 0);
+    assert_eq!(parsed_late.totals.n[BAD], 0);
+    assert_eq!(parsed_late.totals.n[LATE_CRASH], 2);
+    // `bad <= starts` stays enforced even when `late_crashes` is present.
+    assert!(parse(&late_only.replace("bad 0", "bad 1")).is_none());
     for offset in [-8, -7, 1, 2] {
         let sent = day.strict_add_signed(offset);
         let msg = parse(&BODY.replace("2026-12-26", &stamp(sent))).unwrap();
@@ -167,19 +176,22 @@ fn aggregate_codec_never_accepts_a_cut_file_or_bad_place() {
 }
 
 #[test]
-fn a_file_without_the_phones_that_had_trouble_is_still_read() {
+fn older_count_files_are_refused_and_late_crashes_round_trip() {
     let mut data = sample();
     assert_eq!(data.bad_people[&1].count(), 1);
     assert_eq!(data.bad_people[&2].count(), 1);
-    data.bad_people.clear();
-    let mut bytes = disk::encode(&data, &BTreeSet::new());
-    bytes.truncate(bytes.len() - 32);
-    bytes[2] = b'1';
-    // The numbers of parts, rows and phones come before the one that it doesn't have.
-    bytes.drain(9..11);
-    bytes.extend(sha256(&bytes).0);
-    let (old, _) = disk::decode(&bytes).unwrap();
-    assert_eq!((old.people[&1].count(), old.undone[&2]), (1, 1));
+    data.rows.values_mut().next().unwrap().n[LATE_CRASH] = 3;
+    let bytes = disk::encode(&data, &BTreeSet::new());
+    let (copy, _) = disk::decode(&bytes).unwrap();
+    assert_eq!(copy.rows.values().next().unwrap().n[LATE_CRASH], 3);
+    // Older `DC1` and `DC2` headers are not accepted.
+    for old_tag in *b"12" {
+        let mut stale = bytes.clone();
+        stale.truncate(stale.len() - 32);
+        stale[2] = old_tag;
+        stale.extend(sha256(&stale).0);
+        assert!(disk::decode(&stale).is_none());
+    }
 }
 
 #[test]

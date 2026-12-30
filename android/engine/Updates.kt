@@ -1,6 +1,8 @@
 package drip.engine
 
 import android.content.Context
+import android.os.Build
+import android.os.Process
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -82,6 +84,11 @@ class Updates(
 
     private var appContext: Context? = null
 
+    /** Overridden only in tests to simulate other processes and exit reasons. */
+    internal var pidOf: () -> Int = Process::myPid
+    internal var clockOf: () -> Long = System::currentTimeMillis
+    internal var exitOf: ((Int, Long) -> Int)? = null
+
     /** Set by `Engine` once `Phone.language` has chosen the app's language. */
     @Volatile
     internal var language: String? = null
@@ -94,7 +101,39 @@ class Updates(
     internal val server = server?.let { Server(this, it, folder, told) }
 
     /** What `run` gets besides the folders for `saved`. */
-    internal fun parts() = listOf(path, list, second)
+    internal fun parts() = listOf(path, list, second, startInfo())
+
+    /** Reads `releases/run` before Rust locks the folder and resolves the previous process's exit reason on API 30+. */
+    internal fun startInfo(): ByteArray {
+        val pid = pidOf()
+        val now = clockOf()
+        val lastExit = previousExit(pid)
+        return ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(pid)
+            .putLong(now)
+            .put(lastExit.toByte())
+            .array()
+    }
+
+    private fun previousExit(currentPid: Int): Int {
+        val file = File(folder, "run")
+        if (!file.isFile || file.length() != 52L) return 0
+        val bytes = try {
+            file.readBytes()
+        } catch (_: Exception) {
+            return 0
+        }
+        if (bytes.size != 52 || bytes[0] != 'D'.code.toByte() || bytes[1] != 'R'.code.toByte() ||
+            bytes[2] != 'U'.code.toByte() || bytes[3] != 'N'.code.toByte() || bytes[4] != 1.toByte()
+        ) return 0
+        val view = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val oldPid = view.getInt(5)
+        val oldStartedAt = view.getLong(9)
+        if (oldPid <= 0 || oldPid == currentPid || oldStartedAt <= 0L) return 0
+        exitOf?.let { return it(oldPid, oldStartedAt) }
+        val context = appContext ?: return 0
+        return if (Build.VERSION.SDK_INT >= 30) From30.exitReason(context, oldPid, oldStartedAt) else 0
+    }
 
     /** What has to be asked for next, or else what waits for the next start. */
     private var want: Want? = null

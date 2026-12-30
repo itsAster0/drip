@@ -231,10 +231,22 @@ fn run(disk: &Pretend) -> (Releases, Option<Release>) {
     (releases, running)
 }
 
-/// The names of everything on the disk that this release needs, and `state`.
+fn start_with(disk: &Pretend, inside: List, info: StartInfo) -> Start {
+    Releases::start_on_with_info(
+        Box::new(disk.clone()),
+        inside,
+        SECOND.into(),
+        verify(),
+        true,
+        info,
+    )
+    .unwrap()
+}
+
+/// The names of everything on the disk that this release needs, plus `state` and `run`.
 fn files_of(release: &Release) -> BTreeSet<String> {
     let list = sha256(&release.list.encode().unwrap());
-    let mut names = BTreeSet::from(["state".into(), format!("{list}.list")]);
+    let mut names = BTreeSet::from(["state".into(), "run".into(), format!("{list}.list")]);
     names.extend(release.list.files.iter().map(|file| file.name.to_string()));
     names
 }
@@ -286,14 +298,14 @@ fn a_release_runs_from_the_next_start_on() {
     assert_eq!(run(&disk).1.as_ref(), Some(&third));
     assert_eq!(on_disk(&disk), &files_of(&second) | &files_of(&third));
 
-    // A normal start doesn't wait for the disk: it makes a file with one byte. Later that goes, with one sync.
+    // A normal start doesn't wait for the disk: it renames `run` without syncing. Later `went_well` syncs `Settled`.
     let steps = disk.world().steps;
     let (mut releases, running) = start(&disk, sample());
     assert_eq!(running, Some(third));
-    assert_eq!(disk.world().steps, steps + 2);
+    assert_eq!(disk.world().steps, steps + 3);
     releases.shown().unwrap();
     releases.went_well().unwrap();
-    assert_eq!(disk.world().steps, steps + 5);
+    assert_eq!(disk.world().steps, steps + 9);
 }
 
 #[test]
@@ -949,15 +961,17 @@ impl App {
     }
 
     fn finish(&mut self, number: u64) -> Step {
-        self.next = None;
         let result = self.releases.finish();
         if result.is_err() {
-            // It can get to the disk later, and the start that notes its try can be cut off.
-            self.maybe_tried.insert(number);
+            // Only a disk error can leave `state.next` unsure; `Missing`/`NotWanted` return before touching disk.
+            if !matches!(result, Err(Error::Missing(_) | Error::NotWanted)) {
+                self.maybe_tried.extend(self.next.take());
+                self.maybe_tried.insert(number);
+            }
+        } else {
+            self.next = Some(number);
         }
-        result?;
-        self.next = Some(number);
-        Ok(())
+        result
     }
 
     /// Says whether it brought a new first key, which only the second key can do.
@@ -1314,7 +1328,7 @@ fn damage_on_the_disk_is_never_run() {
         }
         let (mut releases, running) = start(&disk, sample());
         let name = &files[damaged].0;
-        let expected = if name.ends_with(".starts") {
+        let expected = if name == "run" {
             Some(&next)
         } else if name == "state" || files_of(&good).is_superset(&[name.clone()].into()) {
             // A shared file takes both with it, and one of only the good one doesn't matter yet.
@@ -1612,4 +1626,301 @@ fn hostile_signed_list_lying_lengths_and_keys() {
             has: sample().number
         })
     );
+
+    // Hostile `Run` bytes: truncated, oversized, bad magic/version/phase/flags.
+    let good_run = Run {
+        pid: 42,
+        started_at: 1_700_000_000_000,
+        release_name: sha256(b"list"),
+        phase: Phase::Settled,
+        engine_fatal: false,
+        clean_end: true,
+    };
+    let encoded = good_run.encode();
+    assert_eq!(Run::decode(&encoded), Some(good_run));
+    for cut in 0..RUN_LEN {
+        assert_eq!(Run::decode(&encoded[..cut]), None);
+    }
+    let mut longer = encoded.to_vec();
+    longer.push(0);
+    assert_eq!(Run::decode(&longer), None);
+    for (at, value) in [(0, b'X'), (4, 2), (49, 3), (50, 2), (51, 2)] {
+        let mut bad = encoded;
+        bad[at] = value;
+        assert_eq!(Run::decode(&bad), None, "byte {at} = {value}");
+    }
+}
+
+fn info(pid: u32, last_exit: LastExit) -> StartInfo {
+    StartInfo {
+        pid,
+        started_at: 1_700_000_000_000 + u64::from(pid) * 1_000,
+        last_exit,
+    }
+}
+
+#[test]
+fn clean_exit_before_first_screen_does_not_fail_release() {
+    let disk = Pretend::new(1);
+    let good = release(4, &["good"]);
+    let candidate = release(5, &["candidate"]);
+    download(&mut start(&disk, sample()).0, &good).unwrap();
+    download(&mut run(&disk).0, &candidate).unwrap();
+
+    // User force-closes or swipes away 5 times before the first frame (more than TRIES = 2).
+    for pid in 10..15 {
+        let (releases, running) = start_with(&disk, sample(), info(pid, LastExit::Clean));
+        assert_eq!(running.as_ref(), Some(&candidate));
+        assert!(releases.is_new());
+    }
+    // Sixth start reaches its first screen and promotes the release.
+    let (mut releases, running) = start_with(&disk, sample(), info(15, LastExit::Clean));
+    assert_eq!(running.as_ref(), Some(&candidate));
+    releases.shown().unwrap();
+    assert!(!releases.is_new());
+    releases.went_well().unwrap();
+    assert_eq!(
+        start_with(&disk, sample(), info(16, LastExit::Clean)).1,
+        Some(candidate)
+    );
+}
+
+#[test]
+fn repeated_unconfirmed_clean_exits_hit_safety_cap() {
+    let disk = Pretend::new(1);
+    let good = release(4, &["good"]);
+    let hostile = release(5, &["exits-self-before-paint"]);
+    download(&mut start(&disk, sample()).0, &good).unwrap();
+    download(&mut run(&disk).0, &hostile).unwrap();
+
+    // A release that calls `exit(0)` before paint can run at most 8 times before rolling back.
+    for pid in 100..108 {
+        let (releases, running) = start_with(&disk, sample(), info(pid, LastExit::Clean));
+        assert_eq!(running.as_ref(), Some(&hostile), "try {}", pid - 99);
+        assert!(releases.is_new());
+    }
+    let (mut releases, running) = start_with(&disk, sample(), info(108, LastExit::Clean));
+    assert_eq!(running.as_ref(), Some(&good));
+    assert!(!releases.is_new());
+    assert_eq!(releases.offer(&signed(&hostile.list)), Err(Error::Failed));
+}
+
+#[test]
+fn crash_after_ten_seconds_rolls_back_after_five_in_a_row() {
+    let disk = Pretend::new(1);
+    let older = release(4, &["older"]);
+    let bad = release(5, &["late-crasher"]);
+    download(&mut start(&disk, sample()).0, &older).unwrap();
+    download(&mut run(&disk).0, &bad).unwrap();
+    // Promote `bad` and settle it cleanly once.
+    let (mut releases, running) = start_with(&disk, sample(), info(1, LastExit::Clean));
+    assert_eq!(running.as_ref(), Some(&bad));
+    releases.shown().unwrap();
+    releases.went_well().unwrap();
+
+    // Four crashes after settling (`phase == Settled`) keep `bad` running (streak = 1..=4).
+    for pid in 2..6 {
+        let (mut releases, running) = start_with(&disk, sample(), info(pid, LastExit::Crash));
+        assert_eq!(running.as_ref(), Some(&bad), "start {pid}");
+        releases.shown().unwrap();
+        releases.went_well().unwrap();
+    }
+    // Fifth crash after settling rolls `bad` back to `older`.
+    let (mut releases, running) = start_with(&disk, sample(), info(6, LastExit::Crash));
+    assert_eq!(running.as_ref(), Some(&older));
+    assert_eq!(releases.offer(&signed(&bad.list)), Err(Error::Failed));
+}
+
+#[test]
+fn clean_exit_resets_late_crash_streak() {
+    let disk = Pretend::new(1);
+    let older = release(4, &["older"]);
+    let good = release(5, &["good"]);
+    download(&mut start(&disk, sample()).0, &older).unwrap();
+    download(&mut run(&disk).0, &good).unwrap();
+    let (mut releases, _) = start_with(&disk, sample(), info(1, LastExit::Clean));
+    releases.shown().unwrap();
+    releases.went_well().unwrap();
+
+    // Four late crashes in a row (`late_crashes = 4`), then dead battery (`Unknown`, stays 4), then clean resets to 0.
+    for pid in 2..6 {
+        let (mut releases, running) = start_with(&disk, sample(), info(pid, LastExit::Crash));
+        assert_eq!(running.as_ref(), Some(&good));
+        releases.went_well().unwrap();
+    }
+    // Dead battery (`Unknown` in `Settled`): neither rolls back nor resets the streak of 4.
+    let (mut releases, running) = start_with(&disk, sample(), info(6, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&good));
+    releases.went_well().unwrap();
+    // Clean exit resets the streak.
+    let (mut releases, running) = start_with(&disk, sample(), info(7, LastExit::Clean));
+    assert_eq!(running.as_ref(), Some(&good));
+    releases.went_well().unwrap();
+    // Four more crashes after the reset still keep `good` running.
+    for pid in 8..12 {
+        let (mut releases, running) = start_with(&disk, sample(), info(pid, LastExit::Crash));
+        assert_eq!(running.as_ref(), Some(&good), "crash {pid}");
+        releases.went_well().unwrap();
+    }
+    // A 5th consecutive crash after the reset (even in-process via `failed()`) rolls back.
+    let (mut releases, running) = start_with(&disk, sample(), info(11, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&good));
+    releases.went_well().unwrap();
+    releases.failed();
+    let (_, running) = start_with(&disk, sample(), info(11, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&older));
+}
+
+#[test]
+fn unknown_exit_counts_as_failure_in_trying_and_early() {
+    let disk = Pretend::new(1);
+    let good = release(4, &["good"]);
+    let bad_new = release(5, &["bad-new"]);
+    let bad_early = release(6, &["bad-early"]);
+    download(&mut start(&disk, sample()).0, &good).unwrap();
+    download(&mut run(&disk).0, &bad_new).unwrap();
+
+    // Trying phase (any Android, including 11+ when exit record arrives late or clock moved back):
+    // two Unknown exits fail the new release at TRIES = 2.
+    assert_eq!(
+        start_with(&disk, sample(), info(1, LastExit::Unknown)).1,
+        Some(bad_new)
+    );
+    assert_eq!(
+        start_with(&disk, sample(), info(2, LastExit::Unknown))
+            .1
+            .map(|it| it.list.number),
+        Some(5)
+    );
+    let (mut releases, running) = start_with(&disk, sample(), info(3, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&good));
+    releases.went_well().unwrap();
+
+    // Early phase (any Android): three Unknown exits before `went_well` undo `bad_early`.
+    download(&mut releases, &bad_early).unwrap();
+    for pid in 4..7 {
+        let (mut releases, running) = start_with(&disk, sample(), info(pid, LastExit::Unknown));
+        assert_eq!(running.as_ref(), Some(&bad_early));
+        releases.shown().unwrap();
+    }
+    let (_, running) = start_with(&disk, sample(), info(7, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&good));
+}
+
+#[test]
+fn unseen_job_between_crashes_counts_once_and_keeps_crash_when_save_fails() {
+    let disk = Pretend::new(1);
+    let older = release(4, &["older"]);
+    let bad = release(5, &["bad"]);
+    download(&mut start(&disk, sample()).0, &older).unwrap();
+    download(&mut run(&disk).0, &bad).unwrap();
+    run(&disk);
+
+    // Crash 1 in `Early` (`early_crashes` should become 1).
+    start_with(&disk, sample(), info(10, LastExit::Clean));
+    // Multiple unseen jobs run between crashes: only the first counts crash 1, never twice.
+    for _ in 0..4 {
+        let (_, running) = start_unseen(&disk);
+        assert_eq!(running.as_ref(), Some(&bad));
+    }
+    // Power loss after the jobs must not resurrect `run` to count crash 1 again.
+    disk.world().lose_power();
+    disk.world().restart();
+    assert_eq!(start_unseen(&disk).1.as_ref(), Some(&bad));
+
+    // Crash 2 in `Early`, then an unseen job whose `save()` fails (no space): `run` stays on disk
+    // so crash 2 is not lost when space returns.
+    start_with(&disk, sample(), info(11, LastExit::Clean));
+    disk.world().space = 0;
+    let (job, running) = start_unseen(&disk);
+    assert_eq!(running.as_ref(), Some(&bad));
+    assert!(job.trouble().is_some());
+    disk.world().restart();
+    // Next unseen job saves crash 2 (`early_crashes == 2`), still keeps `bad`.
+    assert_eq!(start_unseen(&disk).1.as_ref(), Some(&bad));
+
+    // Crash 3 in `Early` -> next start rolls `bad` back to `older`.
+    start_with(&disk, sample(), info(12, LastExit::Clean));
+    assert_eq!(start_unseen(&disk).1.as_ref(), Some(&older));
+}
+
+#[test]
+fn in_process_clean_restart_never_counts_as_failure() {
+    let disk = Pretend::new(1);
+    let older = release(4, &["older"]);
+    let good = release(5, &["good"]);
+    download(&mut start(&disk, sample()).0, &older).unwrap();
+    download(&mut run(&disk).0, &good).unwrap();
+    run(&disk);
+
+    // Repeated same-process restarts (such as language change or applying an update) pass
+    // `LastExit::Unknown` because the process never exited; `ended_cleanly()` must prevent failures.
+    for _ in 0..10 {
+        let (mut releases, running) = start_with(&disk, sample(), info(77, LastExit::Unknown));
+        assert_eq!(running.as_ref(), Some(&good));
+        releases.ended_cleanly();
+    }
+    // Settle `good`, then take 4 real late crashes (`late_crashes = 4`).
+    let (mut releases, running) = start_with(&disk, sample(), info(77, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&good));
+    releases.went_well().unwrap();
+    for pid in 20..24 {
+        let (mut releases, running) = start_with(&disk, sample(), info(pid, LastExit::Crash));
+        assert_eq!(running.as_ref(), Some(&good));
+        releases.went_well().unwrap();
+    }
+    // Clean in-process shutdown + same-process restart (`Unknown`, `clean_end = true`) resets `late_crashes = 0`.
+    let (mut releases, running) = start_with(&disk, sample(), info(77, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&good));
+    releases.went_well().unwrap();
+    releases.ended_cleanly();
+    let (mut releases, running) = start_with(&disk, sample(), info(77, LastExit::Unknown));
+    assert_eq!(running.as_ref(), Some(&good));
+    releases.went_well().unwrap();
+    // Four more crashes after the reset still keep `good` running.
+    for pid in 30..34 {
+        let (mut releases, running) = start_with(&disk, sample(), info(pid, LastExit::Crash));
+        assert_eq!(running.as_ref(), Some(&good));
+        releases.went_well().unwrap();
+    }
+    assert_eq!(
+        start_with(&disk, sample(), info(77, LastExit::Unknown)).1,
+        Some(good)
+    );
+}
+
+#[test]
+fn power_loss_around_run_marker_never_loops() {
+    let good = release(4, &["good"]);
+    let bad = release(5, &["bad"]);
+    let run_story = |disk: &Pretend| {
+        download(&mut start(disk, sample()).0, &good).unwrap();
+        download(&mut run(disk).0, &bad).unwrap();
+        // Start `bad` once, cut off at every disk step around `state` and `run`.
+        let _ = start_with(disk, sample(), info(1, LastExit::Unknown));
+    };
+    let probe = Pretend::new(0);
+    run_story(&probe);
+    let steps = probe.world().steps;
+    for left in 0..steps {
+        for seed in 0..6 {
+            let disk = Pretend::new(seed);
+            disk.world().left = left;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_story(&disk)));
+            disk.world().lose_power();
+            disk.world().restart();
+            // After power loss at any step, repeated clean exits always terminate within
+            // MAX_UNCONFIRMED starts (never boot-loop).
+            let mut bad_runs = 0;
+            for pid in 10..25 {
+                let (_, running) = start_with(&disk, sample(), info(pid, LastExit::Clean));
+                if running.as_ref().map(|it| it.list.number) == Some(5) {
+                    bad_runs += 1;
+                } else {
+                    break;
+                }
+            }
+            assert!(bad_runs <= 8, "left={left} seed={seed} bad_runs={bad_runs}");
+        }
+    }
 }

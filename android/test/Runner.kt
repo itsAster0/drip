@@ -98,6 +98,7 @@ class Runner : Instrumentation() {
                 plugin.counts_android.CountsCore.forget()
                 drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.channel = null
+                drip.demo.DemoActivity.onUpdates = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
                 // A key of the test before it would leave a shade on whatever has the focus.

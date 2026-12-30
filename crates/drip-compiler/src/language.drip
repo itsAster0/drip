@@ -1675,6 +1675,8 @@ pub type UpdateSetup {
   /// Whether a ready update starts when the user comes back to the app. Not while a call waits, such as `Permission.open_settings()`.
   /// All `state` begins anew then, also a form that was half full.
   on_leave: bool = false
+  /// How long a new release waits for `Updates.ready()` after its first screen. From 1s to 30s
+  ready_wait: duration = 15s
 }
 /// Updates over the air. The phone looks for them by itself, and the app shows what it wants of `Updates.state`.
 pub effect Updates {
@@ -1686,6 +1688,8 @@ pub effect Updates {
   restart() -> nil
   /// Only the first call counts.
   setup(how: UpdateSetup)
+  /// Says that a new release finished its startup work and is ready to stay. Without a call to this, the first screen counts by itself.
+  ready()
   /// The channel that the user joined, such as "beta". `nil` is the one that the app was built for.
   channel() -> text?
   /// Asks for the releases of this channel too, from now on, and goes on when the phone keeps that. `nil` goes back to the app's own

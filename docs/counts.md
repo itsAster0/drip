@@ -28,7 +28,7 @@ A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer th
 2. `App.observe(AppObserver)`: `onStart`, `onShown`, `onWell`, `onBug`, `onFailed` (stable R8-safe kind only, no message) `onMemory` (highest band, warning and lowering) and `onSync`. All callbacks run off the engine and main threads on a serial background worker (`onSync` runs on `Server.kt`'s thread after an update look), guarded against exceptions, allocating nothing when unused.
 3. `early: true` in `plugin.drip`: instantiates the plugin in `Plugins.begins()`, before `main`, as `Bugs` and `Log` do.
 
-**Starts, bugs, crashes and `cut`.** Only starts with a screen count (headless jobs do not, until opened). `onStart` writes an `open` marker (`pid`, `build`, `release`, `channel`, `day`, `had_bug`) in `noBackupFilesDir/counts/open` on a background thread. Each start is finalized once: at `onWell` (10 s, background, normal exit or restart), at `onFailed`, or on the next start if an old `open` remained. Three outcomes stay separate: **script bugs** (`bug_starts`, in `bad`), **real crashes** (`crashes`, in `bad`: `onFailed`, or on Android 11+ / API 30+ `ActivityManager.getHistoricalProcessExitReasons` matching `pid` with `CRASH`, `CRASH_NATIVE` or `ANR`), and **`cut`** (ended early for another or unknown reason: user swipe, low memory, battery, or any leftover `open` on Android 8–10 / API 26–29 where exit reasons do not exist). **`cut` is reported and shown, never in `bad`.** So `bad <= starts` always holds. Before `allow(true)` (when `ask` is `true`) and after `allow(false)`, nothing is recorded, no id is made and nothing is sent; on a first install before the module supplies its settings, the first start stays in memory only so an `ask: true` app never records or sends even if `main` crashes.
+**Starts, bugs, crashes and `cut`.** Only starts with a screen count (headless jobs do not, until opened). `onStart` writes an `open` marker (`pid`, `started_at`, `build`, `release`, `channel`, `day`, `had_bug`) in `noBackupFilesDir/counts/open` on a background thread. Each start is finalized once: at `onWell` (10 s, background, normal exit or restart), at `onFailed`, or on the next start if an old `open` remained. At `onWell`, `CountsCore` replaces `open` with a one-line `alive` marker (`pid|started_at|app|build|release|channel|day`); if the process later crashes (`onFailed` after `onWell`, or on Android 11+ / API 30+ `ActivityManager.getHistoricalProcessExitReasons` matching `pid` with a timestamp not before `started_at` and reason `CRASH`, `CRASH_NATIVE`, `ANR` or `INITIALIZATION_FAILURE`), the phone records `late_crashes` without touching `starts` or `bad`. Three early outcomes stay separate: **script bugs** (`bug_starts`, in `bad`), **real crashes** (`crashes`, in `bad`), and **`cut`** (ended early for another or unknown reason: user swipe, low memory, battery, or any leftover `open` on Android 8–10 / API 26–29 where exit reasons do not exist). **`cut` is reported and shown, never in `bad`.** So `bad <= starts` always holds, even when a late crash arrives in a later batch. Before `allow(true)` (when `ask` is `true`) and after `allow(false)`, nothing is recorded, no id is made and nothing is sent; on a first install before the module supplies its settings, the first start stays in memory only so an `ask: true` app never records or sends even if `main` crashes.
 
 ## Every byte that leaves the phone, and when
 
@@ -65,7 +65,7 @@ undone 8
 | `app`, `build`, `release`, `channel` | App id, 16-hex build short name (omitted if none), release number (`0` without updates), active channel (omitted if none) |
 | `day` | UTC `YYYY-MM-DD` when the counts were collected |
 | `id`, `id_source` | 32 hex chars (128 bits) and `keystore` or `random`; **both omitted when `phones` is `.Off`** |
-| `starts`, `bad`, `bug_starts`, `crashes`, `cut` | Non-negative counts since last send (`bug_starts <= bad`, `crashes <= bad`, `bad <= starts`; `cut` is separate from `bad`, omitted when 0) |
+| `starts`, `bad`, `bug_starts`, `crashes`, `late_crashes`, `cut` | Non-negative counts since last send (`bug_starts <= bad`, `crashes <= bad`, `bad <= starts`, `starts + late_crashes <= 50`; `late_crashes` and `cut` are omitted when 0; `cut` is never in `bad`) |
 | `bug <count> <place>` | Up to 16 lines; `<place>` matches `[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}`, max 256 bytes, readable by `drip bug` |
 | `undone <number>` | Up to 16 lines; release numbers tried and undone on this phone since last sent |
 | `mem_warn`, `mem_over`, `mem_lower`, `mem_peak <band> <n>` | Optional (omitted when zero): starts with a warning, a hard failure (place on the Memory bug line) or a lowered cap (`<= starts`), peak band (`32`, `64`, `96`, `128`, `more` MB) |
@@ -129,7 +129,7 @@ and a warning changes no release.
 ## Stopping by itself (Part C)
 
 The server can stop a release on its way when too many of its starts are bad. [The release server](server.md#stopping-a-bad-release-by-itself) has the
-rule and how to turn it on. It's off at first. It counts `bad` starts and undone releases, never `cut` or memory.
+rule and how to turn it on. It's off at first. It counts `bad` starts, `late_crashes` and undone releases, never `cut` or memory.
 
 ## False messages
 

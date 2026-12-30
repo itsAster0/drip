@@ -181,15 +181,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         } catch (error: Throwable) {
             val app = plugins?.app
             if (app != null && app.hasObservers) {
-                val notify = synchronized(this) {
+                synchronized(this) {
                     wellTask?.let(app.handler::removeCallbacks)
                     wellTask = null
-                    !well
                 }
-                if (notify) {
-                    val kind = failureKind(error)
-                    app.dispatch { it.onFailed(kind) }
-                }
+                val kind = failureKind(error)
+                app.dispatch { it.onFailed(kind) }
             }
             server?.failed()
             error
@@ -597,8 +594,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Bugs.found" -> {}
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
             "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
-            "Updates.setup" -> (inputs[0] as Record).fields.let { (after, every, onLeave) ->
-                server?.setup(after as Long, every as Long, onLeave as Boolean)
+            "Updates.setup" -> (inputs[0] as Record).fields.let { fields ->
+                server?.setup(fields[0] as Long, fields[1] as Long, fields[2] as Boolean)
             }
             "Updates.channel" -> answer(call, listOf(server?.joined))
             "Updates.join" -> {

@@ -294,14 +294,28 @@ pub fn run<P: Plugins + 'static>(
             (release, module.into())
         }
     };
-    let module = load(&bytes)?;
-    let saved = Saved::open_for(folders, vault, crate::updates::LOCK_WAIT);
-    let mut saved = saved.map_err(|why| match why {
-        drip_engine::saved::Error::Disk(std::io::ErrorKind::WouldBlock) => {
-            "the saved values folder is in use by another process".into()
+    let module = match load(&bytes) {
+        Ok(module) => module,
+        Err(why) => {
+            if let Some(release) = &mut release {
+                release.failed();
+            }
+            return Err(why);
         }
-        other => format!("the saved values: {other}"),
-    })?;
+    };
+    let saved = Saved::open_for(folders, vault, crate::updates::LOCK_WAIT);
+    let mut saved = match saved {
+        Ok(saved) => saved,
+        Err(drip_engine::saved::Error::Disk(std::io::ErrorKind::WouldBlock)) => {
+            return Err("the saved values folder is in use by another process".into());
+        }
+        Err(other) => {
+            if let Some(release) = &mut release {
+                release.failed();
+            }
+            return Err(format!("the saved values: {other}"));
+        }
+    };
     if release.as_ref().is_some_and(Running::is_new) {
         saved.hold();
     }
@@ -336,6 +350,15 @@ pub fn run<P: Plugins + 'static>(
         dev_lines.as_deref(),
         phone,
     );
+    if let Some(release) = &mut release {
+        release.set_waits_ready(app.uses_updates_ready());
+        if let Some(wait) = app.ready_wait() {
+            release.set_ready_wait(wait);
+        }
+        if app.updates_ready() {
+            release.mark_ready();
+        }
+    }
     let outside = inbox.clone();
     let config = workers::Config {
         begins: crate::priority::in_background,
@@ -396,7 +419,7 @@ pub fn run<P: Plugins + 'static>(
                             }
                             let leaves = news == News::Background;
                             if let (News::Drawn, Some(release)) = (&news, &mut release) {
-                                release.drawn();
+                                release.drawn(began.elapsed());
                             }
                             if news == News::Leaves && screen {
                                 (screen, left) = (false, true);
@@ -409,6 +432,24 @@ pub fn run<P: Plugins + 'static>(
                             }
                             app.hear(news, phone);
                             if leaves {
+                                if let Some(release) = &mut release {
+                                    if app.updates_ready() {
+                                        release.mark_ready();
+                                    }
+                                    if release.waiting_for_ready()
+                                        && let Some(bug) = app.bug()
+                                    {
+                                        return Err(format!(
+                                            "the release had a bug before Updates.ready(): {bug}"
+                                        ));
+                                    }
+                                    if app.bug().is_none()
+                                        && let Some(gone) =
+                                            release.promote_now(&mut |it| phone.say(it))
+                                    {
+                                        app.stays(gone);
+                                    }
+                                }
                                 app.flush(phone);
                                 if let Some(release) = &mut release {
                                     release.went_well(&mut |it| phone.say(it));
@@ -425,6 +466,19 @@ pub fn run<P: Plugins + 'static>(
             if std::mem::take(&mut app.done) && screen {
                 (screen, left) = (false, true);
                 app.leaves(phone);
+            }
+            if left
+                && let Some(release) = &mut release
+                && release.waiting_for_ready()
+            {
+                if let Some(bug) = app.bug() {
+                    return Err(format!(
+                        "the release had a bug before Updates.ready(): {bug}"
+                    ));
+                }
+                if let Some(gone) = release.promote_now(&mut |it| phone.say(it)) {
+                    app.stays(gone);
+                }
             }
             // A release that nobody has seen is held back, so what a job saves would be lost. It ends with its screen.
             if closed || left && release.as_ref().is_some_and(Running::is_unsure) {
@@ -454,14 +508,36 @@ pub fn run<P: Plugins + 'static>(
                 }
             }
             if let Some(release) = &mut release {
+                if let Some(wait) = app.ready_wait() {
+                    release.set_ready_wait(wait);
+                }
+                if app.updates_ready() {
+                    release.mark_ready();
+                }
                 if app.shows_something() {
                     release.given(&mut |it| phone.say(it));
+                }
+                if release.waiting_for_ready()
+                    && let Some(bug) = app.bug()
+                {
+                    return Err(format!(
+                        "the release had a bug before Updates.ready(): {bug}"
+                    ));
                 }
                 if let Some(gone) = release.works(began.elapsed(), &mut |it| phone.say(it)) {
                     app.stays(gone);
                 }
             }
             if app.wants_restart() {
+                if screen
+                    && let Some(release) = &mut release
+                    && release.has_ready()
+                    && release.waiting_for_ready()
+                    && app.bug().is_none()
+                    && let Some(gone) = release.promote_now(&mut |it| phone.say(it))
+                {
+                    app.stays(gone);
+                }
                 // A job has no screen, and a new release is never tried without one.
                 let ready = release.as_ref().filter(|it| screen && it.has_ready());
                 // What nobody has seen may still be undone, and holds back what it saves. So this waits until it's good.
@@ -493,8 +569,25 @@ pub fn run<P: Plugins + 'static>(
         Ok(())
     })();
     app.stop_listening(phone);
-    ended?;
+    if let Err(why) = ended {
+        if let Some(release) = &mut release {
+            release.failed();
+        }
+        return Err(why);
+    }
     if let Some(release) = &mut release {
+        if release.waiting_for_ready() {
+            if let Some(bug) = app.bug() {
+                release.failed();
+                return Err(format!(
+                    "the release had a bug before Updates.ready(): {bug}"
+                ));
+            }
+            if let Some(gone) = release.promote_now(&mut |it| phone.say(it)) {
+                app.stays(gone);
+                app.flush(phone);
+            }
+        }
         release.ended(&mut |it| phone.say(it));
     }
     if restarts {

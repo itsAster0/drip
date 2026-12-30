@@ -5,7 +5,6 @@ import android.app.LocaleConfig
 import android.app.LocaleManager
 import android.content.Context
 import android.content.res.Resources
-import android.icu.number.NumberFormatter
 import android.icu.text.DateFormatSymbols
 import android.icu.text.DecimalFormat
 import android.icu.text.NumberFormat
@@ -188,12 +187,7 @@ internal class Languages(private val context: Context, private val keeps: Boolea
     }
 }
 
-// On their own, because an older phone would check all of [Languages] again at every start. `Newer.kt` of the renderer says why.
-
-@TargetApi(30)
-private object From30 {
-    fun write(number: Int, locale: ULocale) = NumberFormatter.withLocale(locale).format(number).toString()
-}
+// On its own, because an older phone would check all of [Languages] again at every start. `Newer.kt` of the renderer says why.
 
 @TargetApi(34)
 private object From33 {

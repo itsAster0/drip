@@ -2207,13 +2207,15 @@ screen Home() {
 }
 
 fn main() {
-  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true })
+  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true, ready_wait: 5s })
   open(Home())
+  Updates.ready()
 }
 
 test "default check answers nothing and setup counts" {
-  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true })
-  check(calls(Updates.setup) == 1)
+  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true, ready_wait: 5s })
+  Updates.ready()
+  check(calls(Updates.setup) == 1 && calls(Updates.ready) == 1)
   refresh()
   check(seen == "nothing")
 }

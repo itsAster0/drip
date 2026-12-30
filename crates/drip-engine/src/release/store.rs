@@ -5,17 +5,43 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::time::Duration;
 
-use super::state::{Id, State};
+use super::state::{Id, Phase, Run, State};
 use super::{
     Error, File, List, Name, Signer, Verify, Weight, accept, can_run, list_path, open_with, sha256,
 };
 use crate::saved::disk::{Disk, Folder};
 
 const STATE: &str = "state";
-/// So many starts without a first screen, and a release isn't tried again. One can be the user's doing, or the battery's.
+const RUN: &str = "run";
+/// So many real or unknown (< API 30) starts without a first screen, and a release isn't tried again.
 const TRIES: u8 = 2;
-/// So many starts in a row that didn't end well, and a release that was good is undone.
-const BAD_STARTS: usize = 3;
+/// Hard ceiling on total starts without a first screen, even when Android reports a clean exit.
+const MAX_UNCONFIRMED: u8 = 8;
+/// So many early crashes in a row, and a release that was good is undone.
+const BAD_STARTS: u8 = 3;
+/// So many real crashes in a row after settling, and a release that was good is undone.
+const LATE_CRASHES: u8 = 5;
+
+/// How the previous process ended, as Android 11+ reports it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LastExit {
+    /// Android 8–10, same process, power loss, missing history, or reused PID.
+    #[default]
+    Unknown,
+    /// Process ended without a crash (user swipe, low memory, exit self, etc.).
+    Clean,
+    /// Process crashed (Java crash, native crash, ANR, or init failure).
+    Crash,
+}
+
+/// Process information passed by the host at engine start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StartInfo {
+    pub pid: u32,
+    /// Milliseconds since Unix epoch when this start began.
+    pub started_at: u64,
+    pub last_exit: LastExit,
+}
 
 /// What runs now: a release from the network, whole and checked.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -52,8 +78,12 @@ pub struct Releases {
     trying: Option<Id>,
     /// What runs can still be undone without a trace, until `shown` went well.
     is_new: bool,
-    /// This start is counted under this name, until it's known that it ended well.
-    counted: Option<String>,
+    /// The previous `shown` may have renamed `state` without syncing the folder, so sync before writing `saved`.
+    needs_sync: bool,
+    /// Information about this start from the host.
+    start_info: StartInfo,
+    /// Current `releases/run` record for an OTA release, when this start is seen.
+    run: Option<Run>,
     ended_well: bool,
     coming: Option<Coming>,
     trouble: Option<Error>,
@@ -125,21 +155,55 @@ impl Releases {
         seen: bool,
         wait: Duration,
     ) -> Result<(Self, Option<Release>), Error> {
-        Self::start_on(
+        Self::start_with_info(
+            folder,
+            inside,
+            second,
+            verify,
+            seen,
+            wait,
+            StartInfo::default(),
+        )
+    }
+
+    /// As [`Releases::start_for`], with process and exit reason info from the host.
+    pub fn start_with_info(
+        folder: &Path,
+        inside: List,
+        second: Vec<u8>,
+        verify: Box<Verify>,
+        seen: bool,
+        wait: Duration,
+        info: StartInfo,
+    ) -> Result<(Self, Option<Release>), Error> {
+        Self::start_on_with_info(
             Box::new(Folder::locked_for(folder, wait)?),
             inside,
             second,
             verify,
             seen,
+            info,
         )
     }
 
+    #[cfg(test)]
     pub(super) fn start_on(
         disk: Box<dyn Disk>,
         inside: List,
         second: Vec<u8>,
         verify: Box<Verify>,
         seen: bool,
+    ) -> Result<(Self, Option<Release>), Error> {
+        Self::start_on_with_info(disk, inside, second, verify, seen, StartInfo::default())
+    }
+
+    pub(super) fn start_on_with_info(
+        disk: Box<dyn Disk>,
+        inside: List,
+        second: Vec<u8>,
+        verify: Box<Verify>,
+        seen: bool,
+        info: StartInfo,
     ) -> Result<(Self, Option<Release>), Error> {
         let fresh = State::new(inside.key.clone());
         // A damaged file counts as an empty one, but not yet as written.
@@ -163,7 +227,9 @@ impl Releases {
             safe: false,
             trying: None,
             is_new: false,
-            counted: None,
+            needs_sync: false,
+            start_info: info,
+            run: None,
             ended_well: false,
             coming: None,
             trouble: None,
@@ -176,21 +242,82 @@ impl Releases {
         Ok((all, release))
     }
 
+    /// Returns `(had_previous_run, state_changed_from_run)`.
+    fn evaluate_previous_run(&mut self) -> (bool, bool) {
+        let previous = self
+            .disk
+            .read(RUN)
+            .ok()
+            .and_then(|bytes| Run::decode(&bytes));
+        let Some(previous) = previous else {
+            return (false, false);
+        };
+        let before = self.state.clone();
+        let info = self.start_info;
+        let crashed = previous.engine_fatal || info.last_exit == LastExit::Crash;
+        let clean =
+            !previous.engine_fatal && (previous.clean_end || info.last_exit == LastExit::Clean);
+        if let Some(tried) = self.state.tried
+            && previous.release_name == tried.name
+            && previous.phase == Phase::Trying
+        {
+            // Only a known clean exit refunds a try; unknown and crash both count against `TRIES`.
+            if clean {
+                self.state.tries = self.state.tries.saturating_sub(1);
+            }
+            return (true, self.state != before);
+        }
+        if let Some(good) = self.state.good
+            && previous.release_name == good.name
+        {
+            match previous.phase {
+                Phase::Trying => {
+                    // `shown()` renamed `state` to `good` before updating `run` to `Early`, so the
+                    // folder rename might not have synced yet before the crash.
+                    self.needs_sync = true;
+                    if clean {
+                        self.state.early_crashes = 0;
+                    } else {
+                        self.state.early_crashes = self.state.early_crashes.saturating_add(1);
+                    }
+                }
+                Phase::Early => {
+                    if clean {
+                        self.state.early_crashes = 0;
+                    } else {
+                        self.state.early_crashes = self.state.early_crashes.saturating_add(1);
+                    }
+                }
+                Phase::Settled => {
+                    self.state.early_crashes = 0;
+                    if crashed {
+                        self.state.late_crashes = self.state.late_crashes.saturating_add(1);
+                    } else if clean {
+                        self.state.late_crashes = 0;
+                    }
+                }
+            }
+        }
+        (true, self.state != before)
+    }
+
     fn pick(&mut self) -> Option<Release> {
-        if self.state.tries >= TRIES
+        let (had_previous_run, run_changed_state) = self.evaluate_previous_run();
+        if (self.state.tries >= TRIES || self.state.unconfirmed >= MAX_UNCONFIRMED)
             && let Some(tried) = self.state.tried.take()
         {
+            self.state.tries = 0;
+            self.state.unconfirmed = 0;
             self.state.fail(tried);
         }
         let new = if self.seen { self.pick_new() } else { None };
         if new.is_some() {
             return new;
         }
+        let new_trouble = self.trouble.clone();
         let mut picked = None;
-        let mut bad_starts = 0;
         while let Some(good) = self.state.good {
-            bad_starts = self.bad_starts(good);
-            if bad_starts >= BAD_STARTS {
+            if self.state.early_crashes >= BAD_STARTS || self.state.late_crashes >= LATE_CRASHES {
                 self.state.fail(good);
             } else {
                 picked = self.load(good);
@@ -199,21 +326,40 @@ impl Releases {
                 break;
             }
             self.state.good = self.state.before.take();
+            self.state.early_crashes = 0;
+            self.state.late_crashes = 0;
+            self.needs_sync = false;
         }
         // An error stays in `trouble`. The next save tries it again.
-        let _ = self.save();
+        let saved = self.save();
+        if self.trouble.is_none() {
+            self.trouble = new_trouble;
+        }
         if picked.is_some()
             && let Some(good) = self.state.good
         {
             // The app may have crashed right after it wrote that this one is good. Without a sync, a loss of power could
             // still make it a new one, and then nothing that it saves may be on the disk.
-            if bad_starts > 0 && !self.safe {
+            if (self.needs_sync || self.state.early_crashes > 0) && !self.safe {
                 self.safe = self.disk.sync_folder().is_ok();
                 self.is_new = !self.safe;
             }
             if self.seen {
-                self.count_start(good);
+                if saved.is_ok() {
+                    if run_changed_state {
+                        // Sync the new `run` so power loss cannot resurrect the consumed one and double-count it.
+                        self.begin_run_synced(good.name, Phase::Early);
+                    } else {
+                        self.begin_run(good.name, Phase::Early);
+                    }
+                }
+            } else if saved.is_ok() && had_previous_run {
+                // Consume `run` durably so a second job or reboot never counts the same crash twice.
+                // When `save()` failed, `run` stays on disk so the crash is not lost.
+                self.remove_run_synced();
             }
+        } else if saved.is_ok() && had_previous_run {
+            self.remove_run_synced();
         }
         picked
     }
@@ -225,7 +371,7 @@ impl Releases {
         }
         self.seen = true;
         if let Some(good) = self.state.good {
-            self.count_start(good);
+            self.begin_run(good.name, Phase::Early);
         }
     }
 
@@ -236,17 +382,33 @@ impl Releases {
             if self.state.tried.is_none() {
                 self.state.tried = self.state.next.take();
                 self.state.tries = 0;
+                self.state.unconfirmed = 0;
             }
             let Some(release) = self.load(id) else {
                 self.state.tried = None;
+                self.state.tries = 0;
+                self.state.unconfirmed = 0;
                 continue;
             };
-            self.state.tries += 1;
-            // It has to be on the disk that this one was started, or else a bad one would be started for ever.
-            if self.save().is_ok() {
-                self.trying = Some(id);
-                self.is_new = true;
-                return Some(release);
+            self.state.tries = self.state.tries.saturating_add(1);
+            self.state.unconfirmed = self.state.unconfirmed.saturating_add(1);
+            let run = self.make_run(id.name, Phase::Trying);
+            // Write `run` before `state` so `self.save()` syncs both in one folder sync. If power
+            // goes before `state` renames, `run` matches neither `tried` nor `good` and is ignored.
+            match write_whole(&mut *self.disk, RUN, &run.encode()) {
+                Ok(()) => {
+                    self.run = Some(run);
+                    // It has to be on the disk that this one was started, or else a bad one would be started for ever.
+                    if self.save().is_ok() {
+                        self.trying = Some(id);
+                        self.is_new = true;
+                        return Some(release);
+                    }
+                    self.run = None;
+                }
+                Err(error) => {
+                    self.trouble = Some(Error::Disk(error.kind()));
+                }
             }
             self.state = before;
             break;
@@ -254,21 +416,47 @@ impl Releases {
         None
     }
 
-    /// How many starts in a row didn't end well. The file has a byte for each.
-    fn bad_starts(&self, id: Id) -> usize {
-        let bytes = self.disk.read(&starts_file(id.name));
-        bytes.map_or(0, |bytes| bytes.len())
+    fn make_run(&self, release_name: Name, phase: Phase) -> Run {
+        Run {
+            pid: self.start_info.pid,
+            started_at: self.start_info.started_at,
+            release_name,
+            phase,
+            engine_fatal: false,
+            clean_end: false,
+        }
     }
 
-    /// Nothing is synced here, because that would make every start slower. The count is for crashes of the app, and what it
-    /// wrote is still there after one. When this fails, one start isn't counted.
-    fn count_start(&mut self, id: Id) {
-        let name = starts_file(id.name);
-        if self.bad_starts(id) == 0 && self.disk.create(&name).is_err() {
-            return;
+    /// Writes `releases/run` with an unsynced atomic rename so normal starts don't wait for the disk.
+    fn begin_run(&mut self, release_name: Name, phase: Phase) {
+        let run = self.make_run(release_name, phase);
+        let bytes = run.encode();
+        let _ = write_run_fast(&mut *self.disk, &bytes);
+        self.run = Some(run);
+    }
+
+    /// Writes and syncs `releases/run` after a crash or state change so power loss cannot restore the old `run`.
+    fn begin_run_synced(&mut self, release_name: Name, phase: Phase) {
+        let run = self.make_run(release_name, phase);
+        let bytes = run.encode();
+        if write_whole(&mut *self.disk, RUN, &bytes).is_ok() {
+            let _ = self.disk.sync_folder();
         }
-        let _ = self.disk.append(&name, &[1]);
-        self.counted = Some(name);
+        self.run = Some(run);
+    }
+
+    /// Removes `releases/run` and syncs the folder so power loss cannot resurrect a consumed crash marker.
+    fn remove_run_synced(&mut self) {
+        match self.disk.remove(RUN) {
+            Ok(()) => {
+                let _ = self.disk.sync_folder();
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                // Already removed by `remove_litter()` during `save()`, make the removal durable.
+                let _ = self.disk.sync_folder();
+            }
+            Err(_) => {}
+        }
     }
 
     /// Reads a release and checks all of it again. `None` when something is damaged or gone, or when a new app build came
@@ -321,11 +509,8 @@ impl Releases {
     /// The first screen is there, so what runs now is good. Also fine to call when there is nothing new. After an error,
     /// call it again.
     pub fn shown(&mut self) -> Result<(), Error> {
-        if let Some(tried) = self.trying
-            && self.state.tried == self.trying
-        {
-            // Before it's good, so that a start after a crash here knows that it has to sync.
-            self.count_start(tried);
+        let was_trying = self.trying.is_some() && self.state.tried == self.trying;
+        if was_trying {
             self.state.shown();
         }
         self.save()?;
@@ -334,26 +519,64 @@ impl Releases {
             self.safe = true;
         }
         self.is_new = false;
+        if was_trying && let Some(good) = self.state.good {
+            // Only after `state` is synced: if power went before `sync_folder`, `run` still says
+            // `Trying`, which tells the next start to sync the folder before writing `saved`.
+            self.begin_run(good.name, Phase::Early);
+        }
         if self.ended_well {
             self.went_well()?;
         }
         Ok(())
     }
 
-    /// This start doesn't count as a crash, whatever happens from here on. Call it when the app has run for ten seconds,
-    /// and when it goes to the background, which is also what happens before the user closes it. The engine has no clock.
+    /// This start has settled past its first ten seconds or gone to the background. Early crashes reset,
+    /// and `run` moves to `Settled` so later real crashes still count toward the five-crash rollback.
     pub fn went_well(&mut self) -> Result<(), Error> {
         self.ended_well = true;
-        let Some(name) = &self.counted else {
+        if self.trying.is_some() && self.state.tried == self.trying {
             return Ok(());
-        };
-        match self.disk.remove(name) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-            _ => self.disk.sync_folder()?,
         }
-        self.safe = true;
-        self.counted = None;
+        if self.state.early_crashes > 0 {
+            self.state.early_crashes = 0;
+            self.save()?;
+        }
+        if let Some(run) = &mut self.run
+            && run.phase != Phase::Settled
+        {
+            let mut settled = *run;
+            settled.phase = Phase::Settled;
+            // Sync so power loss after `went_well` cannot revert `run` back to `Early` or `Trying`.
+            write_whole(&mut *self.disk, RUN, &settled.encode())?;
+            self.disk.sync_folder()?;
+            self.safe = true;
+            *run = settled;
+        }
         Ok(())
+    }
+
+    /// Records a fatal engine failure in `run` (synced) so the next start counts it even in the same process.
+    pub fn failed(&mut self) {
+        if let Some(run) = &mut self.run {
+            let mut failed = *run;
+            failed.engine_fatal = true;
+            failed.clean_end = false;
+            if write_whole(&mut *self.disk, RUN, &failed.encode()).is_ok() {
+                let _ = self.disk.sync_folder();
+                *run = failed;
+            }
+        }
+    }
+
+    /// Records a clean engine shutdown in `run` so the next start resets the late-crash streak.
+    pub fn ended_cleanly(&mut self) {
+        if let Some(run) = &mut self.run
+            && !run.engine_fatal
+        {
+            run.clean_end = true;
+            let bytes = run.encode();
+            let _ = write_run_fast(&mut *self.disk, &bytes);
+        }
     }
 
     /// The [saved values](List::gone) that nothing on this phone reads any more, for `Live::remove_gone`. One that another release here
@@ -596,7 +819,9 @@ impl Releases {
     /// come back and miss its files.
     fn remove_litter(&mut self) -> io::Result<()> {
         let mut needed = BTreeSet::from([STATE.to_string()]);
-        needed.extend(self.state.good.map(|good| starts_file(good.name)));
+        if self.run.is_some() {
+            needed.insert(RUN.to_string());
+        }
         let mut need = |name: Name, list: &List| {
             needed.insert(list_file(name));
             needed.extend(list.files.iter().map(|file| file.name.to_string()));
@@ -628,12 +853,24 @@ fn part_file(name: Name) -> String {
     format!("{name}.part")
 }
 
-fn starts_file(name: Name) -> String {
-    format!("{name}.starts")
-}
-
 fn is(file: &File, bytes: &[u8]) -> bool {
     bytes.len() == file.size as usize && sha256(bytes) == file.name
+}
+
+/// Atomic rename without `sync` so normal starts and clean ends don't wait for the disk.
+/// After a loss of power either the old `run`, the new `run`, or an unreadable file (ignored) is there.
+fn write_run_fast(disk: &mut dyn Disk, bytes: &[u8]) -> io::Result<()> {
+    let new = format!("{RUN}.new");
+    let mut write = || {
+        disk.create(&new)?;
+        disk.append(&new, bytes)?;
+        disk.rename(&new, RUN)
+    };
+    let result = write();
+    if result.is_err() {
+        let _ = disk.remove(&new);
+    }
+    result
 }
 
 /// Under this name there is either what was there before or all of `bytes`. The name itself is only safe from a loss of

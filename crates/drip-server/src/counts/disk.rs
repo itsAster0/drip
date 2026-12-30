@@ -12,7 +12,7 @@ fn string(out: &mut Vec<u8>, s: &str) {
 }
 
 pub(super) fn encode(day: &Day, parts: &BTreeSet<String>) -> Vec<u8> {
-    let mut out = b"DC2".to_vec();
+    let mut out = b"DC3".to_vec();
     for n in [
         parts.len(),
         day.rows.len(),
@@ -98,14 +98,16 @@ pub(super) fn decode(bytes: &[u8]) -> Option<(Day, BTreeSet<String>)> {
     if &sha256(data).0 != check {
         return None;
     }
-    // Files from before 29 December 2026 don't say which phones had a bad start. They go away after `counts_days`.
-    let old = data.strip_prefix(b"DC1");
-    let mut input = Input(old.or_else(|| data.strip_prefix(b"DC2"))?);
+    let mut input = Input(data.strip_prefix(b"DC3")?);
     let mut day = Day::default();
     let mut parts = BTreeSet::new();
-    let (files, rows, people) = (input.len(FILES)?, input.len(GROUPS)?, input.len(GROUPS)?);
-    let bad_people = if old.is_some() { 0 } else { input.len(GROUPS)? };
-    let undone = input.len(GROUPS)?;
+    let (files, rows, people, bad_people, undone) = (
+        input.len(FILES)?,
+        input.len(GROUPS)?,
+        input.len(GROUPS)?,
+        input.len(GROUPS)?,
+        input.len(GROUPS)?,
+    );
     for _ in 0..files {
         let name = input.text(42)?;
         if !part(name) || !parts.insert(name.into()) {
