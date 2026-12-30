@@ -1,0 +1,17 @@
+state at = 0
+
+screen Home() {
+  let turned = scrolled()
+  column(pad: 16, gap: 12, width: .fill, height: .fill) {
+    box(width: 40, height: 24, fill: .accent, opacity: turned.follow([0: 1, 100: 0.5, 200: 0]), move_x: turned.follow([0: 0, 100: 60, 200: 120])) {
+      text("Dot")
+    }
+    pager(["Page 1", "Page 2", "Page 3"], at, next => { at = next }, scroll: turned, width: .fill, height: .fill) { item =>
+      box(width: .fill, height: .fill, fill: .card, align: .center, justify: .center) {
+        text(item)
+      }
+    }
+  }
+}
+
+fn main() { go(Home()) }

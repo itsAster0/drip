@@ -2512,6 +2512,7 @@ impl<'a> Checker<'a> {
             ["tap_twice"] => Some(Ok("tap_twice".into())),
             ["slip"] => Some(Ok("slip".into())),
             ["drag", "part"] => Some(Ok("drag.part".into())),
+            ["pager", "scroll"] => Some(Ok("pager.scroll".into())),
             ["on", "back"] => Some(Ok("on.back".into())),
             ["Display", "use"] => Some(Ok("Display.use".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),

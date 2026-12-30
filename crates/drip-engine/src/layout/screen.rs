@@ -139,7 +139,8 @@ impl Screen {
                     Along::FingerAcross(id)
                     | Along::FingerDown(id)
                     | Along::Scroll(id)
-                    | Along::Slip(id) => nodes.binary_search(&id).is_ok(),
+                    | Along::Slip(id)
+                    | Along::Pages(id) => nodes.binary_search(&id).is_ok(),
                 });
             }
         }
@@ -367,7 +368,7 @@ impl Screen {
                         Along::FingerAcross(id) | Along::FingerDown(id) | Along::Slip(id) => {
                             (id, &[1, 8])
                         }
-                        Along::Scroll(id) => (id, &[6]),
+                        Along::Scroll(id) | Along::Pages(id) => (id, &[6]),
                     };
                     let source = self.nodes.get(&source);
                     if source.is_none_or(|it| !parts.contains(&it.part)) {
@@ -539,7 +540,7 @@ impl Screen {
                                 Along::FingerAcross(id)
                                 | Along::FingerDown(id)
                                 | Along::Slip(id) => (id, &[1, 8]),
-                                Along::Scroll(id) => (id, &[6]),
+                                Along::Scroll(id) | Along::Pages(id) => (id, &[6]),
                             };
                             if self
                                 .nodes

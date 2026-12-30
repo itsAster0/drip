@@ -60,7 +60,29 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var speed: VelocityTracker? = null
 
     override val followers = ArrayList<Follower>(0)
-    override fun way(along: Int) = offset.toFloat()
+    override fun way(along: Int) = if (along == Follow.PAGES) pageWay() else offset.toFloat()
+
+    /** Which page this scroll is on (1.0 is one page), from 0 in reading order even when mirrored. */
+    private fun pageWay(): Float {
+        val count = places.size
+        if (count <= 1) return 0f
+        val now = offset.toFloat()
+        val raw = when {
+            now <= places[0] -> 0f
+            now >= places[count - 1] -> (count - 1).toFloat()
+            else -> {
+                var low = 0
+                var high = count - 1
+                while (high - low > 1) {
+                    val middle = (low + high) / 2
+                    if (places[middle] <= now) low = middle else high = middle
+                }
+                val span = places[high] - places[low]
+                low + if (span > 0f) (now - places[low]) / span else 0f
+            }
+        }
+        return if (across && layoutDirection == LAYOUT_DIRECTION_RTL) (count - 1) - raw else raw
+    }
 
     /** The places where it stops, as the pages of a pager. */
     private var places = FloatArray(0)
@@ -146,6 +168,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         places = new.places
         at = new.at
         if (!dragging && !wishes) snap.stop()
+        if (!same) for (i in followers.indices) followers[i].moved()
     }
 
     /** Goes to one of its places. Says whether it has any. */
@@ -255,6 +278,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
                 stands()
             }
             wishes = false
+            for (i in followers.indices) followers[i].moved()
         }
         // The keyboard takes space from the field that opened it, or a growing multiline field needs more room above the keyboard.
         val focused = if (!hadWish) findFocus() else null

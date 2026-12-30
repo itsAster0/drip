@@ -612,7 +612,9 @@ impl<'t> Lower<'t> {
             if Some(at) == body
                 || matches!(
                     (name, &*input.name),
-                    ("list" | "scroll", "scroll") | ("list", "stays") | ("input", "selection")
+                    ("list" | "scroll" | "pages", "scroll")
+                        | ("list", "stays")
+                        | ("input", "selection")
                 )
             {
                 continue;
@@ -736,17 +738,19 @@ impl<'t> Lower<'t> {
             let at = function.inputs.iter().position(|it| &*it.name == name);
             at.map(|at| (call.inputs.get(at).and_then(Option::as_ref), &types[at]))
         };
-        if let ("list" | "scroll", Some((given, ty))) = (name, named("scroll")) {
+        if let ("list" | "scroll" | "pages", Some((given, ty))) = (name, named("scroll"))
+            && (name != "pages" || given.is_some())
+        {
             // The engine finds this number again in what follows it.
             let slots = match given {
                 Some(value) => self.expr_as(value, ty),
                 None => self.zeros(ty),
             };
             let number = self.call_language("scroll_number", &[], slots, &Type::Int);
-            let at = if name == "list" {
-                told::list::NUMBER
-            } else {
-                told::scroll::NUMBER
+            let at = match name {
+                "list" => told::list::NUMBER,
+                "pages" => told::pages::NUMBER,
+                _ => told::scroll::NUMBER,
             };
             inputs.push((at, Say::Slot(number[0])));
         }

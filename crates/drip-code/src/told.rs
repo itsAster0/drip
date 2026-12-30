@@ -122,6 +122,8 @@ things! {
         AT 2, "at" Int; SET 3, "set" Kept; TICK 4, "tick" Bool;
         /// Whether there is one, and then as in a look.
         SETTLE 5, "settle" Bool; SETTLE_CASE 6, "" Case(2); SETTLE_TIME 7, "" Int; STIFFNESS 8, "" Num; DAMPING 9, "" Num;
+        /// What something follows it by.
+        NUMBER 10, "scroll" Int;
     }
     zooms "draw.zooms" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; MOST 2, "most" Num; }
     arranged "draw.arranged" dressed true {

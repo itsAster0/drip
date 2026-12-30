@@ -39,6 +39,8 @@ pub enum Along {
     /// What a plugin sent last with an event, by a number for that event. Only its sender knows the unit, and it begins at 0. See
     /// [`Tree::set_event`].
     Event(u32),
+    /// How far a pager is across its pages, where 1.0 is one page.
+    Pages(Id),
 }
 
 impl Along {
@@ -48,7 +50,8 @@ impl Along {
             Along::FingerAcross(id)
             | Along::FingerDown(id)
             | Along::Scroll(id)
-            | Along::Slip(id) => Some(id),
+            | Along::Slip(id)
+            | Along::Pages(id) => Some(id),
         }
     }
 }
@@ -94,6 +97,7 @@ pub(super) fn put_track(along: Along, again: bool, points: &[[f32; 2]], out: &mu
         Along::Back => (4, 0),
         Along::Slip(id) => (5, id),
         Along::Event(number) => (6, number),
+        Along::Pages(id) => (7, id),
     };
     kind.put(out);
     source.put(out);
@@ -112,6 +116,7 @@ pub(super) fn get_track(r: &mut Reader) -> Result<(Along, bool, Vec<[f32; 2]>), 
         4 => Along::Back,
         5 => Along::Slip(source),
         6 => Along::Event(source),
+        7 => Along::Pages(source),
         _ => return r.wrong(at, "an unknown way of a track"),
     };
     let again = bool::get(r)?;
@@ -459,7 +464,9 @@ impl Tree {
             };
             let scrolls = matches!(self.nodes[n].kind, Some(Kind::Scroll { .. }));
             let holds = self.nodes[n].kind.is_some();
-            holds && self.paint[n].made && scrolls == matches!(follow.along, Along::Scroll(_))
+            holds
+                && self.paint[n].made
+                && scrolls == matches!(follow.along, Along::Scroll(_) | Along::Pages(_))
         };
         moves.follows.iter().filter(there).cloned().collect()
     }

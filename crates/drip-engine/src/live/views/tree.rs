@@ -1748,7 +1748,19 @@ impl Views {
                         return Some(follow);
                     }
                     Trail::List(number) => {
-                        follow.along = Along::Scroll(self.scroll(*view, number)?)
+                        let id = self.scroll(*view, number)?;
+                        if matches!(
+                            tree.rest(id),
+                            Some(Rest {
+                                places: Places::Children,
+                                ..
+                            })
+                        ) {
+                            follow.along = Along::Pages(id);
+                            way = 0.01;
+                        } else {
+                            follow.along = Along::Scroll(id);
+                        }
                     }
                     Trail::Slip(number) => {
                         follow.along = Along::Slip(self.slip_around(tree, *node, number)?);
@@ -1887,9 +1899,19 @@ impl Views {
                                 self.number_event(name);
                                 self.event_number(name).map(|it| (Along::Event(it), 1.0))
                             }
-                            Trail::List(number) => self
-                                .scroll(view, number)
-                                .map(|id| (Along::Scroll(id), unit)),
+                            Trail::List(number) => self.scroll(view, number).map(|id| {
+                                if matches!(
+                                    tree.rest(id),
+                                    Some(Rest {
+                                        places: Places::Children,
+                                        ..
+                                    })
+                                ) {
+                                    (Along::Pages(id), 0.01)
+                                } else {
+                                    (Along::Scroll(id), unit)
+                                }
+                            }),
                             Trail::Slip(number) => self
                                 .slip_around(tree, node, number)
                                 .map(|id| (Along::Slip(id), unit)),
@@ -1984,6 +2006,7 @@ impl Views {
         view.parts.iter().find_map(|part| {
             let at = match part.means {
                 Means::List => told::list::NUMBER,
+                Means::Pages => told::pages::NUMBER,
                 Means::Holder(Kind::Scroll { .. }) => told::scroll::NUMBER,
                 Means::View if part.of != NONE => return self.scroll_in(part.of, number),
                 _ => return None,

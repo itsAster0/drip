@@ -191,6 +191,7 @@ the place on the way `f32` and the value there `f32`.
 | 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
 | 8 | Number of an effect (followed by its `u8` place `0..7` in `effects`) | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
 | | | 6 | The number that a plugin sent last with an event, in its own unit | Of the event, as in `event` |
+| | | 7 | How far a `scroll` with places to rest (a `pager`) is across its pages, where 1 is one page | Node |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
   point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.

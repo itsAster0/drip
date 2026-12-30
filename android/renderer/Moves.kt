@@ -63,6 +63,7 @@ internal class Follow(
         const val BACK = 4
         const val SLIP = 5
         const val EVENT = 6
+        const val PAGES = 7
 
         /** 2^29, as far as a place can be. A header in a long list has a track there. */
         const val MOST = 536870912f
@@ -77,7 +78,7 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
         what == Follow.EFFECT -> u8(7, "an effect index")
         else -> fail("a value that follows can't be $what", whatAt)
     }
-    val along = u8(Follow.EVENT, "the way of a track")
+    val along = u8(Follow.PAGES, "the way of a track")
     val number = i32()
     val again = bool()
     val count = u16()
@@ -94,7 +95,7 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
     }
     if (along == Follow.BACK || along == Follow.EVENT) return Follow(what, along, number, null, again, ways, values, index)
     val source = find(number)
-    if (if (along == Follow.SCROLLED) source.part != SCROLL else !source.isBox) fail("a part ${source.part} can't be followed this way")
+    if (if (along == Follow.SCROLLED || along == Follow.PAGES) source.part != SCROLL else !source.isBox) fail("a part ${source.part} can't be followed this way")
     return Follow(what, along, 0, source, again, ways, values, index)
 }
 

@@ -76,7 +76,7 @@ internal fun Reader.shaderFill(shaderCount: Int, find: (Int) -> Node): ShaderFil
 }
 
 private fun Reader.shaderTrack(find: (Int) -> Node): ShaderTrack {
-    val along = u8(Follow.EVENT, "the way of a track")
+    val along = u8(Follow.PAGES, "the way of a track")
     val number = i32()
     val again = bool()
     val count = u16()
@@ -93,7 +93,7 @@ private fun Reader.shaderTrack(find: (Int) -> Node): ShaderTrack {
     }
     if (along == Follow.BACK || along == Follow.EVENT) return ShaderTrack(along, number, null, again, ways, values)
     val source = find(number)
-    if (if (along == Follow.SCROLLED) source.part != SCROLL else !source.isBox) {
+    if (if (along == Follow.SCROLLED || along == Follow.PAGES) source.part != SCROLL else !source.isBox) {
         fail("a part ${source.part} can't be followed this way")
     }
     return ShaderTrack(along, 0, source, again, ways, values)
