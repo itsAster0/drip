@@ -273,9 +273,10 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     /** After a block: the size of this box or of what's inside may have changed. */
     fun settle(fromKeyboard: Boolean = false) {
-        val hadWish = wish != null
-        placing = wish?.way == 0
-        wish?.let { scroll(if (across) it.x else it.y, it.way) }
+        val askedWish = wish
+        val hadWish = askedWish != null
+        placing = askedWish?.way == 0
+        askedWish?.let { scroll(if (across) it.x else it.y, it.way) }
         placing = false
         wish = null
         // A finger needs nothing for this: it only moves the page by what the finger moves. A fling counts from its start.
@@ -295,8 +296,29 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             wishes = false
             for (i in followers.indices) followers[i].moved()
         }
-        if (!screen.keyboardMoves.running) wishUnderKeyboard = false
-        if (hadWish && screen.keyboardMoves.running) wishUnderKeyboard = true
+        if (!screen.keyboardMoves.running && !fromKeyboard) {
+            wishUnderKeyboard = false
+            keyboardWish = null
+        }
+        if (hadWish && screen.keyboardMoves.running) {
+            wishUnderKeyboard = true
+            val wanted = if (across) askedWish!!.x else askedWish!!.y
+            // While the keyboard is still shrinking this scroll, a wish past the current range waits for room to open.
+            keyboardWish = if (wanted > range) askedWish else null
+        } else if (fromKeyboard && keyboardWish != null) {
+            if (dragging || userTook) {
+                keyboardWish = null
+            } else {
+                val wanted = if (across) keyboardWish!!.x else keyboardWish!!.y
+                val target = wanted.coerceIn(0, range)
+                if (target != offset) {
+                    scroller.abortAnimation()
+                    glides = false
+                    move(target)
+                }
+                if (wanted <= range || !screen.keyboardMoves.running) keyboardWish = null
+            }
+        }
         val moveNow = fromKeyboard || screen.keyboardMoves.running
         // The keyboard takes space from the field that opened it, or a growing multiline field needs more room above the keyboard.
         val focused = findFocus()
@@ -319,6 +341,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     private var settled = 0
     private var wishUnderKeyboard = false
+    private var keyboardWish: Wish? = null
 
     /** The engine puts it where it was before, which nobody did by hand. */
     private var placing = false
@@ -934,6 +957,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         told = 0
         settled = 0
         wishUnderKeyboard = false
+        keyboardWish = null
         show(false, 0, 0)
     }
 }

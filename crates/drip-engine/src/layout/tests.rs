@@ -4614,7 +4614,7 @@ fn effects_and_effect_follows_cross_the_wire_and_refuse_damaged_bytes() {
     }
     assert!(screen.apply(&bad_table).is_err());
 
-    // Damaged `follow` value 8 with index >= 8 or unknown value 7 is refused.
+    // Damaged `follow` value 8 with index >= 8 or unknown value 9 is refused.
     let mut bad_follow_index = vec![version, change::FOLLOW];
     card.put(&mut bad_follow_index);
     1u8.put(&mut bad_follow_index);
@@ -4631,7 +4631,7 @@ fn effects_and_effect_follows_cross_the_wire_and_refuse_damaged_bytes() {
     let mut bad_follow_what = vec![version, change::FOLLOW];
     card.put(&mut bad_follow_what);
     1u8.put(&mut bad_follow_what);
-    7u8.put(&mut bad_follow_what);
+    9u8.put(&mut bad_follow_what);
     0u8.put(&mut bad_follow_what);
     0u32.put(&mut bad_follow_what);
     0u8.put(&mut bad_follow_what);
@@ -5201,8 +5201,8 @@ fn outline_change_validates_bounds_and_follow_value_seven() {
     0u32.put(&mut on_window);
     assert!(screen.apply(&on_window).is_err());
 
-    // Wire validation: follow values 5, 6, 9 are refused (7 is Outline, 8 is Effect).
-    for bad_what in [5u8, 6, 9] {
+    // Wire validation: follow values >= 9 are refused (5/6 are CutTop/CutBottom, 7 is Outline, 8 is Effect).
+    for bad_what in [9u8, 10, 255] {
         let mut bad_follow = vec![1, change::FOLLOW];
         box_node.put(&mut bad_follow);
         1u8.put(&mut bad_follow);

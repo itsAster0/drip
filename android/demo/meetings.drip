@@ -10,6 +10,30 @@ state ups = 0
 state stroke_points = 0
 state page = 0
 state status = "ready"
+state clip_cut_taps = 0
+state sized_page = 0
+state sized_narrow = false
+state pager_note = "line 1"
+state insight_page = 0
+state drag_rest_end = -1.0
+state drag_keyboard_note = ""
+
+fn right_half(width: num, height: num) -> [PathStep] {
+  let half = width / 2
+  return [
+    .Move(half, 0),
+    .Line(width, 0),
+    .Line(width, height),
+    .Line(half, height),
+    .Close,
+  ]
+}
+
+behavior RestSheet() {
+  let finger = drag(.Across, rest: [0, .Part(0.5)])
+  look { move_x: finger.x }
+  on finger.end { place => drag_rest_end = place }
+}
 
 screen TouchAndStrokes() {
   column(pad: 12, gap: 8, fill: #FFFFFF) {
@@ -116,12 +140,120 @@ screen CutAndCapture() {
   }
 }
 
+screen ClipCutCapture() {
+  column(pad: 12, gap: 8, fill: #FFFFFF) {
+    text("{status} taps:{clip_cut_taps}")
+    row(gap: 10) {
+      box(mark: "clip_cut", width: 120, height: 120, cut_top: 40, fill: #2040E0) {
+        says(.Button, "clip_cut_box")
+        clipped(by: right_half)
+        tap { clip_cut_taps += 1 }
+        column(gap: 0) {
+          box(width: 120, height: 40, fill: #E02020) { }
+          box(width: 120, height: 80, fill: #2040E0) { }
+        }
+      }
+      box(mark: "clip_cut_effects", width: 120, height: 120, cut_top: 40, effects: [.Blur(2)]) {
+        says(.None, "clip_cut_effects_box")
+        clipped(by: right_half)
+        column(gap: 0) {
+          box(width: 120, height: 40, fill: #E02020) { }
+          box(width: 120, height: 80, fill: #2040E0) { }
+        }
+      }
+    }
+    row(gap: 8) {
+      button("Snap clip cut") {
+        let shot = capture("clip_cut") else err {
+          status = "clip_cut_err:{err.message}"
+          return
+        }
+        status = "clip_cut_ok:{shot.words}"
+      }
+      button("Snap clip blur") {
+        let shot = capture("clip_cut_effects") else err {
+          status = "clip_blur_err:{err.message}"
+          return
+        }
+        status = "clip_blur_ok:{shot.words}"
+      }
+    }
+  }
+}
+
+screen SizedPager() {
+  let turned = scrolled()
+  column(pad: 16, gap: 10, width: .fill, height: .fill, fill: #FFFFFF) {
+    text("sized_page:{sized_page}")
+    button("Narrow pager") { sized_narrow = !sized_narrow }
+    box(width: 40, height: 24, fill: #2060E0, move_x: turned.follow([0: 0, 100: 80])) {
+      says(.None, "pager_dot")
+      text("Dot")
+    }
+    box(width: if sized_narrow { 220 } else { 320 }, height: 240, fill: #F4F6FA) {
+      pager(["First", "Second"], sized_page, next => { sized_page = next }, scroll: turned, width: .fill, height: .fill) { item =>
+        sized(width: .fill, height: .fill) { width, height =>
+          column(pad: 12, gap: 6, fill: #E8F0FF) {
+            text("{item}:{round(width)}x{round(height)}")
+          }
+        }
+      }
+    }
+  }
+}
+
+screen PagerInSight() {
+  pager(["Editor", "Other"], insight_page, next => { insight_page = next }, width: .fill, height: .fill) { item =>
+    if item == "Editor" {
+      scroll(width: .fill, height: .fill) {
+        column(pad: 16, gap: 12, width: .fill) {
+          text("Pager editor")
+          box(height: 520, fill: #F0F2F6) {
+            text("Top spacer")
+          }
+          column(gap: 8, pad: 10, fill: #E8F4FF, corners: 8) {
+            in_sight()
+            input(pager_note, hint: "Pager notes", lines: 4) { next => pager_note = next }
+            button("Pager action") { }
+          }
+          box(height: 220, fill: #F4F4F4) {
+            text("Below action")
+          }
+        }
+      }
+    } else {
+      column(pad: 16) { text("Other page") }
+    }
+  }
+}
+
+screen KeyboardDragRest() {
+  column(pad: 12, gap: 8, width: .fill, height: .fill, fill: #FFFFFF) {
+    text("drag_end:{round(drag_rest_end)}")
+    box(width: .fill, height: .fill, fill: #F6F8FC) {
+      text("Body")
+    }
+    box(width: 240, height: 92, pad: 8, fill: #D8ECFF, corners: 8) {
+      says(.None, "rest_bar")
+      RestSheet()
+      column(gap: 4, width: .fill) {
+        text("Handle")
+        input(drag_keyboard_note, hint: "Drag note") { next => drag_keyboard_note = next }
+      }
+    }
+  }
+}
+
 screen MeetingsHome() {
   column(pad: 16, gap: 10, fill: #FFFFFF) {
     text("Meetings")
     button("Touch and strokes") { go(TouchAndStrokes()) }
     button("Slanted inputs") { go(SlantedInputs()) }
     button("Cut and capture") { go(CutAndCapture()) }
+    button("Clip cut capture") { go(ClipCutCapture()) }
+    button("Sized pager") { go(SizedPager()) }
+    button("Pager in sight") { go(PagerInSight()) }
+    button("Keyboard drag rest") { go(KeyboardDragRest()) }
   }
 }
 
