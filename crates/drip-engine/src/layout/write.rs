@@ -729,9 +729,9 @@ impl Tree {
         {
             out.drop_leaving_pages = true;
         }
-        let mut flew = false;
+        let mut quickest = None;
         if !self.shared_nodes.is_empty() {
-            flew = self.pair_shared_nodes(cross, &mut out);
+            quickest = self.pair_shared_nodes(cross, &mut out);
         }
         if let CrossShare::Plain {
             from_root,
@@ -754,8 +754,12 @@ impl Tree {
                     && !tree.paint[slot(id)].made
                     && tree.is_on_screen(slot(id))
             };
-            if flew {
-                let fade_motion = self.in_table(fade_motion);
+            if let Some(flight) = quickest {
+                // A part that has landed lies in the arriving page, under the one that fades. So the fade never outlasts a flight.
+                let mut fade_motion = self.in_table(fade_motion);
+                if self.length(flight) < self.length(fade_motion) {
+                    fade_motion = flight;
+                }
                 if fade_motion != 0
                     && let Some(root) = from_root
                     && valid_from(self, root)
@@ -824,7 +828,8 @@ impl Tree {
         out
     }
 
-    fn pair_shared_nodes(&mut self, cross: CrossShare, out: &mut PairedShared) -> bool {
+    /// Gives the motion of the part that lands first, when one flies from screen to screen.
+    fn pair_shared_nodes(&mut self, cross: CrossShare, out: &mut PairedShared) -> Option<u16> {
         self.shared_nodes.retain(|&id| {
             let n = slot(id);
             self.nodes[n].id == id
@@ -874,7 +879,7 @@ impl Tree {
             }
         }
         if departing.is_empty() || (arriving.is_empty() && cross_already_made.is_empty()) {
-            return false;
+            return None;
         }
         // Same-screen pairs take priority over cross-screen pairs.
         let mut cross_arriving = cross_already_made;
@@ -890,7 +895,7 @@ impl Tree {
                 cross_arriving.push((to, key, motion));
             }
         }
-        let mut flew = false;
+        let mut quickest = None;
         if let CrossShare::Plain {
             from: from_scope, ..
         } = cross
@@ -904,13 +909,13 @@ impl Tree {
                 }
                 departing.remove(&(from_scope, key));
                 let motion = self.in_table(motion);
-                if motion != 0 {
-                    flew = true;
+                if motion != 0 && quickest.is_none_or(|it| self.length(motion) < self.length(it)) {
+                    quickest = Some(motion);
                 }
                 self.pair_one(to, from, motion, 0, out);
             }
         }
-        flew
+        quickest
     }
 
     fn pair_one(&mut self, to: Id, from: Id, motion: u16, along: u8, out: &mut PairedShared) {

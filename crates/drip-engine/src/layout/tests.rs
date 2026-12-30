@@ -3770,6 +3770,59 @@ fn cross_share_plain_pairs_fades_and_checks_visibility() {
 }
 
 #[test]
+fn a_departing_page_is_gone_when_the_first_shared_part_lands() {
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    // The flights, how long the screens take, and when the old page has to be gone.
+    for (flights, screens, gone) in [
+        ([200.0, 200.0], 400.0, 200),
+        ([300.0, 150.0], 400.0, 150),
+        ([500.0, 600.0], 400.0, 400),
+    ] {
+        let mut tree = window(400, 800);
+        let mut motion = |ms| {
+            let curve = [0.25, 0.1, 0.25, 1.0];
+            tree.motion_for(Motion::Time { ms, curve })
+        };
+        let flights = flights.map(&mut motion);
+        let fade_motion = motion(screens);
+        let page = |tree: &mut Tree, scope| {
+            let page = put(tree, WINDOW, DOWN, sized(FILL, FILL));
+            for (key, motion) in ["t:a", "t:b"].into_iter().zip(flights) {
+                let part = put(tree, page, Kind::Box, sized(FILL, Size::Fixed(60.0)));
+                tree.set_shared_in(part, Some((scope, key.into(), motion)))
+                    .unwrap();
+            }
+            page
+        };
+        let mut screen = Screen::new();
+        let mut old = page(&mut tree, 1);
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        // There, and back while nothing flies any more.
+        for (from, to, at) in [(1, 2, 0), (2, 1, 1_000)] {
+            tree.set_now(at);
+            tree.remove(old).unwrap();
+            let new = page(&mut tree, to);
+            tree.set_cross_share(CrossShare::Plain {
+                from,
+                to,
+                from_root: Some(old),
+                to_root: Some(new),
+                fade_motion,
+                page: PageMove::None,
+            });
+            screen.apply(&tree.present(ruler).unwrap()).unwrap();
+            assert_eq!(screen.shared.len(), 2);
+            for (now, there) in [(gone - 1, true), (gone, false)] {
+                tree.set_now(at + now);
+                screen.apply(&tree.present(ruler).unwrap()).unwrap();
+                assert_eq!(screen.nodes.contains_key(&old), there, "{now} of {gone}");
+            }
+            old = new;
+        }
+    }
+}
+
+#[test]
 fn shared_preview_replaces_only_the_changed_partner() {
     let mut tree = window(400, 800);
     let mut screen = Screen::new();
