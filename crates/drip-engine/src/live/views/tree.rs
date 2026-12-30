@@ -418,6 +418,10 @@ impl Views {
             theme: worn.theme,
             ink: set.int(field::INK).unwrap_or(worn.ink),
             font: set.got(field::FONT).or(worn.font),
+            slanted: set.bool(field::SLANTED).or(worn.slanted),
+            underline: set.bool(field::UNDERLINE).or(worn.underline),
+            strike: set.bool(field::STRIKE).or(worn.strike),
+            even_digits: set.bool(field::EVEN_DIGITS).or(worn.even_digits),
             when: now & (SELECTED | DISABLED),
             symbol: worn.symbol
                 || [field::WIDTH, field::HEIGHT]
@@ -604,7 +608,9 @@ impl Views {
                 own.weight = own.weight.max(700);
             }
             own.behind = looks.color(worn.theme, &set, field::FILL);
-            own.lines = Style::SAME_WIDTH;
+            if set.bool(field::EVEN_DIGITS) != Some(false) {
+                own.lines |= Style::SAME_WIDTH;
+            }
             let motion = if now & LESS_MOTION != 0 { 0 } else { motion };
             let (text, count) = count(tale, line, part.of, tree.count_of(part.node), motion);
             let before = tree.count_of(part.node).filter(|_| part.of == COUNTS);
@@ -655,6 +661,10 @@ impl Views {
                 let worn = Worn {
                     ink: set.int(field::INK).unwrap_or(inside.ink),
                     font: set.got(field::FONT).or(inside.font),
+                    slanted: set.bool(field::SLANTED).or(inside.slanted),
+                    underline: set.bool(field::UNDERLINE).or(inside.underline),
+                    strike: set.bool(field::STRIKE).or(inside.strike),
+                    even_digits: set.bool(field::EVEN_DIGITS).or(inside.even_digits),
                     ..inside
                 };
                 let mut style = style(looks, scale, worn);
@@ -664,7 +674,9 @@ impl Views {
                     links += 1;
                     link = links;
                     // Not everyone sees the colour.
-                    style.lines = Style::UNDERLINE;
+                    if set.bool(field::UNDERLINE) != Some(false) {
+                        style.lines |= Style::UNDERLINE;
+                    }
                 } else if tale.is_true(line, told::text::BOLD) {
                     style.weight = style.weight.max(700);
                 }
@@ -710,11 +722,13 @@ impl Views {
                 Enter::Auto if tale.held(line, told::input::SUBMIT).is_some() => Enter::Done,
                 enter => enter,
             };
+            let mut input_style = style(looks, tree.unit() * font_scale, inside);
+            input_style.lines &= Style::SAME_WIDTH;
             let input = Input {
                 run: old.run,
                 value: value.to_owned(),
                 hint: tale.text(line, told::input::HINT).to_owned(),
-                style: style(looks, tree.unit() * font_scale, inside),
+                style: input_style,
                 hint_color: looks.color_of(worn.theme, named("hint")),
                 kind: KEYBOARDS.get(kind).copied().unwrap_or_default(),
                 lines: set.int(field::LINES).unwrap_or(1).clamp(0, 1000) as u16,
@@ -2255,6 +2269,20 @@ fn opacity_follow(looks: &Looks, set: &Set) -> Vec<(Trail, Follow)> {
     vec![(track.along.clone(), follow)]
 }
 
+fn style_bits(worn: Worn) -> u8 {
+    let mut bits = 0;
+    if worn.underline == Some(true) {
+        bits |= Style::UNDERLINE;
+    }
+    if worn.strike == Some(true) {
+        bits |= Style::STRIKE;
+    }
+    if worn.even_digits == Some(true) {
+        bits |= Style::SAME_WIDTH;
+    }
+    bits
+}
+
 fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {
     let color = looks.color_of(worn.theme, worn.ink);
     let font = looks.font_of(worn.theme, worn.font);
@@ -2262,10 +2290,11 @@ fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {
         font: font.family.to_owned(),
         size: font.size * unit,
         weight: font.weight,
-        slanted: font.slanted,
+        slanted: worn.slanted.unwrap_or(font.slanted),
         line_height: font.line_height * unit,
         spacing: font.letter_spacing * unit,
         color,
+        lines: style_bits(worn),
         ..Style::default()
     }
 }
@@ -2295,11 +2324,12 @@ fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, wor
         } else {
             font.weight
         },
-        slanted: font.slanted,
+        slanted: words.worn.slanted.unwrap_or(font.slanted),
         line_height: font.line_height * scale,
         spacing: font.letter_spacing * scale,
         color,
         behind: words.behind,
+        bits: style_bits(words.worn),
         align: text_align(words.set),
         lines: text_lines(words.set),
     };

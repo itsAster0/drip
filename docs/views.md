@@ -666,10 +666,11 @@ palette, `dark` or `pressed`.
 - **In a view**, a part tells the number of its look and only the values that are written there, such as `gap: 8`.
 - **A name such as `.accent` stays a name**: a negative number for a colour, a space or a corner. No written value is negative there.
 - What counts is looked up by the engine: written in the view, then the look with a name, then the plain look. In each of them the theme's
-  own come first. `ink` and `font` go down to the parts inside.
+  own come first. `ink`, `font`, `slanted`, `underline`, `strike` and `even_digits` go down to the parts inside.
 - **New colours** send only the table of colours, because parts have places in that table. New spaces and fonts work out looks again,
   and then the layout, for the nodes that exist.
 - **`font(family, size, bold: false, weight: 0, line_height: 0, letter_spacing: 0, slanted: false)`** sets a font in a theme or look. `weight` takes `1..1000` (`0` uses `700` when `bold: true` and `400` otherwise). `size`, `line_height` and `letter_spacing` are in units and scale with the phone's letter size (and with `Theme.with(font_scale:)` for named theme fonts) on both `text` and `input`.
+- **`slanted`, `underline`, `strike` and `even_digits`** are `bool` fields on `Look` that go down to the parts inside, as `font` does. `even_digits` gives all digits equal width (`tnum`), also in `measure`. They count for `text`, `link`, `counting`, `button` and the pieces of a `paragraph`; `slanted` and `even_digits` count for `input` too.
 - `themed(Paper) { .. }` is a holder that says which theme counts inside. It begins with the plain `ink` and `font` of that theme: the ink
   from outside may not be readable on it.
 - **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it

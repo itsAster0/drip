@@ -405,6 +405,10 @@ fields! {
     // What a call says besides its look.
     SHARED 45 "shared" KEY;
     MARK 46 "mark" KEY;
+    SLANTED 47 "slanted" BOOL;
+    UNDERLINE 48 "underline" BOOL;
+    STRIKE 49 "strike" BOOL;
+    EVEN_DIGITS 50 "even_digits" BOOL;
 }
 
 /// Whether it's a field of `Look`, and not what a call says besides. New ones go to the end, so they stand behind those.

@@ -144,6 +144,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         typeface = form.face
         setTextSize(TypedValue.COMPLEX_UNIT_PX, style.size)
         letterSpacing = style.spacing / style.size
+        fontFeatureSettings = if (style.bits and 4 != 0) "tnum" else null
         gravity = if (oneLine) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.TOP or Gravity.START
         // As in a measured text, the letters are in the middle of their line.
         val more = if (style.lineHeight > 0) style.lineHeight - natural.fontMetricsInt.run { descent - ascent } else 0f

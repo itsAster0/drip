@@ -646,6 +646,7 @@ impl Default for Style {
 
 impl Style {
     pub const UNDERLINE: u8 = 1;
+    pub const STRIKE: u8 = 2;
     pub const SAME_WIDTH: u8 = 4;
 }
 

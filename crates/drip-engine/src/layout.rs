@@ -554,6 +554,7 @@ pub struct Plain<'a> {
     pub spacing: f32,
     pub color: Color,
     pub behind: Color,
+    pub bits: u8,
     pub align: TextAlign,
     pub lines: u16,
 }
@@ -561,7 +562,6 @@ pub struct Plain<'a> {
 impl Plain<'_> {
     fn is(&self, old: &Paragraph) -> bool {
         let same = |style: &Style| {
-            let rest = Style::default();
             (
                 &*style.font,
                 style.size,
@@ -571,6 +571,7 @@ impl Plain<'_> {
                 style.spacing,
                 style.color,
                 style.behind,
+                style.lines,
             ) == (
                 self.font,
                 self.size,
@@ -580,7 +581,8 @@ impl Plain<'_> {
                 self.spacing,
                 self.color,
                 self.behind,
-            ) && style.lines == rest.lines
+                self.bits,
+            )
         };
         let [piece] = &*old.pieces else { return false };
         (old.align, old.lines, &*piece.text) == (self.align, self.lines, self.text)
@@ -602,7 +604,7 @@ impl Plain<'_> {
                 spacing: self.spacing,
                 color: self.color,
                 behind: self.behind,
-                ..Style::default()
+                lines: self.bits,
             };
         };
         (now.align, now.lines) = (self.align, self.lines);

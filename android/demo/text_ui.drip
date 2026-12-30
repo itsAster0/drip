@@ -1,0 +1,26 @@
+// Demo app for part A: text and typing UI features.
+
+screen Home() {
+  state draft = "1111"
+
+  column(pad: 16, gap: 10) {
+    text("Slanted", slanted: true)
+    text("Underlined", underline: true)
+    text("Struck", strike: true)
+    text("11111111", even_digits: false)
+    text("88888888", even_digits: false)
+    column(even_digits: true) {
+      text("11111111")
+      text("88888888")
+    }
+    paragraph {
+      text("Plain ")
+      text("Italic", slanted: true)
+      text(" ")
+      text("Line", underline: true, strike: true)
+    }
+    input(draft, hint: "EvenInput", slanted: true, even_digits: true) { next => draft = next }
+  }
+}
+
+fn main() { open(Home()) }

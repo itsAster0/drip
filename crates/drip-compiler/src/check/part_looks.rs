@@ -5,7 +5,7 @@ use crate::error::Span;
 use crate::typed::*;
 use std::collections::HashSet;
 
-// Field groups matching the 45 fields of `Look` in `language.drip`.
+// Field groups matching the fields of `Look` in `language.drip`.
 const PAD: u32 = 1 << 0;
 const SIZE: u32 = 1 << 1;
 const GAP: u32 = 1 << 2;
@@ -25,10 +25,13 @@ const WAYS: u32 = 1 << 15;
 const TRANSITION: u32 = 1 << 16;
 const SCALE: u32 = 1 << 17;
 const TRANSFORM: u32 = 1 << 18;
+const LETTER_INPUT: u32 = 1 << 19;
+const LETTER_DECOR: u32 = 1 << 20;
+const LETTERS: u32 = LETTER_INPUT | LETTER_DECOR;
 
 /// Visual fields that only a box (`!plain`) draws; wrapping in a `row`/`box` makes them work.
 const BOX_VISUAL: u32 = FILL | GRADIENT | OPACITY | BLUR | CORNERS | BOX_EDGE | SCALE | TRANSFORM;
-const BOX_BASE: u32 = PAD | SIZE | BOX_VISUAL | INK | FONT | WAYS | TRANSITION;
+const BOX_BASE: u32 = PAD | SIZE | BOX_VISUAL | INK | FONT | LETTERS | WAYS | TRANSITION;
 const CONTAINER: u32 = BOX_BASE | GAP | ALIGN | JUSTIFY;
 /// Fields that `pressed { .. }` changes on a box: those of `Pressed` in `layout/wire.rs`.
 const PRESSED_FIELDS: u32 = OPACITY | SCALE | FILL | CORNERS | TRANSFORM;
@@ -56,6 +59,8 @@ fn field_group(name: &str) -> u32 {
         "border" | "border_dash" | "shadow" | "clip" => BOX_EDGE,
         "ink" => INK,
         "font" => FONT,
+        "slanted" | "even_digits" => LETTER_INPUT,
+        "underline" | "strike" => LETTER_DECOR,
         "text_align" => TEXT_ALIGN,
         "lines" => LINES,
         "enter" | "exit" => WAYS,
@@ -103,12 +108,12 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
             ..box_all
         },
         "input" => PartRule {
-            uses: (CONTAINER & !GAP) | LINES,
+            uses: (CONTAINER & !GAP & !LETTER_DECOR) | LINES,
             ..box_all
         },
         // `above` and `themed` reset `Worn` inheritance; `ink` still colours `border`.
         "above" | "themed" => PartRule {
-            uses: CONTAINER & !FONT,
+            uses: CONTAINER & !(FONT | LETTERS),
             ..box_all
         },
         // `phone` with a body is `PhoneHolder` (`!plain`, `part == 8`: Slide only).
@@ -125,9 +130,9 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
             grow: false,
             pressed: false,
         },
-        // Scrolling containers (`plain`, `part == 6`: inherit `ink`/`font`, Slide only).
+        // Scrolling containers (`plain`, `part == 6`: inherit `ink`/`font`/letters, Slide only).
         "scroll" | "list" | "pages" => PartRule {
-            uses: PAD | SIZE | GAP | ALIGN | JUSTIFY | INK | FONT | WAYS | TRANSITION,
+            uses: PAD | SIZE | GAP | ALIGN | JUSTIFY | INK | FONT | LETTERS | WAYS | TRANSITION,
             fade: false,
             grow: false,
             pressed: false,
@@ -141,14 +146,33 @@ fn part_rule(name: &str, holds_children: bool) -> Option<PartRule> {
         },
         // Text leaves (`plain`, `can_fade`, `fill` = text highlight).
         "text" | "counting" | "link" => PartRule {
-            uses: PAD | SIZE | FILL | OPACITY | INK | FONT | TEXT_ALIGN | LINES | WAYS | TRANSITION,
+            uses: PAD
+                | SIZE
+                | FILL
+                | OPACITY
+                | INK
+                | FONT
+                | LETTERS
+                | TEXT_ALIGN
+                | LINES
+                | WAYS
+                | TRANSITION,
             fade: true,
             grow: false,
             pressed: false,
         },
         // `paragraph` (`plain`, `can_fade`; pieces use their own `fill`, paragraph itself does not).
         "paragraph" => PartRule {
-            uses: PAD | SIZE | OPACITY | INK | FONT | TEXT_ALIGN | LINES | WAYS | TRANSITION,
+            uses: PAD
+                | SIZE
+                | OPACITY
+                | INK
+                | FONT
+                | LETTERS
+                | TEXT_ALIGN
+                | LINES
+                | WAYS
+                | TRANSITION,
             fade: true,
             grow: false,
             pressed: false,
@@ -893,8 +917,11 @@ fn ignored_fix(part_name: &str, field_name: &str, group: u32) -> String {
         }
         return format!("set `{field_name}` on the `text` inside instead, or leave it out");
     }
-    if group == FONT && matches!(part_name, "above" | "themed") {
-        return "set `font` on a part inside instead, or leave it out".to_string();
+    if (group & (FONT | LETTERS)) != 0 && matches!(part_name, "above" | "themed") {
+        return format!("set `{field_name}` on a part inside instead, or leave it out");
+    }
+    if (group & LETTER_DECOR) != 0 && part_name == "input" {
+        return format!("leave `{field_name}` out; `input` doesn't draw lines through letters");
     }
     format!("leave `{field_name}` out")
 }

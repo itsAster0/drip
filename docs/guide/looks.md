@@ -34,7 +34,7 @@ view Notice(title: text, late: bool) {
 - `.main` in a view picks `look button.main`. A view of your own gets looks as well: `look Notice { }` and `look Notice.small { }`, and in it `box(.small)` is a part with that look.
 - **There is no cascade.** What counts, in this order: a value written in the view, the look with a name, the plain look. No look reaches into another view. The theme without `from` decides which names exist, and an unknown name doesn't build. Theme names like `.accent` go directly in a look or part input (such as `box(fill: if done { .good } else { .track }) { }`), not in an untyped `let`.
 - **Colours and theme colours:** `Color` is what a look takes, including theme colours such as `.accent` and `with_alpha(.accent, 0.2)`. Concrete colours from `#3355FF`, `rgb` and `rgba` have type `Rgb`, which fits wherever a `Color` does, also in a list or a map. `red`, `green`, `blue`, `alpha`, `blend`, theme `colors`/`dark` and `Theme.with` take `Rgb`.
-- Only `ink` and `font` go down to the parts inside. `font("Sans", 16, weight: 500, line_height: 24, letter_spacing: 0.4, slanted: true)` sets weight (`1..1000`; `bold: true` stays `700`), line height, letter spacing and slant; sizes grow with the phone's letters on `text` and `input`. A view that draws nothing takes no `gap`. An empty `box` does.
+- `ink`, `font`, `slanted`, `underline`, `strike` and `even_digits` go down to the parts inside. `even_digits: true` gives all digits the same width, so a column of numbers stands straight. `font("Sans", 16, weight: 500, line_height: 24, letter_spacing: 0.4, slanted: true)` sets weight (`1..1000`; `bold: true` stays `700`), line height, letter spacing and slant; sizes grow with the phone's letters on `text` and `input`. A view that draws nothing takes no `gap`. An empty `box` does.
 - States: `pressed` `focused` `selected` `disabled`. `focused` also counts for a `row` around the field. Conditions: `dark` `less_motion`, and `wide` for a window of 600 units or more. A view asks `if App.wide { }`.
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
 - `fill: #2B6CFF  gradient: #7A3CFF` runs from the first colour down into the second, and `gradient_angle: 90` to the right. `fill` on a box (and `fill` or `line` on a `canvas` figure) also takes a [shader](../views.md#shaders): `box(fill: shader(shimmer, t: over(1400ms, repeat: true), base: .card, sheen: .line, else: .card)) { }`. `width` and `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around. `least_width`, `least_height`, `most_width` and `most_height` clamp any of those (and when smallest and largest disagree, smallest wins).
@@ -50,7 +50,7 @@ view Notice(title: text, late: bool) {
 | Space | `pad` `pad_x` `pad_y` `pad_start` `pad_end` `pad_top` `pad_bottom` `gap` `width` `height` `least_width` `least_height` `most_width` `most_height` `align` `justify` |
 | Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
 | Edge | `corners` `corners_top` `corners_bottom` `corners_start` `corners_end` `corners_top_start` `corners_top_end` `corners_bottom_start` `corners_bottom_end` `border` `border_dash` `shadow` `clip` |
-| Text | `ink` `font` `text_align` `lines` |
+| Text | `ink` `font` `slanted` `underline` `strike` `even_digits` `text_align` `lines` |
 | Motion | `enter` `exit` `transition` `scale` `move_x` `move_y` `rotate` |
 
 ## Another theme

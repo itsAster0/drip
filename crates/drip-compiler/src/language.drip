@@ -1899,6 +1899,10 @@ type Look {
   least_height: Space
   most_width: Space
   most_height: Space
+  slanted: bool
+  underline: bool
+  strike: bool
+  even_digits: bool
 }
 /// When a part of a look counts.
 type Whens {

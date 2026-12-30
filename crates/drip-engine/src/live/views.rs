@@ -398,6 +398,10 @@ struct Worn {
     theme: i64,
     ink: i64,
     font: Option<super::looks::Got>,
+    slanted: Option<bool>,
+    underline: Option<bool>,
+    strike: Option<bool>,
+    even_digits: Option<bool>,
     /// Which of `WHENS` hold because of a part around it, such as `selected`.
     when: i64,
     /// It's inside a part too small for larger letters.
@@ -411,6 +415,10 @@ impl Worn {
             theme,
             ink: drip_code::views::named("ink"),
             font: None,
+            slanted: None,
+            underline: None,
+            strike: None,
+            even_digits: None,
             symbol: false,
         }
     }
