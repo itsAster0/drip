@@ -45,7 +45,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks browse site awake small nets"
+  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks browse site awake small nets fills"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/sounds* plugins/audio* plugins/sensors* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/place* plugins/sockets* plugins/unlock* plugins/camera plugins/os plugins/web.drip plugins/webkit.drip $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
@@ -98,6 +98,8 @@ if [ "$kind" != release ]; then
   echo 'settings os { allow: "drip.demo.DemoApp, android.no, android.location.LocationListener, android.app, android.content.Intent, android.content.ComponentName, android.content.Context, android.R, android.os.BaseBundle, android.os.PersistableBundle" }' >> out/updates/app.drip
   # Its widget has to be in the manifest.
   echo "use homes" >> out/updates/app.drip
+  # And what it fills in needs a class in the APK.
+  echo "use fills" >> out/updates/app.drip
   cp android/demo/updates/1.drip $all
 fi
 manifest=android/demo/AndroidManifest.xml

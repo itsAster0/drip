@@ -84,6 +84,12 @@ fn write_all(
     }
     if missing.is_empty() {
         let mark = mark(app, typed)?;
+        let android = crate::needs::names(typed, code.folders.iter()).map_err(|it| vec![it])?;
+        // Its own Kotlin looks here for what it doesn't have itself.
+        if let Some(android) = android.as_ref().filter(|it| !it.names.extends.is_empty()) {
+            let text = crate::android::more(&android.more, FIRST).map_err(|it| vec![it])?;
+            files.push(("kotlin/More.kt".into(), text));
+        }
         files.push((
             "kotlin/Plugins.kt".into(),
             kotlin::plugins(
@@ -91,9 +97,7 @@ fn write_all(
                 &look(of(&code.kotlin), &shown),
                 &code,
                 &mark,
-                crate::needs::names(typed, code.folders.iter())
-                    .map_err(|it| vec![it])?
-                    .as_ref(),
+                android.as_ref(),
             ),
         ));
         // For the build of the library, which also wants to know which engine this was.

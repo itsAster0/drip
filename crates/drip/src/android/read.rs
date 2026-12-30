@@ -9,11 +9,15 @@ pub struct Class {
     pub is_interface: bool,
     pub is_final: bool,
     pub is_abstract: bool,
-    /// What it extends and implements.
+    /// What it extends and implements, the class first.
     pub above: Vec<String>,
+    /// The names in its `<..>`.
+    pub params: Vec<String>,
     pub constants: Vec<Constant>,
     pub fields: Vec<Field>,
     pub methods: Vec<Method>,
+    /// See [`calls`].
+    pub calls: Option<Vec<Method>>,
 }
 
 #[derive(Clone, Debug)]
@@ -46,6 +50,8 @@ pub struct Method {
     pub is_abstract: bool,
     pub is_final: bool,
     pub is_protected: bool,
+    /// Whether it has a `<..>` of its own.
+    pub is_generic: bool,
     pub since: Option<u32>,
     descriptor: String,
 }
@@ -131,6 +137,19 @@ impl Ty {
 }
 
 impl Method {
+    /// `(ILjava/lang/String;` of `(ILjava/lang/String;)V`
+    fn inputs_only(&self) -> &str {
+        self.descriptor.split(')').next().unwrap_or("")
+    }
+
+    /// Whether one of these stands in its types.
+    fn names_any(&self, params: &[String]) -> bool {
+        let types = self.written.0.iter().chain([&self.written.1]);
+        let mut words =
+            types.flat_map(|it| it.split(|it: char| !it.is_alphanumeric() && it != '.'));
+        words.any(|it| params.iter().any(|name| name == it.trim_matches('.')))
+    }
+
     pub fn is_made(&self) -> bool {
         self.name == "new"
     }
@@ -154,7 +173,25 @@ impl Class {
             "Receiver",
             "Adapter",
         ];
-        self.is_interface || !self.is_final && MADE_FOR.iter().any(|it| self.name.ends_with(it))
+        self.is_interface
+            || self.made().is_some() && MADE_FOR.iter().any(|it| self.name.ends_with(it))
+    }
+
+    /// What the constructor gets from a class that extends this one, when the bridge can make it.
+    pub fn made(&self) -> Option<&'static str> {
+        let all = self.methods.iter().filter(|it| it.is_made());
+        let all: Vec<Vec<String>> = all
+            .map(|it| it.inputs.iter().map(|it| it.ty.java()).collect())
+            .collect();
+        if self.is_final || self.is_interface {
+            None
+        } else if all.iter().any(Vec::is_empty) {
+            Some("")
+        } else if all.iter().any(|it| *it == ["android.os.Handler"]) {
+            Some("android.os.Handler(android.os.Looper.getMainLooper())")
+        } else {
+            None
+        }
     }
 
     /// The classes in its functions.
@@ -203,7 +240,9 @@ pub fn classes(text: &str) -> Vec<Class> {
             } else if line.contains("class ") && line.starts_with(|it: char| it.is_lowercase())
                 || line.contains("interface ")
             {
-                class.get_or_insert_with(Class::default).above = above(line);
+                let class = class.get_or_insert_with(Class::default);
+                class.above = above(line);
+                class.params = params(line);
             }
         } else if line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(';') {
             let mut body = vec![];
@@ -239,6 +278,77 @@ fn above(head: &str) -> Vec<String> {
     names.map(str::to_string).collect()
 }
 
+/// `T` and `V` of `public class android.a.B<T extends android.a.C<T>, V> extends ..`
+fn params(head: &str) -> Vec<String> {
+    let words = head
+        .split_once("class ")
+        .or_else(|| head.split_once("interface "));
+    let name = words.map_or("", |it| it.1);
+    let end = name.find([' ', '<']).unwrap_or(name.len());
+    let mut depth = 0;
+    let mut all = String::new();
+    for it in name[end..].chars() {
+        match it {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 1 => all.push('\n'),
+            _ if depth == 1 => all.push(it),
+            _ => {}
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    let first = |it: &str| it.split_whitespace().next().map(str::to_string);
+    all.lines().filter_map(first).collect()
+}
+
+/// What every object has. Nobody waits for these.
+const OF_ALL: [&str; 4] = [
+    "toString()",
+    "hashCode()",
+    "equals(java.lang.Object)",
+    "clone()",
+];
+
+/// The functions that Android can call in a class: its own and those that it has from what stands above it, each as the nearest one has it. None when
+/// a class can't extend it, because one that is missing has types that nobody knows here.
+pub fn calls(class: &Class, all: &[Class]) -> Option<Vec<Method>> {
+    let mut found: Vec<Method> = vec![];
+    let mut seen: Vec<(&str, &str, usize)> = vec![];
+    let mut next = vec![class];
+    while let Some(one) = next.pop() {
+        for method in one.methods.iter().filter(|it| !it.is_made()) {
+            let (name, count) = (&*method.name, method.inputs.len());
+            // `compareTo(T)` of an interface is there as soon as the class has it for its own type.
+            let is_open = method.is_generic || method.names_any(&one.params);
+            let there = seen.iter().any(|&(other, types, many)| {
+                other == name && (types == method.inputs_only() || is_open && many == count)
+            });
+            if there {
+                continue;
+            }
+            seen.push((name, method.inputs_only(), count));
+            // What a class keeps for itself isn't called by Android from outside, unless nobody has written it.
+            let is_idle = method.is_protected && !method.is_abstract;
+            if method.is_static || method.is_final || is_idle {
+                continue;
+            }
+            let is_of_all = OF_ALL.contains(&&*method.key());
+            if method.is_abstract && class.is_abstract && (is_open || is_of_all) {
+                return None;
+            }
+            if !is_open && !is_of_all {
+                found.push(method.clone());
+            }
+        }
+        // The class before the interfaces, and what stands above it before those too.
+        let above = one.above.iter().rev();
+        next.extend(above.filter_map(|name| all.iter().find(|it| it.name == *name)));
+    }
+    Some(found)
+}
+
 /// A function is as sure about its inputs and its result as the one above that it takes the place of.
 pub fn inherit(class: &mut Class, all: &[Class]) {
     let mut above = class.above.clone();
@@ -247,7 +357,8 @@ pub fn inherit(class: &mut Class, all: &[Class]) {
             continue;
         };
         for method in &mut class.methods {
-            let same = |it: &&Method| it.name == method.name && it.descriptor == method.descriptor;
+            let same =
+                |it: &&Method| it.name == method.name && it.inputs_only() == method.inputs_only();
             let Some(first) = other.methods.iter().find(same) else {
                 continue;
             };
@@ -260,6 +371,18 @@ pub fn inherit(class: &mut Class, all: &[Class]) {
         above.extend(other.above.iter().cloned());
     }
 }
+
+const MODIFIERS: [&str; 9] = [
+    "public",
+    "protected",
+    "static",
+    "final",
+    "abstract",
+    "default",
+    "native",
+    "synchronized",
+    "strictfp",
+];
 
 fn member(class: &mut Class, head: &str, body: &[&str]) {
     let find = |key: &str| body.iter().find_map(|it| it.trim().strip_prefix(key));
@@ -350,6 +473,10 @@ fn member(class: &mut Class, head: &str, body: &[&str]) {
         is_abstract: has("ACC_ABSTRACT"),
         is_final,
         is_protected: has("ACC_PROTECTED"),
+        is_generic: head
+            .split_whitespace()
+            .find(|it| !MODIFIERS.contains(it))
+            .is_some_and(|it| it.starts_with('<')),
         since: None,
         descriptor: descriptor.into(),
     });
@@ -433,8 +560,12 @@ fn notes(body: &[&str]) -> Vec<(Option<usize>, String)> {
             .and_then(|it| it.strip_suffix(':'))
         {
             place = number.parse().ok();
-        } else if line.starts_with("android.annotation.") {
-            all.push((place, line.trim_end_matches('(').to_string()));
+        } else if line.starts_with("android.annotation.")
+            || line.starts_with("androidx.annotation.Recently")
+        {
+            // `RecentlyNonNull` is `NonNull` that not every app had to know at first.
+            let note = line.trim_end_matches('(').replace(".Recently", ".");
+            all.push((place, note));
         }
     }
     all

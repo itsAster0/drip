@@ -1,41 +1,45 @@
 #!/bin/sh
 # Writes what the plugins `os` and `web` have from Android's own classes. Needs the Android SDK, a JDK and Rust.
-#   tools/os            plugins/os/native/Extended.kt and plugins/webkit.drip
+#   tools/os            plugins/os/native/Extended.kt, plugins/webkit.drip and crates/drip/src/android/classes.txt
 #   tools/os --check    says whether these files are what it would write
+#   tools/os --every    says whether Kotlin takes the class for each name on the list. For a new Android SDK, it needs kotlinc and a minute
 set -eu
 cd "$(dirname "$0")/.."
 drip="${CARGO_TARGET_DIR:-target}/debug/drip"
 [ -x "$drip" ] || cargo build --quiet -p drip
+if [ "${1:-}" = --every ]; then
+  rm -rf out/every && mkdir -p out/every
+  names=$(awk '{ for (at = 2; at <= NF; at++) print $1 "." $at }' crates/drip/src/android/classes.txt)
+  "$drip" android --extend --to out/every $names > /dev/null
+  cat > out/every/Listening.kt <<'END'
+package plugin.os
+internal class Listening {
+    companion object { fun zero(type: Class<*>): Any? = type.name }
+}
+internal fun Listening?.called(name: String, inputs: Array<Any?>, type: Class<*>, above: () -> Any?): Any? = if (inputs.isEmpty()) name + type else above()
+END
+  android=$(ls -d "${ANDROID_HOME:-$HOME/android}"/platforms/android-* | sort -V | tail -1)
+  stdlib=$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar
+  JAVA_OPTS=-Xmx4G kotlinc -Werror -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android/android.jar:$stdlib" -d out/every/all.jar out/every/*.kt
+  echo "$(echo "$names" | wc -l) classes, and Kotlin takes them all"
+  exit
+fi
 kotlin=plugins/os/native
 files=plugins
+list=crates/drip/src/android
 if [ "${1:-}" = --check ]; then
-  rm -rf out/os
+  rm -rf out/os && mkdir -p out/os
   kotlin=out/os
   files=out/os
+  list=out/os
 fi
 
-# A script fills in an interface without a line here. This is only for classes.
-"$drip" android --extend --to "$kotlin" \
-  android.animation.AnimatorListenerAdapter \
-  android.bluetooth.BluetoothGattCallback \
-  android.bluetooth.le.ScanCallback \
-  android.content.BroadcastReceiver \
-  android.database.ContentObserver \
-  'android.hardware.biometrics.BiometricPrompt$AuthenticationCallback' \
-  'android.hardware.camera2.CameraDevice$StateCallback' \
-  android.media.AudioDeviceCallback \
-  'android.media.projection.MediaProjection$Callback' \
-  'android.media.session.MediaSession$Callback' \
-  'android.net.ConnectivityManager$NetworkCallback' \
-  android.print.PrintDocumentAdapter \
-  android.speech.tts.UtteranceProgressListener \
-  'android.view.GestureDetector$SimpleOnGestureListener' \
-  android.view.ViewOutlineProvider \
-  android.webkit.ServiceWorkerClient \
-  android.webkit.WebChromeClient \
-  'android.webkit.WebMessagePort$WebMessageCallback' \
-  android.webkit.WebViewClient \
-  android.webkit.WebViewRenderProcessClient > /dev/null
+# What a script can fill in, for `drip native`: it looks there which names need a class in the APK.
+"$drip" android --list --to "$list" > /dev/null
+
+# And the classes that every app has. A script fills in an interface without a class.
+extends=$(sed -n 's/^ *extends: //p' plugins/os/plugin.drip | tr -d ,)
+"$drip" android --extend --to "$kotlin" $extends > /dev/null
 
 # The first class that has a name gets it, and the others have their class before it. So the ones that apps need most come first.
 "$drip" android --to "$files" --file webkit \
@@ -79,7 +83,8 @@ fi
   android.net.Uri > /dev/null
 
 if [ "$files" = out/os ]; then
-  cmp out/os/Extended.kt plugins/os/native/Extended.kt && cmp out/os/webkit.drip plugins/webkit.drip || {
+  cmp out/os/Extended.kt plugins/os/native/Extended.kt && cmp out/os/webkit.drip plugins/webkit.drip &&
+    cmp out/os/classes.txt crates/drip/src/android/classes.txt || {
     echo "The files of \`os\` and \`web\` aren't what this Android SDK gives. Fix: tools/os"
     exit 1
   }

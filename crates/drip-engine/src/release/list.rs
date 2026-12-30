@@ -108,6 +108,8 @@ pub enum Kind {
     Engine,
     /// A package or a class of Android that scripts may use by its name, such as `android.webkit`, or `all`.
     Android,
+    /// A class in the APK that extends this one of Android, so that a script can fill it in.
+    Extends,
 }
 
 impl Kind {
@@ -180,6 +182,7 @@ impl fmt::Display for Feature {
             Kind::Event => write!(f, "the event {}", self.name),
             Kind::Asset => write!(f, "the file {}", self.name),
             Kind::Android => write!(f, "leave to use {}", self.name),
+            Kind::Extends => write!(f, "a class that extends {}", self.name),
             Kind::Engine => match Can::all().iter().find(|it| it.key() == self.name) {
                 Some(can) => write!(f, "{can}"),
                 None => write!(f, "something newer in the engine"),
@@ -586,6 +589,7 @@ impl<'a> Reader<'a> {
             [5] => Kind::Asset,
             [6] => Kind::Engine,
             [7] => Kind::Android,
+            [8] => Kind::Extends,
             _ => return Err(NEWER),
         };
         Ok((kind, self.text()?))

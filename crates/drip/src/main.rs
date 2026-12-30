@@ -130,8 +130,10 @@ fn run(command: Command) -> ExitCode {
             file,
             sdk,
             extend,
+            list,
         } => {
             let out = match (extend, &file) {
+                _ if list => android::Out::List,
                 (true, _) => android::Out::Kotlin,
                 (false, Some(name)) => android::Out::File(name),
                 (false, None) => android::Out::Files,

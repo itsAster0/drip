@@ -1,66 +1,83 @@
 //! Classes that Android asks an app to extend. A script can fill in an interface by itself, but a class needs one in the APK.
 
-use super::read::{Class, Method, Ty};
-use super::{FIRST, short};
+use super::read::{self, Class, Method, Ty};
+use super::short;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-/// `plugins/os/native/Extended.kt`
-pub fn extended(classes: &[Class]) -> String {
+/// Whether a script can fill it in, when there is a class for it in the APK.
+pub fn fits(class: &Class, all: &[Class]) -> bool {
+    class.made().is_some()
+        && class.params.is_empty()
+        && !NOT_THESE.contains(&&*class.name)
+        && !above(class, all).iter().any(|it| NOT_THESE.contains(it))
+        && read::calls(class, all).is_some_and(|it| !it.is_empty())
+}
+
+/// Kotlin has its own form of the first ones, with other functions. And Android itself makes the last ones, from the manifest.
+const NOT_THESE: [&str; 7] = [
+    "java.lang.Throwable",
+    "java.lang.CharSequence",
+    "java.lang.Number",
+    "java.lang.Iterable",
+    "java.util.Map",
+    "android.content.Context",
+    "android.content.ContentProvider",
+];
+
+/// The names of all that stands above a class.
+fn above<'c>(class: &'c Class, all: &'c [Class]) -> Vec<&'c str> {
+    let mut found: Vec<&str> = class.above.iter().map(String::as_str).collect();
+    let mut at = 0;
+    while let Some(name) = found.get(at) {
+        if let Some(class) = all.iter().find(|it| it.name == *name) {
+            found.extend(class.above.iter().map(String::as_str));
+        }
+        at += 1;
+    }
+    found
+}
+
+/// A file with an `object` that makes each of these: `Extended` in the plugin `os`, and `More` for what an app fills in besides.
+pub fn extended(first: &str, object: &str, classes: &[Class]) -> Result<String, String> {
     let mut taken = BTreeSet::new();
     let mut names = vec![];
     let mut out = String::new();
-    for class in classes.iter().filter(|it| !it.is_interface) {
-        let Some(made) = made(class) else {
-            continue;
+    for class in classes {
+        let (Some(made), Some(calls)) = (class.made(), &class.calls) else {
+            return Err(format!(
+                "A script can't fill in `{}`: only a class that isn't `final`, with a constructor without inputs\n  \
+                 Fix: write a plugin with native code for it. An interface needs nothing",
+                class.name
+            ));
         };
-        let mut name = format!("Told{}", short(&class.name));
+        let mut name = short(&class.name).to_string();
         while !taken.insert(name.clone()) {
             name.push('_');
         }
         let above = class.name.replace('$', ".");
+        // One that Android calls while it's still being made can't pass anything on yet.
         _ = writeln!(
             out,
-            "\nprivate class {name}(private val to: Listening) : {above}({made}) {{"
+            "\nprivate class {object}{name}(private val to: Listening?) : {above}({made}) {{"
         );
-        for method in &class.methods {
-            // What a class keeps for itself isn't called by Android from outside, unless nobody has written it.
-            let idle = method.is_protected && !method.is_abstract;
-            if method.is_static || method.is_final || method.is_made() || idle {
-                continue;
-            }
+        for method in calls {
             self::method(&mut out, method);
         }
         out += "}\n";
         names.push(format!(
-            "        \"{}\" to ::{name},\n",
+            "        \"{}\" to ::{object}{name},\n",
             class.name.replace('$', "\\$")
         ));
     }
-    format!(
-        "{FIRST} from Android's own classes. A change here is lost.\n\
+    Ok(format!(
+        "{first}\
          @file:Suppress(\"DEPRECATION\", \"OVERRIDE_DEPRECATION\", \"RedundantNullableReturnType\", \"UNCHECKED_CAST\", \"USELESS_CAST\", \"NewApi\", \"PLATFORM_CLASS_MAPPED_TO_KOTLIN\")\n\n\
          package plugin.os\n\n\
          /** Android makes an interface from a script, but not a class. These pass on what Android calls. */\n\
-         internal object Extended {{\n    val all: Map<String, (Listening) -> Any> = mapOf(\n{}    )\n}}\n{out}",
+         internal object {object} {{\n    val all: Map<String, (Listening) -> Any> = mapOf(\n{}    )\n}}\n{out}",
         names.concat()
-    )
-}
-
-/// What the constructor of the class gets.
-fn made(class: &Class) -> Option<&'static str> {
-    let mut all = class.methods.iter().filter(|it| it.is_made());
-    let takes = |it: &Method| it.inputs.iter().map(|it| it.ty.java()).collect::<Vec<_>>();
-    let all: Vec<Vec<String>> = all.by_ref().map(takes).collect();
-    if class.is_final {
-        None
-    } else if all.iter().any(Vec::is_empty) {
-        Some("")
-    } else if all.iter().any(|it| *it == ["android.os.Handler"]) {
-        Some("android.os.Handler(android.os.Looper.getMainLooper())")
-    } else {
-        None
-    }
+    ))
 }
 
 fn method(out: &mut String, method: &Method) {
@@ -87,7 +104,10 @@ fn method(out: &mut String, method: &Method) {
         true => "emptyArray()".into(),
         false => format!("arrayOf({})", all.join(", ")),
     };
-    let name = &method.name;
+    let name = match KEPT.contains(&&*method.name) {
+        true => format!("`{}`", method.name),
+        false => method.name.clone(),
+    };
     let key = method.key().replace('$', "\\$");
     let is_nothing = method.result == Ty::Void;
     let class = match is_nothing {
@@ -115,14 +135,17 @@ fn method(out: &mut String, method: &Method) {
     }
 }
 
+/// Words of Kotlin that a function in Java can have as its name.
+const KEPT: [&str; 7] = ["object", "in", "is", "as", "when", "fun", "val"];
+
 /// Without what is in `<..>`, for `::class`.
 fn bare(ty: &Ty) -> String {
     match ty {
         Ty::Array(of) => match &**of {
             Ty::Bool | Ty::Whole(_) | Ty::Part(_) => kotlin(&ty.java()),
-            of => format!("Array<{}>", bare(of)),
+            of => format!("Array<{}>", kotlin(&of.java())),
         },
-        ty => kotlin(&ty.java()),
+        ty => named(&ty.java()),
     }
 }
 
@@ -167,8 +190,19 @@ fn kotlin(ty: &str) -> String {
             }
         }
         all.push(kotlin(&inside[from..]));
-        return format!("{}<{}>", kotlin(name), all.join(", "));
+        return format!("{}<{}>", named(name), all.join(", "));
     }
+    // Java lets one leave out the `<..>`.
+    match ty {
+        "java.lang.Class" | "java.util.Enumeration" | "android.animation.TypeEvaluator" => {
+            format!("{}<*>", named(ty))
+        }
+        ty => named(ty),
+    }
+}
+
+/// The name of a class, in Kotlin.
+fn named(ty: &str) -> String {
     match ty {
         "boolean" | "java.lang.Boolean" => "Boolean".into(),
         "byte" | "java.lang.Byte" => "Byte".into(),
@@ -182,6 +216,13 @@ fn kotlin(ty: &str) -> String {
         "java.lang.Object" => "Any".into(),
         "java.lang.String" => "String".into(),
         "java.lang.CharSequence" => "CharSequence".into(),
+        "java.lang.Number" => "Number".into(),
+        "java.lang.Throwable" => "Throwable".into(),
+        "java.lang.annotation.Annotation" => "Annotation".into(),
+        "java.lang.Iterable" => "MutableIterable".into(),
+        "java.util.Iterator" => "MutableIterator".into(),
+        "java.util.Map$Entry" | "java.util.Map.Entry" => "MutableMap.MutableEntry".into(),
+        "java.lang.Class" => "Class".into(),
         "java.util.List" => "MutableList".into(),
         "java.util.Map" => "MutableMap".into(),
         "java.util.Set" => "MutableSet".into(),

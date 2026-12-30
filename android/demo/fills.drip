@@ -1,0 +1,74 @@
+// Classes of Android that this app fills in, and that the plugin `os` has no Kotlin for. `drip native` writes them because these files name them.
+use os
+needs Os("android.database.DataSetObservable")
+needs Os("android.database.DataSetObserver")
+needs Os("java.io.InputStream")
+
+state heard = "nothing"
+state given = "nothing"
+state ran = "nothing"
+
+/// Its `run` is `abstract`, so only a class of the app can have it.
+fn task() -> os.Value {
+  .Hears(os.Listener {
+    type: "java.util.TimerTask",
+    calls: [os.Reply { to: "run()", hear: [.Words("ran")] }]
+  })
+}
+
+fn observer() -> os.Value {
+  .Hears(os.Listener {
+    type: "android.database.DataSetObserver"
+    name: "fills"
+    calls: [os.Reply { to: "onChanged()", hear: [.Words("changed")] }]
+  })
+}
+
+/// A class that gives something back, and that has it from the class above it
+fn stream() -> os.Value {
+  .Hears(os.Listener { type: "java.io.InputStream", calls: [os.Reply { to: "read()", give: .Whole(42) }] })
+}
+
+on Os.heard { it =>
+  if it.name == "fills" { heard = os.as_text(it.values[0]) ?? "no words" }
+}
+
+screen Home() {
+  column {
+    text("heard {heard}")
+    text("given {given}")
+    text("ran {ran}")
+    button("Observe") {
+      let all = os.kept("fills.all")
+      Os.tell([
+        os.renew("fills.all", os.make("android.database.DataSetObservable.new()"))
+        os.call(all, "android.database.DataSetObservable.registerObserver(java.lang.Object)", [observer()])
+        os.call(all, "android.database.DataSetObservable.notifyChanged()")
+        os.drop("fills.all")
+      ])
+    }
+    button("Read") {
+      let got = Os.run([os.call(stream(), "java.io.InputStream.read()")]) else {
+        given = "failed"
+        return
+      }
+      given = "{os.as_int(got[0]) ?? 0}"
+    }
+    button("Time") {
+      let timer = os.kept("fills.timer")
+      let got = Os.hear(
+        [
+          os.renew("fills.timer", os.make("java.util.Timer.new()"))
+          os.call(timer, "java.util.Timer.schedule(java.util.TimerTask,long)", [task(), .Whole(50)])
+        ],
+        over: [os.call(timer, "java.util.Timer.cancel()")]
+      ) else {
+        ran = "failed"
+        return
+      }
+      ran = os.as_text(got[0]) ?? "no words"
+    }
+  }
+}
+
+fn main() { open(Home()) }

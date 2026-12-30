@@ -9,8 +9,8 @@ internal class Listening(private val room: Room, private val listener: Listener)
     private val calls = listener.calls.groupBy { it.to }
 
     val made: Any = Names.type(listener.type.also(room.rooms::may)).let { type ->
-        if (type.isInterface) through(type) else Extended.all[listener.type]?.invoke(this)
-            ?: throw Wrong("this app has no class that extends `${listener.type}`")
+        if (type.isInterface) through(type) else (Extended.all[listener.type] ?: More.all[listener.type])?.invoke(this)
+            ?: throw Wrong("this app has no class that extends `${listener.type}`. `drip native` writes one into the next APK, when Android lets it")
     }
 
     private fun through(type: Class<*>) = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(type)) { self, method, inputs ->
@@ -83,3 +83,7 @@ internal class Listening(private val room: Room, private val listener: Listener)
         }
     }
 }
+
+/** For the classes that `drip` writes. Android can call one while it's still being made, and then nobody is there to hear it. */
+internal fun Listening?.called(name: String, inputs: Array<Any?>, type: Class<*>, above: () -> Any?): Any? =
+    if (this == null) above() else called(name, inputs, type, above)

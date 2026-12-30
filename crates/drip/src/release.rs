@@ -741,6 +741,9 @@ impl<'a> Scripts<'a> {
         for name in self.names.iter().flat_map(|it| &it.allowed) {
             add_own(&mut list, Kind::Android, name.clone());
         }
+        for name in self.names.iter().flat_map(needs::Android::classes) {
+            add_own(&mut list, Kind::Extends, name.clone());
+        }
         let mut native = self.native.clone();
         if let Some(hash) = assets::hash(&bundled) {
             native.insert("assets".into(), hash);
@@ -995,8 +998,19 @@ impl<'a> Scripts<'a> {
             }
         }
         list.exports.clone_from(&self.typed.exports);
-        if let Some(needs::Android { names, .. }) = &self.names {
+        if let Some(android @ needs::Android { names, .. }) = &self.names {
             for text in &built.module.texts {
+                if android.classes().any(|it| it == text) {
+                    let feature = Feature {
+                        kind: Kind::Extends,
+                        name: text.to_string(),
+                    };
+                    if !can.features.contains_key(&feature) {
+                        let why = format!("its APK has no class that extends `{text}`");
+                        lack_notes.insert(feature, why);
+                    }
+                    add_own(&mut list, Kind::Extends, text.to_string());
+                }
                 let Some(class) = class_in(text) else {
                     continue;
                 };

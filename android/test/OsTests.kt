@@ -309,6 +309,20 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+    "fills: classes that only this app fills in" to {
+        press("Observe")
+        shows("heard changed")
+        press("Read")
+        shows("given 42")
+        press("Time")
+        shows("ran ran")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        // One that the app may use, but that no file fills in, so the APK has no class for it. A new APK is the only way, and the message says so.
+        fun made(type: String) = runCatching { main { room().work(Value.Hears(Listener(type, "", emptyList()))) } }.exceptionOrNull()?.let(room()::why)
+        same(null, made("java.util.TimerTask"))
+        val why = made("android.database.DataSetObservable") ?: throw Wrong("it's there")
+        check("this app has no class that extends `android.database.DataSetObservable`" in why) { why }
+    },
     "browse: things of Android are compared, and nothing takes the place of what was kept" to {
         val room = room()
         fun work(value: Value) = main { room.work(value) }

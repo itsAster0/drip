@@ -59,6 +59,68 @@ const MAIN: &str = "use bell\n\nscreen Home() { button(\"Ring\") { Bell.ring(2) 
 const BELL: &str = "pub effect Bell { ring(times: int) }\n";
 const DOOR: &str = "use bell\nanswer Bell\n";
 
+/// A plugin that lets scripts fill in classes of Android, as `os` does, and an app that fills in one of this type.
+fn filling(test: &str, class: &str) -> App {
+    let main = format!(
+        "use os\nneeds Os(\"android.webkit\")\n\nfn page() -> os.Listener {{ os.Listener {{ type: {class} }} }}\n\n\
+         screen Home() {{ button(\"Go\") {{ Os.tell(page()) }} }}\n\nfn main() {{ open(Home()) }}\n"
+    );
+    App::new(
+        test,
+        &[
+            ("main.drip", &main),
+            (
+                "plugins/os/os.drip",
+                "pub type Listener { type: text }\npub effect Os(part: text) { tell(it: Listener) }\npub settings {\n  /// More\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
+            ),
+            (
+                "plugins/os/plugin.drip",
+                "android {\n  names: allow\n  always: java.util, java.lang.Runnable\n  extends: android.webkit.WebViewClient\n}\n",
+            ),
+            (
+                "plugins/os/native/OsAnswer.kt",
+                "package plugin.os\nclass OsAnswer(private val app: App) : Os\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn an_app_gets_a_class_for_what_it_fills_in() {
+    // The plugin has this one, and an interface needs none. So nobody needs the SDK.
+    for class in ["\"android.webkit.WebViewClient\"", "\"java.lang.Runnable\""] {
+        let app = filling("fills", class);
+        app.good();
+        let more = app.read("out/kotlin/More.kt");
+        assert!(more.contains("= mapOf(\n    )\n"), "{more}");
+    }
+    // For this one the build has to read what Android has.
+    let app = filling("fills", "\"java.util.TimerTask\"");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+    command.current_dir(&app.0).env_remove("ANDROID_HOME");
+    let out = command
+        .args(["native", "main.drip", "out"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success());
+    assert!(
+        said.contains(
+            "The scripts fill in java.util.TimerTask, and the APK needs a class for that"
+        ) && said.contains("Fix: install the Android SDK"),
+        "{said}"
+    );
+    // What is only known on the phone is too late for the APK.
+    let app = filling("fills", "\"java.util.{1}\"");
+    let said = app.mistakes();
+    assert!(
+        said.contains(
+            "main.drip:4:48: Nobody can see which class of Android this is before the app runs"
+        ),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_plugin_needs_code_for_what_it_says() {
     let app = App::new(

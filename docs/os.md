@@ -96,8 +96,25 @@ For each function, the description says up to five things:
 
 - **Prefer `give` to `ask`:** Android waits on the main thread for most of them, and then nothing on the screen moves.
 - What isn't named does what Android does without us. One that only has `hear` does that as well.
-- For an interface nothing has to be written. **A class needs a real one in the APK.** The plugin has those that apps need most, such as `WebViewClient`,
-  `BroadcastReceiver`, `NetworkCallback` and `BluetoothGattCallback`. [tools/os](../tools/os) has the list and writes the Kotlin.
+- For an interface nothing has to be written. **A class needs a real one in the APK**, and `drip native` writes that for each `type` in the files of the app.
+  Nobody has to list them.
+
+### Classes to fill in
+
+```
+os.Listener { type: "java.util.TimerTask", calls: [os.Reply { to: "run()", hear: [.Words("ran")] }] }
+```
+
+- **690 classes of Android 16 can be filled in**: those that aren't `final`, with a constructor without inputs or with only a `Handler`. The rest needs a plugin in Kotlin.
+- Not among them are a service, an activity and the like, because Android makes those itself from the manifest. A class with a `<..>` of its own isn't either, and neither is
+  one for exceptions or lists.
+- 20 are in every app with the plugin, because most need them, such as `WebViewClient`, `BroadcastReceiver` and `NetworkCallback`.
+  [plugin.drip](../plugins/os/plugin.drip) has the list. An update can always use these.
+- **For another one an update needs an APK that has it.** `drip release` knows which build has which class, and names the one that is missing.
+- What a file names is in the APK also when nothing uses it yet. So a file can name a class for a later update.
+- The `type` is written out as a whole text. `drip check` finds one that is only known on the phone.
+- `drip native` reads the class from the Android SDK, as the build of an APK needs it anyway. `drip check` and `drip release` don't need it.
+- [tools/os](../tools/os) writes the list of the 690 and the Kotlin of the 20. `tools/os --every` compiles the Kotlin of all.
 
 ## Rules
 
@@ -137,7 +154,7 @@ For each function, the description says up to five things:
 |---|---|
 | Permissions, services, receivers, widgets | Android reads them at the install |
 | Libraries that aren't a part of Android | Their code has to be there |
-| A class to extend that the APK doesn't have | Android can't make one from a script |
+| [A class to fill in](#classes-to-fill-in) that the APK doesn't have | Android can't make one from a script |
 | Work for each frame, each picture of a camera or each piece of a sound | Too many trips. It stays in Kotlin or Rust, with its settings in Drip |
 
 ## 1. The trial
@@ -170,7 +187,7 @@ Done, on an emulator with a debug build:
 - [x] `drip android` reads Android's own list on the developer's computer and writes files in Drip: a type, its functions and constants, with
       what can be `nil`
 - [x] It says from which version of Android a function is there. On an older phone it does nothing, so nobody has to ask first
-- [x] The Kotlin for classes that Android asks an app to extend: 20 so far
+- [x] The Kotlin for classes that Android asks an app to extend: 20 in every app, and what the files of an app [fill in](#classes-to-fill-in) besides
 - [x] The list of allowed parts, in the APK and in `drip release`
 - [x] `drip plugin add` shows which parts a plugin uses
 
@@ -281,6 +298,8 @@ gives. `android/demo/awake.drip` has one of each of the first two.
 | Whoever has the key for updates can use all that is on the list | The owner takes that risk. A release is signed, and the app can keep its list short |
 | `background` stays in Kotlin | After a restart or another clock it plans everything again without starting the app, which saves battery. In Drip, the language would need a way to hear which jobs an app has and to run one by its name |
 | `over` belongs to the call, and isn't an `always` in the script | Only the bridge knows whether the steps have begun. It also counts when the engine ends, and then no script runs any more |
+| `drip` has the list of all classes that can be filled in | So `drip release` can tell a class from an interface without the Android SDK |
+| Classes come from what the files name, and not from a setting | Nobody has to know which ones are classes, and nobody can forget one |
 | A plugin, and nothing in the engine | The public interface is enough for it |
 | Written types, and not only names in texts | A mistake shows on the computer and not on the phone |
 | What an older phone doesn't have does nothing there | A setting that is missing is no reason to stop, and nobody has to write the question. Who has to know asks `android.os.Build$VERSION.SDK_INT` |

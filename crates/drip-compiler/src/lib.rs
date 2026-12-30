@@ -56,7 +56,7 @@ pub use made::{Begun, Runs, Stopped, check_and_make, check_types};
 pub use meaning::{Home, Meaning, Use, meaning, uses};
 pub use memo::{read_once, rest};
 pub use outline::{Outline, outline};
-pub use parts::{Said, asks_for_parts, parts_needed, texts_said};
+pub use parts::{Said, asks_for_parts, filled_in, parts_needed, texts_said};
 pub use rename::{Renamed, Renames};
 pub use screens_asked::{ScreenPart, ScreenWarning, check_screens, screen_checks};
 pub use show::{Half, Looked, Why, duration, quoted};

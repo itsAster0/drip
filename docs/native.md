@@ -33,6 +33,7 @@ plugins/http_android/
 |---|---|
 | `kotlin/http.kt` | For each plugin with effects or native views: its types and an interface for each of them, in the package `plugin.http` |
 | `kotlin/Plugins.kt` | Which class does which effect, and which class draws which native view |
+| `kotlin/More.kt` | With the plugin `os`: the [classes of Android](os.md#classes-to-fill-in) that scripts fill in |
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
 | `AndroidManifest.xml` | [What the plugins bring](#what-android-has-to-know), put into the app's own manifest when that is the third word |

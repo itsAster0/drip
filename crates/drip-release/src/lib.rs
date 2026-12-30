@@ -582,7 +582,7 @@ fn is_engine_feature(feature: &Feature) -> bool {
         Kind::Effect | Kind::Part | Kind::Event | Kind::Tell => {
             feature.name.starts_with(|it: char| it.is_ascii_uppercase())
         }
-        Kind::Asset | Kind::Android => false,
+        Kind::Asset | Kind::Android | Kind::Extends => false,
     }
 }
 

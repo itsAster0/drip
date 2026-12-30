@@ -5,7 +5,7 @@ use crate::native::shown_part;
 use drip_compiler::native::{done, phones};
 use drip_compiler::settings::Literal;
 use drip_compiler::typed::{App, DeclKind, EffectKind, Id, Type};
-use drip_compiler::{Error, asks_for_parts, parts_needed, texts_said};
+use drip_compiler::{Error, asks_for_parts, filled_in, parts_needed, texts_said};
 use drip_release::{Names, Permission, Plugin, asks_user, class_in, holds, outermost};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -51,6 +51,8 @@ pub struct Android {
     everywhere: Vec<String>,
     /// That and what each file needs. This is the list on the phone.
     pub allowed: Vec<String>,
+    /// The classes that the files fill in and for which the plugin has none. `drip native` writes them.
+    pub more: Vec<String>,
 }
 
 /// Its own rules, the list of the app, and what its files need.
@@ -90,7 +92,14 @@ pub fn names<'f>(
             DeclKind::Answer { effect, with, .. } if *with == file => Some(&typed.decls[*effect]),
             _ => None,
         });
+        // What a file fills in is in the APK also when the app doesn't use it yet. An update can then.
+        let more = filled_in(typed).into_iter().filter_map(|it| it.0);
+        let more = more.filter(|it| crate::android::is_class(it));
+        let more: BTreeSet<&str> = more
+            .filter(|it| !names.extends.iter().any(|own| own == it))
+            .collect();
         return Ok(Some(Android {
+            more: more.into_iter().map(str::to_string).collect(),
             effect: effects
                 .next()
                 .map_or_else(String::new, |it| it.name.clone()),
@@ -103,10 +112,25 @@ pub fn names<'f>(
 }
 
 impl Android {
+    /// The classes in the APK that a script can fill in.
+    pub fn classes(&self) -> impl Iterator<Item = &String> {
+        self.names.extends.iter().chain(&self.more)
+    }
+
     /// Each name of Android that a file writes and doesn't need. So a script can't use by mistake what only a plugin should.
     pub fn unsaid(&self, typed: &App) -> Vec<Error> {
         let needed = parts_needed(typed);
         let mut all: Vec<Error> = vec![];
+        for (_, said) in filled_in(typed).iter().filter(|it| it.0.is_none()) {
+            all.push(Error {
+                code: "E084".into(),
+                file: said.file,
+                span: said.span,
+                message: "Nobody can see which class of Android this is before the app runs, and the APK needs it".into(),
+                fix: Some("write its whole name here, such as `type: \"android.webkit.WebViewClient\"`".into()),
+                ..Error::default()
+            });
+        }
         for said in texts_said(typed) {
             let Some(class) = class_in(said.text) else {
                 continue;

@@ -14,4 +14,13 @@ android {
   never: java.io.ObjectOutputStream, java.net.URLClassLoader, java.util.ServiceLoader, java.util.ResourceBundle, java.beans, dalvik.system, dalvik.annotation
   never: drip.engine, drip.plugin, drip.renderer, plugin.os
   never: android.app.Instrumentation, android.app.AppComponentFactory, android.os.Process, android.os.Debug
+  // Classes that every app with this plugin has for its scripts, so an update can use them. `drip native` adds what the files of an app fill in.
+  // `tools/os` writes the Kotlin for these.
+  extends: android.animation.AnimatorListenerAdapter, android.bluetooth.BluetoothGattCallback, android.bluetooth.le.ScanCallback
+  extends: android.content.BroadcastReceiver, android.database.ContentObserver, android.hardware.biometrics.BiometricPrompt$AuthenticationCallback
+  extends: android.hardware.camera2.CameraDevice$StateCallback, android.media.AudioDeviceCallback, android.media.projection.MediaProjection$Callback
+  extends: android.media.session.MediaSession$Callback, android.net.ConnectivityManager$NetworkCallback, android.print.PrintDocumentAdapter
+  extends: android.speech.tts.UtteranceProgressListener, android.view.GestureDetector$SimpleOnGestureListener, android.view.ViewOutlineProvider
+  extends: android.webkit.ServiceWorkerClient, android.webkit.WebChromeClient, android.webkit.WebMessagePort$WebMessageCallback
+  extends: android.webkit.WebViewClient, android.webkit.WebViewRenderProcessClient
 }

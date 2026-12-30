@@ -523,6 +523,54 @@ fn an_app_says_what_scripts_may_name_of_android() {
     );
 }
 
+/// What a script fills in needs a class in the APK, so an older build doesn't get it over the air.
+#[test]
+fn a_build_has_the_classes_that_scripts_fill_in() {
+    let project = Project::new("extends");
+    project.write(
+        "plugins/os/os.drip",
+        "pub type Listener { type: text }\npub effect Os(part: text) { tell(it: Listener) }\npub settings {\n  /// What the app may use.\n  allow: text = \"\" from 0 to 100\n}\nanswer Os\n",
+    );
+    project.write(
+        "plugins/os/native/OsAnswer.kt",
+        "package plugin.os\nclass OsAnswer(private val app: App) : Os\n",
+    );
+    project.write(
+        "plugins/os/plugin.drip",
+        "android {\n  names: allow\n  always: java.util, java.lang\n  extends: android.webkit.WebViewClient\n}\n",
+    );
+    let app = |class: &str, more: &str| {
+        let text = format!(
+            "use os\nneeds Os(\"android.webkit\")\n{more}screen Home() {{ button(\"Go\") {{ Os.tell(os.Listener {{ type: \"{class}\" }}) }} }}\nfn main() {{ open(Home()) }}\n"
+        );
+        project.write("app.drip", &text);
+    };
+    app("java.lang.Runnable", "");
+    project.release();
+    // The plugin has this class for every app, and an interface works without one.
+    for class in ["android.webkit.WebViewClient", "java.util.Comparator"] {
+        app(class, "");
+        let text = project.release();
+        assert!(!text.contains("Only with an app from the store"), "{text}");
+    }
+    // This one is in the next build only.
+    app("java.util.TimerTask", "");
+    let text = project.release();
+    assert!(
+        text.contains("Only with an app from the store for build 1")
+            && text.contains("its APK has no class that extends `java.util.TimerTask`"),
+        "{text}"
+    );
+    // A file that names a class brings it into the build, also when nothing uses it yet. Then an update can.
+    let later = "fn later() -> os.Listener { os.Listener { type: \"java.util.TimerTask\" } }\n";
+    let _ = std::fs::remove_dir_all(project.0.join("release"));
+    app("java.lang.Runnable", later);
+    project.release();
+    app("java.util.TimerTask", "");
+    let text = project.release();
+    assert!(!text.contains("for build 1:"), "{text}");
+}
+
 /// The phone's storage, which only old versions of Android ask about.
 #[test]
 fn a_permission_ends_with_a_version_of_android() {

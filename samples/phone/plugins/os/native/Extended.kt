@@ -6,30 +6,30 @@ package plugin.os
 /** Android makes an interface from a script, but not a class. These pass on what Android calls. */
 internal object Extended {
     val all: Map<String, (Listening) -> Any> = mapOf(
-        "android.animation.AnimatorListenerAdapter" to ::ToldAnimatorListenerAdapter,
-        "android.bluetooth.BluetoothGattCallback" to ::ToldBluetoothGattCallback,
-        "android.bluetooth.le.ScanCallback" to ::ToldScanCallback,
-        "android.content.BroadcastReceiver" to ::ToldBroadcastReceiver,
-        "android.database.ContentObserver" to ::ToldContentObserver,
-        "android.hardware.biometrics.BiometricPrompt\$AuthenticationCallback" to ::ToldAuthenticationCallback,
-        "android.hardware.camera2.CameraDevice\$StateCallback" to ::ToldStateCallback,
-        "android.media.AudioDeviceCallback" to ::ToldAudioDeviceCallback,
-        "android.media.projection.MediaProjection\$Callback" to ::ToldCallback,
-        "android.media.session.MediaSession\$Callback" to ::ToldCallback_,
-        "android.net.ConnectivityManager\$NetworkCallback" to ::ToldNetworkCallback,
-        "android.print.PrintDocumentAdapter" to ::ToldPrintDocumentAdapter,
-        "android.speech.tts.UtteranceProgressListener" to ::ToldUtteranceProgressListener,
-        "android.view.GestureDetector\$SimpleOnGestureListener" to ::ToldSimpleOnGestureListener,
-        "android.view.ViewOutlineProvider" to ::ToldViewOutlineProvider,
-        "android.webkit.ServiceWorkerClient" to ::ToldServiceWorkerClient,
-        "android.webkit.WebChromeClient" to ::ToldWebChromeClient,
-        "android.webkit.WebMessagePort\$WebMessageCallback" to ::ToldWebMessageCallback,
-        "android.webkit.WebViewClient" to ::ToldWebViewClient,
-        "android.webkit.WebViewRenderProcessClient" to ::ToldWebViewRenderProcessClient,
+        "android.animation.AnimatorListenerAdapter" to ::ExtendedAnimatorListenerAdapter,
+        "android.bluetooth.BluetoothGattCallback" to ::ExtendedBluetoothGattCallback,
+        "android.bluetooth.le.ScanCallback" to ::ExtendedScanCallback,
+        "android.content.BroadcastReceiver" to ::ExtendedBroadcastReceiver,
+        "android.database.ContentObserver" to ::ExtendedContentObserver,
+        "android.hardware.biometrics.BiometricPrompt\$AuthenticationCallback" to ::ExtendedAuthenticationCallback,
+        "android.hardware.camera2.CameraDevice\$StateCallback" to ::ExtendedStateCallback,
+        "android.media.AudioDeviceCallback" to ::ExtendedAudioDeviceCallback,
+        "android.media.projection.MediaProjection\$Callback" to ::ExtendedCallback,
+        "android.media.session.MediaSession\$Callback" to ::ExtendedCallback_,
+        "android.net.ConnectivityManager\$NetworkCallback" to ::ExtendedNetworkCallback,
+        "android.print.PrintDocumentAdapter" to ::ExtendedPrintDocumentAdapter,
+        "android.speech.tts.UtteranceProgressListener" to ::ExtendedUtteranceProgressListener,
+        "android.view.GestureDetector\$SimpleOnGestureListener" to ::ExtendedSimpleOnGestureListener,
+        "android.view.ViewOutlineProvider" to ::ExtendedViewOutlineProvider,
+        "android.webkit.ServiceWorkerClient" to ::ExtendedServiceWorkerClient,
+        "android.webkit.WebChromeClient" to ::ExtendedWebChromeClient,
+        "android.webkit.WebMessagePort\$WebMessageCallback" to ::ExtendedWebMessageCallback,
+        "android.webkit.WebViewClient" to ::ExtendedWebViewClient,
+        "android.webkit.WebViewRenderProcessClient" to ::ExtendedWebViewRenderProcessClient,
     )
 }
 
-private class ToldAnimatorListenerAdapter(private val to: Listening) : android.animation.AnimatorListenerAdapter() {
+private class ExtendedAnimatorListenerAdapter(private val to: Listening?) : android.animation.AnimatorListenerAdapter() {
     override fun onAnimationCancel(v0: android.animation.Animator) {
         to.called("onAnimationCancel(android.animation.Animator)", arrayOf(v0), Void.TYPE) { super.onAnimationCancel(v0) }
     }
@@ -48,9 +48,15 @@ private class ToldAnimatorListenerAdapter(private val to: Listening) : android.a
     override fun onAnimationStart(v0: android.animation.Animator) {
         to.called("onAnimationStart(android.animation.Animator)", arrayOf(v0), Void.TYPE) { super.onAnimationStart(v0) }
     }
+    override fun onAnimationEnd(v0: android.animation.Animator, v1: Boolean) {
+        to.called("onAnimationEnd(android.animation.Animator,boolean)", arrayOf(v0, v1), Void.TYPE) { super.onAnimationEnd(v0, v1) }
+    }
+    override fun onAnimationStart(v0: android.animation.Animator, v1: Boolean) {
+        to.called("onAnimationStart(android.animation.Animator,boolean)", arrayOf(v0, v1), Void.TYPE) { super.onAnimationStart(v0, v1) }
+    }
 }
 
-private class ToldBluetoothGattCallback(private val to: Listening) : android.bluetooth.BluetoothGattCallback() {
+private class ExtendedBluetoothGattCallback(private val to: Listening?) : android.bluetooth.BluetoothGattCallback() {
     override fun onCharacteristicChanged(v0: android.bluetooth.BluetoothGatt?, v1: android.bluetooth.BluetoothGattCharacteristic?) {
         to.called("onCharacteristicChanged(android.bluetooth.BluetoothGatt,android.bluetooth.BluetoothGattCharacteristic)", arrayOf(v0, v1), Void.TYPE) { super.onCharacteristicChanged(v0, v1) }
     }
@@ -101,7 +107,7 @@ private class ToldBluetoothGattCallback(private val to: Listening) : android.blu
     }
 }
 
-private class ToldScanCallback(private val to: Listening) : android.bluetooth.le.ScanCallback() {
+private class ExtendedScanCallback(private val to: Listening?) : android.bluetooth.le.ScanCallback() {
     override fun onBatchScanResults(v0: MutableList<android.bluetooth.le.ScanResult>?) {
         to.called("onBatchScanResults(java.util.List)", arrayOf(v0), Void.TYPE) { super.onBatchScanResults(v0) }
     }
@@ -113,7 +119,7 @@ private class ToldScanCallback(private val to: Listening) : android.bluetooth.le
     }
 }
 
-private class ToldBroadcastReceiver(private val to: Listening) : android.content.BroadcastReceiver() {
+private class ExtendedBroadcastReceiver(private val to: Listening?) : android.content.BroadcastReceiver() {
     override fun getSentFromPackage(): String? =
         to.called("getSentFromPackage()", emptyArray(), String::class.java) { super.getSentFromPackage() } as String?
     override fun getSentFromUid(): Int =
@@ -125,7 +131,7 @@ private class ToldBroadcastReceiver(private val to: Listening) : android.content
         to.called("peekService(android.content.Context,android.content.Intent)", arrayOf(v0, v1), android.os.IBinder::class.java) { super.peekService(v0, v1) } as android.os.IBinder?
 }
 
-private class ToldContentObserver(private val to: Listening) : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+private class ExtendedContentObserver(private val to: Listening?) : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
     override fun deliverSelfNotifications(): Boolean =
         to.called("deliverSelfNotifications()", emptyArray(), Boolean::class.java) { super.deliverSelfNotifications() } as Boolean
     override fun onChange(v0: Boolean) {
@@ -142,7 +148,7 @@ private class ToldContentObserver(private val to: Listening) : android.database.
     }
 }
 
-private class ToldAuthenticationCallback(private val to: Listening) : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+private class ExtendedAuthenticationCallback(private val to: Listening?) : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
     override fun onAuthenticationError(v0: Int, v1: CharSequence?) {
         to.called("onAuthenticationError(int,java.lang.CharSequence)", arrayOf(v0, v1), Void.TYPE) { super.onAuthenticationError(v0, v1) }
     }
@@ -157,7 +163,7 @@ private class ToldAuthenticationCallback(private val to: Listening) : android.ha
     }
 }
 
-private class ToldStateCallback(private val to: Listening) : android.hardware.camera2.CameraDevice.StateCallback() {
+private class ExtendedStateCallback(private val to: Listening?) : android.hardware.camera2.CameraDevice.StateCallback() {
     override fun onClosed(v0: android.hardware.camera2.CameraDevice) {
         to.called("onClosed(android.hardware.camera2.CameraDevice)", arrayOf(v0), Void.TYPE) { super.onClosed(v0) }
     }
@@ -172,7 +178,7 @@ private class ToldStateCallback(private val to: Listening) : android.hardware.ca
     }
 }
 
-private class ToldAudioDeviceCallback(private val to: Listening) : android.media.AudioDeviceCallback() {
+private class ExtendedAudioDeviceCallback(private val to: Listening?) : android.media.AudioDeviceCallback() {
     override fun onAudioDevicesAdded(v0: Array<android.media.AudioDeviceInfo>?) {
         to.called("onAudioDevicesAdded(android.media.AudioDeviceInfo[])", arrayOf(v0), Void.TYPE) { super.onAudioDevicesAdded(v0) }
     }
@@ -181,7 +187,7 @@ private class ToldAudioDeviceCallback(private val to: Listening) : android.media
     }
 }
 
-private class ToldCallback(private val to: Listening) : android.media.projection.MediaProjection.Callback() {
+private class ExtendedCallback(private val to: Listening?) : android.media.projection.MediaProjection.Callback() {
     override fun onCapturedContentResize(v0: Int, v1: Int) {
         to.called("onCapturedContentResize(int,int)", arrayOf(v0, v1), Void.TYPE) { super.onCapturedContentResize(v0, v1) }
     }
@@ -193,7 +199,7 @@ private class ToldCallback(private val to: Listening) : android.media.projection
     }
 }
 
-private class ToldCallback_(private val to: Listening) : android.media.session.MediaSession.Callback() {
+private class ExtendedCallback_(private val to: Listening?) : android.media.session.MediaSession.Callback() {
     override fun onCommand(v0: String, v1: android.os.Bundle?, v2: android.os.ResultReceiver?) {
         to.called("onCommand(java.lang.String,android.os.Bundle,android.os.ResultReceiver)", arrayOf(v0, v1, v2), Void.TYPE) { super.onCommand(v0, v1, v2) }
     }
@@ -258,7 +264,7 @@ private class ToldCallback_(private val to: Listening) : android.media.session.M
     }
 }
 
-private class ToldNetworkCallback(private val to: Listening) : android.net.ConnectivityManager.NetworkCallback() {
+private class ExtendedNetworkCallback(private val to: Listening?) : android.net.ConnectivityManager.NetworkCallback() {
     override fun onAvailable(v0: android.net.Network) {
         to.called("onAvailable(android.net.Network)", arrayOf(v0), Void.TYPE) { super.onAvailable(v0) }
     }
@@ -285,7 +291,7 @@ private class ToldNetworkCallback(private val to: Listening) : android.net.Conne
     }
 }
 
-private class ToldPrintDocumentAdapter(private val to: Listening) : android.print.PrintDocumentAdapter() {
+private class ExtendedPrintDocumentAdapter(private val to: Listening?) : android.print.PrintDocumentAdapter() {
     override fun onFinish() {
         to.called("onFinish()", emptyArray(), Void.TYPE) { super.onFinish() }
     }
@@ -300,7 +306,7 @@ private class ToldPrintDocumentAdapter(private val to: Listening) : android.prin
     }
 }
 
-private class ToldUtteranceProgressListener(private val to: Listening) : android.speech.tts.UtteranceProgressListener() {
+private class ExtendedUtteranceProgressListener(private val to: Listening?) : android.speech.tts.UtteranceProgressListener() {
     override fun onAudioAvailable(v0: String?, v1: ByteArray?) {
         to.called("onAudioAvailable(java.lang.String,byte[])", arrayOf(v0, v1), Void.TYPE) { super.onAudioAvailable(v0, v1) }
     }
@@ -327,7 +333,7 @@ private class ToldUtteranceProgressListener(private val to: Listening) : android
     }
 }
 
-private class ToldSimpleOnGestureListener(private val to: Listening) : android.view.GestureDetector.SimpleOnGestureListener() {
+private class ExtendedSimpleOnGestureListener(private val to: Listening?) : android.view.GestureDetector.SimpleOnGestureListener() {
     override fun onContextClick(v0: android.view.MotionEvent): Boolean =
         to.called("onContextClick(android.view.MotionEvent)", arrayOf(v0), Boolean::class.java) { super.onContextClick(v0) } as Boolean
     override fun onDoubleTap(v0: android.view.MotionEvent): Boolean =
@@ -352,18 +358,18 @@ private class ToldSimpleOnGestureListener(private val to: Listening) : android.v
         to.called("onSingleTapUp(android.view.MotionEvent)", arrayOf(v0), Boolean::class.java) { super.onSingleTapUp(v0) } as Boolean
 }
 
-private class ToldViewOutlineProvider(private val to: Listening) : android.view.ViewOutlineProvider() {
+private class ExtendedViewOutlineProvider(private val to: Listening?) : android.view.ViewOutlineProvider() {
     override fun getOutline(v0: android.view.View?, v1: android.graphics.Outline?) {
         to.called("getOutline(android.view.View,android.graphics.Outline)", arrayOf(v0, v1), Void.TYPE) {  }
     }
 }
 
-private class ToldServiceWorkerClient(private val to: Listening) : android.webkit.ServiceWorkerClient() {
+private class ExtendedServiceWorkerClient(private val to: Listening?) : android.webkit.ServiceWorkerClient() {
     override fun shouldInterceptRequest(v0: android.webkit.WebResourceRequest?): android.webkit.WebResourceResponse? =
         to.called("shouldInterceptRequest(android.webkit.WebResourceRequest)", arrayOf(v0), android.webkit.WebResourceResponse::class.java) { super.shouldInterceptRequest(v0) } as android.webkit.WebResourceResponse?
 }
 
-private class ToldWebChromeClient(private val to: Listening) : android.webkit.WebChromeClient() {
+private class ExtendedWebChromeClient(private val to: Listening?) : android.webkit.WebChromeClient() {
     override fun getDefaultVideoPoster(): android.graphics.Bitmap? =
         to.called("getDefaultVideoPoster()", emptyArray(), android.graphics.Bitmap::class.java) { super.getDefaultVideoPoster() } as android.graphics.Bitmap?
     override fun getVideoLoadingProgressView(): android.view.View? =
@@ -434,13 +440,13 @@ private class ToldWebChromeClient(private val to: Listening) : android.webkit.We
         to.called("onShowFileChooser(android.webkit.WebView,android.webkit.ValueCallback,android.webkit.WebChromeClient\$FileChooserParams)", arrayOf(v0, v1, v2), Boolean::class.java) { super.onShowFileChooser(v0, v1, v2) } as Boolean
 }
 
-private class ToldWebMessageCallback(private val to: Listening) : android.webkit.WebMessagePort.WebMessageCallback() {
+private class ExtendedWebMessageCallback(private val to: Listening?) : android.webkit.WebMessagePort.WebMessageCallback() {
     override fun onMessage(v0: android.webkit.WebMessagePort?, v1: android.webkit.WebMessage?) {
         to.called("onMessage(android.webkit.WebMessagePort,android.webkit.WebMessage)", arrayOf(v0, v1), Void.TYPE) { super.onMessage(v0, v1) }
     }
 }
 
-private class ToldWebViewClient(private val to: Listening) : android.webkit.WebViewClient() {
+private class ExtendedWebViewClient(private val to: Listening?) : android.webkit.WebViewClient() {
     override fun doUpdateVisitedHistory(v0: android.webkit.WebView?, v1: String?, v2: Boolean) {
         to.called("doUpdateVisitedHistory(android.webkit.WebView,java.lang.String,boolean)", arrayOf(v0, v1, v2), Void.TYPE) { super.doUpdateVisitedHistory(v0, v1, v2) }
     }
@@ -506,7 +512,7 @@ private class ToldWebViewClient(private val to: Listening) : android.webkit.WebV
         to.called("shouldOverrideUrlLoading(android.webkit.WebView,java.lang.String)", arrayOf(v0, v1), Boolean::class.java) { super.shouldOverrideUrlLoading(v0, v1) } as Boolean
 }
 
-private class ToldWebViewRenderProcessClient(private val to: Listening) : android.webkit.WebViewRenderProcessClient() {
+private class ExtendedWebViewRenderProcessClient(private val to: Listening?) : android.webkit.WebViewRenderProcessClient() {
     override fun onRenderProcessResponsive(v0: android.webkit.WebView, v1: android.webkit.WebViewRenderProcess?) {
         to.called("onRenderProcessResponsive(android.webkit.WebView,android.webkit.WebViewRenderProcess)", arrayOf(v0, v1), Void.TYPE) {  }
     }

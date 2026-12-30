@@ -35,6 +35,8 @@ pub struct Names {
     pub always: Vec<String>,
     /// These lead around the list, so nothing allows them.
     pub never: Vec<String>,
+    /// Classes for which the plugin itself has a real one that a script fills in, such as `android.webkit.WebViewClient`.
+    pub extends: Vec<String>,
 }
 
 /// Whether this package or class has this class in it, or is it.
@@ -164,14 +166,14 @@ pub fn asks_user(permission: &str) -> bool {
 }
 
 const FORM: &str = "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan`, with `up_to 28` before `for` when newer versions of Android \
-     don't want it, `min: 24`, `targets: android-arm64, android-x86`, `early: true`, and for a plugin that uses Android by names `names: allow`, `always: java.util` and `never: java.lang.Class`";
+     don't want it, `min: 24`, `targets: android-arm64, android-x86`, `early: true`, and for a plugin that uses Android by names `names: allow`, `always: java.util`, `never: java.lang.Class` and `extends: android.webkit.WebViewClient`";
 
 impl Plugin {
     pub fn read(text: &str) -> Result<Self, String> {
         let mut plugin = Plugin::default();
         let mut early = None;
         let mut names = None;
-        let (mut always, mut never) = (vec![], vec![]);
+        let (mut always, mut never, mut extends) = (vec![], vec![], vec![]);
         // Whether the block is still to come, open or over.
         let mut block = 0;
         for (at, line) in text.lines().enumerate() {
@@ -205,7 +207,7 @@ impl Plugin {
                         ("early", _) if early.is_some() => return wrong("`early` is there twice"),
                         ("names", value) if names.is_none() => names = Some(value.to_string()),
                         ("names", _) => return wrong("`names` is there twice"),
-                        (key @ ("always" | "never"), value) => {
+                        (key @ ("always" | "never" | "extends"), value) => {
                             let all = value.split(',').map(|it| it.trim().to_string());
                             let all: Vec<String> = all.collect();
                             if all.iter().any(|it| {
@@ -216,10 +218,10 @@ impl Plugin {
                             }) {
                                 return wrong(FORM);
                             }
-                            if key == "always" {
-                                always.extend(all)
-                            } else {
-                                never.extend(all)
+                            match key {
+                                "always" => always.extend(all),
+                                "never" => never.extend(all),
+                                _ => extends.extend(all),
                             }
                         }
                         _ => return wrong(FORM),
@@ -236,6 +238,7 @@ impl Plugin {
             setting,
             always,
             never,
+            extends,
         });
         Ok(plugin)
     }
@@ -314,7 +317,7 @@ mod tests {
         assert_eq!(Plugin::read(text), Ok(want));
         assert_eq!(Plugin::read(""), Ok(Plugin::default()));
         assert!(Plugin::read("android {\n  early: true\n}\n").unwrap().early);
-        let names = "android {\n  names: allow\n  always: java.util, java.lang.Math\n  always: java.text\n  never: dalvik.system\n}\n";
+        let names = "android {\n  names: allow\n  always: java.util, java.lang.Math\n  always: java.text\n  never: dalvik.system\n  extends: a.B$C, a.D\n}\n";
         assert_eq!(
             Plugin::read(names).unwrap().names,
             Some(Names {
@@ -323,6 +326,7 @@ mod tests {
                     .map(String::from)
                     .into(),
                 never: vec!["dalvik.system".into()],
+                extends: vec!["a.B$C".into(), "a.D".into()],
             })
         );
         assert!(Plugin::read("android {\n  names: allow\n  never: a b\n}\n").is_err());

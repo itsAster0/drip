@@ -754,6 +754,7 @@ answer Http
 and an effect for the web takes `host: text`, with `url: text` as the first input of its functions. One that takes what another one opened needs none.
 `*.example.com` stands for everything that ends with `.example.com`.
 For Android itself it says which packages and classes the texts of a file name, as in `needs Os("android.content.Intent")`.
+A class that a script fills in is written out as a whole too, because the APK needs it.
 --- wrong
 use http
 needs Http("https://a.com/")

@@ -335,7 +335,7 @@ pub enum Command {
   drip android android.webkit.WebView android.webkit.WebSettings --to plugins")]
     Android {
         /// The whole name of a class, such as `android.webkit.WebView`
-        #[arg(value_name = "class", required = true)]
+        #[arg(value_name = "class", required_unless_present = "list")]
         classes: Vec<String>,
         /// The folder for the files
         #[arg(long, value_name = "folder", value_hint = ValueHint::DirPath)]
@@ -349,6 +349,9 @@ pub enum Command {
         /// Write the Kotlin classes that let scripts fill these in, for `plugins/os/native`
         #[arg(long)]
         extend: bool,
+        /// Write the list of all classes that a script can fill in, for this program itself
+        #[arg(long, hide = true, conflicts_with_all = ["extend", "file", "classes"])]
+        list: bool,
     },
 
     /// Makes the keys that sign releases
