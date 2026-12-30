@@ -79,6 +79,7 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
     fun passed(node: Node, which: Int, past: Boolean) = start(18).putInt(node.id).putShort(which.toShort()).bool(past).send()
     fun slipped(node: Node, away: Boolean) = start(19).putInt(node.id).bool(away).send()
     fun selected(node: Node, run: Int, from: Int, to: Int) = start(21).putInt(node.id).putInt(run).putInt(from).putInt(to).send()
+    fun touched(node: Node, down: Boolean, x: Float, y: Float) = start(22).putInt(node.id).bool(down).putFloat(x).putFloat(y).send()
 
     fun captured(token: Int, ok: Boolean, text: String) {
         val value = text.toByteArray()

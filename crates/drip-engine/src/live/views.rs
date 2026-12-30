@@ -186,6 +186,8 @@ enum Means {
     Tap,
     /// The same, for a block that gets the place.
     TapAt,
+    /// Finger down and up on the part around it.
+    Touch,
     /// A long press on the part around it.
     Hold,
     /// What the part around it is.
@@ -276,7 +278,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 76] = {
+const MEANS: [(&str, Means); 77] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -309,6 +311,7 @@ const MEANS: [(&str, Means); 76] = {
         ("draw.anchors", Means::Anchors),
         ("draw.tap", Means::Tap),
         ("draw.tap_at", Means::TapAt),
+        ("draw.touch", Means::Touch),
         ("draw.hold", Means::Hold),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
@@ -433,6 +436,14 @@ impl Worn {
             private: false,
         }
     }
+}
+
+/// A finger currently down on a node with `touch`, with its saved `up` handlers so `up` always runs once.
+struct TouchedDown {
+    node: Id,
+    spot: [f64; 4],
+    /// `(screen, view, start, up_fn)` active when `down` ran.
+    ups: Vec<(u64, u32, u32, Held)>,
 }
 
 /// A finger on a part that follows it.
@@ -737,6 +748,8 @@ pub struct Views {
     /// The view and the number of each `show` of a slip, for the next drawing
     slip_shows: Vec<(u32, i64)>,
     /// What a finger moves now.
+    /// Active `touch` presses waiting for their `up`.
+    touched_down: Vec<TouchedDown>,
     slid: Option<Slid>,
     /// Where the finger went down and its release speed for the last ended drag, in units, for `on drag.end` / `on drag.rested`.
     drag_end: Option<(Id, [f64; 2], [f64; 2])>,
@@ -878,6 +891,7 @@ impl Views {
             slipping: Vec::new(),
             slip_shows: Vec::new(),
             tipped: Vec::new(),
+            touched_down: Vec::new(),
             slid: None,
             drag_end: None,
             trails: Vec::new(),
@@ -1151,6 +1165,11 @@ impl Views {
         }
         for labels in self.labels.iter().flatten() {
             each(labels.function);
+        }
+        for down in &self.touched_down {
+            for &(_, _, _, up) in &down.ups {
+                each(up);
+            }
         }
         self.stills_held(each);
         if let Some(behind) = self.behind() {

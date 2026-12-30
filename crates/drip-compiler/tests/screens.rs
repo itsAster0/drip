@@ -1181,7 +1181,7 @@ impl Phone {
     }
 
     /// The only node that hears one of these.
-    fn hearing(&self, bits: u8) -> u32 {
+    fn hearing(&self, bits: u16) -> u32 {
         let nodes = self.window.screen.nodes.iter();
         let found: Vec<u32> = nodes
             .filter(|it| it.1.hears & bits != 0)

@@ -2500,6 +2500,7 @@ impl<'a> Checker<'a> {
             ["arranged"] => Some(Ok("arranged".into())),
             ["shader"] => Some(Ok("shader".into())),
             ["hold"] => Some(Ok("hold".into())),
+            ["touch"] => Some(Ok("touch".into())),
             ["slip"] => Some(Ok("slip".into())),
             ["on", "back"] => Some(Ok("on.back".into())),
             ["Display", "use"] => Some(Ok("Display.use".into())),

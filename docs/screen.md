@@ -40,7 +40,7 @@ the end, each a `u8` and its values:
 | 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool`, purpose `u8`, bits `u8`, most `u16`, enter `u8` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
 | 11 | `scroll_to` | node, x, y `i32`, way `u8` | `0` jumps at once and ends a drag or fling. `1` moves smoothly (or jumps with "Remove animations") and yields to an active finger drag. `2` refines a running smooth scroll as unknown `list` heights become known, and is ignored once a user touch, wheel or screen reader action intervenes |
-| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 32 a drag that only gets what a scroll inside doesn't need, only for a `box`. 16 scrolling, only for a `scroll` |
+| 12 | `hears` | node, bits `u16` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 32 a drag that only gets what a scroll inside doesn't need, 64 touch, only for a `box`. 16 scrolling, only for a `scroll` |
 | 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
@@ -160,6 +160,7 @@ One block for each event. It starts with a `u8`:
 | 19 | `slipped` | node, away `bool`. The bar of a `slip` goes to its other end now. Never sent while it's on the way |
 | 20 | `stands` | node (`scroll` with `rest`), place `u16`. It has come all the way to this place, after `rests` or another place from the engine. Until then the engine keeps every page that can be seen on the way |
 | 21 | `selected` | node (`input`), run `u32`, from `i32`, to `i32`. Sent at most once per message round when the cursor or marked range changes in a non-hidden field that listens (bit 8 of `input` bits), counted in Unicode code points (`0..=2²⁹`). Never sent for a `secret` field or while the text isn't known by the engine. Old runs are dropped by the engine |
+| 22 | `touched` | node, down `bool`, x, y `f32` from the left and the top of the box. `down` false always comes once after `down` true |
 | 26 | `captured` | token `u32` (not 0), ok `bool`, text (file path when `ok`, error message otherwise). Answers `capture` even if the node has since left the screen |
 
 ## Lists

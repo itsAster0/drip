@@ -154,7 +154,7 @@ class Writer {
     fun scrollTo(node: Int, x: Int, y: Int, smooth: Boolean) = u8(11).i32(node).i32(x).i32(y).u8(if (smooth) 1 else 0)
     fun scrollTo(node: Int, x: Int, y: Int, way: Int) = u8(11).i32(node).i32(x).i32(y).u8(way)
     fun scrollBy(node: Int, x: Int, y: Int) = u8(18).i32(node).i32(x).i32(y)
-    fun hears(node: Int, bits: Int) = u8(12).i32(node).u8(bits)
+    fun hears(node: Int, bits: Int) = u8(12).i32(node).u16(bits)
     fun says(node: Int, role: Int, state: Int = 0, label: String = "", value: String = "") =
         u8(13).i32(node).u8(role).u8(state).text(label).text(value)
 

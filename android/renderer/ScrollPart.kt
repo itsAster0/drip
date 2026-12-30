@@ -520,6 +520,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         val caught = snap.on
         snap.stop()
         dragging = true
+        screen.cancelTouchedInside(this)
         if (caught) {
             // Android sends this move to the child as a cancel. Use it here before the next one.
             drag(Math.round(last - position(event)), event)

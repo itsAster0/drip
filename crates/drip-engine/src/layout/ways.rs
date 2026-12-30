@@ -259,7 +259,7 @@ impl Tree {
             let n = slot(id);
             if self.paint[n].hears.now != 0 {
                 start(out, change::HEARS, id);
-                0u8.put(out);
+                0u16.put(out);
             }
             if self.typing == Some(id) {
                 self.typing = None;

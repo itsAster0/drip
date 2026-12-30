@@ -1057,6 +1057,7 @@ fn said(name: &str) -> &str {
         "slipped" => "a bar goes away or comes back in",
         "stands" => "has turned to its page:",
         "selected" => "moves the cursor in",
+        "touched" => "a finger touches",
         "captured" => "a picture was captured",
         name => name,
     }

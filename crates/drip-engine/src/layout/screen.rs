@@ -20,7 +20,7 @@ pub struct Shown {
     pub place: [i32; 4],
     pub content: Option<Content>,
     pub look: Look,
-    pub hears: u8,
+    pub hears: u16,
     pub says: Says,
     /// What else can be done with it, by name.
     pub offers: Vec<String>,
@@ -338,11 +338,11 @@ impl Screen {
             change::HEARS => {
                 let node = self.node(r, &[])?;
                 let able = match node.part {
-                    1 | 8 => !hears::SCROLLING & 63,
+                    1 | 8 => !hears::SCROLLING & 127,
                     6 => hears::SCROLLING,
                     _ => 0,
                 };
-                let bits = u8::get(r)?;
+                let bits = u16::get(r)?;
                 if able == 0 || bits & !able != 0 {
                     return r.wrong(start, "something this part can't hear");
                 }

@@ -9,7 +9,7 @@ use drip_code::told::{
 use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 32] = [
+const PARTS: [&str; 33] = [
     "arranged",
     "canvas",
     "labels",
@@ -30,6 +30,7 @@ const PARTS: [&str; 32] = [
     "list",
     "tap",
     "tap_at",
+    "touch",
     "hold",
     "scroll",
     "grid",
@@ -625,8 +626,11 @@ impl<'t> Lower<'t> {
                 .input(&input.name)
                 .expect("the engine knows each input");
             if let Type::Fn(..) = ty {
-                // The engine can't see that `nothing` does nothing.
-                if name == "input" && given.is_none() && input.default.get().is_some() {
+                // The engine can't see that `nothing` or `touch_none` does nothing.
+                if matches!(name, "input" | "touch")
+                    && given.is_none()
+                    && input.default.get().is_some()
+                {
                     continue;
                 }
                 match name {
@@ -648,6 +652,11 @@ impl<'t> Lower<'t> {
                     "tap_at" => inputs.push((told::tap_at::START, Say::Start(self.call_start(ty)))),
                     "input" if &*input.name == "select" => {
                         inputs.push((told::input::SELECT_START, Say::Start(self.call_start(ty))));
+                    }
+                    "touch" => {
+                        if inputs.iter().all(|it| it.0 != told::touch::START) {
+                            inputs.push((told::touch::START, Say::Start(self.call_start(ty))));
+                        }
                     }
                     _ => runs.push(self.call_start(ty)),
                 }

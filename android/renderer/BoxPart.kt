@@ -303,14 +303,45 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (flight != null && !inFlightTouch || access.exiting) return false
-        val begins = event.actionMasked == MotionEvent.ACTION_DOWN
+        val action = event.actionMasked
+        val begins = action == MotionEvent.ACTION_DOWN
         // One that is moved away is somewhere else for a finger too. One that only faded has to be told.
         if (begins && alpha == 0f && follows.any { it.what == Follow.OPACITY && it.along == Follow.SLIP }) return false
+        if (hearsTouch) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -> if (!touchDown) {
+                    touchDown = true
+                    touchLastX = event.x
+                    touchLastY = event.y
+                    screen.touched += this
+                    node?.let { screen.events.touched(it, true, event.x, event.y) }
+                }
+                MotionEvent.ACTION_MOVE -> if (touchDown) {
+                    touchLastX = event.x
+                    touchLastY = event.y
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (touchDown) {
+                    releaseTouch(event.x, event.y)
+                }
+            }
+        }
         val taken = passOn(event)
         if (event.ends) drag?.gone(event)
         if (begins && taken) slip?.held(true) else if (event.ends) slip?.held(false)
         return taken
     }
+
+    internal fun releaseTouch(x: Float = touchLastX, y: Float = touchLastY) {
+        if (!touchDown) return
+        touchDown = false
+        screen.touched.remove(this)
+        node?.let { screen.events.touched(it, false, x, y) }
+    }
+
+    private var hearsTouch = false
+    private var touchDown = false
+    private var touchLastX = 0f
+    private var touchLastY = 0f
 
     override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {
         if (access.exiting) return
@@ -490,6 +521,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        releaseTouch()
         screen.unregisterShaderView(this)
         if (shaderTracks != null && !follows.any { it.along == Follow.TIME }) {
             screen.movers.remove(this)
@@ -775,6 +807,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     fun hears(bits: Int) {
         isClickable = bits and TAP != 0
         hearsLong = bits and LONG != 0
+        hearsTouch = bits and TOUCH != 0
+        if (!hearsTouch) releaseTouch()
         isLongClickable = hearsLong || offers.isNotEmpty()
         // The other button of a mouse.
         isContextClickable = isLongClickable
@@ -969,6 +1003,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     }
 
     override fun reset() {
+        releaseTouch()
         flight?.cancel()
         flight = null
         effects?.clear()

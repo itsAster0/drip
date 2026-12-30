@@ -63,6 +63,7 @@ internal class Screen(
     val moved = LinkedHashSet<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
     val slips = ArrayList<Slip>(0)
+    val touched = ArrayList<BoxPart>(0)
     val flights = ArrayList<SharedFlight>()
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
@@ -144,8 +145,22 @@ internal class Screen(
 
     private var closed = false
 
+    fun releaseTouched() {
+        for (i in touched.indices.reversed()) touched[i].releaseTouch()
+    }
+
+    fun cancelTouchedInside(parent: View) {
+        for (i in touched.indices.reversed()) {
+            val box = touched[i]
+            var step: Any? = box.parent
+            while (step != null && step !== parent) step = (step as? View)?.parent
+            if (step === parent) box.releaseTouch()
+        }
+    }
+
     /** Also a scroll that the engine never hears of has to be told now, or the next renderer would begin at its start. */
     fun close() {
+        releaseTouched()
         fun each(view: View) {
             if (view is ScrollPart) view.tell()
             if (view is PhonePart) view.gone()
@@ -807,7 +822,9 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
                 return handled
             }
         }
-        return super.dispatchTouchEvent(event)
+        val handled = super.dispatchTouchEvent(event)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) screen.releaseTouched()
+        return handled || (action == MotionEvent.ACTION_DOWN && screen.touched.isNotEmpty())
     }
 
     override fun onMeasure(width: Int, height: Int) =
@@ -825,6 +842,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         screen.movers.seen = visibility == VISIBLE
+        if (visibility != VISIBLE) screen.releaseTouched()
     }
 
     override fun onDetachedFromWindow() {
@@ -867,7 +885,10 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
 
     override fun onWindowFocusChanged(focused: Boolean) {
         super.onWindowFocusChanged(focused)
-        if (!focused) return
+        if (!focused) {
+            screen.releaseTouched()
+            return
+        }
         // "Remove animations" may have changed in the settings, which nothing else tells.
         tell()
         screen.windowFocused()

@@ -1453,7 +1453,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let _ = tree.set_look(id, rng.percent(60).then_some(look));
         }
         16 => {
-            let _ = tree.set_hears(id, [0, 1, 2, 4, 40, 16][rng.below(6)]);
+            let _ = tree.set_hears(id, [0, 1, 2, 4, 40, 16, 64][rng.below(7)]);
             let says = Says {
                 state: rng.below(3) as u8,
                 ..Says::default()
@@ -2660,7 +2660,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &half,
         &[0, 0],
     ]);
-    add(&[&[12, 1, 0, 0, 0, 3]]);
+    add(&[&[12, 1, 0, 0, 0, 3, 0]]);
     // make 2 as a text, put it into 1, place, text: a style, align, lines, one piece
     let size = 16f32.to_le_bytes();
     let style = [&[0; 4][..], &size, &[0x90, 1], &[0; 1 + 4 + 4 + 5 + 5 + 1]].concat();
@@ -4402,7 +4402,7 @@ fn an_exiting_dragged_part_clears_follow_before_place_and_hears() {
         match kind {
             change::FOLLOW => i += 1 + 4 + 1, // count = 0
             change::PLACE => i += 1 + 4 + 16 + 2,
-            change::HEARS => i += 1 + 4 + 1,
+            change::HEARS => i += 1 + 4 + 2,
             change::SAYS => {
                 // id(4) + role(1) + state(1) + label(4+len) + value(4+len)
                 i += 1 + 4 + 1 + 1;

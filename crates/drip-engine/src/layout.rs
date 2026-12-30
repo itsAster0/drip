@@ -56,14 +56,16 @@ pub const MAX_DEPTH: usize = 200;
 
 /// What a node hears.
 pub mod hears {
-    pub const TAP: u8 = 1;
-    pub const LONG: u8 = 2;
-    pub const DRAG_ACROSS: u8 = 4;
-    pub const DRAG_DOWN: u8 = 8;
+    pub const TAP: u16 = 1;
+    pub const LONG: u16 = 2;
+    pub const DRAG_ACROSS: u16 = 4;
+    pub const DRAG_DOWN: u16 = 8;
     /// The only one for a scroll, and only for a scroll.
-    pub const SCROLLING: u8 = 16;
+    pub const SCROLLING: u16 = 16;
     /// A drag only gets what a scroll inside doesn't need, as a sheet around a list.
-    pub const AFTER_SCROLLS: u8 = 32;
+    pub const AFTER_SCROLLS: u16 = 32;
+    /// Finger down and up on a box.
+    pub const TOUCH: u16 = 64;
 }
 
 /// Answers of `measure` that are remembered: this many, and as many older ones.
@@ -372,7 +374,7 @@ struct Paint {
     /// `None` for a node that holds others, unless a native view is around them.
     content: Field<Option<Content>>,
     look: Field<Option<Box<Look>>>,
-    hears: Field<u8>,
+    hears: Field<u16>,
     says: Field<Option<Box<Says>>>,
     /// What else can be done with it, by name. Few have any.
     offers: Field<Vec<String>>,
@@ -1451,12 +1453,12 @@ impl Tree {
     }
 
     /// The bits of `hears` in docs/screen.md, which are in [`hears`]. The renderer refuses those that a part can't hear, so they stop here.
-    pub fn set_hears(&mut self, id: Id, bits: u8) -> Result<(), Refused> {
+    pub fn set_hears(&mut self, id: Id, bits: u16) -> Result<(), Refused> {
         let n = self.known(id)?;
         let able = match self.nodes[n].kind {
             None => 0,
             Some(Kind::Scroll { .. }) => hears::SCROLLING,
-            Some(_) => !hears::SCROLLING & 63,
+            Some(_) => !hears::SCROLLING & 127,
         };
         if bits & !able != 0 {
             return Err(Refused::OtherPart);
@@ -1467,7 +1469,7 @@ impl Tree {
         Ok(())
     }
 
-    pub fn hears(&self, id: Id) -> u8 {
+    pub fn hears(&self, id: Id) -> u16 {
         self.known(id).map_or(0, |n| self.paint[n].hears.now)
     }
 

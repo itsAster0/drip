@@ -1422,9 +1422,22 @@ impl Views {
     /// Each line that hears the taps of this node, in the order in which they were drawn.
     pub(super) fn all_heard_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
         let of_node = self.hears.iter().filter(move |it| it.0 == node);
-        let others = [Means::Drag, Means::Link, Means::Action, Means::Hold];
+        let others = [
+            Means::Drag,
+            Means::Link,
+            Means::Action,
+            Means::Hold,
+            Means::Touch,
+        ];
         let taps = of_node.filter(move |it| !others.contains(&self.means_of(it.1, it.2)));
         taps.map(|it| (it.1, it.2))
+    }
+
+    /// Each line that hears finger down and up on this node.
+    pub(super) fn touch_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
+        let of_node = self.hears.iter().filter(move |it| it.0 == node);
+        let touches = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Touch);
+        touches.map(|it| (it.1, it.2))
     }
 
     /// Each line that hears a long press on this node.
@@ -1475,7 +1488,7 @@ impl Views {
     }
 
     /// What the renderer has to listen for on this node.
-    pub(super) fn bits(&self, node: Id) -> u8 {
+    pub(super) fn bits(&self, node: Id) -> u16 {
         let of_node = self.hears.iter().filter(|it| it.0 == node);
         of_node.fold(0, |bits, &(_, v, line)| {
             bits | match self.means_of(v, line) {
@@ -1494,6 +1507,7 @@ impl Views {
                 }
                 Means::Swipe => hears::DRAG_DOWN | hears::AFTER_SCROLLS,
                 Means::Hold => hears::LONG,
+                Means::Touch => hears::TOUCH,
                 // These say what happened without being asked.
                 Means::Pages | Means::Link | Means::Action => 0,
                 _ => hears::TAP,

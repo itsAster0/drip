@@ -1,0 +1,46 @@
+state downs = 0
+state ups = 0
+state taps = 0
+state only_downs = 0
+state only_ups = 0
+state disabled = false
+state shown = true
+
+screen Home() {
+  column(pad: 16, gap: 12, height: .fill) {
+    text("d={downs} u={ups} t={taps} od={only_downs} ou={only_ups}")
+    row(gap: 8) {
+      button("ToggleOff") { disabled = !disabled }
+      button("Hide") { shown = false }
+    }
+    scroll(height: .fill) {
+      column(gap: 12) {
+        if shown {
+          box(width: .fill, height: 120, fill: .card) {
+            says(.Button, disabled:)
+            touch(
+              down: _ => { downs += 1 }
+              up: _ => { ups += 1 }
+            )
+            tap { taps += 1 }
+            text("PressMe")
+          }
+          box(width: .fill, height: 80, fill: .card) {
+            touch(
+              down: _ => { only_downs += 1 }
+              up: _ => { only_ups += 1 }
+            )
+            text("OnlyTouch")
+          }
+        }
+        for i in 1..30 {
+          box(width: .fill, height: 60, fill: .card) {
+            text("Row {i}")
+          }
+        }
+      }
+    }
+  }
+}
+
+fn main() { go(Home()) }

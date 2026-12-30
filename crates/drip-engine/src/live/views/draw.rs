@@ -5,7 +5,7 @@ use super::list::Seek;
 use super::*;
 use crate::layout::{
     Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, Joining, LabelAnchor,
-    Look, Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop,
+    Look, Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop, hears,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -404,10 +404,11 @@ impl<I: Interpreter + Draws> Live<I> {
             tree.set_now(self.sources.now);
             good = self.draw(out, &mut tree, measure);
             self.views.tree = Some(tree);
+            let ended_touch = self.release_gone_touches(out);
             // What an `on` does and a fetch that begins now are on the screen in the same frame.
             if good.is_err()
                 || self.views.is_still()
-                || !(self.run_ons(out) | self.show_sources(out))
+                || !(ended_touch | self.run_ons(out) | self.show_sources(out))
             {
                 break;
             }
@@ -658,6 +659,7 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             Some(Event::Passed { node, which, past }) => self.passed(out, node, which, past),
             Some(Event::Captured { token, ok, text }) => self.captured(out, token, ok, text),
+            Some(Event::Touched { node, down, at }) => self.touched(out, node, down, at),
             Some(Event::Window(window)) => {
                 let size = [window.width, window.height];
                 if size != self.views.last_window {
@@ -762,6 +764,112 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.busy.extend(task.map(|task| (node, task)));
         }
         self.settle(out);
+    }
+
+    /// Finger down or up on a part with `touch(down:, up:)`. Guarantees `up` runs once after every `down`.
+    fn touched(&mut self, out: &mut impl Outside, node: Id, down: bool, at: [f32; 2]) {
+        let spot = self.spot_of(node, at);
+        if down {
+            if self.views.touched_down.iter().any(|it| it.node == node) {
+                return;
+            }
+            let mut ups = Vec::new();
+            let mut downs = Vec::new();
+            let places: Vec<(u32, u32)> = self.views.touch_by(node).collect();
+            for (v, line) in places {
+                let tale = &self.views.view(v).tale;
+                let Some(start) = tale.start(line as usize, told::touch::START) else {
+                    continue;
+                };
+                let screen = self.views.screen_of(v);
+                if let Some(up) = tale.held(line as usize, told::touch::UP) {
+                    ups.push((screen, v, start, up));
+                }
+                if let Some(down) = tale.held(line as usize, told::touch::DOWN) {
+                    downs.push((screen, v, start, down));
+                }
+            }
+            self.views
+                .touched_down
+                .push(TouchedDown { node, spot, ups });
+            for (screen, v, start, down) in downs {
+                let inputs = vec![Value::Record(spot.map(Value::Num).to_vec())];
+                self.begin_call_on(out, screen, v, down, start, inputs, false);
+            }
+            self.settle(out);
+            return;
+        }
+        let Some(at) = self
+            .views
+            .touched_down
+            .iter()
+            .position(|it| it.node == node)
+        else {
+            return;
+        };
+        let entry = self.views.touched_down.remove(at);
+        for (screen, v, start, up) in entry.ups {
+            let inputs = vec![Value::Record(spot.map(Value::Num).to_vec())];
+            self.begin_call_on(out, screen, v, up, start, inputs, false);
+        }
+        self.settle(out);
+    }
+
+    fn spot_of(&self, node: Id, at: [f32; 2]) -> [f64; 4] {
+        let tree = self.views.tree.as_ref().expect("it's there between frames");
+        let unit = f64::from(tree.unit()).max(f64::MIN_POSITIVE);
+        let size = tree.size(node).unwrap_or([1, 1]);
+        [
+            f64::from(at[0]) / unit,
+            f64::from(at[1]) / unit,
+            f64::from(size[0].max(1)) / unit,
+            f64::from(size[1].max(1)) / unit,
+        ]
+    }
+
+    /// Fires saved `up` handlers for any active `touch` whose node left the screen or stopped hearing `touch`.
+    fn release_gone_touches(&mut self, out: &mut impl Outside) -> bool {
+        if self.views.touched_down.is_empty() {
+            return false;
+        }
+        let mut gone = Vec::new();
+        {
+            let tree = self.views.tree.as_ref().expect("it's there between frames");
+            let mut i = 0;
+            while i < self.views.touched_down.len() {
+                let node = self.views.touched_down[i].node;
+                if tree.hears(node) & hears::TOUCH == 0 {
+                    gone.push(self.views.touched_down.remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        if gone.is_empty() {
+            return false;
+        }
+        for entry in gone {
+            for (screen, v, start, up_fn) in entry.ups {
+                let inputs = vec![Value::Record(entry.spot.map(Value::Num).to_vec())];
+                self.begin_call_on(out, screen, v, up_fn, start, inputs, false);
+            }
+        }
+        self.settle(out);
+        true
+    }
+
+    /// Fires saved `up` handlers for all active `touch` presses (e.g. when the app goes to the background).
+    pub(in super::super) fn release_all_touches(&mut self, out: &mut impl Outside) {
+        if self.views.touched_down.is_empty() {
+            return;
+        }
+        let all = std::mem::take(&mut self.views.touched_down);
+        for entry in all {
+            for (screen, v, start, up_fn) in entry.ups {
+                let inputs = vec![Value::Record(entry.spot.map(Value::Num).to_vec())];
+                self.begin_call_on(out, screen, v, up_fn, start, inputs, false);
+            }
+        }
     }
 
     /// The enter key. When a field does nothing with it, the user is done typing.
@@ -916,6 +1024,20 @@ impl<I: Interpreter + Draws> Live<I> {
         quiet: bool,
     ) -> Option<u64> {
         let screen = self.views.screen_of(v);
+        self.begin_call_on(out, screen, v, function, start, inputs, quiet)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn begin_call_on(
+        &mut self,
+        out: &mut impl Outside,
+        screen: u64,
+        v: u32,
+        function: Held,
+        start: u32,
+        inputs: Vec<Value>,
+        quiet: bool,
+    ) -> Option<u64> {
         let (task, version) = (self.next, self.versions[0].number);
         if !(self.vm).begin_held(task, version, start, APP, &[function], inputs) {
             out.say(Out::Refused);
@@ -2039,7 +2161,12 @@ impl<I: Interpreter + Draws> Live<I> {
             while let Some(one) = parts.get(inside) {
                 if matches!(
                     one.means,
-                    Means::Tap | Means::TapAt | Means::Hold | Means::Drag | Means::Action
+                    Means::Tap
+                        | Means::TapAt
+                        | Means::Touch
+                        | Means::Hold
+                        | Means::Drag
+                        | Means::Action
                 ) {
                     self.hear_parts(tree, part.of);
                     break;
@@ -2073,6 +2200,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Button | Means::Input | Means::Above => part.node,
                 Means::Tap
                 | Means::TapAt
+                | Means::Touch
                 | Means::Hold
                 | Means::Drag
                 | Means::Swipe
@@ -2118,6 +2246,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Button
                     | Means::Tap
                     | Means::TapAt
+                    | Means::Touch
                     | Means::Hold
                     | Means::Drag
                     | Means::Action

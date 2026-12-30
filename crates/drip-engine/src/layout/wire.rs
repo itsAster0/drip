@@ -1338,6 +1338,12 @@ pub enum Event {
         from: i32,
         to: i32,
     },
+    /// A finger went down on the box (`down = true`) or left it (`down = false`).
+    Touched {
+        node: u32,
+        down: bool,
+        at: [f32; 2],
+    },
     /// A screen capture finished with a file path (`ok: true`) or an error message (`ok: false`).
     Captured {
         token: u32,
@@ -1456,6 +1462,11 @@ impl Event {
                 run: Wire::get(r)?,
                 from: Limited::get_within(r, 0, super::FAR)?,
                 to: Limited::get_within(r, 0, super::FAR)?,
+            },
+            22 => Event::Touched {
+                node: Wire::get(r)?,
+                down: Wire::get(r)?,
+                at: Wire::get(r)?,
             },
             26 => {
                 let token_at = r.at;

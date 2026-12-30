@@ -369,6 +369,7 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn away(&mut self, out: &mut impl Outside, away: bool) {
         self.sources.away = away;
         if away {
+            self.release_all_touches(out);
             self.disconnect(out);
         } else {
             self.touch_sources();

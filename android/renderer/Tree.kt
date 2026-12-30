@@ -88,6 +88,7 @@ internal const val DRAG_ACROSS = 4
 internal const val DRAG_DOWN = 8
 internal const val SCROLLING = 16
 internal const val AFTER_SCROLLS = 32
+internal const val TOUCH = 64
 
 /**
  * Reads blocks on the engine's thread, and checks them against the nodes that exist. Everything that can be wrong is found
@@ -219,13 +220,14 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             SCROLL_TO -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels(), c = u8(2, "a scroll way"))
             HEARS -> {
                 val node = node()
-                val bits = u8(63, "what a node hears")
+                val bitsAt = at
+                val bits = u16()
                 val able = when (node.part) {
-                    BOX, HOLDER -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS
+                    BOX, HOLDER -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS or TOUCH
                     SCROLL -> SCROLLING
                     else -> 0
                 }
-                if (able == 0 || bits and able.inv() != 0) fail("a part ${node.part} can't hear ${bits and able.inv()}", at - 1)
+                if (able == 0 || bits and able.inv() != 0) fail("a part ${node.part} can't hear ${bits and able.inv()}", bitsAt)
                 changes += Change(kind, node, a = bits)
             }
             SAYS -> changes += Change(kind, child(), Says(u8(10, "a role"), u8(127, "a state"), text(), text()))

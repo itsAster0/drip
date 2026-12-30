@@ -205,6 +205,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                     backX.stop()
                     backY.stop()
                     on = true
+                    screen.cancelTouchedInside(box)
                     // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
                     val dx = sx - startX
                     val dy = sy - startY

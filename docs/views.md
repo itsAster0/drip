@@ -489,6 +489,7 @@ state, updates and closing work as for any view, and there is little that is new
 | `drag(.Across)` | The part around it hears a finger that goes this way (`.Across`, `.Down`, or `.Both`) |
 | `hold { }` | The part around it takes a long press. See [below](#a-long-press) |
 | `tap_at { spot => .. }` | As `tap`, for a block that needs the place: `spot.x` and `spot.y`, and how large the part is. For five stars or a colour to pick. It works in any view |
+| `touch(down: spot => { .. }, up: spot => { .. })` | Fires when a finger goes down on the part around it, and once when it leaves (also when a scroll takes it, the part leaves, the app goes away or the window loses focus). Never keeps a `tap` or a scroll from working. Disabled parts hear nothing. `has touch` guards it |
 | `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
 | `on ..` | Its block as a function, and when to call it. Any view can have one |
 

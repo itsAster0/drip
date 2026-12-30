@@ -809,6 +809,7 @@ screen Home() {
               says(.Button, "Tap")
               tap { count += 1 }
               tap_at { spot => msg = "{spot.x}" }
+              touch(down: spot => { msg = "{spot.x}" }, up: spot => { msg = "{spot.y}" })
               action("Act") { count += 1 }
               text("hello")
               counting(count)
