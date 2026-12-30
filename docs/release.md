@@ -549,13 +549,15 @@ says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the
 |---|---|
 | `Updates.check()` | Looks now, or waits for the look that runs, and gives what came of it |
 | `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
-| `Updates.setup(..)` | Looks earlier or more often, and may start a ready release when the user comes back |
+| `Updates.setup(..)` | Looks earlier or more often, may start a ready release when the user comes back, and sets `ready_wait` |
+| `Updates.ready()` | Tells the engine that a new release finished its startup work and is ready to stay |
 | `Updates.channel()`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined, and joining or leaving one |
 | `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
 
 | Decision | Reason |
 |---|---|
-| `setup` takes `after` from 0 to 3 s and `every` from 1 to 30 minutes, once for each start. Any other time becomes the nearest of these | A release that is broken or stolen can't keep its own repair away |
+| `setup` takes `after` from 0 to 3 s, `every` from 1 to 30 minutes, and `ready_wait` from 1 to 30 s, once for each start. Any other time becomes the nearest of these | A release that is broken or stolen can't keep its own repair away or hold back `saved` for ever |
+| An app that doesn't use `Updates.ready()` promotes on the first painted screen as before; one that uses it holds `saved` until `Updates.ready()` or `ready_wait` (15 s by default) | Apps with async startup can delay "this release works" without slowing apps that don't need it. If `ready_wait` runs out with no script bug, the release passes so offline phones don't undo a good update; any script bug while waiting fails the try at once |
 | A look of native code never waits because a script has just looked | The same |
 | **The server hears a script at most once a minute.** Until then `check` gives what came of the last look. That also counts after a start anew | A loop in a script would ask all the time |
 | After `.Offline` it's five seconds | Nobody was asked, and the user may have a connection by now |

@@ -1050,7 +1050,7 @@ Structured in four phases so at most **two people** work in parallel without tou
 
 After phase 4 come `C`, `A`, `B` and `D`, in that order.
 
-- [ ] 1. Crashes told apart, and a rollback after the first 10 seconds
+- [x] 1. Crashes told apart, and a rollback after the first 10 seconds
 - [ ] 2. Packed files that lie ready, and an answer that nothing changed
 - [ ] 3. Back to the version in the app, and a way back signed in advance
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`

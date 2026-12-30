@@ -76,5 +76,6 @@ view Update() {
 - `Updates.restart()` keeps what is `saved`, and `state` begins anew. The last picture stays until the new version has its first.
 - `Updates.check()` looks now, and gives `.Nothing`, `.Ready(weight, note)` or `.Failed(why)`. The server is asked at most once a minute, also in a loop.
 - `Updates.setup(UpdateSetup { every: 10m, on_leave: true })` in `main` looks more often, and starts a ready update when the user comes back to the app. A form that was half full is empty then, so leave `on_leave` out of an app with long ones.
+- `Updates.ready()` holds back "this new release works" (and what it saves) after the first screen until startup work finishes, up to `ready_wait` in `UpdateSetup` (15s by default, 1s to 30s). A script bug while waiting fails the update at once; if time runs out without a bug, the release stays so offline starts still work. Apps that don't call `Updates.ready()` pay nothing for it.
 - The phone goes on looking whatever the script does.
 - In a test there is no update: `answer(Updates.check, .Failed(.Offline))` and `happen(Updates.changed, .Ready(.Urgent, "Fixes sign-in"))` make one. `Updates.restart()` never goes on there, as on a phone. `answer(Updates.restart, nil)` lets it.

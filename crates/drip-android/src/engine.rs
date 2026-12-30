@@ -350,6 +350,15 @@ pub fn run<P: Plugins + 'static>(
         dev_lines.as_deref(),
         phone,
     );
+    if let Some(release) = &mut release {
+        release.set_waits_ready(app.uses_updates_ready());
+        if let Some(wait) = app.ready_wait() {
+            release.set_ready_wait(wait);
+        }
+        if app.updates_ready() {
+            release.mark_ready();
+        }
+    }
     let outside = inbox.clone();
     let config = workers::Config {
         begins: crate::priority::in_background,
@@ -410,7 +419,7 @@ pub fn run<P: Plugins + 'static>(
                             }
                             let leaves = news == News::Background;
                             if let (News::Drawn, Some(release)) = (&news, &mut release) {
-                                release.drawn();
+                                release.drawn(began.elapsed());
                             }
                             if news == News::Leaves && screen {
                                 (screen, left) = (false, true);
@@ -468,8 +477,21 @@ pub fn run<P: Plugins + 'static>(
                 }
             }
             if let Some(release) = &mut release {
+                if let Some(wait) = app.ready_wait() {
+                    release.set_ready_wait(wait);
+                }
+                if app.updates_ready() {
+                    release.mark_ready();
+                }
                 if app.shows_something() {
                     release.given(&mut |it| phone.say(it));
+                }
+                if release.waiting_for_ready()
+                    && let Some(bug) = app.bug()
+                {
+                    return Err(format!(
+                        "the release had a bug before Updates.ready(): {bug}"
+                    ));
                 }
                 if let Some(gone) = release.works(began.elapsed(), &mut |it| phone.say(it)) {
                     app.stays(gone);

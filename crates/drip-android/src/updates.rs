@@ -16,6 +16,10 @@ use std::time::Duration;
 
 /// An app that has run for so long didn't crash at its start.
 const WELL: Duration = Duration::from_secs(10);
+/// Default and bounds for how long a new release waits for `Updates.ready()` after its first screen.
+const READY_WAIT_DEFAULT: Duration = Duration::from_secs(15);
+const READY_WAIT_MIN: Duration = Duration::from_secs(1);
+const READY_WAIT_MAX: Duration = Duration::from_secs(30);
 /// After an error of the disk it's tried again so much later, and after a look at what the download is doing.
 const AGAIN: Duration = Duration::from_secs(1);
 const BUSY: Duration = Duration::from_millis(100);
@@ -66,6 +70,13 @@ pub struct Running {
     well: bool,
     /// When something that went wrong is tried again.
     again: Duration,
+    /// Whether the running module calls `Updates.ready()`.
+    waits_ready: bool,
+    /// Whether `Updates.ready()` was called in this run.
+    ready_called: bool,
+    /// Maximum wait after first paint before promoting a release that uses `Updates.ready()`.
+    ready_wait: Duration,
+    ready_wait_set: bool,
     trouble: String,
 }
 
@@ -75,7 +86,11 @@ enum Step {
     Nothing,
     /// The renderer has it.
     Given,
-    /// The user sees it.
+    /// First screen is painted; holding `saved` until `Updates.ready()` or `ready_wait` elapses.
+    DrawnWait {
+        since: Duration,
+    },
+    /// The user sees it (and `Updates.ready()` arrived or elapsed, if used).
     Drawn,
     /// And it's on the disk that the release is good.
     Good,
@@ -153,6 +168,10 @@ impl Running {
             opened: screen.then_some(Duration::ZERO),
             well: false,
             again: Duration::ZERO,
+            waits_ready: false,
+            ready_called: false,
+            ready_wait: READY_WAIT_DEFAULT,
+            ready_wait_set: false,
             trouble: String::new(),
         };
         running.tell(say);
@@ -211,14 +230,50 @@ impl Running {
         }
     }
 
-    pub fn drawn(&mut self) {
-        if self.step == Step::Given {
+    /// Tells whether the loaded module calls `Updates.ready()`.
+    pub fn set_waits_ready(&mut self, waits: bool) {
+        self.waits_ready = waits;
+    }
+
+    /// Sets `ready_wait` from the first `Updates.setup(..)` call, clamped to 1..=30 seconds.
+    pub fn set_ready_wait(&mut self, wait: Duration) {
+        if !self.ready_wait_set {
+            self.ready_wait_set = true;
+            self.ready_wait = wait.clamp(READY_WAIT_MIN, READY_WAIT_MAX);
+        }
+    }
+
+    /// Records that the script called `Updates.ready()`.
+    pub fn mark_ready(&mut self) {
+        self.ready_called = true;
+        if matches!(self.step, Step::DrawnWait { .. }) {
             self.step = Step::Drawn;
+        }
+    }
+
+    /// Whether a new release is currently waiting for `Updates.ready()` after its first screen.
+    pub fn waiting_for_ready(&self) -> bool {
+        matches!(self.step, Step::DrawnWait { .. })
+    }
+
+    pub fn drawn(&mut self, now: Duration) {
+        if self.step == Step::Given {
+            if self.is_new && self.waits_ready && !self.ready_called {
+                self.step = Step::DrawnWait { since: now };
+            } else {
+                self.step = Step::Drawn;
+            }
         }
     }
 
     /// Does what is due, `now` after the start. When the release has become good, this gives the saved values that may leave the phone.
     pub fn works(&mut self, now: Duration, say: &mut dyn FnMut(&Say)) -> Option<BTreeSet<String>> {
+        if let Step::DrawnWait { since } = self.step
+            && now >= since + self.ready_wait
+        {
+            // Promote on timeout when no script bug occurred so offline use does not roll back a working release.
+            self.step = Step::Drawn;
+        }
         let is_well = now >= self.opened? + WELL && !self.well;
         if now < self.again || self.step != Step::Drawn && !is_well {
             return None;
@@ -262,12 +317,18 @@ impl Running {
     /// How long nothing is due. `None` is for ever.
     pub fn rests(&self, now: Duration) -> Option<Duration> {
         let opened = self.opened?;
-        let due = if self.step == Step::Drawn {
-            self.again
-        } else if !self.well {
-            self.again.max(opened + WELL)
-        } else {
-            return None;
+        let due = match self.step {
+            Step::Drawn => self.again,
+            Step::DrawnWait { since } => {
+                let wait_due = since + self.ready_wait;
+                if !self.well {
+                    wait_due.min(self.again.max(opened + WELL))
+                } else {
+                    wait_due
+                }
+            }
+            _ if !self.well => self.again.max(opened + WELL),
+            _ => return None,
         };
         Some(due.saturating_sub(now))
     }
@@ -1643,5 +1704,142 @@ mod tests {
         let (ended, test) = place.starts(&app, true, first, |_, _| {});
         assert_eq!((ended, test.troubles), (Ok(()), vec![]));
         place.shows(&app, "one 9");
+    }
+
+    #[test]
+    fn updates_ready_holds_saved_until_called() {
+        let place = Place::new("ready-holds");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let waits_ready = r#"
+            saved visits = 0
+            on App.active { Updates.ready() }
+            screen Home() { text("two {visits}") }
+            fn main() { visits += 10  open(Home()) }
+        "#;
+        assert_eq!(place.brings_ready(&release(2, waits_ready)).number, 2);
+
+        // First run: first screen paints, but `Updates.ready()` is never called before closing.
+        // Release stays on trial and held `saved` writes do not touch disk.
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "two 10");
+            assert!(screens.recv_timeout(Duration::from_millis(250)).is_err());
+        });
+        assert_eq!((ended, test.releases), (Ok(()), vec![(2, true)]));
+
+        // Second run: previous write was discarded (`visits` starts at 0 again -> "two 10").
+        // Calling `Updates.ready()` promotes release 2 immediately and releases `saved`.
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "two 10");
+            assert!(screens.recv_timeout(Duration::from_millis(200)).is_err());
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "good");
+        });
+        assert_eq!(
+            (ended, test.releases),
+            (Ok(()), vec![(2, true), (2, false)])
+        );
+
+        // Third run: `visits = 10` persisted, and release 2 is already good so it does not wait.
+        place.shows(&app, "two 20");
+    }
+
+    #[test]
+    fn updates_ready_timeout_promotes_without_bug_and_fails_with_bug() {
+        let place = Place::new("ready-timeout");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+
+        // Clamps `ready_wait` below 1s up to 1s, ignores a second `Updates.setup` call, and
+        // promotes cleanly after `ready_wait` when no script bug occurred.
+        let timeout_release = r#"
+            saved visits = 0
+            on App.background { Updates.ready() }
+            screen Home() { text("two {visits}") }
+            fn main() {
+              Updates.setup(UpdateSetup { ready_wait: 10ms })
+              Updates.setup(UpdateSetup { ready_wait: 30s })
+              visits += 10
+              open(Home())
+            }
+        "#;
+        assert_eq!(place.brings_ready(&release(2, timeout_release)).number, 2);
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "two 10");
+            // 10ms was clamped to 1s, so it must still be holding at 400ms.
+            assert!(screens.recv_timeout(Duration::from_millis(400)).is_err());
+            // Second `setup(30s)` was ignored, so it promotes once 1s elapses.
+            let promoted = screens
+                .recv_timeout(Duration::from_secs(3))
+                .expect("release should promote after clamped 1s ready_wait");
+            assert_eq!(promoted, "good");
+        });
+        assert_eq!(
+            (ended, test.releases),
+            (Ok(()), vec![(2, true), (2, false)])
+        );
+        place.shows(&app, "two 20");
+
+        // Upper clamp check: values above 30s clamp to 30s.
+        let mut running = Running {
+            updates: find(&place.releases()),
+            number: 2,
+            made_for: String::new(),
+            is_new: true,
+            undone: vec![],
+            step: Step::Nothing,
+            opened: Some(Duration::ZERO),
+            well: true,
+            again: Duration::ZERO,
+            waits_ready: true,
+            ready_called: false,
+            ready_wait: READY_WAIT_DEFAULT,
+            ready_wait_set: false,
+            trouble: String::new(),
+        };
+        running.set_ready_wait(Duration::from_secs(999));
+        running.set_ready_wait(Duration::from_secs(2));
+        running.step = Step::Given;
+        running.drawn(Duration::ZERO);
+        assert_eq!(running.rests(Duration::ZERO), Some(READY_WAIT_MAX));
+
+        // Hostile: a release that calls `Updates.ready()` in another path but hits a script bug
+        // while waiting fails immediately instead of waiting out `ready_wait`, and rolls back
+        // after two tries.
+        let buggy_release = r#"
+            saved visits = 0
+            on App.background { Updates.ready() }
+            on App.active {
+              let items = [1]
+              visits += items[5]
+            }
+            screen Home() { text("three {visits}") }
+            fn main() {
+              Updates.setup(UpdateSetup { ready_wait: 30s })
+              open(Home())
+            }
+        "#;
+        assert_eq!(place.brings_ready(&release(3, buggy_release)).number, 3);
+        for _ in 0..2 {
+            let (ended, test) = place.runs(&app, true, |inbox, screens| {
+                sees(screens, "three 20");
+                inbox.send(Came::News(vec![2]));
+                // Engine stops on its own with an error without waiting 30s.
+                assert_eq!(
+                    screens.recv_timeout(Duration::from_secs(5)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+                );
+            });
+            let why = ended.expect_err("bug before Updates.ready() must fail immediately");
+            assert!(why.contains("Updates.ready()"), "{why}");
+            assert_eq!(test.releases, vec![(3, true)]);
+        }
+        // After two failed tries, release 3 is undone and release 2 runs again.
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "two 30");
+            sees(screens, "good");
+        });
+        assert_eq!(ended, Ok(()));
+        assert!(!test.releases.is_empty() && test.releases.iter().all(|&it| it == (2, false)));
     }
 }

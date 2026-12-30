@@ -176,6 +176,12 @@ pub struct App {
     pub done: bool,
     /// The calls of `Updates.restart()` that wait. One counts also when it's cancelled, as when a loading screen took the place of the one that asked.
     restarts: Vec<u64>,
+    /// Whether the module calls `Updates.ready()` anywhere.
+    uses_updates_ready: bool,
+    /// Whether the script has called `Updates.ready()` in this run.
+    updates_ready: bool,
+    /// Clamped `ready_wait` from the first `Updates.setup(..)` call, if any.
+    ready_wait: Option<Duration>,
     #[cfg(any(test, feature = "edits"))]
     slow: SlowWatch,
 }
@@ -322,6 +328,10 @@ impl App {
             saved.reads.get_or_insert_with(Reads::default);
         }
         let hears = Hears::new(&module);
+        let uses_updates_ready = module
+            .effects
+            .iter()
+            .any(|it| without_hosts(&it.name).0 == "Updates.ready");
         let main = module.starts.first().map(|it| it.name.clone());
         let works = workers::module(&module).map(|it| (0, it));
         let mut said = Said::default();
@@ -377,6 +387,9 @@ impl App {
             untidy: true,
             done: false,
             restarts: Vec::new(),
+            uses_updates_ready,
+            updates_ready: false,
+            ready_wait: None,
             #[cfg(any(test, feature = "edits"))]
             slow,
         };
@@ -390,6 +403,26 @@ impl App {
         app.slow.finish_startup(&mut app.live, phone);
         app.note(None);
         app
+    }
+
+    /// Whether the module calls `Updates.ready()`.
+    pub fn uses_updates_ready(&self) -> bool {
+        self.uses_updates_ready
+    }
+
+    /// Whether the script has called `Updates.ready()` in this run.
+    pub fn updates_ready(&self) -> bool {
+        self.updates_ready
+    }
+
+    /// The `ready_wait` duration from the first `Updates.setup(..)` call, clamped to 1..=30 seconds.
+    pub fn ready_wait(&self) -> Option<Duration> {
+        self.ready_wait
+    }
+
+    /// The last script bug in this run, if any.
+    pub fn bug(&self) -> Option<&str> {
+        self.bug.as_deref()
     }
 
     /// Whether the script asked for the ready release.
@@ -1000,6 +1033,17 @@ impl App {
                 phone.say(&Say::Trouble(&format!("`{RECORD}` can't do that: {why}")));
             }
             return;
+        }
+        if effect == "Updates.ready" {
+            self.updates_ready = true;
+            return;
+        }
+        if effect == "Updates.setup"
+            && self.ready_wait.is_none()
+            && let [Value::Record(fields)] = inputs
+            && let Some(Value::Int(ms)) = fields.get(3)
+        {
+            self.ready_wait = Some(Duration::from_millis((*ms).clamp(1_000, 30_000) as u64));
         }
         let own = self.plugins.as_mut();
         if !own.is_some_and(|it| it.plugins.asked(0, effect, inputs)) {
