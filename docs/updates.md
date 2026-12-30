@@ -150,8 +150,7 @@ to a hard time limit.
 ## 2. Files that are packed already, and `ETag` / `If-None-Match` (304)
 
 **For somebody who makes an app.** Static buckets and CDNs without `drip-server` in front serve gzipped modules (~3× smaller) while keeping range
-resume working on cut downloads. Unchanged polls for `.list`, `.next` and `switches` return `304 Not Modified` with zero body bytes, zero list
-parsing and zero ECDSA signature checks.
+resume working on cut downloads. An unchanged `.list` is answered with `304 Not Modified`: no bytes, nothing to read, and no signature to check.
 
 ### What is there today
 
@@ -179,25 +178,24 @@ parsing and zero ECDSA signature checks.
     `from > 0` (resumed download), it asks only for plain `files/<sha256>` with `Range: bytes=<from>-`.
   - Unpacking `.gz` streams through `GZIPInputStream` capped strictly at `want.most` (`file.size`) bytes, then verified by SHA-256 of the plain bytes.
 - **`ETag` and `If-None-Match` (304):**
-  - Server (`http.rs`, `lib.rs`): on `200` for `.list`, `.next` and `/<app>/switches`, emit `ETag: "<sha256-of-body>"` (quoted 64-hex). Parse
+  - Server (`http.rs`, `lib.rs`): on `200` for `.list`, emit `ETag: "<sha256-of-body>"` (quoted 64-hex). Parse
     `If-None-Match` in `http.rs::parse` (max 256 bytes, reject duplicate header or control chars). Compare after stripping optional `W/` prefix; if
     equal, reply `HTTP/1.1 304 Not Modified\r\nETag: "..."\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n` with empty body.
   - Phone cache file `releases/etags` (beside `state`, added to `needed` in `store.rs:597` `remove_litter()`):
-    - Magic `DETG` (4 B), `version: u8 = 1`, `context_hash: [u8; 32]` (SHA-256 of `(running_id, ready_id, key.turn, facts_lines)`), `count: u8`
+    - Magic `DETG` (4 B), `version: u8 = 1`, `context_hash: [u8; 32]` (SHA-256 of `(running_id, ready_id, key.turn)`), `count: u8`
       (<= 8), entries: `path_len: u16`, `path`, `etag_len: u8` (1..=128), `etag` (32 or 64 hex letters), trailing `sha256` (32 B).
-    - **Rule:** store an `ETag` for a `.list` or `.next` path **only** when that response reached a settled no-download decision (`Here`, `Older`,
-      `Failed`, or excluded by rule/share) and `coming` is `None`. Never store an `ETag` for a release whose download broke off mid-file.
-    - Whenever `context_hash` changes (language, group, new release installed/ready/failed, new APK, new key turn), drop stale entries automatically.
+    - **Rule:** store an `ETag` for a `.list` **only** when its signature is right and the answer was `Here`: the phone runs this release, or has it
+      ready for the next start. That is the usual case. Not after `Older`, because a server could give each phone another old release to know it by.
+      Never for a release whose download broke off.
+    - Whenever `context_hash` changes (new release installed/ready/failed, new APK, new key turn), drop stale entries automatically.
   - `Want` (`download.rs:51`) gains `etag: Option<String>`. `Server.kt` sends `If-None-Match: <etag>` when present, captures response `ETag` on `200`,
     and reports `unchanged` on `304` (`Updates.came(place, look, status: Int, etag: ByteBuffer)` where `status` is `0 = Missing`, `1 = Body`,
     `2 = Unchanged`). On `Unchanged`, `Download::unchanged()` pops that `Place` without parsing or calling `verify`.
-  - `SwitchesAnswer.kt` keeps `noBackupFilesDir/switches.etag` (written atomically only after `readSwitches` succeeds), sends `If-None-Match`, and on
-    `304` advances `next = elapsedRealtime() + pause` without parsing or firing `events.changed`.
 
 ### Order of checks on the phone, and power loss
 
 1. `Download::new` loads `releases/etags`; if `context_hash` mismatches or file is corrupt, treats it as empty.
-2. For each list `Place`, attaches cached `etag` (if any) to `Want`.
+2. For each `.list`, attaches cached `etag` (if any) to `Want`.
 3. `Server.kt` sends `GET` with `If-None-Match`.
    - `304`: calls `Download::unchanged()` -> pops `Place`, zero list parse, zero ECDSA verify, moves to next `Place`.
    - `200`: streams bytes (capped at `most`), passes response `ETag` to `Download::ended()`, which verifies ECDSA + checks list, and only records
@@ -212,11 +210,14 @@ parsing and zero ECDSA signature checks.
 
 - **Zip bomb / double-gzip on `.gz`:** `Server.kt` caps unpacked reads at `want.most` (`file.size` from the signed `List`) and refuses
   `Content-Encoding: gzip` on a `.gz` URL. Plain bytes must match the signed SHA-256.
-- **No `ETag` of the server's own choosing.** It would be a cookie: a server could give each phone another one and know it again. So the phone only
-  keeps an `ETag` that is the SHA-256 or the MD5 of the bytes that came with it, without a `W/` or quotes. `drip-server` sends the first, S3 and R2
-  send
-  the second for a file that was put there in one piece. `Server.kt` works both out with `MessageDigest`. Any other `ETag` is dropped, and the next
-  look fetches the list again. A test sends one of another form and looks that nothing of it comes back (hostile).
+- **An `ETag` must not become a cookie.** A server could give each phone something of its own and know the phone again by what it sends back.
+  Two rules stop that. A test for each sends such an answer and looks that nothing of it goes out again (hostile).
+  - The phone keeps an `ETag` only when it is the SHA-256 or the MD5 of the bytes that came with it. `drip-server` sends the first, S3 and R2 send
+    the second for a file that was put there in one piece. `Server.kt` works both out with `MessageDigest`. Any other is dropped.
+  - Only for `.list`, and only after its signature was checked. All of its bytes are signed, so a server can't make one for a single phone (a second
+    valid signature can be made from the first one, which tells two groups apart and no more). What
+    stands before the list in `.next` isn't signed, and neither are the switches: a server could change a word there for each phone, and the hash
+    would give it away. So those two are always fetched whole. Both are small, and `.next` is only there while a release goes out in steps.
 - **What is replaced:** `crates/drip-server/src/pack.rs` RAM cache is replaced by pre-packed `.gz` in the store; `Updates.came(.., there: Boolean)`
   is replaced by `came(.., status: Int, etag: ByteBuffer)`.
 - **`model/` and `drip-code`:** untouched.
@@ -225,24 +226,26 @@ parsing and zero ECDSA signature checks.
 
 - `crates/drip-engine/src/release/download.rs`:
   - `unchanged_304_skips_parse_and_verify`
-  - `facts_change_invalidates_cached_next_etag`
+  - `an_etag_that_is_no_hash_of_the_list_is_never_sent_back` (hostile)
+  - `next_never_keeps_an_etag` (hostile)
+  - `another_release_or_key_drops_the_etag`
   - `interrupted_file_download_does_not_cache_list_etag`
   - `gz_file_falls_back_to_plain_on_404_and_resumes_plain`
   - `gzip_bomb_stops_at_signed_file_size` (hostile)
 - `crates/drip-server/src/tests.rs`:
-  - `etag_and_if_none_match_return_304_for_list_next_and_switches`
+  - `etag_and_if_none_match_return_304_for_a_list_only`
   - `malformed_or_duplicate_if_none_match_is_refused` (hostile)
   - `put_writes_prepacked_gz_with_immutable_cache_in_bucket`
 - `android/test/UpdateTests.kt`:
-  - `updates: 304 skips signature check and switches 304 skips reload`
+  - `updates: 304 skips the signature check`
   - `updates: static bucket serves prepacked gz and resumes plain`
 
 ### Cost and dependencies
 
-- **Cost:** ~1 KB DEX (`Server.kt`, `Updates.kt`, `SwitchesAnswer.kt`), ~2 KB `libdrip.so`; 0 ms added at cold start (saves ~1–3 ms ECDSA + radio
+- **Cost:** ~1 KB DEX (`Server.kt`, `Updates.kt`), ~2 KB `libdrip.so`; 0 ms added at cold start (saves ~1–3 ms ECDSA + radio
   bytes on every unchanged poll); ~220 lines Rust, ~90 lines Kotlin; store grows by ~30% for `.gz` sidecars.
-- **Depends on:** nothing (coordinates with item 6 to include `group` in `context_hash`). Touches `drip-engine/src/release/download.rs`,
-  `drip-server/src/{http,pack,bucket,lib}.rs`, `drip/src/release.rs`, `android/engine/{Server,Updates}.kt`, `plugins/switches_android/`.
+- **Depends on:** nothing. Touches `drip-engine/src/release/download.rs`,
+  `drip-server/src/{http,pack,bucket,lib}.rs`, `drip/src/release.rs`, `android/engine/{Server,Updates}.kt`.
 
 ### Doubts
 
@@ -651,7 +654,7 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
     `releases.channel`!).
   - Wire to Rust: `Channels.lines()` grows from 8 lines to **9 lines** (9th line is `group`); `updates::channels()` reads 9 lines; `Facts` gains
     `group: String`; `Fact::ALL` adds `Fact::Group` (`"group"`), matching exact lowercase string (supports multiple values: `group qa staff`).
-  - Changing group triggers a rate-limited look (sharing `last.changed` 1-minute cooldown with `join`) and clears cached `.next` ETags (item 2).
+  - Changing group triggers a rate-limited look (sharing `last.changed` 1-minute cooldown with `join`).
 
 ### Order of checks on the phone, and power loss
 
@@ -698,7 +701,7 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
 
 - **Cost:** ~1.5 KB DEX (`Channels.kt`, `Server.kt`, `Engine.kt`), ~1 KB `libdrip.so`; 0 ms at cold start; ~420 lines Rust (including ~160 lines QR
   encoder in `drip`), ~80 lines Kotlin, 0 new crates.
-- **Depends on:** item 2 (if ETags are built, `group` goes into `context_hash`); item 3 (optional: attaching a pre-signed revert `R_N` lets expired
+- **Depends on:** item 3 (optional: attaching a pre-signed revert `R_N` lets expired
   previews pull testers back to `main` immediately). Touches `drip-engine/src/release/rule*`, `drip-android/src/updates.rs`, `android/engine/`,
   `drip-server/src/{state,keeper,lib,counts,dashboard,words}.rs`, `drip/src/{cli,channel,qr}.rs`.
 
@@ -1024,8 +1027,8 @@ Structured in four phases so at most **two people** work in parallel without tou
 - **Phase 2 (`DREL` v4 lands once, then server/transport in parallel):**
   - *Track A — Item 3 (`--to-app` and pre-signed revert):* `drip-engine/release/{list,store}.rs`, `drip-release/{back,slip}.rs`, `drip/rollback.rs`,
     `drip-server/{state,guard,dashboard}.rs`.
-  - *Track B — Item 2 (pre-packed `.gz` and `ETag`/`304`):* `drip-server/{http,pack,bucket,lib}.rs`, `android/engine/Server.kt`,
-    `switches_android/`. (Coordinate the small `download.rs` + `Updates.kt` handoff once Track A finishes `DREL` v4.)
+  - *Track B — Item 2 (pre-packed `.gz` and `ETag`/`304`):* `drip-server/{http,pack,bucket,lib}.rs`, `android/engine/Server.kt`.
+    (Coordinate the small `download.rs` + `Updates.kt` handoff once Track A finishes `DREL` v4.)
 - **Phase 3 (disjoint tracks):**
   - *Track A — Item 6 (`preview/<name> --ttl`, `drip preview` + QR, local `group`):* `rule.rs`, `Channels.kt`,
     `drip-server/{state,keeper,words}.rs`, `drip/src/{cli,channel,qr}.rs`.
