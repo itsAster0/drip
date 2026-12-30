@@ -1987,6 +1987,7 @@ impl Checker<'_> {
                             "takes",
                             "strokes",
                             "in_sight",
+                            "clipped",
                         ]
                         .contains(&&*self.decls[to].name))
                 {

@@ -1,7 +1,7 @@
 //! The changes from what the renderer has to what the tree says now, as `present` of docs/screen.md.
 
 use super::solve::{X, Y};
-use super::wire::{Limited, Look, Mistake, Says, Wire, put_short};
+use super::wire::{Limited, Look, Mistake, Outline, Says, Wire, put_short};
 use super::{
     Content, CrossShare, FAR, Id, KEYBOARD_MOTION, Kind, Measure, NOBODY, Paint, Tree, WINDOW, slot,
 };
@@ -44,6 +44,7 @@ pub(super) mod change {
     pub const EVENT: u8 = 34;
     pub const SELECT: u8 = 35;
     pub const CARRIES: u8 = 36;
+    pub const OUTLINE: u8 = 37;
     pub const EFFECTS: u8 = 38;
     pub const CAPTURE: u8 = 39;
 }
@@ -462,6 +463,13 @@ impl Tree {
             (count as u8).put(out);
             for effect in &paint.effects.now[..count] {
                 effect.put(out);
+            }
+        }
+        if paint.outline.take_changed() && !fresh || fresh && paint.outline.now.is_some() {
+            start(out, change::OUTLINE, id);
+            match &paint.outline.now {
+                Some(outline) => outline.put(out),
+                None => Outline::default().put(out),
             }
         }
         let node = &self.nodes[n];

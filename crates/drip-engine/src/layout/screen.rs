@@ -2,8 +2,8 @@
 
 use super::moves::{Along, Follow};
 use super::wire::{
-    Count, Effect, Input, Limited, Look, MOST_EFFECTS, Mistake, Motion, Paragraph, Reader, Says,
-    ShaderFill, ShaderUniform, Wire, get_short,
+    Count, Effect, Input, Limited, Look, MOST_EFFECTS, Mistake, Motion, Outline, Paragraph, Reader,
+    Says, ShaderFill, ShaderUniform, Wire, get_short,
 };
 use super::write::{VERSION, change};
 use super::{Content, FAR, Id, KEYBOARD_MOTION, MAX_DEPTH, Reach, WINDOW, hears};
@@ -48,6 +48,8 @@ pub struct Shown {
     pub slip_first: bool,
     /// Last programmatic cursor/selection sent to an input: `(run, from, to)`.
     pub selection: Option<(u32, i32, i32)>,
+    /// Clip path (and optional target path) for a box.
+    pub outline: Option<Outline>,
 }
 
 pub struct Screen {
@@ -536,6 +538,14 @@ impl Screen {
                 let (number, value) = (u32::get(r)?, f32::get_within(r, -FAR as f32, FAR as f32)?);
                 self.events.insert(number, value);
             }
+            change::OUTLINE => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window can't have an outline");
+                }
+                let node = self.node(r, &[1, 8])?;
+                let outline = Outline::get(r)?;
+                node.outline = (!outline.first.is_empty()).then_some(outline);
+            }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
             change::TAKES_BACK => self.takes_back = bool::get(r)?,
@@ -647,6 +657,7 @@ fn new_node(part: u8) -> Shown {
         slipped: false,
         slip_first: false,
         selection: None,
+        outline: None,
     }
 }
 

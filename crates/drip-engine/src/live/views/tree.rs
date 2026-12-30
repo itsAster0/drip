@@ -1435,6 +1435,13 @@ impl Views {
                 any |= child != NONE && self.sleep(tree, child);
                 continue;
             }
+            if means == Means::Clipped {
+                if let Some(clip) = self.clips[of as usize].as_mut() {
+                    clip.node = NONE;
+                    clip.stale = true;
+                }
+                continue;
+            }
             if means != Means::List {
                 continue;
             }
@@ -1802,6 +1809,30 @@ impl Views {
     /// Gives the renderer what follows a track, once every list is there.
     pub(super) fn send_trails(&mut self, tree: &mut Tree) {
         let mut trails = std::mem::take(&mut self.trails);
+        for item in &mut trails {
+            item.follows
+                .retain(|(_, follow)| follow.what != layout::Changes::Outline);
+        }
+        for clip in self.clips.iter().flatten() {
+            let Some((trail, follow)) = &clip.track else {
+                continue;
+            };
+            if clip.node == NONE
+                || tree.parent(clip.node).is_none()
+                || tree.scroll_axis(clip.node).is_some()
+            {
+                continue;
+            }
+            if let Some(existing) = trails.iter_mut().find(|it| it.node == clip.node) {
+                existing.follows.push((trail.clone(), follow.clone()));
+            } else {
+                trails.push(Trails {
+                    node: clip.node,
+                    view: clip.view,
+                    follows: vec![(trail.clone(), follow.clone())],
+                });
+            }
+        }
         for (trail, _) in trails.iter().flat_map(|it| &it.follows) {
             if let Trail::Event(name) = *trail {
                 self.number_event(name);

@@ -80,6 +80,7 @@ internal const val SLIP = 33
 internal const val EVENT = 34
 internal const val SELECT = 35
 internal const val CARRIES = 36
+internal const val OUTLINE = 37
 internal const val EFFECTS = 38
 internal const val CAPTURE = 39
 
@@ -362,6 +363,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             EVENT -> {
                 val event = i32()
                 changes += Change(kind, null, f32(-Follow.MOST, Follow.MOST, "the number of an event"), a = event)
+            }
+            OUTLINE -> {
+                val node = child()
+                if (!node.isBox) fail("a part ${node.part} can't have an outline", start + 1)
+                changes += Change(kind, node, outline())
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
             SHOW_COUNT -> {

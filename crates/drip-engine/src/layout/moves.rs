@@ -21,6 +21,8 @@ pub enum Changes {
     CutTop,
     /// Pixels hidden at the bottom edge.
     CutBottom,
+    /// How far an `outline` is on its way from the first path to the second, from 0 to 1.
+    Outline,
     /// Value of an effect in `effects`, by its 0-based index (`0..8`).
     Effect(u8),
 }
@@ -148,6 +150,7 @@ impl Wire for Follow {
             Changes::Turn => 4u8.put(out),
             Changes::CutTop => 5u8.put(out),
             Changes::CutBottom => 6u8.put(out),
+            Changes::Outline => 7u8.put(out),
             Changes::Effect(which) => {
                 8u8.put(out);
                 which.within(0, 7).put(out);
@@ -166,6 +169,7 @@ impl Wire for Follow {
             4 => Changes::Turn,
             5 => Changes::CutTop,
             6 => Changes::CutBottom,
+            7 => Changes::Outline,
             8 => Changes::Effect(u8::get_within(r, 0, 7)?),
             _ => return r.wrong(at, "an unknown value that follows"),
         };

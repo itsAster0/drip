@@ -988,9 +988,79 @@ pub struct Stop {
     pub color: Color,
 }
 
-/// The most stops in a canvas gradient, and the most intervals in a dash pattern.
+/// The most stops in a canvas gradient, the most intervals in a dash pattern, and the most steps in an outline path.
 pub const MOST_STOPS: usize = 32;
 pub const MOST_DASH: usize = 32;
+pub const MOST_OUTLINE_STEPS: usize = 50_000;
+
+/// Clip path (and optional target path for morphing) for a box, sent in change 37 (`outline`).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Outline {
+    /// Static morph position from 0 to 1 when no follow drives it.
+    pub at: f32,
+    pub first: Vec<Step>,
+    pub second: Vec<Step>,
+}
+
+fn put_steps(steps: &[Step], out: &mut Vec<u8>) {
+    (steps.len() as u32).put(out);
+    for step in steps {
+        step.put(out);
+    }
+}
+
+fn get_outline_steps(r: &mut Reader) -> Result<Vec<Step>, Mistake> {
+    let count_at = r.at;
+    let count = u32::get(r)? as usize;
+    if count > MOST_OUTLINE_STEPS {
+        return r.wrong(count_at, "too many steps in an outline");
+    }
+    let mut steps = Vec::with_capacity(count.min(256));
+    for _ in 0..count {
+        let step_at = r.at;
+        let step = match u8::get(r)? {
+            0 => Step::Move([
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+            ]),
+            1 => Step::Line([
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+            ]),
+            2 => Step::Curve([
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+                f32::get_within(r, -100_000.0, 100_000.0)?,
+            ]),
+            3 => Step::Close,
+            _ => return r.wrong(step_at, "an unknown step of a path"),
+        };
+        steps.push(step);
+    }
+    Ok(steps)
+}
+
+impl Wire for Outline {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.at.within(0.0, 1.0).put(out);
+        put_steps(&self.first, out);
+        put_steps(&self.second, out);
+    }
+
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let start = r.at;
+        let at = f32::get_within(r, 0.0, 1.0)?;
+        let first = get_outline_steps(r)?;
+        let second = get_outline_steps(r)?;
+        if first.is_empty() && !second.is_empty() {
+            return r.wrong(start, "an outline needs a first path before a second");
+        }
+        Ok(Outline { at, first, second })
+    }
+}
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum Gradient {

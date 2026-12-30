@@ -256,4 +256,65 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         press("Toggle width")
         until("sized returns to full width") { sizeTextHere() == fullLabel }
     },
+    "sizes: clipped cuts drawing and touches by path and morphs between shapes" to {
+        press("Clipped")
+        until("clipped screen") { showing("Diamond") != null && showing("Morphed") != null }
+        val (diamondBox, morphBox, diamondRect, morphRect) = main {
+            val diamond = showing("Diamond")!!.parent as BoxPart
+            val morph = showing("Morphed")!!.parent as BoxPart
+            val dPlace = IntArray(2).also(diamond::getLocationInWindow)
+            val mPlace = IntArray(2).also(morph::getLocationInWindow)
+            check(diamond.isHardwareAccelerated) { "clipped box should stay hardware accelerated" }
+            same(View.LAYER_TYPE_NONE, diamond.layerType, "clipped box must not fall back to a software layer")
+            listOf(
+                diamond,
+                morph,
+                listOf(dPlace[0], dPlace[1], diamond.width, diamond.height),
+                listOf(mPlace[0], mPlace[1], morph.width, morph.height),
+            )
+        }
+        @Suppress("UNCHECKED_CAST")
+        val dBounds = diamondRect as List<Int>
+        @Suppress("UNCHECKED_CAST")
+        val mBounds = morphRect as List<Int>
+        val (dx, dy, dw, dh) = dBounds
+        val (mx, my, mw, mh) = mBounds
+
+        // Visual clip: corner of the diamond box shows blue background, center shows red fill.
+        val firstShot = pixels()
+        val cornerPixel = firstShot.getPixel(dx + 8, dy + 8)
+        val centerPixel = firstShot.getPixel(dx + dw / 2, dy + dh / 2)
+        val redOf = { colour: Int -> (colour shr 16) and 0xFF }
+        val blueOf = { colour: Int -> colour and 0xFF }
+        val greenOf = { colour: Int -> (colour shr 8) and 0xFF }
+        check(blueOf(cornerPixel) > redOf(cornerPixel) + 80) {
+            "expected blue background outside diamond clip at corner, got #${Integer.toHexString(cornerPixel)}"
+        }
+        check(redOf(centerPixel) > blueOf(centerPixel) + 80) {
+            "expected red fill inside diamond clip at center, got #${Integer.toHexString(centerPixel)}"
+        }
+
+        // Touch clip: tapping outside the diamond misses; tapping inside increments hits.
+        tap(dx + 8, dy + 8)
+        settle()
+        same(true, main { showing("hits=0") != null }, "tap outside diamond clip must not hit")
+        tap(dx + dw / 2, dy + dh / 2)
+        until("tap inside diamond hits") { showing("hits=1") != null }
+
+        // Morphing between triangle (3 lines) and square (4 lines) via PathMeasure:
+        // At at=0 (triangle), top-left corner is clipped (blue); at at=1 (square), top-left corner is green.
+        val morphCornerBefore = firstShot.getPixel(mx + 12, my + 12)
+        check(blueOf(morphCornerBefore) > greenOf(morphCornerBefore) + 40) {
+            "expected blue background outside triangle at morph=0, got #${Integer.toHexString(morphCornerBefore)}"
+        }
+        press("Morph")
+        settle()
+        val secondShot = pixels()
+        val morphCornerAfter = secondShot.getPixel(mx + 12, my + 12)
+        check(greenOf(morphCornerAfter) > blueOf(morphCornerAfter) + 40) {
+            "expected green fill inside square at morph=1, got #${Integer.toHexString(morphCornerAfter)}"
+        }
+        // Keep references used.
+        check(diamondBox !== morphBox)
+    },
 )

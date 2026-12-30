@@ -56,6 +56,7 @@ internal class Follow(
         const val TURN = 4
         const val CUT_TOP = 5
         const val CUT_BOTTOM = 6
+        const val OUTLINE = 7
         const val EFFECT = 8
 
         const val TIME = 0
@@ -76,7 +77,7 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
     val whatAt = at
     val what = u8()
     val index = when {
-        what in Follow.OPACITY..Follow.CUT_BOTTOM -> 0
+        what in Follow.OPACITY..Follow.OUTLINE -> 0
         what == Follow.EFFECT -> u8(7, "an effect index")
         else -> fail("a value that follows can't be $what", whatAt)
     }

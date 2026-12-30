@@ -1,3 +1,33 @@
+fn diamond_path(width: num, height: num) -> [PathStep] {
+  [.Move(width / 2, 0), .Line(width, height / 2), .Line(width / 2, height), .Line(0, height / 2), .Close]
+}
+
+fn triangle_path(width: num, height: num) -> [PathStep] {
+  [.Move(width / 2, 0), .Line(width, height), .Line(0, height), .Close]
+}
+
+fn square_path(width: num, height: num) -> [PathStep] {
+  [.Move(0, 0), .Line(width, 0), .Line(width, height), .Line(0, height), .Close]
+}
+
+screen ClippedScreen() {
+  state hits = 0
+  state open_shape = false
+  column(width: .fill, height: .fill, fill: #1D4ED8, pad: 16, gap: 16) {
+    text("hits={hits}")
+    box(width: 180, height: 180, fill: #EF4444) {
+      clipped(by: diamond_path)
+      tap { hits += 1 }
+      text("Diamond")
+    }
+    button("Morph") { open_shape = !open_shape }
+    box(width: 160, height: 160, fill: #22C55E) {
+      clipped(by: triangle_path, to: square_path, at: if open_shape { 1 } else { 0 })
+      text("Morphed")
+    }
+  }
+}
+
 screen SizedScreen() {
   state narrow = false
   column(width: .fill, height: .fill, pad: 12, gap: 12) {
@@ -66,8 +96,11 @@ screen Home() {
       button("Edges") { go(EdgesScreen()) }
       button("Behind") { go(BehindScreen()) }
       button("InSight") { go(InSightScreen()) }
+    }
+    row(gap: 8) {
       button("Keyboard") { go(KeyboardScreen()) }
       button("Sized") { go(SizedScreen()) }
+      button("Clipped") { go(ClippedScreen()) }
     }
     box(width: .Least, fill: .card, pad: 8) {
       text("short superlongword")

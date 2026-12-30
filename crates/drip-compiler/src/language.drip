@@ -2706,6 +2706,16 @@ fn figures_steps(all: [Figure]) -> bool {
   }
   return total <= 50000
 }
+fn no_outline(width: num, height: num) -> [PathStep] { [] }
+fn outline_steps(steps: [PathStep]) -> bool { steps.len <= 50000 }
+/// Cuts the part around this line by a path, for the eye and for a finger.
+/// `by` gets the part's width and height in units whenever its size changes, never in a frame.
+/// With `to` and `at`, moves from `by` to `to` along `at` (from 0 to 1, a number or a track).
+pub view clipped(
+  by: (num, num) -> [PathStep]
+  to: (num, num) -> [PathStep] = no_outline
+  at: Moving = 0
+) { }
 /// Which vertical side of a point a label in `labels` lies on.
 pub enum Side { Above, Center, Below }
 /// Where one child of `labels` sits relative to `(x, y)` in units (from reading start and from top).

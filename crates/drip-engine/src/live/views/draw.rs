@@ -5,7 +5,7 @@ use super::list::Seek;
 use super::*;
 use crate::layout::{
     Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, Joining, LabelAnchor,
-    Look, Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop, StrokePoint, hears,
+    Look, Measure, Mistake, Outline, Placed, ScrollWay, Shape, Step, Stop, StrokePoint, hears,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -387,6 +387,9 @@ impl<I: Interpreter + Draws> Live<I> {
         } else if part.means == Means::Labels {
             self.views.labels[part.of as usize] = None;
             self.views.free_labels.push(part.of);
+        } else if part.means == Means::Clipped {
+            self.views.clips[part.of as usize] = None;
+            self.views.free_clips.push(part.of);
         } else if part.means == Means::View {
             self.drop_view(out, part.of);
         } else if part.means == Means::List {
@@ -1428,6 +1431,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.run_scroll_shows(out, tree, measure)?;
         self.keep_in_sight(tree);
         self.paint_canvases(out, tree);
+        self.paint_clips(out, tree);
         self.place_beside(out, tree, measure)?;
         self.lift_toast(out, tree, measure)
     }
@@ -2989,6 +2993,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Arranged => self.told_arranged(tree, v, at),
                 Means::Canvas => self.told_canvas(v, at),
                 Means::Labels => self.told_labels(tree, v, at),
+                Means::Clipped => self.told_clipped(v, at),
                 _ => {}
             }
         }
@@ -3340,6 +3345,94 @@ impl<I: Interpreter + Draws> Live<I> {
         }
     }
 
+    fn told_clipped(&mut self, v: u32, at: usize) {
+        let part = self.views.view(v).parts[at];
+        let node = self.views.tapped(v, at);
+        let (line, version) = (part.line as usize, self.versions[0].number);
+        let tale = &self.views.view(v).tale;
+        let Some(by) = tale.held(line, told::clipped::BY) else {
+            return;
+        };
+        let to = tale.held(line, told::clipped::TO);
+        let start = tale.start(line, told::clipped::START).unwrap_or(0);
+        let (at_value, track) = if tale.int(line, told::clipped::AT_CASE) == 1 {
+            let mut nums = tale.nums(line, told::clipped::AT_TRACK);
+            let parsed = super::super::looks::Track::read(&mut nums).map(|track| {
+                let points = if track.points.is_empty() {
+                    vec![[0.0, 0.0], [1.0, 1.0]]
+                } else {
+                    track.points
+                };
+                let follow = Follow {
+                    what: Changes::Outline,
+                    along: Along::Time(track.run),
+                    again: track.again,
+                    points,
+                };
+                (track.along, follow)
+            });
+            (0.0f32, parsed)
+        } else {
+            let raw = tale.num(line, told::clipped::AT_NUM) as f32;
+            let clamped = if raw.is_finite() {
+                raw.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (clamped, None)
+        };
+        if part.of == NONE {
+            let new = clipped::Clipped {
+                node,
+                view: v,
+                by,
+                to,
+                start,
+                version,
+                at: at_value,
+                track,
+                size: [0, 0],
+                unit: 0.0,
+                right_to_left: false,
+                stale: true,
+                reads: Vec::new(),
+            };
+            let of = put(&mut self.views.clips, &mut self.views.free_clips, new);
+            self.views.view_mut(v).parts[at].of = of;
+            return;
+        }
+        let (old_node, old_version, old_by, old_to, old_at) = {
+            let one = self.views.clips[part.of as usize]
+                .as_ref()
+                .expect("its part knows it");
+            (one.node, one.version, one.by, one.to, one.at)
+        };
+        let same_to = match (old_to, to) {
+            (None, None) => true,
+            (Some(a), Some(b)) => self.vm.alike(a, b),
+            _ => false,
+        };
+        let same = old_node == node
+            && old_version == version
+            && old_at == at_value
+            && self.vm.alike(old_by, by)
+            && same_to;
+        let one = self.views.clips[part.of as usize]
+            .as_mut()
+            .expect("its part knows it");
+        one.node = node;
+        one.by = by;
+        one.to = to;
+        one.at = at_value;
+        one.track = track;
+        if !same {
+            one.start = start;
+            one.version = version;
+            one.stale = true;
+            one.reads.clear();
+        }
+    }
+
     /// A `labels` was told. When its function says the same as before, nobody asks it again.
     fn told_labels(&mut self, tree: &mut Tree, v: u32, at: usize) {
         let part = self.views.view(v).parts[at];
@@ -3544,6 +3637,92 @@ impl<I: Interpreter + Draws> Live<I> {
                 });
             }
             let _ = tree.set_content(node, Content::Canvas(shapes));
+        }
+    }
+
+    /// Runs `clipped` path functions whose size or reads changed, never in a frame, and updates `Tree::set_outline`.
+    fn paint_clips(&mut self, out: &mut impl Outside, tree: &mut Tree) {
+        let unit = tree.unit().max(f32::MIN_POSITIVE);
+        let rtl = tree.right_to_left();
+        let mut old = std::mem::take(&mut self.views.clipped_nodes);
+        for at in 0..self.views.clips.len() {
+            let Some(one) = self.views.clips[at].as_ref() else {
+                continue;
+            };
+            let (node, view, by, to, start, version, at_value) = (
+                one.node,
+                one.view,
+                one.by,
+                one.to,
+                one.start,
+                one.version,
+                one.at,
+            );
+            if node == NONE || tree.parent(node).is_none() {
+                continue;
+            }
+            old.retain(|&id| id != node);
+            self.views.clipped_nodes.push(node);
+            let Some(size) = tree.drawn_size(node) else {
+                continue;
+            };
+            let needs =
+                one.stale || one.size != size || one.unit != unit || one.right_to_left != rtl;
+            if !needs {
+                continue;
+            }
+            if let Some(one) = self.views.clips[at].as_mut() {
+                (one.stale, one.size, one.unit, one.right_to_left) = (false, size, unit, rtl);
+            }
+            if size[0] <= 0 || size[1] <= 0 {
+                let _ = tree.set_outline(node, None);
+                continue;
+            }
+            let width = f64::from(size[0]) / f64::from(unit);
+            let height = f64::from(size[1]) / f64::from(unit);
+            let mut all_reads = Vec::new();
+            let mut run_path = |live: &mut Self, function: Held| -> Vec<Step> {
+                let was = std::mem::replace(&mut live.views.drawing, view);
+                let good = live.run_told_with(
+                    out,
+                    version,
+                    start,
+                    APP,
+                    &[function],
+                    vec![Value::Num(width), Value::Num(height)],
+                );
+                live.views.drawing = was;
+                let mut read = Vec::new();
+                live.views.reads.end(&mut read);
+                all_reads.extend(read);
+                let told = if good && live.views.told.len() > 0 {
+                    live.views.told.held(0, told::outline::STEPS)
+                } else {
+                    None
+                };
+                live.views.told.clear();
+                let copied = told.and_then(|held| live.vm.copied(held, &mut |_| {}));
+                copied
+                    .and_then(|value| clipped::decode_steps(&value, unit, size[0] as f32, rtl))
+                    .unwrap_or_default()
+            };
+            let first = run_path(self, by);
+            let second = match to {
+                Some(to) if !first.is_empty() => run_path(self, to),
+                _ => Vec::new(),
+            };
+            if let Some(one) = self.views.clips[at].as_mut() {
+                keep_reads(&mut all_reads, &mut one.reads);
+            }
+            let outline = (!first.is_empty()).then_some(Outline {
+                at: at_value,
+                first,
+                second,
+            });
+            let _ = tree.set_outline(node, outline);
+        }
+        for node in old {
+            let _ = tree.set_outline(node, None);
         }
     }
 

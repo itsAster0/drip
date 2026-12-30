@@ -2,6 +2,7 @@
 
 mod backs;
 mod capture;
+mod clipped;
 mod draw;
 mod kept;
 mod list;
@@ -16,6 +17,7 @@ use super::sources::Seen;
 use super::told::Tale;
 use super::way::{Step, Way};
 use crate::layout::{self, Content, Follow, Id, Places, Rest, Tree, WINDOW};
+use clipped::Clipped;
 use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::told::{self, above, action, button, hold, input, link, pages, swipe, tap, tap_at};
 use drip_code::views::Held;
@@ -253,6 +255,10 @@ enum Means {
     InSight,
     /// Builds its body once its own inner width and height are known.
     Sized,
+    /// Cuts the enclosing box by a path, optionally morphing to a second path along a track.
+    Clipped,
+    /// What a `clipped` path function gave.
+    Outline,
     Nothing,
 }
 
@@ -295,7 +301,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 84] = {
+const MEANS: [(&str, Means); 86] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -311,6 +317,8 @@ const MEANS: [(&str, Means); 84] = {
         ("draw.behind_bars", Means::BehindBars),
         ("draw.in_sight", Means::InSight),
         ("draw.sized", Means::Sized),
+        ("draw.clipped", Means::Clipped),
+        ("draw.outline", Means::Outline),
         ("draw.text", Means::Text),
         ("draw.paragraph", Means::Paragraph),
         ("draw.link", Means::Link),
@@ -697,6 +705,10 @@ pub struct Views {
     free_labels: Vec<u32>,
     sized: Vec<Option<SizedBox>>,
     free_sized: Vec<u32>,
+    clips: Vec<Option<Clipped>>,
+    free_clips: Vec<u32>,
+    /// Nodes that currently have a clip outline set in `Tree`, so removed clips clear cleanly.
+    clipped_nodes: Vec<Id>,
     /// The number of the last function that a native view got.
     functions: i64,
     /// How many lines of `look { }` in behaviours there are.
@@ -887,6 +899,9 @@ impl Views {
             free_labels: Vec::new(),
             sized: Vec::new(),
             free_sized: Vec::new(),
+            clips: Vec::new(),
+            free_clips: Vec::new(),
+            clipped_nodes: Vec::new(),
             functions: 0,
             wearing: 0,
             dress_again: Vec::new(),
@@ -1162,6 +1177,10 @@ impl Views {
                 let labels = self.labels[part.of as usize].as_ref();
                 let reads = labels.map_or(&[][..], |it| &it.reads);
                 reads.iter().copied().for_each(&mut *each);
+            } else if part.means == Means::Clipped {
+                let clipped = self.clips[part.of as usize].as_ref();
+                let reads = clipped.map_or(&[][..], |it| &it.reads);
+                reads.iter().copied().for_each(&mut *each);
             }
         }
     }
@@ -1232,6 +1251,12 @@ impl Views {
         }
         for one in self.sized.iter().flatten() {
             one.each_held(each);
+        }
+        for clip in self.clips.iter().flatten() {
+            each(clip.by);
+            if let Some(to) = clip.to {
+                each(to);
+            }
         }
         self.stills_held(each);
         if let Some(behind) = self.behind() {
@@ -1405,6 +1430,11 @@ impl Views {
         for canvas in self.canvases.iter_mut().flatten() {
             if news(None, &canvas.reads).is_some() {
                 canvas.stale = true;
+            }
+        }
+        for clip in self.clips.iter_mut().flatten() {
+            if news(None, &clip.reads).is_some() {
+                clip.stale = true;
             }
         }
         for labels in self.labels.iter().flatten() {

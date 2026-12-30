@@ -65,6 +65,7 @@ the end, each a `u8` and its values:
 | 34 | `event` | number `u32`, value `f32` | What a plugin sent last with the event of this number, for all that follows it. It comes before or after the first `follow` with it |
 | 35 | `select` | node (`input`), run `u32`, from `i32`, to `i32` | Moves the cursor or marked range of a non-hidden `input`, counted in Unicode code points (`0..=2²⁹`). Dropped if `run` is older than what the user has typed; places past the end move to the end |
 | 36 | `carries` | node, text | Plain text that a long press on a `box` drags out to this or another app (`startDragAndDrop` with `DRAG_FLAG_GLOBAL`). Empty ends it |
+| 37 | `outline` | node, at `f32` (0 to 1), first path (count `u32` ≤ 50,000, steps as in a canvas path with points in -100,000..100,000), second path (same) | Cuts a `box` or `holder` by a path, for the eye and for a finger. An empty first path clears it. With a non-empty second path, `at` (or follow value 7) mixes between the two shapes |
 | 38 | `effects` | node (`box` or `holder`), count `u8` (0 to 8), that many effects | Visual effects on the box and everything in it, in list order (0 ends them). Each starts with its kind `u8`: 0 blur (`radius f32` in pixels, 0 to 200), 1 colour table (20 × `f32` in `-100..=100`, offsets in 0..1), 2 shader (`paint u16` into `paints`) |
 | 39 | `capture` | token `u32` (not 0), node (not window) | Draws the node to a PNG file in the background and answers with `captured`. The renderer double-checks that no native view or non-empty secret field is inside and that the picture is at most 16,000,000 pixels |
 
@@ -194,7 +195,8 @@ the place on the way `f32` and the value there `f32`.
 | 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
 | 5 | Pixels cut from the top | 5 | How far the bar of a `slip` has gone away, in pixels | Node of the `box` with the `slip` |
 | 6 | Pixels cut from the bottom | 6 | The number that a plugin sent last with an event, in its own unit | Of the event, as in `event` |
-| 8 | Number of an effect (followed by its `u8` place `0..7` in `effects`) | 7 | How far a `scroll` with places to rest (a `pager`) is across its pages, where 1 is one page | Node |
+| 7 | How far an `outline` is on its way, from 0 to 1 | 7 | How far a `scroll` with places to rest (a `pager`) is across its pages, where 1 is one page | Node |
+| 8 | Number of an effect (followed by its `u8` place `0..7` in `effects`) | | | |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
   point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.

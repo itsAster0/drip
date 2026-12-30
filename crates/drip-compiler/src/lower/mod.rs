@@ -146,6 +146,8 @@ pub(crate) enum Key {
     Paints(Type, Id, Span),
     /// Tells what a `labels` of this type gives, for the `labels` at this place.
     Anchors(Type, Id, Span),
+    /// Tells what a `clipped` path function of this type gives, for the `clipped` at this place.
+    Outlines(Type, Id, Span),
     /// Tells a look or a theme.
     Dress(Id),
     /// Tells what the engine hears once for each version: the source of each shader, and the names of events that move something.
@@ -1143,6 +1145,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Anchors(ty, owner, span)) => {
                 self.start(id, code(owner, [].into(), &[]), span);
                 self.anchors_body(&ty);
+            }
+            Job::Key(Key::Outlines(ty, owner, span)) => {
+                self.start(id, code(owner, [].into(), &[]), span);
+                self.outlines_body(&ty);
             }
             Job::Key(key) => self.make_own(id, key),
         }

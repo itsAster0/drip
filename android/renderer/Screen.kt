@@ -355,6 +355,7 @@ internal class Screen(
                 reshader(root)
             }
             SLIP -> (view as BoxPart).slip(change.value as Float, change.a, change.flag)
+            OUTLINE -> (view as BoxPart).outline(change.value as OutlineData?)
             EVENT -> told(change.a).go(change.value as Float)
             LIGHT -> light(change.flag)
             TAKES_BACK -> takesBack(change.flag)

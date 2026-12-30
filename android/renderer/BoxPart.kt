@@ -66,6 +66,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     private var shaderTracks: ShaderTracks? = null
     internal val shaderTracksForEffects get() = shaderTracks
     private var effects: BoxEffects? = null
+    private var outlineClip: OutlineClip? = null
     private val visibleRect = Rect()
 
     private var drag: Drag? = null
@@ -112,15 +113,33 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun draw(canvas: Canvas) {
         if (flight != null) return
+        val clip = outlineClip
+        if (clip != null) {
+            val saved = canvas.save()
+            canvas.clipPath(clip.path)
+            super.draw(canvas)
+            canvas.restoreToCount(saved)
+            return
+        }
         super.draw(canvas)
     }
 
     internal fun drawSelfForSnapshot(canvas: Canvas) {
+        outlineClip?.let { canvas.clipPath(it.path) }
         if (!willNotDraw()) onDraw(canvas)
         if (look.cutOff) {
             if (stale) refresh()
             canvas.clipPath(inside)
         }
+    }
+
+    fun outline(data: OutlineData?) {
+        val clip = data?.let(::OutlineClip)
+        outlineClip = clip
+        if (clip != null && followed and (1 shl Follow.OUTLINE) != 0) {
+            clip.setAt(followedTo[Follow.OUTLINE])
+        }
+        invalidate()
     }
 
     fun show(new: Look, motion: Motion?) {
@@ -259,6 +278,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         cutTop = max(0f, value(Follow.CUT_TOP, Look.CUT_TOP))
         cutBottom = max(0f, value(Follow.CUT_BOTTOM, Look.CUT_BOTTOM))
         applyCut()
+        outlineClip?.let { clip ->
+            val targetAt = if (followed and (1 shl Follow.OUTLINE) != 0) followedTo[Follow.OUTLINE] else clip.stillAt
+            if (clip.setAt(targetAt)) invalidate()
+        }
         if (translationX != oldTx || translationY != oldTy || scaleX != oldScale) screen.wakeShaders()
     }
 
@@ -335,6 +358,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         if (flight != null && !inFlightTouch || access.exiting) return false
         val action = event.actionMasked
         val begins = action == MotionEvent.ACTION_DOWN
+        if (begins && outlineClip?.contains(event.x, event.y, width, height) == false) return false
         // One that is moved away is somewhere else for a finger too. One that only faded has to be told.
         if (begins && alpha == 0f && follows.any { it.what == Follow.OPACITY && it.along == Follow.SLIP }) return false
         if (begins && (cutTop > 0f || cutBottom > 0f) && (event.y < cutTop || event.y >= height - cutBottom)) return false
@@ -407,7 +431,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     /** A bit for each value that follows something, and those values. */
     private var followed = 0
-    private val followedTo = FloatArray(7)
+    private val followedTo = FloatArray(8)
     private var effectFollowed = 0
     private var effectFollowedTo: FloatArray? = null
     private var handed = 0
@@ -818,10 +842,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     override fun dispatchDraw(canvas: Canvas) {
         // Boxes with WILL_NOT_DRAW skip draw() and enter dispatchDraw() directly, so hide flying boxes here too.
         if (flight != null) return
-        if (!look.cutOff) return super.dispatchDraw(canvas)
-        if (stale) refresh()
+        val clip = if (willNotDraw()) outlineClip else null
+        if (!look.cutOff && clip == null) return super.dispatchDraw(canvas)
+        if (look.cutOff && stale) refresh()
         val saved = canvas.save()
-        canvas.clipPath(inside)
+        if (clip != null) canvas.clipPath(clip.path)
+        if (look.cutOff) canvas.clipPath(inside)
         super.dispatchDraw(canvas)
         canvas.restoreToCount(saved)
     }
@@ -1137,6 +1163,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         effects = null
         effectFollowed = 0
         effectFollowedTo = null
+        outlineClip = null
         shaderTracks?.clear(this)
         shaderTracks = null
         screen.unregisterShaderView(this)

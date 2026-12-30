@@ -216,7 +216,7 @@ pub struct Track {
 
 impl Track {
     /// Reads [what the script wrote](drip_code::told::track).
-    fn read(nums: &mut dyn Iterator<Item = f64>) -> Option<Track> {
+    pub(super) fn read(nums: &mut dyn Iterator<Item = f64>) -> Option<Track> {
         let mut int = || whole(nums.next()?);
         let (along, number, run, again) = (int()?, int()?, int()?, int()?);
         let mut points = Vec::new();

@@ -9,7 +9,7 @@ use drip_code::told::{
 use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 40] = [
+const PARTS: [&str; 41] = [
     "arranged",
     "canvas",
     "labels",
@@ -44,6 +44,7 @@ const PARTS: [&str; 40] = [
     "behind_bars",
     "in_sight",
     "sized",
+    "clipped",
     "phone",
     "swipe",
     "pages",
@@ -339,6 +340,7 @@ impl<'t> Lower<'t> {
         let tells = self.function(match part {
             "arranged" => Key::Arranges(ty, owner, span),
             "canvas" => Key::Paints(ty, owner, span),
+            "clipped" => Key::Outlines(ty, owner, span),
             _ => Key::Anchors(ty, owner, span),
         });
         let called = format!("{part} {}", self.types.path(id));
@@ -437,6 +439,29 @@ impl<'t> Lower<'t> {
         self.stop("A labels layout can place at most 10,000 labels at once");
         self.begin(yes);
         self.tell("draw.anchors", anchors, vec![]);
+        self.give(vec![]);
+    }
+
+    pub(super) fn outlines_body(&mut self, ty: &Type) {
+        self.gives(&Type::Nil);
+        let Type::Fn(inputs, result) = ty else {
+            unreachable!("clipped draws with a function");
+        };
+        let mut from = self.input(ty);
+        for input in inputs.iter() {
+            from.extend(self.input(input));
+        }
+        let at = self.types.function(ty);
+        self.report_type();
+        let steps = self.call_value_of(at, from, result);
+        let good = self.call_language("outline_steps", &[], steps.clone(), &Type::Bool);
+        let (yes, no) = (self.block(), self.block());
+        let test = good[0];
+        self.end(End::If { test, yes, no });
+        self.begin(no);
+        self.stop("A clip path can have at most 50,000 steps");
+        self.begin(yes);
+        self.tell("draw.outline", steps, vec![]);
         self.give(vec![]);
     }
 
@@ -635,23 +660,30 @@ impl<'t> Lower<'t> {
                 .input(&input.name)
                 .expect("the engine knows each input");
             if let Type::Fn(..) = ty {
-                // The engine can't see that `nothing` or `touch_none` does nothing.
-                if matches!(name, "input" | "touch")
+                // The engine can't see that `nothing`, `touch_none`, or `no_outline` does nothing.
+                if (matches!(name, "input" | "touch") || name == "clipped" && &*input.name == "to")
                     && given.is_none()
                     && input.default.get().is_some()
                 {
                     continue;
                 }
                 match name {
-                    "arranged" | "canvas" | "labels" => {
+                    "arranged" | "canvas" | "labels" | "clipped" => {
+                        if self.app.stills
+                            && given
+                                .is_some_and(|value| is_private(self.app, self.f.code.file, value))
+                        {
+                            self.tell("draw.private", vec![], vec![]);
+                        }
                         let (function, start) = self.checked_function(name, given, ty, id, span);
                         inputs.push((place, Say::Slot(function)));
                         let at = match name {
                             "arranged" => told::arranged::START,
                             "canvas" => told::canvas::START,
+                            "clipped" => told::clipped::START,
                             _ => told::labels::START,
                         };
-                        // Both of an `arranged` have the same one.
+                        // Both of an `arranged` or `clipped` have the same one.
                         if inputs.iter().all(|it| it.0 != at) {
                             inputs.push((at, Say::Start(start)));
                         }
@@ -680,7 +712,12 @@ impl<'t> Lower<'t> {
             }
             let slots = match given {
                 Some(value) => {
-                    let slots = self.expr_as(value, ty);
+                    let slots = if name == "clipped" && &*input.name == "at" {
+                        self.with_finger(value, ty)
+                            .unwrap_or_else(|| self.expr_as(value, ty))
+                    } else {
+                        self.expr_as(value, ty)
+                    };
                     if self.app.stills && is_private(self.app, self.f.code.file, value) {
                         self.tell("draw.private", vec![], vec![]);
                     }

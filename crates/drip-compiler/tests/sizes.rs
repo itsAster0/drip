@@ -650,3 +650,109 @@ fn main() { open(Home()) }
     assert!(phone.window.shows("sized 120x80"));
     assert!(!phone.window.shows("no sized"));
 }
+
+#[test]
+fn clipped_builds_outline_on_size_change_and_morphs_with_follow_seven() {
+    let normal = window_with_edges(400, 600, 2.0, [0, 0, 0, 0], 0, false);
+    let mut phone = Phone::with(
+        r#"
+fn diamond(width: num, height: num) -> [PathStep] {
+  [.Move(width / 2, 0), .Line(width, height / 2), .Line(width / 2, height), .Line(0, height / 2), .Close]
+}
+fn square(width: num, height: num) -> [PathStep] {
+  [.Move(0, 0), .Line(width, 0), .Line(width, height), .Line(0, height), .Close]
+}
+screen Home() {
+  column {
+    box(width: 100, height: 80, fill: #EF4444) {
+      clipped(by: diamond)
+      text("Static")
+    }
+    box(width: 100, height: 80, fill: #2563EB) {
+      clipped(by: diamond, to: square, at: steps(400ms, [0: 0, 100: 1]))
+      text("Morph")
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &normal,
+    );
+
+    let static_box = phone.window.screen.nodes[&phone.find_text("Static").unwrap()]
+        .parent
+        .unwrap();
+    let static_outline = phone.window.screen.nodes[&static_box]
+        .outline
+        .as_ref()
+        .expect("static clipped box must have outline");
+    assert_eq!(static_outline.first.len(), 5);
+    assert!(static_outline.second.is_empty());
+    // At unit 2.0, 100x80 units is 200x160 pixels, so first Move is (100, 0).
+    assert_eq!(
+        static_outline.first[0],
+        drip_engine::layout::Step::Move([100.0, 0.0])
+    );
+
+    let morph_box = phone.window.screen.nodes[&phone.find_text("Morph").unwrap()]
+        .parent
+        .unwrap();
+    let morph_node = &phone.window.screen.nodes[&morph_box];
+    let morph_outline = morph_node
+        .outline
+        .as_ref()
+        .expect("morphing clipped box must have outline");
+    assert_eq!(morph_outline.first.len(), 5);
+    assert_eq!(morph_outline.second.len(), 5);
+    assert!(
+        morph_node
+            .follows
+            .iter()
+            .any(|follow| follow.what == drip_engine::layout::Changes::Outline),
+        "expected follow value 7 (Outline) on morphing box, got {:?}",
+        morph_node.follows
+    );
+
+    // RTL mirrors x coordinates across the box width.
+    let mirrored = window_with_edges(400, 600, 1.0, [0, 0, 0, 0], 0, true);
+    phone.live.deliver(&mut phone.said, &mirrored).unwrap();
+    phone.present();
+    let rtl_box = phone.window.screen.nodes[&phone.find_text("Static").unwrap()]
+        .parent
+        .unwrap();
+    let rtl_outline = phone.window.screen.nodes[&rtl_box]
+        .outline
+        .as_ref()
+        .unwrap();
+    // Line(width, height/2) at (100, 40) mirrors to (0, 40) in RTL.
+    assert_eq!(
+        rtl_outline.first[1],
+        drip_engine::layout::Step::Line([0.0, 40.0])
+    );
+}
+
+#[test]
+fn clipped_keeps_private_protected_and_has_clipped_is_true() {
+    let phone = Phone::new(
+        r#"
+screen Home() {
+  state secret_note: private text = "top secret"
+  if has clipped {
+    box(width: 120, height: 60, fill: .card) {
+      clipped(by: (width, height) => [.Move(0, 0), .Line(width, 0), .Line(width, height), .Close])
+      text(secret_note)
+    }
+  } else {
+    text("no clipped")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.window.shows("top secret"));
+    assert!(!phone.window.shows("no clipped"));
+    // The screen reader text is not hidden by `clipped` (state bit 16 = hidden is not set).
+    let text_id = phone.find_text("top secret").unwrap();
+    let box_id = phone.window.screen.nodes[&text_id].parent.unwrap();
+    assert_eq!(phone.window.screen.nodes[&box_id].says.state & 16, 0);
+}

@@ -3240,6 +3240,54 @@ fn random_blocks(rng: &mut Rng) -> Vec<Vec<u8>> {
             window_event.extend(400i32.to_le_bytes());
             let _ = tree.deliver(&window_event);
         }
+        if rng.percent(35)
+            && let Some(target) = known.iter().copied().find(|&id| {
+                id != WINDOW
+                    && tree.known(id).is_ok_and(|n| {
+                        matches!(
+                            tree.nodes[n].kind,
+                            Some(Kind::Box | Kind::Column | Kind::Row | Kind::Stack)
+                        )
+                    })
+            })
+        {
+            let first = vec![
+                Step::Move([0.0, 0.0]),
+                Step::Line([50.0, 0.0]),
+                Step::Line([25.0, 50.0]),
+                Step::Close,
+            ];
+            let second = if rng.percent(50) {
+                vec![
+                    Step::Move([0.0, 0.0]),
+                    Step::Line([50.0, 0.0]),
+                    Step::Line([50.0, 50.0]),
+                    Step::Line([0.0, 50.0]),
+                    Step::Close,
+                ]
+            } else {
+                Vec::new()
+            };
+            let _ = tree.set_outline(
+                target,
+                Some(Outline {
+                    at: 0.5,
+                    first,
+                    second,
+                }),
+            );
+            if rng.percent(50) {
+                let _ = tree.set_follows(
+                    target,
+                    vec![Follow {
+                        what: Changes::Outline,
+                        along: Along::Time(1),
+                        again: false,
+                        points: vec![[0.0, 0.0], [300.0, 1.0]],
+                    }],
+                );
+            }
+        }
         tree.set_focus(rng.pick(&known)).unwrap();
         let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
         blocks.push(tree.present(ruler).unwrap());
@@ -4960,4 +5008,130 @@ fn keyboard_change_emits_keyboard_motion_on_moved_places() {
     Look::default().put(&mut bad_look);
     KEYBOARD_MOTION.put(&mut bad_look);
     assert!(screen.apply(&bad_look).is_err());
+}
+
+#[test]
+fn outline_change_validates_bounds_and_follow_value_seven() {
+    let mut tree = window(400, 800);
+    let mut ruler = Ruler::default();
+    let mut screen = Screen::new();
+    let box_node = put(
+        &mut tree,
+        WINDOW,
+        Kind::Box,
+        sized(Size::Fixed(100.0), Size::Fixed(100.0)),
+    );
+    let text_node = put_leaf(&mut tree, box_node, words("Inside"), Values::default());
+    let first = vec![
+        Step::Move([50.0, 0.0]),
+        Step::Line([100.0, 50.0]),
+        Step::Line([50.0, 100.0]),
+        Step::Line([0.0, 50.0]),
+        Step::Close,
+    ];
+    let second = vec![
+        Step::Move([0.0, 0.0]),
+        Step::Line([100.0, 0.0]),
+        Step::Line([100.0, 100.0]),
+        Step::Line([0.0, 100.0]),
+        Step::Close,
+    ];
+    tree.set_outline(
+        box_node,
+        Some(Outline {
+            at: 0.25,
+            first: first.clone(),
+            second: second.clone(),
+        }),
+    )
+    .unwrap();
+    tree.set_follows(
+        box_node,
+        vec![Follow {
+            what: Changes::Outline,
+            along: Along::Time(1),
+            again: false,
+            points: vec![[0.0, 0.0], [200.0, 1.0]],
+        }],
+    )
+    .unwrap();
+    let block = tree.present(&mut ruler).unwrap();
+    screen.apply(&block).unwrap();
+    assert_eq!(
+        screen.nodes[&box_node].outline,
+        Some(Outline {
+            at: 0.25,
+            first,
+            second,
+        })
+    );
+    assert_eq!(screen.nodes[&box_node].follows.len(), 1);
+    assert_eq!(screen.nodes[&box_node].follows[0].what, Changes::Outline);
+
+    // Clearing the outline removes it on the renderer.
+    tree.set_outline(box_node, None).unwrap();
+    let cleared = tree.present(&mut ruler).unwrap();
+    screen.apply(&cleared).unwrap();
+    assert_eq!(screen.nodes[&box_node].outline, None);
+
+    // Leaf cannot take an outline or follow value 7.
+    assert!(tree.set_outline(text_node, None).is_err());
+    assert!(
+        tree.set_follows(
+            text_node,
+            vec![Follow {
+                what: Changes::Outline,
+                along: Along::Time(1),
+                again: false,
+                points: vec![[0.0, 0.0], [100.0, 1.0]],
+            }]
+        )
+        .is_err()
+    );
+
+    // Wire validation: second path without first is refused.
+    let mut bad_second = vec![1, change::OUTLINE];
+    box_node.put(&mut bad_second);
+    0.5f32.put(&mut bad_second);
+    0u32.put(&mut bad_second);
+    1u32.put(&mut bad_second);
+    Step::Close.put(&mut bad_second);
+    assert!(screen.apply(&bad_second).is_err());
+
+    // Wire validation: at > 1.0 is refused.
+    let mut bad_at = vec![1, change::OUTLINE];
+    box_node.put(&mut bad_at);
+    1.5f32.put(&mut bad_at);
+    0u32.put(&mut bad_at);
+    0u32.put(&mut bad_at);
+    assert!(screen.apply(&bad_at).is_err());
+
+    // Wire validation: too many steps (> 50_000) is refused.
+    let mut too_many = vec![1, change::OUTLINE];
+    box_node.put(&mut too_many);
+    0.0f32.put(&mut too_many);
+    ((MOST_OUTLINE_STEPS + 1) as u32).put(&mut too_many);
+    assert!(screen.apply(&too_many).is_err());
+
+    // Wire validation: outline on window is refused.
+    let mut on_window = vec![1, change::OUTLINE];
+    WINDOW.put(&mut on_window);
+    0.0f32.put(&mut on_window);
+    0u32.put(&mut on_window);
+    0u32.put(&mut on_window);
+    assert!(screen.apply(&on_window).is_err());
+
+    // Wire validation: follow values 5, 6, 8 are refused.
+    for bad_what in [5u8, 6, 8] {
+        let mut bad_follow = vec![1, change::FOLLOW];
+        box_node.put(&mut bad_follow);
+        1u8.put(&mut bad_follow);
+        bad_what.put(&mut bad_follow);
+        0u8.put(&mut bad_follow); // Time
+        1u32.put(&mut bad_follow);
+        false.put(&mut bad_follow);
+        1u16.put(&mut bad_follow);
+        [0.0f32, 0.0f32].put(&mut bad_follow);
+        assert!(screen.apply(&bad_follow).is_err());
+    }
 }

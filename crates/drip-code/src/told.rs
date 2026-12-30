@@ -299,6 +299,17 @@ things! {
     behind_bars "draw.behind_bars" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; }
     in_sight "draw.in_sight" { SITE 0, "site" Int; NAMED 1, "look" Int; }
     sized "draw.sized" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; BODY 2, "body" Kept; START 3, "" Start; }
+    clipped "draw.clipped" {
+        SITE 0, "site" Int;
+        NAMED 1, "look" Int;
+        BY 2, "by" Kept;
+        TO 3, "to" Kept;
+        AT_CASE 4, "at" Case(2);
+        AT_NUM 5, "" Num;
+        AT_TRACK 6, "" Nums;
+        START 7, "" Start;
+    }
+    outline "draw.outline" { STEPS 0, "" Any; }
 }
 
 /// When a part of a look counts, by the number of its bit.

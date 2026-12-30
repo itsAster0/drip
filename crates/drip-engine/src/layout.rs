@@ -25,9 +25,9 @@ pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, Count, Dash, DragState, Effect, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
-    InputKind, Joining, Look, MOST_DROPPED, MOST_EFFECTS, MOST_STROKE_POINTS, Mistake, Motion,
-    Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack, ShaderUniform, Shape,
-    Step, Stop, StrokePoint, Style, TextAlign, Window,
+    InputKind, Joining, Look, MOST_DROPPED, MOST_EFFECTS, MOST_OUTLINE_STEPS, MOST_STROKE_POINTS,
+    Mistake, Motion, Outline, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill,
+    ShaderTrack, ShaderUniform, Shape, Step, Stop, StrokePoint, Style, TextAlign, Window,
 };
 pub(crate) use write::only_longest_rising;
 
@@ -405,6 +405,8 @@ struct Paint {
     selection: Field<Option<[i32; 2]>>,
     /// Visual effects applied to the box and its content. Few have any.
     effects: Field<Vec<Effect>>,
+    /// Clip path (and optional target path) for a box, sent in change 37 (`outline`).
+    outline: Field<Option<Box<Outline>>>,
     motion: u16,
     ways: Ways,
     /// What it follows, and where it rests. Few have any.
@@ -817,6 +819,7 @@ impl Tree {
             zoom: Field::new([1.0; 2]),
             selection: Field::new(None),
             effects: Field::new(Vec::new()),
+            outline: Field::new(None),
             motion: 0,
             ways: Ways::default(),
             moves: None,
@@ -1215,6 +1218,7 @@ impl Tree {
             || paint.zoom.now[0] > 1.0
             || !paint.effects.now.is_empty()
             || self.captures.iter().any(|it| it.1 == self.nodes[n].id)
+            || paint.outline.now.is_some()
             || paint.ways.any()
             || paint.moves.is_some()
             || paint.motion != 0
@@ -2077,6 +2081,66 @@ impl Tree {
             (size[X] - start - end).max(0),
             (size[Y] - top - bottom).max(0),
         ])
+    }
+
+    /// Sets or clears the clip outline on a box or holder (never the window or a leaf).
+    pub fn set_outline(&mut self, id: Id, outline: Option<Outline>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        let clean_step = |step: Step| -> Option<Step> {
+            let finite = |value: f32| {
+                value
+                    .is_finite()
+                    .then(|| value.clamp(-100_000.0, 100_000.0))
+            };
+            match step {
+                Step::Move([x, y]) => Some(Step::Move([finite(x)?, finite(y)?])),
+                Step::Line([x, y]) => Some(Step::Line([finite(x)?, finite(y)?])),
+                Step::Curve([x1, y1, x2, y2, x3, y3]) => Some(Step::Curve([
+                    finite(x1)?,
+                    finite(y1)?,
+                    finite(x2)?,
+                    finite(y2)?,
+                    finite(x3)?,
+                    finite(y3)?,
+                ])),
+                Step::Close => Some(Step::Close),
+            }
+        };
+        let cleaned = outline.and_then(|mut outline| {
+            outline.at = if outline.at.is_finite() {
+                outline.at.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let first: Vec<Step> = outline
+                .first
+                .into_iter()
+                .take(MOST_OUTLINE_STEPS)
+                .filter_map(clean_step)
+                .collect();
+            if first.is_empty() {
+                return None;
+            }
+            let second: Vec<Step> = outline
+                .second
+                .into_iter()
+                .take(MOST_OUTLINE_STEPS)
+                .filter_map(clean_step)
+                .collect();
+            Some(Box::new(Outline {
+                at: outline.at,
+                first,
+                second,
+            }))
+        });
+        if self.paint[n].outline.set(cleaned) {
+            self.shown_or_not(id);
+            self.mark_stale(id);
+        }
+        Ok(())
     }
 
     /// Width and height inside the node's own padding, in pixels, after `layout`.

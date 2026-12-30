@@ -284,6 +284,19 @@ impl<'a> Checker<'a> {
                     span,
                 ))
             }
+            (Type::Int | Type::Num, Type::Named(id, _)) if *id == self.known.moving => {
+                let number = self
+                    .convert(value, &Type::Num)
+                    .unwrap_or_else(|value| value);
+                Ok(expr(
+                    ExprKind::Case {
+                        case: 0,
+                        values: vec![number],
+                    },
+                    want.clone(),
+                    span,
+                ))
+            }
             (Type::Named(from, _), Type::Named(to, _))
                 if (*from == self.known.color || *from == self.known.rgb)
                     && *to == self.known.brush =>
@@ -2524,6 +2537,7 @@ impl<'a> Checker<'a> {
             ["behind_bars"] => Some(Ok("behind_bars".into())),
             ["in_sight"] => Some(Ok("in_sight".into())),
             ["sized"] => Some(Ok("sized".into())),
+            ["clipped"] => Some(Ok("clipped".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),
             ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),
