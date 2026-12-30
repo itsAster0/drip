@@ -114,4 +114,126 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         key(android.view.KeyEvent.KEYCODE_BACK)
         until("keyboard closes") { !keyboardOpen() }
     },
+    "sizes: page moves along with the keyboard and lands at the exact pixel" to {
+        press("Keyboard")
+        until("keyboard screen") { showing("Keyboard note") != null }
+        val bottomBar = main {
+            val field = showing("Keyboard note")!!
+            // `input` wraps the field in its own box, whose parent is the bottom `row`.
+            (field.parent as BoxPart).parent as BoxPart
+        }
+        val windowHeight = main { renderer.view.height }
+        fun barBottomNow(): Int = main {
+            val place = IntArray(2).also(bottomBar::getLocationInWindow)
+            place[1] + bottomBar.height
+        }
+        fun barBottomHere(): Int {
+            val place = IntArray(2).also(bottomBar::getLocationInWindow)
+            return place[1] + bottomBar.height
+        }
+        fun expectedBottomHere(insets: android.view.WindowInsets): Int {
+            val keyboard = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            val edge = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
+                ).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.stableInsetBottom
+            }
+            return windowHeight - maxOf(keyboard, edge)
+        }
+
+        val priorScale = shell("settings get global animator_duration_scale")
+        val restoreScale = if (priorScale.isEmpty() || priorScale == "null") "1" else priorScale
+        try {
+            if (restoreScale != "1" && restoreScale != "1.0") {
+                shell("settings put global animator_duration_scale 1")
+                SystemClock.sleep(150)
+            }
+            val startBottom = barBottomNow()
+            val gaps = java.util.concurrent.CopyOnWriteArrayList<Int>()
+            val ended = java.util.concurrent.atomic.AtomicInteger(0)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                main {
+                    bottomBar.setWindowInsetsAnimationCallback(
+                        object : android.view.WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                            var moved = false
+                            override fun onProgress(
+                                insets: android.view.WindowInsets,
+                                runningAnimations: MutableList<android.view.WindowInsetsAnimation>,
+                            ): android.view.WindowInsets {
+                                if (runningAnimations.any { it.typeMask and android.view.WindowInsets.Type.ime() != 0 }) {
+                                    val nowBottom = barBottomHere()
+                                    val expected = expectedBottomHere(insets)
+                                    if (nowBottom != startBottom) moved = true
+                                    if (moved) gaps += kotlin.math.abs(nowBottom - expected)
+                                }
+                                return insets
+                            }
+
+                            override fun onEnd(animation: android.view.WindowInsetsAnimation) {
+                                if (animation.typeMask and android.view.WindowInsets.Type.ime() != 0) {
+                                    ended.incrementAndGet()
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+
+            press("Keyboard note")
+            until("keyboard opens") { keyboardOpen() }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                until("keyboard open animation ends") { ended.get() >= 1 }
+            }
+            settle()
+            val (openActual, openExpected) = main {
+                barBottomHere() to expectedBottomHere(renderer.view.rootWindowInsets!!)
+            }
+            same(openExpected, openActual, "bar bottom lands at exact keyboard top")
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                check(gaps.isNotEmpty()) { "expected keyboard animation frames to track the bar" }
+                val worst = gaps.maxOrNull() ?: 0
+                check(worst <= 6) {
+                    "expected bar within 6px of keyboard during animation, worst gap was ${worst}px across ${gaps.size} frames: $gaps"
+                }
+            }
+
+            val closeStart = ended.get()
+            key(android.view.KeyEvent.KEYCODE_BACK)
+            until("keyboard closes") { !keyboardOpen() }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                until("keyboard close animation ends") { ended.get() > closeStart }
+            }
+            settle()
+            val (closedActual, closedExpected) = main {
+                barBottomHere() to expectedBottomHere(renderer.view.rootWindowInsets!!)
+            }
+            same(closedExpected, closedActual, "bar bottom returns to exact resting pixel")
+
+            // With "remove animations", the page jumps to its place at once.
+            shell("settings put global animator_duration_scale 0")
+            SystemClock.sleep(150)
+            press("Keyboard note")
+            until("keyboard opens without animation") { keyboardOpen() }
+            settle()
+            val (noAnimActual, noAnimExpected) = main {
+                barBottomHere() to expectedBottomHere(renderer.view.rootWindowInsets!!)
+            }
+            same(noAnimExpected, noAnimActual, "bar bottom lands at exact pixel without animations")
+            key(android.view.KeyEvent.KEYCODE_BACK)
+            until("keyboard closes without animation") { !keyboardOpen() }
+        } finally {
+            shell("settings put global animator_duration_scale $restoreScale")
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                main { bottomBar.setWindowInsetsAnimationCallback(null) }
+            }
+        }
+    },
 )

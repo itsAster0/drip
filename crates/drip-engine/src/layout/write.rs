@@ -2,7 +2,9 @@
 
 use super::solve::{X, Y};
 use super::wire::{Limited, Look, Mistake, Says, Wire, put_short};
-use super::{Content, CrossShare, FAR, Id, Kind, Measure, NOBODY, Paint, Tree, WINDOW, slot};
+use super::{
+    Content, CrossShare, FAR, Id, KEYBOARD_MOTION, Kind, Measure, NOBODY, Paint, Tree, WINDOW, slot,
+};
 
 /// The numbers of the changes in docs/screen.md.
 pub(super) mod change {
@@ -216,6 +218,7 @@ impl Tree {
             // Nobody is there any more to type into, so the keyboard closes.
             start(&mut out, change::FOCUS, WINDOW);
         }
+        self.keyboard_move = false;
         // A place that isn't in the table is an error for the renderer. So it gets one, which can't be seen.
         if self.colors_used > self.colors_sent {
             self.write_colors(&mut out);
@@ -324,11 +327,19 @@ impl Tree {
             place[3].min(FAR),
         ];
         let (id, motion) = (self.nodes[n].id, self.in_table(self.paint[n].motion));
+        let keyboard_move = self.keyboard_move;
         let paint = &mut self.paint[n];
         if paint.place != Some(place) {
             start(out, change::PLACE, id);
             place.put(out);
-            (if paint.fresh { 0 } else { motion }).put(out);
+            let chosen = if paint.fresh {
+                0
+            } else if keyboard_move {
+                KEYBOARD_MOTION
+            } else {
+                motion
+            };
+            chosen.put(out);
             paint.place = Some(place);
         }
     }

@@ -87,6 +87,7 @@ internal class Screen(
     val flights = ArrayList<SharedFlight>()
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
+    val keyboardMoves = KeyboardMoves(this)
     val back = BackGesture(movers, events, this)
     private val told = HashMap<Int, Told>(0)
 
@@ -197,6 +198,7 @@ internal class Screen(
         while (slips.isNotEmpty()) slips.last().close()
         for (i in pendingFlights.indices) pendingFlights[i].release()
         pendingFlights.clear()
+        keyboardMoves.close()
         events.close()
         captures?.close()
         captures = null
@@ -435,6 +437,7 @@ internal class Screen(
             if (focus === it) focus = null
         }
         part.node = null
+        keyboardMoves.cancel(view)
         unsettled -= view
         unregisterShaderView(view)
         if (view is Group) {
@@ -464,6 +467,32 @@ internal class Screen(
         val place = Placing(change.a, change.b, change.c, change.d)
         node.place = place
         if (view is ScrollPart || view is ImagePart) unsettled += view
+        if (change.flag) {
+            if (old == null || !keyboardMoves.running || !ValueAnimator.areAnimatorsEnabled()) {
+                keyboardMoves.cancel(view)
+                view.shift(0f, 0f)
+                view.fill(place.x, place.y, place.width, place.height)
+                return
+            }
+            val handedShift = if (view is BoxPart) FloatArray(2).also(view::takeHandedShift) else null
+            val handedX = handedShift?.get(0) ?: 0f
+            val handedY = handedShift?.get(1) ?: 0f
+            val fromX = if (prev != null && !prev.done) {
+                prev.now[0] + handedX
+            } else {
+                view.left + (if (view is BoxPart) view.shiftX else view.translationX) + handedX
+            }
+            val fromY = if (prev != null && !prev.done) {
+                prev.now[1] + handedY
+            } else {
+                view.top + (if (view is BoxPart) view.shiftY else view.translationY) + handedY
+            }
+            val fromWidth = if (prev != null && !prev.done) maxOf(0f, prev.now[2]) else view.width.toFloat()
+            val fromHeight = if (prev != null && !prev.done) maxOf(0f, prev.now[3]) else view.height.toFloat()
+            keyboardMoves.add(view, place, fromX, fromY, fromWidth, fromHeight)
+            return
+        }
+        keyboardMoves.cancel(view)
         if (old == null || change.motion == null || !ValueAnimator.areAnimatorsEnabled()) {
             view.shift(0f, 0f)
             view.fill(place.x, place.y, place.width, place.height)
@@ -511,6 +540,8 @@ internal class Screen(
     }
 
     /** A box can be moved by its look too. */
+    internal fun shiftView(view: View, x: Float, y: Float) = view.shift(x, y)
+
     private fun View.shift(x: Float, y: Float) {
         if (this is BoxPart) return shift(x, y)
         val moved = translationX != x || translationY != y
@@ -860,6 +891,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         viewTreeObserver.addOnPreDrawListener(this)
+        if (Build.VERSION.SDK_INT >= 30) From30.watchKeyboard(this, screen.keyboardMoves)
         screen.movers.seen = windowVisibility == VISIBLE
         screen.windowChanged(resources.configuration)
         requestApplyInsets()
@@ -873,6 +905,8 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     }
 
     override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= 30) From30.unwatchKeyboard(this)
+        screen.keyboardMoves.finishAll()
         viewTreeObserver.removeOnPreDrawListener(this)
         super.onDetachedFromWindow()
     }
@@ -886,6 +920,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
         if (oldWidth != 0 && (width != oldWidth || height != oldHeight)) {
+            screen.keyboardMoves.finishAll()
             for (i in screen.flights.indices.reversed()) screen.flights[i].cancel()
             for (i in 0 until childCount) {
                 val child = getChildAt(i)
@@ -900,6 +935,9 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         this.insets = insets
+        if (Build.VERSION.SDK_INT >= 30) {
+            screen.keyboardMoves.insets(From30.keyboard(insets), From30.edges(insets).bottom)
+        }
         tell()
         return insets
     }

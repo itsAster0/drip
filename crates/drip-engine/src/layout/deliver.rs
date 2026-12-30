@@ -22,6 +22,12 @@ impl Tree {
             Event::Back | Event::Backs { .. } | Event::Captured { .. } => return Ok(Some(event)),
             Event::Window(ref window) => {
                 let resized = self.window != [0, 0] && self.window != [window.width, window.height];
+                let keyboard_changed = self.window != [0, 0]
+                    && !resized
+                    && !window.less_motion
+                    && window.keyboard != self.last_keyboard;
+                self.last_keyboard = window.keyboard;
+                self.keyboard_move = keyboard_changed;
                 if resized || window.less_motion {
                     self.drop_leaving_pages = true;
                 }

@@ -6,7 +6,7 @@ use super::wire::{
     ShaderFill, ShaderUniform, Wire, get_short,
 };
 use super::write::{VERSION, change};
-use super::{Content, FAR, Id, MAX_DEPTH, Reach, WINDOW, hears};
+use super::{Content, FAR, Id, KEYBOARD_MOTION, MAX_DEPTH, Reach, WINDOW, hears};
 use std::collections::BTreeMap;
 
 /// A node as a renderer has it.
@@ -76,6 +76,8 @@ pub struct Screen {
     pub scroll_to: Vec<(Id, [i32; 2], u8)>,
     /// Capture commands seen in the last applied block: `(token, node)`.
     pub captures: Vec<(u32, Id)>,
+    /// Nodes moved with `KEYBOARD_MOTION` (65535) in the last applied block.
+    pub keyboard_moved: Vec<Id>,
 }
 
 impl Default for Screen {
@@ -105,6 +107,7 @@ impl Screen {
             shared: Vec::new(),
             scroll_to: Vec::new(),
             captures: Vec::new(),
+            keyboard_moved: Vec::new(),
         }
     }
 
@@ -113,6 +116,7 @@ impl Screen {
         self.shared.clear();
         self.scroll_to.clear();
         self.captures.clear();
+        self.keyboard_moved.clear();
         if bytes.is_empty() {
             return Ok(());
         }
@@ -267,10 +271,19 @@ impl Screen {
                 }
             }
             change::PLACE => {
-                let node = self.child(r)?;
+                self.child(r)?;
+                r.at -= 4;
+                let id = Id::get(r)?;
                 let (at, size) = (far(r)?, size(r)?);
-                node.place = [at[0], at[1], size[0], size[1]];
-                self.motion(r)?;
+                let motion_at = r.at;
+                let motion = u16::get(r)?;
+                if motion == KEYBOARD_MOTION {
+                    self.keyboard_moved.push(id);
+                } else if usize::from(motion) > self.motions.len() {
+                    return r.wrong(motion_at, "a motion that isn't in the table");
+                }
+                self.nodes.get_mut(&id).expect("it was looked up").place =
+                    [at[0], at[1], size[0], size[1]];
             }
             change::LOOK => {
                 let node = self.node(r, &[1, 2, 4, 8, 9])?;

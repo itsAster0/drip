@@ -1,3 +1,15 @@
+screen KeyboardScreen() {
+  state note = ""
+  column(width: .fill, height: .fill) {
+    box(width: .fill, height: .fill, pad: 12) {
+      text("Keyboard top area")
+    }
+    row(width: .fill, fill: .card, pad: 8) {
+      input(note, hint: "Keyboard note") { value => note = value }
+    }
+  }
+}
+
 screen InSightScreen() {
   state answer = ""
   scroll(width: .fill, height: .fill) {
@@ -44,6 +56,7 @@ screen Home() {
       button("Edges") { go(EdgesScreen()) }
       button("Behind") { go(BehindScreen()) }
       button("InSight") { go(InSightScreen()) }
+      button("Keyboard") { go(KeyboardScreen()) }
     }
     box(width: .Least, fill: .card, pad: 8) {
       text("short superlongword")

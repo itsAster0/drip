@@ -83,6 +83,8 @@ internal const val CARRIES = 36
 internal const val EFFECTS = 38
 internal const val CAPTURE = 39
 
+internal const val KEYBOARD_MOTION = 65535
+
 internal const val TAP = 1
 internal const val LONG = 2
 internal const val DRAG_ACROSS = 4
@@ -183,10 +185,17 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val y = pixels()
                 val width = pixels(0)
                 val height = pixels(0)
-                val motion = motionAt()
+                val motionNumber = u16()
+                val alongKeyboard = motionNumber == KEYBOARD_MOTION
+                val motion = if (alongKeyboard) {
+                    null
+                } else {
+                    if (motionNumber > motions.size) fail("the table of motions has no $motionNumber", at - 2)
+                    if (motionNumber == 0) null else motions[motionNumber - 1]
+                }
                 if (node.paragraph != null && node.width != width) unsettled += node
                 node.width = width
-                changes += Change(kind, node, null, x, y, width, height, motion = motion)
+                changes += Change(kind, node, null, x, y, width, height, flag = alongKeyboard, motion = motion)
             }
             LOOK -> {
                 val node = node()

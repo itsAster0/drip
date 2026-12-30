@@ -32,7 +32,7 @@ the end, each a `u8` and its values:
 | 1 | `make` | node, part `u8` | A new node, not on the screen yet |
 | 2 | `put` | parent, node, index `u32` | Puts it into a `box` or `scroll`. One that is already somewhere is taken out first, and keeps its state. Then it goes before the child that has this index, or to the end when the index is the number of children |
 | 3 | `drop` | node | Removes it and everything in it |
-| 4 | `place` | node, x, y, width, height `i32`, motion `u16` | Where it is in its parent |
+| 4 | `place` | node, x, y, width, height `i32`, motion `u16` | Where it is in its parent. Motion `65535` moves along with the phone's keyboard animation, or jumps when none runs |
 | 5 | `look` | node, look, motion `u16` | How a `box` is drawn; a `text`, `counting` or `canvas` uses only `opacity` |
 | 6 | `text` | node, paragraph | What a `text` shows |
 | 7 | `image` | node, source text, fit `u8`, tint colour, four corners `f32` | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or a path that begins with `/` for a file of a plugin. Radii run clockwise from top left in pixels (0 to 100,000), each capped at half the shorter visible side |
@@ -436,7 +436,7 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 | Android 10 (API 29) | Tinted text cursor drawable and bar contrast opt-out (`isNavigationBarContrastEnforced`) | System default cursor colour; transparent bar colours alone |
 | Android 11 (API 30) | `stateDescription` | Value is joined to `contentDescription` and fires `CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION` |
 | Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |
-| Android 11 (API 30) | `WindowInsets.Type` and `WindowInsetsController` | `systemWindowInset*`, `stableInsetBottom`, and `systemUiVisibility` |
+| Android 11 (API 30) | `WindowInsets.Type`, `WindowInsetsController`, and `WindowInsetsAnimation` | `systemWindowInset*`, `stableInsetBottom`, `systemUiVisibility`, and keyboard moves jump at once |
 | Android 12 (API 31) | Blur behind and `effects` (`RenderEffect`), stretch overscroll, bold text setting | Blur behind and `.Blur` omitted; `.Colors` runs through a hardware layer; glow `EdgeEffect`; normal font weight |
 | Android 13 (API 33) | Per-app language (`LocaleManager`), `OnBackInvokedCallback`, and `RuntimeShader` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back; fill shaders draw their `else` colour and effect shaders are skipped |
 | Android 14 (API 34) | Predictive back gesture (`OnBackAnimationCallback`) and `LocaleConfig` | Plain back on release; app language list not exposed to system settings |

@@ -43,6 +43,9 @@ pub type Id = u32;
 /// The most nodes at once.
 const SLOTS: u32 = 1 << 20;
 
+/// Motion number in `place` meaning the move happens along with the phone's keyboard.
+pub const KEYBOARD_MOTION: u16 = u16::MAX;
+
 fn slot(id: Id) -> usize {
     (id % SLOTS) as usize
 }
@@ -499,6 +502,9 @@ pub struct Tree {
     window: [i32; 2],
     /// What the bars of the phone and the keyboard cover: left, top, right, bottom.
     covered: [i32; 4],
+    /// Last keyboard height delivered by the renderer, and whether the next `present` moves places along with it.
+    last_keyboard: i32,
+    keyboard_move: bool,
     right_to_left: bool,
     colors: Field<Vec<u32>>,
     /// How many places in the table of colours were ever used, and how many the renderer has.
@@ -706,6 +712,8 @@ impl Tree {
             unit: 1.0,
             window: [0; 2],
             covered: [0; 4],
+            last_keyboard: 0,
+            keyboard_move: false,
             right_to_left: false,
             colors: Field::new(Vec::new()),
             colors_used: 0,
@@ -954,6 +962,7 @@ impl Tree {
         self.cross_share = CrossShare::None;
         self.to_on_top = None;
         self.drop_leaving_pages = false;
+        self.keyboard_move = false;
         self.lost = false;
         self.typing = self.typing.filter(|&id| self.known(id).is_ok());
         self.bare = true;

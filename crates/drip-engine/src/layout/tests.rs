@@ -3226,6 +3226,20 @@ fn random_blocks(rng: &mut Rng) -> Vec<Vec<u8>> {
                 let _ = tree.set_marks(id, vec![(rng.below(200) as i32, rng.percent(50))]);
             }
         }
+        if round == 1 && rng.percent(35) {
+            let mut window_event = vec![9u8];
+            window_event.extend(400i32.to_le_bytes());
+            window_event.extend(800i32.to_le_bytes());
+            window_event.extend(1.0f32.to_le_bytes());
+            window_event.extend(1.0f32.to_le_bytes());
+            for edge in [0i32, 20, 0, 10] {
+                window_event.extend(edge.to_le_bytes());
+            }
+            window_event.extend(240i32.to_le_bytes());
+            window_event.extend([0u8, 0, 0]);
+            window_event.extend(400i32.to_le_bytes());
+            let _ = tree.deliver(&window_event);
+        }
         tree.set_focus(rng.pick(&known)).unwrap();
         let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
         blocks.push(tree.present(ruler).unwrap());
@@ -4871,4 +4885,79 @@ fn behind_bars_reaches_window_edges_while_normal_keeps_clear() {
     assert_eq!(tree.size(bg_box), Some([400, 800]));
     assert_eq!(tree.in_window(fg_box), Some([10, 40]));
     assert_eq!(tree.size(fg_box), Some([370, 640]));
+}
+
+#[test]
+fn keyboard_change_emits_keyboard_motion_on_moved_places() {
+    fn window_event(width: i32, height: i32, keyboard: i32, less_motion: bool) -> Vec<u8> {
+        let mut bytes = vec![9u8];
+        bytes.extend(width.to_le_bytes());
+        bytes.extend(height.to_le_bytes());
+        bytes.extend(1.0f32.to_le_bytes());
+        bytes.extend(1.0f32.to_le_bytes());
+        for edge in [0i32, 40, 0, 20] {
+            bytes.extend(edge.to_le_bytes());
+        }
+        bytes.extend(keyboard.to_le_bytes());
+        bytes.push(0);
+        bytes.push(u8::from(less_motion));
+        bytes.push(0);
+        bytes.extend(width.min(height).to_le_bytes());
+        bytes
+    }
+
+    let mut tree = Tree::new();
+    let mut ruler = Ruler::default();
+    let mut screen = Screen::new();
+
+    tree.deliver(&window_event(400, 800, 0, false)).unwrap();
+    let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    let top = put(&mut tree, page, Kind::Box, sized(FILL, FILL));
+    let bar = put(&mut tree, page, Kind::Box, sized(FILL, Size::Fixed(60.0)));
+    tree.set_look(top, Some(Look::default())).unwrap();
+    tree.set_look(bar, Some(Look::default())).unwrap();
+
+    // First present: fresh nodes use motion 0.
+    let first = tree.present(&mut ruler).unwrap();
+    screen.apply(&first).unwrap();
+    assert!(screen.keyboard_moved.is_empty());
+
+    // Open keyboard: moved nodes get KEYBOARD_MOTION (65535).
+    tree.deliver(&window_event(400, 800, 300, false)).unwrap();
+    let open = tree.present(&mut ruler).unwrap();
+    screen.apply(&open).unwrap();
+    assert!(screen.keyboard_moved.contains(&bar));
+    assert_eq!(screen.nodes[&bar].place[1], 800 - 300 - 60);
+
+    // Next frame with no keyboard change does not keep KEYBOARD_MOTION.
+    tree.set_values(bar, sized(FILL, Size::Fixed(70.0)))
+        .unwrap();
+    let plain = tree.present(&mut ruler).unwrap();
+    screen.apply(&plain).unwrap();
+    assert!(screen.keyboard_moved.is_empty());
+
+    // Close keyboard with less_motion: must use motion 0, not 65535.
+    tree.deliver(&window_event(400, 800, 0, true)).unwrap();
+    let instant = tree.present(&mut ruler).unwrap();
+    screen.apply(&instant).unwrap();
+    assert!(screen.keyboard_moved.is_empty());
+
+    // Resize alongside keyboard change: must use motion 0, not 65535.
+    tree.deliver(&window_event(800, 400, 200, false)).unwrap();
+    let rotated = tree.present(&mut ruler).unwrap();
+    screen.apply(&rotated).unwrap();
+    assert!(screen.keyboard_moved.is_empty());
+
+    // Wire validation: 65534 in PLACE is refused, and 65535 in LOOK is refused.
+    let mut bad_place = vec![1, change::PLACE];
+    bar.put(&mut bad_place);
+    [0i32, 0, 100, 50].put(&mut bad_place);
+    (KEYBOARD_MOTION - 1).put(&mut bad_place);
+    assert!(screen.apply(&bad_place).is_err());
+
+    let mut bad_look = vec![1, change::LOOK];
+    bar.put(&mut bad_look);
+    Look::default().put(&mut bad_look);
+    KEYBOARD_MOTION.put(&mut bad_look);
+    assert!(screen.apply(&bad_look).is_err());
 }

@@ -20,6 +20,7 @@ import android.text.StaticLayout
 import android.view.View
 import android.view.Window
 import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputConnection
@@ -141,6 +142,54 @@ internal object From30 {
     }
 
     fun displayShort(wm: WindowManager): Int = wm.maximumWindowMetrics.bounds.run { minOf(width(), height()) }
+
+    fun watchKeyboard(view: View, moves: KeyboardMoves) {
+        view.setWindowInsetsAnimationCallback(KeyboardAnimation(moves))
+    }
+
+    fun unwatchKeyboard(view: View) {
+        view.setWindowInsetsAnimationCallback(null)
+    }
+
+    private class KeyboardAnimation(private val moves: KeyboardMoves) :
+        WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        private fun isKeyboard(animation: WindowInsetsAnimation) =
+            animation.typeMask and WindowInsets.Type.ime() != 0
+
+        override fun onPrepare(animation: WindowInsetsAnimation) {
+            if (isKeyboard(animation)) moves.prepare()
+        }
+
+        override fun onStart(
+            animation: WindowInsetsAnimation,
+            bounds: WindowInsetsAnimation.Bounds,
+        ): WindowInsetsAnimation.Bounds {
+            if (isKeyboard(animation)) moves.start()
+            return bounds
+        }
+
+        override fun onProgress(
+            insets: WindowInsets,
+            runningAnimations: MutableList<WindowInsetsAnimation>,
+        ): WindowInsets {
+            var found: WindowInsetsAnimation? = null
+            for (i in runningAnimations.indices) {
+                val item = runningAnimations[i]
+                if (isKeyboard(item)) {
+                    found = item
+                    break
+                }
+            }
+            if (found != null) {
+                moves.progress(keyboard(insets), edges(insets).bottom, found.interpolatedFraction)
+            }
+            return insets
+        }
+
+        override fun onEnd(animation: WindowInsetsAnimation) {
+            if (isKeyboard(animation)) moves.end()
+        }
+    }
 }
 
 @TargetApi(31)

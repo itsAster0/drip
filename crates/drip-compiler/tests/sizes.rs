@@ -478,3 +478,54 @@ fn main() { open(Home()) }
     assert!(phone.window.shows("has in_sight"));
     assert!(!phone.window.shows("no in_sight"));
 }
+
+#[test]
+fn keyboard_open_and_close_move_page_with_keyboard_motion() {
+    let make_window = |keyboard: i32, less_motion: bool| {
+        let mut bytes = window_with_edges(400, 800, 1.0, [0, 40, 0, 20], keyboard, false);
+        // Replace the `less_motion` byte (fifth byte from the end).
+        let at = bytes.len() - 6;
+        bytes[at] = u8::from(less_motion);
+        bytes
+    };
+    let closed = make_window(0, false);
+    let mut phone = Phone::with(
+        r#"
+screen Home() {
+  state note = ""
+  column(width: .fill, height: .fill) {
+    box(width: .fill, height: .fill) { text("Top") }
+    box(width: .fill, height: 60, fill: .card) {
+      input(note, hint: "Note") { value => note = value }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &closed,
+    );
+    assert!(phone.window.screen.keyboard_moved.is_empty());
+
+    let open = make_window(300, false);
+    phone.live.deliver(&mut phone.said, &open).unwrap();
+    phone.present();
+    assert!(
+        !phone.window.screen.keyboard_moved.is_empty(),
+        "opening keyboard must mark moved places with motion 65535"
+    );
+
+    phone.live.deliver(&mut phone.said, &closed).unwrap();
+    phone.present();
+    assert!(
+        !phone.window.screen.keyboard_moved.is_empty(),
+        "closing keyboard must mark moved places with motion 65535"
+    );
+
+    let open_still = make_window(300, true);
+    phone.live.deliver(&mut phone.said, &open_still).unwrap();
+    phone.present();
+    assert!(
+        phone.window.screen.keyboard_moved.is_empty(),
+        "with less_motion on, keyboard moves must not emit motion 65535"
+    );
+}
