@@ -56,25 +56,28 @@ enum Arg<'a> {
 }
 
 fn svg_error_span(source: &str, literal: Span, byte_from: usize, byte_to: usize) -> Span {
-    let Some(inside) = source.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+    let Some(inside) = source
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+    else {
         return literal;
     };
     let bytes = inside.as_bytes();
     let mut raw_at = 0usize;
-    let mut dec_at = 0usize;
+    let mut decoded_at = 0usize;
     let mut start_raw = None;
     let mut end_raw = None;
 
     while raw_at < bytes.len() {
-        let (raw_len, dec_len) = if bytes[raw_at] == b'\\' && raw_at + 1 < bytes.len() {
+        let (raw_len, decoded_len) = if bytes[raw_at] == b'\\' && raw_at + 1 < bytes.len() {
             if bytes[raw_at + 1] == b'u' && raw_at + 2 < bytes.len() && bytes[raw_at + 2] == b'{' {
-                if let Some(rel_end) = inside[raw_at + 3..].find('}') {
-                    let hex = &inside[raw_at + 3..raw_at + 3 + rel_end];
-                    let ch = u32::from_str_radix(hex, 16)
+                if let Some(close_at) = inside[raw_at + 3..].find('}') {
+                    let hex = &inside[raw_at + 3..raw_at + 3 + close_at];
+                    let letter = u32::from_str_radix(hex, 16)
                         .ok()
                         .and_then(char::from_u32)
                         .unwrap_or('\u{FFFD}');
-                    (3 + rel_end + 1, ch.len_utf8())
+                    (3 + close_at + 1, letter.len_utf8())
                 } else {
                     (2, 1)
                 }
@@ -82,25 +85,25 @@ fn svg_error_span(source: &str, literal: Span, byte_from: usize, byte_to: usize)
                 (2, 1)
             }
         } else {
-            let ch = inside[raw_at..].chars().next().unwrap_or(' ');
-            let n = ch.len_utf8();
-            (n, n)
+            let letter = inside[raw_at..].chars().next().unwrap_or(' ');
+            let size = letter.len_utf8();
+            (size, size)
         };
-        if start_raw.is_none() && byte_from < dec_at + dec_len {
+        if start_raw.is_none() && byte_from < decoded_at + decoded_len {
             start_raw = Some(raw_at);
         }
         raw_at += raw_len;
-        dec_at += dec_len;
-        if start_raw.is_some() && end_raw.is_none() && dec_at >= byte_to {
+        decoded_at += decoded_len;
+        if start_raw.is_some() && end_raw.is_none() && decoded_at >= byte_to {
             end_raw = Some(raw_at);
         }
     }
 
-    if let Some(s) = start_raw {
-        let e = end_raw.unwrap_or(bytes.len()).max(s + 1);
+    if let Some(start) = start_raw {
+        let end = end_raw.unwrap_or(bytes.len()).max(start + 1);
         Span {
-            start: literal.start + 1 + s,
-            end: (literal.start + 1 + e).min(literal.end),
+            start: literal.start + 1 + start,
+            end: (literal.start + 1 + end).min(literal.end),
         }
     } else {
         // Error is at the end of the text: highlight the closing quote.

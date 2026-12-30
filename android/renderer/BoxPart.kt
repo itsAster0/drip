@@ -524,12 +524,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             if (follows[i].along != Follow.TIME) continue
             if (began[i] == NOT_YET) began[i] = now
             if (now - began[i] < follows[i].end) goesOn = true
-            val v = follows[i].at((now - began[i]).toFloat())
+            val value = follows[i].at((now - began[i]).toFloat())
             if (follows[i].what == Follow.EFFECT) {
-                effectFollowedTo?.set(follows[i].index, v)
+                effectFollowedTo?.set(follows[i].index, value)
                 movedEffect = true
             } else {
-                followedTo[follows[i].what] = v
+                followedTo[follows[i].what] = value
                 movedLook = true
             }
         }
@@ -555,7 +555,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             var movedEffect = false
             for (i in follows.indices) {
                 val it = follows[i]
-                val v = when {
+                val value = when {
                     // Whatever is gone can't be followed, and the engine says so in the same block.
                     it.along != Follow.TIME -> it.at(source(it)?.way(it.along) ?: continue)
                     !ValueAnimator.areAnimatorsEnabled() -> it.still
@@ -563,10 +563,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
                     else -> continue
                 }
                 if (it.what == Follow.EFFECT) {
-                    effectFollowedTo?.set(it.index, v)
+                    effectFollowedTo?.set(it.index, value)
                     movedEffect = true
                 } else {
-                    followedTo[it.what] = v
+                    followedTo[it.what] = value
                     movedLook = true
                 }
             }

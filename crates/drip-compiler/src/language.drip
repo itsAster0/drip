@@ -2313,349 +2313,349 @@ pub fn joined(
 ) -> Figure {
   Figure { form: .Joined(first), fill, line, stroke, round, dash, ops }
 }
-type SvgNum { value: num, end: int }
+type SvgNumber { value: num, end: int }
 type SvgFlag { on: bool, end: int }
-fn svg_is_ws(c: int) -> bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 12 }
-fn svg_is_alpha(c: int) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
-fn svg_is_digit(c: int) -> bool { c >= 48 && c <= 57 }
-fn svg_skip_ws(signs: [int], from: int) -> int {
+fn svg_is_space(code: int) -> bool { code == 32 || code == 9 || code == 10 || code == 13 || code == 12 }
+fn svg_is_letter(code: int) -> bool { (code >= 65 && code <= 90) || (code >= 97 && code <= 122) }
+fn svg_is_digit(code: int) -> bool { code >= 48 && code <= 57 }
+fn svg_skip_space(signs: [int], from: int) -> int {
   var at = from
-  while at < signs.len && svg_is_ws(signs[at]) { at += 1 }
+  while at < signs.len && svg_is_space(signs[at]) { at += 1 }
   return at
 }
-fn svg_skip_ws_comma(signs: [int], from: int) -> int {
-  let at = svg_skip_ws(signs, from)
-  if at < signs.len && signs[at] == 44 { return svg_skip_ws(signs, at + 1) }
+fn svg_skip_comma(signs: [int], from: int) -> int {
+  let at = svg_skip_space(signs, from)
+  if at < signs.len && signs[at] == 44 { return svg_skip_space(signs, at + 1) }
   return at
 }
-fn svg_read_num(words: text, signs: [int], from: int) -> SvgNum! {
+fn svg_read_number(words: text, signs: [int], from: int) -> SvgNumber! {
   var at = from
-  let len = signs.len
-  if at >= len { fail("Expected a number in SVG path at character {from}") }
+  let length = signs.len
+  if at >= length { fail("Expected a number in SVG path at character {from}") }
   if signs[at] == 43 || signs[at] == 45 { at += 1 }
   var digits = false
-  while at < len && svg_is_digit(signs[at]) {
+  while at < length && svg_is_digit(signs[at]) {
     digits = true
     at += 1
   }
-  if at < len && signs[at] == 46 {
+  if at < length && signs[at] == 46 {
     at += 1
-    while at < len && svg_is_digit(signs[at]) {
+    while at < length && svg_is_digit(signs[at]) {
       digits = true
       at += 1
     }
   }
   if !digits { fail("Expected a number in SVG path at character {from}") }
-  if at < len && (signs[at] == 101 || signs[at] == 69) {
+  if at < length && (signs[at] == 101 || signs[at] == 69) {
     at += 1
-    if at < len && (signs[at] == 43 || signs[at] == 45) { at += 1 }
-    let exp_start = at
-    while at < len && svg_is_digit(signs[at]) { at += 1 }
-    if at == exp_start { fail("Expected digits after exponent in SVG path at character {from}") }
+    if at < length && (signs[at] == 43 || signs[at] == 45) { at += 1 }
+    let power_start = at
+    while at < length && svg_is_digit(signs[at]) { at += 1 }
+    if at == power_start { fail("Expected digits after exponent in SVG path at character {from}") }
   }
-  let v = read_num(words.slice(from, at))
-  if v - v != 0 { fail("Number in SVG path is too large at character {from}") }
-  return SvgNum { value: v, end: at }
+  let value = read_num(words.slice(from, at))
+  if value - value != 0 { fail("Number in SVG path is too large at character {from}") }
+  return SvgNumber { value, end: at }
 }
 fn svg_read_flag(signs: [int], from: int) -> SvgFlag! {
   if from >= signs.len { fail("Expected arc flag `0` or `1` in SVG path at character {from}") }
-  let c = signs[from]
-  if c == 48 { return SvgFlag { on: false, end: from + 1 } }
-  if c == 49 { return SvgFlag { on: true, end: from + 1 } }
+  let code = signs[from]
+  if code == 48 { return SvgFlag { on: false, end: from + 1 } }
+  if code == 49 { return SvgFlag { on: true, end: from + 1 } }
   fail("Arc flag in SVG path must be `0` or `1` at character {from}")
 }
 fn svg_arc(
-  x0: num
-  y0: num
-  rx_in: num
-  ry_in: num
-  rot_deg: num
+  start_x: num
+  start_y: num
+  radius_x_in: num
+  radius_y_in: num
+  turn_degrees: num
   large: bool
   sweep: bool
   x: num
   y: num
 ) -> [PathStep]! {
   if x - x != 0 || y - y != 0 { fail("SVG path coordinates are too large") }
-  if x0 == x && y0 == y { return [] }
-  var rx = abs(rx_in)
-  var ry = abs(ry_in)
-  if rx == 0 || ry == 0 { return [.Line(x, y)] }
+  if start_x == x && start_y == y { return [] }
+  var radius_x = abs(radius_x_in)
+  var radius_y = abs(radius_y_in)
+  if radius_x == 0 || radius_y == 0 { return [.Line(x, y)] }
   let pi = 3.141592653589793
-  let phi = (rot_deg % 360.0) * (pi / 180.0)
-  let cos_phi = cos(phi)
-  let sin_phi = sin(phi)
-  let dx2 = (x0 - x) * 0.5
-  let dy2 = (y0 - y) * 0.5
-  let x1p = cos_phi * dx2 + sin_phi * dy2
-  let y1p = -sin_phi * dx2 + cos_phi * dy2
-  let ux0 = x1p / rx
-  let uy0 = y1p / ry
-  let lambda = ux0 * ux0 + uy0 * uy0
-  if lambda - lambda != 0 || lambda == 0 { return [.Line(x, y)] }
-  if lambda > 1.0 {
-    let s = sqrt(lambda)
-    rx *= s
-    ry *= s
-    if rx - rx != 0 || ry - ry != 0 { return [.Line(x, y)] }
+  let turn = (turn_degrees % 360.0) * (pi / 180.0)
+  let cos_turn = cos(turn)
+  let sin_turn = sin(turn)
+  let half_x = (start_x - x) * 0.5
+  let half_y = (start_y - y) * 0.5
+  let rotated_x = cos_turn * half_x + sin_turn * half_y
+  let rotated_y = -sin_turn * half_x + cos_turn * half_y
+  let unit_x = rotated_x / radius_x
+  let unit_y = rotated_y / radius_y
+  let stretch = unit_x * unit_x + unit_y * unit_y
+  if stretch - stretch != 0 || stretch == 0 { return [.Line(x, y)] }
+  if stretch > 1.0 {
+    let scale = sqrt(stretch)
+    radius_x *= scale
+    radius_y *= scale
+    if radius_x - radius_x != 0 || radius_y - radius_y != 0 { return [.Line(x, y)] }
   }
-  let ux1 = x1p / rx
-  let uy1 = y1p / ry
-  let r2 = ux1 * ux1 + uy1 * uy1
-  let factor = if r2 <= 0 || r2 - r2 != 0 { 0.0 } else { sqrt(max(0.0, (1.0 - r2) / r2)) }
+  let scaled_x = rotated_x / radius_x
+  let scaled_y = rotated_y / radius_y
+  let ratio = scaled_x * scaled_x + scaled_y * scaled_y
+  let factor = if ratio <= 0 || ratio - ratio != 0 { 0.0 } else { sqrt(max(0.0, (1.0 - ratio) / ratio)) }
   let sign = if large == sweep { -1.0 } else { 1.0 }
-  let cxp = sign * factor * rx * uy1
-  let cyp = -sign * factor * ry * ux1
-  let cx = cos_phi * cxp - sin_phi * cyp + (x0 + x) * 0.5
-  let cy = sin_phi * cxp + cos_phi * cyp + (y0 + y) * 0.5
-  let ux = (x1p - cxp) / rx
-  let uy = (y1p - cyp) / ry
-  let vx = (-x1p - cxp) / rx
-  let vy = (-y1p - cyp) / ry
-  let theta1 = atan2(uy, ux)
-  var dtheta = atan2(ux * vy - uy * vx, ux * vx + uy * vy)
-  if !sweep && dtheta > 0 { dtheta -= 2.0 * pi }
-  else if sweep && dtheta < 0 { dtheta += 2.0 * pi }
-  if theta1 - theta1 != 0 || dtheta - dtheta != 0 { return [.Line(x, y)] }
-  let pieces = max(1, ceil(abs(dtheta) / (pi * 0.25)))
-  let delta = dtheta / pieces
-  let alpha = (4.0 / 3.0) * sin(delta * 0.25) / cos(delta * 0.25)
-  var out: [PathStep] = []
-  for i in 0..pieces {
-    let t0 = theta1 + delta * i
-    let t1 = theta1 + delta * (i + 1)
-    let c0 = cos(t0)
-    let s0 = sin(t0)
-    let c1 = cos(t1)
-    let s1 = sin(t1)
-    let p1x = c0 - alpha * s0
-    let p1y = s0 + alpha * c0
-    let p2x = c1 + alpha * s1
-    let p2y = s1 - alpha * c1
-    let x1 = cos_phi * (rx * p1x) - sin_phi * (ry * p1y) + cx
-    let y1 = sin_phi * (rx * p1x) + cos_phi * (ry * p1y) + cy
-    let x2 = cos_phi * (rx * p2x) - sin_phi * (ry * p2y) + cx
-    let y2 = sin_phi * (rx * p2x) + cos_phi * (ry * p2y) + cy
-    let ex = if i + 1 == pieces { x } else { cos_phi * (rx * c1) - sin_phi * (ry * s1) + cx }
-    let ey = if i + 1 == pieces { y } else { sin_phi * (rx * c1) + cos_phi * (ry * s1) + cy }
-    if x1 - x1 != 0 || y1 - y1 != 0 || x2 - x2 != 0 || y2 - y2 != 0 || ex - ex != 0 || ey - ey != 0 {
+  let middle_x = sign * factor * radius_x * scaled_y
+  let middle_y = -sign * factor * radius_y * scaled_x
+  let center_x = cos_turn * middle_x - sin_turn * middle_y + (start_x + x) * 0.5
+  let center_y = sin_turn * middle_x + cos_turn * middle_y + (start_y + y) * 0.5
+  let from_unit_x = (rotated_x - middle_x) / radius_x
+  let from_unit_y = (rotated_y - middle_y) / radius_y
+  let to_unit_x = (-rotated_x - middle_x) / radius_x
+  let to_unit_y = (-rotated_y - middle_y) / radius_y
+  let begin_angle = atan2(from_unit_y, from_unit_x)
+  var sweep_angle = atan2(from_unit_x * to_unit_y - from_unit_y * to_unit_x, from_unit_x * to_unit_x + from_unit_y * to_unit_y)
+  if !sweep && sweep_angle > 0 { sweep_angle -= 2.0 * pi }
+  else if sweep && sweep_angle < 0 { sweep_angle += 2.0 * pi }
+  if begin_angle - begin_angle != 0 || sweep_angle - sweep_angle != 0 { return [.Line(x, y)] }
+  let pieces = max(1, ceil(abs(sweep_angle) / (pi * 0.25)))
+  let step_angle = sweep_angle / pieces
+  let handle = (4.0 / 3.0) * sin(step_angle * 0.25) / cos(step_angle * 0.25)
+  var curves: [PathStep] = []
+  for part in 0..pieces {
+    let angle_from = begin_angle + step_angle * part
+    let angle_to = begin_angle + step_angle * (part + 1)
+    let cos_from = cos(angle_from)
+    let sin_from = sin(angle_from)
+    let cos_to = cos(angle_to)
+    let sin_to = sin(angle_to)
+    let first_x = cos_from - handle * sin_from
+    let first_y = sin_from + handle * cos_from
+    let second_x = cos_to + handle * sin_to
+    let second_y = sin_to - handle * cos_to
+    let x1 = cos_turn * (radius_x * first_x) - sin_turn * (radius_y * first_y) + center_x
+    let y1 = sin_turn * (radius_x * first_x) + cos_turn * (radius_y * first_y) + center_y
+    let x2 = cos_turn * (radius_x * second_x) - sin_turn * (radius_y * second_y) + center_x
+    let y2 = sin_turn * (radius_x * second_x) + cos_turn * (radius_y * second_y) + center_y
+    let end_x = if part + 1 == pieces { x } else { cos_turn * (radius_x * cos_to) - sin_turn * (radius_y * sin_to) + center_x }
+    let end_y = if part + 1 == pieces { y } else { sin_turn * (radius_x * cos_to) + cos_turn * (radius_y * sin_to) + center_y }
+    if x1 - x1 != 0 || y1 - y1 != 0 || x2 - x2 != 0 || y2 - y2 != 0 || end_x - end_x != 0 || end_y - end_y != 0 {
       fail("SVG path coordinates are too large")
     }
-    out.push(.Curve(x1, y1, x2, y2, ex, ey))
+    curves.push(.Curve(x1, y1, x2, y2, end_x, end_y))
   }
-  return out
+  return curves
 }
-/// Parses an SVG path string (`M L H V C S Q T A Z`, absolute and relative) into `PathStep`s.
+/// Turns an SVG path such as `svg_path("M4 4h16v16z")` into steps for `path` or `joined`.
 /// A text written out in the source is parsed when the app is built and gives `[PathStep]` directly;
-/// a dynamic text is parsed while running and gives `[PathStep]!`.
+/// a text only known while running gives `[PathStep]!`. At most 50,000 steps.
 pub fn svg_path(words: text) -> [PathStep]! {
   let signs = words.codes()
-  var at = svg_skip_ws(signs, 0)
+  var at = svg_skip_space(signs, 0)
   var steps: [PathStep] = []
-  var cur_x = 0.0
-  var cur_y = 0.0
+  var now_x = 0.0
+  var now_y = 0.0
   var start_x = 0.0
   var start_y = 0.0
-  var last_cmd = 0
-  var last_cx = 0.0
-  var last_cy = 0.0
+  var last_command = 0
+  var last_control_x = 0.0
+  var last_control_y = 0.0
   var started = false
   while at < signs.len {
-    let b = signs[at]
-    if !svg_is_alpha(b) {
+    let code = signs[at]
+    if !svg_is_letter(code) {
       if started { fail("Expected an SVG path command letter at character {at}") }
       fail("SVG path must begin with `M` or `m` at character {at}")
     }
-    let known = b == 77 || b == 109 || b == 76 || b == 108 || b == 72 || b == 104 || b == 86 || b == 118 ||
-      b == 67 || b == 99 || b == 83 || b == 115 || b == 81 || b == 113 || b == 84 || b == 116 ||
-      b == 65 || b == 97 || b == 90 || b == 122
+    let known = code == 77 || code == 109 || code == 76 || code == 108 || code == 72 || code == 104 || code == 86 || code == 118 ||
+      code == 67 || code == 99 || code == 83 || code == 115 || code == 81 || code == 113 || code == 84 || code == 116 ||
+      code == 65 || code == 97 || code == 90 || code == 122
     if !known { fail("Unknown SVG path command at character {at}") }
-    if !started && b != 77 && b != 109 { fail("SVG path must begin with `M` or `m` at character {at}") }
+    if !started && code != 77 && code != 109 { fail("SVG path must begin with `M` or `m` at character {at}") }
     started = true
-    at = svg_skip_ws(signs, at + 1)
-    if b == 90 || b == 122 {
+    at = svg_skip_space(signs, at + 1)
+    if code == 90 || code == 122 {
       if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
       steps.push(.Close)
-      cur_x = start_x
-      cur_y = start_y
-      last_cmd = 0
+      now_x = start_x
+      now_y = start_y
+      last_command = 0
       continue
     }
     if at < signs.len && signs[at] == 44 { fail("Unexpected comma right after SVG path command at character {at}") }
-    var cmd = b
+    var command = code
     var more = true
     while more {
-      let rel = cmd >= 97
-      let ox = if rel { cur_x } else { 0.0 }
-      let oy = if rel { cur_y } else { 0.0 }
-      if cmd == 77 || cmd == 109 {
-        let rx = svg_read_num(words, signs, at) else fail
-        let ry = svg_read_num(words, signs, svg_skip_ws_comma(signs, rx.end)) else fail
-        at = ry.end
-        let x = rx.value + ox
-        let y = ry.value + oy
+      let relative = command >= 97
+      let from_x = if relative { now_x } else { 0.0 }
+      let from_y = if relative { now_y } else { 0.0 }
+      if command == 77 || command == 109 {
+        let read_x = svg_read_number(words, signs, at) else fail
+        let read_y = svg_read_number(words, signs, svg_skip_comma(signs, read_x.end)) else fail
+        at = read_y.end
+        let x = read_x.value + from_x
+        let y = read_y.value + from_y
         if x - x != 0 || y - y != 0 { fail("SVG path coordinates are too large") }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
         steps.push(.Move(x, y))
-        cur_x = x
-        cur_y = y
+        now_x = x
+        now_y = y
         start_x = x
         start_y = y
-        last_cmd = 0
-      } else if cmd == 76 || cmd == 108 {
-        let rx = svg_read_num(words, signs, at) else fail
-        let ry = svg_read_num(words, signs, svg_skip_ws_comma(signs, rx.end)) else fail
-        at = ry.end
-        let x = rx.value + ox
-        let y = ry.value + oy
+        last_command = 0
+      } else if command == 76 || command == 108 {
+        let read_x = svg_read_number(words, signs, at) else fail
+        let read_y = svg_read_number(words, signs, svg_skip_comma(signs, read_x.end)) else fail
+        at = read_y.end
+        let x = read_x.value + from_x
+        let y = read_y.value + from_y
         if x - x != 0 || y - y != 0 { fail("SVG path coordinates are too large") }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
         steps.push(.Line(x, y))
-        cur_x = x
-        cur_y = y
-        last_cmd = 0
-      } else if cmd == 72 || cmd == 104 {
-        let rx = svg_read_num(words, signs, at) else fail
-        at = rx.end
-        let x = rx.value + ox
+        now_x = x
+        now_y = y
+        last_command = 0
+      } else if command == 72 || command == 104 {
+        let read_x = svg_read_number(words, signs, at) else fail
+        at = read_x.end
+        let x = read_x.value + from_x
         if x - x != 0 { fail("SVG path coordinates are too large") }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
-        steps.push(.Line(x, cur_y))
-        cur_x = x
-        last_cmd = 0
-      } else if cmd == 86 || cmd == 118 {
-        let ry = svg_read_num(words, signs, at) else fail
-        at = ry.end
-        let y = ry.value + oy
+        steps.push(.Line(x, now_y))
+        now_x = x
+        last_command = 0
+      } else if command == 86 || command == 118 {
+        let read_y = svg_read_number(words, signs, at) else fail
+        at = read_y.end
+        let y = read_y.value + from_y
         if y - y != 0 { fail("SVG path coordinates are too large") }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
-        steps.push(.Line(cur_x, y))
-        cur_y = y
-        last_cmd = 0
-      } else if cmd == 67 || cmd == 99 {
-        let r1 = svg_read_num(words, signs, at) else fail
-        let r2 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r1.end)) else fail
-        let r3 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r2.end)) else fail
-        let r4 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r3.end)) else fail
-        let r5 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r4.end)) else fail
-        let r6 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r5.end)) else fail
-        at = r6.end
-        let x1 = r1.value + ox
-        let y1 = r2.value + oy
-        let x2 = r3.value + ox
-        let y2 = r4.value + oy
-        let x = r5.value + ox
-        let y = r6.value + oy
+        steps.push(.Line(now_x, y))
+        now_y = y
+        last_command = 0
+      } else if command == 67 || command == 99 {
+        let first = svg_read_number(words, signs, at) else fail
+        let second = svg_read_number(words, signs, svg_skip_comma(signs, first.end)) else fail
+        let third = svg_read_number(words, signs, svg_skip_comma(signs, second.end)) else fail
+        let fourth = svg_read_number(words, signs, svg_skip_comma(signs, third.end)) else fail
+        let fifth = svg_read_number(words, signs, svg_skip_comma(signs, fourth.end)) else fail
+        let sixth = svg_read_number(words, signs, svg_skip_comma(signs, fifth.end)) else fail
+        at = sixth.end
+        let x1 = first.value + from_x
+        let y1 = second.value + from_y
+        let x2 = third.value + from_x
+        let y2 = fourth.value + from_y
+        let x = fifth.value + from_x
+        let y = sixth.value + from_y
         if x1 - x1 != 0 || y1 - y1 != 0 || x2 - x2 != 0 || y2 - y2 != 0 || x - x != 0 || y - y != 0 {
           fail("SVG path coordinates are too large")
         }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
         steps.push(.Curve(x1, y1, x2, y2, x, y))
-        cur_x = x
-        cur_y = y
-        last_cx = x2
-        last_cy = y2
-        last_cmd = 67
-      } else if cmd == 83 || cmd == 115 {
-        let x1 = if last_cmd == 67 { 2.0 * cur_x - last_cx } else { cur_x }
-        let y1 = if last_cmd == 67 { 2.0 * cur_y - last_cy } else { cur_y }
-        let r3 = svg_read_num(words, signs, at) else fail
-        let r4 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r3.end)) else fail
-        let r5 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r4.end)) else fail
-        let r6 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r5.end)) else fail
-        at = r6.end
-        let x2 = r3.value + ox
-        let y2 = r4.value + oy
-        let x = r5.value + ox
-        let y = r6.value + oy
+        now_x = x
+        now_y = y
+        last_control_x = x2
+        last_control_y = y2
+        last_command = 67
+      } else if command == 83 || command == 115 {
+        let x1 = if last_command == 67 { 2.0 * now_x - last_control_x } else { now_x }
+        let y1 = if last_command == 67 { 2.0 * now_y - last_control_y } else { now_y }
+        let third = svg_read_number(words, signs, at) else fail
+        let fourth = svg_read_number(words, signs, svg_skip_comma(signs, third.end)) else fail
+        let fifth = svg_read_number(words, signs, svg_skip_comma(signs, fourth.end)) else fail
+        let sixth = svg_read_number(words, signs, svg_skip_comma(signs, fifth.end)) else fail
+        at = sixth.end
+        let x2 = third.value + from_x
+        let y2 = fourth.value + from_y
+        let x = fifth.value + from_x
+        let y = sixth.value + from_y
         if x1 - x1 != 0 || y1 - y1 != 0 || x2 - x2 != 0 || y2 - y2 != 0 || x - x != 0 || y - y != 0 {
           fail("SVG path coordinates are too large")
         }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
         steps.push(.Curve(x1, y1, x2, y2, x, y))
-        cur_x = x
-        cur_y = y
-        last_cx = x2
-        last_cy = y2
-        last_cmd = 67
-      } else if cmd == 81 || cmd == 113 {
-        let r1 = svg_read_num(words, signs, at) else fail
-        let r2 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r1.end)) else fail
-        let r3 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r2.end)) else fail
-        let r4 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r3.end)) else fail
-        at = r4.end
-        let qx = r1.value + ox
-        let qy = r2.value + oy
-        let x = r3.value + ox
-        let y = r4.value + oy
-        let cx1 = cur_x + (2.0 / 3.0) * (qx - cur_x)
-        let cy1 = cur_y + (2.0 / 3.0) * (qy - cur_y)
-        let cx2 = x + (2.0 / 3.0) * (qx - x)
-        let cy2 = y + (2.0 / 3.0) * (qy - y)
-        if cx1 - cx1 != 0 || cy1 - cy1 != 0 || cx2 - cx2 != 0 || cy2 - cy2 != 0 || x - x != 0 || y - y != 0 {
+        now_x = x
+        now_y = y
+        last_control_x = x2
+        last_control_y = y2
+        last_command = 67
+      } else if command == 81 || command == 113 {
+        let first = svg_read_number(words, signs, at) else fail
+        let second = svg_read_number(words, signs, svg_skip_comma(signs, first.end)) else fail
+        let third = svg_read_number(words, signs, svg_skip_comma(signs, second.end)) else fail
+        let fourth = svg_read_number(words, signs, svg_skip_comma(signs, third.end)) else fail
+        at = fourth.end
+        let control_x = first.value + from_x
+        let control_y = second.value + from_y
+        let x = third.value + from_x
+        let y = fourth.value + from_y
+        let first_x = now_x + (2.0 / 3.0) * (control_x - now_x)
+        let first_y = now_y + (2.0 / 3.0) * (control_y - now_y)
+        let second_x = x + (2.0 / 3.0) * (control_x - x)
+        let second_y = y + (2.0 / 3.0) * (control_y - y)
+        if first_x - first_x != 0 || first_y - first_y != 0 || second_x - second_x != 0 || second_y - second_y != 0 || x - x != 0 || y - y != 0 {
           fail("SVG path coordinates are too large")
         }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
-        steps.push(.Curve(cx1, cy1, cx2, cy2, x, y))
-        cur_x = x
-        cur_y = y
-        last_cx = qx
-        last_cy = qy
-        last_cmd = 81
-      } else if cmd == 84 || cmd == 116 {
-        let qx = if last_cmd == 81 { 2.0 * cur_x - last_cx } else { cur_x }
-        let qy = if last_cmd == 81 { 2.0 * cur_y - last_cy } else { cur_y }
-        let r3 = svg_read_num(words, signs, at) else fail
-        let r4 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r3.end)) else fail
-        at = r4.end
-        let x = r3.value + ox
-        let y = r4.value + oy
-        let cx1 = cur_x + (2.0 / 3.0) * (qx - cur_x)
-        let cy1 = cur_y + (2.0 / 3.0) * (qy - cur_y)
-        let cx2 = x + (2.0 / 3.0) * (qx - x)
-        let cy2 = y + (2.0 / 3.0) * (qy - y)
-        if cx1 - cx1 != 0 || cy1 - cy1 != 0 || cx2 - cx2 != 0 || cy2 - cy2 != 0 || x - x != 0 || y - y != 0 {
+        steps.push(.Curve(first_x, first_y, second_x, second_y, x, y))
+        now_x = x
+        now_y = y
+        last_control_x = control_x
+        last_control_y = control_y
+        last_command = 81
+      } else if command == 84 || command == 116 {
+        let control_x = if last_command == 81 { 2.0 * now_x - last_control_x } else { now_x }
+        let control_y = if last_command == 81 { 2.0 * now_y - last_control_y } else { now_y }
+        let third = svg_read_number(words, signs, at) else fail
+        let fourth = svg_read_number(words, signs, svg_skip_comma(signs, third.end)) else fail
+        at = fourth.end
+        let x = third.value + from_x
+        let y = fourth.value + from_y
+        let first_x = now_x + (2.0 / 3.0) * (control_x - now_x)
+        let first_y = now_y + (2.0 / 3.0) * (control_y - now_y)
+        let second_x = x + (2.0 / 3.0) * (control_x - x)
+        let second_y = y + (2.0 / 3.0) * (control_y - y)
+        if first_x - first_x != 0 || first_y - first_y != 0 || second_x - second_x != 0 || second_y - second_y != 0 || x - x != 0 || y - y != 0 {
           fail("SVG path coordinates are too large")
         }
         if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
-        steps.push(.Curve(cx1, cy1, cx2, cy2, x, y))
-        cur_x = x
-        cur_y = y
-        last_cx = qx
-        last_cy = qy
-        last_cmd = 81
-      } else if cmd == 65 || cmd == 97 {
-        let r1 = svg_read_num(words, signs, at) else fail
-        let r2 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r1.end)) else fail
-        let r3 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r2.end)) else fail
-        let f1 = svg_read_flag(signs, svg_skip_ws_comma(signs, r3.end)) else fail
-        let f2 = svg_read_flag(signs, svg_skip_ws_comma(signs, f1.end)) else fail
-        let r6 = svg_read_num(words, signs, svg_skip_ws_comma(signs, f2.end)) else fail
-        let r7 = svg_read_num(words, signs, svg_skip_ws_comma(signs, r6.end)) else fail
-        at = r7.end
-        let x = r6.value + ox
-        let y = r7.value + oy
-        let arc_steps = svg_arc(cur_x, cur_y, r1.value, r2.value, r3.value, f1.on, f2.on, x, y) else fail
+        steps.push(.Curve(first_x, first_y, second_x, second_y, x, y))
+        now_x = x
+        now_y = y
+        last_control_x = control_x
+        last_control_y = control_y
+        last_command = 81
+      } else if command == 65 || command == 97 {
+        let radius_x = svg_read_number(words, signs, at) else fail
+        let radius_y = svg_read_number(words, signs, svg_skip_comma(signs, radius_x.end)) else fail
+        let turn = svg_read_number(words, signs, svg_skip_comma(signs, radius_y.end)) else fail
+        let large = svg_read_flag(signs, svg_skip_comma(signs, turn.end)) else fail
+        let sweep = svg_read_flag(signs, svg_skip_comma(signs, large.end)) else fail
+        let end_x = svg_read_number(words, signs, svg_skip_comma(signs, sweep.end)) else fail
+        let end_y = svg_read_number(words, signs, svg_skip_comma(signs, end_x.end)) else fail
+        at = end_y.end
+        let x = end_x.value + from_x
+        let y = end_y.value + from_y
+        let arc_steps = svg_arc(now_x, now_y, radius_x.value, radius_y.value, turn.value, large.on, sweep.on, x, y) else fail
         for one in arc_steps {
           if steps.len >= 50000 { fail("SVG path has more than 50,000 steps") }
           steps.push(one)
         }
-        cur_x = x
-        cur_y = y
-        last_cmd = 0
+        now_x = x
+        now_y = y
+        last_command = 0
       }
-      at = svg_skip_ws(signs, at)
-      if at >= signs.len || svg_is_alpha(signs[at]) {
+      at = svg_skip_space(signs, at)
+      if at >= signs.len || svg_is_letter(signs[at]) {
         more = false
       } else {
         if signs[at] == 44 {
           let comma_at = at
-          at = svg_skip_ws(signs, at + 1)
-          if at >= signs.len || svg_is_alpha(signs[at]) {
+          at = svg_skip_space(signs, at + 1)
+          if at >= signs.len || svg_is_letter(signs[at]) {
             fail("Unexpected comma in SVG path at character {comma_at}")
           }
         }
-        if cmd == 77 { cmd = 76 }
-        else if cmd == 109 { cmd = 108 }
+        if command == 77 { command = 76 }
+        else if command == 109 { command = 108 }
       }
     }
   }

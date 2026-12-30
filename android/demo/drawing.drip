@@ -1,4 +1,4 @@
-state runtime_d = "M10 10h60v60h-60z"
+state runtime_path = "M10 10h60v60h-60z"
 
 screen Home() {
   column(pad: 16, gap: 12, fill: #FFFFFF, width: .fill, height: .fill) {
@@ -26,7 +26,7 @@ screen Home() {
     canvas("SVG arc", width: 100, height: 80) { _, _ =>
       [
         path(svg_path("M10 40 A30 30 0 0170 40Z"), fill: #1060D0)
-        path(svg_path(runtime_d) else [], line: #E02020, stroke: 2)
+        path(svg_path(runtime_path) else [], line: #E02020, stroke: 2)
       ]
     }
   }

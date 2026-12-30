@@ -3,8 +3,8 @@
 
 use std::f64::consts::{FRAC_PI_4, PI};
 
-/// Maximum number of output steps, matching the canvas path step limit.
-pub const MAX_STEPS: usize = 50_000;
+/// Largest number of output steps, matching the canvas path step limit.
+pub const MOST_STEPS: usize = 50_000;
 
 /// One step of a path, matching `PathStep` in `language.drip`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,35 +28,35 @@ pub struct ParseError {
 
 /// Parses an SVG path string into `Move`, `Line`, `Curve`, and `Close` steps.
 pub fn parse(input: &str) -> Result<Vec<Step>, ParseError> {
-    let mut p = Parser {
-        src: input,
+    let mut parser = Parser {
+        source: input,
         bytes: input.as_bytes(),
         at: 0,
         steps: Vec::new(),
-        cur: (0.0, 0.0),
+        now: (0.0, 0.0),
         start: (0.0, 0.0),
-        last_cmd: 0,
-        last_ctrl: (0.0, 0.0),
+        last_command: 0,
+        last_control: (0.0, 0.0),
         started: false,
     };
-    p.run()?;
-    Ok(p.steps)
+    parser.run()?;
+    Ok(parser.steps)
 }
 
 struct Parser<'a> {
-    src: &'a str,
+    source: &'a str,
     bytes: &'a [u8],
     at: usize,
     steps: Vec<Step>,
-    cur: (f64, f64),
+    now: (f64, f64),
     start: (f64, f64),
-    last_cmd: u8,
-    last_ctrl: (f64, f64),
+    last_command: u8,
+    last_control: (f64, f64),
     started: bool,
 }
 
 impl<'a> Parser<'a> {
-    fn err(&self, at: usize, end: usize, message: impl Into<String>) -> ParseError {
+    fn error(&self, at: usize, end: usize, message: impl Into<String>) -> ParseError {
         ParseError {
             at,
             end: end.max(at),
@@ -65,29 +65,29 @@ impl<'a> Parser<'a> {
     }
 
     fn char_end(&self, at: usize) -> usize {
-        self.src[at..]
+        self.source[at..]
             .chars()
             .next()
-            .map_or(at, |ch| at + ch.len_utf8())
+            .map_or(at, |letter| at + letter.len_utf8())
     }
 
-    fn skip_ws(&mut self) {
-        while self.at < self.bytes.len() && is_ws(self.bytes[self.at]) {
+    fn skip_space(&mut self) {
+        while self.at < self.bytes.len() && is_space(self.bytes[self.at]) {
             self.at += 1;
         }
     }
 
-    fn skip_ws_comma(&mut self) {
-        self.skip_ws();
+    fn skip_comma(&mut self) {
+        self.skip_space();
         if self.at < self.bytes.len() && self.bytes[self.at] == b',' {
             self.at += 1;
-            self.skip_ws();
+            self.skip_space();
         }
     }
 
     fn push(&mut self, step: Step, at: usize, end: usize) -> Result<(), ParseError> {
-        if self.steps.len() >= MAX_STEPS {
-            return Err(self.err(at, end, "SVG path has more than 50,000 steps"));
+        if self.steps.len() >= MOST_STEPS {
+            return Err(self.error(at, end, "SVG path has more than 50,000 steps"));
         }
         let finite = match step {
             Step::Move(x, y) | Step::Line(x, y) => x.is_finite() && y.is_finite(),
@@ -102,64 +102,68 @@ impl<'a> Parser<'a> {
             Step::Close => true,
         };
         if !finite {
-            return Err(self.err(at, end, "SVG path coordinates are too large"));
+            return Err(self.error(at, end, "SVG path coordinates are too large"));
         }
         self.steps.push(step);
         Ok(())
     }
 
-    fn read_num(&mut self) -> Result<f64, ParseError> {
+    fn read_number(&mut self) -> Result<f64, ParseError> {
         let start = self.at;
-        let len = self.bytes.len();
-        if self.at >= len {
-            return Err(self.err(start, start, "Expected a number in SVG path"));
+        let length = self.bytes.len();
+        if self.at >= length {
+            return Err(self.error(start, start, "Expected a number in SVG path"));
         }
         if matches!(self.bytes[self.at], b'+' | b'-') {
             self.at += 1;
         }
         let mut digits = false;
-        while self.at < len && self.bytes[self.at].is_ascii_digit() {
+        while self.at < length && self.bytes[self.at].is_ascii_digit() {
             digits = true;
             self.at += 1;
         }
-        if self.at < len && self.bytes[self.at] == b'.' {
+        if self.at < length && self.bytes[self.at] == b'.' {
             self.at += 1;
-            while self.at < len && self.bytes[self.at].is_ascii_digit() {
+            while self.at < length && self.bytes[self.at].is_ascii_digit() {
                 digits = true;
                 self.at += 1;
             }
         }
         if !digits {
             let end = self.char_end(start);
-            return Err(self.err(start, end, "Expected a number in SVG path"));
+            return Err(self.error(start, end, "Expected a number in SVG path"));
         }
-        if self.at < len && matches!(self.bytes[self.at], b'e' | b'E') {
+        if self.at < length && matches!(self.bytes[self.at], b'e' | b'E') {
             self.at += 1;
-            if self.at < len && matches!(self.bytes[self.at], b'+' | b'-') {
+            if self.at < length && matches!(self.bytes[self.at], b'+' | b'-') {
                 self.at += 1;
             }
-            let exp_start = self.at;
-            while self.at < len && self.bytes[self.at].is_ascii_digit() {
+            let power_start = self.at;
+            while self.at < length && self.bytes[self.at].is_ascii_digit() {
                 self.at += 1;
             }
-            if self.at == exp_start {
-                return Err(self.err(start, self.at, "Expected digits after exponent in SVG path"));
+            if self.at == power_start {
+                return Err(self.error(
+                    start,
+                    self.at,
+                    "Expected digits after exponent in SVG path",
+                ));
             }
         }
-        let slice = &self.src[start..self.at];
-        let val = slice
+        let slice = &self.source[start..self.at];
+        let value = slice
             .parse::<f64>()
-            .map_err(|_| self.err(start, self.at, "Invalid number in SVG path"))?;
-        if !val.is_finite() {
-            return Err(self.err(start, self.at, "Number in SVG path is too large"));
+            .map_err(|_| self.error(start, self.at, "Invalid number in SVG path"))?;
+        if !value.is_finite() {
+            return Err(self.error(start, self.at, "Number in SVG path is too large"));
         }
-        Ok(val)
+        Ok(value)
     }
 
     fn read_flag(&mut self) -> Result<bool, ParseError> {
         let start = self.at;
         if self.at >= self.bytes.len() {
-            return Err(self.err(start, start, "Expected arc flag `0` or `1` in SVG path"));
+            return Err(self.error(start, start, "Expected arc flag `0` or `1` in SVG path"));
         }
         match self.bytes[self.at] {
             b'0' => {
@@ -172,27 +176,27 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let end = self.char_end(start);
-                Err(self.err(start, end, "Arc flag in SVG path must be `0` or `1`"))
+                Err(self.error(start, end, "Arc flag in SVG path must be `0` or `1`"))
             }
         }
     }
 
     fn run(&mut self) -> Result<(), ParseError> {
-        self.skip_ws();
+        self.skip_space();
         while self.at < self.bytes.len() {
-            let cmd_at = self.at;
-            let b = self.bytes[self.at];
-            if !b.is_ascii_alphabetic() {
-                let end = self.char_end(cmd_at);
-                let msg = if self.started {
+            let command_at = self.at;
+            let byte = self.bytes[self.at];
+            if !byte.is_ascii_alphabetic() {
+                let end = self.char_end(command_at);
+                let message = if self.started {
                     "Expected an SVG path command letter"
                 } else {
                     "SVG path must begin with `M` or `m`"
                 };
-                return Err(self.err(cmd_at, end, msg));
+                return Err(self.error(command_at, end, message));
             }
             if !matches!(
-                b,
+                byte,
                 b'M' | b'm'
                     | b'L'
                     | b'l'
@@ -213,38 +217,42 @@ impl<'a> Parser<'a> {
                     | b'Z'
                     | b'z'
             ) {
-                return Err(self.err(
-                    cmd_at,
-                    cmd_at + 1,
-                    format!("Unknown SVG path command `{}`", b as char),
+                return Err(self.error(
+                    command_at,
+                    command_at + 1,
+                    format!("Unknown SVG path command `{}`", byte as char),
                 ));
             }
-            if !self.started && !matches!(b, b'M' | b'm') {
-                return Err(self.err(cmd_at, cmd_at + 1, "SVG path must begin with `M` or `m`"));
+            if !self.started && !matches!(byte, b'M' | b'm') {
+                return Err(self.error(
+                    command_at,
+                    command_at + 1,
+                    "SVG path must begin with `M` or `m`",
+                ));
             }
             self.started = true;
             self.at += 1;
-            self.skip_ws();
+            self.skip_space();
 
-            if matches!(b, b'Z' | b'z') {
-                self.push(Step::Close, cmd_at, cmd_at + 1)?;
-                self.cur = self.start;
-                self.last_cmd = 0;
+            if matches!(byte, b'Z' | b'z') {
+                self.push(Step::Close, command_at, command_at + 1)?;
+                self.now = self.start;
+                self.last_command = 0;
                 continue;
             }
 
             if self.at < self.bytes.len() && self.bytes[self.at] == b',' {
-                return Err(self.err(
+                return Err(self.error(
                     self.at,
                     self.at + 1,
                     "Unexpected comma right after SVG path command",
                 ));
             }
 
-            let mut cmd = b;
+            let mut command = byte;
             loop {
-                self.exec_one(cmd, cmd_at)?;
-                self.skip_ws();
+                self.step_one(command, command_at)?;
+                self.skip_space();
                 if self.at >= self.bytes.len() {
                     break;
                 }
@@ -255,9 +263,9 @@ impl<'a> Parser<'a> {
                 if next == b',' {
                     let comma_at = self.at;
                     self.at += 1;
-                    self.skip_ws();
+                    self.skip_space();
                     if self.at >= self.bytes.len() || self.bytes[self.at].is_ascii_alphabetic() {
-                        return Err(self.err(
+                        return Err(self.error(
                             comma_at,
                             comma_at + 1,
                             "Unexpected comma in SVG path",
@@ -265,7 +273,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 // After M/m, subsequent pairs are implicit L/l.
-                cmd = match cmd {
+                command = match command {
                     b'M' => b'L',
                     b'm' => b'l',
                     other => other,
@@ -275,162 +283,176 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn exec_one(&mut self, cmd: u8, cmd_at: usize) -> Result<(), ParseError> {
-        let rel = cmd.is_ascii_lowercase();
-        let ox = if rel { self.cur.0 } else { 0.0 };
-        let oy = if rel { self.cur.1 } else { 0.0 };
-        match cmd {
+    fn step_one(&mut self, command: u8, command_at: usize) -> Result<(), ParseError> {
+        let relative = command.is_ascii_lowercase();
+        let from_x = if relative { self.now.0 } else { 0.0 };
+        let from_y = if relative { self.now.1 } else { 0.0 };
+        match command {
             b'M' | b'm' => {
-                let x = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y = self.read_num()? + oy;
+                let x = self.read_number()? + from_x;
+                self.skip_comma();
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push(Step::Move(x, y), cmd_at, end)?;
-                self.cur = (x, y);
+                self.push(Step::Move(x, y), command_at, end)?;
+                self.now = (x, y);
                 self.start = (x, y);
-                self.last_cmd = 0;
+                self.last_command = 0;
             }
             b'L' | b'l' => {
-                let x = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y = self.read_num()? + oy;
+                let x = self.read_number()? + from_x;
+                self.skip_comma();
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push(Step::Line(x, y), cmd_at, end)?;
-                self.cur = (x, y);
-                self.last_cmd = 0;
+                self.push(Step::Line(x, y), command_at, end)?;
+                self.now = (x, y);
+                self.last_command = 0;
             }
             b'H' | b'h' => {
-                let x = self.read_num()? + ox;
-                let y = self.cur.1;
+                let x = self.read_number()? + from_x;
+                let y = self.now.1;
                 let end = self.at;
-                self.push(Step::Line(x, y), cmd_at, end)?;
-                self.cur = (x, y);
-                self.last_cmd = 0;
+                self.push(Step::Line(x, y), command_at, end)?;
+                self.now = (x, y);
+                self.last_command = 0;
             }
             b'V' | b'v' => {
-                let x = self.cur.0;
-                let y = self.read_num()? + oy;
+                let x = self.now.0;
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push(Step::Line(x, y), cmd_at, end)?;
-                self.cur = (x, y);
-                self.last_cmd = 0;
+                self.push(Step::Line(x, y), command_at, end)?;
+                self.now = (x, y);
+                self.last_command = 0;
             }
             b'C' | b'c' => {
-                let x1 = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y1 = self.read_num()? + oy;
-                self.skip_ws_comma();
-                let x2 = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y2 = self.read_num()? + oy;
-                self.skip_ws_comma();
-                let x = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y = self.read_num()? + oy;
+                let x1 = self.read_number()? + from_x;
+                self.skip_comma();
+                let y1 = self.read_number()? + from_y;
+                self.skip_comma();
+                let x2 = self.read_number()? + from_x;
+                self.skip_comma();
+                let y2 = self.read_number()? + from_y;
+                self.skip_comma();
+                let x = self.read_number()? + from_x;
+                self.skip_comma();
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push(Step::Curve(x1, y1, x2, y2, x, y), cmd_at, end)?;
-                self.cur = (x, y);
-                self.last_ctrl = (x2, y2);
-                self.last_cmd = b'C';
+                self.push(Step::Curve(x1, y1, x2, y2, x, y), command_at, end)?;
+                self.now = (x, y);
+                self.last_control = (x2, y2);
+                self.last_command = b'C';
             }
             b'S' | b's' => {
-                let (x1, y1) = if self.last_cmd == b'C' {
+                let (x1, y1) = if self.last_command == b'C' {
                     (
-                        2.0 * self.cur.0 - self.last_ctrl.0,
-                        2.0 * self.cur.1 - self.last_ctrl.1,
+                        2.0 * self.now.0 - self.last_control.0,
+                        2.0 * self.now.1 - self.last_control.1,
                     )
                 } else {
-                    self.cur
+                    self.now
                 };
-                let x2 = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y2 = self.read_num()? + oy;
-                self.skip_ws_comma();
-                let x = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y = self.read_num()? + oy;
+                let x2 = self.read_number()? + from_x;
+                self.skip_comma();
+                let y2 = self.read_number()? + from_y;
+                self.skip_comma();
+                let x = self.read_number()? + from_x;
+                self.skip_comma();
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push(Step::Curve(x1, y1, x2, y2, x, y), cmd_at, end)?;
-                self.cur = (x, y);
-                self.last_ctrl = (x2, y2);
-                self.last_cmd = b'C';
+                self.push(Step::Curve(x1, y1, x2, y2, x, y), command_at, end)?;
+                self.now = (x, y);
+                self.last_control = (x2, y2);
+                self.last_command = b'C';
             }
             b'Q' | b'q' => {
-                let qx = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let qy = self.read_num()? + oy;
-                self.skip_ws_comma();
-                let x = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y = self.read_num()? + oy;
+                let control_x = self.read_number()? + from_x;
+                self.skip_comma();
+                let control_y = self.read_number()? + from_y;
+                self.skip_comma();
+                let x = self.read_number()? + from_x;
+                self.skip_comma();
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push_quad(qx, qy, x, y, cmd_at, end)?;
+                self.push_quadratic(control_x, control_y, x, y, command_at, end)?;
             }
             b'T' | b't' => {
-                let (qx, qy) = if self.last_cmd == b'Q' {
+                let (control_x, control_y) = if self.last_command == b'Q' {
                     (
-                        2.0 * self.cur.0 - self.last_ctrl.0,
-                        2.0 * self.cur.1 - self.last_ctrl.1,
+                        2.0 * self.now.0 - self.last_control.0,
+                        2.0 * self.now.1 - self.last_control.1,
                     )
                 } else {
-                    self.cur
+                    self.now
                 };
-                let x = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y = self.read_num()? + oy;
+                let x = self.read_number()? + from_x;
+                self.skip_comma();
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push_quad(qx, qy, x, y, cmd_at, end)?;
+                self.push_quadratic(control_x, control_y, x, y, command_at, end)?;
             }
             b'A' | b'a' => {
-                let rx = self.read_num()?;
-                self.skip_ws_comma();
-                let ry = self.read_num()?;
-                self.skip_ws_comma();
-                let rot = self.read_num()?;
-                self.skip_ws_comma();
+                let radius_x = self.read_number()?;
+                self.skip_comma();
+                let radius_y = self.read_number()?;
+                self.skip_comma();
+                let turn_degrees = self.read_number()?;
+                self.skip_comma();
                 let large = self.read_flag()?;
-                self.skip_ws_comma();
+                self.skip_comma();
                 let sweep = self.read_flag()?;
-                self.skip_ws_comma();
-                let x = self.read_num()? + ox;
-                self.skip_ws_comma();
-                let y = self.read_num()? + oy;
+                self.skip_comma();
+                let x = self.read_number()? + from_x;
+                self.skip_comma();
+                let y = self.read_number()? + from_y;
                 let end = self.at;
-                self.push_arc(rx, ry, rot, large, sweep, x, y, cmd_at, end)?;
-                self.cur = (x, y);
-                self.last_cmd = 0;
+                self.push_arc(
+                    radius_x,
+                    radius_y,
+                    turn_degrees,
+                    large,
+                    sweep,
+                    x,
+                    y,
+                    command_at,
+                    end,
+                )?;
+                self.now = (x, y);
+                self.last_command = 0;
             }
             _ => unreachable!(),
         }
         Ok(())
     }
 
-    fn push_quad(
+    fn push_quadratic(
         &mut self,
-        qx: f64,
-        qy: f64,
+        control_x: f64,
+        control_y: f64,
         x: f64,
         y: f64,
         at: usize,
         end: usize,
     ) -> Result<(), ParseError> {
-        let cx1 = self.cur.0 + (2.0 / 3.0) * (qx - self.cur.0);
-        let cy1 = self.cur.1 + (2.0 / 3.0) * (qy - self.cur.1);
-        let cx2 = x + (2.0 / 3.0) * (qx - x);
-        let cy2 = y + (2.0 / 3.0) * (qy - y);
-        self.push(Step::Curve(cx1, cy1, cx2, cy2, x, y), at, end)?;
-        self.cur = (x, y);
-        self.last_ctrl = (qx, qy);
-        self.last_cmd = b'Q';
+        let first_x = self.now.0 + (2.0 / 3.0) * (control_x - self.now.0);
+        let first_y = self.now.1 + (2.0 / 3.0) * (control_y - self.now.1);
+        let second_x = x + (2.0 / 3.0) * (control_x - x);
+        let second_y = y + (2.0 / 3.0) * (control_y - y);
+        self.push(
+            Step::Curve(first_x, first_y, second_x, second_y, x, y),
+            at,
+            end,
+        )?;
+        self.now = (x, y);
+        self.last_control = (control_x, control_y);
+        self.last_command = b'Q';
         Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
     fn push_arc(
         &mut self,
-        rx_in: f64,
-        ry_in: f64,
-        rot_deg: f64,
+        radius_x_in: f64,
+        radius_y_in: f64,
+        turn_degrees: f64,
         large: bool,
         sweep: bool,
         x: f64,
@@ -438,112 +460,117 @@ impl<'a> Parser<'a> {
         at: usize,
         end: usize,
     ) -> Result<(), ParseError> {
-        let (x0, y0) = self.cur;
+        let (start_x, start_y) = self.now;
         if !x.is_finite() || !y.is_finite() {
-            return Err(self.err(at, end, "SVG path coordinates are too large"));
+            return Err(self.error(at, end, "SVG path coordinates are too large"));
         }
-        if x0 == x && y0 == y {
+        if start_x == x && start_y == y {
             return Ok(());
         }
-        let mut rx = rx_in.abs();
-        let mut ry = ry_in.abs();
-        if rx == 0.0 || ry == 0.0 {
+        let mut radius_x = radius_x_in.abs();
+        let mut radius_y = radius_y_in.abs();
+        if radius_x == 0.0 || radius_y == 0.0 {
             return self.push(Step::Line(x, y), at, end);
         }
 
-        let phi = (rot_deg % 360.0) * (PI / 180.0);
-        let cos_phi = phi.cos();
-        let sin_phi = phi.sin();
+        let turn = (turn_degrees % 360.0) * (PI / 180.0);
+        let cos_turn = turn.cos();
+        let sin_turn = turn.sin();
 
-        let dx2 = (x0 - x) * 0.5;
-        let dy2 = (y0 - y) * 0.5;
-        let x1p = cos_phi * dx2 + sin_phi * dy2;
-        let y1p = -sin_phi * dx2 + cos_phi * dy2;
+        let half_x = (start_x - x) * 0.5;
+        let half_y = (start_y - y) * 0.5;
+        let rotated_x = cos_turn * half_x + sin_turn * half_y;
+        let rotated_y = -sin_turn * half_x + cos_turn * half_y;
 
-        let ux0 = x1p / rx;
-        let uy0 = y1p / ry;
-        let lambda = ux0 * ux0 + uy0 * uy0;
-        if !lambda.is_finite() || lambda == 0.0 {
+        let unit_x = rotated_x / radius_x;
+        let unit_y = rotated_y / radius_y;
+        let stretch = unit_x * unit_x + unit_y * unit_y;
+        if !stretch.is_finite() || stretch == 0.0 {
             return self.push(Step::Line(x, y), at, end);
         }
-        if lambda > 1.0 {
-            let s = lambda.sqrt();
-            rx *= s;
-            ry *= s;
-            if !rx.is_finite() || !ry.is_finite() {
+        if stretch > 1.0 {
+            let scale = stretch.sqrt();
+            radius_x *= scale;
+            radius_y *= scale;
+            if !radius_x.is_finite() || !radius_y.is_finite() {
                 return self.push(Step::Line(x, y), at, end);
             }
         }
 
-        let ux1 = x1p / rx;
-        let uy1 = y1p / ry;
-        let r2 = ux1 * ux1 + uy1 * uy1;
-        let factor = if r2 <= 0.0 || !r2.is_finite() {
+        let scaled_x = rotated_x / radius_x;
+        let scaled_y = rotated_y / radius_y;
+        let ratio = scaled_x * scaled_x + scaled_y * scaled_y;
+        let factor = if ratio <= 0.0 || !ratio.is_finite() {
             0.0
         } else {
-            ((1.0 - r2) / r2).max(0.0).sqrt()
+            ((1.0 - ratio) / ratio).max(0.0).sqrt()
         };
         let sign = if large == sweep { -1.0 } else { 1.0 };
-        let cxp = sign * factor * rx * uy1;
-        let cyp = -sign * factor * ry * ux1;
+        let middle_x = sign * factor * radius_x * scaled_y;
+        let middle_y = -sign * factor * radius_y * scaled_x;
 
-        let cx = cos_phi * cxp - sin_phi * cyp + (x0 + x) * 0.5;
-        let cy = sin_phi * cxp + cos_phi * cyp + (y0 + y) * 0.5;
+        let center_x = cos_turn * middle_x - sin_turn * middle_y + (start_x + x) * 0.5;
+        let center_y = sin_turn * middle_x + cos_turn * middle_y + (start_y + y) * 0.5;
 
-        let ux = (x1p - cxp) / rx;
-        let uy = (y1p - cyp) / ry;
-        let vx = (-x1p - cxp) / rx;
-        let vy = (-y1p - cyp) / ry;
+        let from_unit_x = (rotated_x - middle_x) / radius_x;
+        let from_unit_y = (rotated_y - middle_y) / radius_y;
+        let to_unit_x = (-rotated_x - middle_x) / radius_x;
+        let to_unit_y = (-rotated_y - middle_y) / radius_y;
 
-        let theta1 = uy.atan2(ux);
-        let mut dtheta = (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
-        if !sweep && dtheta > 0.0 {
-            dtheta -= 2.0 * PI;
-        } else if sweep && dtheta < 0.0 {
-            dtheta += 2.0 * PI;
+        let begin_angle = from_unit_y.atan2(from_unit_x);
+        let mut sweep_angle = (from_unit_x * to_unit_y - from_unit_y * to_unit_x)
+            .atan2(from_unit_x * to_unit_x + from_unit_y * to_unit_y);
+        if !sweep && sweep_angle > 0.0 {
+            sweep_angle -= 2.0 * PI;
+        } else if sweep && sweep_angle < 0.0 {
+            sweep_angle += 2.0 * PI;
         }
-        if !theta1.is_finite() || !dtheta.is_finite() {
+        if !begin_angle.is_finite() || !sweep_angle.is_finite() {
             return self.push(Step::Line(x, y), at, end);
         }
 
         let mut pieces = 1usize;
-        while pieces < 8 && dtheta.abs() > FRAC_PI_4 * pieces as f64 {
+        while pieces < 8 && sweep_angle.abs() > FRAC_PI_4 * pieces as f64 {
             pieces += 1;
         }
-        let delta = dtheta / pieces as f64;
-        let alpha = (4.0 / 3.0) * (delta * 0.25).sin() / (delta * 0.25).cos();
+        let step_angle = sweep_angle / pieces as f64;
+        let handle = (4.0 / 3.0) * (step_angle * 0.25).sin() / (step_angle * 0.25).cos();
 
-        let map = |px: f64, py: f64| -> (f64, f64) {
+        let place = |local_x: f64, local_y: f64| -> (f64, f64) {
             (
-                cos_phi * (rx * px) - sin_phi * (ry * py) + cx,
-                sin_phi * (rx * px) + cos_phi * (ry * py) + cy,
+                cos_turn * (radius_x * local_x) - sin_turn * (radius_y * local_y) + center_x,
+                sin_turn * (radius_x * local_x) + cos_turn * (radius_y * local_y) + center_y,
             )
         };
 
-        for i in 0..pieces {
-            let t0 = theta1 + delta * i as f64;
-            let t1 = theta1 + delta * (i + 1) as f64;
-            let (c0, s0) = (t0.cos(), t0.sin());
-            let (c1, s1) = (t1.cos(), t1.sin());
-            let (x1, y1) = map(c0 - alpha * s0, s0 + alpha * c0);
-            let (x2, y2) = map(c1 + alpha * s1, s1 - alpha * c1);
-            let (ex, ey) = if i + 1 == pieces { (x, y) } else { map(c1, s1) };
-            self.push(Step::Curve(x1, y1, x2, y2, ex, ey), at, end)?;
+        for part in 0..pieces {
+            let angle_from = begin_angle + step_angle * part as f64;
+            let angle_to = begin_angle + step_angle * (part + 1) as f64;
+            let (cos_from, sin_from) = (angle_from.cos(), angle_from.sin());
+            let (cos_to, sin_to) = (angle_to.cos(), angle_to.sin());
+            let (x1, y1) = place(cos_from - handle * sin_from, sin_from + handle * cos_from);
+            let (x2, y2) = place(cos_to + handle * sin_to, sin_to - handle * cos_to);
+            let (end_x, end_y) = if part + 1 == pieces {
+                (x, y)
+            } else {
+                place(cos_to, sin_to)
+            };
+            self.push(Step::Curve(x1, y1, x2, y2, end_x, end_y), at, end)?;
         }
         Ok(())
     }
 }
 
-fn is_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn approx(a: f64, b: f64) -> bool {
-        (a - b).abs() < 1e-6
+    fn close(first: f64, second: f64) -> bool {
+        (first - second).abs() < 1e-6
     }
 
     #[test]
@@ -603,27 +630,27 @@ mod tests {
 
     #[test]
     fn arc_flags_without_spaces_and_geometry() {
-        // Semicircle from (0, 10) to (20, 10) with r=10, sweep=1
+        // Semicircle from (0, 10) to (20, 10) with radius 10 and sweep 1.
         let steps = parse("M0 10A10 10 0 0120 10").unwrap();
         assert_eq!(steps[0], Step::Move(0.0, 10.0));
-        assert!(steps.len() >= 5); // 180 deg / 45 deg = 4 cubics + move
+        assert!(steps.len() >= 5);
         let last = *steps.last().unwrap();
-        let Step::Curve(_, _, _, _, ex, ey) = last else {
+        let Step::Curve(_, _, _, _, end_x, end_y) = last else {
             panic!("expected curve");
         };
-        assert!(approx(ex, 20.0) && approx(ey, 10.0));
-        // Midpoint of upper semicircle (y goes down in SVG, sweep=1 clockwise goes through top (10, 0))
-        let Step::Curve(_, _, _, _, mx, my) = steps[2] else {
+        assert!(close(end_x, 20.0) && close(end_y, 10.0));
+        // Midpoint of upper semicircle (y goes down in SVG, sweep 1 goes through top (10, 0)).
+        let Step::Curve(_, _, _, _, middle_x, middle_y) = steps[2] else {
             panic!("expected curve");
         };
-        assert!(approx(mx, 10.0) && approx(my, 0.0));
+        assert!(close(middle_x, 10.0) && close(middle_y, 0.0));
 
-        // Degenerate zero radius -> line
+        // Degenerate zero radius becomes a line.
         assert_eq!(
             parse("M0 0 A0 10 0 0010 20").unwrap(),
             vec![Step::Move(0.0, 0.0), Step::Line(10.0, 20.0)]
         );
-        // Zero-length arc -> omitted
+        // Zero-length arc is omitted.
         assert_eq!(
             parse("M5 5 A10 10 0 115 5").unwrap(),
             vec![Step::Move(5.0, 5.0)]
@@ -632,23 +659,23 @@ mod tests {
 
     #[test]
     fn errors_point_at_exact_offset() {
-        let err = parse("L10 20").unwrap_err();
-        assert_eq!((err.at, err.end), (0, 1));
+        let error = parse("L10 20").unwrap_err();
+        assert_eq!((error.at, error.end), (0, 1));
 
-        let err = parse("M0 0 X10").unwrap_err();
-        assert_eq!((err.at, err.end), (5, 6));
+        let error = parse("M0 0 X10").unwrap_err();
+        assert_eq!((error.at, error.end), (5, 6));
 
-        let err = parse("M0 0 A10 10 0 2 0 10 10").unwrap_err();
-        assert_eq!((err.at, err.end), (14, 15));
+        let error = parse("M0 0 A10 10 0 2 0 10 10").unwrap_err();
+        assert_eq!((error.at, error.end), (14, 15));
 
-        let err = parse("M0 0,").unwrap_err();
-        assert_eq!((err.at, err.end), (4, 5));
+        let error = parse("M0 0,").unwrap_err();
+        assert_eq!((error.at, error.end), (4, 5));
 
-        let err = parse("M0 0 L10").unwrap_err();
-        assert_eq!(err.at, 8);
+        let error = parse("M0 0 L10").unwrap_err();
+        assert_eq!(error.at, 8);
 
-        let err = parse("M1e999 0").unwrap_err();
-        assert_eq!((err.at, err.end), (1, 6));
+        let error = parse("M1e999 0").unwrap_err();
+        assert_eq!((error.at, error.end), (1, 6));
     }
 
     #[test]
@@ -661,21 +688,21 @@ mod tests {
             seed
         };
         let alphabet = b"MmLlHhVvCcSsQqTtAaZz0123456789.,+-eE \t\n!?@#";
-        let mut buf = String::new();
+        let mut buffer = String::new();
         for case in 0..20_000 {
-            buf.clear();
-            let len = (next() % 64) as usize;
+            buffer.clear();
+            let length = (next() % 64) as usize;
             if case % 3 == 0 {
-                buf.push('M');
+                buffer.push('M');
             }
-            for _ in 0..len {
-                let b = alphabet[(next() as usize) % alphabet.len()];
-                buf.push(b as char);
+            for _ in 0..length {
+                let byte = alphabet[(next() as usize) % alphabet.len()];
+                buffer.push(byte as char);
             }
-            if let Ok(steps) = parse(&buf) {
-                assert!(steps.len() <= MAX_STEPS);
-                for s in steps {
-                    match s {
+            if let Ok(steps) = parse(&buffer) {
+                assert!(steps.len() <= MOST_STEPS);
+                for step in steps {
+                    match step {
                         Step::Move(x, y) | Step::Line(x, y) => {
                             assert!(x.is_finite() && y.is_finite());
                         }
@@ -694,7 +721,7 @@ mod tests {
                 }
             }
         }
-        // Extreme arc radii & exponents
+        // Extreme arc radii and exponents.
         for tricky in [
             "M0 0 A1e300 1e300 45 11100 100",
             "M0 0 A1e-300 1e-300 45 11100 100",

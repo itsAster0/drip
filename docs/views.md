@@ -1006,8 +1006,9 @@ view Ring() {
   `.Colors(matrix)` (a 4 by 5 colour table of 20 numbers; `grey`, `saturated`, `brighter`, `contrast` and `tinted` make one; works on every phone),
   and `.Shader(shader(fn, ..))` where `fn` takes `sample: (num, num) -> Rgb` to read the box's content and needs no `else:` (skipped before Android 13).
   Boxes without `effects` pay nothing, and effects never blur sibling text or clip sibling shadows.
-- **Isolation:** a shader has no access to `state`, `saved`, `private` values, effects, other apps, or screen pixels (no `uniform shader`
-  inputs are ever emitted). Generated AGSL uses only synthetic names (`_f0`, `_v0`, `_u0`) and travels inside the signed module.
+- **Isolation:** a shader has no access to `state`, `saved`, `private` values, effects, other apps, or screen pixels outside its own box
+  (only an effect shader reads its own box's content through `sample(x, y)`). Generated AGSL uses only synthetic names (`_f0`, `_v0`, `_u0`)
+  and travels inside the signed module.
 - **Measured first** on an Android 14 emulator (API 34, 1080×2201, SwiftShader software GPU): `RuntimeShader(src)` takes **4.35 ms**
   cold (first shader in the process), **0.11 ms** warm for a tiny shader, **0.30 ms** for a 16-iteration loop (~350 steps), and
   **0.23 ms** on a background thread. The first draw pays **10.9–21.4 ms** in `RenderThread` command issue (pipeline compilation), then

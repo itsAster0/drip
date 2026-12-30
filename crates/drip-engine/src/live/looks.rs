@@ -101,7 +101,7 @@ pub enum EffectItem {
 pub struct EffectList(pub Vec<EffectItem>);
 
 impl EffectList {
-    /// Reads [what `effects_nums` wrote](drip_code::told::effect).
+    /// Reads [what `effect_numbers` wrote](drip_code::told::effect).
     pub fn read(nums: &mut dyn Iterator<Item = f64>) -> Option<EffectList> {
         let mut items = Vec::new();
         while let Some(kind) = nums.next() {

@@ -4,11 +4,11 @@ import android.graphics.Color
 import drip.renderer.CanvasPart
 import kotlin.math.roundToInt
 
-private fun isColoured(px: Int): Boolean {
-    val r = Color.red(px)
-    val g = Color.green(px)
-    val b = Color.blue(px)
-    return r < 230 || g < 230 || b < 230
+private fun isColoured(pixel: Int): Boolean {
+    val red = Color.red(pixel)
+    val green = Color.green(pixel)
+    val blue = Color.blue(pixel)
+    return red < 230 || green < 230 || blue < 230
 }
 
 val drawingTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -19,50 +19,50 @@ val drawingTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         settle()
 
-        val bmp = pixels()
+        val bitmap = pixels()
         shot("drawing-joined")
         val density = activity.resources.displayMetrics.density
 
         val joinedCanvas = main {
-            val v = renderer.view.parts().filterIsInstance<CanvasPart>().first { it.contentDescription == "Joined shapes" }
-            val at = IntArray(2).also(v::getLocationInWindow)
-            intArrayOf(at[0], at[1], v.width, v.height)
+            val view = renderer.view.parts().filterIsInstance<CanvasPart>().first { it.contentDescription == "Joined shapes" }
+            val where = IntArray(2).also(view::getLocationInWindow)
+            intArrayOf(where[0], where[1], view.width, view.height)
         }
-        fun pxAt(ux: Float, uy: Float): Int {
-            val x = joinedCanvas[0] + (ux * density).roundToInt()
-            val y = joinedCanvas[1] + (uy * density).roundToInt()
-            return bmp.getPixel(x, y)
+        fun pixelAt(unitX: Float, unitY: Float): Int {
+            val x = joinedCanvas[0] + (unitX * density).roundToInt()
+            val y = joinedCanvas[1] + (unitY * density).roundToInt()
+            return bitmap.getPixel(x, y)
         }
 
         // Cell 1 (0, 0): And (union) -> A-only (15,15), overlap (45,45), B-only (75,75) all filled; outside (75,15) empty
-        check(isColoured(pxAt(15f, 15f))) { "And: A-only should be filled" }
-        check(isColoured(pxAt(45f, 45f))) { "And: overlap should be filled" }
-        check(isColoured(pxAt(75f, 75f))) { "And: B-only should be filled" }
-        check(!isColoured(pxAt(75f, 15f))) { "And: outside should be empty" }
+        check(isColoured(pixelAt(15f, 15f))) { "And: A-only should be filled" }
+        check(isColoured(pixelAt(45f, 45f))) { "And: overlap should be filled" }
+        check(isColoured(pixelAt(75f, 75f))) { "And: B-only should be filled" }
+        check(!isColoured(pixelAt(75f, 15f))) { "And: outside should be empty" }
 
         // Cell 2 (+120, 0): Without (difference) -> A-only (135,15) filled; overlap (165,45) and B-only (195,75) empty
-        check(isColoured(pxAt(135f, 15f))) { "Without: A-only should be filled" }
-        check(!isColoured(pxAt(165f, 45f))) { "Without: overlap should be empty" }
-        check(!isColoured(pxAt(195f, 75f))) { "Without: B-only should be empty" }
+        check(isColoured(pixelAt(135f, 15f))) { "Without: A-only should be filled" }
+        check(!isColoured(pixelAt(165f, 45f))) { "Without: overlap should be empty" }
+        check(!isColoured(pixelAt(195f, 75f))) { "Without: B-only should be empty" }
 
         // Cell 3 (0, +120): Common (intersection) -> only overlap (45,165) filled; A-only (15,135) and B-only (75,195) empty
-        check(!isColoured(pxAt(15f, 135f))) { "Common: A-only should be empty" }
-        check(isColoured(pxAt(45f, 165f))) { "Common: overlap should be filled" }
-        check(!isColoured(pxAt(75f, 195f))) { "Common: B-only should be empty" }
+        check(!isColoured(pixelAt(15f, 135f))) { "Common: A-only should be empty" }
+        check(isColoured(pixelAt(45f, 165f))) { "Common: overlap should be filled" }
+        check(!isColoured(pixelAt(75f, 195f))) { "Common: B-only should be empty" }
 
         // Cell 4 (+120, +120): Either (xor) -> A-only (135,135) and B-only (195,195) filled; overlap (165,165) empty
-        check(isColoured(pxAt(135f, 135f))) { "Either: A-only should be filled" }
-        check(!isColoured(pxAt(165f, 165f))) { "Either: overlap should be empty" }
-        check(isColoured(pxAt(195f, 195f))) { "Either: B-only should be filled" }
+        check(isColoured(pixelAt(135f, 135f))) { "Either: A-only should be filled" }
+        check(!isColoured(pixelAt(165f, 165f))) { "Either: overlap should be empty" }
+        check(isColoured(pixelAt(195f, 195f))) { "Either: B-only should be filled" }
 
         // Second canvas: SVG arc semicircle above y=40 (at (40, 25)) filled, below (40, 55) empty
         val svgCanvas = main {
-            val v = renderer.view.parts().filterIsInstance<CanvasPart>().first { it.contentDescription == "SVG arc" }
-            val at = IntArray(2).also(v::getLocationInWindow)
-            intArrayOf(at[0], at[1], v.width, v.height)
+            val view = renderer.view.parts().filterIsInstance<CanvasPart>().first { it.contentDescription == "SVG arc" }
+            val where = IntArray(2).also(view::getLocationInWindow)
+            intArrayOf(where[0], where[1], view.width, view.height)
         }
-        val insideArc = bmp.getPixel(svgCanvas[0] + (40f * density).roundToInt(), svgCanvas[1] + (25f * density).roundToInt())
-        val belowArc = bmp.getPixel(svgCanvas[0] + (40f * density).roundToInt(), svgCanvas[1] + (55f * density).roundToInt())
+        val insideArc = bitmap.getPixel(svgCanvas[0] + (40f * density).roundToInt(), svgCanvas[1] + (25f * density).roundToInt())
+        val belowArc = bitmap.getPixel(svgCanvas[0] + (40f * density).roundToInt(), svgCanvas[1] + (55f * density).roundToInt())
         check(isColoured(insideArc)) { "SVG arc interior should be filled" }
         check(!isColoured(belowArc)) { "SVG arc exterior should be empty" }
 
