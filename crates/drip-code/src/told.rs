@@ -295,6 +295,7 @@ things! {
     carry "draw.carry" { SITE 0, "site" Int; NAMED 1, "look" Int; WORDS 2, "words" Text; }
     takes "draw.takes" { SITE 0, "site" Int; NAMED 1, "look" Int; RUN 2, "run" Kept; START 3, "" Start; }
     strokes "draw.strokes" { SITE 0, "site" Int; NAMED 1, "look" Int; RUN 2, "run" Kept; START 3, "" Start; }
+    edges "window.edges" {}
 }
 
 /// When a part of a look counts, by the number of its bit.

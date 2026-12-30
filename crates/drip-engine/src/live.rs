@@ -879,6 +879,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         self.fetch_again(out);
         self.tell_wide(out);
+        self.tell_edges(out);
         self.settle(out);
     }
 }
@@ -899,6 +900,28 @@ impl<I: Interpreter + Draws> Live<I> {
         if self.versions[0].start(start).is_some() {
             let wide = vec![Value::Bool(self.views.is_wide())];
             self.queue.push(Event::set_off(APP, start, wide));
+        }
+    }
+
+    fn edges_value(&self) -> Value {
+        Value::List(self.views.edges_units.into_iter().map(Value::Num).collect())
+    }
+
+    /// Tells an app that reads `edges()`.
+    fn tell_edges(&mut self, out: &mut impl Outside) {
+        let start = self.vm.name("Window.edges");
+        if self.versions[0].start(start).is_some() {
+            let edges = vec![self.edges_value()];
+            self.start(out, Job::Event, false, Event::new(APP, start, edges));
+        }
+    }
+
+    /// The same in the middle of a task, so it waits for its turn.
+    fn queue_edges(&mut self) {
+        let start = self.vm.name("Window.edges");
+        if self.versions[0].start(start).is_some() {
+            let edges = vec![self.edges_value()];
+            self.queue.push(Event::set_off(APP, start, edges));
         }
     }
 

@@ -175,6 +175,7 @@ impl<'t> Lower<'t> {
             _ if named("app_wide") => 2,
             _ if named("locked") => 3,
             _ if named("updates_state") => 4,
+            _ if named("window_edges") => 5,
             _ if self.test => return None,
             _ if named("spoken") || named("phone_table") => 0,
             _ if named("here") => 1,

@@ -531,7 +531,7 @@ fn refresh_inside(
 }
 
 /// What the engine has to do for `if has canvas` and the like, by the [name](Can::key) of that. Behind `has look.` is the name of a look.
-const GUARDS: [(&str, &[&str]); 25] = [
+const GUARDS: [(&str, &[&str]); 26] = [
     ("canvas", &["draw.canvas", "draw.shapes"]),
     ("joined", &["draw.joined"]),
     ("capture", &["screen.capture", "screen.captured"]),
@@ -550,6 +550,7 @@ const GUARDS: [(&str, &[&str]); 25] = [
     ("pager.scroll", &["draw.pages 10"]),
     ("Display.use", &["display.size"]),
     ("Size.Least", &["look width 0 4", "look height 0 4"]),
+    ("edges", &["window.edges"]),
     ("on.back", &["on.back"]),
     ("scroll.past", &["on.past"]),
     ("scroll.turned", &["on.turned"]),

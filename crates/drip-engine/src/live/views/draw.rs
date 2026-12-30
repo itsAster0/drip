@@ -153,8 +153,12 @@ impl<I: Interpreter + Draws> Live<I> {
                         _ => 0,
                     };
                     self.views.display_override = Some(width);
-                    if self.apply_display_window() {
+                    let (wide_changed, edges_changed) = self.apply_display_window();
+                    if wide_changed {
                         self.queue_wide();
+                    }
+                    if edges_changed {
+                        self.queue_edges();
                     }
                 }
                 Means::Back => self.go_back(out, from, told.held(line, told::back::ANSWER)),
@@ -198,11 +202,10 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     /// Computes effective display `(unit, font_scale)` from `raw_window` and `display width` / `Display.use`,
-    /// preserving physical letter size and leaving tablets (>= 600 units) untouched. Says whether the window is now wide and wasn't, or
-    /// the other way round.
-    pub(super) fn apply_display_window(&mut self) -> bool {
+    /// preserving physical letter size and leaving tablets (>= 600 units) untouched. Says whether `App.wide` or `edges()` changed.
+    pub(super) fn apply_display_window(&mut self) -> (bool, bool) {
         let Some(window) = self.views.raw_window.clone() else {
-            return false;
+            return (false, false);
         };
         let target = self
             .views
@@ -231,7 +234,24 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.set_now(window.dark, wide, window.less_motion);
         self.views.font_scale = font_scale;
         self.views.dress = true;
-        wide != was
+        let inv_unit = 1.0 / f64::from(unit.max(f32::MIN_POSITIVE));
+        let to_units = |px: i32| f64::from(px.clamp(0, 1_000_000)) * inv_unit;
+        let [left, top, right, bottom] = window.free_edges;
+        let (start, end) = if window.right_to_left {
+            (to_units(right), to_units(left))
+        } else {
+            (to_units(left), to_units(right))
+        };
+        let next_edges = [
+            to_units(top),
+            to_units(bottom),
+            start,
+            end,
+            to_units(window.keyboard),
+        ];
+        let edges_changed = next_edges != self.views.edges_units;
+        self.views.edges_units = next_edges;
+        (wide != was, edges_changed)
     }
 
     pub(super) fn new_screen(&mut self, shows: Option<Held>, version: u64) -> Option<Screen> {
@@ -673,8 +693,14 @@ impl<I: Interpreter + Draws> Live<I> {
                     }
                 }
                 self.views.raw_window = Some(window);
-                if self.apply_display_window() {
+                let (wide_changed, edges_changed) = self.apply_display_window();
+                if wide_changed {
                     self.tell_wide(out);
+                }
+                if edges_changed {
+                    self.tell_edges(out);
+                }
+                if wide_changed || edges_changed {
                     self.settle(out);
                 }
             }

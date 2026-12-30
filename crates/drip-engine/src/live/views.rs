@@ -742,6 +742,8 @@ pub struct Views {
     last_window: [i32; 2],
     /// Last raw `Event::Window` from the renderer, before display-size scaling.
     raw_window: Option<layout::Window>,
+    /// Current `[top, bottom, start, end, keyboard]` insets in effective units.
+    pub(super) edges_units: [f64; 5],
     /// Runtime target phone width from `Display.use(...)`, or `None` to use `app.drip`.
     display_override: Option<u32>,
     /// By the number of an effect, once it was asked for.
@@ -898,6 +900,7 @@ impl Views {
             font_scale: 1.0,
             last_window: [0, 0],
             raw_window: None,
+            edges_units: [0.0; 5],
             display_override: None,
             meanings: Vec::new(),
             hears: Vec::new(),

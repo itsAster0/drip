@@ -192,3 +192,116 @@ fn main() { open(Home()) }
     assert!(phone.window.shows("has least"));
     assert!(!phone.window.shows("no least"));
 }
+
+fn window_with_edges(
+    width: i32,
+    height: i32,
+    unit: f32,
+    free: [i32; 4],
+    keyboard: i32,
+    rtl: bool,
+) -> Vec<u8> {
+    let mut bytes = vec![9u8];
+    for n in [width, height] {
+        bytes.extend(n.to_le_bytes());
+    }
+    for f in [unit, 1.0f32] {
+        bytes.extend(f.to_bits().to_le_bytes());
+    }
+    for n in [free[0], free[1], free[2], free[3], keyboard] {
+        bytes.extend(n.to_le_bytes());
+    }
+    bytes.extend([0, 1, u8::from(rtl)]);
+    bytes.extend(width.min(height).to_le_bytes());
+    bytes
+}
+
+#[test]
+fn edges_reports_units_mirrors_rtl_and_only_redraws_readers() {
+    let win = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 0, false);
+    let mut phone = Phone::with(
+        r#"
+view Reader() {
+  let e = edges()
+  text("t={e.top} b={e.bottom} s={e.start} e={e.end} k={e.keyboard}")
+}
+view Static() {
+  text("static")
+}
+screen Home() {
+  column {
+    Reader()
+    Static()
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &win,
+    );
+    assert!(
+        phone.window.shows("t=24 b=32 s=5 e=10 k=0"),
+        "{:?}",
+        phone.window.texts()
+    );
+    let drawn_after_first = phone.live.views.drawn;
+
+    // Opening the keyboard redraws ONLY Reader (1 view), not Home or Static!
+    let with_kb = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 600, false);
+    phone.live.deliver(&mut phone.said, &with_kb).unwrap();
+    phone.present();
+    assert!(
+        phone.window.shows("t=24 b=32 s=5 e=10 k=300"),
+        "{:?}",
+        phone.window.texts()
+    );
+    assert_eq!(
+        phone.live.views.drawn,
+        drawn_after_first + 1,
+        "only Reader should redraw when edges change"
+    );
+
+    // Same edges again redraws nothing.
+    let drawn_after_kb = phone.live.views.drawn;
+    phone.live.deliver(&mut phone.said, &with_kb).unwrap();
+    phone.present();
+    assert_eq!(phone.live.views.drawn, drawn_after_kb);
+
+    // Right-to-left swaps start and end.
+    let rtl = window_with_edges(800, 1600, 2.0, [10, 48, 20, 64], 0, true);
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.present();
+    assert!(
+        phone.window.shows("t=24 b=32 s=10 e=5 k=0"),
+        "{:?}",
+        phone.window.texts()
+    );
+
+    // Negative / out-of-range insets are clamped safely.
+    let weird = window_with_edges(800, 1600, 2.0, [-50, 0, 0, 2_000_000], -10, false);
+    phone.live.deliver(&mut phone.said, &weird).unwrap();
+    phone.present();
+    assert!(
+        phone.window.shows("t=0 b=500000 s=0 e=0 k=0"),
+        "{:?}",
+        phone.window.texts()
+    );
+}
+
+#[test]
+fn has_edges_compiles_and_is_true() {
+    let phone = Phone::new(
+        r#"
+screen Home() {
+  if has edges {
+    let e = edges()
+    text("edges {e.top}")
+  } else {
+    text("no edges")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.window.shows("edges 0"));
+    assert!(!phone.window.shows("no edges"));
+}

@@ -1446,10 +1446,23 @@ fn same_map<K: Key, V: Equal>(a: [K: V], b: [K: V]) -> bool {
 // The phone.
 
 pub effect App { on active: nil  on background: nil }
+/// How many units the bars of the phone and the keyboard cover at each edge of the window.
+pub type Edges {
+  top: num = 0
+  bottom: num = 0
+  start: num = 0
+  end: num = 0
+  keyboard: num = 0
+}
+state window_edges = Edges { }
+/// How many units the bars of the phone and the keyboard cover at each edge of the window.
+/// A view that reads this is drawn again when they change.
+pub fn edges() -> Edges { window_edges }
+fn window_edges_mark() { }
 /// Whether the window has 600 units or more across, as on a tablet, an unfolded phone, or a phone that lies on its side.
 state app_wide = false
 // The engine says it when the window changes, and once to a new version of the app.
-effect Window { on wide: bool }
+effect Window { on wide: bool  on edges: [num] }
 on Window.wide { is =>
   if is != app_wide { app_wide = is }
 }
@@ -3403,3 +3416,13 @@ pub view counting(
   from: private num? = nil
   bold: bool = false
 ) { }
+
+on Window.edges { next =>
+  window_edges_mark()
+  if next.len == 5 {
+    let cur = window_edges
+    if next[0] != cur.top || next[1] != cur.bottom || next[2] != cur.start || next[3] != cur.end || next[4] != cur.keyboard {
+      window_edges = Edges { top: next[0], bottom: next[1], start: next[2], end: next[3], keyboard: next[4] }
+    }
+  }
+}

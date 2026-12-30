@@ -43,7 +43,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 
 ## C. Sizes and the window
 
-- [ ] **`edges()`** in a view gives `Edges { top, bottom, start, end, keyboard }` in units. What reads it is drawn again when they change.
+- [x] **`edges()`** in a view gives `Edges { top, bottom, start, end, keyboard }` in units. What reads it is drawn again when they change.
 - [ ] **`behind_bars { .. }`**: what is inside goes on behind the bars of the phone and the keyboard, and keeps clear of them by itself, with `edges()`.
 - [ ] **The page goes along with the keyboard**, from Android 11 on: whatever the engine moves because of the keyboard moves in the same frames as the keyboard. Nobody has to write anything.
 - [ ] **`in_sight()`** in a row says that all of this part stays above the keyboard while a field in it has the focus, and not only the field.

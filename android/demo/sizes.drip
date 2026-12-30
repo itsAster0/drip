@@ -1,5 +1,18 @@
+screen EdgesScreen() {
+  state draft = ""
+  let e = edges()
+  column(width: .fill, height: .fill, pad: 12, gap: 12) {
+    text("top={round(e.top)} bottom={round(e.bottom)} kb={round(e.keyboard)}")
+    input(draft, hint: "Type here") { new => draft = new }
+    button("Back") { back() }
+  }
+}
+
 screen Home() {
   column(width: .fill, height: .fill, pad: 12, gap: 12) {
+    row(gap: 8) {
+      button("Edges") { go(EdgesScreen()) }
+    }
     box(width: .Least, fill: .card, pad: 8) {
       text("short superlongword")
     }

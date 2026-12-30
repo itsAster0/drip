@@ -36,4 +36,41 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             "expected scroll height ~$expectedH, got ${scroll.height}"
         }
     },
+    "sizes: edges reports bars and keyboard once on open and close" to {
+        press("Edges")
+        fun edgeLineHere(): String =
+            renderer.view.parts().filterIsInstance<TextPart>()
+                .mapNotNull { it.lines?.words }
+                .first { it.startsWith("top=") }
+        fun edgeLine(): String = main { edgeLineHere() }
+        fun num(line: String, key: String): Int =
+            line.substringAfter("$key=").substringBefore(" ").toInt()
+
+        until("edges screen") { renderer.view.parts().any { it is TextPart && it.lines?.words?.startsWith("top=") == true } }
+        val before = edgeLine()
+        check(num(before, "top") > 0) { "expected status bar top > 0, got: $before" }
+        same(0, num(before, "kb"), "keyboard closed initially: $before")
+
+        // Tap the input field to open the soft keyboard.
+        press("Type here")
+        val seenKb = LinkedHashSet<Int>()
+        until("keyboard opens and edges updates") {
+            val kb = num(edgeLineHere(), "kb")
+            if (kb > 0) seenKb += kb
+            keyboardOpen() && kb > 100
+        }
+        settle()
+        val opened = edgeLine()
+        val kbNow = num(opened, "kb")
+        check(kbNow > 100) { "expected keyboard > 100 units, got: $opened" }
+        check(seenKb.size <= 2) { "expected keyboard to jump to final height once, saw: $seenKb" }
+
+        // Close the keyboard with Back.
+        key(android.view.KeyEvent.KEYCODE_BACK)
+        until("keyboard closes and edges resets to 0") {
+            !keyboardOpen() && num(edgeLineHere(), "kb") == 0
+        }
+        val closed = edgeLine()
+        same(0, num(closed, "kb"), "keyboard closed: $closed")
+    },
 )

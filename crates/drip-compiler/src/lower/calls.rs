@@ -159,6 +159,10 @@ impl<'t> Lower<'t> {
         if self.is_language(id, "slip") {
             return self.slip(call, span);
         }
+        if self.is_language(id, "window_edges_mark") {
+            self.tell("window.edges", vec![], vec![]);
+            return (vec![], Type::Nil);
+        }
         if let Some(moving) = self.follows_drag(id, call, span) {
             return moving;
         }
