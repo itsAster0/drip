@@ -63,6 +63,7 @@ the end, each a `u8` and its values:
 | 32 | `takes_back` | on `bool` | Whether the app does something with the phone's back: a page to go back to, something over the page, or an `on back`. A new renderer begins with no. See [the back gesture](#the-back-gesture) |
 | 33 | `slip` | node, height `f32`, place `u8` | How far a bar can go away with the upright scrolls in a `box`, in pixels. A height of 0 ends it. Place 0 leaves it where it is, 1 begins with the bar away, and 2 brings it back. See [below](#what-moves-without-the-engine) |
 | 34 | `event` | number `u32`, value `f32` | What a plugin sent last with the event of this number, for all that follows it. It comes before or after the first `follow` with it |
+| 35 | `select` | node (`input`), run `u32`, from `i32`, to `i32` | Moves the cursor or marked range of a non-hidden `input`, counted in Unicode code points (`0..=2²⁹`). Dropped if `run` is older than what the user has typed; places past the end move to the end |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -154,6 +155,7 @@ One block for each event. It starts with a `u8`:
 | 18 | `passed` | node (`scroll`), which `u16`, past `bool`. Sent once each time the scroll crosses mark `which` (`offset > 0` for place 0, `offset >= place` otherwise), or turns for a mark below 0: `past` is true when it goes down now, and false when it goes up or is at 0. Never per frame |
 | 19 | `slipped` | node, away `bool`. The bar of a `slip` goes to its other end now. Never sent while it's on the way |
 | 20 | `stands` | node (`scroll` with `rest`), place `u16`. It has come all the way to this place, after `rests` or another place from the engine. Until then the engine keeps every page that can be seen on the way |
+| 21 | `selected` | node (`input`), run `u32`, from `i32`, to `i32`. Sent at most once per message round when the cursor or marked range changes in a non-hidden field that listens (bit 8 of `input` bits), counted in Unicode code points (`0..=2²⁹`). Never sent for a `secret` field or while the text isn't known by the engine. Old runs are dropped by the engine |
 
 ## Lists
 
@@ -323,7 +325,7 @@ closes.
 |---|---|
 | Kind, which keyboard | 0 text, 1 number, 2 email, 4 web address, 5 phone number, 6 search |
 | Purpose, so that the phone can fill it in | 0 none, 1 user name, 2 password, 3 new password, 4 a code from a message |
-| Bits | 1 what is typed is hidden, 2 the keyboard corrects nothing, 4 each sentence begins with a capital |
+| Bits | 1 what is typed is hidden, 2 the keyboard corrects nothing, 4 each sentence begins with a capital, 8 reports cursor and selection changes with `selected` |
 | Most | How many letters fit, as UTF-16 counts them. 0 is no limit. A value from the engine is shown whole |
 | Enter, what the key says | 0 the phone decides: "next" when there is a field below, and otherwise "done". 1 next, 2 done, 3 go, 4 search, 5 send |
 

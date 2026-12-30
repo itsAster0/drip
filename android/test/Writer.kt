@@ -159,6 +159,8 @@ class Writer {
 
     fun takesBack(takes: Boolean) = apply { u8(32).bool(takes) }
 
+    fun select(node: Int, run: Int, from: Int, to: Int) = u8(35).i32(node).i32(run).i32(from).i32(to)
+
     fun marks(node: Int, vararg items: Pair<Int, Boolean>) = apply {
         u8(26).i32(node).u16(items.size)
         for ((at, past) in items) i32(at).bool(past)

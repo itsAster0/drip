@@ -610,7 +610,7 @@ impl<'t> Lower<'t> {
             if Some(at) == body
                 || matches!(
                     (name, &*input.name),
-                    ("list" | "scroll", "scroll") | ("list", "stays")
+                    ("list" | "scroll", "scroll") | ("list", "stays") | ("input", "selection")
                 )
             {
                 continue;
@@ -641,6 +641,9 @@ impl<'t> Lower<'t> {
                     }
                     "list" => inputs.push((told::list::START, Say::Start(self.call_start(ty)))),
                     "tap_at" => inputs.push((told::tap_at::START, Say::Start(self.call_start(ty)))),
+                    "input" if &*input.name == "select" => {
+                        inputs.push((told::input::SELECT_START, Say::Start(self.call_start(ty))));
+                    }
                     _ => runs.push(self.call_start(ty)),
                 }
             }
@@ -728,6 +731,15 @@ impl<'t> Lower<'t> {
                 told::scroll::NUMBER
             };
             inputs.push((at, Say::Slot(number[0])));
+        }
+        if let ("input", Some((Some(value), ty))) = (name, named("selection")) {
+            let slots = self.expr_as(value, ty);
+            let has = self.call_language("selection_has", &[], slots.clone(), &Type::Bool);
+            let from = self.call_language("selection_from", &[], slots.clone(), &Type::Int);
+            let to = self.call_language("selection_to", &[], slots, &Type::Int);
+            inputs.push((told::input::HAS_SELECTION, Say::Slot(has[0])));
+            inputs.push((told::input::FROM, Say::Slot(from[0])));
+            inputs.push((told::input::TO, Say::Slot(to[0])));
         }
         if name == "list" {
             if let Some((Some(which), ty)) = named("stays") {

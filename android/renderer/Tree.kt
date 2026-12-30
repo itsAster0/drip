@@ -78,6 +78,7 @@ internal const val SHOW_COUNT = 31
 internal const val TAKES_BACK = 32
 internal const val SLIP = 33
 internal const val EVENT = 34
+internal const val SELECT = 35
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -203,7 +204,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val ink = colour()
                 val keyboard = u8(6, "a kind").also { if (it == 3) fail("a kind can't be 3", at - 1) }
                 val form = Form(
-                    hint, style, texts.face(style), ink, keyboard, u16(), bool(), u8(4, "what a field is for"), u8(7, "the bits of a field"), u16(),
+                    hint, style, texts.face(style), ink, keyboard, u16(), bool(), u8(4, "what a field is for"), u8(15, "the bits of a field"), u16(),
                     u8(5, "an enter key"),
                 )
                 changes += Change(kind, node, Field(run, value, form))
@@ -333,6 +334,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 unsettled += node
                 changes += Change(kind, node, count { motionAt() })
             }
+            SELECT -> changes += Change(kind, node(INPUT), a = i32(), b = pixels(0), c = pixels(0))
             else -> fail("there is no change $kind", start)
         }
     }

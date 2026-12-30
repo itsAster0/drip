@@ -376,6 +376,8 @@ struct Paint {
     tip: Field<String>,
     /// How much larger two fingers can make what is in it, and how much larger it is. 1 is as it is.
     zoom: Field<[f32; 2]>,
+    /// Programmatic selection for an `input`, in Unicode code points: `[from, to]`.
+    selection: Field<Option<[i32; 2]>>,
     motion: u16,
     ways: Ways,
     /// What it follows, and where it rests. Few have any.
@@ -771,6 +773,7 @@ impl Tree {
             offers: Field::new(Vec::new()),
             tip: Field::new(String::new()),
             zoom: Field::new([1.0; 2]),
+            selection: Field::new(None),
             motion: 0,
             ways: Ways::default(),
             moves: None,
@@ -1275,6 +1278,42 @@ impl Tree {
         self.set_content(id, now)?;
         self.paint[n].content.sent = Some(Some(Content::Input(sent)));
         Ok(())
+    }
+
+    /// Sets the cursor or marked range of an `input`, in Unicode code points. Places outside the text are moved to its end.
+    pub fn set_selection(&mut self, id: Id, selection: Option<[i32; 2]>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        let Some(Content::Input(input)) = &self.paint[n].content.now else {
+            return Err(Refused::OtherPart);
+        };
+        let next = if input.is_hidden() {
+            None
+        } else {
+            selection.map(|[from, to]| {
+                let len = input.value.chars().count().min(FAR as usize) as i32;
+                [from.clamp(0, len), to.clamp(0, len)]
+            })
+        };
+        if self.paint[n].selection.set(next) {
+            self.mark_stale(id);
+        }
+        Ok(())
+    }
+
+    /// Records a selection reported by the renderer when its run matches the engine's text.
+    fn selected(&mut self, id: Id, run: u32, from: i32, to: i32) -> Option<(i32, i32)> {
+        let n = self.known(id).ok()?;
+        let Some(Content::Input(input)) = &self.paint[n].content.now else {
+            return None;
+        };
+        if input.is_hidden() || input.bits & Input::HEARS_SELECT == 0 || run != input.run {
+            return None;
+        }
+        let len = input.value.chars().count().min(FAR as usize) as i32;
+        let pair = [from.clamp(0, len), to.clamp(0, len)];
+        self.paint[n].selection.now = Some(pair);
+        self.paint[n].selection.sent = Some(Some(pair));
+        Some((pair[0], pair[1]))
     }
 
     /// The size of an image, a canvas or a view from the phone, in pixels. A text is measured.

@@ -591,8 +591,8 @@ records! {
         on: bool,
         /// What it's for, so that the phone can fill it in.
         purpose: Purpose,
-        /// 1 the text is hidden, 2 the keyboard corrects nothing, 4 each sentence begins with a capital.
-        bits: u8 = 0 to 7,
+        /// 1 the text is hidden, 2 the keyboard corrects nothing, 4 each sentence begins with a capital, 8 reports selection changes.
+        bits: u8 = 0 to 15,
         /// How many letters fit. 0 is no limit.
         most: u16,
         /// What the enter key says and does.
@@ -654,6 +654,7 @@ impl Input {
     pub const HIDDEN: u8 = 1;
     pub const PLAIN: u8 = 2;
     pub const CAPITALS: u8 = 4;
+    pub const HEARS_SELECT: u8 = 8;
 
     /// Nobody may read it, keep it or show it anywhere.
     pub fn is_hidden(&self) -> bool {
@@ -1126,6 +1127,13 @@ pub enum Event {
         node: u32,
         place: u16,
     },
+    /// The cursor or marked range of an input changed, counted in Unicode code points.
+    Selected {
+        node: u32,
+        run: u32,
+        from: i32,
+        to: i32,
+    },
 }
 
 impl Event {
@@ -1231,6 +1239,12 @@ impl Event {
             20 => Event::Stands {
                 node: Wire::get(r)?,
                 place: Wire::get(r)?,
+            },
+            21 => Event::Selected {
+                node: Wire::get(r)?,
+                run: Wire::get(r)?,
+                from: Limited::get_within(r, 0, super::FAR)?,
+                to: Limited::get_within(r, 0, super::FAR)?,
             },
             _ => return r.wrong(0, "an unknown event"),
         };

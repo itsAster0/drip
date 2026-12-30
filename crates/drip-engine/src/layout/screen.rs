@@ -42,6 +42,8 @@ pub struct Shown {
     /// How far a bar can go away with the scrolls in here, and whether it has.
     pub slip: f32,
     pub slipped: bool,
+    /// Last programmatic cursor/selection sent to an input: `(run, from, to)`.
+    pub selection: Option<(u32, i32, i32)>,
 }
 
 pub struct Screen {
@@ -537,6 +539,13 @@ impl Screen {
                 self.nodes.get_mut(&id).expect("it was looked up").content =
                     Some(Content::Phone { name, data });
             }
+            change::SELECT => {
+                let node = self.node(r, &[5])?;
+                let run = u32::get(r)?;
+                let from = i32::get_within(r, 0, FAR)?;
+                let to = i32::get_within(r, 0, FAR)?;
+                node.selection = Some((run, from, to));
+            }
             _ => return r.wrong(start, "an unknown change"),
         }
         Ok(())
@@ -576,6 +585,7 @@ fn new_node(part: u8) -> Shown {
         marks: Vec::new(),
         slip: 0.0,
         slipped: false,
+        selection: None,
     }
 }
 

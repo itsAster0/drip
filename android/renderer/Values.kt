@@ -430,9 +430,10 @@ internal data class Form(
     /** The keyboard corrects nothing and learns nothing. */
     val exact get() = bits and 3 != 0
     val capitals get() = bits and 4 != 0
+    val hearsSelect get() = bits and 8 != 0
 
     /** What makes a difference for the keyboard. */
-    fun typesLike(other: Form) = kind == other.kind && (lines == 1) == (other.lines == 1) && bits == other.bits &&
+    fun typesLike(other: Form) = kind == other.kind && (lines == 1) == (other.lines == 1) && (bits and 7) == (other.bits and 7) &&
         enter == other.enter && purpose == other.purpose
 }
 

@@ -49,7 +49,8 @@ impl Tree {
             | Event::Called { node, .. }
             | Event::Passed { node, .. }
             | Event::Slipped { node, .. }
-            | Event::Stands { node, .. } => node,
+            | Event::Stands { node, .. }
+            | Event::Selected { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -126,6 +127,13 @@ impl Tree {
             }
             Event::Typed { run, value, .. } => {
                 self.typed(id, *run, value).expect("it is an input");
+            }
+            Event::Selected { run, from, to, .. } => {
+                let Some((clamped_from, clamped_to)) = self.selected(id, *run, *from, *to) else {
+                    return Ok(None);
+                };
+                *from = clamped_from;
+                *to = clamped_to;
             }
             Event::Pictured {
                 size: Some(size), ..

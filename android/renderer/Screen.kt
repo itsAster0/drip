@@ -231,6 +231,7 @@ internal class Screen(
                 (view as CanvasPart).shapes = change.value as List<Shape>
             }
             SHOW_INPUT -> (view as InputPart).show(change.value as Field)
+            SELECT -> (view as InputPart).select(change.a, change.b, change.c)
             SHOW_SCROLL -> {
                 (view as ScrollPart).show(change.flag, change.a, change.b)
                 unsettled += view

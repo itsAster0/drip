@@ -1037,6 +1037,7 @@ fn said(name: &str) -> &str {
         "passed" => "scrolls past",
         "slipped" => "a bar goes away or comes back in",
         "stands" => "has turned to its page:",
+        "selected" => "moves the cursor in",
         name => name,
     }
 }

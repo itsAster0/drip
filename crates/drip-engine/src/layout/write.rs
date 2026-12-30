@@ -40,6 +40,7 @@ pub(super) mod change {
     pub const TAKES_BACK: u8 = 32;
     pub const SLIP: u8 = 33;
     pub const EVENT: u8 = 34;
+    pub const SELECT: u8 = 35;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -384,6 +385,16 @@ impl Tree {
                     count.put(out);
                 }
             }
+        }
+        if (paint.selection.take_changed() || fresh)
+            && let Some([from, to]) = paint.selection.now
+            && let Some(Content::Input(input)) = &paint.content.now
+            && !input.is_hidden()
+        {
+            start(out, change::SELECT, id);
+            input.run.put(out);
+            from.within(0, FAR).put(out);
+            to.within(0, FAR).put(out);
         }
         if paint.look.take_changed() && !fresh || fresh && paint.look.now.is_some() {
             let used = paint.look.now.as_ref().map_or(0, |look| look.colors());

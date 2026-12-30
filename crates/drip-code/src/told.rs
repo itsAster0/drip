@@ -152,6 +152,9 @@ things! {
         /// Only the ones that the app gave.
         SUBMIT 14, "submit" Kept; LEAVE 15, "leave" Kept; FOCUS 16, "focus" Kept;
         SET 17, "set" Kept;
+        /// Whether `selection` was given, then its `from` and `to`.
+        HAS_SELECTION 18, "selection" Bool; FROM 19, "" Int; TO 20, "" Int;
+        SELECT 21, "select" Kept; SELECT_START 22, "" Start;
     }
     icon "draw.icon" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; NAME 2, "name" Text; ABOUT 3, "about" Text; }
     image "draw.image" dressed true {

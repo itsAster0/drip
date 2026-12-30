@@ -30,6 +30,35 @@ screen Multiline() {
   }
 }
 
+screen Cursor() {
+  state value = "a😀é👨‍👩‍👧z"
+  state at = Selection { from: 0, to: 0 }
+  state secret_val = "1234"
+  state secret_sel = -1
+
+  column(pad: 16, gap: 10) {
+    text("Sel: {at.from}..{at.to}")
+    text("PinSel: {secret_sel}")
+    input(
+      value,
+      hint: "CursorField",
+      selection: at,
+      select: new => { at = new }
+    ) { next => value = next }
+    input(
+      secret_val,
+      hint: "SecretField",
+      secret: true,
+      select: new => { secret_sel = new.from }
+    ) { next => secret_val = next }
+    row(gap: 8) {
+      button("AfterEmoji") { at = Selection { from: 2, to: 2 } }
+      button("SelectFamily") { at = Selection { from: 4, to: 9 } }
+      button("PastEnd") { at = Selection { from: 99, to: 99 } }
+    }
+  }
+}
+
 screen Home() {
   state draft = "1111"
 
@@ -52,6 +81,7 @@ screen Home() {
     input(draft, hint: "EvenInput", slanted: true, even_digits: true) { next => draft = next }
     button("Shrink") { go(Shrink()) }
     button("Multiline") { go(Multiline()) }
+    button("Cursor") { go(Cursor()) }
   }
 }
 

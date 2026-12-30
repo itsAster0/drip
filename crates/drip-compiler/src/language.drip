@@ -2215,7 +2215,22 @@ pub enum Keyboard { Text, Number, Email, Phone, Web }
 pub enum Purpose { Any, UserName, Password, NewPassword, Code }
 /// What the enter key says. `.Auto` and `.Next` go to the next field when there is one, unless the field has a `submit`.
 pub enum Enter { Auto, Next, Done, Go, Search, Send }
+/// Where the cursor or marked range of an `input` is, counted as `text.len` counts.
+pub type Selection { from: int, to: int }
+fn selection_has(at: Selection?) -> bool {
+  let _ = at else { return false }
+  return true
+}
+fn selection_from(at: Selection?) -> int {
+  let it = at else { return 0 }
+  return it.from
+}
+fn selection_to(at: Selection?) -> int {
+  let it = at else { return 0 }
+  return it.to
+}
 fn nothing() { return }
+fn no_selection(at: Selection) { return }
 /// A field to type into. `submit` runs when the enter key is pressed, and without it that key closes the keyboard. `focus` runs when the
 /// field gets the focus, and `leave` when the user goes on to something else. With `autofocus` the keyboard is there right away, and also
 /// when that becomes true later. `about` is for screen readers, which say the `hint` without it. When the block of the field is over, it
@@ -2236,6 +2251,8 @@ pub view input(
   submit: () -> nil = nothing
   leave: () -> nil = nothing
   focus: () -> nil = nothing
+  selection: Selection? = nil
+  select: (Selection) -> nil = no_selection
   set: (text) -> nil
 ) { }
 /// Can be moved when what is inside has no room.

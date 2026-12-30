@@ -739,9 +739,11 @@ impl Views {
             let hidden = tale.is_true(line, told::input::SECRET);
             let lines = set.int(field::LINES).unwrap_or(1).clamp(0, 1000) as u16;
             let one_line = lines == 1 || hidden;
+            let hears_select = !hidden && tale.held(line, told::input::SELECT).is_some();
             let bits = bit(hidden, Input::HIDDEN)
                 | bit(plain, Input::PLAIN)
-                | bit(tale.is_true(line, told::input::CAPITALS), Input::CAPITALS);
+                | bit(tale.is_true(line, told::input::CAPITALS), Input::CAPITALS)
+                | bit(hears_select, Input::HEARS_SELECT);
             let enter = usize::try_from(tale.int(line, told::input::ENTER)).unwrap_or(0);
             let enter = match ENTERS.get(enter).copied().unwrap_or_default() {
                 // Only a one-line field that does nothing with it leads to the next one.
@@ -768,6 +770,13 @@ impl Views {
             };
             let good = tree.set_content(field, Content::Input(input));
             good.expect("it's a field");
+            let selection =
+                (!hidden && tale.is_true(line, told::input::HAS_SELECTION)).then(|| {
+                    let from = tale.int(line, told::input::FROM).clamp(0, 1_000_000) as i32;
+                    let to = tale.int(line, told::input::TO).clamp(0, 1_000_000) as i32;
+                    [from, to]
+                });
+            tree.set_selection(field, selection).expect("it's a field");
             let label = tale.text(line, told::input::ABOUT);
             let says = (!label.is_empty()).then_some(Saying {
                 role: Role::None,

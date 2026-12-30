@@ -36,9 +36,29 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     private val lengths = IntArray(16) { -1 }
     private var composing: Composing? = null
     private var byEngine = false
+    private var editing = false
+    private var selectQueued = false
+    private var lastRun = Int.MIN_VALUE
+    private var lastFrom = -1
+    private var lastTo = -1
     private val natural = TextPaint()
     private val touchSlop = ViewConfiguration.get(screen.context).scaledTouchSlop
     private var touchY = 0f
+
+    private val sendSelect = Runnable {
+        selectQueued = false
+        val currentNode = node ?: return@Runnable
+        val currentForm = form ?: return@Runnable
+        if (!currentForm.hearsSelect || currentForm.hidden || byEngine || editing) return@Runnable
+        val words = text ?: return@Runnable
+        val from = TextPlaces.fromUtf16(words, selectionStart)
+        val to = TextPlaces.fromUtf16(words, selectionEnd)
+        if (run == lastRun && from == lastFrom && to == lastTo) return@Runnable
+        lastRun = run
+        lastFrom = from
+        lastTo = to
+        screen.events.selected(currentNode, run, from, to)
+    }
 
     /** True when this focused field just grew taller and needs to be kept above the keyboard. */
     var grew = false
@@ -80,6 +100,12 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         val old = form
         val new = field.form
         form = new
+        if (new.hidden || !new.hearsSelect) {
+            removeCallbacks(sendSelect)
+            selectQueued = false
+        } else if (old == null || !old.hearsSelect) {
+            lastRun = Int.MIN_VALUE
+        }
         val oneLine = new.lines == 1 || new.hidden
         if (old == null || !old.typesLike(new)) setKind(new, oneLine)
         if (old == null || old.style != new.style || !old.typesLike(new) || old.lines != new.lines) setStyle(new, oneLine)
@@ -94,6 +120,24 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         } else if (field.value.isEmpty() && run - field.run < lengths.size) {
             empty(lengths[field.run and lengths.size - 1])
         }
+    }
+
+    /** Sets the cursor or marked range from the engine, dropping older runs and moving out-of-range places to the end. */
+    fun select(askedRun: Int, from: Int, to: Int) {
+        val currentForm = form ?: return
+        if (currentForm.hidden) return
+        if (askedRun - run < 0) return
+        val words = text ?: return
+        val start = TextPlaces.toUtf16(words, from)
+        val end = TextPlaces.toUtf16(words, to)
+        lastRun = run
+        lastFrom = TextPlaces.fromUtf16(words, start)
+        lastTo = TextPlaces.fromUtf16(words, end)
+        if (selectionStart == start && selectionEnd == end) return
+        val was = byEngine
+        byEngine = true
+        setSelection(start, end)
+        byEngine = was
     }
 
     /**
@@ -224,8 +268,17 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(sendSelect)
+        selectQueued = false
         composing?.letGo()
         super.onDetachedFromWindow()
+    }
+
+    override fun reset() {
+        super.reset()
+        removeCallbacks(sendSelect)
+        selectQueued = false
+        lastRun = Int.MIN_VALUE
     }
 
     override fun recolour() {
@@ -251,6 +304,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
 
     override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) {
         if (byEngine) return
+        editing = true
         old = text.substring(start, start + count)
         oldAt = start
     }
@@ -268,6 +322,17 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         for (i in lengths.indices) if (lengths[i] > same) lengths[i] = -1
         remember()
         node?.let { screen.events.typed(it, run, text) }
+        editing = false
+    }
+
+    override fun onSelectionChanged(start: Int, end: Int) {
+        super.onSelectionChanged(start, end)
+        val currentForm = form ?: return
+        if (!currentForm.hearsSelect || currentForm.hidden || byEngine) return
+        if (!selectQueued) {
+            selectQueued = true
+            post(sendSelect)
+        }
     }
 
     /** The enter key of a real keyboard went down in this field, and hasn't come up again. */

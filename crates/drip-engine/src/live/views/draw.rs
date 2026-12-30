@@ -615,6 +615,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.call_only(out, node, line);
             }
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
+            Some(Event::Selected { node, from, to, .. }) => self.selected(out, node, from, to),
             Some(Event::Submit(node)) => self.submit(out, node),
             Some(Event::Called {
                 node,
@@ -773,6 +774,35 @@ impl<I: Interpreter + Draws> Live<I> {
         });
         self.views.typing.extend(task.map(|task| (node, task)));
         self.settle(out);
+    }
+
+    /// The cursor or marked range of an input changed.
+    fn selected(&mut self, out: &mut impl Outside, node: Id, from: i32, to: i32) {
+        let Some((v, line, _)) = self.views.heard_by(node) else {
+            return;
+        };
+        let Some(start) = self
+            .views
+            .view(v)
+            .tale
+            .start(line as usize, told::input::SELECT_START)
+        else {
+            return;
+        };
+        let selection = Value::Record(vec![Value::Int(i64::from(from)), Value::Int(i64::from(to))]);
+        if self
+            .call_at(
+                out,
+                (v, line),
+                told::input::SELECT,
+                start,
+                vec![selection],
+                false,
+            )
+            .is_some()
+        {
+            self.settle(out);
+        }
     }
 
     /// A pager shows another page, or a sheet was pulled away.

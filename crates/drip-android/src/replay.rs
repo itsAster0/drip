@@ -35,6 +35,7 @@ const TYPED: u8 = 5;
 const TAP: u8 = 1;
 const PICTURED: u8 = 10;
 const CALLED: u8 = 17;
+const SELECTED: u8 = 21;
 
 /// An event of the renderer, as docs/screen.md has them.
 pub struct Shape {
@@ -55,7 +56,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 20] = [
+pub const EVENTS: [Shape; 21] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffff"),
@@ -78,6 +79,7 @@ pub const EVENTS: [Shape; 20] = [
     event(18, "passed", true, "hb"),
     event(19, "slipped", true, "b"),
     event(20, "stands", true, "h"),
+    event(SELECTED, "selected", true, "iii"),
 ];
 
 /// Where the app keeps what is written down.
@@ -319,6 +321,13 @@ impl Recorder {
                 put_all(&mut line.rest, &self.kinds, &types, &hides, &values);
             }
             PICTURED if line.is_private => line.rest = " hidden".into(),
+            SELECTED
+                if line.is_private
+                    || matches!(shown, Some((_, Some(Content::Input(it)))) if it.is_hidden()) =>
+            {
+                line.is_private = true;
+                line.rest = " hidden".into();
+            }
             _ => {
                 for kind in shape.rest.bytes() {
                     _ = match kind {

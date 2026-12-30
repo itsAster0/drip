@@ -133,4 +133,91 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(true, scrollsInside, "multiline field past 5 lines scrolls inside itself")
         shows("Submits: 0")
     },
+
+    "text_ui: input selection and select handle emoji, joined letters, clamping and secret fields" to {
+        until("home") { showing("Cursor") != null }
+        press("Cursor")
+        until("cursor screen") { showing("CursorField") != null && showing("SecretField") != null }
+
+        // "a😀e\u0301👨‍👩‍👧z":
+        // cp 0='a'(u16 0), 1='😀'(u16 1..3), 2='e'(u16 3), 3='\u0301'(u16 4),
+        // 4..9="👨‍👩‍👧"(u16 5..13), 9='z'(u16 13), end=10(u16 14).
+        press("AfterEmoji")
+        until("after emoji") {
+            val field = showing("CursorField") as? EditText ?: return@until false
+            field.selectionStart == 3 && field.selectionEnd == 3
+        }
+        shows("Sel: 2..2")
+
+        press("SelectFamily")
+        until("select family") {
+            val field = showing("CursorField") as? EditText ?: return@until false
+            field.selectionStart == 5 && field.selectionEnd == 13
+        }
+        shows("Sel: 4..9")
+
+        press("PastEnd")
+        until("past end clamped") {
+            val field = showing("CursorField") as? EditText ?: return@until false
+            field.selectionStart == 14 && field.selectionEnd == 14
+        }
+
+        // Moving selection in Android reports character places back to script via `select:`.
+        main { (showing("CursorField") as EditText).setSelection(1, 5) }
+        until("reported selection") { showing("Sel: 1..4") != null }
+
+        // Moving selection in a secret field NEVER triggers `select:`.
+        main { (showing("SecretField") as EditText).setSelection(1, 3) }
+        settle()
+        shows("PinSel: -1")
+    },
+
+    "text_ui wire: selection coalesces per message round, drops stale runs, stays quiet without select or on secret" to {
+        val black = Font(40f, Ink.of(0xFF000000))
+        show {
+            make(1, Writer.INPUT).put(0, 1, 0).place(1, 20, 100, 600, 100)
+                .input(1, 0, "a😀b", "hint", black, Ink.NONE, bits = 8)
+            make(2, Writer.INPUT).put(0, 2, 1).place(2, 20, 250, 600, 100)
+                .input(2, 0, "plain", "hint", black, Ink.NONE, bits = 0)
+            make(3, Writer.INPUT).put(0, 3, 2).place(3, 20, 400, 600, 100)
+                .input(3, 0, "pass", "hint", black, Ink.NONE, bits = 9)
+        }
+        // Multiple selection changes in one UI message round coalesce to a single `selected` event.
+        main {
+            val first = find(1) as EditText
+            first.setSelection(0, 1)
+            first.setSelection(1, 3)
+            first.setSelection(1, 4)
+            (find(2) as EditText).setSelection(1, 3)
+            (find(3) as EditText).setSelection(1, 3)
+        }
+        heard("selected 1 0 1 3")
+        settle()
+        same(1, events.count { it.startsWith("selected 1 ") }, "coalesced to at most one selected per round")
+        same(0, events.count { it.startsWith("selected 2 ") }, "no selected when bit 8 is off")
+        same(0, events.count { it.startsWith("selected 3 ") }, "no selected on secret field")
+
+        // Typing bumps run to 1; a stale change 35 with run 0 is dropped.
+        show { focus(1) }
+        until("keyboard") { keyboardOpen() }
+        settle()
+        type("x")
+        until("typed run 1") { events.any { it.startsWith("typed 1 1 ") } }
+        val placeAfterType = main { (find(1) as EditText).selectionStart }
+        show { select(1, 0, 0, 0) }
+        settle()
+        same(placeAfterType, main { (find(1) as EditText).selectionStart }, "stale run select dropped")
+
+        // Current run 1 select applies cleanly.
+        show { select(1, 1, 0, 2) }
+        until("current run applied") {
+            val first = find(1) as EditText
+            first.selectionStart == 0 && first.selectionEnd == Character.offsetByCodePoints(first.text, 0, 2)
+        }
+
+        // Damaged change 35 targeting a non-input node or negative index is rejected.
+        show { make(4, Writer.BOX).put(0, 4, 3).place(4, 0, 0, 10, 10) }
+        check(mistake(Writer.block().select(4, 0, 0, 0).take()) != null) { "expected refusal for change 35 on a box" }
+        check(mistake(Writer.block().select(1, 0, -1, 0).take()) != null) { "expected refusal for negative selection" }
+    },
 )
