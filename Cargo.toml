@@ -17,9 +17,10 @@ undocumented_unsafe_blocks = "deny"
 [profile.dev]
 opt-level = 1
 
+# Built with all cores, for `drip` and the server. tools/android-library takes "fat" and 1, which is slower to build and smaller.
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 # `drip-android` and `drip-plugin` catch panics at the native border with `catch_unwind`.
 panic = "unwind"
 

@@ -8,6 +8,10 @@ only within one table, because the machine isn't always equally fast.
 | A test or an app of one's own | `drip profile stops.drip "a test"`: each step, line and instruction |
 | [trials/speed](../trials/speed) | `cargo run --release -p drip-compiler --example scripts`: the middle one of 12 rounds, next to the same in Rust. With `code by_day` it shows the instructions of a function |
 
+`--release` builds with all cores: `drip` takes 66 seconds instead of 322 on a machine with 8, and its scripts run about 12% slower than in the library
+for phones, which [tools/android-library](../tools/android-library) builds with one core. To measure what a phone gets, set
+`CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` first.
+
 ## Real devices
 
 "Speed test" in the [trial app](../samples/trial/README.md), version 6, on 25 December 2026, none of them hot. The fast phone has a Snapdragon 8 Gen 3,
