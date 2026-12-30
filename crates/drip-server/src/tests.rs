@@ -16,7 +16,7 @@ use drip_engine::release::{
     Channels, Download, Facts, Feature, File, Kind, List, Look, Next, Releases, Rule, Type,
     decode_next, is_in, join, sha256,
 };
-use drip_release::{Keys, Listed, Slip, Went};
+use drip_release::{BackTo, Keys, Listed, Slip, Went};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
@@ -812,7 +812,13 @@ fn channels_shares_and_stops_do_what_they_say() {
     }
     // Going back is for each channel where phones may have the bad one, also the stopped one, and for all of them at once.
     ask(&keeper, "new beta 10").unwrap();
-    let back = dev.changed(&state(&keeper), 5, 3, |_| {}, |it| it.back_to = Some(3));
+    let back = dev.changed(
+        &state(&keeper),
+        5,
+        3,
+        |_| {},
+        |it| it.back_to = Some(BackTo::Release(3)),
+    );
     dev.send(&keeper, &back).unwrap();
     assert_eq!(
         (main_has(&keeper), shown(&keeper, "beta", "list")),
@@ -822,7 +828,13 @@ fn channels_shares_and_stops_do_what_they_say() {
     dev.send(&keeper, &dev.release(&state(&keeper), 6, 6))
         .unwrap();
     assert_eq!(shown(&keeper, "beta", "next"), Some((6, Some(10))));
-    let back = dev.changed(&state(&keeper), 7, 3, |_| {}, |it| it.back_to = Some(3));
+    let back = dev.changed(
+        &state(&keeper),
+        7,
+        3,
+        |_| {},
+        |it| it.back_to = Some(BackTo::Release(3)),
+    );
     dev.send(&keeper, &back).unwrap();
     // `main` has the old code already.
     assert_eq!(
@@ -1785,7 +1797,13 @@ fn rule_at_100_stays_in_next_warns_on_replace_reminds_and_rollback_clears() {
     keeper
         .ask(APP, keeper.book(APP).unwrap().count(), &set_new, "owner")
         .unwrap();
-    let p7 = dev.changed(&state(&keeper), 7, 3, |_| {}, |slip| slip.back_to = Some(3));
+    let p7 = dev.changed(
+        &state(&keeper),
+        7,
+        3,
+        |_| {},
+        |slip| slip.back_to = Some(BackTo::Release(3)),
+    );
     for (part, bytes) in &p7.parts {
         keeper.put(APP, *part, bytes).unwrap();
     }

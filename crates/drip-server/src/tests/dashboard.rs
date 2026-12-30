@@ -1435,3 +1435,88 @@ fn switches_confirm_escape_and_clear_old_names() {
     );
     assert!(real.state().switches.values.is_empty());
 }
+
+#[test]
+fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
+    let real = real("to-app-dash", |_| {});
+    real.add();
+    let cookie = real.inside();
+    let owner = Person {
+        real: &real,
+        cookie: cookie.clone(),
+    };
+    real.release(1);
+    real.release(2);
+    // Add `beta` (starts at release 2) and put release 3 on `beta` only.
+    owner.does(
+        &[("what", "channel"), ("channel", "beta")],
+        &["new channel"],
+    );
+    owner.does(
+        &[("what", "new"), ("channel", "beta"), ("share", "10")],
+        &["10%"],
+    );
+    real.release(3);
+
+    // Send a `back to app` release (release 4) with zero module files.
+    let to_app_parcel = |number: u64, st: &State| {
+        let mut list = List {
+            number,
+            made_at: NOW,
+            to_app: true,
+            files: vec![],
+            gone: BTreeSet::new(),
+            ..can(&real.dev.key)
+        };
+        list.notes.insert("en".into(), "Back to app".into());
+        let bytes = list.encode().unwrap();
+        let name = sha256(&bytes);
+        let signed = (real.dev.sign)(&bytes);
+        let signed_name = sha256(&signed);
+        let slip = Slip {
+            app: APP.into(),
+            number,
+            version: format!("1.{}", number - 1),
+            at: NOW,
+            by: real.dev.name.into(),
+            after: st.slips.last_key_value().map(|it| it.1.0),
+            back_to: Some(BackTo::App),
+            lists: vec![Listed {
+                list: name,
+                went: Went::Air(signed_name),
+            }],
+            build: None,
+        };
+        Parcel {
+            parts: BTreeMap::from([(Part::Paper(signed_name), signed)]),
+            signed: (real.dev.sign)(slip.encode().as_bytes()),
+            list,
+        }
+    };
+
+    let room_before = real.state().room;
+    let p4 = to_app_parcel(4, &real.state());
+    assert_eq!(real.send(&p4), (200, String::new()));
+    let st = real.state();
+    // Both `main` (had release 2) and `beta` (had release 3) get release 4 for all phones, 0 room added.
+    assert_eq!(st.channels["main"].at(), 4);
+    assert_eq!(st.channels["beta"].at(), 4);
+    assert_eq!(st.channels["beta"].going, None);
+    assert_eq!(st.room, room_before);
+
+    // Release 5 goes to `beta` only; then release 6 (`back to app`) lands in `beta` ONLY (`main` is already back to app).
+    real.release(5);
+    let p6 = to_app_parcel(6, &real.state());
+    assert_eq!(real.send(&p6), (200, String::new()));
+    let st = real.state();
+    assert_eq!(st.channels["main"].at(), 4);
+    assert_eq!(st.channels["beta"].at(), 6);
+
+    // Dashboard shows `back to app` in releases and changes, and `--to-app` command on older card.
+    let app_page = real.look(&format!("/{APP}"), &cookie);
+    assert_eq!(app_page.status, 200);
+    app_page.has("It went back to the release inside each app, without a download");
+    app_page.has("0 kB new");
+    app_page.has("made release 6, version 1.5, back to the app");
+    app_page.has("drip rollback app.drip AndroidManifest.xml --to-app --send");
+}

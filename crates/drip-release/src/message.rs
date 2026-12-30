@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::{About, Back, Group, Plan, Release, Way};
+use crate::{About, Back, BackTo, Group, Plan, Release, Way};
 use drip_engine::release::{List, Shape, Type, Weight};
 
 impl fmt::Display for Plan {
@@ -59,8 +59,11 @@ impl fmt::Display for About {
     }
 }
 
-/// `2 files, 812 bytes`
+/// `2 files, 812 bytes`, or `back to the app, no download` for a `to_app` release.
 fn size(release: &Release) -> String {
+    if release.list.to_app {
+        return "back to the app, no download".into();
+    }
     let bytes: usize = release.modules.values().map(Vec::len).sum();
     let count = release.modules.len();
     let files = if count == 1 { "file" } else { "files" };
@@ -77,9 +80,41 @@ impl fmt::Display for Back {
                 Way::Air(release) => {
                     writeln!(f, "Over the air to {builds}: {}", size(release))?;
                     let (now, then) = &self.changes[&group.short_name];
-                    if then.number < self.to {
-                        let (to, ran) = (self.to, then.number);
+                    if let BackTo::Release(to) = self.to
+                        && then.number < to
+                    {
+                        let ran = then.number;
                         writeln!(f, "  These had release {ran} when release {to} was new")?;
+                    }
+                    if let Some(group_targets) = self.targets.get(&group.short_name) {
+                        let show_each = group_targets.len() > 1
+                            || group_targets
+                                .iter()
+                                .any(|(_, _, extras)| !extras.is_empty());
+                        if show_each {
+                            for (build_num, base, extras) in group_targets {
+                                if extras.is_empty() {
+                                    writeln!(f, "  Build {build_num} goes back to release {base}")?;
+                                } else {
+                                    let list = release_list(extras);
+                                    if group_targets.len() == 1 {
+                                        writeln!(
+                                            f,
+                                            "  Build {build_num} goes back to release {base}"
+                                        )?;
+                                        writeln!(
+                                            f,
+                                            "  Apps made with `--inside` go back to {list}"
+                                        )?;
+                                    } else {
+                                        writeln!(
+                                            f,
+                                            "  Build {build_num} goes back to release {base}; apps made with `--inside` go back to {list}"
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
                     }
                     let features =
                         |list: &List| list.features.keys().map(ToString::to_string).collect();
@@ -394,6 +429,17 @@ pub fn shown_as(ty: &Type, name: &mut dyn FnMut(&str) -> String) -> String {
 pub fn builds(numbers: impl Iterator<Item = u32>) -> String {
     let all: Vec<String> = numbers.map(|number| number.to_string()).collect();
     let word = if all.len() == 1 { "build" } else { "builds" };
+    format!("{word} {}", all.join(", "))
+}
+
+/// `release 5` or `releases 3, 5`
+fn release_list(numbers: &[u64]) -> String {
+    let all: Vec<String> = numbers.iter().map(u64::to_string).collect();
+    let word = if all.len() == 1 {
+        "release"
+    } else {
+        "releases"
+    };
     format!("{word} {}", all.join(", "))
 }
 

@@ -44,7 +44,7 @@ test "people keep what they chose" {
 
 Without `--try` it shows the plan, asks before signing and writing (`--yes` skips the question), and signs the release with the key that `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`, so a fresh APK starts on it without a new store build.
 
-When a release was a mistake, `drip rollback app.drip AndroidManifest.xml` sends the code of the one before it again. It first says what that does to saved values.
+When a release was a mistake, `drip rollback app.drip AndroidManifest.xml` sends the code of the one before it again, or `--to-app` brings each phone back to the release inside its own APK without downloading any module. Both first say what that does to saved values.
 
 Both take `--send`, which brings the release to your own server. `drip sync` gets those of others, and `drip channel` says who gets what. `drip guide channels` lets people try new versions. With `use counts` and a plan such as `--new --share "10, 100 after 1d"`, `drip channel app.drip main --stop-bad on` stops a release by itself when too many of its starts end with a bug or a crash.
 

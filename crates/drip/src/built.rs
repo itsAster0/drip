@@ -2,10 +2,10 @@
 //! through that asks for something nobody there can do.
 
 use crate::assets;
-use crate::release::{Kept, Result, at, folder_of, list_inside, one, read, say};
+use crate::release::{Kept, Result, at, folder_of, latest_for_inside, list_inside, one, read, say};
 use crate::targets;
 use drip_engine::release::{Kind, List, file_path, sha256};
-use drip_release::{Manifest, Plugin, mark, runs};
+use drip_release::{Manifest, Plugin, mark};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -27,7 +27,13 @@ fn compare(project: &Path, manifest_path: &Path, files: &[String]) -> Result<Str
     let list_path = app.join("release.list");
     let wrong = |path: &Path, why: &str| one(format!("{}: {why}", path.display()));
     let list = List::decode(&read(&list_path)?).map_err(|why| wrong(&list_path, why))?;
-    let latest = list_inside(&build.app.list, runs(build, &kept.sent));
+    if list.to_app {
+        return Err(wrong(
+            &list_path,
+            "a list inside an app can't be back to the app",
+        ));
+    }
+    let latest = list_inside(&build.app.list, latest_for_inside(build, &kept.sent))?;
     if list != build.app.list && list != latest {
         let why = format!(
             "this isn't the list of build {}, the newest one",

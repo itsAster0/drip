@@ -392,13 +392,14 @@ pub enum Command {
         files: Vec<String>,
     },
 
-    /// Makes a new release with the code of an older one
+    /// Makes a new release with older code, or brings phones back to the app
     ///
     /// It says what that changes for people and asks first. It always goes to all phones at once, because it's a repair. The files of the app
     /// stay as they are, so repair them before the next `drip release`.
     #[command(after_help = "Examples:
   drip rollback main.drip AndroidManifest.xml --send
-  drip rollback main.drip AndroidManifest.xml --send --to main@-1")]
+  drip rollback main.drip AndroidManifest.xml --send --to main@-1
+  drip rollback main.drip AndroidManifest.xml --to-app --send")]
     Rollback(Rollback),
 
     /// Gets the releases of others from the server, and checks them
@@ -764,8 +765,11 @@ pub struct Rollback {
     #[command(flatten)]
     pub app: AppAndManifest,
     /// The release to go back to, such as `main@-1` or `42.7`. Without it, that is `@-1`: the good one before the newest
-    #[arg(long, value_name = "release", add = releases())]
+    #[arg(long, value_name = "release", add = releases(), conflicts_with = "to_app")]
     pub to: Option<String>,
+    /// Go back to the release inside each phone's app, without a download
+    #[arg(long)]
+    pub to_app: bool,
     #[command(flatten)]
     pub doing: Doing,
     #[command(flatten)]

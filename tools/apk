@@ -155,6 +155,8 @@ release_all() {
     esac
     [ $number = 1 ] || cp -r out/updates/release/server out/test-assets/server/$number
   done
+  "$drip" rollback out/updates/main.drip $manifest --to-app --yes --note "Back to app" > out/updates/said || { cat out/updates/said; exit 1; }
+  cp -r out/updates/release/server out/test-assets/server/6
   cp -r out/updates/release/app "out/$kind-assets/updates"
   # A signed list with plugin defaults, for an update look on the emulator.
   rm -rf out/switch_build && mkdir -p out/switch_build/plugins

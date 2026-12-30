@@ -1,6 +1,7 @@
 //! Going back to an older release: a new one with a new number and the old code. `docs/release.md` has the rules, in "Going back".
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use drip_engine::release::{
     Field, File, Key, Kind, Lack, List, Name, Shape, Type, lacks, saved_changes, sha256,
@@ -11,13 +12,42 @@ use crate::{
     own, runs, version_with,
 };
 
+/// What a rollback release went back to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BackTo {
+    /// The code of an older sent release.
+    Release(u64),
+    /// The release inside each phone's app build (`--to-app`).
+    App,
+}
+
+impl BackTo {
+    /// Parses `app` or a positive release number.
+    pub fn read(text: &str) -> Option<Self> {
+        if text == "app" {
+            return Some(BackTo::App);
+        }
+        let number: u64 = text.parse().ok()?;
+        (number > 0).then_some(BackTo::Release(number))
+    }
+}
+
+impl fmt::Display for BackTo {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            BackTo::Release(number) => write!(f, "{number}"),
+            BackTo::App => write!(f, "app"),
+        }
+    }
+}
+
 /// What is kept about each release next to its lists, because they don't say it.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Sent {
     /// For people, such as `42.3`.
     pub version: String,
-    /// The release whose code it has again, after going back. That one never went back itself.
-    pub back_to: Option<u64>,
+    /// What this release went back to, if it was a rollback.
+    pub back_to: Option<BackTo>,
 }
 
 /// Every release so far, by its number, and which of them count when somebody goes back.
@@ -32,23 +62,38 @@ impl History {
     pub fn new(all: BTreeMap<u64, Sent>) -> Self {
         let mut history = History { all, good: vec![] };
         for (&number, sent) in &history.all {
-            let same = |&good: &u64| Some(history.code_of(good)) == sent.back_to;
-            if let Some(at) = history.good.iter().position(same) {
-                history.good.truncate(at);
+            match sent.back_to {
+                Some(BackTo::App) => history.good.clear(),
+                Some(BackTo::Release(to)) => {
+                    let same = |&good: &u64| {
+                        history.back_to(good) != Some(BackTo::App) && history.code_of(good) == to
+                    };
+                    if let Some(at) = history.good.iter().position(same) {
+                        history.good.truncate(at);
+                    }
+                }
+                None => {}
             }
             history.good.push(number);
         }
         history
     }
 
+    /// What this release went back to, if it was a rollback.
+    pub fn back_to(&self, number: u64) -> Option<BackTo> {
+        self.all.get(&number).and_then(|it| it.back_to)
+    }
+
     /// The release that this one has its code from. Nearly always that is itself.
     pub fn code_of(&self, number: u64) -> u64 {
-        let sent = self.all.get(&number);
-        sent.and_then(|it| it.back_to).unwrap_or(number)
+        match self.back_to(number) {
+            Some(BackTo::Release(to)) => to,
+            Some(BackTo::App) | None => number,
+        }
     }
 
     pub fn went_back(&self, number: u64) -> bool {
-        self.code_of(number) != number
+        self.back_to(number).is_some()
     }
 
     /// The newest one.
@@ -141,12 +186,14 @@ impl History {
 /// What going back would do.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Back {
-    /// The release whose code it is.
-    pub to: u64,
+    /// What this rollback brings back: an older release or the release inside each app.
+    pub to: BackTo,
     /// As that of any release, and signed like it.
     pub plan: Plan,
     /// For each build that gets it, by its short name: the list that it has now, and the older one whose code comes back.
     pub changes: BTreeMap<String, (List, List)>,
+    /// For `BackTo::App`, by short name: each build number, its original inside release, and any extra `--inside` releases.
+    pub targets: BTreeMap<String, Vec<(u32, u64, Vec<u64>)>>,
     /// What people have saved and don't see any more, or lose. A line for each.
     pub saved: Vec<String>,
 }
@@ -219,11 +266,25 @@ pub fn back(
             continue;
         }
         let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
-        if has.iter().all(|it| {
-            it.files == code.files
-                && it.exports == code.exports
-                && it.hosts == code.hosts
-                && it.key == *key
+        let same_as_code = |other: &List| {
+            other.files == code.files
+                && other.exports == code.exports
+                && other.hosts == code.hosts
+                && other.key == *key
+        };
+        if same.iter().zip(&has).all(|(build, it)| {
+            if it.to_app {
+                same_as_code(&build.app.list)
+                    && build.insides.iter().all(|&num| {
+                        past.iter()
+                            .find(|list| {
+                                list.number == num && list.made_for == short_name && !list.to_app
+                            })
+                            .is_some_and(same_as_code)
+                    })
+            } else {
+                same_as_code(it)
+            }
         }) {
             groups.push(of(Way::Nothing));
             continue;
@@ -280,7 +341,7 @@ pub fn back(
     groups.sort_by(|a, b| a.builds.cmp(&b.builds));
     let number = next.number;
     Ok(Back {
-        to,
+        to: BackTo::Release(to),
         plan: Plan {
             number,
             version: version_with(newest, history, number),
@@ -291,14 +352,196 @@ pub fn back(
             new_hosts,
         },
         changes,
+        targets: BTreeMap::new(),
         saved: saved.into_values().collect(),
     })
+}
+
+/// Plans a `to_app` release that brings every active build back to the release inside its own app
+/// without downloading any module files. Checks saved values against every release since each
+/// build's inside releases (including any placed with `--inside`), and stops before signing if any
+/// value became unreadable or if the release being left is itself an inside release of that build.
+pub fn back_to_app(
+    builds: &[Build],
+    key: &Key,
+    before: &Before,
+    made_at: u64,
+    about: &About,
+) -> Result<Back, Vec<String>> {
+    let Before {
+        past,
+        history,
+        moved,
+    } = *before;
+    let newest = builds.iter().max_by_key(|build| build.number);
+    let newest = newest.ok_or(vec!["No app build is in use".to_string()])?;
+    let inside = builds.iter().map(|build| &build.app.list);
+    let old: Vec<&List> = inside.chain(past).collect();
+    let next = next(&newest.app.list.app, key, &old, made_at, about)?;
+    // What phones may have saved since. One that went back wrote nothing that isn't in an older one.
+    let later = |list: &List| {
+        let mut later: Vec<&List> = old
+            .iter()
+            .copied()
+            .filter(|it| it.number > list.number && !history.went_back(it.number))
+            .collect();
+        later.sort_by_key(|it| it.number);
+        later
+    };
+    let mut groups = vec![];
+    let mut changes = BTreeMap::new();
+    let mut targets = BTreeMap::new();
+    let mut new_hosts = BTreeSet::new();
+    let (mut saved, mut stops) = (BTreeMap::new(), BTreeSet::new());
+    for (short_name, same) in alike(builds) {
+        let of = |way| Group {
+            builds: same.iter().map(|build| build.number).collect(),
+            short_name: short_name.clone(),
+            way,
+        };
+        let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
+        let already_inside = same.iter().zip(&has).all(|(build, it)| {
+            if it.key != *key {
+                return false;
+            }
+            if it.to_app {
+                return true;
+            }
+            let own_inside = &build.app.list;
+            let same_code = |other: &List| {
+                it.files == other.files && it.exports == other.exports && it.hosts == other.hosts
+            };
+            let extras_match = build.insides.iter().all(|&num| {
+                past.iter()
+                    .find(|list| list.number == num && list.made_for == short_name && !list.to_app)
+                    .is_some_and(same_code)
+            });
+            (it.number == own_inside.number || same_code(own_inside)) && extras_match
+        });
+        if already_inside {
+            groups.push(of(Way::Nothing));
+            continue;
+        }
+        let mut group_targets = vec![];
+        for (build, running) in same.iter().zip(&has) {
+            let base = build.app.list.number;
+            let extras: Vec<u64> = build
+                .insides
+                .iter()
+                .copied()
+                .filter(|&num| num != base)
+                .collect();
+            let mut inside_lists = vec![inside_used(build, &short_name, past)];
+            for &num in &extras {
+                match past
+                    .iter()
+                    .find(|it| it.number == num && it.made_for == short_name && !it.to_app)
+                {
+                    Some(list) => inside_lists.push(list),
+                    None => {
+                        stops.insert(format!(
+                            "release/sent has no list of release {num}, which was put inside build {}",
+                            build.number
+                        ));
+                    }
+                }
+            }
+            if !running.to_app {
+                let leaving = history.code_of(running.number);
+                if extras.iter().any(|&num| history.code_of(num) == leaving) {
+                    stops.insert(format!(
+                        "Release {leaving} was put inside build {} with `--inside`, so `--to-app` wouldn't take it away from phones with that app\n  Fix: use `drip rollback` without `--to-app` to send an older release instead",
+                        build.number
+                    ));
+                } else if history.code_of(base) == leaving {
+                    stops.insert(format!(
+                        "Release {leaving} is inside build {}, so `--to-app` wouldn't take it away from phones with that app\n  Fix: use `drip rollback` without `--to-app` to send an older release instead",
+                        build.number
+                    ));
+                }
+            }
+            for code in inside_lists {
+                let later = later(code);
+                stops.extend(unread(code, &later));
+                saved.extend(told(code, &later, moved));
+            }
+            group_targets.push((build.number, base, extras));
+        }
+        let code = inside_used(same.last().expect("a build"), &short_name, past);
+        let mut list = List {
+            made_for: short_name.clone(),
+            to_app: true,
+            exports: code.exports.clone(),
+            types: code.types.clone(),
+            features: code.features.clone(),
+            saved: code.saved.clone(),
+            gone: BTreeSet::new(),
+            hosts: code.hosts.clone(),
+            permissions: code.permissions.clone(),
+            files: vec![],
+            ..next.clone()
+        };
+        // Same rule as `back()`: omit saved names whose type fails `saved_changes` (such as a
+        // field dropped without a default in a later release) so phones accept the list and leave
+        // unreadable values alone at runtime.
+        for old in &old {
+            for why in saved_changes(old, &list) {
+                list.saved.retain(|name, _| !is_about(&why, name));
+            }
+        }
+        let encoded = list.encode();
+        encoded.map_err(|why| vec![format!("the list of the release: {why}")])?;
+        for it in &has {
+            new_hosts.extend(list.hosts.difference(&it.hosts).cloned());
+        }
+        let now = has.iter().max_by_key(|it| it.number).expect("a build");
+        let used = |it: &&List| it.number == now.number && it.made_for == short_name;
+        let now = past.iter().find(used).unwrap_or(now);
+        changes.insert(short_name.clone(), (now.clone(), code.clone()));
+        targets.insert(short_name.clone(), group_targets);
+        groups.push(of(Way::Air(
+            Release {
+                list,
+                modules: BTreeMap::new(),
+            }
+            .into(),
+        )));
+    }
+    if !stops.is_empty() {
+        return Err(stops.into_iter().collect());
+    }
+    groups.sort_by(|a, b| a.builds.cmp(&b.builds));
+    let number = next.number;
+    Ok(Back {
+        to: BackTo::App,
+        plan: Plan {
+            number,
+            version: version_with(newest, history, number),
+            about: about.clone(),
+            groups,
+            store: None,
+            newer_engine: false,
+            new_hosts,
+        },
+        changes,
+        targets,
+        saved: saved.into_values().collect(),
+    })
+}
+
+/// The list that describes what `build`'s inside scripts actually use (from `sent`), falling back
+/// to the build's own capability list when no sent list exists.
+fn inside_used<'a>(build: &'a Build, short_name: &str, past: &'a [List]) -> &'a List {
+    let own_inside = &build.app.list;
+    past.iter()
+        .find(|it| it.number == own_inside.number && it.made_for == short_name && !it.to_app)
+        .unwrap_or(own_inside)
 }
 
 /// What builds like this one ran when release `to` was the newest. Those that came later get what was made for others then, when they can
 /// run it.
 fn code_for<'a>(
-    can: &List,
+    can: &'a List,
     short_name: &str,
     past: &'a [List],
     history: &History,
@@ -309,11 +552,16 @@ fn code_for<'a>(
         .filter(|it| it.made_for == short_name && it.number <= to);
     if let Some(own) = own.max_by_key(|it| it.number) {
         // Its list leaves out what couldn't be read then.
-        let code = history.code_of(own.number);
-        return if code == own.number {
-            Some(own)
-        } else {
-            code_for(can, short_name, past, history, code)
+        return match history.back_to(own.number) {
+            None => Some(own),
+            Some(BackTo::Release(code)) if code < own.number => {
+                code_for(can, short_name, past, history, code)
+            }
+            Some(BackTo::Release(_)) => None,
+            Some(BackTo::App) => past
+                .iter()
+                .find(|it| it.made_for == short_name && it.number == can.number && !it.to_app)
+                .or_else(|| (!can.to_app && !can.files.is_empty()).then_some(can)),
         };
     }
     let mut made = past.iter().filter(|it| it.number == to);

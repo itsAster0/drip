@@ -12,7 +12,7 @@ use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
 
 const START: &[u8; 4] = b"DREL";
 /// Goes up only when older apps must not follow a list any more.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// The one before, which still said of each feature how it looked as a hash. No app and no release follows it, but the tools compare what
 /// it saved, so that nobody loses that with a new app.
 const BEFORE: u32 = 2;
@@ -67,6 +67,8 @@ pub struct List {
     pub urgent_at: u64,
     /// By language. Nobody has to write one.
     pub notes: BTreeMap<String, String>,
+    /// Whether this release runs the module inside the app build instead of downloaded files.
+    pub to_app: bool,
     /// Build-time constants for tools. A phone skips their contents.
     pub exports: Vec<drip_code::exports::Export>,
 }
@@ -301,6 +303,7 @@ impl List {
             out.text(lang);
             out.note(note);
         });
+        out.bytes.push(self.to_app.into());
         out
     }
 
@@ -355,6 +358,15 @@ impl List {
             important_at: u64::from_le_bytes(r.take()?),
             urgent_at: u64::from_le_bytes(r.take()?),
             notes: r.sorted(|r| Ok((r.text()?, r.note()?)))?,
+            to_app: if older {
+                false
+            } else {
+                match r.take()? {
+                    [0] => false,
+                    [1] => true,
+                    _ => return Err("a yes or no is neither"),
+                }
+            },
             exports: if tools {
                 drip_code::exports::decode(r.0)?
             } else {
@@ -372,6 +384,9 @@ impl List {
         let names = list.names_from(types);
         if names.iter().any(|name| !list.types.contains_key(*name)) {
             return Err("a type isn't described");
+        }
+        if list.to_app && (!list.files.is_empty() || !list.gone.is_empty()) {
+            return Err("a release back to the app can't have files or gone values");
         }
         if list.files.len() > MAX_FILES {
             return Err("it has too many files");
@@ -820,11 +835,12 @@ mod tests {
             }],
             important_at: 6,
             urgent_at: 4,
+            to_app: false,
             exports: vec![],
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[
-            b"DREL\x03\0\0\0",
+            b"DREL\x04\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
@@ -839,6 +855,7 @@ mod tests {
             b"\x02\x01\0\0",
             b"\x06\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0",
             b"\x02\0\0\0\x02en\x02\0Hi\x02hi\x03\0\xe0\xa4\xa8",
+            b"\0",
         ];
         assert_eq!(list.encode().unwrap(), bytes.concat());
     }
@@ -1070,10 +1087,70 @@ mod tests {
             out.bytes.extend([7; 8]);
         });
         old.splice(from..from + now.bytes.len(), before.bytes);
+        old.pop(); // v2 had no `to_app` byte
         old[4] = 2;
         assert_eq!(List::decode(&old), Ok(list));
         assert_eq!(List::for_phone(&old), Err(OLDER));
+        // v3 is no longer kept on either side.
+        old[4] = 3;
+        assert_eq!(List::decode(&old), Err(OLDER));
+        assert_eq!(List::for_phone(&old), Err(OLDER));
         old[4] = 1;
         assert_eq!(List::decode(&old), Err(OLDER));
+    }
+
+    #[test]
+    fn to_app_roundtrip_and_hostile_refusals() {
+        let mut list = sample();
+        list.to_app = true;
+        list.files.clear();
+        list.gone.clear();
+        let bytes = list.encode().unwrap();
+        assert_eq!(List::decode(&bytes), Ok(list.clone()));
+        assert_eq!(List::for_phone(&bytes), Ok(list.clone()));
+        assert_eq!(list.short_name(), sample().short_name());
+
+        // Hostile: `to_app` with files or `gone` is refused when encoded or decoded.
+        let mut with_files = sample();
+        with_files.gone.clear();
+        let mut raw_files = with_files.encode().unwrap();
+        *raw_files.last_mut().unwrap() = 1;
+        assert_eq!(
+            List::decode(&raw_files),
+            Err("a release back to the app can't have files or gone values")
+        );
+        assert_eq!(
+            List::for_phone(&raw_files),
+            Err("a release back to the app can't have files or gone values")
+        );
+        with_files.to_app = true;
+        assert!(with_files.encode().is_err());
+
+        let mut with_gone = sample();
+        with_gone.files.clear();
+        let mut raw_gone = with_gone.encode().unwrap();
+        *raw_gone.last_mut().unwrap() = 1;
+        assert_eq!(
+            List::decode(&raw_gone),
+            Err("a release back to the app can't have files or gone values")
+        );
+        assert_eq!(
+            List::for_phone(&raw_gone),
+            Err("a release back to the app can't have files or gone values")
+        );
+        with_gone.to_app = true;
+        assert!(with_gone.encode().is_err());
+
+        // Hostile: invalid flag byte (> 1).
+        let mut bad_flag = bytes.clone();
+        *bad_flag.last_mut().unwrap() = 2;
+        assert_eq!(List::decode(&bad_flag), Err("a yes or no is neither"));
+        assert_eq!(List::for_phone(&bad_flag), Err("a yes or no is neither"));
+
+        // Hostile: truncated before `to_app` byte.
+        assert_eq!(
+            List::decode(&bytes[..bytes.len() - 1]),
+            Err("it ends too early")
+        );
     }
 }

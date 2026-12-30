@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use drip_engine::release::{List, Name, Rule, sha256};
-use drip_release::{Slip, Went, when};
+use drip_release::{BackTo, Slip, Went, when};
 
 use crate::guard::read_guard;
 use crate::http::{Answer, Connection, Head};
@@ -997,7 +997,16 @@ fn show_cards(out: &mut Page, book: &Book, cards: &[Card], now: u64) {
             }
         }
         if let Some(back) = slip.back_to {
-            put!(out; "<p>It went back to the code of release " (back) "</p>\n");
+            match back {
+                BackTo::Release(to) => {
+                    put!(out; "<p>It went back to the code of release " (to) "</p>\n");
+                }
+                BackTo::App => {
+                    out.html(
+                        "<p>It went back to the release inside each app, without a download</p>\n",
+                    );
+                }
+            }
         }
         let places = places(state, *number);
         if !places.is_empty() {
@@ -1063,7 +1072,10 @@ fn places(state: &State, number: u64) -> String {
 
 /// The server has no key, so only a command can do it. Somebody copies this into a shell, so a version that could mean more there isn't shown.
 fn back_to(out: &mut Page, slip: &Slip) {
-    if is_plain(&slip.version) {
+    if slip.back_to == Some(BackTo::App) {
+        out.html("<details><summary>Go back to it</summary>\n<p>That makes a new release that runs what is inside each app, and needs the key of the app. \
+            So it's done on the computer that has it:</p>\n<pre>drip rollback app.drip AndroidManifest.xml --to-app --send</pre></details>\n");
+    } else if is_plain(&slip.version) {
         put!(out; "<details><summary>Go back to it</summary>\n<p>That makes a new release with this code, and needs the key of the app. \
             So it's done on the computer that has it:</p>\n<pre>drip rollback app.drip AndroidManifest.xml --to " (&slip.version) " --send</pre></details>\n");
     }

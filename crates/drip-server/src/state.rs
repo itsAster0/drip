@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
 use drip_engine::release::{Key, Name, Rule, list_path, sha256};
-use drip_release::{Air, Known, Sent, Slip, when};
+use drip_release::{Air, BackTo, Known, Sent, Slip, when};
 
 use crate::guard::{Guard, read_guard};
 use crate::time::Hours;
@@ -983,8 +983,25 @@ impl State {
         let undone = |it: &Channel| {
             // Phones that took a stopped one keep it, and wait for this.
             let top = it.stopped.iter().fold(it.newest(), |a, b| a.max(*b));
-            let slip = self.slips.get(&top);
-            top > back && slip.and_then(|it| it.1.back_to) != Some(back)
+            match back {
+                BackTo::Release(back) => {
+                    let slip = self.slips.get(&top);
+                    top > back && slip.and_then(|it| it.1.back_to) != Some(BackTo::Release(back))
+                }
+                BackTo::App => {
+                    let last_app = self
+                        .slips
+                        .range(..=top)
+                        .rev()
+                        .find_map(|(&n, (_, s))| (s.back_to == Some(BackTo::App)).then_some(n))
+                        .unwrap_or(0);
+                    top > last_app
+                        && self
+                            .air
+                            .range(last_app + 1..=top)
+                            .any(|(_, lists)| !lists.is_empty())
+                }
+            }
         };
         let all = self.channels.iter().filter(|(_, it)| undone(it));
         all.map(|(name, _)| name.clone()).collect()

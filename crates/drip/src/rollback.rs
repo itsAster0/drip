@@ -10,7 +10,9 @@ use crate::release::{
 use crate::send::{self, make_waiting};
 use drip_compiler::Lines;
 use drip_engine::release::{List, file_path};
-use drip_release::{Back, Before, Keys, Manifest, Release, Sent, Way, back, when};
+use drip_release::{
+    Back, BackTo, Before, Keys, Manifest, Release, Sent, Way, back, back_to_app, when,
+};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{IsTerminal, stdin};
@@ -24,11 +26,17 @@ pub fn command(it: cli::Rollback) -> bool {
     }
     let asked = Asked::new(&it.doing, it.about, it.rollout);
     let (file, manifest) = (&it.app.app.file, Path::new(&it.app.manifest));
-    say(asked.and_then(|asked| go_back(file, manifest, it.to.as_deref(), &asked)))
+    say(asked.and_then(|asked| go_back(file, manifest, it.to.as_deref(), it.to_app, &asked)))
 }
 
 /// The scripts aren't read, because a mistake in them mustn't keep anybody from going back.
-fn go_back(file: &str, manifest_path: &Path, to: Option<&str>, asked: &Asked) -> Result<String> {
+fn go_back(
+    file: &str,
+    manifest_path: &Path,
+    to: Option<&str>,
+    to_app: bool,
+    asked: &Asked,
+) -> Result<String> {
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
@@ -39,14 +47,33 @@ fn go_back(file: &str, manifest_path: &Path, to: Option<&str>, asked: &Asked) ->
     let send = online.as_ref().filter(|_| asked.send);
     let history = &kept.history;
     let state = online.as_ref().and_then(|it| it.book.as_ref());
-    let to = to.unwrap_or("@-1");
-    let to = history.code_of(channel::find(to, history, state.map(|it| &it.state))?);
-    let last = history.last().expect("one was found");
-    if history.code_of(last) == to {
-        return Err(one(format!(
-            "Release {last} has the code of release {to} already"
-        )));
-    }
+    let (last, target) = if to_app {
+        let last = history
+            .last()
+            .ok_or_else(|| one("Nothing was released here yet".into()))?;
+        if history.back_to(last) == Some(BackTo::App) {
+            return Err(one(format!("Release {last} is back to the app already")));
+        }
+        (last, BackTo::App)
+    } else {
+        let name = to.unwrap_or("@-1");
+        let found = channel::find(name, history, state.map(|it| &it.state))?;
+        let last = history.last().expect("one was found");
+        if history.back_to(found) == Some(BackTo::App) {
+            if history.back_to(last) == Some(BackTo::App) {
+                return Err(one(format!("Release {last} is back to the app already")));
+            }
+            (last, BackTo::App)
+        } else {
+            let code = history.code_of(found);
+            if history.back_to(last) != Some(BackTo::App) && history.code_of(last) == code {
+                return Err(one(format!(
+                    "Release {last} has the code of release {code} already"
+                )));
+            }
+            (last, BackTo::Release(code))
+        }
+    };
     if let Some(other) = kept.sent.iter().find(|it| it.app != manifest.app) {
         return Err(one(format!(
             "{} is for {}, and the releases here are for {}",
@@ -62,17 +89,22 @@ fn go_back(file: &str, manifest_path: &Path, to: Option<&str>, asked: &Asked) ->
         history,
         moved: &kept.moved(),
     };
-    let module = |name| {
-        kept.module(name).ok_or_else(|| {
-            let path = file_path(name);
-            let folder = project.join("release");
-            format!(
-                "A module of release {to} isn't here: {}\n  Fix: copy it from the web server, where it's `{path}`, or from the computer that made the release",
-                folder.join("server").join(&path).display()
-            )
-        })
+    let plan = match target {
+        BackTo::App => back_to_app(&kept.builds, &key, &before, now(), &asked.about)?,
+        BackTo::Release(to) => {
+            let module = |name| {
+                kept.module(name).ok_or_else(|| {
+                    let path = file_path(name);
+                    let folder = project.join("release");
+                    format!(
+                        "A module of release {to} isn't here: {}\n  Fix: copy it from the web server, where it's `{path}`, or from the computer that made the release",
+                        folder.join("server").join(&path).display()
+                    )
+                })
+            };
+            back(&kept.builds, &key, &before, to, now(), &asked.about, module)?
+        }
     };
-    let plan = back(&kept.builds, &key, &before, to, now(), &asked.about, module)?;
     let ways = plan.plan.groups.iter().map(|group| &group.way);
     let air = ways.filter_map(|way| match way {
         Way::Air(release) => Some(&**release),
@@ -80,17 +112,23 @@ fn go_back(file: &str, manifest_path: &Path, to: Option<&str>, asked: &Asked) ->
     });
     let air: Vec<&Release> = air.collect();
     if air.is_empty() {
+        let what = match target {
+            BackTo::App => "the release inside the app".into(),
+            BackTo::Release(to) => described(&kept, to),
+        };
         return Err(one(format!(
-            "No build gets anything from going back to {}\n{plan}",
-            described(&kept, to)
+            "No build gets anything from going back to {what}\n{plan}"
         )));
     }
 
+    let brings = match target {
+        BackTo::App => "the release inside each app".into(),
+        BackTo::Release(to) => described(&kept, to),
+    };
     let mut said = format!(
-        "Release {}, version {}, brings back {}\nNow it's {}\n",
+        "Release {}, version {}, brings back {brings}\nNow it's {}\n",
         plan.plan.number,
         plan.plan.version,
-        described(&kept, to),
         described(&kept, last)
     );
     let files = changed(&kept, &plan);
@@ -100,7 +138,7 @@ fn go_back(file: &str, manifest_path: &Path, to: Option<&str>, asked: &Asked) ->
     said += &plan.to_string();
     said += "The files of the app stay as they are here, so repair them before the next `drip release`\n";
     if let Some(online) = send {
-        said += &online.will(Some((plan.plan.number, Some(to), true)), None)?;
+        said += &online.will(Some((plan.plan.number, Some(target), true)), None)?;
     }
     if asked.tries {
         said += "This was only a try: nothing is signed or written\n";
@@ -122,16 +160,12 @@ fn go_back(file: &str, manifest_path: &Path, to: Option<&str>, asked: &Asked) ->
     let mut said = serve(&folder, &air, &signed, key.turn..key.turn + 1)?;
     let sent = Sent {
         version: plan.plan.version.clone(),
-        back_to: Some(to),
+        back_to: Some(target),
     };
-    // A bug in the old code has the lines that it had.
-    let lines = plan.changes.values().map(|(_, then)| then);
-    let lines: Vec<&List> = lines.collect();
-    note(&folder, &sent, &air, |module| {
-        let from = lines
-            .iter()
-            .find(|it| it.files.iter().any(|it| it.name == *module))?;
-        fs::read(kept.lines_of(from)).ok()
+    // A bug in the old code has the lines that it had, including for `--to-app`.
+    note(&folder, &sent, &air, |release| {
+        let (_, then) = plan.changes.get(&release.list.made_for)?;
+        fs::read(kept.lines_of(then)).ok()
     })?;
     match send {
         Some(online) => said = online.send(project, &kept, &key, None, None)?,
@@ -178,9 +212,10 @@ fn described(kept: &Kept, number: u64) -> String {
     let mut out = format!("release {number}, version {}", kept.history.version(number));
     if let Some(list) = kept.sent.iter().find(|it| it.number == number) {
         out += &format!(", of {}", when(list.made_at));
-        let code = kept.history.code_of(number);
-        if code != number {
-            out += &format!(", with the code of release {code}");
+        match kept.history.back_to(number) {
+            Some(BackTo::Release(code)) => out += &format!(", with the code of release {code}"),
+            Some(BackTo::App) => out += ", back to the app",
+            None => {}
         }
         let note = list.notes.get(drip_compiler::ORIGINAL);
         if let Some(note) = note.or_else(|| list.notes.values().next()) {

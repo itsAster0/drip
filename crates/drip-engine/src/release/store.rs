@@ -44,10 +44,11 @@ pub struct StartInfo {
 }
 
 /// What runs now: a release from the network, whole and checked.
+/// When `list.to_app` is true, `files` is empty and the host runs the module inside the app.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Release {
     pub list: List,
-    /// In the order of `list.files`.
+    /// In the order of `list.files` (empty when `list.to_app` is true).
     pub files: Vec<Vec<u8>>,
 }
 

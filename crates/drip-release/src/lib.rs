@@ -22,7 +22,7 @@ use drip_engine::release::{
     Weight, accept, join, lacks, open, saved_changes, sha256,
 };
 
-pub use back::{Back, Before, History, Sent, back};
+pub use back::{Back, BackTo, Before, History, Sent, back, back_to_app};
 pub use manifest::{Manifest, covers, line_for};
 pub use plugin::{Names, Permission, Plugin, asks_user, class_in, holds, outermost};
 pub use sign::{Keys, verify};
@@ -60,6 +60,8 @@ pub fn mark(app: &App) -> String {
 pub struct Build {
     pub number: u32,
     pub app: App,
+    /// Extra release numbers placed into `release/app` for this build with `--inside` (sorted, none twice).
+    pub insides: Vec<u64>,
 }
 
 /// What the compiler makes for one kind of build.
@@ -217,7 +219,27 @@ pub fn plan(
                     })
                     .collect(),
             )
-        } else if has.iter().all(|list| same_content(list, &release.list)) {
+        } else if same.iter().zip(&has).all(|(build, list)| {
+            if list.to_app {
+                let inside = &build.app.list;
+                let matches = |other: &List| {
+                    other.files == release.list.files
+                        && other.exports == release.list.exports
+                        && other.hosts == release.list.hosts
+                        && other.saved == release.list.saved
+                        && other.gone == release.list.gone
+                        && other.key == release.list.key
+                };
+                matches(inside)
+                    && build.insides.iter().all(|&num| {
+                        past.iter()
+                            .find(|it| it.number == num && it.made_for == short_name && !it.to_app)
+                            .is_some_and(matches)
+                    })
+            } else {
+                same_content(list, &release.list)
+            }
+        }) {
             Way::Nothing
         } else {
             for list in has {
@@ -556,7 +578,8 @@ pub fn gone<'a>(
 /// The same scripts, signed with the same key. What a build can do isn't compared, because its list says more than its
 /// scripts use.
 fn same_content(a: &List, b: &List) -> bool {
-    a.files == b.files
+    a.to_app == b.to_app
+        && a.files == b.files
         && a.exports == b.exports
         && a.hosts == b.hosts
         && a.saved == b.saved

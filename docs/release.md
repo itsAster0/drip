@@ -16,7 +16,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 3. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
+| Start | `DREL`, then the version as `u32`, 4. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
@@ -31,6 +31,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Files | A list: 32 bytes of SHA-256, size as `u32` |
 | Weights | The number of the newest release up to this one that is `Important` or `Urgent`, and of the newest that is `Urgent`, each as `u64`, or 0. The second is never higher than the first |
 | Notes | A list: the language, and the note as its length in bytes as `u16`, then UTF-8 without control characters |
+| Back to app | One byte: `0` for downloaded files, `1` to run the module inside the app (`files` and `gone` must both be empty) |
 
 A type is one byte: `nil` 0, `int` 1, `num` 2, `bool` 3, `text` 4, `duration` 5, `time` 6, `date` 7. With types after it:
 `[T]` 8, `T?` 9, `private T` 10, `[K: V]` 11, `T!E` 12, a function 13 with a list of inputs and a result. And 14 with a name from
@@ -243,7 +244,7 @@ release says, and `check` runs after every edit and stays quick.
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there. The modules of older app builds are here too, for [going back](#going-back) |
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
 | `settings` | The address of [the server](server.md#settings), if there is one. You write it |
-| `builds/` | Each app build in use: what it can do, and the SHA-256 of its native halves. Take a build out when nobody uses it any more |
+| `builds/` | Each app build in use: what it can do (`<n>.list`), the SHA-256 of its native halves (`<n>.native`), and any newer release numbers placed into it with `--inside` (`<n>.inside`, one per line, sorted). Take a build out when nobody uses it any more |
 | `gone` | The names of saved values that may be lost, one in a line. You write it, and it stays. The phones [remove them](#what-is-gone-leaves-the-phone) |
 | `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. Its version and [what it went back to](#going-back), in `9.about`. And which line each instruction comes from, with the sources, so it never goes to the server |
 
@@ -403,6 +404,15 @@ Go back? Type `yes`:
 
 After it, the next `drip release` sends the files as they are then. The values that the newer release saved are there again, but what people changed meanwhile under an
 old name isn't in the new one: see [a new name](saved.md#a-new-name).
+
+### Going back to the release inside the app (`--to-app`)
+
+`drip rollback app.drip AndroidManifest.xml --to-app` makes a signed list (`to_app = 1`, under 1 KB, no files and no `gone`) for each active build group that isn't already running its own inside code. It checks saved values against every release since each inside release of that build (including any recorded in `release/builds/<n>.inside` by `drip release --inside`) with the same rules as `drip rollback`, lists each target release when a build group has more than one, and writes `back to app` in `release/sent/<n>.about` and the slip (undoing earlier entries in history so `@` is the rollback release). It stops before signing if any saved value became unreadable, or if the release being left is itself an inside release of that build (such as one put there with `--inside`), because going back to the app wouldn't take it away from those phones; use `drip rollback` without `--to-app` instead.
+
+On the phone:
+- The list has the next higher number (`last + 1`), downloads zero files, and runs the already-verified module inside the APK under `running.number = list.number`. So `state.least`, `is_newer`, bug names, counts and the dashboard all track it as release `N`, older bad releases cannot come back, and later releases move forward from `N`.
+- A newer store build wins or loses by the same rules as for any other release: its inside release wins when `inside.number >= list.number` or when it lacks a feature or permission, and loses while `inside.number < list.number` and compatible.
+- **Crashes:** the same startup rules apply (`TRIES = 2`, clean-kill cap `8`, `BAD_STARTS = 3`, `LATE_CRASHES = 5`). If the code inside the app crashes under a `to_app` list, that release is marked `failed` and the phone falls back to `before` (even when `before` was the release being rolled back, because that code may still start while the older app code fails on newer saved state). If `before` also hits its crash limit, it is marked `failed` too and the phone falls back to the app directly (`None`). Because both releases are in `failed` and `state.least` stays at the higher number, the phone never goes back and forth between them.
 
 ### Two developers
 
