@@ -46,20 +46,24 @@ impl Ruler {
                     .collect();
                 if *width == -2 {
                     let mut widest = 0i32;
+                    let mut current = 0usize;
                     for piece in &paragraph.pieces {
                         if let Some(picture) = &piece.picture {
+                            widest = widest.max(current as i32 * 10);
+                            current = 0;
                             widest = widest.max(picture.width.ceil().max(1.0) as i32);
                         } else {
-                            let word = piece
-                                .text
-                                .split_whitespace()
-                                .map(|it| it.chars().count())
-                                .max()
-                                .unwrap_or(0) as i32
-                                * 10;
-                            widest = widest.max(word);
+                            for ch in piece.text.chars() {
+                                if ch.is_whitespace() {
+                                    widest = widest.max(current as i32 * 10);
+                                    current = 0;
+                                } else {
+                                    current += 1;
+                                }
+                            }
                         }
                     }
+                    widest = widest.max(current as i32 * 10);
                     return [widest, 0, 0];
                 }
                 let fits = if *width < 0 {
@@ -5240,4 +5244,97 @@ fn outline_change_validates_bounds_and_follow_value_seven() {
     assert_eq!(screen.nodes[&box_node].follows.len(), 2);
     assert_eq!(screen.nodes[&box_node].follows[0].what, Changes::Outline);
     assert_eq!(screen.nodes[&box_node].follows[1].what, Changes::Effect(0));
+}
+
+#[test]
+fn widest_word_joins_styled_pieces_and_splits_at_pictures() {
+    let regular = Style::default();
+    let bold = Style {
+        weight: 700,
+        ..Style::default()
+    };
+    let joined = Paragraph {
+        style: regular.clone(),
+        align: TextAlign::Start,
+        lines: 0,
+        selectable: false,
+        pieces: vec![
+            Piece {
+                text: "un".into(),
+                style: regular.clone(),
+                link: 0,
+                picture: None,
+            },
+            Piece {
+                text: "believable".into(),
+                style: bold,
+                link: 0,
+                picture: None,
+            },
+            Piece {
+                text: " ok".into(),
+                style: regular.clone(),
+                link: 0,
+                picture: None,
+            },
+        ],
+    };
+    let (word, width) = crate::window::widest_word(&joined);
+    assert_eq!(word, "unbelievable");
+    let letter = width / 12;
+    assert_eq!(width, 12 * letter);
+
+    // Inline picture ends the word before it and does not merge words across it.
+    let with_picture = Paragraph {
+        style: regular.clone(),
+        align: TextAlign::Start,
+        lines: 0,
+        selectable: false,
+        pieces: vec![
+            Piece {
+                text: "hi".into(),
+                style: regular.clone(),
+                link: 0,
+                picture: None,
+            },
+            Piece {
+                text: String::new(),
+                style: regular.clone(),
+                link: 0,
+                picture: Some(InlinePicture {
+                    source: "icon".into(),
+                    width: 40.0,
+                    height: 20.0,
+                    fit: Fit::Fit,
+                    tint: Color::None,
+                    corners: [0.0; 4],
+                }),
+            },
+            Piece {
+                text: "there".into(),
+                style: regular.clone(),
+                link: 0,
+                picture: None,
+            },
+        ],
+    };
+    let (pic_word, pic_width) = crate::window::widest_word(&with_picture);
+    if 5 * letter > 40 {
+        assert_eq!(pic_word, "there");
+    }
+    assert_eq!(pic_width, (5 * letter).max(40));
+
+    // Layout Ruler (-2) agrees on both joined words and picture boundaries.
+    let mut ruler = Ruler::default();
+    let mut questions = Vec::new();
+    2i32.put(&mut questions);
+    (-2i32).put(&mut questions);
+    joined.put(&mut questions);
+    (-2i32).put(&mut questions);
+    with_picture.put(&mut questions);
+    let raw = ruler.measure(&questions);
+    let joined_w = i32::from_le_bytes(raw[0..4].try_into().unwrap());
+    let pic_w = i32::from_le_bytes(raw[12..16].try_into().unwrap());
+    assert_eq!(joined_w, 120, "un + believable = 12 * 10");
+    assert_eq!(pic_w, 50, "max(hi=20, pic=40, there=50) = 50, not hithere=70");
 }

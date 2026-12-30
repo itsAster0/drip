@@ -309,27 +309,43 @@ pub fn extent_of(paragraph: &Paragraph, width: i32) -> [i32; 2] {
 }
 
 /// The longest word or inline picture of a text, and how wide it is.
+/// Words split across styled pieces count as one whole word; an inline picture ends the word.
 pub fn widest_word(paragraph: &Paragraph) -> (String, i32) {
     let letter = letter_of(paragraph).0;
     let mut widest_text = String::new();
     let mut widest = 0i32;
+    let mut current = String::new();
+    let finish = |current: &mut String, widest_text: &mut String, widest: &mut i32| {
+        if current.is_empty() {
+            return;
+        }
+        let width = current.chars().count() as i32 * letter;
+        if width > *widest {
+            *widest = width;
+            *widest_text = std::mem::take(current);
+        } else {
+            current.clear();
+        }
+    };
     for piece in &paragraph.pieces {
         if let Some(picture) = &piece.picture {
+            finish(&mut current, &mut widest_text, &mut widest);
             let width = picture.width.ceil().max(1.0) as i32;
             if width > widest {
                 widest = width;
                 widest_text.clear();
             }
         } else {
-            for word in seen(&piece.text).split_whitespace() {
-                let width = word.chars().count() as i32 * letter;
-                if width > widest {
-                    widest = width;
-                    widest_text = word.into();
+            for ch in seen(&piece.text).chars() {
+                if ch.is_whitespace() {
+                    finish(&mut current, &mut widest_text, &mut widest);
+                } else {
+                    current.push(ch);
                 }
             }
         }
     }
+    finish(&mut current, &mut widest_text, &mut widest);
     (widest_text, widest)
 }
 

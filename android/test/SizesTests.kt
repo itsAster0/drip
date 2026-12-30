@@ -499,4 +499,44 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             "expected .Least paragraph width ($leastPictureWidth) < .Content ($contentPictureWidth)"
         }
     },
+    "sizes wire: widest word joins styled pieces and splits at inline pictures" to {
+        val regular = Font(40f, Ink.of(0xFF000000))
+        val bold = Font(40f, Ink.of(0xFF000000), weight = 700)
+        val joined = Words(font = regular, pieces = listOf("un" to regular, "believable" to bold, " ok" to regular))
+        val whole = Words(font = regular, pieces = listOf("un" to regular, "believable" to bold))
+        val secondOnly = Words(font = regular, pieces = listOf("believable" to bold))
+        val withSmallPicture = Words(
+            font = regular,
+            pieces = listOf("hi" to regular, "" to regular, "there" to regular),
+            pictures = mapOf(1 to InlinePicture("hills.png", 12f, 20f, fit = 1)),
+        )
+        val withWidePicture = Words(
+            font = regular,
+            pieces = listOf("hi" to regular, "" to regular, "there" to regular),
+            pictures = mapOf(1 to InlinePicture("hills.png", 200f, 20f, fit = 1)),
+        )
+        val thereOnly = Words("there", regular)
+        val merged = Words("hithere", regular)
+        val answers = measure(
+            -2 to joined,
+            -2 to whole,
+            -2 to secondOnly,
+            -2 to withSmallPicture,
+            -2 to withWidePicture,
+            -2 to thereOnly,
+            -2 to merged,
+        )
+        val joinedWidth = answers[0][0]
+        val wholeWidth = answers[1][0]
+        val secondWidth = answers[2][0]
+        val smallPicWidth = answers[3][0]
+        val widePicWidth = answers[4][0]
+        val thereWidth = answers[5][0]
+        val mergedWidth = answers[6][0]
+        same(wholeWidth, joinedWidth, "split styled word measures as one whole word")
+        check(joinedWidth > secondWidth) { "expected un+believable ($joinedWidth) > believable ($secondWidth)" }
+        same(thereWidth, smallPicWidth, "inline picture ends preceding word instead of merging hi+there")
+        check(smallPicWidth < mergedWidth) { "expected hi+pic+there ($smallPicWidth) < hithere ($mergedWidth)" }
+        check(widePicWidth >= 200) { "expected wide inline picture ($widePicWidth) >= 200" }
+    },
 )
