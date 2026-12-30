@@ -285,6 +285,8 @@ things! {
     word_field "word.field" { NAME 0, "" Text; VALUE 1, "" Any; }
     /// A `canvas` uses `joined` paths.
     joined "draw.joined" {}
+    /// Captures a marked part on screen as a `Still`.
+    capture "screen.capture" { MARK 0, "" Text; }
 }
 
 /// When a part of a look counts, by the number of its bit.

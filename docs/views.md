@@ -1148,6 +1148,13 @@ screen Day(slots: [Slot], now: text) {
 - **Nested, sideways, RTL, keyboard and screen readers.** `where.show` targets the scroll carrying `where`; if the marked part sits inside an inner scroll, that inner scroll aligns first. Sideways scrolls align from reading start in both LTR and RTL. When a scroll fills the page behind the keyboard or bars, `.Center` and `.End` align within the unobstructed area above the keyboard. Android sends spaced `TYPE_VIEW_SCROLLED` events so a screen reader updates focus bounds without stealing focus from a button outside the scroll.
 - **Tests and recordings.** In `drip test`, `shows("..")` sees the rows built by a `list`, `visible("..")` checks whether a text is actually inside the viewport of enclosing `scroll`s and `list`s, and `on scroll.past` settles after `show`. Recordings replay `show` from the triggering event and never write private keys.
 
+### Capturing a part on screen
+
+`capture("ticket")` captures the visible part with `mark: "ticket"` as a `Still` (`has capture`), with its `image`, `words` and marked `spots` relative to the captured part, so sharing, saving and `image(shot.image)` work just as with `still(..)`.
+
+- **Checked before drawing and again by the renderer.** It fails with a clear message when no part on screen has that mark, when the part exceeds the `still` size limits (4,000 units per side or 16,000,000 pixels), or when anything inside it is `private`, a `secret` field with text in it, or a native view of a plugin. Private parts outside the marked part do not block it, and an empty `secret` field is allowed.
+- **No frame held up, no bitmap kept.** The renderer copies the pixels via `PixelCopy` (or falls back to drawing the view), writes the PNG on a background thread, recycles the bitmap immediately, and reports back through `captured`. Concurrent captures, page switches and cancelled tasks all finish cleanly.
+
 | Decision | Reason |
 |---|---|
 | `mark: key` on any drawn part or view, plus automatic keys on `list` items | `list` rows ahead of the viewport aren't built yet, so their body hasn't run; matching the item's key finds unbuilt rows with zero per-draw cost |

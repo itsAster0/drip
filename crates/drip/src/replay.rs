@@ -746,6 +746,25 @@ impl<'a> Run<'a> {
         }
         if !shape.has_node {
             let mut bytes = vec![shape.number];
+            if name == "captured" {
+                let mut parts = rest.splitn(3, ' ');
+                let (Some(token), Some(ok), Some(words)) =
+                    (parts.next(), parts.next(), parts.next())
+                else {
+                    return of(Some(there("it can't be read")));
+                };
+                let (Ok(token), Ok(ok)) = (token.parse::<u32>(), ok.parse::<u8>()) else {
+                    return of(Some(there("it can't be read")));
+                };
+                let Ok(Some(text)) = typed(words) else {
+                    return of(Some(there("it can't be read")));
+                };
+                bytes.extend(token.to_le_bytes());
+                bytes.push(ok);
+                bytes.extend((text.len() as u32).to_le_bytes());
+                bytes.extend(text.as_bytes());
+                return self.sends(&bytes, What::Quiet, said(name).into(), None);
+            }
             if self.put(&mut bytes, shape.rest, rest).is_none() {
                 return of(Some(there("it can't be read")));
             }
@@ -1038,6 +1057,7 @@ fn said(name: &str) -> &str {
         "slipped" => "a bar goes away or comes back in",
         "stands" => "has turned to its page:",
         "selected" => "moves the cursor in",
+        "captured" => "a picture was captured",
         name => name,
     }
 }

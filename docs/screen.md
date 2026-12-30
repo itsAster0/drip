@@ -65,6 +65,7 @@ the end, each a `u8` and its values:
 | 34 | `event` | number `u32`, value `f32` | What a plugin sent last with the event of this number, for all that follows it. It comes before or after the first `follow` with it |
 | 35 | `select` | node (`input`), run `u32`, from `i32`, to `i32` | Moves the cursor or marked range of a non-hidden `input`, counted in Unicode code points (`0..=2²⁹`). Dropped if `run` is older than what the user has typed; places past the end move to the end |
 | 38 | `effects` | node (`box` or `holder`), count `u8` (0 to 8), that many effects | Visual effects on the box and everything in it, in list order (0 ends them). Each starts with its kind `u8`: 0 blur (`radius f32` in pixels, 0 to 200), 1 colour table (20 × `f32` in `-100..=100`, offsets in 0..1), 2 shader (`paint u16` into `paints`) |
+| 39 | `capture` | token `u32` (not 0), node (not window) | Draws the node to a PNG file in the background and answers with `captured`. The renderer double-checks that no native view or non-empty secret field is inside and that the picture is at most 16,000,000 pixels |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -159,6 +160,7 @@ One block for each event. It starts with a `u8`:
 | 19 | `slipped` | node, away `bool`. The bar of a `slip` goes to its other end now. Never sent while it's on the way |
 | 20 | `stands` | node (`scroll` with `rest`), place `u16`. It has come all the way to this place, after `rests` or another place from the engine. Until then the engine keeps every page that can be seen on the way |
 | 21 | `selected` | node (`input`), run `u32`, from `i32`, to `i32`. Sent at most once per message round when the cursor or marked range changes in a non-hidden field that listens (bit 8 of `input` bits), counted in Unicode code points (`0..=2²⁹`). Never sent for a `secret` field or while the text isn't known by the engine. Old runs are dropped by the engine |
+| 26 | `captured` | token `u32` (not 0), ok `bool`, text (file path when `ok`, error message otherwise). Answers `capture` even if the node has since left the screen |
 
 ## Lists
 

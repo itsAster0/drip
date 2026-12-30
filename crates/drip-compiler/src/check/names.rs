@@ -856,6 +856,7 @@ impl<'a> Checker<'a> {
             sim: id("Sim"),
             fill_language: id("language_fill"),
             still: id("still"),
+            capture: id("capture"),
             path_step: id("PathStep"),
             svg_path: id("svg_path"),
         }

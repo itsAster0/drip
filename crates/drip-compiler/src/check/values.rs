@@ -1132,7 +1132,7 @@ impl<'a> Checker<'a> {
                     self.learn(&ty, hint);
                 }
                 self.fills |= id == self.known.fill_language;
-                self.stills |= id == self.known.still;
+                self.stills |= id == self.known.still || id == self.known.capture;
                 expr(ExprKind::Fn(Target::Decl(id)), ty, span)
             }
             Node::Screen(_) | Node::Behavior(_) => {
@@ -2495,6 +2495,7 @@ impl<'a> Checker<'a> {
         match names.as_slice() {
             ["canvas"] => Some(Ok("canvas".into())),
             ["joined"] => Some(Ok("joined".into())),
+            ["capture"] => Some(Ok("capture".into())),
             ["labels"] => Some(Ok("labels".into())),
             ["arranged"] => Some(Ok("arranged".into())),
             ["shader"] => Some(Ok("shader".into())),

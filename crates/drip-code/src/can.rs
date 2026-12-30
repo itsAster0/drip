@@ -32,10 +32,11 @@ pub enum Can {
 }
 
 /// What the engine itself is asked for, besides what it's [told](THINGS). What waits for a block at the end of something open is `close`.
-pub const ASKED: [&str; 9] = [
+pub const ASKED: [&str; 10] = [
     "every",
     "lock.take",
     "screen.answer",
+    "screen.captured",
     "screen.drawn_still",
     "wait",
     "wait.until",

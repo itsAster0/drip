@@ -1602,6 +1602,19 @@ fn still_drawn(show: view, width: num, height: num, dark: bool) -> StillDrawn {
   Engine.wait()
   return StillDrawn { wrong: "", image: picture(""), words: "", spots: [] }
 }
+/// Captures the part on the screen with `mark` as a picture: `capture("ticket")`. Gives a `Still` with its image, words and marked spots.
+/// Fails when no part on the screen has that mark, when it is larger than `still` allows, or when it holds something `private`,
+/// a `secret` field with letters in it, or a native view of a plugin. The file stays for a day.
+pub fn capture(mark: text) -> Still! {
+  let drawn = capture_drawn(mark)
+  if drawn.wrong != "" { fail(drawn.wrong) }
+  return Still { image: drawn.image, words: drawn.words, spots: drawn.spots }
+}
+// The engine asks the renderer for the picture while the event waits.
+fn capture_drawn(mark: text) -> StillDrawn {
+  Engine.wait()
+  return StillDrawn { wrong: "", image: picture(""), words: "", spots: [] }
+}
 /// Says something to whoever builds the app. It works everywhere, also while drawing, and stays when the event ends with a bug.
 pub fn log(message: text) { }
 /// Gives the work inside a name, and says how long it took.

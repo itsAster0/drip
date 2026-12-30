@@ -1,0 +1,103 @@
+// Demo app for `capture("mark")`: captures a marked card, shows it back as an image,
+// checks private and secret refusals, runs concurrent captures and handles page changes.
+
+state secret_note: private text = "hidden value"
+state pin = ""
+state status = "ready"
+state preview: Image? = nil
+
+screen SecondPage() {
+  column(pad: 16, gap: 8) {
+    text("Second page")
+    text(status)
+    button("Back") { back() }
+  }
+}
+
+screen CaptureDemo() {
+  column(pad: 12, gap: 8, fill: #FFFFFF) {
+    text("Capture")
+
+    row(gap: 8) {
+      box(mark: "ticket", width: 120, height: 64, fill: #2040D0, pad: 8, corners: 8) {
+        text("Flight 42", ink: #FFFFFF)
+        box(mark: "seat", width: 48, height: 22, fill: #FFD000) {
+          text("12A", ink: #000000)
+        }
+      }
+      box(mark: "badge", width: 80, height: 64, fill: #18A050, pad: 8) {
+        text("VIP", ink: #FFFFFF)
+      }
+    }
+
+    row(gap: 8) {
+      box(mark: "priv_box", width: 90, height: 36, fill: #EEEEEE) {
+        text(secret_note)
+      }
+      box(mark: "pin_box", width: 120, height: 40, fill: #EEEEEE) {
+        input(pin, secret: true, hint: "PIN") { value => pin = value }
+      }
+    }
+
+    row(gap: 6) {
+      button("Snap ticket") {
+        let shot = capture("ticket") else err {
+          status = "err:{err.message}"
+          return
+        }
+        preview = shot.image
+        status = "snapped:{shot.words}|spots={shot.spots.len}"
+      }
+      button("Snap both") {
+        let ticket_shot, badge_shot = together(capture("ticket"), capture("badge")) else err {
+          status = "both_err:{err.message}"
+          return
+        }
+        status = "both:{ticket_shot.words}+{badge_shot.words}"
+      }
+    }
+
+    row(gap: 6) {
+      button("Snap missing") {
+        let shot = capture("missing") else err {
+          status = "missing:{err.message}"
+          return
+        }
+        status = "unexpected:{shot.words}"
+      }
+      button("Snap private") {
+        let shot = capture("priv_box") else err {
+          status = "private:{err.message}"
+          return
+        }
+        status = "unexpected:{shot.words}"
+      }
+      button("Snap pin") {
+        let shot = capture("pin_box") else err {
+          status = "pin_blocked:{err.message}"
+          return
+        }
+        status = "pin_allowed:{shot.words}"
+      }
+    }
+
+    row(gap: 6) {
+      button("Fill pin") { pin = "9876" }
+      button("Snap and leave") {
+        let shot = capture("ticket") else err {
+          status = "left_err:{err.message}"
+          return
+        }
+        status = "left_ok:{shot.words}"
+      }
+      button("Go second") { go(SecondPage()) }
+    }
+
+    text(status)
+    if let shown = preview {
+      image(shown, about: "Captured ticket", width: 120, height: 64)
+    }
+  }
+}
+
+fn main() { go(CaptureDemo()) }

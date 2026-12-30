@@ -57,7 +57,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 - [x] **`svg_path("M4 4h16v16z")`** gives the steps of a path. A text that is written out is worked out when the app is built, and a wrong one is a mistake there.
 - [x] **`effects: [.Blur(8), .Colors(grey(1)), .Shader(ripple(..))]`** in a look, for a box with all that is in it, one after the other. Before Android 12 a blur isn't drawn and colours still are.
   Before Android 13 a shader isn't either.
-- [ ] **`capture("ticket")`** gives a `Still` of the part with this `mark`, as it's on the screen now. It fails when something `private` or a view of a plugin is in it, as [`still`](views.md) does.
+- [x] **`capture("ticket")`** gives a `Still` of the part with this `mark`, as it's on the screen now. It fails when something `private` or a view of a plugin is in it, as [`still`](views.md) does.
 
 ## The numbers
 

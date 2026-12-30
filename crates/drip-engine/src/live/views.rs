@@ -1,6 +1,7 @@
 //! Screens: which views there are, what each one told and read, and what to draw again. `docs/views.md` says how it works.
 
 mod backs;
+mod capture;
 mod draw;
 mod kept;
 mod list;
@@ -218,6 +219,10 @@ enum Means {
     Toast,
     /// A picture of a view that is on no screen.
     Still,
+    /// A picture of a marked part on screen.
+    Capture,
+    /// The next part or view shows something `private`.
+    Private,
     /// Keeps the page below drawn when this screen opens.
     Over,
     /// The block of something open is over.
@@ -271,7 +276,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 74] = {
+const MEANS: [(&str, Means); 76] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -341,6 +346,8 @@ const MEANS: [(&str, Means); 74] = {
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
         ("screen.still", Means::Still),
+        ("screen.capture", Means::Capture),
+        ("draw.private", Means::Private),
         ("screen.over", Means::Over),
         ("close", Means::Close),
         ("lock.give", Means::Unlock),
@@ -370,6 +377,7 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
         "word.failed",
         "worker",
         "screen.answer",
+        "screen.captured",
         "screen.drawn_still",
     ];
     told::THINGS.iter().map(|it| it.name).chain(asked)
@@ -406,6 +414,8 @@ struct Worn {
     when: i64,
     /// It's inside a part too small for larger letters.
     symbol: bool,
+    /// An enclosing view received something `private`.
+    private: bool,
 }
 
 impl Worn {
@@ -420,6 +430,7 @@ impl Worn {
             strike: None,
             even_digits: None,
             symbol: false,
+            private: false,
         }
     }
 }
@@ -664,6 +675,15 @@ pub struct Views {
     /// The pictures that tasks asked for, and what only the views of one have.
     stills: Vec<still::Asked>,
     still: Option<still::Still>,
+    /// Marked screen captures queued for the next `present`, in flight on the renderer, or dropped on reset.
+    captures_pending: Vec<capture::PendingCapture>,
+    captures_active: Vec<capture::ActiveCapture>,
+    captures_abandoned: Vec<u64>,
+    next_capture: u32,
+    /// Nodes marked `private` directly by `draw.private`, or inherited through a private enclosing view.
+    private_direct: std::collections::HashSet<Id>,
+    private_inherited: std::collections::HashSet<Id>,
+    private_views: std::collections::HashSet<u32>,
     /// Without one, everything has to be drawn for the first time.
     tree: Option<Tree>,
     /// What the run told so far.
@@ -821,6 +841,13 @@ impl Views {
             toast: None,
             stills: Vec::new(),
             still: None,
+            captures_pending: Vec::new(),
+            captures_active: Vec::new(),
+            captures_abandoned: Vec::new(),
+            next_capture: 0,
+            private_direct: std::collections::HashSet::new(),
+            private_inherited: std::collections::HashSet::new(),
+            private_views: std::collections::HashSet::new(),
             tree: Some(Tree::new()),
             told: Tale::default(),
             to_plugins: Vec::new(),
@@ -1170,6 +1197,11 @@ impl Views {
         self.told.clear();
         self.to_plugins.clear();
         self.always.forget_told();
+    }
+
+    /// Whether a view is currently being drawn.
+    pub(in crate::live) fn is_drawing(&self) -> bool {
+        self.drawing != NONE
     }
 
     fn view(&self, v: u32) -> &View {

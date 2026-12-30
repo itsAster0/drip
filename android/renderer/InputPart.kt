@@ -30,6 +30,9 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
 
     /** A password that the user has typed, and not one that only was there. */
     val signsIn get() = form?.purpose in 2..3 && run > 0
+
+    /** Whether this field hides its text and currently holds at least one character. */
+    val hasSecretText get() = form?.hidden == true && !text.isNullOrEmpty()
     private var run = 0
 
     /** How long the text was after each of the last runs, or -1 when that part of it isn't as it was any more. */

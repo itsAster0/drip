@@ -399,7 +399,11 @@ impl Hears for Here<'_> {
             return self.views.always.ends();
         }
         if effect == private {
-            return self.views.shows_private();
+            self.views.shows_private();
+            if self.views.is_drawing() && self.views.told.len() < self.views.room {
+                self.views.told.add(effect, inputs);
+            }
+            return;
         }
         if ![log, begins, ends].contains(&effect) {
             if self.views.told.len() < self.views.room {
@@ -1240,6 +1244,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 } else if self.views.has_new_still() {
                     let waits = self.pause(out, task, Wait::Call(call));
                     self.views.still_waits(waits.then_some(call));
+                } else if self.views.has_new_capture() {
+                    let waits = self.pause(out, task, Wait::Call(call));
+                    self.views.capture_waits(waits.then_some(call));
                 } else if self.vm.text(effect) == LOCK {
                     self.lock(out, task);
                 } else if self.vm.text(effect) == always::UNTIL {

@@ -19,7 +19,7 @@ impl Tree {
             speed[0] = -speed[0];
         }
         let id = match event {
-            Event::Back | Event::Backs { .. } => return Ok(Some(event)),
+            Event::Back | Event::Backs { .. } | Event::Captured { .. } => return Ok(Some(event)),
             Event::Window(ref window) => {
                 let resized = self.window != [0, 0] && self.window != [window.width, window.height];
                 if resized || window.less_motion {

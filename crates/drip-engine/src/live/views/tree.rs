@@ -196,7 +196,9 @@ impl Views {
     /// Works out the looks of all parts of a view that is in the tree, and passes on what goes down.
     pub(super) fn dress(&mut self, tree: &mut Tree, v: u32) {
         // Each holder that is open: where it ends, and what those inside wear.
-        let mut around = [(u32::MAX, self.view(v).worn); layout::MAX_DEPTH];
+        let mut base = self.view(v).worn;
+        base.private |= self.private_views.contains(&v);
+        let mut around = [(u32::MAX, base); layout::MAX_DEPTH];
         let mut depth = 0;
         for at in 0..self.view(v).parts.len() {
             while around[depth].0 <= at as u32 {
@@ -209,6 +211,11 @@ impl Views {
             }
             if part.node == NONE {
                 continue;
+            }
+            if worn.private {
+                self.private_inherited.insert(part.node);
+            } else {
+                self.private_inherited.remove(&part.node);
             }
             let inside = self.dress_part(tree, v, at, worn);
             if part.means == Means::Pages {
@@ -428,10 +435,12 @@ impl Views {
                 || [field::WIDTH, field::HEIGHT]
                     .iter()
                     .all(|&it| matches!(set.size(it), Some(Size::Fixed(size)) if size < SYMBOL)),
+            private: worn.private,
         };
         if part.means == Means::Themed {
-            // Nothing from the theme around it goes on inside.
+            // Nothing from the theme around it goes on inside, except privacy.
             inside = Worn::of(looks.number(tale.text(line, told::themed::THEME)));
+            inside.private = worn.private;
         }
         if part.means == Means::Canvas {
             let about = tale.text(line, told::canvas::ABOUT);

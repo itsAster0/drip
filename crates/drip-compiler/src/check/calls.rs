@@ -399,7 +399,7 @@ impl<'a> Checker<'a> {
                     self.check_svg_path(&mut given);
                 }
                 self.fills |= id == self.known.fill_language;
-                self.stills |= id == self.known.still;
+                self.stills |= id == self.known.still || id == self.known.capture;
                 if [self.known.use_language, self.known.fill_language].contains(&id)
                     && let Some(Some(to)) = given.inputs.first()
                     && let Some(name) = written(to)

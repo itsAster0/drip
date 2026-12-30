@@ -42,6 +42,7 @@ pub(super) mod change {
     pub const EVENT: u8 = 34;
     pub const SELECT: u8 = 35;
     pub const EFFECTS: u8 = 38;
+    pub const CAPTURE: u8 = 39;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -217,6 +218,14 @@ impl Tree {
         // A place that isn't in the table is an error for the renderer. So it gets one, which can't be seen.
         if self.colors_used > self.colors_sent {
             self.write_colors(&mut out);
+        }
+        let captures = std::mem::take(&mut self.captures);
+        for (token, id) in captures {
+            if self.known(id).is_ok_and(|n| self.paint[n].made) {
+                change::CAPTURE.put(&mut out);
+                token.put(&mut out);
+                id.put(&mut out);
+            }
         }
         if out.len() == 1 {
             self.room.out = out;

@@ -80,6 +80,7 @@ internal const val SLIP = 33
 internal const val EVENT = 34
 internal const val SELECT = 35
 internal const val EFFECTS = 38
+internal const val CAPTURE = 39
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -273,6 +274,13 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val node = child()
                 if (!node.isBox) fail("a part ${node.part} can't have effects", start + 1)
                 changes += Change(kind, node, effects())
+            }
+            CAPTURE -> {
+                val tokenAt = at
+                val token = i32()
+                if (token == 0) fail("a capture token can't be 0", tokenAt)
+                val node = child()
+                changes += Change(kind, node, a = token)
             }
             OFFERS -> {
                 val node = child()

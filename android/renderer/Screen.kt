@@ -74,6 +74,7 @@ internal class Screen(
     /** Created lazily on the first `SHADERS` or `PAINTS` change. */
     var shaders: Shaders? = null
         private set
+    private var captures: Captures? = null
     private val shaderViews = ArrayList<View>(0)
 
     fun registerShaderView(view: View) {
@@ -155,6 +156,8 @@ internal class Screen(
         for (i in pendingFlights.indices) pendingFlights[i].release()
         pendingFlights.clear()
         events.close()
+        captures?.close()
+        captures = null
         movers.seen = false
         pictures.close()
         closed = true
@@ -296,6 +299,7 @@ internal class Screen(
                 @Suppress("UNCHECKED_CAST")
                 (view as BoxPart).showEffects(change.value as List<BoxEffect>)
             }
+            CAPTURE -> (captures ?: Captures(this).also { captures = it }).start(change.a, view!!)
             OFFERS -> {
                 @Suppress("UNCHECKED_CAST")
                 (view as BoxPart).offers = change.value as List<String>
@@ -369,6 +373,7 @@ internal class Screen(
         }
         part.node = null
         unsettled -= view
+        captures?.dropped(view)
         unregisterShaderView(view)
         if (view is Group) {
             for (i in 0 until view.childCount) drop(view.getChildAt(i))

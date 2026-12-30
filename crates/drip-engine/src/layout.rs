@@ -507,6 +507,8 @@ pub struct Tree {
     /// What the renderer keeps until its way out has ended, and when that is.
     leaving: Vec<(Id, i64)>,
     scroll_to: Vec<(Id, [i32; 2], ScrollWay)>,
+    /// Pending screen captures to emit in the next `present` block: `(token, node)`.
+    captures: Vec<(u32, Id)>,
     /// The number of each event of a plugin that something follows, its last value, and whether the renderer has that.
     told: Vec<(u32, f32, bool)>,
     /// Those with `moves`.
@@ -703,6 +705,7 @@ impl Tree {
             now: 0,
             leaving: Vec::new(),
             scroll_to: Vec::new(),
+            captures: Vec::new(),
             told: Vec::new(),
             movers: Vec::new(),
             shared_nodes: Vec::new(),
@@ -925,6 +928,7 @@ impl Tree {
     pub fn begin_again(&mut self) {
         self.gone.clear();
         self.leaving.clear();
+        self.captures.clear();
         self.cross_share = CrossShare::None;
         self.to_on_top = None;
         self.drop_leaving_pages = false;
@@ -1113,6 +1117,7 @@ impl Tree {
             || !paint.tip.now.is_empty()
             || paint.zoom.now[0] > 1.0
             || !paint.effects.now.is_empty()
+            || self.captures.iter().any(|it| it.1 == self.nodes[n].id)
             || paint.ways.any()
             || paint.moves.is_some()
             || paint.motion != 0
@@ -1455,6 +1460,17 @@ impl Tree {
         if self.paint[n].effects.set(effects) {
             self.shown_or_not(id);
         }
+        Ok(())
+    }
+
+    /// Schedules a `capture` change (39) for `id` in the next `present` block, making sure the renderer has a view for it.
+    pub fn request_capture(&mut self, token: u32, id: Id) -> Result<(), Refused> {
+        let _ = self.known(id)?;
+        if id == WINDOW || token == 0 {
+            return Err(Refused::OtherPart);
+        }
+        self.captures.push((token, id));
+        self.shown_or_not(id);
         Ok(())
     }
 

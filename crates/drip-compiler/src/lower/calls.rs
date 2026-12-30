@@ -9,7 +9,15 @@ use drip_code::views::number_of;
 fn is_whole(name: &str) -> bool {
     name.starts_with("language_")
         || name.starts_with("permission_")
-        || ["timeout", "ends", "is_late", "exclusive", "still"].contains(&name)
+        || [
+            "timeout",
+            "ends",
+            "is_late",
+            "exclusive",
+            "still",
+            "capture",
+        ]
+        .contains(&name)
 }
 
 impl<'t> Lower<'t> {

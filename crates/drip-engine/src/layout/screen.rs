@@ -72,6 +72,8 @@ pub struct Screen {
     pub shared: Vec<(Id, Id, u16, u8)>,
     /// Scroll commands seen in the last applied block: `(node, [x, y], way)`.
     pub scroll_to: Vec<(Id, [i32; 2], u8)>,
+    /// Capture commands seen in the last applied block: `(token, node)`.
+    pub captures: Vec<(u32, Id)>,
 }
 
 impl Default for Screen {
@@ -100,6 +102,7 @@ impl Screen {
             changes: 0,
             shared: Vec::new(),
             scroll_to: Vec::new(),
+            captures: Vec::new(),
         }
     }
 
@@ -107,6 +110,7 @@ impl Screen {
     pub fn apply(&mut self, bytes: &[u8]) -> Result<(), Mistake> {
         self.shared.clear();
         self.scroll_to.clear();
+        self.captures.clear();
         if bytes.is_empty() {
             return Ok(());
         }
@@ -421,6 +425,18 @@ impl Screen {
                     effects.push(Effect::get(r)?);
                 }
                 node.effects = effects;
+            }
+            change::CAPTURE => {
+                let token_at = r.at;
+                let token = u32::get(r)?;
+                if token == 0 {
+                    return r.wrong(token_at, "a capture token can't be 0");
+                }
+                let node_at = r.at;
+                self.child(r)?;
+                r.at = node_at;
+                let node = Id::get(r)?;
+                self.captures.push((token, node));
             }
             change::OFFERS => {
                 if self.window_is_next(r) {

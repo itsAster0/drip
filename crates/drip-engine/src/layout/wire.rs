@@ -1339,6 +1339,12 @@ pub enum Event {
         from: i32,
         to: i32,
     },
+    /// A screen capture finished with a file path (`ok: true`) or an error message (`ok: false`).
+    Captured {
+        token: u32,
+        ok: bool,
+        text: String,
+    },
 }
 
 impl Event {
@@ -1451,6 +1457,18 @@ impl Event {
                 from: Limited::get_within(r, 0, super::FAR)?,
                 to: Limited::get_within(r, 0, super::FAR)?,
             },
+            26 => {
+                let token_at = r.at;
+                let token = u32::get(r)?;
+                if token == 0 {
+                    return r.wrong(token_at, "a capture token can't be 0");
+                }
+                Event::Captured {
+                    token,
+                    ok: Wire::get(r)?,
+                    text: Wire::get(r)?,
+                }
+            }
             _ => return r.wrong(0, "an unknown event"),
         };
         r.done()?;

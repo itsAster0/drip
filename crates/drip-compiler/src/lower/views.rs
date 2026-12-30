@@ -1422,6 +1422,7 @@ impl<'t> Lower<'t> {
             "ask",
             "toast",
             "still_drawn",
+            "capture_drawn",
             "press",
             "press_long",
             "press_back",
@@ -1527,6 +1528,12 @@ impl<'t> Lower<'t> {
                 self.tell("screen.still", from, vec![start]);
                 let drawn = Type::Named(self.names["StillDrawn"][0], [].into());
                 Some((self.ask("screen.drawn_still".into(), vec![], &drawn), drawn))
+            }
+            "capture_drawn" => {
+                let mark = self.expr_as(input(0)?, &Type::Text);
+                self.tell("screen.capture", mark, vec![]);
+                let drawn = Type::Named(self.names["StillDrawn"][0], [].into());
+                Some((self.ask("screen.captured".into(), vec![], &drawn), drawn))
             }
             "use" => {
                 let theme = self.expr(input(0)?);

@@ -4549,3 +4549,72 @@ fn effects_and_effect_follows_cross_the_wire_and_refuse_damaged_bytes() {
     0.0f32.put(&mut bad_follow_what);
     assert!(screen.apply(&bad_follow_what).is_err());
 }
+
+#[test]
+fn capture_change_and_captured_event_cross_the_wire_and_refuse_damaged_bytes() {
+    let mut tree = window(200, 200);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    // Plain column without a look isn't sent until capture asks for it.
+    let group = put(
+        &mut tree,
+        WINDOW,
+        Kind::Column,
+        Values {
+            size: [Size::Fixed(80.0), Size::Fixed(60.0)],
+            ..Values::default()
+        },
+    );
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(!screen.nodes.contains_key(&group));
+
+    assert_eq!(tree.request_capture(0, group), Err(Refused::OtherPart));
+    assert_eq!(tree.request_capture(1, WINDOW), Err(Refused::OtherPart));
+    tree.request_capture(7, group).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(screen.nodes.contains_key(&group));
+    assert_eq!(screen.captures, vec![(7, group)]);
+
+    // Damaged change 39 blocks: token 0, window node, missing node.
+    let version = super::write::VERSION;
+    let mut zero_token = vec![version, change::CAPTURE];
+    0u32.put(&mut zero_token);
+    group.put(&mut zero_token);
+    assert!(screen.apply(&zero_token).is_err());
+
+    let mut window_node = vec![version, change::CAPTURE];
+    1u32.put(&mut window_node);
+    WINDOW.put(&mut window_node);
+    assert!(screen.apply(&window_node).is_err());
+
+    let mut missing_node = vec![version, change::CAPTURE];
+    1u32.put(&mut missing_node);
+    999u32.put(&mut missing_node);
+    assert!(screen.apply(&missing_node).is_err());
+
+    // Event 26 (`captured`) round-trip and damaged bytes.
+    let mut good_event = vec![26u8];
+    7u32.put(&mut good_event);
+    true.put(&mut good_event);
+    "/cache/capture.png".to_owned().put(&mut good_event);
+    assert_eq!(
+        tree.deliver(&good_event).unwrap(),
+        Some(Event::Captured {
+            token: 7,
+            ok: true,
+            text: "/cache/capture.png".into(),
+        })
+    );
+
+    let mut bad_token_event = vec![26u8];
+    0u32.put(&mut bad_token_event);
+    true.put(&mut bad_token_event);
+    "x".to_owned().put(&mut bad_token_event);
+    assert!(tree.deliver(&bad_token_event).is_err());
+
+    let mut bad_bool_event = vec![26u8];
+    1u32.put(&mut bad_bool_event);
+    2u8.put(&mut bad_bool_event);
+    "x".to_owned().put(&mut bad_bool_event);
+    assert!(tree.deliver(&bad_bool_event).is_err());
+}

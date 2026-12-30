@@ -36,6 +36,7 @@ const TAP: u8 = 1;
 const PICTURED: u8 = 10;
 const CALLED: u8 = 17;
 const SELECTED: u8 = 21;
+const CAPTURED: u8 = 26;
 
 /// An event of the renderer, as docs/screen.md has them.
 pub struct Shape {
@@ -56,7 +57,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 21] = [
+pub const EVENTS: [Shape; 22] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffff"),
@@ -80,6 +81,7 @@ pub const EVENTS: [Shape; 21] = [
     event(19, "slipped", true, "b"),
     event(20, "stands", true, "h"),
     event(SELECTED, "selected", true, "iii"),
+    event(CAPTURED, "captured", false, "ib"),
 ];
 
 /// Where the app keeps what is written down.
@@ -327,6 +329,13 @@ impl Recorder {
             {
                 line.is_private = true;
                 line.rest = " hidden".into();
+            }
+            CAPTURED => {
+                let token = u32::from_le_bytes(take(&mut left)?);
+                let ok = take::<1>(&mut left)?[0];
+                let len = u32::from_le_bytes(take(&mut left)?) as usize;
+                let text = std::str::from_utf8(left.get(..len)?).ok()?;
+                _ = write!(line.rest, " {token} {ok} {}", quoted(text));
             }
             _ => {
                 for kind in shape.rest.bytes() {

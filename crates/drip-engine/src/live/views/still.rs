@@ -7,8 +7,8 @@ use crate::layout::{Content, Measure, Paragraph, Window};
 use drip_code::views::Draws;
 
 /// The longest side in units, and the most pixels, which take four bytes each.
-const LONGEST: f64 = 4_000.0;
-const MOST_PIXELS: i64 = 16_000_000;
+pub(super) const LONGEST: f64 = 4_000.0;
+pub(super) const MOST_PIXELS: i64 = 16_000_000;
 
 /// The bit of `Says::state` for what no screen reader says.
 const HIDDEN: u8 = 16;
@@ -121,15 +121,15 @@ impl Views {
 }
 
 /// What the script gets, in the order of the fields of `StillDrawn`.
-struct Drawn {
-    wrong: String,
-    image: String,
-    words: String,
-    spots: Vec<Value>,
+pub(super) struct Drawn {
+    pub(super) wrong: String,
+    pub(super) image: String,
+    pub(super) words: String,
+    pub(super) spots: Vec<Value>,
 }
 
 impl Drawn {
-    fn wrong(why: &str) -> Drawn {
+    pub(super) fn wrong(why: &str) -> Drawn {
         Drawn {
             wrong: why.into(),
             image: String::new(),
@@ -138,7 +138,7 @@ impl Drawn {
         }
     }
 
-    fn values(self) -> Vec<Value> {
+    pub(super) fn values(self) -> Vec<Value> {
         let texts = [self.wrong, self.image, self.words].map(Value::Text);
         let all = texts.into_iter().chain([Value::List(self.spots)]);
         vec![Value::Record(all.collect())]
@@ -302,12 +302,11 @@ impl Views {
         Ok(images)
     }
 
-    /// Each part with a `mark`, from the outside in: its mark, its words and where it is, in units.
-    fn spots(&self) -> Vec<Value> {
-        let tree = self.tree.as_ref().expect("it's there between frames");
+    /// Each part with a `mark` inside `root` (or the whole window), with positions relative to `origin` in units.
+    pub(super) fn spots_in(&self, tree: &Tree, root: Id, origin: [i32; 2]) -> Vec<Value> {
         let unit = f64::from(tree.unit().max(f32::MIN_POSITIVE));
         let mut spots = vec![];
-        let mut open = vec![WINDOW];
+        let mut open = vec![root];
         while let Some(node) = open.pop() {
             open.extend(tree.kids(node).iter().rev());
             let Some(mark) = self.part_marks.get(&node) else {
@@ -323,15 +322,26 @@ impl Views {
             spots.push(Value::Record(vec![
                 Value::Text(mark.into()),
                 Value::Text(words_in(tree, node)),
-                Value::Record(vec![units(x), units(y), units(width), units(height)]),
+                Value::Record(vec![
+                    units(x - origin[0]),
+                    units(y - origin[1]),
+                    units(width),
+                    units(height),
+                ]),
             ]));
         }
         spots
     }
+
+    /// Each part with a `mark`, from the outside in: its mark, its words and where it is, in units.
+    fn spots(&self) -> Vec<Value> {
+        let tree = self.tree.as_ref().expect("it's there between frames");
+        self.spots_in(tree, WINDOW, [0, 0])
+    }
 }
 
 /// What a screen reader would say about a part, in the order of reading.
-fn words_in(tree: &Tree, node: Id) -> String {
+pub(super) fn words_in(tree: &Tree, node: Id) -> String {
     let mut words = vec![];
     let mut open = vec![node];
     while let Some(node) = open.pop() {

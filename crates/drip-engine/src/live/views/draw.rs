@@ -138,6 +138,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     self.views.toast = new.map(|new| (new, self.sources.now + TOAST));
                 }
                 Means::Still => self.views.asks_still(&told, line, version),
+                Means::Capture => self.views.asks_capture(&told, line),
                 Means::Theme => {
                     self.views
                         .looks
@@ -321,9 +322,11 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.says.retain(|it| it.1 != v);
         self.views.tips.retain(|it| it.1 != v);
         self.views.slips.retain(|it| it.1 != v);
+        self.views.private_views.remove(&v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
         for node in nodes {
             self.views.part_marks.remove(&node);
+            self.views.forget_private_node(node);
             self.views.dead.push(node);
         }
         for part in view.parts {
@@ -495,6 +498,11 @@ impl<I: Interpreter + Draws> Live<I> {
             preview
         };
         tree.set_cross_share(cross);
+        let capture_answers = if good.is_ok() && !self.views.is_still() {
+            self.prepare_captures(&mut tree)
+        } else {
+            Vec::new()
+        };
         let bytes = good.and_then(|()| {
             let live = &RefCell::new((&mut *self, &mut *out));
             tree.present(&mut Hands { live, measure })
@@ -502,6 +510,12 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.tree = Some(tree);
         if bytes.is_ok() {
             self.views.shown_page = curr_page;
+        }
+        if !capture_answers.is_empty() {
+            for (call, values) in capture_answers {
+                self.answer(out, call, values);
+            }
+            self.settle(out);
         }
         if self.views.always.has_left() {
             // A view that went away stopped a task. Its blocks run while its state is there, and the next frame shows what they change.
@@ -542,6 +556,9 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.turns.clear();
         self.views.peeking_back = false;
         self.views.replaced = false;
+        for active in self.views.captures_active.drain(..) {
+            self.views.captures_abandoned.push(active.call);
+        }
     }
 
     /// The user has left, and nobody draws the screens until [`begin_again`](Self::begin_again). They stay as they are, but what they show
@@ -551,6 +568,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.peeks = None;
         self.views.peeking_back = false;
         self.views.replaced = false;
+        self.fail_active_captures(out, "the screen closed before the capture finished");
         self.cover_sources(out);
         // Nobody sees what one that stays connected would bring.
         self.disconnect(out);
@@ -633,6 +651,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
             }
             Some(Event::Passed { node, which, past }) => self.passed(out, node, which, past),
+            Some(Event::Captured { token, ok, text }) => self.captured(out, token, ok, text),
             Some(Event::Window(window)) => {
                 let size = [window.width, window.height];
                 if size != self.views.last_window {
@@ -2240,6 +2259,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let mut open = std::mem::take(&mut self.views.open);
         let mut gone = std::mem::take(&mut self.views.gone);
         let mut over = false;
+        let mut next_private = false;
         open.push(Open {
             holder: NONE,
             from: 0,
@@ -2251,7 +2271,12 @@ impl<I: Interpreter + Draws> Live<I> {
             let means = self.views.means(&self.vm, to);
             let at = fresh.len() as u32;
             match means {
+                Means::Private => {
+                    next_private = true;
+                    continue;
+                }
                 Means::End => {
+                    next_private = false;
                     if open.len() > 1 {
                         let closed = open.pop().expect("more than one");
                         let holder: &mut Part = &mut fresh[closed.holder as usize];
@@ -2271,6 +2296,8 @@ impl<I: Interpreter + Draws> Live<I> {
                 | Means::Ask
                 | Means::Back
                 | Means::Toast
+                | Means::Still
+                | Means::Capture
                 | Means::ScrollShow
                 | Means::SlipShow
                 | Means::DisplaySize
@@ -2408,6 +2435,42 @@ impl<I: Interpreter + Draws> Live<I> {
             if means == Means::View {
                 self.told_view(v, &mut part, to);
             }
+            let part_private = std::mem::take(&mut next_private);
+            if means == Means::Paragraph && part.node != NONE {
+                if part_private {
+                    self.views.private_direct.insert(part.node);
+                } else {
+                    self.views.private_direct.remove(&part.node);
+                }
+            } else if is_piece {
+                if part_private
+                    && let Some(holder) = open.iter().rev().find(|it| {
+                        it.holder != NONE && fresh[it.holder as usize].means == Means::Paragraph
+                    })
+                {
+                    let paragraph_node = fresh[holder.holder as usize].node;
+                    if paragraph_node != NONE {
+                        self.views.private_direct.insert(paragraph_node);
+                    }
+                }
+            } else if part.node != NONE {
+                if part_private {
+                    self.views.private_direct.insert(part.node);
+                } else {
+                    self.views.private_direct.remove(&part.node);
+                }
+            }
+            if means == Means::View && part.of != NONE {
+                let was_private = self.views.private_views.contains(&part.of);
+                if part_private {
+                    self.views.private_views.insert(part.of);
+                } else {
+                    self.views.private_views.remove(&part.of);
+                }
+                if was_private != part_private {
+                    self.views.dress_again.push(part.of);
+                }
+            }
             if means == Means::Wears && before.is_none() {
                 self.views.wearing += 1;
             }
@@ -2446,6 +2509,7 @@ impl<I: Interpreter + Draws> Live<I> {
             // The last one first, which is quick for thousands.
             for node in nodes.drain(..).rev() {
                 self.views.part_marks.remove(&node);
+                self.views.forget_private_node(node);
                 let _ = tree.remove(node);
             }
         }
