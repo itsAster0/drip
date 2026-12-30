@@ -147,6 +147,25 @@ What it does and we don't want:
 | Scripts run on the main thread | They have a thread of their own, and only the steps run there |
 | Without a list, [everything of Android](https://docs.nativescript.org/guide/metadata) is allowed | Only what the files need |
 
+### Older Androids
+
+Found on 30 December 2026, when every test ran on the emulators of Android 8 and 11. All of these fail on `d9c1a333` too, so none came
+with the last work on screens. Only the message of each test is known, not its cause. On Android 11 five more tests of sound and one of updates fail in a
+whole run and pass alone.
+
+| What | Android | Test |
+|---|---|---|
+| **A page of a site:** a form that goes to another site, a page that isn't there, and the whole screen | 8 | `site:`, three tests |
+| **Downloads** that go through a redirect or end at a sign-in page | 8 | `loads:`, two tests |
+| **The network:** a change to mobile data isn't seen, and `unlock` gets no answer | 8 | `nets:`, three tests |
+| **The display size** isn't followed while the app is open | 11 | `display_size, narrow, large` |
+| **Sound:** its notification isn't marked as one of a running service in time | 11 | `audio has buttons in a notification` |
+| **Classes that an app fills in** never answer | 8, 11 | `fills:` |
+| **Location:** the listener isn't let go in time on 11. On 8 the test can't give itself the permission | 8, 11 | `place_android respects permission` |
+| **`os`** takes 26 to 34 ms for 50 settings, and one method that the test asks for isn't in Android 8 | 8 | `browse:`, two tests |
+| **The end of a page** moves by 16 pixels in about half of the runs | 8, 11 | `slips: the end of a page` |
+| Probably only the test: the picture it makes, a permission or a thread it needs, the sensors of the emulator, or one more line that it reads | 8, 11 | `pick_android previews`, `small: clipboard`, `sounds plays a loaded cue`, `leans: parts glide`, `sensors_android reads`, `broken:` |
+
 ### Changing a list in place
 
 A list or map in a state or a record is copied by each change, because an `undo`, a view or another name may still have the old one. A `var` isn't.

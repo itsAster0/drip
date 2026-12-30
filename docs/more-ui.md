@@ -3,7 +3,7 @@
 What other toolkits have and Drip lacks: text that can be styled and marked, more gestures, more about sizes, and more to draw. Nothing here is new syntax.
 It's all looks, views, lines in a view and functions, as before.
 
-Four parts are built at the same time. This page says what each one makes, and gives out the numbers, so that two parts never take the same one.
+Four parts were built at the same time, and all of them are done. This page says what each one makes, and gives out the numbers, so that two parts never took the same one.
 
 ## Rules for all of it
 

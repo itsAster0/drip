@@ -436,6 +436,7 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 | Android 9 (API 28) | `accessibilityPaneTitle` and `isAccessibilityHeading` | Dialogs call `announceForAccessibility`; headings are read as plain text |
 | Android 9 (API 28) | Custom font weights (`Typeface.create` with weight), `ImageDecoder`, and display cutout mode | Bold at weight >= 600; `BitmapFactory` for images; no cutout mode needed on Android 8 |
 | Android 9 (API 28) | Hardware-accelerated `Picture` bitmap for `capture` | `capture` draws the marked view onto a software `ARGB_8888` canvas |
+| Android 9 (API 28) | The enter key of a number pad, in a one-line field | It writes a line break (seen on Android 8; the other enter key works) |
 | Android 10 (API 29) | Tinted text cursor drawable and bar contrast opt-out (`isNavigationBarContrastEnforced`) | System default cursor colour; transparent bar colours alone |
 | Android 11 (API 30) | `stateDescription` | Value is joined to `contentDescription` and fires `CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION` |
 | Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |
@@ -448,6 +449,6 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 
 | Android | Image | Tests | Passed | Failed | Accessibility and display checks |
 |---|---|---|---|---|---|
-| Android 8.0 (API 26) | `android-26;google_apis;x86_64` | 167 full (`3c7cd67`) + 16 targeted (`b8d46c4`) | 166 full-equivalent (165 on `3c7cd67`, `table_android` full-disk test fixed and 3/3 on `b8d46c4`), 16/16 targeted | 1 (`typing goes on while an old value arrives`, 3/3: `abcd` instead of `ABCd` while `InputPart.kt` omits IME restart) | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations, shadow hairline fallback |
-| Android 11 (API 30) | `android-30;google_apis;x86_64` | 167 full (`3c7cd67`) + 16 targeted (`b8d46c4`) | 167/167 full, 16/16 targeted | 0 | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations |
+| Android 8.0 (API 26) | `android-26;google_apis;x86_64` | Every test, on 30 December 2026 | All but 18 | 18, all of them also before the last work on screens: see [older Androids](later.md#older-androids) | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations, shadow hairline fallback |
+| Android 11 (API 30) | `android-30;google_apis;x86_64` | Every test, on 30 December 2026 | All but 7 | 7, all of them also before the last work on screens. Six more failed only in the whole run, and pass alone: see [older Androids](later.md#older-androids) | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations |
 | Android 16 (API 36) | `android-36;google_apis;x86_64` | 167 full (`3c7cd67`) + 16 targeted (`b8d46c4`) | 167/167 full, 16/16 targeted | 0 | Live TalkBack (`com.google.android.marvin.talkback`) on `phone`, `demo`, `kit` + dialog; live `font_scale=2.0`, 540 dpi, bold +300, colour inversion, remove animations |
