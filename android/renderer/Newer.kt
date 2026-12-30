@@ -63,10 +63,22 @@ internal object From28 {
 
     fun hardwareBitmap(picture: Picture, width: Int, height: Int): Bitmap =
         Bitmap.createBitmap(picture, width, height, Bitmap.Config.HARDWARE)
+
+    fun cutout(window: Window) {
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
 }
 
 @TargetApi(29)
 internal object From29 {
+    @Suppress("DEPRECATION")
+    fun noBarContrast(window: Window) {
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
+    }
+
     fun cursor(view: TextView, ink: Int) {
         view.textCursorDrawable = view.textCursorDrawable?.mutate()?.apply { setTint(ink) }
     }
@@ -111,6 +123,9 @@ internal object From30 {
     fun fill(window: Window) {
         @Suppress("DEPRECATION") // Android 15 does this by itself.
         window.setDecorFitsSystemWindows(false)
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
     }
 
     fun edges(insets: WindowInsets) = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())

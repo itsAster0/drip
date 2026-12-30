@@ -1947,6 +1947,7 @@ impl<'a> Checker<'a> {
                 | "space"
                 | "arranged"
                 | "zooms"
+                | "behind_bars"
         )
     }
 
@@ -1977,6 +1978,7 @@ impl<'a> Checker<'a> {
                 | "themed"
                 | "zooms"
                 | "above"
+                | "behind_bars"
         )
     }
 

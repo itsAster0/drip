@@ -2837,6 +2837,8 @@ pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Sli
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
 /// Lies over the whole screen, with a shade behind its body. A tap outside and back call `close`.
 pub view above(close: () -> nil, beside: bool = false, shade: num = 0.4, body: view) { }
+/// What is inside goes on behind the bars of the phone and the keyboard, and keeps clear of them by itself with `edges()`.
+pub view behind_bars(body: view) { }
 // Android's own tooltip for the part around it.
 view tip(about: text) { }
 // A finger that moves across the part around it changes the value. How far it went counts and not where it began, so a touch alone

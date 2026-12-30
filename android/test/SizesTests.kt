@@ -73,4 +73,19 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
         val closed = edgeLine()
         same(0, num(closed, "kb"), "keyboard closed: $closed")
     },
+    "sizes: behind_bars reaches window edges while self-padded stays clear" to {
+        press("Behind")
+        until("behind_bars screen") { showing("At zero edge") != null && showing("Safe inside") != null }
+        val (edgeY, safeY, bgH, winH) = main {
+            val edge = showing("At zero edge")!!
+            val safe = showing("Safe inside")!!
+            val bg = edge.parent as BoxPart
+            val eLoc = IntArray(2).also(edge::getLocationInWindow)
+            val sLoc = IntArray(2).also(safe::getLocationInWindow)
+            listOf(eLoc[1], sLoc[1], bg.height, renderer.view.height)
+        }
+        same(0, edgeY, "content in behind_bars starts at top edge 0")
+        same(winH, bgH, "behind_bars background fills full window height")
+        check(safeY > 0) { "self-padded content with edges().top should be below status bar, got y=$safeY" }
+    },
 )

@@ -245,6 +245,8 @@ enum Means {
     SlipShow,
     /// Changes the display size preset while running.
     DisplaySize,
+    /// Content inside goes behind the phone's bars and keyboard.
+    BehindBars,
     Nothing,
 }
 
@@ -273,6 +275,7 @@ impl Means {
                 | Dressed
                 | Themed
                 | Above
+                | BehindBars
                 | Pages
                 | Zoom
                 | Paragraph
@@ -286,7 +289,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 81] = {
+const MEANS: [(&str, Means); 82] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -299,6 +302,7 @@ const MEANS: [(&str, Means); 81] = {
         ("draw.card", Means::Card),
         ("draw.dressed", Means::Dressed),
         ("draw.above", Means::Above),
+        ("draw.behind_bars", Means::BehindBars),
         ("draw.text", Means::Text),
         ("draw.paragraph", Means::Paragraph),
         ("draw.link", Means::Link),

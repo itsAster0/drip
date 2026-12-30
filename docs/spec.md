@@ -1007,6 +1007,7 @@ A theme can change three things, from small to large: **values**, **looks** and 
   In a test the window has 400 units, and `resize(600)` makes it wide.
 - `edges()` gives `Edges { top, bottom, start, end, keyboard }` in units: how much the bars of the phone and the keyboard cover at each edge.
   Only the views that read it are drawn again when they change.
+- `behind_bars { .. }` lets what is inside run up to every edge of the window, behind the phone's bars and the keyboard, keeping clear by itself with `edges()`.
 - The theme without `from` decides which names exist. An unknown name doesn't build. The build warns about text
   that is hard to read on its fill, in every theme, and about looks that nothing uses.
 - A view of your own gets looks as well: `look CourseRow { }` and `look CourseRow.compact { }`.

@@ -353,6 +353,8 @@ struct Node {
     stale: bool,
     /// The room of the phone's bars is in its pads: see `keep_clear`.
     clear: bool,
+    /// Opted out of automatic bar/keyboard clearance via `behind_bars { .. }`.
+    behind_bars: bool,
     span: [Option<Span>; 2],
     /// Minimum intrinsic size along each axis, populated under `Size::Least`.
     min_span: [Option<f64>; 2],
@@ -780,6 +782,7 @@ impl Tree {
             dirty: true,
             stale: true,
             clear: false,
+            behind_bars: false,
             span: [None; 2],
             min_span: [None; 2],
             size: [-1; 2],
@@ -1072,33 +1075,97 @@ impl Tree {
     }
 
     /// After a change of a node, or of what is in it. A page has the room of the bars in its pads, or else the one part that
-    /// fills it has. Each node knows which, because `arrange` takes the children out of a node while it is at work on them.
+    /// fills it has. Inside `behind_bars`, neither keeps clear of them. Each node knows which, because `arrange` takes the
+    /// children out of a node while it is at work on them.
     fn keep_clear(&mut self, id: Id) {
-        for around in [self.nodes[slot(id)].parent, id] {
-            if around == NOBODY || around == WINDOW {
-                continue;
+        if id != NOBODY && id != WINDOW {
+            self.clear_or_not(id);
+            let parent = self.nodes[slot(id)].parent;
+            if parent != NOBODY && parent != WINDOW {
+                self.clear_or_not(parent);
             }
-            self.clear_or_not(around);
-            // Among more there was none before, and there is none now.
-            if self.nodes[slot(around)].kids.len() <= 2 {
-                for at in 0..self.nodes[slot(around)].kids.len() {
-                    self.clear_or_not(self.nodes[slot(around)].kids[at]);
+        }
+        let mut page = id;
+        while page != NOBODY && self.nodes[slot(page)].parent != WINDOW {
+            page = self.nodes[slot(page)].parent;
+        }
+        if page == NOBODY || page == WINDOW {
+            return;
+        }
+        self.clear_or_not(page);
+        let kids = self.nodes[slot(page)].kids.clone();
+        for &kid in &kids {
+            self.clear_or_not(kid);
+            if self.nodes[slot(kid)].kind == Some(Kind::Stack) {
+                let grandkids = self.nodes[slot(kid)].kids.clone();
+                for grandkid in grandkids {
+                    self.clear_or_not(grandkid);
                 }
             }
         }
     }
 
+    fn is_behind(&self, id: Id) -> bool {
+        let mut cur = id;
+        let mut steps = 0;
+        while steps < 8 {
+            let node = &self.nodes[slot(cur)];
+            if node.behind_bars {
+                return true;
+            }
+            if node.kind == Some(Kind::Column)
+                && node.values.pad == [[0.0; 2]; 2]
+                && let [only] = node.kids[..]
+            {
+                cur = only;
+                steps += 1;
+            } else {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn stack_with_behind(&self, id: Id) -> bool {
+        let node = &self.nodes[slot(id)];
+        node.parent != NOBODY
+            && self.nodes[slot(node.parent)].parent == WINDOW
+            && self.nodes[slot(node.parent)].kids.len() == 1
+            && node.kind == Some(Kind::Stack)
+            && node.values.pad == [[0.0; 2]; 2]
+            && node.kids.iter().any(|&kid| self.is_behind(kid))
+    }
+
     fn clear_or_not(&mut self, id: Id) {
         let node = &self.nodes[slot(id)];
         let clear = if node.parent == WINDOW {
-            !matches!(node.kids[..], [kid] if self.fills_page(slot(kid)))
+            match node.kids[..] {
+                [kid] if self.is_behind(kid) || self.stack_with_behind(kid) => false,
+                [kid] if self.fills_page(slot(kid)) => false,
+                _ => true,
+            }
+        } else if self.is_behind(id) || self.stack_with_behind(id) {
+            false
+        } else if node.parent != NOBODY && self.stack_with_behind(node.parent) {
+            true
         } else {
-            self.fills_page(slot(id))
+            self.fills_page(slot(id)) && !matches!(node.kids[..], [only] if self.is_behind(only))
         };
         if node.clear != clear {
             self.nodes[slot(id)].clear = clear;
             self.mark_dirty(id);
         }
+    }
+
+    /// Opts a subtree out of automatic bar and keyboard clearance (`behind_bars { .. }`).
+    pub fn set_behind_bars(&mut self, id: Id, on: bool) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if self.nodes[n].behind_bars != on {
+            self.nodes[n].behind_bars = on;
+            self.keep_clear(id);
+            self.mark_dirty(id);
+        }
+        Ok(())
     }
 
     fn mark_stale(&mut self, id: Id) {
@@ -1703,11 +1770,20 @@ impl Tree {
         }
         self.covered = covered;
         self.mark_dirty(WINDOW);
-        for at in 0..self.kids(WINDOW).len() {
-            let id = self.kids(WINDOW)[at];
+        let pages = self.kids(WINDOW).to_vec();
+        for id in pages {
             self.mark_dirty(id);
-            if let [kid] = self.nodes[slot(id)].kids[..] {
+            let kids = self.nodes[slot(id)].kids.clone();
+            for kid in kids {
                 self.mark_dirty(kid);
+                if self.nodes[slot(kid)].kind == Some(Kind::Stack) {
+                    let grandkids = self.nodes[slot(kid)].kids.clone();
+                    for grandkid in grandkids {
+                        if self.nodes[slot(grandkid)].clear {
+                            self.mark_dirty(grandkid);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1759,9 +1835,24 @@ impl Tree {
     pub fn behind_bars(&self) -> Option<Color> {
         let mut pages = self.nodes[0].kids.iter().rev();
         pages.find_map(|&page| {
-            let n = slot(*self.nodes[slot(page)].kids.first()?);
-            let look = self.paint[n].look.now.as_deref()?;
-            self.nodes[n].clear.then_some(self.fallback_of(look.fill))
+            let mut cur = *self.nodes[slot(page)].kids.first()?;
+            let mut steps = 0;
+            while steps < 8 {
+                let n = slot(cur);
+                if let Some(look) = self.paint[n].look.now.as_deref()
+                    && look.fill != Color::None
+                    && (self.nodes[n].clear || self.nodes[n].behind_bars || self.is_behind(cur))
+                {
+                    return Some(self.fallback_of(look.fill));
+                }
+                if self.nodes[n].behind_bars || self.stack_with_behind(cur) {
+                    cur = *self.nodes[n].kids.first()?;
+                    steps += 1;
+                } else {
+                    return None;
+                }
+            }
+            None
         })
     }
 

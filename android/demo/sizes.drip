@@ -1,3 +1,18 @@
+screen BehindScreen() {
+  behind_bars {
+    let e = edges()
+    stack(width: .fill, height: .fill) {
+      box(width: .fill, height: .fill, fill: #1E3A8A) {
+        text("At zero edge")
+      }
+      column(width: .fill, height: .fill, pad_top: e.top, pad_bottom: e.bottom, pad_start: e.start, pad_end: e.end) {
+        text("Safe inside")
+        button("Back") { back() }
+      }
+    }
+  }
+}
+
 screen EdgesScreen() {
   state draft = ""
   let e = edges()
@@ -12,6 +27,7 @@ screen Home() {
   column(width: .fill, height: .fill, pad: 12, gap: 12) {
     row(gap: 8) {
       button("Edges") { go(EdgesScreen()) }
+      button("Behind") { go(BehindScreen()) }
     }
     box(width: .Least, fill: .card, pad: 8) {
       text("short superlongword")

@@ -48,7 +48,9 @@ class Renderer(
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            if (Build.VERSION.SDK_INT >= 28) From28.cutout(window)
         }
+        if (Build.VERSION.SDK_INT >= 29) From29.noBarContrast(window)
         // Android 15 does this by itself too.
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.TRANSPARENT

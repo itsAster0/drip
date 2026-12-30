@@ -305,3 +305,76 @@ fn main() { open(Home()) }
     assert!(phone.window.shows("edges 0"));
     assert!(!phone.window.shows("no edges"));
 }
+
+#[test]
+fn behind_bars_extends_to_window_edges_and_supports_edges_padding() {
+    let win = window_with_edges(400, 800, 1.0, [10, 40, 20, 60], 200, false);
+    let phone = Phone::with(
+        r#"
+screen Home() {
+  behind_bars {
+    let e = edges()
+    stack(width: .fill, height: .fill) {
+      box(width: .fill, height: .fill, fill: #112233) {
+        text("full bleed")
+      }
+      box(pad_top: e.top, pad_bottom: max(e.bottom, e.keyboard), pad_start: e.start, pad_end: e.end) {
+        text("self padded")
+      }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &win,
+    );
+    let full = phone.text_place("full bleed");
+    assert_eq!(full[0], 0);
+    assert_eq!(full[1], 0);
+    let padded = phone.text_place("self padded");
+    assert_eq!(padded[0], 10);
+    assert_eq!(padded[1], 40);
+}
+
+#[test]
+fn behind_bars_in_stack_keeps_sibling_clear() {
+    let win = window_with_edges(400, 800, 1.0, [12, 36, 16, 48], 0, false);
+    let phone = Phone::with(
+        r#"
+screen Home() {
+  stack(width: .fill, height: .fill) {
+    behind_bars {
+      text("behind")
+    }
+    column(width: .fill, height: .fill) {
+      text("clear")
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+        &win,
+    );
+    let behind = phone.text_place("behind");
+    let clear = phone.text_place("clear");
+    assert_eq!((behind[0], behind[1]), (0, 0));
+    assert_eq!((clear[0], clear[1]), (12, 36));
+}
+
+#[test]
+fn has_behind_bars_compiles_and_is_true() {
+    let phone = Phone::new(
+        r#"
+screen Home() {
+  if has behind_bars {
+    behind_bars { text("ok behind") }
+  } else {
+    text("no behind")
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    assert!(phone.window.shows("ok behind"));
+    assert!(!phone.window.shows("no behind"));
+}

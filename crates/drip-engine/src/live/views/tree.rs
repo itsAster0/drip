@@ -121,6 +121,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Image => "image",
         Means::Phone | Means::PhoneHolder => "phone",
         Means::Above => "above",
+        Means::BehindBars => "behind_bars",
         _ => "",
     }
 }
@@ -144,6 +145,11 @@ impl Views {
             Means::Holder(kind) => tree.add(kind),
             Means::Card | Means::Zoom => tree.add(Kind::Box),
             Means::Themed | Means::Dressed | Means::Above => tree.add(Kind::Column),
+            Means::BehindBars => {
+                let id = tree.add(Kind::Column);
+                tree.set_behind_bars(id, true).expect("it was just made");
+                id
+            }
             Means::Pages => tree.add(Kind::Scroll { across: true }),
             Means::Text | Means::Paragraph | Means::Link => tree.add_leaf(text()),
             Means::Counting => tree.add_leaf(Content::Counting {
@@ -485,7 +491,7 @@ impl Views {
 
         // A list can't be as tall as its rows.
         let usual = match part.means {
-            Means::List | Means::Above => Size::Fill(1.0),
+            Means::List | Means::Above | Means::BehindBars => Size::Fill(1.0),
             Means::Icon => {
                 let font = looks.font_of(worn.theme, inside.font);
                 Size::Fixed(font.size * ICON * font_scale)

@@ -4840,3 +4840,35 @@ fn screen_without_least_never_asks_for_widest_word() {
     let mut m = NoWord(Ruler::default());
     tree.layout(&mut m).unwrap();
 }
+
+#[test]
+fn behind_bars_reaches_window_edges_while_normal_keeps_clear() {
+    let mut tree = Tree::new();
+    tree.set_window(400, 800, 1.0, false);
+    tree.set_covered([10, 40, 20, 120]);
+    let mut ruler = Ruler::default();
+
+    // Full-page behind_bars reaches (0, 0, 400, 800).
+    let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    let bb = put(&mut tree, page, Kind::Column, sized(FILL, FILL));
+    tree.set_behind_bars(bb, true).unwrap();
+    let child = put(&mut tree, bb, Kind::Box, sized(FILL, FILL));
+    tree.layout(&mut ruler).unwrap();
+    assert_eq!(tree.in_window(child), Some([0, 0]));
+    assert_eq!(tree.size(child), Some([400, 800]));
+
+    // Stack with behind_bars background and safe-area foreground.
+    tree.remove(page).unwrap();
+    let page2 = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    let stack = put(&mut tree, page2, Kind::Stack, sized(FILL, FILL));
+    let bg = put(&mut tree, stack, Kind::Column, sized(FILL, FILL));
+    tree.set_behind_bars(bg, true).unwrap();
+    let bg_box = put(&mut tree, bg, Kind::Box, sized(FILL, FILL));
+    let fg = put(&mut tree, stack, Kind::Column, sized(FILL, FILL));
+    let fg_box = put(&mut tree, fg, Kind::Box, sized(FILL, FILL));
+    tree.layout(&mut ruler).unwrap();
+    assert_eq!(tree.in_window(bg_box), Some([0, 0]));
+    assert_eq!(tree.size(bg_box), Some([400, 800]));
+    assert_eq!(tree.in_window(fg_box), Some([10, 40]));
+    assert_eq!(tree.size(fg_box), Some([370, 640]));
+}

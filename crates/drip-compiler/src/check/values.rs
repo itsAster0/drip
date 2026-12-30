@@ -2521,6 +2521,7 @@ impl<'a> Checker<'a> {
             ["Display", "use"] => Some(Ok("Display.use".into())),
             ["Size", "Least"] => Some(Ok("Size.Least".into())),
             ["edges"] => Some(Ok("edges".into())),
+            ["behind_bars"] => Some(Ok("behind_bars".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),
             ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),
