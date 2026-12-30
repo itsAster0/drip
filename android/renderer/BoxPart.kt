@@ -661,7 +661,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             shape(canvas, outline, 0f, paint)
             canvas.translate(0f, -now[Look.DOWN])
         }
-        if (Build.VERSION.SDK_INT >= 31) glass?.let { glass ->
+        if (Build.VERSION.SDK_INT >= 31 && !screen.capturing) glass?.let { glass ->
             trace(glass.shape, 0f)
             glass.draw(canvas)
         }

@@ -49,10 +49,12 @@ impl Views {
         self.private_direct.contains(&node) || self.private_inherited.contains(&node)
     }
 
-    /// Removes per-node privacy bookkeeping when `node` leaves the tree.
-    pub(super) fn forget_private_node(&mut self, node: Id) {
-        self.private_direct.remove(&node);
-        self.private_inherited.remove(&node);
+    /// Removes per-node privacy bookkeeping only once the renderer no longer holds the node.
+    pub(super) fn prune_private_nodes(&mut self, tree: &Tree) {
+        self.private_direct
+            .retain(|&node| tree.is_alive_or_made(node));
+        self.private_inherited
+            .retain(|&node| tree.is_alive_or_made(node));
     }
 
     /// Finds the topmost visible node on screen with `mark` (`t:<mark>`).
@@ -75,14 +77,15 @@ impl Views {
         None
     }
 
-    /// Checks whether every node inside `root` (including `root` itself) may appear in a picture.
+    /// Checks whether every node inside `root` (including `root` itself and any exiting descendants
+    /// still visible on screen) may appear in a picture.
     fn check_capture_tree(&self, tree: &Tree, root: Id) -> Result<(), &'static str> {
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
+        let mut stack = vec![(root, false)];
+        while let Some((node, exiting)) = stack.pop() {
             if self.is_node_private(node) {
                 return Err("can't capture something that is private");
             }
-            match tree.content_of(node) {
+            match tree.rendered_content_of(node) {
                 Some(Content::Phone { .. }) => {
                     return Err("can't capture a native view of a plugin");
                 }
@@ -91,8 +94,19 @@ impl Views {
                 }
                 _ => {}
             }
-            for &kid in tree.kids(node) {
-                stack.push(kid);
+            if exiting {
+                for &kid in tree.rendered_kids(node) {
+                    stack.push((kid, true));
+                }
+            } else {
+                for &kid in tree.kids(node) {
+                    stack.push((kid, false));
+                }
+                for &kid in tree.rendered_kids(node) {
+                    if tree.will_exit(kid) {
+                        stack.push((kid, true));
+                    }
+                }
             }
         }
         Ok(())

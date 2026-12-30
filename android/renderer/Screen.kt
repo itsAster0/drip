@@ -75,6 +75,7 @@ internal class Screen(
     var shaders: Shaders? = null
         private set
     private var captures: Captures? = null
+    internal var capturing = false
     private val shaderViews = ArrayList<View>(0)
 
     fun registerShaderView(view: View) {

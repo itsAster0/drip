@@ -25,7 +25,7 @@ impl Outside for Said {
     }
 }
 
-fn window_bytes(width: i32, height: i32, unit: f32) -> Vec<u8> {
+fn window_bytes(width: i32, height: i32, unit: f32, less_motion: bool) -> Vec<u8> {
     let mut out = vec![9u8];
     for size in [width, height] {
         out.extend(size.to_le_bytes());
@@ -36,7 +36,7 @@ fn window_bytes(width: i32, height: i32, unit: f32) -> Vec<u8> {
         out.extend(zero.to_le_bytes());
     }
     out.push(0); // dark
-    out.push(1); // less_motion
+    out.push(u8::from(less_motion)); // less_motion
     out.push(0); // right_to_left
     out.extend(width.to_le_bytes());
     out
@@ -60,6 +60,10 @@ struct Rig {
 
 impl Rig {
     fn start(sources: &[Source], unit: f32) -> Self {
+        Self::start_with_motion(sources, unit, true)
+    }
+
+    fn start_with_motion(sources: &[Source], unit: f32, less_motion: bool) -> Self {
         let checked = check(sources);
         let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
         let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
@@ -77,7 +81,7 @@ impl Rig {
         let mut said = Said::default();
         let mut live = Live::new(Vm::empty(LIMITS), built.module.clone(), None, &mut said);
         live.tick(&mut said, 1_000);
-        live.deliver(&mut said, &window_bytes(400, 800, unit))
+        live.deliver(&mut said, &window_bytes(400, 800, unit, less_motion))
             .unwrap();
         let start = live.vm.name(&built.runs[0].start);
         live.event(&mut said, APP, start, vec![]);
@@ -491,4 +495,106 @@ fn main() { go(Home()) }
     assert_eq!(captures.len(), 1);
     rig.finish_capture(captures[0].0, true, "/cache/ok.png");
     assert!(rig.shows("done"));
+}
+
+#[test]
+fn refuses_capture_when_private_text_with_exit_fade_is_still_leaving() {
+    let source = r#"
+state secret_note: private text = "top secret"
+state show_direct = true
+state show_wrapped = true
+state outcome = "idle"
+
+screen Home() {
+  column(gap: 8) {
+    box(mark: "direct", width: 120, height: 48) {
+      text("Public")
+      if show_direct { text(secret_note, exit: .Fade) }
+    }
+    box(mark: "wrapped", width: 120, height: 48) {
+      text("Public")
+      if show_wrapped {
+        box(exit: .Fade) { text(secret_note) }
+      }
+    }
+    button("HideAndSnapDirect") {
+      show_direct = false
+      let shot = capture("direct") else err {
+        outcome = "direct_err:{err.message}"
+        return
+      }
+      outcome = "direct_ok:{shot.words}"
+    }
+    button("SnapDirectAgain") {
+      let shot = capture("direct") else err {
+        outcome = "direct_again_err:{err.message}"
+        return
+      }
+      outcome = "direct_again_ok:{shot.words}"
+    }
+    button("HideAndSnapWrapped") {
+      show_wrapped = false
+      let shot = capture("wrapped") else err {
+        outcome = "wrapped_err:{err.message}"
+        return
+      }
+      outcome = "wrapped_ok:{shot.words}"
+    }
+    text(outcome)
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut rig = Rig::start_with_motion(
+        &[Source {
+            name: "main",
+            text: source,
+            plugin: false,
+        }],
+        1.0,
+        false,
+    );
+
+    // 1. Removing a private text with `exit: .Fade` and capturing in the SAME event must be refused.
+    rig.press("HideAndSnapDirect");
+    assert!(
+        rig.frame().is_empty(),
+        "must not send change 39 while private text is still fading out"
+    );
+    rig.frame();
+    assert!(
+        rig.shows("direct_err:can't capture something that is private"),
+        "{}",
+        rig.window.screen
+    );
+
+    // 2. While the exit fade is still running on a later tick, capture is still refused.
+    rig.live.tick(&mut rig.said, 1_050);
+    rig.press("SnapDirectAgain");
+    assert!(rig.frame().is_empty());
+    rig.frame();
+    assert!(
+        rig.shows("direct_again_err:can't capture something that is private"),
+        "{}",
+        rig.window.screen
+    );
+
+    // 3. Removing a box with `exit: .Fade` that wraps a private text and capturing in the same event is also refused.
+    rig.press("HideAndSnapWrapped");
+    assert!(rig.frame().is_empty());
+    rig.frame();
+    assert!(
+        rig.shows("wrapped_err:can't capture something that is private"),
+        "{}",
+        rig.window.screen
+    );
+
+    // 4. Once the exit animation finishes and the renderer drops the private text, capture succeeds.
+    rig.live.tick(&mut rig.said, 2_500);
+    rig.frame();
+    rig.press("SnapDirectAgain");
+    let captures = rig.frame();
+    assert_eq!(captures.len(), 1);
+    rig.finish_capture(captures[0].0, true, "/cache/after_exit.png");
+    assert!(rig.shows("direct_again_ok:Public"), "{}", rig.window.screen);
 }

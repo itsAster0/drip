@@ -326,7 +326,6 @@ impl<I: Interpreter + Draws> Live<I> {
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
         for node in nodes {
             self.views.part_marks.remove(&node);
-            self.views.forget_private_node(node);
             self.views.dead.push(node);
         }
         for part in view.parts {
@@ -507,6 +506,9 @@ impl<I: Interpreter + Draws> Live<I> {
             let live = &RefCell::new((&mut *self, &mut *out));
             tree.present(&mut Hands { live, measure })
         });
+        if bytes.is_ok() {
+            self.views.prune_private_nodes(&tree);
+        }
         self.views.tree = Some(tree);
         if bytes.is_ok() {
             self.views.shown_page = curr_page;
@@ -2509,7 +2511,6 @@ impl<I: Interpreter + Draws> Live<I> {
             // The last one first, which is quick for thousands.
             for node in nodes.drain(..).rev() {
                 self.views.part_marks.remove(&node);
-                self.views.forget_private_node(node);
                 let _ = tree.remove(node);
             }
         }

@@ -88,9 +88,11 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Snap missing")
         shows("missing:no part on the screen has that mark")
 
-        // 4. Private text inside marked box is refused.
+        // 4. Private text inside marked box is refused, including one with `exit: .Fade` removed in the same event.
         press("Snap private")
         shows("private:can't capture something that is private")
+        press("Hide and snap")
+        shows("exit_blocked:can't capture something that is private")
 
         // 5. Empty secret field is allowed, filled secret field is refused.
         press("Snap pin")
@@ -208,7 +210,37 @@ val captureTests: List<Pair<String, World.() -> Unit>> = listOf(
             raceBitmap.recycle()
         }
 
-        // 3. Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.
+        // 3. Exiting child inside a captured box is skipped by the renderer so no pixels of it appear.
+        show {
+            make(30, Writer.BOX).put(0, 30, 5).place(30, 0, 200, 120, 64)
+                .look(30, Skin(fill = Ink.of(0xFF2040D0)))
+            make(31, Writer.BOX).put(30, 31, 0).place(31, 0, 0, 120, 64)
+                .look(31, Skin(fill = Ink.of(0xFFE02020)))
+                .says(31, role = 0, state = 24)
+        }
+        events.clear()
+        check(mistake(Writer.block().u8(39).i32(52).i32(30).take()) == null) { "capture with exiting child must be accepted" }
+        until("exiting-child capture finished") { events.any { it.startsWith("captured 52 1 ") } }
+        val exitPath = events.first { it.startsWith("captured 52 1 ") }.removePrefix("captured 52 1 ")
+        val exitBitmap = BitmapFactory.decodeFile(exitPath) ?: throw Wrong("failed to decode exit PNG at $exitPath")
+        try {
+            var bluePixels = 0
+            var leakedRed = 0
+            for (y in 0 until exitBitmap.height) {
+                for (x in 0 until exitBitmap.width) {
+                    val pixel = exitBitmap.getPixel(x, y)
+                    if (Color.alpha(pixel) < 10) continue
+                    if (Color.blue(pixel) > 150 && Color.red(pixel) < 80) bluePixels++
+                    if (Color.red(pixel) > 150 && Color.blue(pixel) < 80) leakedRed++
+                }
+            }
+            check(bluePixels >= 1000) { "node 30 should be blue, got $bluePixels" }
+            check(leakedRed == 0) { "exiting red child leaked $leakedRed pixels into capture" }
+        } finally {
+            exitBitmap.recycle()
+        }
+
+        // 4. Directly asking renderer to capture a box with a non-empty secret InputPart must reply ok=0.
         check(mistake(Writer.block().u8(39).i32(42).i32(1).take()) == null) { "valid change 39 for secret box must be accepted" }
         until("renderer refused secret input capture") {
             events.any { it.startsWith("captured 42 0 ") }

@@ -74,6 +74,11 @@ internal abstract class Group(protected val screen: Screen, style: Int = 0) :
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (screen.capturing && (child as? Part)?.access?.exiting == true) return false
+        return super.drawChild(canvas, child, drawingTime)
+    }
+
     /** Puts [view] before the child at [index], counted without the view itself. */
     open fun put(view: View, index: Int) {
         val old = view.parent as Group?

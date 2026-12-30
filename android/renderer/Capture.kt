@@ -25,7 +25,7 @@ internal class Captures(private val screen: Screen) {
     fun record(token: Int, view: View) {
         if (closed) return
         val part = view as? Part
-        if (part?.node == null) {
+        if (part?.node == null || part.access.exiting) {
             screen.events.captured(token, false, "the part left the screen before it could be captured")
             return
         }
@@ -47,9 +47,11 @@ internal class Captures(private val screen: Screen) {
             if (Build.VERSION.SDK_INT >= 28) {
                 val picture = Picture()
                 val canvas = picture.beginRecording(width, height)
+                screen.capturing = true
                 try {
                     view.draw(canvas)
                 } finally {
+                    screen.capturing = false
                     picture.endRecording()
                 }
                 try {
@@ -80,12 +82,15 @@ internal class Captures(private val screen: Screen) {
 
     private fun drawSoftware(view: View, width: Int, height: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        screen.capturing = true
         try {
             view.draw(Canvas(bitmap))
             return bitmap
         } catch (why: Throwable) {
             bitmap.recycle()
             throw why
+        } finally {
+            screen.capturing = false
         }
     }
 

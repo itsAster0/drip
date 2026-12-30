@@ -1261,6 +1261,69 @@ impl Tree {
         self.paint[self.known(id).ok()?].content.now.as_ref()
     }
 
+    /// Whether `id` is still alive or still kept on the renderer (for example while exiting).
+    pub fn is_alive_or_made(&self, id: Id) -> bool {
+        let index = slot(id);
+        index < self.nodes.len()
+            && self.nodes[index].id == id
+            && (self.nodes[index].alive || self.paint[index].made)
+    }
+
+    /// Content of `id` while it is alive or still rendered on screen, including while exiting.
+    pub fn rendered_content_of(&self, id: Id) -> Option<&Content> {
+        let index = slot(id);
+        if index < self.nodes.len()
+            && self.nodes[index].id == id
+            && (self.nodes[index].alive || self.paint[index].made)
+        {
+            self.paint[index].content.now.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Children of `id` that the renderer currently holds, including exiting nodes.
+    pub fn rendered_kids(&self, id: Id) -> &[Id] {
+        let index = slot(id);
+        if index < self.nodes.len() && self.nodes[index].id == id && self.paint[index].made {
+            &self.paint[index].kids
+        } else {
+            &[]
+        }
+    }
+
+    /// Whether `id` is leaving or will stay visible on the renderer for an `exit` motion in the next `present`.
+    pub fn will_exit(&self, id: Id) -> bool {
+        let index = slot(id);
+        if index >= self.nodes.len() || self.nodes[index].id != id || !self.paint[index].made {
+            return false;
+        }
+        let paint = &self.paint[index];
+        if paint.leaving {
+            let now = self.now;
+            return self
+                .leaving
+                .iter()
+                .any(|&(leaving_id, end)| leaving_id == id && now < end && end <= now + LONGEST);
+        }
+        if self.nodes[index].alive || !paint.goes || paint.ways.exit == Way::None {
+            return false;
+        }
+        let mut remaining = vec![id];
+        while let Some(node) = remaining.pop() {
+            let at = slot(node);
+            if self.nodes[at].alive {
+                continue;
+            }
+            let Ways { exit, motion, .. } = self.paint[at].ways;
+            if exit != Way::None && self.length(motion) > 0 {
+                return true;
+            }
+            remaining.extend(&self.paint[at].kids);
+        }
+        false
+    }
+
     /// How many pixels one unit of a script has.
     pub fn unit(&self) -> f32 {
         self.unit

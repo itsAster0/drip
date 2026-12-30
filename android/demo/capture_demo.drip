@@ -4,6 +4,7 @@
 state secret_note: private text = "hidden value"
 state pin = ""
 state fixed_pin = "4321"
+state show_exiting_secret = true
 state status = "ready"
 state preview: Image? = nil
 
@@ -49,6 +50,10 @@ screen CaptureDemo() {
       }
       box(mark: "pin_box", width: 120, height: 40, fill: #EEEEEE) {
         input(pin, secret: true, hint: "PIN") { value => pin = value }
+      }
+      box(mark: "exit_box", width: 90, height: 36, fill: #2040D0) {
+        text("Card", ink: #FFFFFF)
+        if show_exiting_secret { text(secret_note, exit: .Fade, ink: #FF0000) }
       }
     }
 
@@ -103,6 +108,17 @@ screen CaptureDemo() {
 
     row(gap: 6) {
       button("Fill pin") { pin = "9876" }
+      button("Hide and snap") {
+        show_exiting_secret = false
+        let shot = capture("exit_box") else err {
+          status = "exit_blocked:{err.message}"
+          return
+        }
+        status = "exit_unexpected:{shot.words}"
+      }
+    }
+
+    row(gap: 6) {
       button("Snap and leave") {
         let shot = capture("ticket") else err {
           status = "left_err:{err.message}"
