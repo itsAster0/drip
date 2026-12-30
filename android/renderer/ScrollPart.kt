@@ -53,6 +53,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** The engine has moved the page away from the finger, which has to come back for another drag. */
     private var letGo = false
     private var finger = 0
+    private var downTime = -1L
     private var last = 0f
     private var startX = 0f
     private var startY = 0f
@@ -407,22 +408,34 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** Something inside wants this direction. With nothing to scroll, this box takes no part in that, but leaves the finger to it. */
     private var asked = false
     private var askedScroll: ScrollPart? = null
-    private var uprightScroll: ScrollPart? = null
 
-    /** Something inside this upright one goes sideways. It's closer to the finger, so a slanted swipe isn't taken from it. */
-    private var sidewaysInside = false
+    /** Something inside wants the perpendicular direction. */
+    private var otherScroll: ScrollPart? = null
+    private var otherDragInside = false
 
-    internal val canScroll get() = range > 0
+    internal val canMove get() = range > 0 || hasNestedScrollingParent()
 
-    /** Whether this sideways pager or scroll (or one inside it) can still move in the direction of a finger delta [dx]. */
-    internal fun canMoveSideways(dx: Float): Boolean {
-        if (!across) return false
+    /** Whether this scroll (or one inside it) can still move in the direction of a finger delta [delta]. */
+    internal fun canMove(delta: Float): Boolean {
         val minOffset = if (places.isNotEmpty()) Math.round(places.first()).coerceIn(0, range) else 0
         val maxOffset = if (places.isNotEmpty()) Math.round(places.last()).coerceIn(0, range) else range
-        val selfCan = maxOffset > minOffset && (if (dx < 0f) offset < maxOffset else offset > minOffset)
+        val selfCan = maxOffset > minOffset && (if (delta < 0f) offset < maxOffset else offset > minOffset)
         if (selfCan) return true
         val inner = askedScroll
-        return asked && (inner == null || inner.canMoveSideways(dx))
+        return asked && (inner == null || inner.canMove(delta))
+    }
+
+    /** Whether anything else on this touch path handles the perpendicular direction. */
+    private fun hasOtherAxis(): Boolean {
+        if (otherDragInside || otherScroll?.canMove == true) return true
+        val dragBit = if (across) DRAG_DOWN else DRAG_ACROSS
+        var at = parent
+        while (at != null) {
+            if (at is ScrollPart && at.across != across && at.canMove) return true
+            if (at is BoxPart && at.dragAxes and dragBit != 0) return true
+            at = at.parent
+        }
+        return false
     }
 
     // Plain boxes can disappear from the view tree. Match each visible part to the nearest page centre.
@@ -455,12 +468,14 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     private fun down(event: MotionEvent) {
+        if (event.downTime == downTime && speed != null) return
+        downTime = event.downTime
         letGo = false
         userTook = true
         asked = false
         askedScroll = null
-        uprightScroll = null
-        sidewaysInside = false
+        otherScroll = null
+        otherDragInside = false
         finger = event.getPointerId(0)
         last = position(event)
         startX = event.screenX(finger)
@@ -489,15 +504,15 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     private fun held(edge: EdgeEffect) = Build.VERSION.SDK_INT >= 31 && From31.distance(edge) > 0
 
-    /** The finger has moved far enough, and more this way than the other. */
+    /** The finger has moved far enough, and more this way than the other unless nobody else wants that way. */
     private fun passed(event: MotionEvent): Boolean {
+        if (!canMove) return false
         val x = abs(event.screenX(finger) - startX)
         val y = abs(event.screenY(finger) - startY)
         return if (across) {
-            val slant = if (uprightScroll?.canScroll == true) 2f else 1f
-            x > slop && x >= y * slant
+            x > slop && (x >= y || !hasOtherAxis())
         } else {
-            y > slop && if (sidewaysInside) y >= x else y * 2f > x
+            y > slop && (y >= x || !hasOtherAxis())
         }
     }
 
@@ -628,6 +643,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         if (!dragging) snap.resume()
         leaving = false
         dragging = false
+        downTime = -1L
+        otherScroll = null
+        otherDragInside = false
         speed?.recycle()
         speed = null
         before.onRelease()
@@ -681,10 +699,10 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean {
         if (axes and axis == 0) {
-            if (across && axes and SCROLL_AXIS_VERTICAL != 0 && target is ScrollPart && !target.across) {
-                uprightScroll = target
+            val other = if (across) SCROLL_AXIS_VERTICAL else SCROLL_AXIS_HORIZONTAL
+            if (axes and other != 0) {
+                if (target is ScrollPart) otherScroll = target else otherDragInside = true
             }
-            if (!across && axes and SCROLL_AXIS_HORIZONTAL != 0) sidewaysInside = true
             return false
         }
         userTook = true
@@ -849,8 +867,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         byY = 0
         asked = false
         askedScroll = null
-        uprightScroll = null
-        sidewaysInside = false
+        otherScroll = null
+        otherDragInside = false
+        downTime = -1L
         scrollTo(0, 0)
         told = 0
         settled = 0

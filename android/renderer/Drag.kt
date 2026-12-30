@@ -15,6 +15,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private val slowest = ViewConfiguration.get(box.context).scaledMinimumFlingVelocity.toFloat()
     private var speed: VelocityTracker? = null
     private var finger = 0
+    private var downTime = -1L
     private var startX = 0f
     private var startY = 0f
     var on = false
@@ -55,7 +56,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     /** A sideways pager or scroll inside gets the finger while it can still move that way. */
     private var sidewaysScroll: ScrollPart? = null
 
-    /** An upright scroll inside a sideways drag takes slanted swipes unless they are clearly sideways. */
+    /** An upright scroll inside gets the finger while it can still move that way. */
     private var uprightScroll: ScrollPart? = null
 
     /** Something inside asks before a finger moves, after this one has seen it. */
@@ -64,9 +65,10 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     }
 
     fun askedScroll(scroll: ScrollPart, axes: Int) {
-        if (this.axes and DRAG_ACROSS != 0 && axes and View.SCROLL_AXIS_HORIZONTAL != 0 && scroll.sideways) {
+        if (axes and View.SCROLL_AXIS_HORIZONTAL != 0 && scroll.sideways) {
             sidewaysScroll = scroll
-        } else if (this.axes == DRAG_ACROSS && axes and View.SCROLL_AXIS_VERTICAL != 0 && !scroll.sideways) {
+        }
+        if (axes and View.SCROLL_AXIS_VERTICAL != 0 && !scroll.sideways) {
             uprightScroll = scroll
         }
     }
@@ -132,6 +134,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     fun freeze() {
         goes = false
         on = false
+        downTime = -1L
         sidewaysScroll = null
         uprightScroll = null
         backX.stop()
@@ -142,6 +145,8 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     fun follow(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (event.downTime == downTime && speed != null) return on
+                downTime = event.downTime
                 finger = event.getPointerId(0)
                 start(event)
                 speed?.recycle()
@@ -189,7 +194,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                         startX -= dx * keep
                         startY -= dy * keep
                     }
-                } else if (abs(dx) >= abs(dy)) {
+                } else if (axes == DRAG_ACROSS) {
                     startX -= dx - slop * sign(dx)
                 } else {
                     startY -= dy - slop * sign(dy)
@@ -214,7 +219,21 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         startY = event.screenY(finger)
     }
 
-    private fun slant() = if (axes == DRAG_ACROSS && uprightScroll?.canScroll == true) 2f else 1f
+    /** Whether anything else on this touch path handles the perpendicular direction. */
+    private fun hasOtherAxis(horizontal: Boolean): Boolean {
+        val otherScrollAxis = if (horizontal) View.SCROLL_AXIS_VERTICAL else View.SCROLL_AXIS_HORIZONTAL
+        if (leavesAxes and otherScrollAxis != 0) return true
+        val scroll = if (horizontal) uprightScroll else sidewaysScroll
+        if (scroll?.canMove == true) return true
+        val otherDragBit = if (horizontal) DRAG_DOWN else DRAG_ACROSS
+        var at = box.parent
+        while (at != null) {
+            if (at is ScrollPart && at.sideways != horizontal && at.canMove) return true
+            if (at is BoxPart && at.dragAxes and otherDragBit != 0) return true
+            at = at.parent
+        }
+        return false
+    }
 
     private fun canIntercept(event: MotionEvent): Boolean {
         if (!passed(event)) return false
@@ -225,24 +244,28 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         if (horizontal) {
             if (leavesAxes and View.SCROLL_AXIS_HORIZONTAL != 0) return false
             val scroll = sidewaysScroll
-            if (scroll != null) return !scroll.canMoveSideways(dx)
+            if (scroll != null) return !scroll.canMove(dx)
             return (box.nestedScrollAxes and View.SCROLL_AXIS_HORIZONTAL) == 0
         }
         if (leavesAxes and View.SCROLL_AXIS_VERTICAL != 0) return false
-        return (box.nestedScrollAxes and View.SCROLL_AXIS_VERTICAL) == 0
+        if ((box.nestedScrollAxes and View.SCROLL_AXIS_VERTICAL) != 0) return false
+        val scroll = uprightScroll
+        if (scroll != null) return !scroll.canMove(dy)
+        return true
     }
 
     private fun passed(event: MotionEvent): Boolean {
         val x = abs(event.screenX(finger) - startX)
         val y = abs(event.screenY(finger) - startY)
         if (axes == (DRAG_ACROSS or DRAG_DOWN)) return x * x + y * y > slop * slop
-        return (axes and DRAG_ACROSS != 0 && x > slop && x >= y * slant()) ||
-            (axes and DRAG_DOWN != 0 && y > slop && y >= x)
+        return (axes and DRAG_ACROSS != 0 && x > slop && (x >= y || !hasOtherAxis(true))) ||
+            (axes and DRAG_DOWN != 0 && y > slop && (y >= x || !hasOtherAxis(false)))
     }
 
     private fun end(state: Int, event: MotionEvent) {
         val was = on
         on = false
+        downTime = -1L
         sidewaysScroll = null
         uprightScroll = null
         if (was) {

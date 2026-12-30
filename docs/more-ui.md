@@ -33,7 +33,7 @@ Four parts are built at the same time. This page says what each one makes, and g
 - [ ] **More of a `drag`:** `from_x` and `from_y` are where in the part the finger went down. `speed_x` and `speed_y` are units in a second when it let go, and 0 before.
 - [ ] **`touch(down: spot => { .. }, up: spot => { .. })`**: a finger is on the part, and it's gone, also when a scroll took it.
 - [ ] **`tap_twice { spot => .. }`** besides a `tap`. Only a part that has it waits with the single tap, for as long as Android says.
-- [ ] **A slanted swipe** goes to the scroll or to the `drag` that lies closer to its way, and never to both. The first few units decide, for `scroll`, `list`, `pager` and `drag` in each other.
+- [x] **A slanted swipe** goes to the scroll or to the `drag` that lies closer to its way, and never to both. The first few units decide, for `scroll`, `list`, `pager` and `drag` in each other.
 - [ ] **`pager(.., scroll: at)`** with `let at = scrolled()`: `at.follow([0: 1, 100: 0])` counts in percent of a page, over all pages.
 - [ ] **`rest: [0, .Part(0.5), .Part(1)]`**: places of a `drag` can be parts of the part's own size. A number stands for units, as in `width`. `on drag.end` still gives units.
 - [ ] **A header that gets smaller:** `cut_top` and `cut_bottom` in a look take a number or a track, and hide so many units at that edge, for the eye and for a finger. Nothing is laid out again.

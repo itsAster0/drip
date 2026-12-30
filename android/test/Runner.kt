@@ -67,7 +67,7 @@ class Runner : Instrumentation() {
         Web.begin()
         var failed = 0
         val report = StringBuilder()
-        val group = if (only == "pluginTests") (pluginTests + cameraTests) else (tests + sharedTests + pageTests + canvasTests + countingTests + libraryTests + appTests + pluginTests + cameraTests + replayTests + switchTests + updateTests + countsTests + feelTests + soundTests + audioTests + audioWebTests + sensorTests + shaderTests + drawingTests + effectTests + captureTests + holdTests + backTests + turnTests + slipTests + pagerTests + leanTests + widgetTests + lookTests + textUiTests + osTests).filter { only in it.first }
+        val group = if (only == "pluginTests") (pluginTests + cameraTests) else (tests + sharedTests + pageTests + canvasTests + countingTests + libraryTests + appTests + pluginTests + cameraTests + replayTests + switchTests + updateTests + countsTests + feelTests + soundTests + audioTests + audioWebTests + sensorTests + shaderTests + drawingTests + effectTests + captureTests + holdTests + backTests + turnTests + slipTests + pagerTests + leanTests + widgetTests + lookTests + textUiTests + osTests + swipeTests).filter { only in it.first }
         val some = group.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
         val chosen = List(times) { some }.flatten()
         for ((name, test) in chosen) {
