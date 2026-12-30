@@ -74,22 +74,22 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         fun fieldHeight() = main { (showing("Notes") as EditText).height }
         fun fieldBottomInWindow(): Int = main {
-            val f = showing("Notes") as EditText
-            val loc = IntArray(2)
-            f.getLocationInWindow(loc)
-            loc[1] + f.height
+            val field = showing("Notes") as EditText
+            val where = IntArray(2)
+            field.getLocationInWindow(where)
+            where[1] + field.height
         }
         fun visibleBottom(): Int = main {
             val insets = renderer.view.rootWindowInsets
-            val kb = if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val keyboard = if (android.os.Build.VERSION.SDK_INT >= 30) {
                 insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
             } else {
                 @Suppress("DEPRECATION") insets.systemWindowInsetBottom
             }
-            renderer.view.height - kb
+            renderer.view.height - keyboard
         }
 
-        val h1 = fieldHeight()
+        val oneLine = fieldHeight()
         check(fieldBottomInWindow() <= visibleBottom() + 4) {
             "initial field bottom ${fieldBottomInWindow()} > visible ${visibleBottom()}"
         }
@@ -99,8 +99,8 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
         type("two")
         until("two lines") { (showing("Notes") as? EditText)?.text?.toString() == "one\ntwo" }
         settle()
-        val h2 = fieldHeight()
-        check(h2 > h1) { "2 lines ($h2) should be taller than 1 line ($h1)" }
+        val twoLines = fieldHeight()
+        check(twoLines > oneLine) { "2 lines ($twoLines) should be taller than 1 line ($oneLine)" }
         check(fieldBottomInWindow() <= visibleBottom() + 8) {
             "growing field bottom ${fieldBottomInWindow()} > visible ${visibleBottom()}"
         }
@@ -113,8 +113,8 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
         type("five")
         until("five lines") { (showing("Notes") as? EditText)?.text?.toString() == "one\ntwo\nthree\nfour\nfive" }
         settle()
-        val h5 = fieldHeight()
-        check(h5 > h2) { "5 lines ($h5) should be taller than 2 lines ($h2)" }
+        val fiveLines = fieldHeight()
+        check(fiveLines > twoLines) { "5 lines ($fiveLines) should be taller than 2 lines ($twoLines)" }
         check(fieldBottomInWindow() <= visibleBottom() + 8) {
             "5-line field bottom ${fieldBottomInWindow()} > visible ${visibleBottom()}"
         }
@@ -129,11 +129,11 @@ internal val textUiTests: List<Pair<String, World.() -> Unit>> = listOf(
             (showing("Notes") as? EditText)?.text?.toString() == "one\ntwo\nthree\nfour\nfive\nsix\nseven"
         }
         settle()
-        val h7 = fieldHeight()
-        check(kotlin.math.abs(h7 - h5) <= 2) { "7 lines ($h7) should cap at 5 lines ($h5)" }
+        val sevenLines = fieldHeight()
+        check(kotlin.math.abs(sevenLines - fiveLines) <= 2) { "7 lines ($sevenLines) should cap at 5 lines ($fiveLines)" }
         val scrollsInside = main {
-            val f = showing("Notes") as EditText
-            f.canScrollVertically(-1) || f.canScrollVertically(1)
+            val field = showing("Notes") as EditText
+            field.canScrollVertically(-1) || field.canScrollVertically(1)
         }
         same(true, scrollsInside, "multiline field past 5 lines scrolls inside itself")
         shows("Submits: 0")

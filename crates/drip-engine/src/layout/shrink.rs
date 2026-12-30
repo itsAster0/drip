@@ -1,13 +1,13 @@
 //! Shrinking a text down to `shrink_to` until it fits into its `lines` or its fixed height.
-//! The engine asks `measure` for at most 6 smaller sizes (by halving the range) and caches the result by text, width, height limit and style.
+//! The engine asks `measure` for at most 6 smaller sizes (by halving the range) and keeps the answer by text, width, height limit and style.
 
 use super::wire::{Mistake, Paragraph, Reader, Style, Wire};
 use super::{Content, FAR, Id, Measure, REMEMBERED, Size, Tree, slot};
 use std::collections::HashMap;
 
-/// Scales font sizes, line heights and letter spacing of a paragraph by `ratio`.
-pub(super) fn scaled_paragraph(para: &Paragraph, ratio: f32) -> Paragraph {
-    let mut out = para.clone();
+/// Scales font sizes, line heights, letter spacing and inline picture sizes of a paragraph by `ratio`.
+pub(super) fn scaled_paragraph(paragraph: &Paragraph, ratio: f32) -> Paragraph {
+    let mut out = paragraph.clone();
     out.style = scale_style(&out.style, ratio);
     for piece in &mut out.pieces {
         if let Some(picture) = &mut piece.picture {
@@ -30,30 +30,31 @@ fn scale_style(style: &Style, ratio: f32) -> Style {
     out
 }
 
-pub(super) fn para_base_size(para: &Paragraph) -> f32 {
-    para.pieces
+pub(super) fn paragraph_base_size(paragraph: &Paragraph) -> f32 {
+    paragraph
+        .pieces
         .iter()
         .filter(|piece| piece.picture.is_none())
         .map(|piece| piece.style.size)
-        .fold(para.style.size, f32::max)
+        .fold(paragraph.style.size, f32::max)
 }
 
 struct ShrinkJob {
     id: Id,
     width: i32,
-    max_height: Option<i32>,
+    most_height: Option<i32>,
     lines: u16,
-    min_ratio: f32,
-    para: Paragraph,
+    least_ratio: f32,
+    paragraph: Paragraph,
     key: Vec<u8>,
-    lo: f32,
-    hi: f32,
+    low: f32,
+    high: f32,
     best: (f32, [i32; 3]),
 }
 
 impl Tree {
-    /// Returns the maximum inner pixel height that `shrink_to` fits into, when a fixed height or `most_height` is set.
-    pub(super) fn shrink_max_height(&self, n: usize) -> Option<i32> {
+    /// Returns the largest inner pixel height that `shrink_to` fits into, when a fixed height or `most_height` is set.
+    pub(super) fn shrink_most_height(&self, n: usize) -> Option<i32> {
         let node = &self.nodes[n];
         if node.shrink_height > 0.0 {
             return Some(node.shrink_height.floor() as i32);
@@ -75,20 +76,29 @@ impl Tree {
         if node.shrink_to <= 0.0 {
             return false;
         }
-        let Some(para) = self.paint[n].content.now.as_ref().and_then(|c| match c {
-            Content::Text(p) | Content::Counting { words: p, .. } => Some(p),
-            _ => None,
-        }) else {
+        let Some(paragraph) =
+            self.paint[n]
+                .content
+                .now
+                .as_ref()
+                .and_then(|content| match content {
+                    Content::Text(paragraph)
+                    | Content::Counting {
+                        words: paragraph, ..
+                    } => Some(paragraph),
+                    _ => None,
+                })
+        else {
             return false;
         };
-        let base = para_base_size(para);
+        let base = paragraph_base_size(paragraph);
         if base <= node.shrink_to {
             return false;
         }
-        para.lines > 0 || self.shrink_max_height(n).is_some()
+        paragraph.lines > 0 || self.shrink_most_height(n).is_some()
     }
 
-    /// Resolves all texts collected in `shrink_asks`, asking `measure` for at most 6 smaller sizes per node and caching each answer.
+    /// Resolves all texts collected in `shrink_asks`, asking `measure` for at most 6 smaller sizes per node and keeping each answer.
     pub(super) fn resolve_shrinks(&mut self, measure: &mut dyn Measure) -> Result<(), Mistake> {
         if self.shrink_asks.is_empty() {
             return Ok(());
@@ -97,7 +107,7 @@ impl Tree {
         let mut jobs = Vec::new();
         for (id, width) in asks {
             let n = slot(id);
-            let Some(para) = self.paint[n]
+            let Some(paragraph) = self.paint[n]
                 .content
                 .now
                 .as_ref()
@@ -105,14 +115,17 @@ impl Tree {
             else {
                 continue;
             };
-            let max_height = self.shrink_max_height(n);
+            let most_height = self.shrink_most_height(n);
             let shrink_to = self.nodes[n].shrink_to;
-            let base = para_base_size(&para);
-            if shrink_to <= 0.0 || base <= shrink_to || (para.lines == 0 && max_height.is_none()) {
+            let base = paragraph_base_size(&paragraph);
+            if shrink_to <= 0.0
+                || base <= shrink_to
+                || (paragraph.lines == 0 && most_height.is_none())
+            {
                 continue;
             }
-            let min_ratio = (shrink_to / base).clamp(0.01 / base, 1.0);
-            let key = shrink_cache_key(width, max_height, shrink_to, &para);
+            let least_ratio = (shrink_to / base).clamp(0.01 / base, 1.0);
+            let key = shrink_cache_key(width, most_height, shrink_to, &paragraph);
             if let Some((ratio, size)) = self.remembered_shrunk(&key) {
                 self.apply_shrunk(id, ratio, size);
                 continue;
@@ -120,14 +133,14 @@ impl Tree {
             jobs.push(ShrinkJob {
                 id,
                 width,
-                max_height,
-                lines: para.lines,
-                min_ratio,
-                para,
+                most_height,
+                lines: paragraph.lines,
+                least_ratio,
+                paragraph,
                 key,
-                lo: min_ratio,
-                hi: 1.0,
-                best: (min_ratio, [0; 3]),
+                low: least_ratio,
+                high: 1.0,
+                best: (least_ratio, [0; 3]),
             });
         }
         if jobs.is_empty() {
@@ -149,17 +162,17 @@ impl Tree {
             return Ok(());
         }
 
-        // 2. Try min_ratio (1st of at most 6 smaller sizes). If it still doesn't fit, stop at min_ratio.
-        let results = self.measure_shrink_step(measure, &active, |job| job.min_ratio)?;
+        // 2. Try least_ratio (1st of at most 6 smaller sizes). If it still doesn't fit, stop at least_ratio.
+        let results = self.measure_shrink_step(measure, &active, |job| job.least_ratio)?;
         let mut searching = Vec::new();
         for (mut job, (fits, size)) in active.into_iter().zip(results) {
             if !fits {
-                self.apply_shrunk(job.id, job.min_ratio, size);
-                self.remember_shrunk(job.key, (job.min_ratio, size));
+                self.apply_shrunk(job.id, job.least_ratio, size);
+                self.remember_shrunk(job.key, (job.least_ratio, size));
             } else {
-                job.best = (job.min_ratio, size);
-                job.lo = job.min_ratio;
-                job.hi = 1.0;
+                job.best = (job.least_ratio, size);
+                job.low = job.least_ratio;
+                job.high = 1.0;
                 searching.push(job);
             }
         }
@@ -170,14 +183,14 @@ impl Tree {
                 break;
             }
             let results =
-                self.measure_shrink_step(measure, &searching, |job| 0.5 * (job.lo + job.hi))?;
+                self.measure_shrink_step(measure, &searching, |job| 0.5 * (job.low + job.high))?;
             for (job, (fits, size)) in searching.iter_mut().zip(results) {
-                let mid = 0.5 * (job.lo + job.hi);
+                let middle = 0.5 * (job.low + job.high);
                 if fits {
-                    job.best = (mid, size);
-                    job.lo = mid;
+                    job.best = (middle, size);
+                    job.low = middle;
                 } else {
-                    job.hi = mid;
+                    job.high = middle;
                 }
             }
         }
@@ -208,32 +221,32 @@ impl Tree {
         let mut spans: Vec<(usize, Option<usize>)> = Vec::with_capacity(jobs.len());
         for job in jobs {
             let ratio = ratio_of(job);
-            let mut unbounded = scaled_paragraph(&job.para, ratio);
+            let mut unbounded = scaled_paragraph(&job.paragraph, ratio);
             unbounded.lines = 0;
-            let idx0 = queries.len();
+            let open = queries.len();
             queries.push((job.width, unbounded));
-            let idx_capped = if job.lines > 0 {
-                let mut capped = scaled_paragraph(&job.para, ratio);
-                capped.lines = job.lines;
-                let idx = queries.len();
-                queries.push((job.width, capped));
-                Some(idx)
+            let capped = if job.lines > 0 {
+                let mut limited = scaled_paragraph(&job.paragraph, ratio);
+                limited.lines = job.lines;
+                let at = queries.len();
+                queries.push((job.width, limited));
+                Some(at)
             } else {
                 None
             };
-            spans.push((idx0, idx_capped));
+            spans.push((open, capped));
         }
 
         let sizes = self.measure_batch(measure, &queries)?;
         let mut out = Vec::with_capacity(jobs.len());
-        for (job, (idx0, idx_capped)) in jobs.iter().zip(spans) {
-            let size0 = sizes[idx0];
-            let size_capped = idx_capped.map_or(size0, |i| sizes[i]);
-            let fits_width = size0[0] <= job.width;
-            let fits_lines = idx_capped.is_none() || size0[1] <= size_capped[1];
-            let fits_height = job.max_height.is_none_or(|mh| size0[1] <= mh);
+        for (job, (open, capped)) in jobs.iter().zip(spans) {
+            let open_size = sizes[open];
+            let capped_size = capped.map_or(open_size, |at| sizes[at]);
+            let fits_width = open_size[0] <= job.width;
+            let fits_lines = capped.is_none() || open_size[1] <= capped_size[1];
+            let fits_height = job.most_height.is_none_or(|most| open_size[1] <= most);
             let fits = fits_width && fits_lines && fits_height;
-            out.push((fits, size_capped));
+            out.push((fits, capped_size));
         }
         Ok(out)
     }
@@ -250,20 +263,20 @@ impl Tree {
         let mut waiting: Vec<(usize, usize)> = Vec::new();
         let mut question = std::mem::take(&mut self.room.question);
 
-        for (i, (width, para)) in queries.iter().enumerate() {
+        for (at, (width, paragraph)) in queries.iter().enumerate() {
             question.clear();
             (*width).min(FAR).put(&mut question);
-            para.put(&mut question);
+            paragraph.put(&mut question);
             if let Some(size) = self.remembered(&question) {
-                results[i] = size;
+                results[at] = size;
             } else if let Some(&number) = new.get(&question) {
-                waiting.push((i, number));
+                waiting.push((at, number));
             } else {
                 if block.is_empty() {
                     block.extend([0; 4]);
                 }
                 block.extend(&question);
-                waiting.push((i, new.len()));
+                waiting.push((at, new.len()));
                 new.insert(question.clone(), new.len());
             }
         }
@@ -285,42 +298,42 @@ impl Tree {
             sizes.push([width, height, base]);
         }
         r.done()?;
-        for (i, number) in waiting {
-            results[i] = sizes[number];
+        for (at, number) in waiting {
+            results[at] = sizes[number];
         }
-        for (q, number) in new {
-            self.remember(q, sizes[number]);
+        for (asked, number) in new {
+            self.remember(asked, sizes[number]);
         }
         Ok(results)
     }
 
     fn remembered_shrunk(&mut self, key: &[u8]) -> Option<(f32, [i32; 3])> {
-        if let Some(&ans) = self.shrunk_answers.get(key) {
-            return Some(ans);
+        if let Some(&answer) = self.shrunk_answers.get(key) {
+            return Some(answer);
         }
-        let (key, ans) = self.older_shrunk_answers.remove_entry(key)?;
-        self.remember_shrunk(key, ans);
-        Some(ans)
+        let (key, answer) = self.older_shrunk_answers.remove_entry(key)?;
+        self.remember_shrunk(key, answer);
+        Some(answer)
     }
 
-    fn remember_shrunk(&mut self, key: Vec<u8>, ans: (f32, [i32; 3])) {
+    fn remember_shrunk(&mut self, key: Vec<u8>, answer: (f32, [i32; 3])) {
         if self.shrunk_answers.len() >= REMEMBERED {
             self.older_shrunk_answers = std::mem::take(&mut self.shrunk_answers);
         }
-        self.shrunk_answers.insert(key, ans);
+        self.shrunk_answers.insert(key, answer);
     }
 }
 
 fn shrink_cache_key(
     width: i32,
-    max_height: Option<i32>,
+    most_height: Option<i32>,
     shrink_to: f32,
-    para: &Paragraph,
+    paragraph: &Paragraph,
 ) -> Vec<u8> {
     let mut key = Vec::with_capacity(64);
     width.min(FAR).put(&mut key);
-    max_height.unwrap_or(-1).put(&mut key);
+    most_height.unwrap_or(-1).put(&mut key);
     shrink_to.to_bits().put(&mut key);
-    para.put(&mut key);
+    paragraph.put(&mut key);
     key
 }

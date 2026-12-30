@@ -71,8 +71,8 @@ impl Phone {
         let files = [("main", text)];
         let checked = check(&sources);
         let app = checked.app.unwrap_or_else(|| {
-            let errs: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
-            panic!("{errs}")
+            let errors: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
+            panic!("{errors}")
         });
         let main = app.decls.iter().position(|decl| decl.name == "main");
         let built = build_to_run(&app, &[main.unwrap()]).unwrap();
@@ -124,7 +124,9 @@ impl Phone {
             .nodes
             .values()
             .any(|node| match &node.content {
-                Some(Content::Text(p)) => p.pieces.iter().any(|piece| piece.text == want),
+                Some(Content::Text(paragraph)) => {
+                    paragraph.pieces.iter().any(|piece| piece.text == want)
+                }
                 _ => false,
             })
     }
@@ -152,8 +154,8 @@ fn main() { open(Home()) }
     let (id, input, place1) = phone.input_by_hint("Notes");
     assert_eq!(input.lines, 5);
     assert_eq!(input.enter, Enter::Auto);
-    let line_h = place1[3];
-    assert!(line_h > 0);
+    let line_height = place1[3];
+    assert!(line_height > 0);
 
     // 2 lines -> doubles height (and renderer isn't redundantly echoed the unchanged value).
     phone
@@ -163,7 +165,7 @@ fn main() { open(Home()) }
     phone.draw();
     let (_, _, place2) = phone.input_by_hint("Notes");
     assert!(phone.has_text("Chars: 7"));
-    assert_eq!(place2[3], line_h * 2);
+    assert_eq!(place2[3], line_height * 2);
 
     // 5 lines -> grows to 5x.
     phone
@@ -175,7 +177,7 @@ fn main() { open(Home()) }
         .unwrap();
     phone.draw();
     let (_, _, place5) = phone.input_by_hint("Notes");
-    assert_eq!(place5[3], line_h * 5);
+    assert_eq!(place5[3], line_height * 5);
 
     // 7 lines -> stays capped at 5 lines.
     phone
@@ -184,7 +186,7 @@ fn main() { open(Home()) }
         .unwrap();
     phone.draw();
     let (_, _, place7) = phone.input_by_hint("Notes");
-    assert_eq!(place7[3], line_h * 5);
+    assert_eq!(place7[3], line_height * 5);
 
     // Deleting back to 2 lines shrinks height back to 2x.
     phone
@@ -193,7 +195,7 @@ fn main() { open(Home()) }
         .unwrap();
     phone.draw();
     let (_, _, place_back) = phone.input_by_hint("Notes");
-    assert_eq!(place_back[3], line_h * 2);
+    assert_eq!(place_back[3], line_height * 2);
 
     // A stray submit event on a multiline input does not fire submit.
     phone
@@ -204,12 +206,12 @@ fn main() { open(Home()) }
     assert!(phone.has_text("Submits: 0"));
 
     // Secret field stays 1 line tall even with lines: 5 and newlines.
-    let (sec_id, _, sec_place1) = phone.input_by_hint("Pin");
+    let (secret_id, _, secret_place1) = phone.input_by_hint("Pin");
     phone
         .live
-        .deliver(&mut phone.said, &typed_event(sec_id, 1, "a\nb\nc"))
+        .deliver(&mut phone.said, &typed_event(secret_id, 1, "a\nb\nc"))
         .unwrap();
     phone.draw();
-    let (_, _, sec_place2) = phone.input_by_hint("Pin");
-    assert_eq!(sec_place2[3], sec_place1[3]);
+    let (_, _, secret_place2) = phone.input_by_hint("Pin");
+    assert_eq!(secret_place2[3], secret_place1[3]);
 }

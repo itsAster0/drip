@@ -45,17 +45,17 @@ internal class InlinePictureSpan(
         text: CharSequence,
         start: Int,
         end: Int,
-        fm: Paint.FontMetricsInt?,
+        metrics: Paint.FontMetricsInt?,
     ): Int {
-        if (fm != null) {
+        if (metrics != null) {
             paint.getFontMetricsInt(lineMetrics)
             val middle = (lineMetrics.ascent + lineMetrics.descent) / 2
             val pictureTop = middle - pixelHeight / 2
             val pictureBottom = pictureTop + pixelHeight
-            fm.ascent = min(lineMetrics.ascent, pictureTop)
-            fm.descent = max(lineMetrics.descent, pictureBottom)
-            fm.top = min(lineMetrics.top, pictureTop)
-            fm.bottom = max(lineMetrics.bottom, pictureBottom)
+            metrics.ascent = min(lineMetrics.ascent, pictureTop)
+            metrics.descent = max(lineMetrics.descent, pictureBottom)
+            metrics.top = min(lineMetrics.top, pictureTop)
+            metrics.bottom = max(lineMetrics.bottom, pictureBottom)
         }
         return pixelWidth
     }

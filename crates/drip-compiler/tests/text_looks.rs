@@ -77,8 +77,8 @@ impl Phone {
         let files = [("main", text)];
         let checked = check(&sources);
         let app = checked.app.unwrap_or_else(|| {
-            let errs: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
-            panic!("{errs}")
+            let errors: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
+            panic!("{errors}")
         });
         let main = app.decls.iter().position(|decl| decl.name == "main");
         let built = build_to_run(&app, &[main.unwrap()]).unwrap();
@@ -116,7 +116,10 @@ impl Phone {
             .nodes
             .values()
             .find_map(|node| match &node.content {
-                Some(Content::Text(p)) | Some(Content::Counting { words: p, .. }) => p
+                Some(Content::Text(paragraph))
+                | Some(Content::Counting {
+                    words: paragraph, ..
+                }) => paragraph
                     .pieces
                     .iter()
                     .find(|piece| piece.text == want)
@@ -239,32 +242,32 @@ fn main() { open(Home()) }
     assert!(input_direct.slanted);
     assert_eq!(input_direct.lines, Style::SAME_WIDTH);
 
-    let para_inherited = light.text_style("ParaInherited");
-    assert!(para_inherited.slanted);
-    assert_eq!(para_inherited.lines, Style::SAME_WIDTH);
+    let paragraph_inherited = light.text_style("ParaInherited");
+    assert!(paragraph_inherited.slanted);
+    assert_eq!(paragraph_inherited.lines, Style::SAME_WIDTH);
 
-    let para_strike = light.text_style("ParaStrike");
-    assert!(!para_strike.slanted);
-    assert_eq!(para_strike.lines, Style::STRIKE | Style::SAME_WIDTH);
+    let paragraph_strike = light.text_style("ParaStrike");
+    assert!(!paragraph_strike.slanted);
+    assert_eq!(paragraph_strike.lines, Style::STRIKE | Style::SAME_WIDTH);
 
-    let para_link = light.text_style("ParaLink");
-    assert!(para_link.slanted);
+    let paragraph_link = light.text_style("ParaLink");
+    assert!(paragraph_link.slanted);
     assert_eq!(
-        para_link.lines,
+        paragraph_link.lines,
         Style::UNDERLINE | Style::STRIKE | Style::SAME_WIDTH
     );
 
-    let para_no_underline = light.text_style("ParaNoUnderline");
-    assert!(para_no_underline.slanted);
-    assert_eq!(para_no_underline.lines, Style::SAME_WIDTH);
+    let paragraph_no_underline = light.text_style("ParaNoUnderline");
+    assert!(paragraph_no_underline.slanted);
+    assert_eq!(paragraph_no_underline.lines, Style::SAME_WIDTH);
 
     // Light + selected: strike only.
     let mood_light = light.text_style("MoodText");
     assert!(!mood_light.slanted);
     assert_eq!(mood_light.lines, Style::STRIKE);
 
-    let cond = light.text_style("CondText");
-    assert_eq!(cond.lines, Style::STRIKE);
+    let chosen = light.text_style("CondText");
+    assert_eq!(chosen.lines, Style::STRIKE);
 
     // Dark + selected: slanted, underline, strike.
     let dark = Phone::open(app, true);

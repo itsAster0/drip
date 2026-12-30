@@ -91,8 +91,8 @@ impl Phone {
         let files = [("main", text)];
         let checked = check(&sources);
         let app = checked.app.unwrap_or_else(|| {
-            let errs: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
-            panic!("{errs}")
+            let errors: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
+            panic!("{errors}")
         });
         let main = app.decls.iter().position(|decl| decl.name == "main");
         let built = build_to_run(&app, &[main.unwrap()]).unwrap();
@@ -134,7 +134,10 @@ impl Phone {
             .nodes
             .values()
             .find_map(|node| match &node.content {
-                Some(Content::Text(p)) | Some(Content::Counting { words: p, .. }) => p
+                Some(Content::Text(paragraph))
+                | Some(Content::Counting {
+                    words: paragraph, ..
+                }) => paragraph
                     .pieces
                     .iter()
                     .find(|piece| piece.text == want)
@@ -206,11 +209,11 @@ fn main() { open(Home()) }
 
     // 2. "Twenty characters!!" (19 chars): at 24px -> 19 * 12 = 228 > 140; at 14px -> 19 * 7 = 133 <= 140.
     // Should shrink strictly between 10 and 24.
-    let mid = phone.text_style("Twenty characters!!");
+    let middle = phone.text_style("Twenty characters!!");
     assert!(
-        mid.size > 10.5 && mid.size < 20.0,
+        middle.size > 10.5 && middle.size < 20.0,
         "expected shrunk size between 10.5 and 20, got {}",
-        mid.size
+        middle.size
     );
 
     // 3. Very long text clamps at shrink_to = 10.

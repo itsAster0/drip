@@ -615,14 +615,14 @@ impl Checker<'_> {
         }
     }
 
-    fn look_field_name(&self, field_idx: usize) -> Option<String> {
+    fn look_field_name(&self, field: usize) -> Option<String> {
         self.fields(self.known.look)
-            .get(field_idx)
-            .map(|f| f.name.clone())
+            .get(field)
+            .map(|item| item.name.clone())
     }
 
-    fn is_shrink_bound_field(&self, field_idx: usize, value: &Expr) -> bool {
-        match self.look_field_name(field_idx).as_deref() {
+    fn is_shrink_bound_field(&self, field: usize, value: &Expr) -> bool {
+        match self.look_field_name(field).as_deref() {
             Some("lines" | "most_height") => true,
             Some("height") => !matches!(value.kind, ExprKind::Case { case: 1 | 2, .. }),
             _ => false,
@@ -632,8 +632,10 @@ impl Checker<'_> {
     fn entries_field_span(&self, entries: &[Entry], target: &str) -> Option<Span> {
         for entry in entries {
             match entry {
-                Entry::Value(idx, val) if self.look_field_name(*idx).as_deref() == Some(target) => {
-                    return Some(val.span);
+                Entry::Value(field, value)
+                    if self.look_field_name(*field).as_deref() == Some(target) =>
+                {
+                    return Some(value.span);
                 }
                 Entry::When(_, inner) => {
                     if let Some(span) = self.entries_field_span(inner, target) {
@@ -649,7 +651,9 @@ impl Checker<'_> {
     fn entries_limit_shrink(&self, entries: &[Entry]) -> bool {
         for entry in entries {
             match entry {
-                Entry::Value(idx, val) if self.is_shrink_bound_field(*idx, val) => return true,
+                Entry::Value(field, value) if self.is_shrink_bound_field(*field, value) => {
+                    return true;
+                }
                 Entry::When(_, inner) if self.entries_limit_shrink(inner) => return true,
                 _ => {}
             }
@@ -696,13 +700,13 @@ impl Checker<'_> {
         let mut bounded = call
             .looks
             .iter()
-            .any(|(idx, val)| self.is_shrink_bound_field(*idx, val))
+            .any(|(field, value)| self.is_shrink_bound_field(*field, value))
             || self.part_default_limits_shrink(part_name);
         let inline_shrink = call
             .looks
             .iter()
-            .find(|(idx, _)| self.look_field_name(*idx).as_deref() == Some("shrink_to"))
-            .map(|(_, val)| val.span);
+            .find(|(field, _)| self.look_field_name(*field).as_deref() == Some("shrink_to"))
+            .map(|(_, value)| value.span);
 
         let mut named_shrinks: Vec<(String, usize, Span, Span)> = Vec::new();
         if let Some(look_expr) = &call.look {

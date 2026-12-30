@@ -374,8 +374,8 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         val target = (parent as? BoxPart) ?: this
         val scroll = generateSequence(parent) { it.parent }.filterIsInstance<ScrollPart>().firstOrNull { !it.across }
         if (scroll != null && target.height > scroll.height && layout != null) {
-            val sel = selectionEnd.coerceIn(0, text.length)
-            val line = layout.getLineForOffset(sel)
+            val cursor = selectionEnd.coerceIn(0, text.length)
+            val line = layout.getLineForOffset(cursor)
             val top = (layout.getLineTop(line) + totalPaddingTop - scrollY).coerceIn(0, height)
             val bottom = (layout.getLineBottom(line) + totalPaddingTop - scrollY).coerceIn(top, height)
             requestRectangleOnScreen(Rect(0, top, width, bottom), immediate)
@@ -393,8 +393,8 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
                     parent?.requestDisallowInterceptTouchEvent(true)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dy = event.y - touchY
-                    if ((dy > touchSlop && !canScrollVertically(-1)) || (dy < -touchSlop && !canScrollVertically(1))) {
+                    val moveY = event.y - touchY
+                    if ((moveY > touchSlop && !canScrollVertically(-1)) || (moveY < -touchSlop && !canScrollVertically(1))) {
                         parent?.requestDisallowInterceptTouchEvent(false)
                     }
                 }
