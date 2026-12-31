@@ -241,3 +241,42 @@ fn callers_can_correct_a_bad_request_without_seeing_credentials_or_disk_paths() 
     assert_eq!(reply.status, 500);
     assert_eq!(reply.body, br#"{"error":"Server Error"}"#);
 }
+
+#[test]
+fn retrying_the_exact_slip_after_a_lost_answer_identifies_the_accepted_release() {
+    let temp = Temp::new("lost-answer");
+    let keep = with_releases(&temp.0, 1);
+    let parcel = developer("Ann").release(&state(&keep), 2, 2);
+    for (part, bytes) in parcel.parts {
+        keep.put(APP, part, &bytes).unwrap()
+    }
+    let server = open(&temp.0);
+    let send = |seen, bytes: &[u8]| {
+        call(
+            server.address,
+            &format!("POST /v1/release/{APP}/{seen}"),
+            "owner",
+            bytes,
+        )
+    };
+    let missing = call(
+        server.address,
+        "POST /v1/release/in.example",
+        "owner",
+        &parcel.signed,
+    );
+    assert!(why(missing, 400).contains("seen"));
+    assert_eq!(send(2, &parcel.signed).status, 200);
+    ask(&keep, "channel beta").unwrap();
+    for seen in [0, 2] {
+        let message = why(send(seen, &parcel.signed), 409);
+        assert_eq!(message, "Release 2 is already here");
+    }
+    let mut altered = parcel.signed;
+    altered[5] ^= 1;
+    assert_eq!(
+        why(send(2, &altered), 409),
+        "The app has changed. Look again"
+    );
+    assert_eq!(keep.book(APP).unwrap().count(), 4);
+}

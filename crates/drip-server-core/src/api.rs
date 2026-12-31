@@ -361,6 +361,7 @@ fn respond(context: &Context<'_>, head: &Head, connection: &mut Connection) -> R
             context.put(app, part(kind, hash)?, &body)?;
             json(object! {})
         }
+        ("release", []) => Err(bad("Missing seen revision")),
         ("release", [seen]) => {
             let n = seen
                 .parse::<u64>()

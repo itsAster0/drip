@@ -9,7 +9,8 @@ patches save downloads. See the [Rust example](../crates/drip-server-core/src/li
 
 Each app has its own revision, `seen`. A slip number and a revision are different. For a write, the first
 exclusive create of the next log file wins. If the answer is lost, read state before deciding again.
-A stale revision gets `Trouble::Changed`, even when a different channel changed.
+A stale revision gets `Trouble::Changed`, even when a different channel changed. If the exact signed
+slip is already there, a retry at an old revision says which release landed. It changes nothing.
 
 | Operation | Does | Refuses | After a crash | Safe twice? |
 |---|---|---|---|---|

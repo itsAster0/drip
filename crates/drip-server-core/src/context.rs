@@ -357,7 +357,23 @@ impl Context<'_> {
                 (None, Some(seconds))
             }
         };
-        let book = self.observed(app, seen)?;
+        let book = self.keeper.book(app)?;
+        if book.count() != seen {
+            // A reply can be lost after commit, even across a key change. Only
+            // the exact signed bytes establish that this upload already landed.
+            let digest = drip_engine::release::sha256(signed);
+            if let Some((number, _)) = book
+                .state
+                .slips
+                .iter()
+                .find(|(_, (name, _))| *name == digest)
+            {
+                return Err(Trouble::Changed(format!(
+                    "Release {number} is already here"
+                )));
+            }
+            return Err(Trouble::Changed("The app has changed. Look again".into()));
+        }
         self.keeper
             .take_release(book, signed, rollout, preview, self.actor)
             .map(Into::into)
