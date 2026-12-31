@@ -3,13 +3,15 @@
 An app whose [server](../server.md#channels-shares-and-stopping) has channels can offer one, such as `beta`:
 
 ```
-state channel: text? = nil
+state channel = "main"
 
 screen NewVersions() {
   column(pad: 16, gap: 12) {
     toggle(channel == "beta", "Try new versions") { on =>
-      Updates.join(if on { "beta" } else { nil })
-      channel = Updates.channel()
+      match Updates.join(if on { "beta" } else { nil }) {
+        .Joined(name, _) => { channel = name }
+        _ => toast("Could not change channel")
+      }
     }
     text("They come earlier, and more can go wrong.")
     text("If you stop, you keep the one that you have until everybody gets a newer one.")
@@ -17,7 +19,7 @@ screen NewVersions() {
 }
 
 fn main() {
-  channel = Updates.channel()
+  channel = Updates.now.channel
   open(NewVersions())
 }
 
@@ -26,14 +28,18 @@ test "a tap joins, and another one leaves" {
   press("Try new versions")
   check(channel == "beta")
   press("Try new versions")
-  check(channel == nil)
+  check(channel == "main")
 }
 ```
 
 - `Updates.join("beta")` also gets the releases of `beta` from now on, and looks for one at once. `Updates.join(nil)` goes back to the channel that the app was built for.
-- `Updates.channel()` is what the user joined, or `nil`. The phone keeps it, so the app needs no `saved` for it.
-- **A phone never goes back to an older release.** Who leaves keeps what they have until the app's own channel has something newer, so say that. Who stays in it gets what the own channel has too, when that is newer.
-- In a test nothing is asked, and `Updates.channel()` gives what was joined, also after `earlier { }`.
+- `Updates.now.channel` gives the current channel. `Updates.now.channels` lists the choices the server returned.
+- **A phone never goes back to an older release.** Who leaves keeps what they have until the app's own channel has something newer, so say that. A server with channel checks always offers repairs from `main` too.
+- A test can set `Updates.now = RunningRelease { channel: "beta" }` and use `answer(Updates.join, .Refused(["main"]))`.
+
+- `Updates.join(data: key)` keeps the pick. `Updates.join("pro", data: key)` asks for both. The server receives this private text over HTTPS on each look. The phone saves it outside backups once the release has proved itself.
+- `.Joined(name, channels)` gives the new choice. `.Refused(channels)` and `.Failed(why)` leave the old one in place. Leaving with `Updates.join(nil)` forgets the pick and data.
+- A folder without channel checks takes names and returns an empty list of choices. Keep secrets out of release data and files, which anyone may read.
 
 ## Previews that end by themselves
 
@@ -68,9 +74,3 @@ view PreviewPrompt() {
   }
 }
 ```
-
-## Local groups
-
-- `Updates.set_group("qa")` sets a local group on the phone, `Updates.group()` reads it, and `Updates.set_group(nil)` clears it.
-- Use `--for "group qa"` on any channel or switch. Names are 1 to 30 of `a-z`, `0-9` and `-` (lowercase; invalid names change nothing).
-- **The group never leaves the phone** (no header, address, count, crash report or `drip bug` text). A change from an unshown release is kept only after its first screen.

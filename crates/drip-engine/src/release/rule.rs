@@ -12,7 +12,7 @@ const MAX_CLAUSES: usize = 16;
 const MAX_VALUES: usize = 32;
 const MAX_VALUE: usize = 64;
 
-/// Whether this is a valid single-part name for a channel, preview slug, or local group:
+/// Whether this is a valid single-part name for a channel or preview slug:
 /// 1 to 30 of `a-z`, `0-9` and `-`, not starting with `-`.
 pub fn is_slug(name: &str) -> bool {
     let good = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
@@ -30,11 +30,6 @@ pub fn is_channel(name: &str) -> bool {
     is_slug(name) || preview_slug(name).is_some()
 }
 
-/// Whether this is a valid local group name (`Updates.set_group`).
-pub fn is_group(name: &str) -> bool {
-    is_slug(name)
-}
-
 /// What a phone knows about itself locally. None of this ever leaves the phone.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Facts {
@@ -48,8 +43,6 @@ pub struct Facts {
     pub maker: String,
     /// `Build.MODEL`.
     pub model: String,
-    /// Local group set by `Updates.set_group`, such as `qa`. Never leaves the phone.
-    pub group: String,
 }
 
 /// One fact that a rule can ask about. Adding a new one is one case here and one field on [`Facts`].
@@ -60,17 +53,15 @@ pub enum Fact {
     Cpu,
     Maker,
     Model,
-    Group,
 }
 
 impl Fact {
-    pub const ALL: [Fact; 6] = [
+    pub const ALL: [Fact; 5] = [
         Fact::Android,
         Fact::Language,
         Fact::Cpu,
         Fact::Maker,
         Fact::Model,
-        Fact::Group,
     ];
 
     pub fn name(self) -> &'static str {
@@ -80,7 +71,6 @@ impl Fact {
             Fact::Cpu => "cpu",
             Fact::Maker => "maker",
             Fact::Model => "model",
-            Fact::Group => "group",
         }
     }
 
@@ -173,7 +163,6 @@ enum Clause {
     Cpu(Vec<String>),
     Maker(Vec<String>),
     Model(Vec<String>),
-    Group(Vec<String>),
     /// A fact name from a newer server that this phone doesn't know. Always means "not me".
     Unknown,
 }
@@ -186,7 +175,6 @@ impl Clause {
             Clause::Cpu(_) => Some(Fact::Cpu),
             Clause::Maker(_) => Some(Fact::Maker),
             Clause::Model(_) => Some(Fact::Model),
-            Clause::Group(_) => Some(Fact::Group),
             Clause::Unknown => None,
         }
     }
@@ -215,10 +203,6 @@ impl Clause {
                 let phone = facts.model.trim();
                 all.iter().any(|it| phone.eq_ignore_ascii_case(it))
             }
-            Clause::Group(all) => {
-                let phone = facts.group.trim();
-                !phone.is_empty() && all.iter().any(|it| phone.eq_ignore_ascii_case(it))
-            }
             Clause::Unknown => false,
         }
     }
@@ -234,7 +218,6 @@ impl Clause {
             Clause::Cpu(all) => joined(all),
             Clause::Maker(all) => format!("maker {}", joined(all)),
             Clause::Model(all) => format!("model {}", joined(all)),
-            Clause::Group(all) => format!("group {}", joined(all)),
             Clause::Unknown => String::new(),
         }
     }
@@ -377,7 +360,6 @@ impl fmt::Display for Rule {
                 Clause::Cpu(all) => write_values(f, "cpu", all)?,
                 Clause::Maker(all) => write_values(f, "maker", all)?,
                 Clause::Model(all) => write_values(f, "model", all)?,
-                Clause::Group(all) => write_values(f, "group", all)?,
                 Clause::Unknown => {}
             }
         }
@@ -484,23 +466,6 @@ fn build_clause(fact: Fact, values: &[String], strict: bool) -> Result<Clause, S
                 Fact::Maker => Clause::Maker(all),
                 _ => Clause::Model(all),
             })
-        }
-        Fact::Group => {
-            let mut all = Vec::with_capacity(values.len());
-            for raw in values {
-                let name = raw.to_ascii_lowercase();
-                if strict && !is_group(&name) {
-                    return Err(format!(
-                        "`{raw}` isn't a group name. Use 1 to 30 of a-z, 0-9 and `-`, not starting with `-`"
-                    ));
-                }
-                if is_group(&name) {
-                    all.push(name);
-                }
-            }
-            all.sort();
-            all.dedup();
-            Ok(Clause::Group(all))
         }
     }
 }
@@ -649,18 +614,5 @@ mod tests {
             assert!(!is_channel(bad), "expected invalid channel: {bad}");
             assert_eq!(preview_slug(bad), None, "expected no slug: {bad}");
         }
-        for bad_group in [
-            "",
-            "-qa",
-            "QA",
-            "a_b",
-            "a/b",
-            "preview/x",
-            "qa%20",
-            &"a".repeat(31),
-        ] {
-            assert!(!is_group(bad_group), "expected invalid group: {bad_group}");
-        }
-        assert!(is_group("qa") && is_group("qa-1") && is_group(&"g".repeat(30)));
     }
 }

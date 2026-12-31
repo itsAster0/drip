@@ -97,6 +97,11 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     var rule = ""
 
     /** Every request, with all that it says. */
+    @Volatile var answersLooks = false
+    @Volatile var previewOpen = true
+    @Volatile var failLook = false
+    val joins = AtomicInteger()
+    val seen = CopyOnWriteArrayList<Boolean>()
     val heads = CopyOnWriteArrayList<String>()
 
     /** Plain-text bodies posted to `/counts`. */
@@ -156,6 +161,37 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val said = generateSequence { lines.readLine().takeIf(String::isNotEmpty) }.associate { it.substringBefore(": ").lowercase() to it.substringAfter(": ") }
         // This server has no WebSocket, as a plain folder or an older one. The app goes on with its timed checks.
         if (path.endsWith("/watch")) return one.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".toByteArray())
+        if (method == "POST" && path.endsWith("/look")) {
+            val request = CharArray(said.getValue("content-length").toInt())
+            var at = 0
+            while (at < request.size) {
+                val count = lines.read(request, at, request.size - at)
+                if (count < 0) break
+                at += count
+            }
+            val out = one.getOutputStream()
+            val question = String(request)
+            if ("\njoin\n" in question) joins.incrementAndGet()
+            seen.add("\nseen " in question)
+            if (failLook) return out.write("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n".toByteArray())
+            if (!answersLooks) return out.write("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".toByteArray())
+            check(question.startsWith("drip look 1\nbuild "))
+            val pick = when {
+                previewOpen && "channel preview/demo\n" in question -> "allowed"
+                "channel beta\n" in question -> "allowed"
+                "channel " in question -> "refused"
+                else -> "none"
+            }
+            val channel = if (pick == "allowed") question.substringAfter("channel ").substringBefore('\n') else "main"
+            val build = question.substringAfter("build ").substringBefore('\n')
+            val list = if (channel == "beta") {
+                world.runner.context.assets.open("server/$number/$build/0.list").use { it.readBytes() }
+            } else byteArrayOf()
+            val body = ("drip look 1\npick $pick\nchannels main beta\nchannel $channel\nsame ${"a".repeat(64)}\n" +
+                "list ${list.size}\nnext 0\nown_list 0\nown_next 0\n").toByteArray() + list
+            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\n\r\n".toByteArray())
+            return out.write(body)
+        }
         if (method == "POST" && path.endsWith("/counts")) {
             val length = said["content-length"]?.toIntOrNull() ?: 0
             val chars = CharArray(length)
@@ -677,13 +713,13 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("there is no update", looks(0))
             hits("Join wrong")
             shows("on its own channel")
-            check("can't be the name" in looks(1)) { looks(1) }
+            same(1, DemoActivity.looks.size, "an invalid name needs no look")
             server.asked.clear()
             // As in a new process, when the one before it has looked a moment ago.
             Server.forget()
             hits("Join beta")
             shows("on beta")
-            same("an update is here for the next start", looks(2))
+            same("an update is here for the next start", looks(1))
             // Also the app's own, so that no script can keep a phone from it.
             same(listOf("beta.next", "beta.list", "main.next", "main.list", "patch", "file.gz"), server.asked.toList(), "the first look in another channel")
             restart()
@@ -723,12 +759,18 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                             for (first in generateSequence { lines.readLine() }) {
                                 val path = first.substringBeforeLast(" ").substringAfter(" ")
                                 // The WebSocket has a connection of its own and isn't a part of the look.
-                                if (path != "/drip.demo/watch") {
+                                if (path == "/drip.demo/look") {
+                                    asked += "look"
+                                } else if (path != "/drip.demo/watch") {
                                     if (!looks) connections.incrementAndGet()
                                     looks = true
                                     asked += if (path == "/drip.demo/switches") "switches" else path.substringAfterLast(".")
                                 }
-                                while (lines.readLine() != "") Unit
+                                val headers = generateSequence { lines.readLine()?.takeIf(String::isNotEmpty) }
+                                val length = headers.mapNotNull {
+                                    if (it.startsWith("Content-Length:", ignoreCase = true)) it.substringAfter(':').trim().toInt() else null
+                                }.toList().firstOrNull() ?: 0
+                                repeat(length) { lines.read() }
                                 val page = "<html>There is no such file</html>"
                                 one.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Length: ${page.length}\r\n\r\n$page".toByteArray())
                             }
@@ -743,9 +785,9 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restart()
             good("One 0", 1)
             same("there is no update", looks(0))
-            until("all three requests") { asked.size >= 3 }
+            until("the look and its three fallback requests") { asked.size >= 4 }
         }
-        same(listOf("next", "list", "switches"), asked.toList())
+        same(listOf("look", "next", "list", "switches"), asked.toList())
         same(1, connections.get(), "connections")
     },
 
@@ -777,7 +819,6 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Which")
             shows("on its own channel")
             same(false, File(runner.targetContext.noBackupFilesDir, "releases.channel").exists(), "a channel on the disk")
-            same(false, File(runner.targetContext.noBackupFilesDir, "releases.group").exists(), "a group on the disk")
         }
     },
 
@@ -817,7 +858,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "updates: script hears ready with weight and note, restarts on double tap, and keeps cooldown" to {
+    "updates: script hears ready with weight and data, restarts on double tap, and keeps cooldown" to {
         good("One 0", 1)
         hits("Tap")
         good("One 1", 1)
@@ -841,6 +882,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 activity.engine.release?.number == 2L
             }
             good("Two 1", 2)
+            hits("Read data")
+            shows("Running Fixes taps")
             shows("Session 0")
             // Cooldown survives across `Updates.restart()`: no immediate crash-look on release 2.
             val askedBefore = server.asked.size
@@ -855,7 +898,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "updates: skipped releases take highest weight and broken release rolls back via restart" to {
         good("One 0", 1)
-        // Skipping 3 (Urgent) to 5 (Usual, "Release five") gives Urgent + newest note!
+        // Skipping 3 (Urgent) to 5 (Usual, "Release five") gives Urgent + newest data!
         Folder(this, 5).use {
             restart()
             same("an update is here for the next start", looks(0))
@@ -966,20 +1009,92 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "updates: a job without a screen can join a channel, and only the next start looks" to {
-        val said = LinkedBlockingQueue<String>()
+    "updates: repeated joins reuse the answer and ten questions exhaust the minute across engines" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            server.answersLooks = true
+            fun engine() = Updates(runner.targetContext, DemoActivity.server, "main", assets = "updates").server!!
+            val first = engine()
+            first.settles()
+            val replies = LinkedBlockingQueue<List<Any?>>()
+            fun ask(service: Server, data: String): Long {
+                service.join("other", data) { replies.put(it) }
+                return replies.poll(10, TimeUnit.SECONDS)!![0] as Long
+            }
+            same(1L, ask(first, "a"))
+            val second = engine()
+            same(1L, ask(second, "a"))
+            same(1, server.joins.get())
+            repeat(9) { same(1L, ask(second, "$it")) }
+            same(1L, ask(first, "8"))
+            same(2L, ask(first, "one too many"))
+            same(10, server.joins.get())
+        }
+    },
+
+    "updates: a new language needs the lists again and only a refusal ends a preview" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            server.answersLooks = true
+            server.has = emptyMap()
+            val app = Updates(runner.targetContext, DemoActivity.server, "main", assets = "updates")
+            app.language = "en"
+            val service = app.server!!
+            service.settles()
+            val replies = LinkedBlockingQueue<List<Any?>>()
+            service.join("preview/demo", "key") { replies.put(it) }
+            same(0L, replies.poll(10, TimeUnit.SECONDS)!![0])
+            val choices = app.channels!!
+            fun look() {
+                Server.forget()
+                val states = LinkedBlockingQueue<UpdateState>()
+                service.check { states.put(it) }
+                check(states.poll(10, TimeUnit.SECONDS) != null)
+            }
+            look()
+            same(true, server.seen.last())
+            app.language = "hi"
+            look()
+            same(false, server.seen.last())
+            server.failLook = true
+            look()
+            same("preview/demo", choices.asks)
+            same("preview/demo", choices.joined)
+            same(listOf("main.next", "main.list"), server.asked.toList())
+            server.failLook = false
+            server.previewOpen = false
+            look()
+            same("main", choices.asks)
+            same(null, choices.joined)
+            check(choices.choice.data == "key")
+        }
+    },
+
+    "updates: a server accepts a pick and refuses another without replacing its data" to {
+        good("One 0", 1)
         DemoActivity.channel = "main"
         Folder(this, 2).use { server ->
-            server.says = { "500 Broken" }
-            val folder = File(activity.cacheDir, "looks")
-            val note = File(folder.path + ".looked").apply { writeText("${System.currentTimeMillis()}") }
-            val kept = File(folder.path + ".channel").apply { delete() }
-            val updates = Updates(folder, byteArrayOf(), byteArrayOf(), byteArrayOf(), DemoActivity.server!!, "main", told = said::put)
-            updates.server!!.join("beta", false)
-            same(null, said.poll(500, TimeUnit.MILLISECONDS), "a look in a job")
-            same("beta false", "${kept.readText()} ${note.exists()}", "what is kept")
-            same("beta", updates.server!!.joined)
-            kept.delete()
+            server.answersLooks = true
+            restart()
+            good("One 0", 1)
+            val updates = Updates(runner.targetContext, DemoActivity.server, "main", assets = "updates")
+            val service = updates.server!!
+            val choices = updates.channels!!
+            service.settles()
+            val replies = LinkedBlockingQueue<List<Any?>>()
+            fun join(name: String?, data: String?): Long {
+                service.join(name, data) { replies.put(it) }
+                return replies.poll(10, TimeUnit.SECONDS)!![0] as Long
+            }
+            same(0L, join("beta", "test value"))
+            until("the signed list in the look gives a ready release") { service.waits != null }
+            check(server.asked.none { it.endsWith(".next") || it.endsWith(".list") || it == "list" })
+            same(1L, join("other", "discard"))
+            same("beta", choices.asks)
+            check(choices.choice.data == "test value")
+            same(listOf("main", "beta"), choices.choice.allowed)
+            same(0L, join(null, null))
+            check(choices.choice.data.isEmpty())
         }
     },
 
@@ -1004,17 +1119,6 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "updates: a note comes in the language of the app, or else in its main one" to {
-        val languages = Languages(runner.targetContext, true)
-        val notes = mapOf("en" to "Fixes sign-in", "hi" to "साइन-इन ठीक किया")
-        same("Fixes sign-in", languages.note(notes))
-        for ((pick, note) in listOf("hi" to "साइन-इन ठीक किया", "de" to "Fixes sign-in", "en" to "Fixes sign-in")) {
-            languages.asked("Phone.language", listOf(pick, listOf("en", "de", "hi")))
-            same(note, languages.note(notes), pick)
-        }
-        same("", languages.note(emptyMap()))
-    },
-
     "updates: on_leave waits for open_settings, never restarts in background, and restarts on idle return" to {
         good("One 0", 1)
         Folder(this, 2).use {
@@ -1022,14 +1126,12 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             good("One 0", 1)
             same("an update is here for the next start", looks(0))
             shows("Ready important: Fixes taps")
-            hits("Leave")
-            shows("leave on")
             // Opening Android settings puts the app in background while `Permission.open_settings()` waits.
             // Returning must NOT restart before the answer arrives!
             hits("Settings")
             until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
             runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            shows("Session 0 leave on true")
+            shows("Session 0  true")
             same(1L, activity.engine.release?.number, "stayed on release 1 while settings answered")
             // Leaving to background without returning must NOT start unseen or burn tries.
             main { activity.engine.background() }
@@ -1317,7 +1419,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Join preview")
             shows("on preview/login-fix")
             until("preview release 2 downloaded") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
-            same("preview/login-fix", channelFile.readText())
+            same("preview/login-fix", channelFile.readLines().first())
             restart()
             good("Two 0", 2)
             hits("Which")
@@ -1344,7 +1446,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             shows("nothing")
             hits("Which")
             shows("on preview/login-fix")
-            same("preview/login-fix", channelFile.readText())
+            same("preview/login-fix", channelFile.readLines().first())
 
             // 2. HTTP 410 on `own` channel does NOT leave the joined channel.
             server.says = { path -> "410 Gone".takeIf { "/main/" in path && path.endsWith(".list") } }
@@ -1352,25 +1454,25 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Check")
             hits("Which")
             shows("on preview/login-fix")
-            same("preview/login-fix", channelFile.readText())
+            same("preview/login-fix", channelFile.readLines().first())
 
             // 3. HTTP 410 on a non-preview joined channel (`beta`) does NOT leave `beta`.
             hits("Join beta")
             shows("on beta")
-            same("beta", channelFile.readText())
+            same("beta", channelFile.readLines().first())
             server.says = { path -> "410 Gone".takeIf { "/beta/" in path && path.endsWith(".list") } }
             Server.forget()
             hits("Check")
             shows("nothing")
             hits("Which")
             shows("on beta")
-            same("beta", channelFile.readText())
+            same("beta", channelFile.readLines().first())
 
             // 4. Rejoin `preview/login-fix` via disk, cache its ETag, then HTTP 410 on `preview/login-fix`'s `.list`
             // (even with `If-None-Match` sent) leaves it and deletes `releases.channel`!
             server.has = mapOf("preview/login-fix.list" to "preview-2", "main.list" to 1)
             server.says = { null }
-            channelFile.writeText("preview/login-fix")
+            channelFile.writeText("preview/login-fix\npreview/login-fix\n\n")
             restart { File(runner.targetContext.noBackupFilesDir, "releases.looked").delete() }
             good("Two 0", 2)
             until("preview etag warmed") { DemoActivity.looks.isNotEmpty() }
@@ -1499,7 +1601,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             good("One 0", 1)
 
             server.has = mapOf("preview/login-fix.list" to "preview-2")
-            channelFile.writeText("preview/login-fix")
+            channelFile.writeText("preview/login-fix\npreview/login-fix\n\n")
             restartAndLook()
             until("the preview is here") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
             restart()
@@ -1517,65 +1619,6 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restartAndLook()
             until("the phone left the preview") { !channelFile.exists() }
             good("One 0", 1)
-        }
-    },
-
-    "updates: local group matches rule without leaving phone and rolls back if unshown" to {
-        good("One 0", 1)
-        DemoActivity.channel = "main"
-        val groupFile = File(runner.targetContext.noBackupFilesDir, "releases.group")
-        Folder(this, 5).use { server ->
-            server.has = mapOf("main.next" to 2, "main.list" to 1)
-            server.share = 100
-            server.rule = "group qa"
-            restart()
-            good("One 0", 1)
-            same("there is no update", looks(0))
-
-            // Invalid group name changes nothing.
-            hits("Bad group")
-            shows("no group")
-            same(false, groupFile.exists(), "invalid group must not write releases.group")
-
-            // Setting `"QA"` normalizes to `"qa"`, persists, matches `group qa` locally, and brings release 2.
-            Server.forget()
-            server.heads.clear()
-            hits("Group QA")
-            shows("group qa")
-            until("group rule brought release 2") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
-            same("qa", groupFile.readText())
-
-            // `group` NEVER leaves the phone in any HTTP request header, URL, or counts body.
-            for (head in server.heads) {
-                check("qa" !in head.lowercase() && "group" !in head.lowercase()) { "group leaked in HTTP: $head" }
-            }
-            val app = activity.engine.plugins!!.app
-            CountsCore.of(app).run {
-                drain()
-                sendDue(app.info, force = true)
-            }
-            for (body in server.countsBodies) {
-                check("group" !in body.lowercase() && "qa" !in body.lowercase()) { "group leaked in counts: $body" }
-            }
-
-            // Release 2 starts and keeps `qa` across restarts.
-            restart()
-            good("Two 0", 2)
-            hits("Group now")
-            shows("group qa")
-
-            // Release 4 crashes before first screen after calling `Updates.set_group("broken")`:
-            // phone rolls back to release 2 AND `releases.group` stays `"qa"` (never `"broken"`).
-            server.rule = ""
-            server.has = mapOf("main.list" to 4)
-            Server.forget()
-            hits("Check")
-            shows("ready urgent: ")
-            hits("Update")
-            good("Two 0", 2)
-            hits("Group now")
-            shows("group qa")
-            same("qa", groupFile.readText(), "unshown release must not overwrite releases.group")
         }
     },
 
@@ -1894,6 +1937,11 @@ private fun makeAirTestBmp(fill: Int): ByteArray {
 private class AirServer(private val world: World, @Volatile var number: Int) : AutoCloseable {
     private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val asked = CopyOnWriteArrayList<String>()
+    @Volatile var answersLooks = false
+    @Volatile var previewOpen = true
+    @Volatile var failLook = false
+    val joins = AtomicInteger()
+    val seen = CopyOnWriteArrayList<Boolean>()
     val heads = CopyOnWriteArrayList<String>()
     private val inFlight = AtomicInteger()
     val maxConcurrent = AtomicInteger()

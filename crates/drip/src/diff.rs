@@ -112,7 +112,7 @@ pub fn show(
         shown_any = true;
     }
 
-    if !shown_any && (!env.is_empty() || about.weight != Weight::Usual || !about.notes.is_empty()) {
+    if !shown_any && (!env.is_empty() || about.weight != Weight::Usual || !about.data.is_empty()) {
         out.push('\n');
         write_about(&mut out, about);
         write_env(&mut out, env);
@@ -337,8 +337,8 @@ fn write_about(out: &mut String, about: &About) {
         };
         let _ = writeln!(out, "  Weight: {word}");
     }
-    for (language, note) in &about.notes {
-        let _ = writeln!(out, "  Note ({language}): {note}");
+    if !about.data.is_empty() {
+        let _ = writeln!(out, "  Data: {}", about.data);
     }
 }
 

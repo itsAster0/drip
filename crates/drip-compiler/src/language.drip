@@ -1664,22 +1664,15 @@ pub enum Update {
   Nothing
   /// `done` goes from 0 to 1.
   Loading(done: num)
-  /// It's whole, and the next start of the app shows it. The weight is the highest of all releases that were skipped, and the note is
-  /// that of the newest, in the app's language, or "".
-  Ready(weight: UpdateWeight, note: text)
+  /// It's whole, and the next start of the app shows it. The weight is the highest of all releases that were skipped, and the newest release supplies the JSON data, or "".
+  Ready(weight: UpdateWeight, data: text)
   Failed(why: Error)
 }
-/// When the phone looks for updates. It can only look earlier and more often than by itself, never later or less.
-pub type UpdateSetup {
-  /// The first look waits for the first screen, but no longer than this. At most 3s
-  after: duration = 3s
-  /// The time between two looks while the app is open. From 1m to 30m
-  every: duration = 30m
-  /// Whether a ready update starts when the user comes back to the app. Not while a call waits, such as `Permission.open_settings()`.
-  /// All `state` begins anew then, also a form that was half full.
-  on_leave: bool = false
-  /// How long a new release waits for `Updates.ready()` after its first screen. From 1s to 30s
-  ready_wait: duration = 15s
+/// What came of asking for a channel.
+pub enum ChannelChoice {
+  Joined(channel: text, channels: [text])
+  Refused(channels: [text])
+  Failed(why: Error)
 }
 /// Updates over the air. The phone looks for them by itself, and the app shows what it wants of `Updates.state`.
 pub effect Updates {
@@ -1689,26 +1682,24 @@ pub effect Updates {
   /// Starts the ready update. `saved` stays, and `state` begins anew. It goes on only when nothing was started: no update is ready, or
   /// there is no space to save something first.
   restart() -> nil
-  /// Only the first call counts.
-  setup(how: UpdateSetup)
   /// Says that a new release finished its startup work and is ready to stay. Without a call to this, the first screen counts by itself.
   ready()
-  /// The channel that the user joined, such as "beta". `nil` is the one that the app was built for.
-  channel() -> text?
-  /// Asks for the releases of this channel too, from now on, and goes on when the phone keeps that. `nil` goes back to the app's own
-  /// channel. A phone never takes an older release, so who leaves keeps this one until a newer one is there for everybody.
-  /// A name that no channel can have, such as one with a space, changes nothing.
-  join(channel: text?) -> nil
-  /// The local group of this phone, such as "qa", or `nil` when none is set. Never leaves the phone.
-  group() -> text?
-  /// Sets a local group for this phone, such as "qa", or `nil` to clear it. Never leaves the phone; only rules on this phone read it.
-  /// Normalized to lowercase; a name that no group can have changes nothing.
-  set_group(name: text?) -> nil
+  /// Ask for a channel or give the server private data. With nil alone forget both.
+  join(channel: text? = nil, data: private text? = nil) -> ChannelChoice
   /// Something about `Updates.state` is new.
   on changed: Update
 }
+pub type RunningRelease {
+  number: int = 0
+  channel: text = "main"
+  channels: [text] = []
+  data: text = ""
+}
+effect ReleaseInfo { on current: RunningRelease }
+state updates_now = RunningRelease { }
 state updates_state: Update = .Nothing
 on Updates.changed { next => updates_state = next }
+on ReleaseInfo.current { current => updates_now = current }
 
 // Tests.
 

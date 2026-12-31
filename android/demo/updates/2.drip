@@ -2,6 +2,20 @@
 
 use stand_in
 
+use json
+
+type Details { new: text }
+state message = ""
+on Updates.changed { update =>
+  match update {
+    .Ready(_, data) => {
+      let details: Details = json.decode(data) else { return }
+      message = details.new
+    }
+    _ => { }
+  }
+}
+
 saved taps = 0
 saved kept = 0
 state session = 0
@@ -19,13 +33,9 @@ fn weight_name(w: UpdateWeight) -> text {
 }
 
 fn channel_now() -> text {
-  let joined = Updates.channel() else { return "on its own channel" }
+  let joined = Updates.now.channel
+  if joined == "main" { return "on its own channel" }
   return "on {joined}"
-}
-
-fn group_now() -> text {
-  let g = Updates.group() else { return "no group" }
-  return "group {g}"
 }
 
 screen Home() {
@@ -35,10 +45,14 @@ screen Home() {
     column(pad: .large, gap: 10) {
       text("Two {taps}", .title)
       text(received)
+      button("Read data") {
+        let details: Details = json.decode(Updates.now.data) else { return }
+        checked = "Running {details.new}"
+      }
       text("Session {session} {checked}")
       match Updates.state {
-        .Ready(w, note) => {
-          text("Ready {weight_name(w)}: {note}")
+        .Ready(w, _) => {
+          text("Ready {weight_name(w)}: {message}")
           button("Update") {
             restarting = true
             Updates.restart()
@@ -64,13 +78,12 @@ screen Home() {
           Updates.join(nil)
           checked = channel_now()
         }
-        button("Group now") { checked = group_now() }
       }
       button("Check") {
         let got = Updates.check()
         checked = match got {
           .Nothing => "nothing"
-          .Ready(w, note) => "ready {weight_name(w)}: {note}"
+          .Ready(w, _) => "ready {weight_name(w)}: {message}"
           _ => "other"
         }
       }

@@ -2073,7 +2073,7 @@ fn main() { go(Home()) }
 }
 
 #[test]
-fn weight_and_notes_through_cli_and_phone() {
+fn weight_and_data_through_cli_and_phone() {
     let project = Project::new("weights");
     let app = |label: &str| {
         format!(
@@ -2086,7 +2086,7 @@ fn weight_and_notes_through_cli_and_phone() {
     project.write("texts/hi.txt", "\"Hello\" = \"नमस्ते\"\n");
     project.release();
 
-    // Try with weight and notes writes nothing and prints them.
+    // Try with weight and data writes nothing and prints them.
     project.write("app.drip", &app("v2"));
     let before = project.files();
     let (ok, said) = project.drip(&[
@@ -2096,19 +2096,17 @@ fn weight_and_notes_through_cli_and_phone() {
         "--try",
         "--weight",
         "urgent",
-        "--note",
-        "Security fix",
-        "--note-in",
-        "hi",
-        "सुरक्षा सुधार",
+        "--data",
+        r#"{ "en": "Security fix", "hi": "सुरक्षा सुधार" }"#,
     ]);
     assert!(ok, "{said}");
     assert_eq!(project.files(), before);
     assert!(said.contains("Weight: Urgent"), "{said}");
-    assert!(said.contains("Note (en): Security fix"), "{said}");
-    assert!(said.contains("Note (hi): सुरक्षा सुधार"), "{said}");
+    assert!(
+        said.contains(r#"Data: {"en":"Security fix","hi":"सुरक्षा सुधार"}"#),
+        "{said}"
+    );
 
-    // Bad flags / unknown language / 301 Hindi chars are refused cleanly.
     let (ok, err) = project.drip(&[
         "release",
         "app.drip",
@@ -2121,23 +2119,21 @@ fn weight_and_notes_through_cli_and_phone() {
         "release",
         "app.drip",
         "AndroidManifest.xml",
-        "--note-in",
-        "fr",
-        "Bonjour",
+        "--data",
+        "{bad}",
     ]);
-    assert!(!ok && err.contains("no language `fr`"), "{err}");
-    let long_hindi = "क".repeat(301);
+    assert!(!ok && err.contains("line 1"), "{err}");
+    project.write("large.json", &format!(r#""{}""#, "क".repeat(1365)));
     let (ok, err) = project.drip(&[
         "release",
         "app.drip",
         "AndroidManifest.xml",
-        "--note-in",
-        "hi",
-        &long_hindi,
+        "--data",
+        "large.json",
     ]);
-    assert!(!ok && err.contains("301 characters"), "{err}");
+    assert!(!ok && err.contains("4096"), "{err}");
 
-    // Real release 2 (Urgent) -> release 3 (Important) -> release 4 (Usual with newest note).
+    // Real release 2 (Urgent) -> release 3 (Important) -> release 4 (Usual with newest data).
     let (ok, said) = project.drip(&[
         "release",
         "app.drip",
@@ -2145,11 +2141,8 @@ fn weight_and_notes_through_cli_and_phone() {
         "--yes",
         "--weight",
         "urgent",
-        "--note",
-        "Security fix",
-        "--note-in",
-        "hi",
-        "सुरक्षा सुधार",
+        "--data",
+        r#"{ "en": "Security fix", "hi": "सुरक्षा सुधार" }"#,
     ]);
     assert!(ok, "{said}");
     project.write("app.drip", &app("v3"));
@@ -2160,8 +2153,8 @@ fn weight_and_notes_through_cli_and_phone() {
         "--yes",
         "--weight",
         "important",
-        "--note",
-        "Better screen",
+        "--data",
+        r#"{"new":"Better screen"}"#,
     ]);
     assert!(ok, "{said}");
     project.write("app.drip", &app("v4"));
@@ -2170,20 +2163,19 @@ fn weight_and_notes_through_cli_and_phone() {
         "app.drip",
         "AndroidManifest.xml",
         "--yes",
-        "--note",
-        "Small fix",
+        "--data",
+        r#"{"new":"Small fix"}"#,
     ]);
     assert!(ok, "{said}");
 
-    // A phone on build 1 (release 1) jumping directly to release 4 sees Urgent + newest note.
+    // A phone on build 1 (release 1) jumping directly to release 4 sees Urgent + newest data.
     let (mut phone, running) = project.phone("p1", 1);
     assert!(running.is_none());
     assert_eq!(project.look(&mut phone), Ok(Next::Ready));
     let ready = phone.ready().unwrap();
     assert_eq!(ready.number, 4);
     assert_eq!(ready.weight, drip_engine::release::Weight::Urgent);
-    assert_eq!(ready.notes.get("en").map(String::as_str), Some("Small fix"));
-    assert_eq!(ready.notes.get("hi"), None);
+    assert_eq!(ready.data, r#"{"new":"Small fix"}"#);
     // Looking again while waiting still says Ready.
     assert_eq!(project.look(&mut phone), Ok(Next::Ready));
     assert_eq!(phone.ready(), Some(ready));
@@ -2200,9 +2192,9 @@ fn refresh() {
   seen = match got {
     .Nothing => "nothing"
     .Loading(done) => "loading {done}"
-    .Ready(.Urgent, note) => "urgent: {note}"
-    .Ready(.Important, note) => "important: {note}"
-    .Ready(.Usual, note) => "usual: {note}"
+    .Ready(.Urgent, data) => "urgent: {data}"
+    .Ready(.Important, data) => "important: {data}"
+    .Ready(.Usual, data) => "usual: {data}"
     .Failed(why) => "failed: {why.message}"
     _ => "other"
   }
@@ -2213,12 +2205,12 @@ screen Home() {
     match Updates.state {
       .Nothing => text("up to date")
       .Loading(done) => text("downloading {round(done * 100)}%")
-      .Ready(.Urgent, note) => {
-        text("Required: {note}")
+      .Ready(.Urgent, data) => {
+        text("Required: {data}")
         button("Update now") { Updates.restart() }
       }
-      .Ready(.Important, note) => {
-        text("Ready: {note}")
+      .Ready(.Important, data) => {
+        text("Ready: {data}")
         button("Restart") { Updates.restart() }
       }
       .Ready(.Usual, _) => text("quiet")
@@ -2230,48 +2222,28 @@ screen Home() {
 }
 
 fn main() {
-  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true, ready_wait: 5s })
   open(Home())
   Updates.ready()
 }
 
-test "default check answers nothing and setup counts" {
-  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true, ready_wait: 5s })
+test "default check answers nothing and ready counts" {
+  check(Updates.now.data == "")
   Updates.ready()
-  check(calls(Updates.setup) == 1 && calls(Updates.ready) == 1)
+  check(calls(Updates.ready) == 1)
   refresh()
   check(seen == "nothing")
 }
 
-test "who joins a channel stays in it" {
-  earlier {
-    check(Updates.channel() == nil)
-    Updates.join("beta")
-  }
-  check(Updates.channel() == "beta")
-  Updates.join("preview/login-fix")
-  check(Updates.channel() == "preview/login-fix")
-  Updates.join("preview/../bad")
-  check(Updates.channel() == "preview/login-fix")
-  Updates.join(nil)
-  check(Updates.channel() == nil && calls(Updates.join) == 3)
-  answer(Updates.channel, "nightly")
-  check(Updates.channel() == "nightly")
-}
-
-test "local group stays across starts and ignores bad names" {
-  earlier {
-    check(Updates.group() == nil)
-    Updates.set_group("QA")
-  }
-  check(Updates.group() == "qa")
-  Updates.set_group("Not a group")
-  Updates.set_group("a/b")
-  check(Updates.group() == "qa")
-  Updates.set_group(nil)
-  check(Updates.group() == nil && calls(Updates.set_group) == 3)
-  answer(Updates.group, "staff")
-  check(Updates.group() == "staff")
+test "a test can set the running release and answer joins" {
+  Updates.now = RunningRelease { number: 8, data: "42" }
+  check(Updates.now.number == 8 && Updates.now.data == "42")
+  check(Updates.join("beta") == .Joined("beta", []))
+  check(Updates.join(data: "key") == .Joined("beta", []))
+  check(Updates.join(nil) == .Joined("main", []))
+  answer(Updates.join, .Refused(["main"]))
+  check(Updates.join("pro", data: "key") == .Refused(["main"]))
+  answer(Updates.join, .Failed(.Offline))
+  check(Updates.join("pro") == .Failed(.Offline))
 }
 
 test "answered check and changed events drive the screen" {
@@ -2430,8 +2402,8 @@ fn a_phone_goes_back_and_forth_with_its_values() {
         "app.drip",
         "AndroidManifest.xml",
         "--yes",
-        "--note",
-        "Colours",
+        "--data",
+        r#"{"new":"Colours"}"#,
     ]);
     assert!(good, "{text}");
     assert_eq!(project.starts(1), (1, "old, Ann 1999, 1, 2".into()));
@@ -2451,7 +2423,7 @@ fn a_phone_goes_back_and_forth_with_its_values() {
     for says in [
         "Release 3, version 1.2, brings back release 1, version 1.0, of 20",
         "\nNow it's release 2, version 1.1, of 20",
-        " UTC: Colours\n",
+        " UTC: {\"new\":\"Colours\"}\n",
         "Files that are as they were then: app.drip\nOver the air to build 1: 1 file, ",
         "  `app.courses` has `Course.colour` since release 2. That is lost once the app changes the value\n",
         "  `app.me` begins with its first value where release 2 saved it, because that is without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then\n",
@@ -3851,8 +3823,8 @@ fn release_diff_shows_sources_sizes_features_and_saved_changes() {
         "--diff",
         "--weight",
         "important",
-        "--note",
-        "Adds helper",
+        "--data",
+        r#"{"new":"Adds helper"}"#,
     ]);
     assert!(ok, "{out}");
     assert_eq!(p.files(), before, "--diff must not modify files");
@@ -3870,7 +3842,7 @@ fn release_diff_shows_sources_sizes_features_and_saved_changes() {
     assert!(out.contains("  - saved: app.old_flag (bool)"), "{out}");
     assert!(out.contains("  + gone: app.old_flag"), "{out}");
     assert!(out.contains("  Weight: important"), "{out}");
-    assert!(out.contains("  Note (en): Adds helper"), "{out}");
+    assert!(out.contains("  Data: {\"new\":\"Adds helper\"}"), "{out}");
     assert!(out.contains("  ~ env: API_KEY (changed)"), "{out}");
     assert!(!out.contains("first-top-secret-999"), "{out}");
     assert!(!out.contains("second-top-secret-888"), "{out}");
@@ -3909,8 +3881,8 @@ fn rollback_to_app_checks_saved_writes_back_to_app_and_diff_works() {
         "app.drip",
         "AndroidManifest.xml",
         "--yes",
-        "--note",
-        "Colours",
+        "--data",
+        r#"{"new":"Colours"}"#,
     ]);
     assert!(good, "{text}");
     assert_eq!(project.starts(1), (1, "old, Ann 1999, 1, 2".into()));
@@ -3935,12 +3907,13 @@ fn rollback_to_app_checks_saved_writes_back_to_app_and_diff_works() {
         "{tried}"
     );
 
-    // Real `--to-app` with `--note`: writes `back to app`, copies `.lines`, keeps list < 1 KB.
-    let (good, text) = project.rollback(&["--to-app", "--yes", "--note", "Back to app"]);
+    // Real `--to-app` with `--data`: writes `back to app`, copies `.lines`, keeps list < 1 KB.
+    let (good, text) =
+        project.rollback(&["--to-app", "--yes", "--data", r#"{"new":"Back to app"}"#]);
     assert!(good, "{text}");
     for says in [
         "Release 3, version 1.2, brings back the release inside each app\n",
-        "Note (en): Back to app\n",
+        "Data: {\"new\":\"Back to app\"}\n",
         "Over the air to build 1: back to the app, no download\n",
         "`app.courses` has `Course.colour` since release 2",
         "`app.me` begins with its first value where release 2 saved it",

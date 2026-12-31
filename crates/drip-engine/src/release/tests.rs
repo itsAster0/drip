@@ -2336,7 +2336,7 @@ fn a_refresh_or_rollback_cannot_retry_a_failure_but_repairs_can() {
         assert_eq!(phone.undone(), vec![4]);
         let mut again = refreshed(&broken, 5, 2000);
         again.list.important_at = 5;
-        again.list.notes.insert("en".into(), "Again".into());
+        again.list.data = "42".into();
         assert_eq!(phone.offer(&signed(&again.list)), Err(Error::Failed));
         for repair in ["hosts", "saved"] {
             let mut fixed = again.clone();
@@ -2515,6 +2515,7 @@ fn a_refresh_of_the_bundled_module_survives_a_restart_without_a_download() {
     let mut next = release(4, &["inside"]);
     next.list.features.clear();
     next.list.permissions.clear();
+    next.list.data = "42".into();
     let (mut phone, _) = run(&disk);
     assert_eq!(download(&mut phone, &next), Ok(0));
     assert_eq!(phone.ready(), None);

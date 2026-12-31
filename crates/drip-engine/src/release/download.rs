@@ -779,16 +779,13 @@ mod tests {
     }
 
     #[test]
-    fn looking_again_while_waiting_says_ready_with_weight_and_note() {
+    fn looking_again_while_waiting_says_ready_with_weight_and_data() {
         let disk = Pretend::new(1);
         let mut server = Server::default();
         let mut six = release(6, &["six"]);
         six.list.important_at = 5;
         six.list.urgent_at = 4;
-        six.list.notes.insert("en".into(), "Fixes sign-in".into());
-        six.list
-            .notes
-            .insert("hi".into(), "साइन-इन ठीक किया".into());
+        six.list.data = "42".into();
         server.put(&six);
 
         // Phone runs release 3 (from `sample()`). Skipping 4 (Urgent) and 5 (Important) yields Urgent.
@@ -798,14 +795,7 @@ mod tests {
         let ready = releases.ready().unwrap();
         assert_eq!(ready.number, 6);
         assert_eq!(ready.weight, super::super::Weight::Urgent);
-        assert_eq!(
-            ready.notes.get("en").map(String::as_str),
-            Some("Fixes sign-in")
-        );
-        assert_eq!(
-            ready.notes.get("hi").map(String::as_str),
-            Some("साइन-इन ठीक किया")
-        );
+        assert_eq!(ready.data, "42");
 
         // Looking again while release 6 waits still reports Ready with 0 file requests.
         let asked_before = server.asked.len();
@@ -1127,7 +1117,6 @@ mod tests {
             cpu: "arm64".into(),
             maker: "Acme".into(),
             model: "Pixel 8".into(),
-            group: "qa".into(),
         };
         for (line_no, raw) in table.lines().enumerate() {
             let line = raw.trim();
@@ -1181,7 +1170,6 @@ mod tests {
                     cpu: parts[2].into(),
                     maker: parts[3].into(),
                     model: parts[4].into(),
-                    group: parts.get(5).copied().unwrap_or("").into(),
                 };
                 let rule = current.as_ref().unwrap();
                 let expected = want == "yes";
@@ -1933,28 +1921,5 @@ mod tests {
             own_preview,
             vec![(format!("preview/preview/foo/{short}/0.list"), false, false)]
         );
-    }
-
-    #[test]
-    fn local_group_matches_rule_on_main_and_joined_channel() {
-        let (mut server, mut releases) = with_channels(Some("beta"), b"x");
-        let four = release(4, &["four"]);
-        let five = release(5, &["five"]);
-        server.give("main", &four, None);
-        server.give_for(
-            "beta",
-            &five,
-            Some(100),
-            &super::super::Rule::parse("group qa").unwrap(),
-        );
-
-        // Without group: phone skips five on beta.next and gets four from main.list.
-        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
-        assert_eq!(ready(&releases), Some(4));
-
-        // With group = "qa": phone matches beta.next and gets five.
-        server.channels.as_mut().unwrap().facts.group = "qa".into();
-        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
-        assert_eq!(ready(&releases), Some(5));
     }
 }

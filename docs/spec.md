@@ -1051,7 +1051,8 @@ account.balance = left                   // warning: worked out before the pause
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
 - The language brings `App`, `Clock`, `Random`, [`Memory` and `Saved`](settings.md), `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user),
-  `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs), and [`Updates`](release.md#updates-from-a-script). `Http`, `Camera` and
+  `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs), and [`Updates`](release.md#updates-from-a-script). `Updates.now` holds the running release number, channel, available channels and data. `Updates.state` describes the next update. `on Updates.changed` receives changes, including `.Ready(weight, data)`. Both data fields are text, empty when absent.
+  `Updates.join(channel, data: key)` takes optional channel and private text and returns `.Joined(channel, channels)`, `.Refused(channels)` or `.Failed(why)`. The other calls are `check`, `restart` and `ready`. Put timing in `settings updates` in `app.drip`. `Http`, `Camera` and
   the rest come from [plugins](#plugins).
 
 ## Plugins

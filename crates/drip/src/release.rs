@@ -27,7 +27,7 @@ use drip_compiler::core_tree::Call;
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
 use drip_compiler::native::{done, phones};
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id, opens};
-use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_prefixes, place, saved, show_place};
+use drip_compiler::{AssetKind, Spot, build_for_prefixes, place, saved, show_place};
 use drip_engine::release::{
     AirAsset, Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, is_slug, lacks,
     list_path, packed_file_path, sha256,
@@ -102,19 +102,11 @@ pub struct Asked {
 
 impl Asked {
     pub fn new(doing: &cli::Doing, about: cli::About, rollout: Rollout) -> Result<Asked> {
-        let mut all = About {
+        let all = About {
             weight: about.weight.map_or(Default::default(), Into::into),
+            data: data::read(about.data)?,
             ..About::default()
         };
-        let own = about.note.into_iter().map(|it| (ORIGINAL.to_string(), it));
-        let mut others = about.note_in.into_iter();
-        let others = iter::from_fn(|| Some((others.next()?, others.next()?)));
-        for (lang, note) in own.chain(others) {
-            if all.notes.contains_key(&lang) {
-                return Err(one(format!("There are two notes for `{lang}`")));
-            }
-            all.notes.insert(lang, note);
-        }
         Ok(Asked {
             tries: doing.tries,
             about: all,
@@ -181,17 +173,7 @@ pub fn command(it: cli::Release) -> bool {
     good
 }
 
-/// A note is only for a language that the app has. `texts` are those that it's translated to.
-pub fn has_languages<'a>(about: &About, texts: impl Iterator<Item = &'a str>) -> Result<()> {
-    let known: Vec<&str> = iter::once(ORIGINAL).chain(texts).collect();
-    match about.notes.keys().find(|it| !known.contains(&it.as_str())) {
-        Some(lang) => Err(one(format!(
-            "The app has no language `{lang}`, only {}",
-            known.join(", ")
-        ))),
-        None => Ok(()),
-    }
-}
+pub mod data;
 
 /// In seconds since 1970.
 pub fn now() -> u64 {
@@ -230,7 +212,6 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
     };
-    has_languages(&asked.about, app.texts.iter().map(|it| it.name.as_str()))?;
     // Check with environment inputs; promote W09 when asked, and track optional omissions.
     let (typed, check_errors) = app.check_with(Mode::Build, asked.deny_missing);
     let mut missing_optional = vec![];
@@ -712,6 +693,7 @@ fn make_refresh(file: &str, manifest_path: &Path, asked: &Asked) -> Result<Strin
         &kept.sent,
         &kept.history,
         made_at,
+        &asked.about.data,
         module,
     )?;
     let air: Vec<&Release> = refreshed

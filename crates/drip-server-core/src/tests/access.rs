@@ -518,7 +518,6 @@ fn the_rule_in_the_phone_file_matches_the_shared_examples() {
                 cpu: fields[2].into(),
                 maker: fields[3].into(),
                 model: fields[4].into(),
-                group: fields.get(5).copied().unwrap_or("").into(),
             };
             assert_eq!(rule.fits(&facts), want == "yes", "{line}");
             checked += 1;

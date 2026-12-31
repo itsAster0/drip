@@ -1,5 +1,19 @@
 // Release 1 of the app in the tests for updates.
 
+use json
+
+type Details { new: text }
+state message = ""
+on Updates.changed { update =>
+  match update {
+    .Ready(_, data) => {
+      let details: Details = json.decode(data) else { return }
+      message = details.new
+    }
+    _ => { }
+  }
+}
+
 saved taps = 0
 state session = 0
 state restarting = false
@@ -19,7 +33,7 @@ fn show_update(u: Update) -> text {
   match u {
     .Nothing => "nothing"
     .Loading(done) => "loading {round(done * 100)}"
-    .Ready(w, note) => "ready {weight_name(w)}: {note}"
+    .Ready(w, _) => "ready {weight_name(w)}: {message}"
     .Failed(why) => match why {
       .Offline => "offline"
       .TimedOut => "timedout"
@@ -33,13 +47,9 @@ fn show_update(u: Update) -> text {
 }
 
 fn channel_now() -> text {
-  let joined = Updates.channel() else { return "on its own channel" }
+  let joined = Updates.now.channel
+  if joined == "main" { return "on its own channel" }
   return "on {joined}"
-}
-
-fn group_now() -> text {
-  let g = Updates.group() else { return "no group" }
-  return "group {g}"
 }
 
 /// It's gone as soon as the loading screen is there.
@@ -47,8 +57,8 @@ view Bar() {
   match Updates.state {
     .Nothing => text("Up to date")
     .Loading(done) => text("Loading {round(done * 100)}%")
-    .Ready(w, note) => {
-      text("Ready {weight_name(w)}: {note}")
+    .Ready(w, _) => {
+      text("Ready {weight_name(w)}: {message}")
       button("Update") {
         restarting = true
         Updates.restart()
@@ -80,10 +90,6 @@ screen Home() {
           n += 1
         }
         checked = "loop {n}"
-      }
-      button("Leave") {
-        Updates.setup(UpdateSetup { after: 0ms, every: 1m, on_leave: true })
-        checked = "leave on"
       }
       row(gap: 10) {
         button("Which") { checked = channel_now() }
@@ -119,17 +125,6 @@ screen Home() {
           Updates.join("preview/a%20b")
           checked = channel_now()
         }
-      }
-      row(gap: 10) {
-        button("Group QA") {
-          Updates.set_group("QA")
-          checked = group_now()
-        }
-        button("Bad group") {
-          Updates.set_group("a/b")
-          checked = group_now()
-        }
-        button("Group now") { checked = group_now() }
       }
       button("Settings") {
         Permission.open_settings()

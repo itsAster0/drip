@@ -164,6 +164,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         this.updates = updates
         server = updates?.server?.also {
             it.hears = ::tellUpdate
+            it.current = ::tellCurrent
             it.onLooked = { published ->
                 plugins?.app?.let { a -> if (a.hasObservers) a.syncNow(currentInfo(published)) }
             }
@@ -449,9 +450,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 }
                 val number = bytes.getLong()
                 val madeFor = bytes.text()
+                val data = bytes.text()
                 val isNew = bytes.get().toInt() == 1
                 val undone = List(bytes.getInt()) { bytes.getLong() }
+                releaseData = data
                 release = Release(number, madeFor, isNew, undone).also { if (!it.isNew) server?.settles() }
+                tellCurrent()
                 if (phone !== nobody && plugins?.app?.hasObservers == true) notifyStart()
             }
             7 -> drawn {
@@ -515,6 +519,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 airAssets = loader
                 Pictures.air = loader
             }
+            17 -> server?.setup(bytes.getInt().toLong(), bytes.getInt().toLong(), bytes.get().toInt() == 1)
             16 -> {
                 val count = bytes.getInt()
                 val keep = HashSet<String>(count)
@@ -625,10 +630,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         languages?.asked(effect, inputs)?.let {
             phone.mirrored(languages.mirrored)
             answer(call, listOf(it))
-            // The note may be there in this one too, and update rules read the app's language locally.
+            // Update rules read the app's language locally.
             if (effect == "Phone.language") {
                 updates?.language = languages.current
-                server?.waits?.let(::tellUpdate)
             }
             return
         }
@@ -640,30 +644,28 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Bugs.found" -> {}
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
             "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
-            "Updates.setup" -> (inputs[0] as Record).fields.let { fields ->
-                server?.setup(fields[0] as Long, fields[1] as Long, fields[2] as Boolean)
-            }
-            "Updates.channel" -> answer(call, listOf(server?.joined))
             "Updates.join" -> {
-                server?.join(inputs[0] as String?, goesBack)
-                answer(call, listOf())
-            }
-            "Updates.group" -> answer(call, listOf(server?.group))
-            "Updates.set_group" -> {
-                server?.setGroup(inputs[0] as String?, goesBack)
-                answer(call, listOf())
+                val target = server
+                if (target == null) answer(call, listOf(2L, "", emptyList<String>(), 0L, null))
+                else target.join(inputs[0] as String?, inputs[1] as String?) { answer(call, it) }
             }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
     }
 
+    private var releaseData = ""
+    private fun tellCurrent() {
+        val now = Record(listOf(release?.number ?: 0L, updates?.channels?.asks ?: "main", updates?.channels?.choice?.allowed.orEmpty(), releaseData))
+        happened("ReleaseInfo.current", listOf(now))
+    }
+
     private fun tellUpdate(state: UpdateState) = happened("Updates.changed", slots(state))
 
-    /** As `Update` in the file of the language: which case, `done`, the number of the weight or of the error, the note or what went wrong, and no own message. */
+    /** As `Update` in the file of the language: which case, `done`, the number of the weight or of the error, the data or what went wrong, and no own message. */
     private fun slots(state: UpdateState): List<Any?> = when (state) {
         UpdateState.Nothing -> listOf(0L, 0.0, 0L, "", null)
         is UpdateState.Loading -> listOf(1L, state.done, 0L, "", null)
-        is UpdateState.Ready -> listOf(2L, 0.0, state.weight.toLong(), languages?.note(state.notes) ?: "", null)
+        is UpdateState.Ready -> listOf(2L, 0.0, state.weight.toLong(), state.data, null)
         is UpdateState.Failed -> listOf(3L, 0.0, state.kind.toLong(), state.message, null)
     }
 

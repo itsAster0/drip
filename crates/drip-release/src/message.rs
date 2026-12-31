@@ -11,8 +11,8 @@ impl fmt::Display for Plan {
         let nothing = |group: &Group| group.way == Way::Nothing;
         if self.store.is_none() && self.groups.iter().all(nothing) {
             writeln!(f, "Nothing has changed since the last release")?;
-            if self.about.weight != Weight::Usual || !self.about.notes.is_empty() {
-                writeln!(f, "So nothing goes out with this weight or note")?;
+            if self.about.weight != Weight::Usual || !self.about.data.is_empty() {
+                writeln!(f, "So nothing goes out with this weight or data")?;
             }
             if self.newer_engine {
                 writeln!(f, "A new app for the store would bring the newer engine")?;
@@ -96,8 +96,10 @@ impl fmt::Display for About {
         if self.weight != Weight::Usual {
             writeln!(f, "Weight: {:?}", self.weight)?;
         }
-        let mut notes = self.notes.iter();
-        notes.try_for_each(|(lang, note)| writeln!(f, "Note ({lang}): {note}"))
+        if !self.data.is_empty() {
+            writeln!(f, "Data: {}", self.data)?;
+        }
+        Ok(())
     }
 }
 

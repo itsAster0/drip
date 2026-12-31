@@ -109,14 +109,13 @@ fn a_way_back_can_say_only_what_it_is_for() {
     let good = way_back(&five, Some(&four)).list;
     assert_eq!(List::decode(&good.encode().unwrap()), Ok(good.clone()));
     type Change = fn(&mut List);
-    let bad: [Change; 8] = [
+    let bad: [Change; 7] = [
         |it| it.number = 6,
         |it| it.way_back = Some(WayBack { from: 5, to: 5 }),
         |it| it.way_back = Some(WayBack { from: 5, to: 0 }),
         |it| it.way_back = Some(WayBack { from: 0, to: 4 }),
         |it| it.to_app = true,
         |it| it.important_at = 5,
-        |it| _ = it.notes.insert("en".into(), "Back".into()),
         |it| it.preview = Some("Not a name".into()),
     ];
     for (at, change) in bad.into_iter().enumerate() {

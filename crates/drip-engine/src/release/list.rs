@@ -12,19 +12,14 @@ use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name, is_slug};
 
 const START: &[u8; 4] = b"DREL";
 /// Goes up only when older apps must not follow a list any more.
-const VERSION: u32 = 7;
-/// The one before, which still said of each feature how it looked as a hash. No app and no release follows it, but the tools compare what
-/// it saved, so that nobody loses that with a new app.
-const BEFORE: u32 = 2;
+const VERSION: u32 = 8;
 /// The signature was right, so it isn't damaged.
 const NEWER: &str = "it's for a newer app, which only the store has";
 const OLDER: &str = "it's from an older Drip, which this one doesn't read any more";
 /// How many types may be inside each other. Reading them uses the stack.
 const DEPTH: usize = 16;
-/// The most characters in a note.
-pub const MAX_NOTE_CHARS: usize = 300;
-/// No character has more than 4 bytes.
-const MAX_NOTE_BYTES: usize = MAX_NOTE_CHARS * 4;
+/// Maximum size of the developer's JSON in bytes.
+pub const MAX_DATA_BYTES: usize = 4096;
 
 /// How much a release matters. It only tells the script, which shows it to the user.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -65,8 +60,8 @@ pub struct List {
     pub important_at: u64,
     /// The same for `Urgent` alone.
     pub urgent_at: u64,
-    /// By language. Nobody has to write one.
-    pub notes: BTreeMap<String, String>,
+    /// Developer data. Empty when absent. Readers cannot assume valid JSON.
+    pub data: String,
     /// Whether this release runs the module inside the app build instead of downloaded files.
     pub to_app: bool,
     /// Pictures shipped over the air on demand, by their asset path (`pictures/...`).
@@ -302,6 +297,16 @@ impl List {
         super::sha256(&can.bytes).to_string()[..16].into()
     }
 
+    /// A single line for display, even when a signer sent something other than JSON.
+    pub fn short_data(&self) -> String {
+        let mut chars = self.data.chars().filter(|c| !c.is_control());
+        let mut shown: String = chars.by_ref().take(120).collect();
+        if chars.next().is_some() {
+            shown.push('…');
+        }
+        shown
+    }
+
     /// The name of what will run in a build with this list inside, whatever the number, date and words are. A build lists all its capabilities, while a release lists
     /// only those it uses. Both have the same modules and rules for saved values.
     pub fn code(&self, inside: &List) -> Name {
@@ -313,7 +318,7 @@ impl List {
         list.urgent_at = 0;
         list.way_back = None;
         list.preview = None;
-        list.notes.clear();
+        list.data.clear();
         list.features.clear();
         list.permissions.clear();
         list.types.retain(|name, _| names.contains(name));
@@ -376,10 +381,7 @@ impl List {
         });
         out.bytes.extend(self.important_at.to_le_bytes());
         out.bytes.extend(self.urgent_at.to_le_bytes());
-        out.list(&self.notes, |out, (lang, note)| {
-            out.text(lang);
-            out.note(note);
-        });
+        out.data(&self.data);
         out.bytes.push(self.to_app.into());
         out.list(&self.air_assets, |out, (path, asset)| {
             out.text(path);
@@ -418,10 +420,8 @@ impl List {
         if r.take()? != *START {
             return Err("this isn't a list");
         }
-        let mut older = false;
         match u32::from_le_bytes(r.take()?) {
             VERSION => {}
-            BEFORE if tools => older = true,
             ..VERSION => return Err(OLDER),
             _ => return Err(NEWER),
         }
@@ -436,13 +436,7 @@ impl List {
                 public: r.short()?.into(),
             },
             types: r.sorted(|r| Ok((r.text()?, r.shape()?)))?,
-            features: r.sorted(|r| {
-                if older {
-                    r.older_feature()
-                } else {
-                    r.feature()
-                }
-            })?,
+            features: r.sorted(Reader::feature)?,
             saved: r.sorted(|r| Ok((r.text()?, r.ty(DEPTH)?)))?,
             gone: r.sorted(|r| Ok((r.text()?, ())))?.into_keys().collect(),
             hosts: r.sorted(|r| Ok((r.host()?, ())))?.into_keys().collect(),
@@ -450,28 +444,16 @@ impl List {
             files: r.list(Reader::file)?,
             important_at: u64::from_le_bytes(r.take()?),
             urgent_at: u64::from_le_bytes(r.take()?),
-            notes: r.sorted(|r| Ok((r.text()?, r.note()?)))?,
-            to_app: if older {
-                false
-            } else {
-                match r.take()? {
-                    [0] => false,
-                    [1] => true,
-                    _ => return Err("a yes or no is neither"),
-                }
+            data: r.data()?,
+            to_app: match r.take()? {
+                [0] => false,
+                [1] => true,
+                _ => return Err("a yes or no is neither"),
             },
-            air_assets: if older {
-                BTreeMap::new()
-            } else {
-                r.sorted(Reader::air_asset)?
-            },
-            way_back: if older { None } else { r.way_back()? },
-            preview: if older { None } else { r.preview()? },
-            restore: if older {
-                BTreeMap::new()
-            } else {
-                r.sorted(Reader::bad)?
-            },
+            air_assets: r.sorted(Reader::air_asset)?,
+            way_back: r.way_back()?,
+            preview: r.preview()?,
+            restore: r.sorted(Reader::bad)?,
             exports: if tools {
                 drip_code::exports::decode(r.0)?
             } else {
@@ -509,8 +491,8 @@ impl List {
                 return Err("a way back doesn't say whose code it brings");
             }
             // It only repairs, so it asks for nobody's attention.
-            if list.important_at != 0 || !list.notes.is_empty() {
-                return Err("a way back can't have weights or notes");
+            if list.important_at != 0 {
+                return Err("a way back can't have weights");
             }
             // It was signed before anybody knew what is wrong.
             if !list.restore.is_empty() {
@@ -577,7 +559,7 @@ impl Writer {
     }
 
     /// One that is too long gets a length that nobody reads.
-    fn note(&mut self, text: &str) {
+    fn data(&mut self, text: &str) {
         let length = u16::try_from(text.len()).unwrap_or(u16::MAX);
         self.bytes.extend(length.to_le_bytes());
         self.bytes.extend(text.as_bytes());
@@ -705,20 +687,14 @@ impl<'a> Reader<'a> {
         Ok(text.into())
     }
 
-    fn note(&mut self) -> Read<String> {
+    fn data(&mut self) -> Read<String> {
         let length = usize::from(u16::from_le_bytes(self.take()?));
-        if length == 0 || length > MAX_NOTE_BYTES {
-            return Err("a note is empty or too long");
+        if length > MAX_DATA_BYTES {
+            return Err("release data exceeds 4096 bytes");
         }
         let (bytes, rest) = self.0.split_at_checked(length).ok_or("it ends too early")?;
         self.0 = rest;
-        let text = str::from_utf8(bytes).map_err(|_| "a note isn't UTF-8")?;
-        if text.contains(char::is_control) {
-            return Err("a note has a character that can't be seen");
-        }
-        if text.chars().count() > MAX_NOTE_CHARS {
-            return Err("a note has more than 300 characters");
-        }
+        let text = str::from_utf8(bytes).map_err(|_| "release data isn't UTF-8")?;
         Ok(text.into())
     }
 
@@ -782,25 +758,6 @@ impl<'a> Reader<'a> {
             Look::empty()
         };
         Ok((Feature { kind, name }, look))
-    }
-
-    fn older_feature(&mut self) -> Read<(Feature, Look)> {
-        let [kind] = *self.0.first_chunk().ok_or("it ends too early")?;
-        let own = (6..=8).contains(&kind);
-        let feature = if own {
-            self.0 = &self.0[1..];
-            let name = format!("{kind} {}", self.text()?);
-            Feature {
-                kind: Kind::Engine,
-                name,
-            }
-        } else {
-            let (kind, name) = self.kind_and_name()?;
-            Feature { kind, name }
-        };
-        let look = self.look()?;
-        self.take::<8>()?;
-        Ok((feature, look))
     }
 
     fn file(&mut self) -> Read<File> {
@@ -1049,10 +1006,10 @@ mod tests {
             preview: Some("p".into()),
             restore: BTreeMap::from([("s".into(), (5, 6))]),
             exports: vec![],
-            notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
+            data: "42".into(),
         };
         let bytes: &[&[u8]] = &[
-            b"DREL\x07\0\0\0",
+            b"DREL\x08\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
@@ -1066,7 +1023,7 @@ mod tests {
             &[9; 32],
             b"\x02\x01\0\0",
             b"\x06\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0",
-            b"\x02\0\0\0\x02en\x02\0Hi\x02hi\x03\0\xe0\xa4\xa8",
+            b"\x02\x0042",
             b"\0",
             b"\x01\0\0\0\x0fpictures/a.webp",
             &[7; 32],
@@ -1125,7 +1082,7 @@ mod tests {
             app: "another".into(),
             number: 9,
             important_at: 9,
-            notes: BTreeMap::from([("en".into(), "Hi".into())]),
+            data: "42".into(),
             ..sample()
         };
         assert_eq!(other.short_name(), name);
@@ -1186,7 +1143,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_count_letters_and_weights_cover_skipped_releases() {
+    fn data_counts_bytes_and_weights_cover_skipped_releases() {
         let mut list = sample();
         list.number = 6;
         list.important_at = 5;
@@ -1195,44 +1152,22 @@ mod tests {
         assert_eq!(list.weight_since(4), Weight::Important);
         assert_eq!(list.weight_since(5), Weight::Usual);
 
-        // 300 Hindi characters (~900 UTF-8 bytes) fit; 301 do not.
-        let hindi_300: String = "क".repeat(MAX_NOTE_CHARS);
-        assert_eq!(hindi_300.len(), 900);
-        list.notes.insert("hi".into(), hindi_300.clone());
-        list.notes.insert("en".into(), "Fixes".into());
-        let bytes = list.encode().unwrap();
-        let read = List::decode(&bytes).unwrap();
-        assert_eq!(read, list);
-
-        // 300 4-byte characters (1200 bytes) fit; 301 characters are refused.
-        let mut emoji_ok = list.clone();
-        emoji_ok
-            .notes
-            .insert("en".into(), "🎉".repeat(MAX_NOTE_CHARS));
-        assert!(emoji_ok.encode().is_ok());
-
-        let mut too_many_chars = list.clone();
-        too_many_chars
-            .notes
-            .insert("en".into(), "a".repeat(MAX_NOTE_CHARS + 1));
-        assert_eq!(
-            too_many_chars.encode(),
-            Err("a note has more than 300 characters")
-        );
-
-        let mut too_many_hindi = list.clone();
-        too_many_hindi
-            .notes
-            .insert("hi".into(), "क".repeat(MAX_NOTE_CHARS + 1));
-        assert_eq!(
-            too_many_hindi.encode(),
-            Err("a note has more than 300 characters")
-        );
-
-        // Longer than its length can say.
-        let mut far_too_long = list.clone();
-        (far_too_long.notes).insert("en".into(), "a".repeat((1 << 16) + 5));
-        assert_eq!(far_too_long.encode(), Err("a note is empty or too long"));
+        list.data = "🎉".repeat(1024);
+        let mut bytes = list.encode().unwrap();
+        assert_eq!(List::decode(&bytes), Ok(list.clone()));
+        let start = bytes
+            .windows(4)
+            .position(|part| part == "🎉".as_bytes())
+            .unwrap();
+        assert!(List::decode(&bytes[..start + 3]).is_err());
+        bytes[start] = 255;
+        assert_eq!(List::decode(&bytes), Err("release data isn't UTF-8"));
+        bytes[start - 2] = 1;
+        assert_eq!(List::decode(&bytes), Err("release data exceeds 4096 bytes"));
+        for size in [4097, 65537] {
+            list.data = "a".repeat(size);
+            assert_eq!(list.encode(), Err("release data exceeds 4096 bytes"));
+        }
 
         let mut bad_order = sample();
         bad_order.number = 6;
@@ -1244,13 +1179,6 @@ mod tests {
         future.number = 6;
         future.important_at = 7;
         assert_eq!(future.encode(), Err("the weights don't fit"));
-
-        let mut control = list.clone();
-        control.notes.insert("en".into(), "a\nb".into());
-        assert_eq!(
-            control.encode(),
-            Err("a note has a character that can't be seen")
-        );
     }
 
     #[test]
@@ -1281,40 +1209,13 @@ mod tests {
     }
 
     #[test]
-    fn the_tools_still_read_what_an_older_app_saved() {
-        let mut list = sample();
-        list.features.retain(|it, _| it.kind != Kind::Asset);
-        let mut old = list.encode().unwrap();
-        let mut types = Writer::default();
-        types.types(&list.types);
-        let found = old
-            .windows(types.bytes.len())
-            .position(|it| it == types.bytes);
-        let from = found.unwrap() + types.bytes.len();
-        let mut now = Writer::default();
-        now.features(&list.features);
-        let mut before = Writer::default();
-        before.list(&list.features, |out, (feature, look)| {
-            out.bytes.push(feature.kind as u8);
-            out.text(&feature.name);
-            out.list(&look.inputs, |out, (name, ty)| {
-                out.text(name);
-                out.ty(ty);
-            });
-            out.ty(&look.result);
-            out.bytes.extend([7; 8]);
-        });
-        old.splice(from..from + now.bytes.len(), before.bytes);
-        old.truncate(old.len() - 5); // v2 had no `to_app` byte or `air_assets` list
-        old[4] = 2;
-        assert_eq!(List::decode(&old), Ok(list));
-        assert_eq!(List::for_phone(&old), Err(OLDER));
-        // v3 is no longer kept on either side.
-        old[4] = 3;
-        assert_eq!(List::decode(&old), Err(OLDER));
-        assert_eq!(List::for_phone(&old), Err(OLDER));
-        old[4] = 1;
-        assert_eq!(List::decode(&old), Err(OLDER));
+    fn the_tools_and_phone_refuse_older_lists() {
+        let mut bytes = sample().encode().unwrap();
+        for version in 1..VERSION {
+            bytes[4..8].copy_from_slice(&version.to_le_bytes());
+            assert_eq!(List::decode(&bytes), Err(OLDER));
+            assert_eq!(List::for_phone(&bytes), Err(OLDER));
+        }
     }
 
     #[test]

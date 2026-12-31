@@ -500,8 +500,9 @@ pub fn take(
                 let mut previous = originals[at].clone();
                 previous.number = list.number;
                 previous.made_at = list.made_at;
+                previous.data.clone_from(&list.data);
                 if previous != *list {
-                    return wrong("A refresh list may only change the number and date");
+                    return wrong("A refresh list may only change the number, date and data");
                 }
             } else {
                 match (slip.back_to, list.to_app) {

@@ -21,6 +21,7 @@ settings pictures { each: 20 MB  room: 64 MB }
 settings lines { quiet: 60s  event: 1 MB }
 settings counts { phones: .Month  ask: false }
 settings switches { every: 6h }
+settings updates { after: 3s  every: 30m  on_leave: false  ready_wait: 15s }
 env API_URL: text
 env MAPS_ID: text?
 env PAGE_SIZE: int = 20

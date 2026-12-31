@@ -27,13 +27,9 @@ test "people keep what they chose" {
 }
 ```
 
-- `was small_rows` takes the value along, and the old line goes at once. For a name from another file it's `was settings.small_rows`. A `saved source`
-  and a `scope` can have one too. After two new names, the last one comes first: `was b, a`.
-- With a type and `=>` after the old name, the new value is made from the old one, on the first start. It can use only that value, constants and
-  functions that work something out. When that has a bug, nothing is lost: the new one has its first value, and the next start tries again.
-- For a record, write the old type next to the new one under another name, such as `OldProfile`. Only its fields have to be as they were.
-- The same name can't get another type, because an older release that comes back looks for its own value there.
-- In a test, `earlier { }` is an earlier start of the app, and `older` says in it what an older release saved under a name that is gone.
+- `was small_rows` takes the value along, and the old line goes at once. For a name from another file it's `was settings.small_rows`. A `saved source` and a `scope` can have one too. After two new names, the last one comes first: `was b, a`.
+- With a type and `=>` after the old name, the new value is made from the old one, on the first start. It can use only that value, constants and functions that work something out. When that has a bug, nothing is lost: the new one has its first value, and the next start tries again.
+- For a record, write the old type next to the new one under another name, such as `OldProfile`. Only its fields have to be as they were. The same name can't get another type, because an older release that comes back looks for its own value there. In a test, `earlier { }` is an earlier start of the app, and `older` says in it what an older release saved under a name that is gone.
 
 ## Trying it
 
@@ -50,31 +46,35 @@ List large `pictures/...` paths (and optional `limit 16 MB`, up to `32 MB`) in `
 
 ## Updates in the app
 
-The phone looks for updates by itself, and the next start shows a new one. An app that wants more draws it itself:
-
 ```
-state updating = false
+use json
 
-view Update() {
-  match Updates.state {
-    .Loading(done) => progress(done, "Downloading an update")
-    .Ready(.Important, note) => card {
-      text(if note != "" { note } else { "An update is ready" })
-      button("Restart to update") {
-        updating = true // the app shows a loading screen while this is true
-        Updates.restart()
-        updating = false // only when nothing was started
-      }
+type Details { new: text }
+state message = ""
+on Updates.changed { update =>
+  match update {
+    .Ready(_, data) => {
+      let details: Details = json.decode(data) else { return }
+      message = details.new
     }
     _ => { }
   }
 }
+
+view Update() {
+  if message != "" { button(message) { Updates.restart() } }
+}
+
+test "a release gives the button its text" {
+  happen(Updates.changed, .Ready(.Urgent, "\{\"new\":\"Fixes sign-in\"}"))
+  check(message == "Fixes sign-in")
+}
 ```
 
-- `drip release .. --weight important --note "Fixes sign-in" --note-in hi ".."` says how much a release matters: `usual`, `important` or `urgent`. A phone that skips releases gets the highest weight of them and the newest note, which has at most 300 letters.
-- **No weight starts an update by itself.** The app asks, the user taps, or the next start brings it.
-- `Updates.restart()` keeps what is `saved`, and `state` begins anew. The last picture stays until the new version has its first.
-- `Updates.check()` looks now, and gives `.Nothing`, `.Ready(weight, note)` or `.Failed(why)`. The server is asked at most once a minute, also in a loop.
-- `Updates.setup(UpdateSetup { every: 10m, on_leave: true })` in `main` looks more often, and starts a ready update when the user comes back to the app. A form that was half full is empty then, so leave `on_leave` out of an app with long ones. The phone goes on looking whatever the script does.
-- `Updates.ready()` holds back "this new release works" (and what it saves) after the first screen until startup finishes, up to `ready_wait` in `UpdateSetup` (15s by default, 1s to 30s). A script bug while waiting fails the update at once; leaving cleanly or timing out without a bug lets it pass so offline starts and short visits keep what was saved. Apps that don't call `Updates.ready()` pay nothing.
-- In a test there is no update: `answer(Updates.check, .Failed(.Offline))` and `happen(Updates.changed, .Ready(.Urgent, "Fixes sign-in"))` make one. `Updates.restart()` never goes on there, as on a phone. `answer(Updates.restart, nil)` lets it.
+- `drip release .. --weight important --data release.json` signs any JSON value up to 4,096 bytes without spaces between parts. A phone gets the highest skipped weight and the newest data. Decode in an event because drawing can't decode.
+- `Updates.now.data` is the running release's JSON, even offline, or `""`. Everyone can read it. A refresh keeps it unless given new data.
+- **No weight starts an update by itself.** The app asks, the user taps, or the next start brings it. `Updates.restart()` keeps what is `saved`, and `state` begins anew. The last picture stays until the new version has its first.
+- `Updates.check()` looks now, and gives `.Nothing`, `.Ready(weight, data)` or `.Failed(why)`. The server is asked at most once a minute, also in a loop.
+- `settings updates { every: 10m  on_leave: true }` in `app.drip` looks more often, and starts a ready update when the user comes back to the app. A form that was half full is empty then, so leave `on_leave` out of an app with long ones. The phone goes on looking whatever the script does.
+- `Updates.ready()` holds back "this new release works" (and what it saves) after the first screen until startup finishes, up to `ready_wait` in `settings updates` (15s by default, 1s to 30s). A script bug while waiting fails the update at once; leaving cleanly or timing out without a bug lets it pass so offline starts and short visits keep what was saved. Apps that don't call `Updates.ready()` pay nothing.
+- In a test there is no update: `answer(Updates.check, .Failed(.Offline))` makes a failed check. `Updates.restart()` never goes on there, as on a phone. `answer(Updates.restart, nil)` lets it.

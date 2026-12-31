@@ -919,15 +919,15 @@ screen Home() {
   column {
     text(seen)
     match Updates.state {
-      .Ready(.Important, note) => {
-        text("Ready: {note}")
+      .Ready(.Important, data) => {
+        text("Ready: {data}")
         button("Update") { Updates.restart() }
       }
       _ => text("Idle")
     }
     button("Check") {
       seen = match Updates.check() {
-        .Ready(_, note) => "got {note}"
+        .Ready(_, data) => "got {data}"
         _ => "other"
       }
     }

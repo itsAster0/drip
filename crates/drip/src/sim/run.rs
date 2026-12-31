@@ -485,7 +485,6 @@ fn run_with_probe(
     let mut now = Duration::ZERO;
     let mut clock_offset: i64 = 0;
     let mut channel: Option<String> = None;
-    let mut group: Option<String> = None;
     let mut stats = Stats {
         runs: 1,
         ..Stats::default()
@@ -496,15 +495,7 @@ fn run_with_probe(
         let Ok(saved) = Saved::in_memory(&files, ToyVault::new(1)) else {
             return RunResult { fault: None, stats };
         };
-        if !run_clean_prefix(
-            plan,
-            earlier,
-            saved,
-            &mut now,
-            clock_offset,
-            &mut channel,
-            &mut group,
-        ) {
+        if !run_clean_prefix(plan, earlier, saved, &mut now, clock_offset, &mut channel) {
             return RunResult { fault: None, stats };
         }
         if let Ok(mut reopen) = Saved::in_memory(&files, ToyVault::new(1)) {
@@ -576,16 +567,7 @@ fn run_with_probe(
         });
     }
 
-    let mut sim = SimState::new(
-        plan,
-        saved,
-        now,
-        clock_offset,
-        channel,
-        group,
-        &test.start,
-        seed,
-    );
+    let mut sim = SimState::new(plan, saved, now, clock_offset, channel, &test.start, seed);
     let mut last_sync = sim.now;
     let mut dirty = true;
     let mut steps: Vec<Step> = vec![];
@@ -752,36 +734,9 @@ fn run_with_probe(
                             ];
                             sim.live.answer(&mut sim.said, call, nothing);
                         }
-                        ("Updates.channel", _) => {
-                            let joined = sim.channel.clone().map_or(Value::Nil, Value::Text);
-                            sim.live.answer(&mut sim.said, call, vec![joined]);
-                        }
-                        ("Updates.join", [name]) => {
-                            match name {
-                                Value::Text(name) if drip_engine::release::is_channel(name) => {
-                                    sim.channel = Some(name.clone());
-                                }
-                                Value::Nil => sim.channel = None,
-                                _ => {}
-                            }
-                            sim.live.answer(&mut sim.said, call, vec![]);
-                        }
-                        ("Updates.group", _) => {
-                            let current = sim.group.clone().map_or(Value::Nil, Value::Text);
-                            sim.live.answer(&mut sim.said, call, vec![current]);
-                        }
-                        ("Updates.set_group", [name]) => {
-                            match name {
-                                Value::Text(name) => {
-                                    let lowered = name.to_ascii_lowercase();
-                                    if drip_engine::release::is_group(&lowered) {
-                                        sim.group = Some(lowered);
-                                    }
-                                }
-                                Value::Nil => sim.group = None,
-                                _ => {}
-                            }
-                            sim.live.answer(&mut sim.said, call, vec![]);
+                        ("Updates.join", [name, data]) => {
+                            let answer = crate::live::join_channel(&mut sim.channel, name, data);
+                            sim.live.answer(&mut sim.said, call, answer);
                         }
                         // On a phone, if no update is ready, `no_restart` answers so the app resets its state.
                         ("Updates.restart", _) => {
@@ -1536,7 +1491,6 @@ struct SimState {
     hears_active: Vec<u32>,
     hears_background: Vec<u32>,
     channel: Option<String>,
-    group: Option<String>,
     seed: u64,
 }
 
@@ -1548,7 +1502,6 @@ impl SimState {
         now: Duration,
         clock_offset: i64,
         channel: Option<String>,
-        group: Option<String>,
         start_name: &str,
         seed: u64,
     ) -> Self {
@@ -1613,7 +1566,6 @@ impl SimState {
             hears_active,
             hears_background,
             channel,
-            group,
             seed,
         }
     }
@@ -1994,7 +1946,6 @@ fn kill_and_restart(
     }
     let now = sim.now;
     let channel = sim.channel.clone();
-    let group = sim.group.clone();
     let offset = sim.clock_offset;
     let seed = sim.seed;
     // Drop old VM and its `Saved` writer completely before reopening `Saved`.
@@ -2022,7 +1973,7 @@ fn kill_and_restart(
         });
     }
     // Run `sim_setup` to re-register the test's `answer(..)` handlers, then start `main`.
-    let mut next = SimState::new(plan, reopened, now, offset, channel, group, setup, seed);
+    let mut next = SimState::new(plan, reopened, now, offset, channel, setup, seed);
     // Settle `sim_setup` synchronously (it has no effects other than `GAVE`).
     settle_setup(&mut next);
     let main = next.live.vm.name(main_start);
@@ -2363,7 +2314,6 @@ fn run_clean_prefix(
     now: &mut Duration,
     clock_offset: i64,
     channel: &mut Option<String>,
-    group: &mut Option<String>,
 ) -> bool {
     let mut said = Said::default();
     let module = &plan.module;
@@ -2427,36 +2377,9 @@ fn run_clean_prefix(
                     (LANGUAGE | "Phone.zone", _) => {
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
                     }
-                    ("Updates.channel", _) => {
-                        let joined = channel.clone().map_or(Value::Nil, Value::Text);
-                        live.answer(&mut said, call, vec![joined]);
-                    }
-                    ("Updates.join", [name]) => {
-                        match name {
-                            Value::Text(name) if drip_engine::release::is_channel(name) => {
-                                *channel = Some(name.clone());
-                            }
-                            Value::Nil => *channel = None,
-                            _ => {}
-                        }
-                        live.answer(&mut said, call, vec![]);
-                    }
-                    ("Updates.group", _) => {
-                        let current = group.clone().map_or(Value::Nil, Value::Text);
-                        live.answer(&mut said, call, vec![current]);
-                    }
-                    ("Updates.set_group", [name]) => {
-                        match name {
-                            Value::Text(name) => {
-                                let lowered = name.to_ascii_lowercase();
-                                if drip_engine::release::is_group(&lowered) {
-                                    *group = Some(lowered);
-                                }
-                            }
-                            Value::Nil => *group = None,
-                            _ => {}
-                        }
-                        live.answer(&mut said, call, vec![]);
+                    ("Updates.join", [name, data]) => {
+                        let answer = crate::live::join_channel(channel, name, data);
+                        live.answer(&mut said, call, answer);
                     }
                     (name, [Value::Int(delay), ..]) if name.starts_with(ANSWERED) => {
                         timers.after(call, *delay, *now);

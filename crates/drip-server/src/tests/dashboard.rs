@@ -434,7 +434,7 @@ fn the_text_of_a_release_stays_text() {
     let shown = "&lt;script&gt;alert(1)&lt;/script&gt;&quot;&#39;&amp;";
     let notes = |it: &mut List| {
         (it.important_at, it.urgent_at) = (2, 2);
-        it.notes.insert("en".into(), format!("note {bad}"));
+        it.data = format!("data {bad}");
     };
     let slip = |it: &mut Slip| {
         it.by = format!("by {bad}");
@@ -457,7 +457,7 @@ fn the_text_of_a_release_stays_text() {
         got.lacks("--to $(x)");
     }
     let got = real.look("/in.example", &cookie);
-    got.has(&format!("<bdi>note {shown}</bdi>"));
+    got.has(&format!("<bdi>data {shown}</bdi>"));
     got.has(&format!("<bdi>by {shown}</bdi> made it"));
     got.has(&format!("version <bdi>$(x)`{shown}</bdi>"));
     got.has("<strong>Urgent</strong>");
@@ -1468,7 +1468,7 @@ fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
             gone: BTreeSet::new(),
             ..can(&real.dev.key)
         };
-        list.notes.insert("en".into(), "Back to app".into());
+        list.data = "Back to app".into();
         let bytes = list.encode().unwrap();
         let name = sha256(&bytes);
         let signed = (real.dev.sign)(&bytes);

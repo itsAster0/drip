@@ -13,6 +13,7 @@
 }
 -keep class drip.engine.Updates {
   native <methods>;
+  private void lookParts(java.nio.ByteBuffer);
   private void wants(java.nio.ByteBuffer);
   private java.nio.ByteBuffer verify(java.nio.ByteBuffer);
 }

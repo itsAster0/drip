@@ -269,7 +269,40 @@ extern "system" fn Java_drip_engine_Engine_close(env: Env, _this: Object, number
     });
 }
 
-// The three of `Updates.kt`. They work on a thread of their own, also when no engine runs any more.
+/// Keep the current key turn and release numbers on the same side as the signed lists.
+#[unsafe(no_mangle)]
+extern "system" fn Java_drip_engine_Updates_question(env: Env, this: Object, place: Object) {
+    guard(env, || {
+        let head = updates::question(&folder(env.read_all(place)?)?)?;
+        env.look_parts(this, &[head.as_bytes()])
+    });
+}
+
+/// Pass only checked envelope fields to the downloader. The signed bodies still go through Download.
+#[unsafe(no_mangle)]
+extern "system" fn Java_drip_engine_Updates_envelope(env: Env, this: Object, buffer: Object) {
+    guard(env, || {
+        let bytes = env.read_all(buffer)?;
+        let answer = drip_engine::release::answer::Answer::read(&bytes).ok_or("damaged look")?;
+        let [list, next, main_list, main_next] = answer.files;
+        env.look_parts(
+            this,
+            &[
+                answer.pick.as_bytes(),
+                answer.channels.as_bytes(),
+                answer.channel.as_bytes(),
+                answer.same.as_bytes(),
+                if answer.unchanged { b"1" } else { b"0" },
+                list,
+                next,
+                main_list,
+                main_next,
+            ],
+        )
+    });
+}
+
+// The calls of `Updates.kt`. They work on a thread of their own, also when no engine runs any more.
 
 /// Begins to look for an update, and gives its number. `wants` hears what to ask the server for.
 #[unsafe(no_mangle)]

@@ -25,20 +25,20 @@ pub fn command(asked: &cli::Channel) -> bool {
 }
 
 pub fn counts(asked: cli::Counts) -> Result<String> {
-    let (server, _) = connected(&asked.app.file, asked.sign.sign_cmd)?;
+    let (server, _, _) = connected(&asked.app.file, asked.sign.sign_cmd)?;
     server.counts()
 }
 
-fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book)> {
+fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book, Kept)> {
     let project = &folder_of(file);
     let kept = Kept::read(&project.join("release"))?;
-    online_with(project, &kept, sign_cmd)?.ok_or_else(|| {
+    online_with(project, &kept, sign_cmd)?.map(|(server, book)| (server,book,kept)).ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })
 }
 
 fn channel(asked: &cli::Channel) -> Result<String> {
-    let (server, book) = connected(&asked.app.file, asked.sign.sign_cmd.clone())?;
+    let (server, book, kept) = connected(&asked.app.file, asked.sign.sign_cmd.clone())?;
     let state = &book.state;
     let (zone, zone_note) = LocalZone::system_or_utc();
     let Rollout {
@@ -71,7 +71,7 @@ fn channel(asked: &cli::Channel) -> Result<String> {
         return Ok(format!("{late}Done\n"));
     }
     let Some(name) = &asked.channel else {
-        return Ok(shown(&book, now_s, &zone));
+        return Ok(shown(&book, &kept, now_s, &zone));
     };
     let shares = |text: &Option<String>| match text {
         Some(text) => Shares::read(text).map_err(one),
@@ -276,7 +276,7 @@ pub fn find(name: &str, history: &History, state: Option<&State>) -> Result<u64>
 }
 
 /// Everything about an app.
-fn shown(book: &Book, at: u64, zone: &LocalZone) -> String {
+fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone) -> String {
     let state = &book.state;
     let mut out = String::new();
     for (name, channel) in &state.channels {
@@ -284,6 +284,20 @@ fn shown(book: &Book, at: u64, zone: &LocalZone) -> String {
             continue;
         }
         out += &format!("{name} {}\n", has_in(state, channel, Some(zone)));
+        for number in channel
+            .had
+            .last()
+            .into_iter()
+            .chain(channel.going.iter().map(|it| &it.release))
+        {
+            if let Some(list) = kept
+                .sent
+                .iter()
+                .find(|list| list.number == *number && !list.data.is_empty())
+            {
+                out += &format!("    release {number}: {}\n", list.short_data());
+            }
+        }
         if let Some(warn) = behind_warning(state, name, channel, at) {
             out += &format!("    {warn}\n");
         }

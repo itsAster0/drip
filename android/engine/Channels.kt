@@ -4,13 +4,11 @@ import android.os.Build
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
-import java.util.Locale
 import java.util.UUID
 
 /**
- * For an app whose server has channels, as docs/server.md says: which one this phone asks for, its local group, and the number with which it
- * finds out itself whether it's in a share. All stay on the phone. Here and not in what a script saves, because a script that is broken must not
- * decide it alone: whatever is joined, a look also asks the [own] channel of the app build, and the newest release counts.
+ * The saved pick and private server data live beside releases in the no-backup folder.
+ * Only the phone uses the random number for selecting its share.
  */
 internal class Channels(val own: String, folder: File) {
     init {
@@ -18,50 +16,55 @@ internal class Channels(val own: String, folder: File) {
     }
 
     private val kept = AtomicFile(File(folder.path + ".channel"))
-    private val keptGroup = AtomicFile(File(folder.path + ".group"))
     private val number = AtomicFile(File(folder.path + ".chance"))
 
-    /** What the user joined in place of [own]. */
-    @Volatile
-    var joined: String? = kept.text()?.takeIf(::isJoinName)
-        private set
+    // The whole choice changes atomically. Data can contain arbitrary line breaks.
+    class Choice(val pick: String?, val data: String, val current: String, val allowed: List<String>)
 
-    /** The local group of this phone (`Updates.set_group`). Never leaves the phone. */
-    @Volatile
-    var group: String? = keptGroup.text()?.takeIf(::isGroupName)
-        private set
-
-    /** The one that a look asks first. */
-    val asks get() = joined ?: own
-
-    /** Until [keep], only this start knows of it. */
-    fun join(channel: String?) {
-        joined = channel.takeIf { it != own }
+    private fun readChoice(): Choice {
+        val fields = kept.text()?.split('\n', limit = 4)
+        if (fields == null || fields.size != 4) return Choice(null, "", own, emptyList())
+        val pick = fields[0].takeIf(::isJoinName)
+        val current = fields[1].takeIf(::isJoinName) ?: own
+        val allowed = fields[2].split(' ').filter(::isJoinName)
+        return Choice(pick, fields[3], current, allowed)
     }
 
-    /** Until [keep], only this start knows of it. */
-    fun setGroup(name: String?) {
-        group = name?.lowercase(Locale.ROOT)
+    @Volatile
+    var choice = readChoice()
+        private set
+    val joined get() = choice.pick
+    val asks get() = choice.current
+
+    private var proven = false
+
+    @Synchronized
+    fun change(next: Choice) {
+        if (proven) write(next)
+        choice = next
     }
 
-    /** Leaves an expired preview channel and removes it from disk if it was the persisted one. */
+    @Synchronized
     fun leavePreview(expected: String) {
         if (joined != expected || !isPreview(expected)) return
-        joined = null
-        if (kept.text() == expected) kept.delete()
+        val next = Choice(null, choice.data, own, choice.allowed)
+        if (readChoice().pick == expected) write(next)
+        choice = next
     }
 
-    /** Makes the last [join] and [setGroup] last. */
-    @Throws(IOException::class)
+    @Synchronized
     fun keep() {
-        val channel = joined
-        if (channel != kept.text()?.takeIf(::isJoinName)) {
-            if (channel == null) kept.delete() else kept.puts(channel)
+        proven = true
+        write(choice)
+    }
+
+    private fun write(next: Choice) {
+        if (next.pick == null && next.current == own && next.allowed.isEmpty() && next.data.isEmpty()) {
+            kept.delete()
+            return
         }
-        val currentGroup = group
-        if (currentGroup != keptGroup.text()?.takeIf(::isGroupName)) {
-            if (currentGroup == null) keptGroup.delete() else keptGroup.puts(currentGroup)
-        }
+        val text = listOf(next.pick.orEmpty(), next.current, next.allowed.joinToString(" "), next.data).joinToString("\n")
+        if (kept.text() != text) kept.puts(text)
     }
 
     /** Made when it's first needed. One that can't be kept would be another at each start, and sooner or later in any share. So then there is none. */
@@ -76,17 +79,22 @@ internal class Channels(val own: String, folder: File) {
         }
     }
 
-    /** For `updates.rs`: channels, chance, and the six local facts (cpu comes from the library itself). */
-    fun lines(language: String = ""): String = listOf(
-        own,
-        joined ?: "",
+    /** For `updates.rs`: channels, chance, and the five local facts (cpu comes from the library itself). */
+    fun lines(language: String = "") = lines(null, facts(language))
+
+    fun lines(route: Pair<String, String?>?, facts: String): String = listOf(
+        route?.first ?: own,
+        (if (route == null) joined else route.second) ?: "",
+        facts,
+    ).joinToString("\n")
+
+    fun facts(language: String): String = listOf(
         chance,
         androidMajor().toString(),
         clean(language),
         "",
         clean(Build.MANUFACTURER ?: ""),
         clean(Build.MODEL ?: ""),
-        group ?: "",
     ).joinToString("\n")
 
     private fun AtomicFile.text() = try {
@@ -108,7 +116,7 @@ internal class Channels(val own: String, folder: File) {
     }
 
     companion object {
-        /** One-part name for a regular channel, preview slug, or local group (same rule as `is_slug` in Rust). */
+        /** One-part name for a regular channel or preview slug (same rule as `is_slug` in Rust). */
         fun isSlug(name: String) = SLUG.matches(name)
 
         /** A preview channel `preview/<slug>`. */
@@ -119,9 +127,6 @@ internal class Channels(val own: String, folder: File) {
 
         /** Any channel a phone can join (`Updates.join`): a regular channel or `preview/<slug>`, nothing else with `/`. */
         fun isJoinName(name: String) = isSlug(name) || isPreview(name)
-
-        /** A local group name (`Updates.set_group`). */
-        fun isGroupName(name: String) = isSlug(name)
 
         private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,29}")
 

@@ -383,6 +383,11 @@ pub fn back(
             permissions: code.permissions.clone(),
             files: code.files.clone(),
             air_assets: code.air_assets.clone(),
+            data: if about.data.is_empty() {
+                code.data.clone()
+            } else {
+                about.data.clone()
+            },
             ..next.clone()
         };
         // What was gone then can have come back since, and has to stay for the release after this one.
@@ -616,6 +621,11 @@ pub fn back_to_app(
             permissions: code.permissions.clone(),
             files: vec![],
             air_assets: merged_air_assets,
+            data: if about.data.is_empty() {
+                code.data.clone()
+            } else {
+                about.data.clone()
+            },
             ..next.clone()
         };
         // Same rule as `back()`: omit saved names whose type fails `saved_changes` (such as a

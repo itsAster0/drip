@@ -17,6 +17,10 @@ pub fn help(key: &str) -> &'static str {
         "script steps" => "Steps in one event or worker call.",
         "source kept" => "Idle inputs kept across sources.",
         "display width" => "Target phone width in units.",
+        "updates after" => "Longest wait for the first screen before looking.",
+        "updates every" => "Time between looks.",
+        "updates on_leave" => "Start a ready release on return.",
+        "updates ready_wait" => "Longest wait for Updates.ready().",
         _ => "Max scale change from the phone's own display size.",
     }
 }
@@ -30,7 +34,8 @@ fn size(key: &str) -> bool {
 
 pub fn display(key: &str, value: u32) -> String {
     match key {
-        "memory lower" => (value != 0).to_string(),
+        "memory lower" | "updates on_leave" => (value != 0).to_string(),
+        key if key.starts_with("updates ") => format!("{value}ms"),
         "memory warn at" | "display limit" => format!("{value}%"),
         "workers" if value == 0 => "automatic".into(),
         "display width" if value == 0 => "phone's own".into(),
@@ -74,6 +79,59 @@ pub(crate) fn limits(
     };
     for (file, source) in sources.iter().enumerate() {
         for item in &trees[file].file.items {
+            if let ItemKind::Settings(Some(owner), fields) = &item.kind
+                && owner.text == "updates"
+            {
+                use crate::tree::ExprKind;
+                for field in fields {
+                    let key = format!("updates {}", field.name.text);
+                    let span = field.name.span;
+                    if at.insert(key.clone(), (file, span)).is_some() {
+                        errors.push(problem(
+                            file,
+                            span,
+                            format!("{} is set twice", field.name.text),
+                            "keep one value".into(),
+                        ));
+                        continue;
+                    }
+                    let bounds = Settings::default().fields();
+                    let Some((id, &(_, _, low, high))) =
+                        bounds.iter().enumerate().find(|(_, f)| f.0 == key)
+                    else {
+                        errors.push(problem(
+                            file,
+                            span,
+                            format!("Unknown update setting `{}`", field.name.text),
+                            "use after, every, on_leave or ready_wait".into(),
+                        ));
+                        continue;
+                    };
+                    let flag = field.name.text == "on_leave";
+                    let value = match field.value.kind {
+                        ExprKind::Bool(value) if flag => u32::from(value),
+                        ExprKind::Duration(ms) if !flag => {
+                            ms.clamp(i64::from(low), i64::from(high)) as u32
+                        }
+                        _ => {
+                            errors.push(problem(
+                                file,
+                                field.value.span,
+                                format!("Wrong value for `{}`", field.name.text),
+                                if flag {
+                                    "write true or false"
+                                } else {
+                                    "write a duration"
+                                }
+                                .into(),
+                            ));
+                            continue;
+                        }
+                    };
+                    s.set_by_id(id as u16, value).unwrap();
+                }
+                continue;
+            }
             let ItemKind::Limit(key, raw, unit) = &item.kind else {
                 continue;
             };
@@ -88,7 +146,10 @@ pub(crate) fn limits(
                 continue;
             }
             let fields = Settings::default().fields();
-            let Some(&(_, default, _, _)) = fields.iter().find(|f| f.0 == key) else {
+            let Some(&(_, default, _, _)) = fields
+                .iter()
+                .find(|f| f.0 == key && !key.starts_with("updates "))
+            else {
                 let near = crate::check::closest(key, fields.iter().map(|f| f.0));
                 let fix = near.map_or_else(
                     || "see drip settings app.drip".to_string(),
@@ -298,6 +359,19 @@ pub(crate) fn plugins(
                     "Only app.drip chooses plugin settings".into(),
                     "move this block to app.drip without pub",
                 );
+            }
+            if owner.text == "updates" {
+                for field in fields {
+                    if field.range.is_some() || field.ceiling.is_some() {
+                        fail(
+                            file,
+                            field.name.span,
+                            "Update settings take one value".into(),
+                            "keep just the value",
+                        );
+                    }
+                }
+                continue;
             }
             let Some(plugin) = sources
                 .iter()
@@ -544,6 +618,37 @@ mod tests {
             text,
             plugin: false,
         }])
+    }
+
+    #[test]
+    fn update_times_are_bounded_and_belong_to_the_app() {
+        let checked =
+            app("settings updates { after: 0ms  every: 10m  on_leave: true  ready_wait: 10ms }");
+        let settings = checked
+            .app
+            .unwrap_or_else(|| panic!("{:?}", checked.errors))
+            .settings;
+        assert_eq!(
+            (
+                settings.update_after,
+                settings.update_every,
+                settings.update_on_leave,
+                settings.ready_wait
+            ),
+            (0, 600_000, true, 1000)
+        );
+        for bad in [
+            "every: 3",
+            "on_leave: 2s",
+            "after: 1s  after: 2s",
+            "unknown: 1s",
+        ] {
+            assert!(
+                !app(&format!("settings updates {{ {bad} }}"))
+                    .errors
+                    .is_empty()
+            );
+        }
     }
 
     #[test]

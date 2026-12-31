@@ -50,8 +50,8 @@ internal data class Came(val status: Int, val etag: String = "") {
 internal sealed class UpdateState {
     object Nothing : UpdateState()
     data class Loading(val done: Double) : UpdateState()
-    /** The [notes] by language. */
-    data class Ready(val weight: Int, val notes: Map<String, String>) : UpdateState()
+    /** The newest release's [data]. */
+    data class Ready(val weight: Int, val data: String) : UpdateState()
     /** The number of a case of `Error`. */
     data class Failed(val kind: Int, val message: String = "") : UpdateState()
 }
@@ -164,16 +164,17 @@ class Updates(
         return ready
     }
 
+    internal fun facts() = channels?.facts(language ?: appContext?.let(Languages::current) ?: Locale.getDefault().toLanguageTag()).orEmpty()
+
     /**
      * Looks for an update, and gives the one that waits for the next start of an engine then. [get] asks the server and gives what comes to
      * its second input, as the place of the first byte and the bytes with their count. It returns whether the file was missing, came with a body,
      * or was unchanged (`304`). [loads] hears how much of all is here, from 0 to 1.
      */
     @Synchronized
-    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came, loads: (Double) -> Unit = {}): UpdateState.Ready? {
+    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came, route: Pair<String, String?>? = null, facts: String = facts(), loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
-        val spoken = language ?: appContext?.let(Languages::current) ?: Locale.getDefault().toLanguageTag()
-        val lines = channels?.lines(spoken).orEmpty().encodeToByteArray()
+        val lines = channels?.lines(route, facts).orEmpty().encodeToByteArray()
         val look = look(place, ByteBuffer.allocateDirect(lines.size).put(lines))
         while (true) {
             val next = want ?: return ready
@@ -194,6 +195,29 @@ class Updates(
         }
     }
 
+    private var partsFromLook = emptyList<ByteArray>()
+
+    @Suppress("unused")
+    private fun lookParts(block: ByteBuffer) {
+        val bytes = block.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
+        partsFromLook = buildList { while (bytes.hasRemaining()) add(bytes.part()) }
+    }
+
+    @Synchronized
+    internal fun question(): List<String> {
+        question(place)
+        return partsFromLook.single().decodeToString().split('\n')
+    }
+
+    @Synchronized
+    internal fun readLook(bytes: ByteArray): List<ByteArray> {
+        envelope(ByteBuffer.allocateDirect(bytes.size).put(bytes))
+        return partsFromLook.also { partsFromLook = emptyList() }
+    }
+
+    private external fun question(place: ByteBuffer)
+    private external fun envelope(buffer: ByteBuffer)
+
     // Rust calls these two.
 
     @Suppress("unused")
@@ -210,7 +234,7 @@ class Updates(
         } else {
             null
         }
-        ready = if (kind == 2) UpdateState.Ready(bytes.get().toInt(), List(bytes.getInt()) { bytes.text() to bytes.text() }.toMap()) else null
+        ready = if (kind == 2) UpdateState.Ready(bytes.get().toInt(), bytes.text()) else null
     }
 
     /** Whether the owner of a public key signed a list, by the phone's own ECDSA. Gets the key, the list and the signature. */

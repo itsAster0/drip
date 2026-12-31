@@ -22,7 +22,7 @@ send the first release. That one also adds the app.
 ```text
 $ cat release/settings
 server https://releases.example.com
-$ drip release app.drip AndroidManifest.xml --send --note "Fixes sign-in"
+$ drip release app.drip AndroidManifest.xml --send --data release.json
 Release 2, version 1.1
 Note (en): Fixes sign-in
 Over the air to build 1: 1 file, 13156 bytes
@@ -272,7 +272,7 @@ A `way_back` line belongs to the builds of one `air` line. The server checks it 
 Only one of `back to`, `preview` and `refresh of` can appear. A [refresh](release.md#refreshing-a-release) goes to the regular
 channels that already have that code for everyone. A share, rule, scheduled start or stopped release blocks it.
 The server checks this again when it takes the slip. It checks each list against the latest regular list for that build group,
-allowing only the number and date to change. A refresh takes no extra place among the releases kept by `prune`.
+allowing only the number, date and data to change. A refresh takes no extra place among the releases kept by `prune`.
 
 A login lets Drip check the history before asking to send, with no signing command or passphrase. Without a login,
 a protected key or signing command signs the permission to read only after confirmation. The server can still refuse the send.
@@ -343,7 +343,6 @@ Beside a share, a channel's release can have a **rule** (`--for`), a **moment to
 | `cpu` | Processor kind: `arm64`, `arm32`, `x86` | `cpu arm64`, `cpu arm32 x86` |
 | `maker` | Phone manufacturer, case-insensitive exact match | `maker acme`, `maker 'hmd global'` |
 | `model` | Phone model, case-insensitive exact match | `model 'pixel 8' 'pixel 8 pro'` |
-| `group` | Local group set on the phone by `Updates.set_group`, lowercase exact match (`[a-z0-9][a-z0-9-]{0,29}`), works on every channel | `group qa`, `group qa staff` |
 
 A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,024 bytes in total. A word may not appear twice, and unknown words are refused by the server and `drip`. Adding a new fact later is one entry in the shared fact table: older phones read an unknown word in `.next` as "not me" ([release.md](release.md#channels-and-shares)).
 
@@ -405,7 +404,7 @@ or `drip channel app.drip main --revert`, uses it. It needs a login and no key:
 
 ### Previews that end by themselves
 
-`drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--note ..]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `https://<server>/<app>/preview/<slug>` and a terminal QR code (up to 134 bytes; longer addresses print a sentence and the address only).
+`drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--data release.json]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `https://<server>/<app>/preview/<slug>` and a terminal QR code (up to 134 bytes; longer addresses print a sentence and the address only).
 
 - **Isolated from normal releases.** A preview's signed slip and `release/sent/<n>.about` carry `preview <slug>` (never together with `back to`). The server takes such a slip only into `preview/<slug>`, refuses to put it into any other channel, and refuses non-preview slips in a preview channel. `drip release`, `drip release --diff`, `drip release --inside`, `drip rollback`, `@` and `@-1` all leave previews out, and `--to` with a preview version is refused. Rollbacks are never placed into preview channels, because phones in a preview also check their own channel. Release numbers still count up over previews too, because a phone never takes a lower number.
 - **Saved values stay untouched.** `drip preview` stops if any `saved` value or type is new or different from non-preview releases, or if anything is `gone`. Pass `--allow-saved` to let it through: what testers save stays on their phones, and later releases are checked against it.
@@ -475,7 +474,7 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 | `/dashboard/in.example` | The channels with their shares, and when the next step of a plan comes. The newest 10 releases and changes |
 | `/dashboard/in.example/counts` | Daily and monthly phones, starts, crashes, bugs and memory by release. The same as `drip counts app.drip` |
 | `/dashboard/in.example/switches` | Defaults, values, plans and which releases declare each name. Review and confirm edits, advance a step, cancel or stop |
-| `/dashboard/in.example/releases` | 50 releases, and a link to older ones: who made each and when, its weight, its notes, how much it brought, which channels have it, and what it went back to |
+| `/dashboard/in.example/releases` | 50 releases, and a link to older ones: who made each and when, its weight, its data, how much it brought, which channels have it, and what it went back to |
 | `/dashboard/in.example/changes` | 50 changes in words, and a link to older ones: "Ann stopped release 9, version 42.7 in `main`, 3 hours ago" |
 
 | Button | Does | As `drip channel app.drip` |

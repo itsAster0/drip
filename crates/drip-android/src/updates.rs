@@ -62,6 +62,7 @@ pub struct Running {
     updates: Held,
     number: u64,
     made_for: String,
+    data: String,
     is_new: bool,
     undone: Vec<u64>,
     step: Step,
@@ -77,7 +78,6 @@ pub struct Running {
     ready_called: bool,
     /// Maximum wait after first paint before promoting a release that uses `Updates.ready()`.
     ready_wait: Duration,
-    ready_wait_set: bool,
     /// Pictures shipped over the air for the running release.
     air_assets: BTreeMap<String, AirAsset>,
     trouble: String,
@@ -146,6 +146,7 @@ impl Running {
                 .ok_or("the module in the app isn't the one of its list")
         };
         let (mut number, mut made_for) = (list.number, list.short_name());
+        let mut data = list.data.clone();
         let mut air_assets = list.air_assets.clone();
         let mut since = since(&list, number);
         let updates = find(&inside.folder);
@@ -183,6 +184,7 @@ impl Running {
         if let Some(Release { list, files }) = release {
             number = releases.called(&list);
             since = self::since(&list, number);
+            data = list.data;
             made_for = list.made_for;
             air_assets = list.air_assets;
             if !list.to_app && (list.files.is_empty() || !files.is_empty()) {
@@ -213,6 +215,7 @@ impl Running {
             updates,
             number,
             made_for,
+            data,
             is_new,
             undone,
             step: Step::Nothing,
@@ -222,7 +225,6 @@ impl Running {
             waits_ready: false,
             ready_called: false,
             ready_wait: READY_WAIT_DEFAULT,
-            ready_wait_set: false,
             air_assets,
             trouble: String::new(),
         };
@@ -251,6 +253,7 @@ impl Running {
         say(&Say::Release {
             number: self.number,
             made_for: &self.made_for,
+            data: &self.data,
             is_new: self.is_new,
             undone: &self.undone,
         });
@@ -291,12 +294,9 @@ impl Running {
         self.waits_ready = waits;
     }
 
-    /// Sets `ready_wait` from the first `Updates.setup(..)` call, clamped to 1..=30 seconds.
+    /// The module's limit on how long a release can hold its first save.
     pub fn set_ready_wait(&mut self, wait: Duration) {
-        if !self.ready_wait_set {
-            self.ready_wait_set = true;
-            self.ready_wait = wait.clamp(READY_WAIT_MIN, READY_WAIT_MAX);
-        }
+        self.ready_wait = wait.clamp(READY_WAIT_MIN, READY_WAIT_MAX);
     }
 
     /// Records that the script called `Updates.ready()`.
@@ -522,35 +522,18 @@ pub fn start_info(bytes: &[u8]) -> Result<StartInfo, String> {
     })
 }
 
-/// What `Channels.kt` gives: own channel, joined channel, chance number, and the phone's six local facts
-/// (android major version, app language, cpu, maker, model, local group), each on a line. No bytes are an app without channels.
+/// What `Channels.kt` gives: own channel, joined channel, chance number, and the phone's five local facts
+/// (android major version, app language, cpu, maker, model), each on a line. No bytes are an app without channels.
 pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
     if bytes.is_empty() {
         return Ok(None);
     }
     let text = str::from_utf8(bytes).map_err(|_| "channels that aren't text")?;
     let lines: Vec<&str> = text.split('\n').collect();
-    let [
-        own,
-        joined,
-        chance,
-        android,
-        language,
-        cpu,
-        maker,
-        model,
-        group,
-    ] = lines[..]
-    else {
-        return Err("channels without nine lines".into());
+    let [own, joined, chance, android, language, cpu, maker, model] = lines[..] else {
+        return Err("channels without eight lines".into());
     };
     let cpu = if cpu.is_empty() { current_cpu() } else { cpu };
-    let group = group.trim().to_ascii_lowercase();
-    let group = if drip_engine::release::is_group(&group) {
-        group
-    } else {
-        String::new()
-    };
     Ok(Some(Channels {
         own: own.into(),
         joined: Some(joined.into())
@@ -562,7 +545,6 @@ pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
             cpu: cpu.into(),
             maker: maker.into(),
             model: model.into(),
-            group,
         },
     }))
 }
@@ -578,6 +560,13 @@ pub fn fits(lines: &[u8], key: &[u8], share: i32, rule: &[u8]) -> bool {
             1..=99 => is_in_by(&phone.chance, key, share as u8),
             _ => false,
         }
+}
+
+/// Build, key turn and release numbers for the next look.
+pub fn question(folder: &Path) -> Result<String, String> {
+    let updates = find(folder);
+    let held = lock(&updates);
+    Ok(held.as_ref().ok_or(NOBODY)?.releases.question())
 }
 
 /// Begins to look for an update, and gives its number and the first thing to ask for.
@@ -707,7 +696,11 @@ mod tests {
     struct Made(List, Vec<u8>);
 
     fn release(number: u64, text: &str) -> Made {
-        let module = module_with(text, MORE);
+        with_settings(number, text, "")
+    }
+
+    fn with_settings(number: u64, text: &str, settings: &str) -> Made {
+        let module = crate::app::tests::module_with_settings(text, MORE, settings);
         let mut list = List {
             app: "in.example".into(),
             number,
@@ -904,9 +897,9 @@ mod tests {
 
     #[test]
     fn plugins_match_the_same_local_facts_and_chance() {
-        let facts = b"main\n\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\nqa";
+        let facts = b"main\n\n0f3c\n14\nhi\narm64\nAcme\nPixel 8";
         let key = b"switch\0name";
-        let rule = b"android 12.., language hi, group qa";
+        let rule = b"android 12.., language hi";
         assert!(fits(facts, key, 100, rule));
         assert!(!fits(facts, key, 100, b"group staff"));
         assert!(!fits(facts, key, 100, b"android 15.."));
@@ -915,7 +908,7 @@ mod tests {
         assert!(!fits(facts, key, 101, b""));
         assert!(!fits(facts, key, 0, b""));
         assert!(!fits(b"", key, 100, b""));
-        let missing = b"main\n\n\n14\nhi\narm64\nAcme\nPixel 8\nqa";
+        let missing = b"main\n\n\n14\nhi\narm64\nAcme\nPixel 8";
         assert!(!fits(missing, key, 99, b""));
         assert!(fits(missing, key, 100, rule));
         for name in [key.as_slice(), b"switch\0other"] {
@@ -928,10 +921,10 @@ mod tests {
     }
 
     #[test]
-    fn channels_come_as_nine_lines_with_local_group() {
+    fn channels_come_as_eight_lines() {
         assert_eq!(channels(b""), Ok(None));
         let read = |text: &str| channels(text.as_bytes()).map(Option::unwrap);
-        let all = read("main\nbeta\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\nQA").unwrap();
+        let all = read("main\nbeta\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(all.joined.as_deref(), Some("beta"));
         assert_eq!((&*all.own, &*all.chance), ("main", &b"0f3c"[..]));
         assert_eq!(all.facts.android, 14);
@@ -939,25 +932,19 @@ mod tests {
         assert_eq!(all.facts.cpu, "arm64");
         assert_eq!(all.facts.maker, "Acme");
         assert_eq!(all.facts.model, "Pixel 8");
-        assert_eq!(all.facts.group, "qa");
-        let preview =
-            read("main\npreview/login-fix\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\n").unwrap();
+        let preview = read("main\npreview/login-fix\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(preview.joined.as_deref(), Some("preview/login-fix"));
-        assert_eq!(preview.facts.group, "");
-        // Invalid joined channel or invalid group name is ignored safely.
-        let bad_names =
-            read("main\npreview/../x\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\na/b").unwrap();
+        // Invalid joined channel is ignored safely.
+        let bad_names = read("main\npreview/../x\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(bad_names.joined, None);
-        assert_eq!(bad_names.facts.group, "");
-        let bare = read("main\n\n\n\n\n\n\n\n").unwrap();
+        let bare = read("main\n\n\n\n\n\n\n").unwrap();
         assert_eq!((bare.joined, bare.chance), (None, vec![]));
         assert_eq!(bare.facts.cpu, current_cpu());
-        assert_eq!(bare.facts.group, "");
         for bad in [
             "main",
             "main\nbeta",
             "main\nbeta\n0f3c",
-            "main\nbeta\n0f3c\n14\nhi\narm64\nAcme\nPixel 8",
+            "main\nbeta\n0f3c\n14\nhi\narm64\nAcme",
             "a\nb\nc\nd\ne\nf\ng\nh\ni\nj",
         ] {
             assert!(read(bad).is_err(), "{bad}");
@@ -1828,7 +1815,7 @@ mod tests {
         place.shows(&app, "one 0");
         let mut next = release(2, &works("two", ""));
         next.0.important_at = 2;
-        next.0.notes.insert("en".into(), "Important fix".into());
+        next.0.data = "42".into();
         assert_eq!(place.brings_ready(&next).number, 2);
         // A job starts on release 1 while release 2 waits in `next`, then the user opens the screen.
         let first = vec![Came::News(job_news(7, "main.Count", 60_000))];
@@ -1836,16 +1823,13 @@ mod tests {
             inbox.send(Came::News(vec![7]));
             inbox.send(Came::Event(Window::begins()));
             sees(screens, "one 1");
-            // `came(folder, 0)` reports release 2 immediately as Ready with weight and note.
+            // `came(folder, 0)` reports release 2 immediately as Ready with weight and data.
             let ready = came(&place.releases(), 0, BODY, None).unwrap();
             match ready {
                 Wants::Ready(it) => {
                     assert_eq!(it.number, 2);
                     assert_eq!(it.weight, drip_engine::release::Weight::Important);
-                    assert_eq!(
-                        it.notes.get("en").map(String::as_str),
-                        Some("Important fix")
-                    );
+                    assert_eq!(it.data, "42");
                 }
                 other => panic!("expected Ready after job opens screen, got {other:?}"),
             }
@@ -1978,7 +1962,6 @@ mod tests {
             on App.active { Updates.ready() }
             screen Home() { text("two {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
@@ -2016,7 +1999,6 @@ mod tests {
             on App.active { Updates.ready() }
             screen Home() { text("two {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
@@ -2041,7 +2023,6 @@ mod tests {
             on App.background { Updates.ready() }
             screen Home() { text("three {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
@@ -2069,25 +2050,32 @@ mod tests {
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
 
-        // Clamps `ready_wait` below 1s up to 1s, ignores a second `Updates.setup` call, and
+        // Clamps `ready_wait` below 1s up to 1s and
         // promotes cleanly after `ready_wait` when no script bug occurred.
         let timeout_release = r#"
             saved visits = 0
             on App.background { Updates.ready() }
             screen Home() { text("two {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 10ms })
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
         "#;
-        assert_eq!(place.brings_ready(&release(2, timeout_release)).number, 2);
+        assert_eq!(
+            place
+                .brings_ready(&with_settings(
+                    2,
+                    timeout_release,
+                    "settings updates { ready_wait: 10ms }"
+                ))
+                .number,
+            2
+        );
         let (ended, test) = place.runs(&app, true, |_, screens| {
             sees(screens, "two 10");
             // 10ms was clamped to 1s, so it must still be holding at 400ms.
             assert!(screens.recv_timeout(Duration::from_millis(400)).is_err());
-            // Second `setup(30s)` was ignored, so it promotes once 1s elapses.
+            // It promotes once 1s elapses.
             let promoted = screens
                 .recv_timeout(Duration::from_secs(3))
                 .expect("release should promote after clamped 1s ready_wait");
@@ -2104,6 +2092,7 @@ mod tests {
             updates: find(&place.releases()),
             number: 2,
             made_for: String::new(),
+            data: String::new(),
             is_new: true,
             undone: vec![],
             step: Step::Nothing,
@@ -2113,12 +2102,10 @@ mod tests {
             waits_ready: true,
             ready_called: false,
             ready_wait: READY_WAIT_DEFAULT,
-            ready_wait_set: false,
             air_assets: BTreeMap::new(),
             trouble: String::new(),
         };
         running.set_ready_wait(Duration::from_secs(999));
-        running.set_ready_wait(Duration::from_secs(2));
         running.step = Step::Given;
         running.drawn(Duration::ZERO);
         assert_eq!(running.rests(Duration::ZERO), Some(READY_WAIT_MAX));
@@ -2135,7 +2122,6 @@ mod tests {
             }
             screen Home() { text("three {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               open(Home())
             }
         "#;

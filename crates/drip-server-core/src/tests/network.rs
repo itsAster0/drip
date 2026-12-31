@@ -40,7 +40,12 @@ pub(super) fn request(address: SocketAddr, path: &str, headers: &str, body: &[u8
     )
     .into_bytes();
     bytes.extend(body);
-    raw(address, &bytes)
+    let reply = raw(address, &bytes);
+    if path.ends_with("/look") && reply.status == 200 {
+        let read = drip_engine::release::answer::Answer::read(&reply.body);
+        assert!(read.is_some(), "a phone can't read this answer to a look");
+    }
+    reply
 }
 
 fn build() -> String {

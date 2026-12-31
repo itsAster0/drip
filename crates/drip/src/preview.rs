@@ -10,13 +10,11 @@ use crate::older::shown;
 use crate::paint;
 use crate::qr;
 use crate::release::{
-    Result, Revert, Scripts, has_languages, no_key, note, now, one, read, say, serve_preview,
-    write_ways_back,
+    Result, Revert, Scripts, no_key, note, now, one, read, say, serve_preview, write_ways_back,
 };
 use crate::rollback::ask;
 use crate::send::{self, make_waiting};
 use crate::targets;
-use drip_compiler::ORIGINAL;
 use drip_compiler::environment::Mode;
 use drip_compiler::saved;
 use drip_engine::release::{List, is_slug};
@@ -27,7 +25,6 @@ use drip_release::{
 use drip_server::words::moment;
 use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone, read_preview_ttl, shown_span};
 use std::collections::BTreeSet;
-use std::iter;
 use std::path::Path;
 
 pub fn command(it: cli::Preview) -> bool {
@@ -45,23 +42,16 @@ fn preview(it: cli::Preview) -> Result<String> {
         Some(text) => read_preview_ttl(text).map_err(one)?,
         None => DEFAULT_PREVIEW_TTL,
     };
-    let mut about = About::default();
-    let own = it.note.into_iter().map(|text| (ORIGINAL.to_string(), text));
-    let mut others = it.note_in.into_iter();
-    let others = iter::from_fn(|| Some((others.next()?, others.next()?)));
-    for (lang, text) in own.chain(others) {
-        if about.notes.contains_key(&lang) {
-            return Err(one(format!("There are two notes for `{lang}`")));
-        }
-        about.notes.insert(lang, text);
-    }
+    let about = About {
+        data: crate::release::data::read(it.data)?,
+        ..About::default()
+    };
     let file = &it.app.app.file;
     let manifest_path = Path::new(&it.app.manifest);
     let (apps, problems) = load(std::slice::from_ref(file));
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
     };
-    has_languages(&about, app.texts.iter().map(|t| t.name.as_str()))?;
     let (typed, check_errors) = app.check_with(Mode::Build, it.strict.on());
     for error in &check_errors {
         if !error.warning || error.code == "W10" {

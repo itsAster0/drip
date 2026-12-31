@@ -42,12 +42,6 @@ internal class Languages(private val context: Context, private val keeps: Boolea
     /** The active language of the app, for local update rules. */
     val current: String get() = spoken.first
 
-    /** The note of a release in the user's language, or else in the app's main one. */
-    fun note(notes: Map<String, String>): String {
-        val (now, main) = spoken
-        return notes[now] ?: notes[now.substringBefore('-')] ?: notes[main] ?: ""
-    }
-
     init {
         if (mirrored != null) kept.edit().remove(MIRRORED).apply()
     }

@@ -266,7 +266,12 @@ impl Env {
         }))
     }
 
-    /// Calls the method `wants` of `Updates.kt`.
+    /// Supplies the checked fields of a look to the phone.
+    pub fn look_parts(self, updates: Object, parts: &[&[u8]]) -> Result<(), String> {
+        let method = self.method(updates, c"lookParts", TAKES)?;
+        self.give(updates, method, &values::write_parts(parts))
+    }
+
     pub fn wants(self, updates: Object, wants: &Wants) -> Result<(), String> {
         let method = self.method(updates, c"wants", TAKES)?;
         self.give(updates, method, &values::write_wants(wants))

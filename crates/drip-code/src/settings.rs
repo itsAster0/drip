@@ -20,6 +20,11 @@ pub struct Settings {
     pub display_width: u32,
     /// Max percentage the display size may scale up or down from the phone's own.
     pub display_limit: u32,
+    /// Update times in milliseconds.
+    pub update_after: u32,
+    pub update_every: u32,
+    pub update_on_leave: bool,
+    pub ready_wait: u32,
 }
 
 impl Default for Settings {
@@ -38,13 +43,17 @@ impl Default for Settings {
             kept: 32,
             display_width: 0,
             display_limit: 15,
+            update_after: 3000,
+            update_every: 1_800_000,
+            update_on_leave: false,
+            ready_wait: 15_000,
         }
     }
 }
 
 impl Settings {
     /// In wire order. The compiler uses the same bounds for its diagnostics.
-    pub fn fields(self) -> [(&'static str, u32, u32, u32); 13] {
+    pub fn fields(self) -> [(&'static str, u32, u32, u32); 17] {
         [
             ("memory", self.memory, 32 * MB, 512 * MB),
             ("memory warn at", self.warn, 1, 99),
@@ -64,6 +73,10 @@ impl Settings {
             ("source kept", self.kept, 0, 1024),
             ("display width", self.display_width, 320, 520),
             ("display limit", self.display_limit, 0, 25),
+            ("updates after", self.update_after, 0, 3000),
+            ("updates every", self.update_every, 60_000, 1_800_000),
+            ("updates on_leave", self.update_on_leave.into(), 0, 1),
+            ("updates ready_wait", self.ready_wait, 1000, 30_000),
         ]
     }
 
@@ -105,6 +118,10 @@ impl Settings {
             10 => self.kept = value,
             11 => self.display_width = value,
             12 => self.display_limit = value,
+            13 => self.update_after = value,
+            14 => self.update_every = value,
+            15 if value <= 1 => self.update_on_leave = value == 1,
+            16 => self.ready_wait = value,
             _ => return Err("a setting is unknown"),
         }
         Ok(())
@@ -145,7 +162,7 @@ mod tests {
             module.settings
         );
         // Every setting survives a round-trip and an out-of-range value is refused.
-        for id in 0..13u16 {
+        for id in 0..17u16 {
             let mut bad = bytes.clone();
             let at = empty.len();
             bad[at..at + 2].copy_from_slice(&id.to_le_bytes());

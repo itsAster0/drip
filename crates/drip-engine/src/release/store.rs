@@ -1,6 +1,6 @@
 //! The releases on the phone. `docs/release.md` says why the steps are in this order.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::Arc;
@@ -61,8 +61,8 @@ pub struct Ready {
     pub number: u64,
     /// The highest of all releases after the one that runs.
     pub weight: Weight,
-    /// Only its own, by language.
-    pub notes: BTreeMap<String, String>,
+    /// Only the newest release's data.
+    pub data: String,
 }
 
 pub struct Releases {
@@ -702,7 +702,7 @@ impl Releases {
         Some(Ready {
             number: self.called(&list),
             weight: list.weight_since(self.running.number),
-            notes: list.notes,
+            data: list.data,
         })
     }
 
@@ -853,6 +853,19 @@ impl Releases {
 
     pub(super) fn app(&self) -> &str {
         &self.inside.app
+    }
+
+    /// The non-private part of a look. A bundled release has no server number.
+    pub fn question(&self) -> String {
+        let build = self.inside.short_name();
+        let turn = self.state.key.turn;
+        let runs = if self.running == self.inside {
+            0
+        } else {
+            self.called(&self.running)
+        };
+        let ready = self.ready().map_or(0, |release| release.number);
+        format!("{}\n{build}\n{turn}\n{runs}\n{ready}", self.app())
     }
 
     /// Where the server has the newest release for this phone.

@@ -41,7 +41,7 @@ fn main() -> Result<(), Any> {
             made_at: from.made_at,
             important_at: 0,
             urgent_at: 0,
-            notes: Default::default(),
+            data: Default::default(),
             preview: from.preview,
             way_back: Some(WayBack {
                 from: from.number,

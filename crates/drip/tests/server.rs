@@ -1363,8 +1363,7 @@ fn rollback_to_app_sends_syncs_and_shows_in_channel() {
 
     let store_files = place.folder.join("home/store/files");
     let files_before = std::fs::read_dir(&store_files).unwrap().count();
-    let sent =
-        ann.good("rollback app.drip AndroidManifest.xml --to-app --send --yes --note Emergency");
+    let sent = ann.good("rollback app.drip AndroidManifest.xml --to-app --send --yes --data {}");
     assert!(sent.contains("Sent release 3, version 1.2"), "{sent}");
     // Zero new module files uploaded to `files/`.
     assert_eq!(
@@ -1543,12 +1542,12 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
     let lost_err = ann.bad("release app.drip AndroidManifest.xml --try");
     assert!(lost_err.contains("app.draft"), "{lost_err}");
 
-    // 7. `drip channel` shows previews apart from channels, supports `--for "group qa"`, `--ttl`, and `--end`.
+    // 7. `drip channel` shows previews apart from channels, supports `--for "language hi"`, `--ttl`, and `--end`.
     let ch = ann.good("channel app.drip");
     assert!(ch.contains("Previews:\n"), "{ch}");
     assert!(ch.contains("preview/login-fix"), "{ch}");
     assert!(ch.contains("preview/saved-exp"), "{ch}");
-    // `--for "group qa"` works on regular channels too.
+    // `--for "language hi"` works on regular channels too.
     ann.write(
         "app.drip",
         "saved count: int = 0\nsaved draft: text = \"\"\nscreen Home() { text(\"v5 {count} {draft}\") }\nfn main() { open(Home()) }\n",
@@ -1562,22 +1561,30 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
         "--share",
         "100",
         "--for",
-        "group qa",
+        "language hi",
     ]);
     assert!(ok, "{ruled}");
     assert!(ruled.contains("Sent release 5, version 1.4"), "{ruled}");
     let ch_ruled = ann.good("channel app.drip");
-    assert!(ch_ruled.contains("group qa"), "{ch_ruled}");
+    assert!(ch_ruled.contains("language hi"), "{ch_ruled}");
 
-    // `--for "group qa"` works on another channel (`beta`) too.
+    // `--for "language hi"` works on another channel (`beta`) too.
     ann.good("channel app.drip beta --add --yes");
     let (ok, beta_ruled) = ann.drip(&[
-        "channel", "app.drip", "beta", "1.4", "--share", "100", "--for", "group qa", "--yes",
+        "channel",
+        "app.drip",
+        "beta",
+        "1.4",
+        "--share",
+        "100",
+        "--for",
+        "language hi",
+        "--yes",
     ]);
     assert!(ok, "{beta_ruled}");
     let ch_beta = ann.good("channel app.drip");
     assert!(
-        ch_beta.contains("beta") && ch_beta.contains("group qa"),
+        ch_beta.contains("beta") && ch_beta.contains("language hi"),
         "{ch_beta}"
     );
 
@@ -1917,7 +1924,7 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
     assert!(!ok, "{out}");
     assert!(out.contains("Nothing was released here yet"), "{out}");
 
-    // 2. Refused with flags that change a release (`--weight`, `--note`, `--share`, `--for`, `--at`, `--inside`, `--diff`).
+    // 2. Refused with flags that change a release (`--weight`, `--share`, `--for`, `--at`, `--inside`, `--diff`).
     for bad_args in [
         vec![
             "release",
@@ -1932,8 +1939,7 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
             "app.drip",
             "AndroidManifest.xml",
             "--refresh",
-            "--note",
-            "hi",
+            "--partial",
         ],
         vec![
             "release",
@@ -2088,10 +2094,17 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
         "app.drip",
         "AndroidManifest.xml",
         "--refresh",
+        "--data",
+        r#"{"new":"Updated"}"#,
         "--send",
         "--yes",
     ]);
     assert!(ok, "{out}");
+    assert!(out.contains(r#"Data: {"new":"Updated"}"#), "{out}");
+    assert!(
+        ann.good("channel app.drip")
+            .contains(r#"{"new":"Updated"}"#)
+    );
     assert!(out.contains("Sent release 4, version 1.3"), "{out}");
     assert_eq!(
         ann.read("release/sent/4.about"),

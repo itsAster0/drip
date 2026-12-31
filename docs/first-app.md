@@ -132,7 +132,7 @@ then to all. Read each preview before confirming.
 ```sh
 drip test main.drip
 drip check --ui main.drip
-drip release main.drip AndroidManifest.xml --send --share 10 --note "New forecast credit"
+drip release main.drip AndroidManifest.xml --send --share 10 --data '{"new":"New forecast credit"}'
 drip channel main.drip main --share 100
 drip switch main.drip notice "New forecast"
 drip switch main.drip fps_button off
