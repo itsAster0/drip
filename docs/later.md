@@ -157,7 +157,7 @@ the language need the owner's yes.
 **First, mistakes of ours**
 
 1. A `list` with high rows jumps when it's drawn again while somebody scrolls up in it.
-2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open.
+2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open. A small file on `450972ba` read the new time. The port should send one that still reads the old time.
 4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small file gave E100 on `450972ba`. The port should send one that panics.
 
 **Then notices, before Mate's next APK, because they are native code**
