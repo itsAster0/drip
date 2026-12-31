@@ -537,6 +537,9 @@ impl Views {
             justify: set.justify(),
         };
         if part.means == Means::Sized {
+            let filled = [field::WIDTH, field::HEIGHT]
+                .map(|side| matches!(set.size(side), Some(Size::Fill(_))));
+            tree.set_sized_fill(part.node, filled);
             for side in &mut values.size {
                 if matches!(side, Size::Fit | Size::Least) {
                     *side = Size::Fill(1.0);
@@ -1862,7 +1865,15 @@ impl Views {
                         return Some(follow);
                     }
                     Trail::List(number) => {
-                        let id = self.scroll(*view, number)?;
+                        let Some(id) = self.scroll(*view, number) else {
+                            // A single point holds the value until the scroll appears.
+                            let value = at_zero(&mut follow.points);
+                            follow.along = Along::Time(0);
+                            follow.again = false;
+                            follow.points.clear();
+                            follow.points.push([0.0, value]);
+                            return Some(follow);
+                        };
                         if matches!(
                             tree.rest(id),
                             Some(Rest {
@@ -2061,8 +2072,13 @@ impl Views {
                             }
                             None => {
                                 let mut points = track.points.clone();
-                                layout::normalize_points(&mut points);
-                                ShaderUniform::Float(points.first().map_or(0.0, |p| p[1]))
+                                let value = if matches!(track.along, Trail::List(_)) {
+                                    at_zero(&mut points)
+                                } else {
+                                    layout::normalize_points(&mut points);
+                                    points.first().map_or(0.0, |p| p[1])
+                                };
+                                ShaderUniform::Float(value)
                             }
                         }
                     }
@@ -2557,6 +2573,23 @@ fn look(
         turn: pressed.plain(field::ROTATE).unwrap_or(0.0),
     });
     look
+}
+
+/// The value of a scroll track at rest, including tracks that begin below zero.
+fn at_zero(points: &mut Vec<[f32; 2]>) -> f32 {
+    layout::normalize_points(points);
+    let Some(&[first, value]) = points.first() else {
+        return 0.0;
+    };
+    if first >= 0.0 {
+        return value;
+    }
+    let after = points.partition_point(|point| point[0] <= 0.0);
+    let [left, from] = points[after - 1];
+    let Some(&[right, to]) = points.get(after) else {
+        return from;
+    };
+    from + (to - from) * (-left / (right - left))
 }
 
 /// What moves in this look, and along what. The list or the drag may only come later, so its number isn't looked up yet.

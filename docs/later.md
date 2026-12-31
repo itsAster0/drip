@@ -157,6 +157,7 @@ the language need the owner's yes.
 **First, mistakes of ours**
 
 1. A `list` with high rows jumps when it's drawn again while somebody scrolls up in it.
+   On `450972ba` we saw no clear jump in six drags with rows of 490 units or eight with rows of 420 and 650. Please send a small file that shows it.
 2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open. A small file on `450972ba` read the new time. The port should send one that still reads the old time.
 4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small file gave E100 on `450972ba`. The port should send one that panics.
 
@@ -171,7 +172,6 @@ the language need the owner's yes.
 
 11. Receiving a file or a text from Android's Share menu. Native too.
 12. Which row of a scroll or a list is at the top.
-13. `where.show(key, at: .Center)` that leaves out a bar lying over the scroll.
 14. Reading `source.updated` or `.loading` while drawing without a fetch.
 15. How wide a text is, and how many lines it takes.
 16. `zoom`: hearing how large it is, and setting it.
@@ -186,36 +186,7 @@ the language need the owner's yes.
 
 29. The shade of `above` and what lies in it fade together, so a sheet can be seen through on its way out.
 30. `gap` of a `pager` makes each page smaller on both sides, also without `peek`.
-31. In a `scroll` that goes across, `arranged` is asked with `room` nil first, and an answer as wide as the phone counts.
-32. A part placed beyond the size of its `arranged` makes the page around it higher.
-33. `on where.past(place)` says nothing when the scroll is already past a place that moved.
-34. `where.follow(..)` with a `scrolled()` that no `scroll` uses acts as if the page weren't at 0.
-35. What an `on open` waits for ends without a word when its view goes away.
 37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
-
-**Sent later on 31 December, seen on `88adffb1`**
-
-38. A mistake of ours: `sized(height: .fill)` grows with what is inside, though its size must come from outside. When the parts inside are higher together
-    than the `height` it gave them, it gets higher and tells them the new one, and what stands below it leaves the screen. Only a phone shows it (Android 14),
-    and `drip test` passes. In this one "foot" is gone from the first frame on:
-
-    ```
-    pub view Page() {
-      column(width: .fill, height: .fill) {
-        stack(width: .fill, height: .fill, clip: true) {
-          sized(width: .fill, height: .fill) { wide, high =>
-            box(width: 40, height: high, fill: .primary) { }
-            column { space(100)  text("{round(high)}") }
-          }
-        }
-        box(width: .fill, height: 60) { text("foot") }
-      }
-    }
-    ```
-
-    With one `stack(width: .fill, height: .fill)` inside the `sized` the part below still sinks a little each time a slide fades into the next.
-39. A `pager` turns with any throw over Android's smallest speed, 50 units a second, where Compose wants 400. So a pull of 40 units in half a second turns
-    the page. 400 as the usual, or a way to set it.
 
 **Sent on 31 December, seen on `450972ba`**
 

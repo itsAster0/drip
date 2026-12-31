@@ -662,6 +662,7 @@ views faster, but makes every drawing a third slower, and with 20 or 40 views on
   events are as fast as before. The price is the size of that loop in the library.
 - An event that changes 2,000 fields sorts them once. Then each view looks up its own cells: 10 µs together.
 - `Current` counts as a read too: whether an account is open is a cell of its scope.
+- In a `scroll(across: true)`, an `arranged` first says how wide it wants to be with `room` set to `nil`. The scroll can give it that whole width, even beyond the screen.
 - What the functions of an [`arranged`](layout.md#a-layout-of-ones-own) read is kept with it. A change of that asks them again and doesn't draw the view.
 
 ## Answers that a view keeps
@@ -925,7 +926,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `over(time, f)` | The same. `f` is worked out at 65 places while drawing, and only the points go out |
 | `repeat: true` | For both: it begins again at its end. `loading` and `skeleton` use it |
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
-| `scrolled()`, `scroll.follow(points)` | A track over how far a `list`, `scroll` or `pager` with `scroll: scroll` is scrolled. For a `pager`, points are in percent of a page (100 is one page) across all pages, guarded by `has pager.scroll` |
+| `scrolled()`, `scroll.follow(points)` | A track over how far a `list`, `scroll` or `pager` with `scroll: scroll` is scrolled. While nothing uses that `scrolled()` for scrolling, the track reads 0. For a `pager`, points are in percent of a page (100 is one page) across all pages, guarded by `has pager.scroll` |
 | `drag.follow(points)`, `move_x: drag.x`, `move_y: drag.y` | A track over how far the finger went, and the way of the finger itself |
 | `slip(74)`, `slip(74, first: true)`, `move_y: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it. With `first: true` (`has slip.first`), the bar takes the finger and fling before the scroll moves in both directions |
 | `Sensors.roll.follow(points)` | A track over the number that [an event of a plugin](#what-moves-with-the-phone) brings |
@@ -941,6 +942,7 @@ pub behavior Sheet(closed: () -> nil) {
 - **A box has all of these; a `text` or `canvas` also has `opacity`.** Put a `text` or `canvas` into a `box` for `move`, `scale` or `rotate`.
 - **`scrolled()` is a number that the compiler gives to this call**, and no state. What follows it takes the closest list with that number: in its own view,
   or else in one around it. So the header and the list can be in two views, and a screen that is there twice has no mix-up.
+- When a finger lets go of a `pager` at 400 units a second or faster, it turns to the next page in that direction. At a lower speed it goes to the nearest page.
 - **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. While it settles, a
   tap goes to what was under the finger on the arriving page, never the one leaving.
 - **Give a pager with many pages a `height`**, such as `height: .fill`. Then only the page that is seen and its neighbours are made, and those that a jump glides

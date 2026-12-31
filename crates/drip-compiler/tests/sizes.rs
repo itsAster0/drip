@@ -935,3 +935,53 @@ fn main() { open(Home()) }
         picture_widths[1]
     );
 }
+
+#[test]
+fn a_filled_sized_keeps_the_room_it_was_given() {
+    for body in [
+        r#"box(width: 40, height: high, fill: .accent) { }
+           column { space(100)  text("{round(high)}") }"#,
+        r#"stack(width: .fill, height: .fill) {
+             box(width: wide + 120, height: high + 120) { }
+           }"#,
+    ] {
+        let source = r#"
+screen Home() {
+  column(width: .fill, height: .fill) {
+    stack(width: .fill, height: .fill, clip: true) {
+      sized(width: .fill, height: .fill) { wide, high =>
+        BODY
+      }
+    }
+    box(width: .fill, height: 60) { text("foot") }
+  }
+}
+fn main() { open(Home()) }
+"#
+        .replace("BODY", body);
+        let mut phone = Phone::new(&source);
+        for draw in 0..=10 {
+            assert_eq!(phone.text_place("foot")[1], 740, "draw {draw}");
+            phone.present();
+        }
+    }
+}
+
+#[test]
+fn only_an_explicit_fill_keeps_the_body_from_widening_a_sized() {
+    for (width, expected) in [("width: .fill,", 340), ("", 500)] {
+        let source = r#"
+screen Home() {
+  row(width: .fill) {
+    sized(WIDTH height: 60) { wide, high =>
+      box(width: 500) { }
+    }
+    box(width: 60) { text("end") }
+  }
+}
+fn main() { open(Home()) }
+"#
+        .replace("WIDTH", width);
+        assert_eq!(Phone::new(&source).text_place("end")[0], expected);
+    }
+}

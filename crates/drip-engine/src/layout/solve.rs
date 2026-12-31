@@ -198,6 +198,7 @@ impl Tree {
         } else {
             let pads: f64 = self.pads(n, axis).iter().sum();
             let (natural, least) = match self.kind_now(n) {
+                _ if self.nodes[n].sized_fill[axis] => (0.0, 0.0),
                 None => self.leaf(n, axis),
                 Some(kind) => {
                     let kids = std::mem::take(&mut self.nodes[n].kids);
@@ -415,6 +416,7 @@ impl Tree {
         } else {
             let pads: f64 = self.pads(n, axis).iter().sum();
             let inner = match self.kind_now(n) {
+                _ if self.nodes[n].sized_fill[axis] => 0.0,
                 None => self.least_leaf(n, axis),
                 Some(kind) => {
                     let kids = std::mem::take(&mut self.nodes[n].kids);

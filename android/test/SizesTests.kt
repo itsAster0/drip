@@ -249,6 +249,23 @@ val sizesTests = listOf<Pair<String, World.() -> Unit>>(
             }
         }
     },
+    "sizes: a filled sized keeps the foot in place as slides fade" to {
+        press("Sized")
+        press("Slides")
+        fun position() = main {
+            val foot = showing("foot")!!
+            check(foot.getGlobalVisibleRect(android.graphics.Rect()))
+            IntArray(2).also(foot::getLocationInWindow)[1]
+        }
+        val first = position()
+        for (slide in 1..10) {
+            press("foot")
+            shows("slide $slide")
+            same(first, position(), "slide $slide")
+        }
+        settle()
+        same(first, position(), "after the last fade")
+    },
     "sizes: sized reports its inner room and rebuilds when its size changes" to {
         press("Sized")
         fun sizeTextHere(): String? =
