@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 
 use drip_engine::release::{Key, Name, Rule, list_path, sha256};
 use drip_engine::release::{is_slug, preview_slug};
-use drip_release::{Air, AirBack, BackTo, Known, Sent, Slip, when};
+use drip_release::{Air, AirBack, BackTo, Known, Slip, when};
 
 use crate::time::Hours;
 
@@ -50,6 +50,7 @@ pub(crate) fn due(since: u64, then: &[Step], hours: Option<Hours>) -> Option<u64
 }
 
 impl Rollout {
+    /// Writes a canonical plan with optional rule, hours and start time.
     pub fn encode(&self) -> String {
         let mut out = self.shares.to_string();
         if !self.rule.is_empty() {
@@ -64,6 +65,7 @@ impl Rollout {
         out
     }
 
+    /// Reads a plan such as `10, 100 after 1d | for android 12..`.
     pub fn decode(text: &str) -> Option<Self> {
         let mut parts = text.split(" | ");
         let shares = Shares::read(parts.next()?).ok()?;
@@ -131,6 +133,7 @@ pub struct Step {
 }
 
 impl Shares {
+    /// Offers the release to all eligible phones immediately.
     pub fn all() -> Self {
         Shares {
             now: 100,
@@ -138,6 +141,7 @@ impl Shares {
         }
     }
 
+    /// Parses the initial percentage and up to ten increases.
     pub fn read(text: &str) -> Result<Self, String> {
         let wrong = || {
             format!(
@@ -557,6 +561,9 @@ impl Entry {
     }
 
     pub fn decode(text: &str) -> Option<Entry> {
+        if text.len() > crate::keeper::ENTRY_LIMIT {
+            return None;
+        }
         let line = |text: &mut &str, name: &str| {
             let (line, rest) = text.split_once('\n')?;
             let value = line.strip_prefix(name)?.strip_prefix(' ')?.to_string();
@@ -577,7 +584,11 @@ impl Entry {
             reason: line(&mut rest, "reason")?,
             change: Change::decode(rest)?,
         };
-        (entry.encode() == text).then_some(entry)
+        (crate::context::line(&entry.by, 120)
+            && !entry.by.is_empty()
+            && crate::context::line(&entry.reason, 240)
+            && entry.encode() == text)
+            .then_some(entry)
     }
 }
 
@@ -785,7 +796,7 @@ impl State {
         }
     }
 
-    pub fn known(&self) -> Known<'_> {
+    pub(crate) fn known(&self) -> Known<'_> {
         Known {
             app: &self.app,
             key: &self.key,
@@ -796,19 +807,17 @@ impl State {
     }
 
     fn channel(&mut self, name: &str) -> Result<&mut Channel, String> {
-        let all: Vec<&str> = self.channels.keys().map(String::as_str).collect();
-        let why = format!("There is no channel `{name}`, only {}", all.join(", "));
-        self.channels.get_mut(name).ok_or(why)
-    }
-
-    /// The channel that is meant, or why there is none.
-    pub fn see(&self, name: &str) -> Result<&Channel, String> {
-        self.clone().channel(name).map(|_| &self.channels[name])
+        self.channels
+            .get_mut(name)
+            .ok_or_else(|| format!("There is no channel `{name}`"))
     }
 
     /// The release that can be taken back in a channel, or why none can.
     pub fn can_take_back(&self, name: &str) -> Result<u64, String> {
-        let channel = self.see(name)?;
+        let channel = self
+            .channels
+            .get(name)
+            .ok_or_else(|| format!("There is no channel `{name}`"))?;
         if preview_slug(name).is_some() {
             return Err(format!(
                 "`{name}` is a preview, and its phones go back when it ends (`--end`)"
@@ -1274,7 +1283,7 @@ impl State {
     }
 
     /// Whether this release runs the module in the app.
-    pub fn is_to_app(&self, number: u64) -> bool {
+    pub(crate) fn is_to_app(&self, number: u64) -> bool {
         self.slips
             .get(&self.base_release(number))
             .is_some_and(|(_, slip)| slip.back_to == Some(BackTo::App))
@@ -1282,7 +1291,7 @@ impl State {
 
     /// The channels that a new release goes to. One that goes back is for each regular channel where phones may have what it undoes, or a repair
     /// would only reach those who try things first. Preview channels never receive rollbacks or regular releases.
-    pub fn lands_in(&self, slip: &Slip) -> Vec<String> {
+    pub(crate) fn lands_in(&self, slip: &Slip) -> Vec<String> {
         if let Some(slug) = &slip.preview {
             return vec![format!("preview/{slug}")];
         }
@@ -1330,7 +1339,7 @@ impl State {
     }
 
     /// Going back and refreshing always go to all phones at once, without waiting for a plan, rule, hours or moment.
-    pub fn rollout_of(&self, slip: &Slip, custom: Option<&Rollout>) -> Rollout {
+    pub(crate) fn rollout_of(&self, slip: &Slip, custom: Option<&Rollout>) -> Rollout {
         match (slip.back_to.is_some() || slip.refresh_of.is_some(), custom) {
             (true, _) => Rollout {
                 shares: Shares::all(),
@@ -1399,7 +1408,7 @@ impl State {
     }
 
     /// What takes phones back from a release, without what would lead them to one that was taken back too, in this channel or another.
-    pub fn ways_back_from(&self, release: u64) -> impl Iterator<Item = &Air> {
+    pub(crate) fn ways_back_from(&self, release: u64) -> impl Iterator<Item = &Air> {
         let all = self.ways_back.get(&release).into_iter().flatten();
         let good = all.filter(|it| !self.taken_back.contains(&it.leads_to));
         good.map(|it| &it.air)
@@ -1417,7 +1426,7 @@ impl State {
     }
 
     /// The ways back from what a preview gives each build.
-    pub fn preview_ways_back(&self, name: &str) -> BTreeMap<String, Name> {
+    pub(crate) fn preview_ways_back(&self, name: &str) -> BTreeMap<String, Name> {
         let lists = self.newest_lists(name, u64::MAX).into_iter();
         let ways = lists.filter_map(|(path, (release, _))| {
             let signed = *self.paths_back(release).get(&path)?;
@@ -1454,7 +1463,7 @@ impl State {
     }
 
     /// Every signed list paper currently served to phones or waiting to begin (`--at`), and what would take phones back from them.
-    pub fn live_papers(&self) -> BTreeSet<Name> {
+    pub(crate) fn live_papers(&self) -> BTreeSet<Name> {
         let mut all: BTreeSet<Name> = self.shown().values().map(|it| it.signed).collect();
         for (name, channel) in &self.channels {
             if let Some(waiting) = &channel.waiting {
@@ -1468,21 +1477,6 @@ impl State {
             }
         }
         all
-    }
-
-    /// The releases with these numbers, for the names with `@`.
-    pub fn sent<'a>(&self, numbers: impl IntoIterator<Item = &'a u64>) -> BTreeMap<u64, Sent> {
-        let slips = numbers.into_iter().filter_map(|it| self.slips.get(it));
-        let sent = slips.map(|(_, slip)| {
-            let sent = Sent {
-                version: slip.version.clone(),
-                back_to: slip.back_to,
-                preview: slip.preview.clone(),
-                refresh_of: slip.refresh_of,
-            };
-            (slip.number, sent)
-        });
-        sent.collect()
     }
 }
 
@@ -1501,7 +1495,13 @@ impl Book {
         let Change::App { app, key, second } = &entry.change else {
             return None;
         };
-        let good = entry.number == 1 && entry.after.is_none() && is_app(app);
+        let good = entry.number == 1
+            && entry.after.is_none()
+            && is_app(app)
+            && key.turn <= crate::keeper::MAX_TURN
+            && key.public.len() == 91
+            && second.len() == 91
+            && key.public != *second;
         good.then(|| Book {
             state: State::new(app, key, second),
             texts: vec![first.into()],
@@ -1525,9 +1525,18 @@ impl Book {
         (book.bytes() == bytes).then_some(book)
     }
 
+    pub fn size(&self) -> usize {
+        "drip state 1\n".len() + self.texts.iter().map(|text| text.len() + 1).sum::<usize>()
+    }
+
     pub fn bytes(&self) -> Vec<u8> {
-        let all = self.texts.iter().map(|it| format!("{it}\n"));
-        format!("drip state 1\n{}", all.collect::<String>()).into_bytes()
+        let mut out = Vec::with_capacity(self.size());
+        out.extend_from_slice(b"drip state 1\n");
+        for text in &self.texts {
+            out.extend_from_slice(text.as_bytes());
+            out.push(b'\n');
+        }
+        out
     }
 
     /// The next change. `None` when it doesn't follow from this one.

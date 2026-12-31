@@ -39,7 +39,7 @@ thread_local! {
     };
 }
 fn signing_key(number: usize) -> Keys {
-    PROJECTS.with(|(_, keys)| keys[if number == 9 { 0 } else { number }].clone())
+    PROJECTS.with(|(_, keys)| keys[number].clone())
 }
 fn sign(number: usize, bytes: &[u8]) -> Vec<u8> {
     signing_key(number).signed(None, bytes).unwrap()
@@ -278,7 +278,7 @@ fn shown(keeper: &Keeper, channel: &str, ending: &str) -> Option<(u64, Option<u8
         }
         _ => (None, &bytes[..]),
     };
-    let list = List::decode(unsigned(&signed).unwrap()).unwrap();
+    let list = List::decode(unsigned(signed).unwrap()).unwrap();
     Some((list.number, share))
 }
 
@@ -667,7 +667,7 @@ fn only_what_a_phone_would_take_is_taken() {
     };
     // Another key signed it, or nobody.
     let mut thief = developer("Eve");
-    thief.sign = Box::new(|it| sign(9, it));
+    thief.sign = Box::new(|it| sign(0, it));
     let why = refused(&thief.release(&now, 3, 3));
     assert!(matches!(why, Trouble::Signature), "{why}");
     for bytes in [
@@ -682,7 +682,7 @@ fn only_what_a_phone_would_take_is_taken() {
     // The slip is good, and the list in it is from the thief.
     let mut parcel = dev.release(&now, 3, 3);
     let (part, signed) = parcel.parts.iter().next_back().unwrap();
-    let forged = sign(9, unsigned(signed).unwrap());
+    let forged = sign(0, unsigned(signed).unwrap());
     assert!(matches!(part, Part::Paper(_)));
     let name = sha256(&forged);
     parcel.parts.insert(Part::Paper(name), forged);
@@ -885,10 +885,7 @@ fn channels_shares_and_stops_do_what_they_say() {
             "has release 3 for all phones, and they take no older one",
         ),
         ("give main 9 100", "There is no release 9 here"),
-        (
-            "give gamma 4 100",
-            "There is no channel `gamma`, only beta, main",
-        ),
+        ("give gamma 4 100", "There is no channel `gamma`"),
         ("share main 50", "has release 3 for all phones already"),
         ("channel beta", "There is a channel `beta` already"),
         ("channel ../x", "can't be a channel"),

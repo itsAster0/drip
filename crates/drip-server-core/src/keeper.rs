@@ -145,7 +145,7 @@ impl Keeper {
             return Ok(book);
         }
         let state = match self.store.read(&state_path(app), STATE_LIMIT) {
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => None,
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => Some(Vec::new()),
             other => other?,
         };
         let kept = state.as_deref().and_then(Book::read);
@@ -186,8 +186,8 @@ impl Keeper {
         }
         while let Some(text) = next {
             let at = path(book.count() + 1);
-            let text = String::from_utf8_lossy(&text);
-            book.add(&text).ok_or_else(|| damaged(&at))?;
+            let text = str::from_utf8(&text).map_err(|_| damaged(&at))?;
+            book.add(text).ok_or_else(|| damaged(&at))?;
             next = self.store.read(&path(book.count() + 1), ENTRY_LIMIT)?;
         }
         let mut seen = self.seen();
@@ -217,7 +217,7 @@ impl Keeper {
         let names = self.store.list(&format!("apps/{app}/log"))?;
         let last = names.iter().filter_map(|it| it.parse::<u64>().ok()).max();
         let last = last.unwrap_or(0);
-        if last == 0 && state.is_none() {
+        if names.is_empty() && state.is_none() {
             return Err(Trouble::Missing(format!("There is no app {app} here")));
         }
         if last > names.len() as u64 + kept.as_ref().map_or(0, Book::count)
@@ -234,7 +234,7 @@ impl Keeper {
         for some in paths.chunks(SMALL) {
             let all = self.read_all(some, ENTRY_LIMIT)?.into_iter();
             texts.extend(
-                all.map(|it| String::from_utf8_lossy(&it.unwrap_or_default()).into_owned()),
+                all.map(|it| String::from_utf8(it.unwrap_or_default()).unwrap_or_default()),
             );
         }
         let mut log: Option<Book> = None;
@@ -291,7 +291,12 @@ impl Keeper {
 
     /// Makes a file what it has to be, and keeps what was there.
     fn right(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        let was = self.store.read(path, STATE_LIMIT)?;
+        let was = match self.store.read(path, STATE_LIMIT) {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return Ok(self.store.replace(path, bytes)?);
+            }
+            other => other?,
+        };
         if was.as_deref() == Some(bytes) {
             return Ok(());
         }
@@ -312,7 +317,7 @@ impl Keeper {
         at: u64,
     ) -> Result<Book> {
         let text = book.next(change.clone(), by, reason, at);
-        if text.len() > ENTRY_LIMIT || book.bytes().len() + text.len() + 1 > STATE_LIMIT {
+        if text.len() > ENTRY_LIMIT || book.size() + text.len() + 1 > STATE_LIMIT {
             return Err(Trouble::Refused("The history is too large".into()));
         }
         if book.add(&text).is_none() {
@@ -361,7 +366,12 @@ impl Keeper {
             let signed: BTreeMap<Part, Result<Vec<u8>>> =
                 papers.iter().copied().zip(signed).collect();
             let paths: Vec<String> = shown.keys().cloned().collect();
-            let there = self.read_all(&paths, MAX_FILE as usize)?;
+            let there = match self.read_all(&paths, MAX_FILE as usize) {
+                Err(Trouble::Disk(error)) if error.kind() == io::ErrorKind::InvalidData => {
+                    vec![None; paths.len()]
+                }
+                other => other?,
+            };
             for ((path, it), there) in shown.iter().zip(there) {
                 let signed = match &signed[&Part::Paper(it.signed)] {
                     Ok(signed) => signed,
@@ -468,7 +478,13 @@ impl Keeper {
         if self.store.create(&path, &packed)? {
             return Ok(());
         }
-        match self.store.read_dated(&path, MAX_FILE as usize)? {
+        let existing = match self.store.read_dated(&path, MAX_FILE as usize) {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return self.right(&path, &packed);
+            }
+            other => other?,
+        };
+        match existing {
             None => {
                 self.store.create(&path, &packed)?;
                 Ok(())
@@ -513,6 +529,13 @@ impl Keeper {
             return Ok(());
         }
         match self.part_dated(app, part) {
+            Err(Trouble::Disk(error)) if error.kind() == io::ErrorKind::InvalidData => {
+                self.right(&path, bytes)?;
+                if let Part::File(name) = part {
+                    self.put_packed(name, bytes)?;
+                }
+                Ok(())
+            }
             Err(Trouble::Damaged(_)) => {
                 self.right(&path, bytes)?;
                 if let Part::File(name) = part {
@@ -639,7 +662,8 @@ impl Keeper {
         preview_ttl: Option<u64>,
         by: &str,
     ) -> Result<Done> {
-        let app = &book.state.app.clone();
+        let name = book.state.app.clone();
+        let app = name.as_str();
         let disk = RefCell::new(None);
         // A new release is compared with the lists of all older ones. They are read together, as soon as somebody asks for one of them: by
         // then the signature was right.
@@ -726,6 +750,11 @@ impl Keeper {
         let Some(it) = took else {
             return Ok(self.done(book));
         };
+        if it.key != book.state.key
+            && (it.key.public == book.state.second || !crate::context::public_key(&it.key.public)?)
+        {
+            return Err(Trouble::Refused("Invalid replacement key".into()));
+        }
         let channels: Vec<_> = book
             .state
             .lands_in(&it.slip)
@@ -738,7 +767,7 @@ impl Keeper {
             air: it.air,
             ways_back: it.ways_back,
             room: it.room,
-            rollout: rollout.clone(),
+            rollout,
             preview_ttl,
         };
         let book = self.commit(
@@ -764,7 +793,19 @@ impl Keeper {
             match self.book(&app) {
                 Err(Trouble::Missing(_)) => continue,
                 Err(other) => return Err(other),
-                Ok(book) => self.right_log(&book)?,
+                Ok(book) => {
+                    self.right_log(&book)?;
+                    // A stale, intact snapshot can end just before a gap in the log.
+                    let paths = self.store.list(&format!("apps/{app}/log"))?;
+                    let latest = self.book(&app)?;
+                    if paths.iter().any(|name| {
+                        name.parse::<u64>()
+                            .ok()
+                            .is_none_or(|n| n == 0 || n > latest.count() || n.to_string() != *name)
+                    }) {
+                        return Err(damaged(&format!("apps/{app}/log")));
+                    }
+                }
             }
             self.repair(&app)?;
         }

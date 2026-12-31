@@ -116,7 +116,7 @@ impl From<Done> for Receipt {
     }
 }
 
-fn line(text: &str, limit: usize) -> bool {
+pub(crate) fn line(text: &str, limit: usize) -> bool {
     text.len() <= limit && text.trim() == text && !text.contains(char::is_control)
 }
 fn invalid() -> Trouble {
@@ -248,6 +248,7 @@ impl Context<'_> {
         if parts.len() > 64 {
             return Err(invalid());
         }
+        self.keeper.book(app)?;
         match mode {
             Batch::Missing => {
                 let missing = self.keeper.lacks(app, &parts.iter().copied().collect())?;
@@ -298,7 +299,8 @@ impl Context<'_> {
     /// Binds a new app to its two distinct P-256 public keys.
     pub fn register(&self, app: &str, first: Key, second: Vec<u8>) -> Result<Receipt, Trouble> {
         self.whole(app, Action::Register)?;
-        if first.public.len() != 91
+        if first.turn > crate::keeper::MAX_TURN
+            || first.public.len() != 91
             || second.len() != 91
             || second == first.public
             || !public_key(&first.public)?
@@ -470,7 +472,7 @@ fn lifetime(seconds: u64) -> Result<(), Trouble> {
 }
 
 /// Check the same X.509 P-256 form as drip-release, including the public point.
-fn public_key(bytes: &[u8]) -> Result<bool, Trouble> {
+pub(crate) fn public_key(bytes: &[u8]) -> Result<bool, Trouble> {
     use std::{
         io::Write,
         process::{Command, Stdio},
@@ -479,7 +481,7 @@ fn public_key(bytes: &[u8]) -> Result<bool, Trouble> {
         0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
         0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04,
     ];
-    if !bytes.starts_with(&PREFIX) {
+    if bytes.len() != 91 || !bytes.starts_with(&PREFIX) {
         return Ok(false);
     }
     let mut child = Command::new("openssl")

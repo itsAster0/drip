@@ -65,7 +65,7 @@ fn next(keeper: &Keeper, channel: &str) -> Option<(u64, Option<WayBack>, u8)> {
         .unwrap()?;
     let (share, rule, signed) = decode_next(&bytes).unwrap();
     assert!(rule.is_empty());
-    let list = List::decode(unsigned(&signed).unwrap()).unwrap();
+    let list = List::decode(unsigned(signed).unwrap()).unwrap();
     Some((list.number, list.way_back, share))
 }
 
@@ -253,7 +253,7 @@ fn a_way_back_that_is_not_right_stops_the_whole_release() {
         .to_vec();
     let paper = |key, name| dev.with_paper(release(), name, sign(key, &list));
     refused(paper(2, name), "Only the first key signs");
-    refused(paper(9, name), "the signature is wrong");
+    refused(paper(0, name), "the signature is wrong");
     refused(paper(1, sha256(b"other")), "Only the first key signs");
     // The list itself can't be a way back.
     let own = dev.changed(&now, 3, 3, |it| it.way_back = from(3, 2), |_| {});

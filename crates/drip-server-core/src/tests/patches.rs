@@ -165,3 +165,29 @@ fn patches_that_save_too_little_or_have_a_bad_base_stay_out() {
     bases.write(&store, sha256(&code(2)), |_| Some(code(2)), None);
     assert!(store.list("patches").unwrap().is_empty());
 }
+
+#[test]
+fn only_the_last_five_and_the_app_get_patches() {
+    let temp = Temp::new("recent-patches");
+    let keeper = with_releases(&temp.0, 0);
+    let dev = developer("Ann");
+    for number in 1..=9 {
+        let parcel = dev.with_module(&state(&keeper), number, code(number as i64), |_| {}, |_| {});
+        dev.send(&keeper, &parcel).unwrap();
+    }
+    for from in 1..9 {
+        let path = path(from, 9);
+        let plain = keeper.store.read(&path, MAX_FILE as usize).unwrap();
+        let packed = keeper
+            .store
+            .read(&format!("{path}.gz"), MAX_FILE as usize)
+            .unwrap();
+        if (2..=3).contains(&from) {
+            assert!(plain.is_none() && packed.is_none());
+        } else {
+            let expected = patch::make(&code(from), &code(9));
+            assert_eq!(packed.unwrap(), pack::gzip(&expected).unwrap());
+            assert_eq!(plain.unwrap(), expected);
+        }
+    }
+}

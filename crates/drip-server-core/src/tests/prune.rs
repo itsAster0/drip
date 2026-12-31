@@ -159,11 +159,11 @@ fn prune_keeps_channels_next_waiting_builds_and_window_and_never_touches_log_or_
     let future = old_time + 3_600;
     ask(&keeper, &format!("give sched 5 100 | at {future}")).unwrap();
 
-    // Also add non-file state directories (`sessions`, `counts`, `damaged`) that prune must never touch.
+    // Also add other directories that prune must never touch.
     keeper.store.replace("other/deadbeef", b"session").unwrap();
     keeper
         .store
-        .replace(&format!("private/{APP}/2026-01-01/part-1-1"), b"counts")
+        .replace(&format!("private/{APP}/2026-01-01/part-1-1"), b"private")
         .unwrap();
     keeper
         .store
@@ -208,7 +208,7 @@ fn prune_keeps_channels_next_waiting_builds_and_window_and_never_touches_log_or_
             "release {kept} should stay pinned"
         );
     }
-    // Logs, state, papers, sessions, counts and damaged are untouched.
+    // Logs, state, papers and other directories are untouched.
     assert_eq!(
         keeper.store.list(&format!("apps/{APP}/log")).unwrap(),
         log_before
