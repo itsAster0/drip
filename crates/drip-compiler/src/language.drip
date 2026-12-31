@@ -1668,6 +1668,12 @@ pub enum Update {
   Ready(weight: UpdateWeight, data: text)
   Failed(why: Error)
 }
+/// What came of asking for a channel.
+pub enum ChannelChoice {
+  Joined(channel: text, channels: [text])
+  Refused(channels: [text])
+  Failed(why: Error)
+}
 /// Updates over the air. The phone looks for them by itself, and the app shows what it wants of `Updates.state`.
 pub effect Updates {
   /// Looks for an update now, and goes on when it's `.Ready`, `.Failed` or `.Nothing`. The server is asked at most once a minute, and what
@@ -1678,12 +1684,8 @@ pub effect Updates {
   restart() -> nil
   /// Says that a new release finished its startup work and is ready to stay. Without a call to this, the first screen counts by itself.
   ready()
-  /// The channel that the user joined, such as "beta". `nil` is the one that the app was built for.
-  channel() -> text?
-  /// Asks for the releases of this channel too, from now on, and goes on when the phone keeps that. `nil` goes back to the app's own
-  /// channel. A phone never takes an older release, so who leaves keeps this one until a newer one is there for everybody.
-  /// A name that no channel can have, such as one with a space, changes nothing.
-  join(channel: text?) -> nil
+  /// Ask for a channel or give the server private data. With nil alone forget both.
+  join(channel: text? = nil, data: private text? = nil) -> ChannelChoice
   /// Something about `Updates.state` is new.
   on changed: Update
 }

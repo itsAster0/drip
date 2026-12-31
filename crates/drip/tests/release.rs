@@ -2234,20 +2234,16 @@ test "default check answers nothing and ready counts" {
   check(seen == "nothing")
 }
 
-test "who joins a channel stays in it" {
-  earlier {
-    check(Updates.channel() == nil)
-    Updates.join("beta")
-  }
-  check(Updates.channel() == "beta")
-  Updates.join("preview/login-fix")
-  check(Updates.channel() == "preview/login-fix")
-  Updates.join("preview/../bad")
-  check(Updates.channel() == "preview/login-fix")
-  Updates.join(nil)
-  check(Updates.channel() == nil && calls(Updates.join) == 3)
-  answer(Updates.channel, "nightly")
-  check(Updates.channel() == "nightly")
+test "a test can set the running release and answer joins" {
+  Updates.now = RunningRelease { number: 8, data: "42" }
+  check(Updates.now.number == 8 && Updates.now.data == "42")
+  check(Updates.join("beta") == .Joined("beta", []))
+  check(Updates.join(data: "key") == .Joined("beta", []))
+  check(Updates.join(nil) == .Joined("main", []))
+  answer(Updates.join, .Refused(["main"]))
+  check(Updates.join("pro", data: "key") == .Refused(["main"]))
+  answer(Updates.join, .Failed(.Offline))
+  check(Updates.join("pro") == .Failed(.Offline))
 }
 
 test "answered check and changed events drive the screen" {

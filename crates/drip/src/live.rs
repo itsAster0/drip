@@ -1075,19 +1075,9 @@ fn once(
                         live.answer(&mut said, call, nothing);
                     }
                     // As on a phone, but nothing is asked.
-                    ("Updates.channel", _) => {
-                        let joined = kept.channel.clone().map_or(Value::Nil, Value::Text);
-                        live.answer(&mut said, call, vec![joined]);
-                    }
-                    ("Updates.join", [name]) => {
-                        match name {
-                            Value::Text(name) if drip_engine::release::is_channel(name) => {
-                                *kept.channel = Some(name.clone());
-                            }
-                            Value::Nil => *kept.channel = None,
-                            _ => {}
-                        }
-                        live.answer(&mut said, call, vec![]);
+                    ("Updates.join", [name, data]) => {
+                        let answer = crate::live::join_channel(kept.channel, name, data);
+                        live.answer(&mut said, call, answer);
                     }
                     // On a phone the next release would run now.
                     ("Updates.restart", _) => {}
@@ -1381,4 +1371,16 @@ pub fn settle_pressure(
             }
         }
     }
+}
+
+/// Default join answer in a test or simulation without a server.
+pub(crate) fn join_channel(channel: &mut Option<String>, name: &Value, data: &Value) -> Vec<Value> {
+    let mut case = 0;
+    match name {
+        Value::Text(name) if drip_engine::release::is_channel(name) => *channel = Some(name.clone()),
+        Value::Nil if matches!(data, Value::Nil) => *channel = None,
+        Value::Nil => {},
+        _ => case = 1,
+    }
+    vec![Value::Int(case), Value::Text(channel.clone().unwrap_or_else(|| "main".into())),Value::List(vec![]),Value::Int(0), Value::Nil]
 }

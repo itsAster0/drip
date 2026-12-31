@@ -452,8 +452,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 val data = bytes.text()
                 val isNew = bytes.get().toInt() == 1
                 val undone = List(bytes.getInt()) { bytes.getLong() }
-                if (release == null) happened("ReleaseInfo.current", listOf(Record(listOf(number, updates?.channels?.asks ?: "main", emptyList<String>(), data))))
+                releaseData = data
                 release = Release(number, madeFor, isNew, undone).also { if (!it.isNew) server?.settles() }
+                tellCurrent()
                 if (phone !== nobody && plugins?.app?.hasObservers == true) notifyStart()
             }
             7 -> drawn {
@@ -642,13 +643,24 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Bugs.found" -> {}
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
             "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
-            "Updates.channel" -> answer(call, listOf(server?.joined))
             "Updates.join" -> {
-                server?.join(inputs[0] as String?, goesBack)
-                answer(call, listOf())
+                val channel = inputs[0] as String?
+                val channels = updates?.channels
+                val allowed = channels != null && (channel == null || Channels.isJoinName(channel))
+                if (allowed) {
+                    server?.join(channel, goesBack)
+                    tellCurrent()
+                }
+                answer(call, listOf(if (allowed) 0L else 1L, channels?.asks ?: "main", emptyList<String>(), 0L, null))
             }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
+    }
+
+    private var releaseData = ""
+    private fun tellCurrent() {
+        val now = Record(listOf(release?.number ?: 0L, updates?.channels?.asks ?: "main", emptyList<String>(), releaseData))
+        happened("ReleaseInfo.current", listOf(now))
     }
 
     private fun tellUpdate(state: UpdateState) = happened("Updates.changed", slots(state))

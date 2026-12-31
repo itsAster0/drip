@@ -712,7 +712,7 @@ Readers check the size and UTF-8. Handle a decoding error in the app.
 | `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
 | `settings updates { .. }` in `app.drip` | Looks earlier or more often, may start a ready release when the user comes back, and sets `ready_wait` |
 | `Updates.ready()` | Tells the engine that a new release finished its startup work and is ready to stay |
-| `Updates.channel()`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined (`beta`, `preview/<slug>`, or `nil`), and joining or leaving one |
+| `Updates.now`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined (`beta`, `preview/<slug>`, or `nil`), and joining or leaving one |
 | `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
 
 | Decision | Reason |

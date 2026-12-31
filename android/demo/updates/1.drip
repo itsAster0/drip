@@ -47,7 +47,8 @@ fn show_update(u: Update) -> text {
 }
 
 fn channel_now() -> text {
-  let joined = Updates.channel() else { return "on its own channel" }
+  let joined = Updates.now.channel
+  if joined == "main" { return "on its own channel" }
   return "on {joined}"
 }
 

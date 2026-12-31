@@ -217,7 +217,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         plan()
     }
 
-    /** `Updates.channel`: what the user joined in place of the app's own channel. */
+    /** The current pick, if any. */
     val joined get() = channels?.joined
 
     /**

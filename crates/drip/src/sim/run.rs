@@ -749,19 +749,9 @@ fn run_with_probe(
                             ];
                             sim.live.answer(&mut sim.said, call, nothing);
                         }
-                        ("Updates.channel", _) => {
-                            let joined = sim.channel.clone().map_or(Value::Nil, Value::Text);
-                            sim.live.answer(&mut sim.said, call, vec![joined]);
-                        }
-                        ("Updates.join", [name]) => {
-                            match name {
-                                Value::Text(name) if drip_engine::release::is_channel(name) => {
-                                    sim.channel = Some(name.clone());
-                                }
-                                Value::Nil => sim.channel = None,
-                                _ => {}
-                            }
-                            sim.live.answer(&mut sim.said, call, vec![]);
+                        ("Updates.join", [name, data]) => {
+                        let answer = crate::live::join_channel(&mut sim.channel, name, data);
+                        sim.live.answer(&mut sim.said, call, answer);
                         }
                         // On a phone, if no update is ready, `no_restart` answers so the app resets its state.
                         ("Updates.restart", _) => {
@@ -2402,19 +2392,9 @@ fn run_clean_prefix(
                     (LANGUAGE | "Phone.zone", _) => {
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
                     }
-                    ("Updates.channel", _) => {
-                        let joined = channel.clone().map_or(Value::Nil, Value::Text);
-                        live.answer(&mut said, call, vec![joined]);
-                    }
-                    ("Updates.join", [name]) => {
-                        match name {
-                            Value::Text(name) if drip_engine::release::is_channel(name) => {
-                                *channel = Some(name.clone());
-                            }
-                            Value::Nil => *channel = None,
-                            _ => {}
-                        }
-                        live.answer(&mut said, call, vec![]);
+                    ("Updates.join", [name, data]) => {
+                        let answer = crate::live::join_channel(channel, name, data);
+                        live.answer(&mut said, call, answer);
                     }
                     (name, [Value::Int(delay), ..]) if name.starts_with(ANSWERED) => {
                         timers.after(call, *delay, *now);
