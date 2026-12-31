@@ -288,6 +288,17 @@ impl Connection {
 
     /// The bytes after the head. Nobody calls this before it's clear who asks.
     pub fn body(&mut self, head: &Head, most: usize, patience: Duration) -> Result<Vec<u8>, u16> {
+        self.prefix(head, most, head.length, patience)
+    }
+
+    /// Only the beginning is needed to answer a look when its data cannot be kept.
+    pub fn prefix(
+        &mut self,
+        head: &Head,
+        most: usize,
+        take: usize,
+        patience: Duration,
+    ) -> Result<Vec<u8>, u16> {
         if head.length > most {
             return Err(413);
         }
@@ -301,12 +312,17 @@ impl Connection {
         if body.len() > head.length {
             return Err(400);
         }
-        let mut chunk = vec![0; 64 << 10];
-        while body.len() < head.length {
-            let want = chunk.len().min(head.length - body.len());
-            match self.read(&mut chunk[..want], end) {
+        let length = take.min(head.length);
+        if body.len() >= length {
+            return Ok(body);
+        }
+        let early = body.len();
+        body.resize(length, 0);
+        let mut offset = early;
+        while offset < length {
+            match self.read(&mut body[offset..], end) {
                 Ok(0) => return Err(400),
-                Ok(read) => body.extend(&chunk[..read]),
+                Ok(read) => offset += read,
                 Err(error) if error.kind() == ErrorKind::TimedOut => return Err(408),
                 Err(_) => return Err(0),
             }

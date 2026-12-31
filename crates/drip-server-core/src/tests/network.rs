@@ -192,3 +192,441 @@ fn long_or_ambiguous_requests_and_private_paths_are_refused() {
         ));
     }
 }
+
+const BINARY: &str = "Content-Type: application/octet-stream\r\n";
+fn look(address: SocketAddr, optional: &str, data: &str) -> Reply {
+    let body = format!(
+        "drip look 1\nbuild {}\nturn 0\nown main\nruns 7\nready 9\n{optional}data {}\n{data}",
+        build(),
+        data.len()
+    );
+    request(address, "POST /in.example/look", BINARY, body.as_bytes())
+}
+
+fn channels() -> Channels {
+    Channels {
+        default: "beta".into(),
+        allowed: vec!["test".into(), "beta".into()],
+    }
+}
+
+#[test]
+fn picks_keep_order_and_the_digest_covers_each_of_the_four_files() {
+    let temp = Temp::new("picks");
+    let keeper = keeper(&temp.0);
+    let put = |keeper: &Keeper, channel: &str, suffix: &str, text: &str| {
+        keeper
+            .store
+            .replace(
+                &format!("{APP}/{channel}/{}/0.{suffix}", build()),
+                text.as_bytes(),
+            )
+            .unwrap()
+    };
+    for (channel, list, next) in [("main", "a", "bb"), ("beta", "ccc", "dddd")] {
+        put(&keeper, channel, "list", list);
+        put(&keeper, channel, "next", next);
+    }
+    let server = start(Builder::new(Core { keeper }).look(|q| {
+        if q.app != APP || q.data != "ä\n" || q.own != MAIN || (q.runs, q.ready) != (7, 9) {
+            return Err(Failed);
+        }
+        Ok(channels())
+    }));
+    for (optional, pick, channel, tail) in [
+        ("", "none", "beta", "cccddddabb"),
+        ("join\n", "none", "beta", "cccddddabb"),
+        ("channel beta\njoin\n", "allowed", "beta", "cccddddabb"),
+        ("channel main\n", "allowed", "main", "abb"),
+        ("channel staff\n", "refused", "beta", "cccddddabb"),
+        ("channel staff\njoin\n", "refused", "main", "abb"),
+        ("channel test\n", "allowed", "test", "abb"),
+    ] {
+        let got = look(server.address, optional, "ä\n");
+        assert_eq!(got.status, 200);
+        assert!(got.head.contains("Cache-Control: no-store"));
+        let text = String::from_utf8(got.body).unwrap();
+        let head =
+            format!("drip look 1\npick {pick}\nchannels test beta main\nchannel {channel}\nsame ");
+        let (same, body) = text.strip_prefix(&head).unwrap().split_once('\n').unwrap();
+        assert!(Name::read(same).is_some());
+        let lengths = match channel {
+            "main" => "list 1\nnext 2\nown_list 0\nown_next 0\n",
+            "test" => "list 0\nnext 0\nown_list 1\nown_next 2\n",
+            _ => "list 3\nnext 4\nown_list 1\nown_next 2\n",
+        };
+        assert_eq!(body, format!("{lengths}{tail}"));
+        let repeat = look(server.address, &format!("{optional}seen {same}\n"), "ä\n");
+        assert_eq!(
+            repeat.body,
+            format!("{head}{same}\nunchanged\nlist 0\nnext 0\nown_list 0\nown_next 0\n").as_bytes()
+        );
+    }
+
+    for (channel, suffix) in [
+        ("main", "list"),
+        ("main", "next"),
+        ("beta", "list"),
+        ("beta", "next"),
+    ] {
+        let answer = look(server.address, "", "ä\n");
+        let text = str::from_utf8(&answer.body).unwrap();
+        assert!(!text.contains("unchanged"));
+        let prior = format!(
+            "seen {}\n",
+            text.split("same ").nth(1).unwrap().lines().next().unwrap()
+        );
+        std::fs::write(
+            temp.0
+                .join(format!("{APP}/{channel}/{}/0.{suffix}", build())),
+            b"x",
+        )
+        .unwrap();
+        assert!(
+            !str::from_utf8(&look(server.address, &prior, "ä\n").body)
+                .unwrap()
+                .contains("unchanged")
+        );
+    }
+}
+
+#[test]
+fn without_a_function_all_picks_are_open_and_damaged_questions_are_refused() {
+    let temp = Temp::new("bad-looks");
+    let server = start(
+        Builder::new(Core {
+            keeper: keeper(&temp.0),
+        })
+        .max_data(5),
+    );
+    let result = look(server.address, "channel preview/ok\njoin\n", "12345");
+    let text = str::from_utf8(&result.body).unwrap();
+    assert!(text.starts_with("drip look 1\npick allowed\nchannel preview/ok\nsame "));
+    assert_eq!(look(server.address, "", "123456").status, 413);
+    let valid = "drip look 1\nbuild 0123456789abcdef\nturn 0\nown beta\nruns 0\nready 0\nchannel main\njoin\ndata 5\nhello";
+    let send = |data: &[u8]| request(server.address, "POST /in.example/look", BINARY, data);
+    for n in 0..valid.len() {
+        assert_eq!(send(&valid.as_bytes()[..n]).status, 400, "{n}")
+    }
+    for (from, to) in [
+        ("1\n", "2\n"),
+        ("abcdef", "abcdeg"),
+        ("0\n", "00\n"),
+        ("0\n", "+1\n"),
+        ("beta", ".."),
+        ("channel main", "channel a/b"),
+        ("join", "join\njoin"),
+        ("data", "seen 01\ndata"),
+        ("data 5", "data 4"),
+        ("ready 0", "ready 18446744073709551616"),
+    ] {
+        let reply = send(valid.replace(from, to).as_bytes());
+        assert_eq!(reply.status, 400, "{to}");
+        assert!(!String::from_utf8_lossy(&reply.body).contains("hello"));
+    }
+    let mut bad = valid.as_bytes().to_vec();
+    *bad.last_mut().unwrap() = 255;
+    assert_eq!(send(&bad).status, 400);
+    assert_eq!(
+        request(
+            server.address,
+            "POST /in.example/look",
+            "",
+            valid.as_bytes()
+        )
+        .status,
+        400
+    );
+    assert_eq!(raw(server.address,b"POST /in.example/look HTTP/1.1\r\nContent-Type: application/octet-stream\r\nContent-Length: 20\r\n\r\nshort").status,400);
+}
+
+fn reader() -> Actor {
+    Actor::new("Ann", &[APP], &["*"], &[Action::State])
+}
+
+#[test]
+fn failed_and_panicking_hooks_never_print_the_question_or_credentials() {
+    const CHILD: &str = "DRIP_HOOK_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["failed_and_panicking_hooks", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for bytes in [out.stdout, out.stderr] {
+            assert!(!String::from_utf8_lossy(&bytes).contains("private-test-value"))
+        }
+        return;
+    }
+    let temp = Temp::new("failed-hooks");
+    let runs = Arc::new(AtomicU64::new(0));
+    let count = runs.clone();
+    let server = start(
+        Builder::new(Core {
+            keeper: with_releases(&temp.0, 0),
+        })
+        .auth(|token| match token {
+            "bad" => Err(Failed),
+            "known" => Ok(Some(reader())),
+            _ => panic!("{token}"),
+        })
+        .look(|q| {
+            if q.data == "bad" {
+                Err(Failed)
+            } else {
+                panic!("{}", q.data)
+            }
+        })
+        .route("/ext/test", |question, context| {
+            if let Some(context) = context {
+                context.state(Query::App(APP)).map_err(|_| Failed)?;
+                return Ok(Response::new(200, "text/plain", "yes"));
+            }
+            match question.body.as_slice() {
+                b"bad" => Err(Failed),
+                b"inject" => Ok(Response::new(200, "text/plain\r\nSet-Cookie: a", "x")),
+                b"large" => Ok(Response::new(200, "text/plain", vec![0; (1 << 20) + 1])),
+                bytes => panic!("{}", String::from_utf8_lossy(bytes)),
+            }
+        })
+        .every(
+            Duration::from_millis(20),
+            reader(),
+            move |context| match count.fetch_add(1, Ordering::SeqCst) {
+                0 => panic!("private-test-value"),
+                1 => Err(Failed),
+                _ => context
+                    .state(Query::App(APP))
+                    .map(|_| ())
+                    .map_err(|_| Failed),
+            },
+        ),
+    );
+    for value in ["bad", "private-test-value"] {
+        let ordinary = look(server.address, "channel beta\n", value);
+        assert_eq!(ordinary.status, 200);
+        assert!(
+            str::from_utf8(&ordinary.body)
+                .unwrap()
+                .starts_with("drip look 1\npick refused\nchannels main\nchannel main\n")
+        );
+        let join = look(server.address, "join\n", value);
+        assert_eq!(join.status, 503);
+        let auth = request(
+            server.address,
+            "GET /ext/test",
+            &format!("Authorization: Bearer {value}\r\n"),
+            b"",
+        );
+        assert_eq!(auth.status, 503);
+        let route = request(server.address, "POST /ext/test/foo", "", value.as_bytes());
+        assert_eq!(route.status, 500);
+        for reply in [ordinary, join, auth, route] {
+            assert!(!String::from_utf8_lossy(&reply.body).contains(value))
+        }
+    }
+    for value in ["inject", "large"] {
+        let reply = request(server.address, "POST /ext/test", "", value.as_bytes());
+        assert_eq!(reply.status, 500);
+        assert!(!reply.head.contains("Set-Cookie"));
+    }
+    assert_eq!(
+        request(
+            server.address,
+            "POST /ext/test",
+            "",
+            &vec![0; (1 << 20) + 1]
+        )
+        .status,
+        413
+    );
+    assert_eq!(
+        request(
+            server.address,
+            "GET /ext/test",
+            "Authorization: Bearer known\r\n",
+            b""
+        )
+        .body,
+        b"yes"
+    );
+    for _ in 0..100 {
+        if runs.load(Ordering::SeqCst) >= 3 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10))
+    }
+    panic!("job never retried")
+}
+
+#[test]
+fn hung_and_late_callbacks_keep_their_places_and_phones_keep_downloading() {
+    use std::sync::mpsc;
+    let temp = Temp::new("blocked-hooks");
+    let (send, receive) = mpsc::channel();
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let block = {
+        let gate = gate.clone();
+        move || {
+            send.send(()).unwrap();
+            drop(
+                gate.1
+                    .wait_while(gate.0.lock().unwrap(), |done| !*done)
+                    .unwrap(),
+            );
+        }
+    };
+    let auth = block.clone();
+    let decide = block.clone();
+    let route = block.clone();
+    let (late, check) = mpsc::channel();
+    let server = start(
+        Builder::new(Core {
+            keeper: with_releases(&temp.0, 2),
+        })
+        .auth(move |token| {
+            if token == "hang" {
+                auth()
+            }
+            Ok(Some(reader()))
+        })
+        .look(move |_| {
+            decide();
+            Ok(channels())
+        })
+        .route("/status", move |_, context| {
+            route();
+            late.send(context.unwrap().state(Query::App(APP)).is_err())
+                .unwrap();
+            Ok(Response::new(200, "text/plain", "late"))
+        })
+        .every(Duration::from_millis(10), reader(), move |_| {
+            block();
+            Ok(())
+        }),
+    );
+    let address = server.address;
+    let status = |token: &str| {
+        request(
+            address,
+            "GET /status",
+            &format!("Authorization: Bearer {token}\r\n"),
+            b"",
+        )
+        .status
+    };
+    let download = || {
+        for path in [
+            format!("GET /{APP}/main/{}/0.list", build()),
+            format!("GET /files/{}", sha256(&module(2))),
+        ] {
+            assert_eq!(request(address, &path, "", b"").status, 200);
+        }
+    };
+    thread::scope(|scope| {
+        let mut jobs = vec![];
+        for _ in 0..4 {
+            jobs.push(scope.spawn(|| status("ok")));
+        }
+        for _ in 0..5 {
+            receive.recv_timeout(Duration::from_secs(3)).unwrap()
+        }
+        for _ in 0..4 {
+            jobs.push(scope.spawn(|| status("hang")));
+            jobs.push(scope.spawn(|| look(address, "join\n", "key").status));
+        }
+        for _ in 0..8 {
+            receive.recv_timeout(Duration::from_secs(3)).unwrap()
+        }
+        download();
+        assert_eq!(look(address, "join\n", "key").status, 503);
+        assert_eq!(look(address, "", "key").status, 200);
+        assert_eq!(status("hang"), 503);
+        for job in jobs {
+            assert_eq!(job.join().unwrap(), 503)
+        }
+        download();
+        assert_eq!(look(address, "join\n", "key").status, 503);
+        assert_eq!(status("ok"), 503);
+        assert!(receive.try_recv().is_err());
+    });
+    server.stop();
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    for _ in 0..4 {
+        assert!(check.recv_timeout(Duration::from_secs(2)).unwrap())
+    }
+}
+
+#[test]
+fn registration_never_shadows_a_phone_or_a_core_operation() {
+    let temp = Temp::new("reserved");
+    for path in [
+        "/ext",
+        "/v1/state",
+        "/files/test",
+        "/in.example/look",
+        "/in.example/watch",
+        "/in.example/main/0123456789abcdef/0.list",
+        "/../x",
+        "relative",
+    ] {
+        assert!(
+            Builder::new(Core {
+                keeper: keeper(&temp.0)
+            })
+            .route(path, |_, _| Err(Failed))
+            .start("127.0.0.1:0")
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn data_stays_charged_after_timeout_and_small_ordinary_looks_can_fall_back() {
+    let temp = Temp::new("look-memory");
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let locked = gate.clone();
+    let server = start(
+        Builder::new(Core {
+            keeper: keeper(&temp.0),
+        })
+        .max_data(8 << 20)
+        .look(move |question| {
+            if question.data.len() == 8 << 20 {
+                drop(
+                    locked
+                        .1
+                        .wait_while(locked.0.lock().unwrap(), |done| !*done)
+                        .unwrap(),
+                );
+            }
+            Ok(channels())
+        }),
+    );
+    let address = server.address;
+    assert_eq!(look(address, "join\n", &"a".repeat(8 << 20)).status, 503);
+    let more = "x".repeat(1024);
+    assert_eq!(look(address, "join\n", &more).status, 503);
+    let reply = look(address, "", &more);
+    assert_eq!(reply.status, 200);
+    assert!(
+        str::from_utf8(&reply.body)
+            .unwrap()
+            .contains("channels main\nchannel main\n")
+    );
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    for _ in 0..100 {
+        if look(address, "join\n", &more).status == 200 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10))
+    }
+    panic!("memory wasn't returned")
+}

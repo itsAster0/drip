@@ -1,9 +1,11 @@
 //! One request per connection. Reading a head, serving a phone and running a
 //! developer's code each have their own places.
 use crate::{
-    Core, Name, Part, Trouble,
+    Actor, Channels, Context, Core, Failed, Look, Name, Part, Request, Response, Trouble,
+    hooks::{self, Auth, Job, Route},
     http::{self, Answer, Connection, Head},
     is_app,
+    look::Looks,
     watch::Watches,
 };
 use drip_engine::release::{MAX_FILE, is_channel, preview_slug, sha256};
@@ -19,12 +21,24 @@ use std::{
 };
 
 const HEAD: Duration = Duration::from_secs(5);
-const BODY: Duration = Duration::from_secs(15);
+pub(crate) const BODY: Duration = Duration::from_secs(15);
 const REPAIR: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 /// Configure an HTTP server behind a trusted HTTPS proxy.
 pub struct Builder {
     core: Core,
+    hooks: Hooks,
+    jobs: Vec<(Duration, Actor, Job)>,
+    invalid: bool,
+}
+
+#[derive(Default)]
+struct Hooks {
+    auth: Option<Auth>,
+    routes: Vec<(Vec<String>, Route)>,
+    looks: Looks,
+    authorizing: Places,
+    answering: Places,
 }
 
 /// A listening server. Dropping the handle stops it.
@@ -32,6 +46,7 @@ pub struct Running {
     pub address: SocketAddr,
     stopped: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    jobs: Vec<thread::Thread>,
 }
 
 impl Running {
@@ -47,6 +62,9 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        for task in &self.jobs {
+            task.unpark();
+        }
         for task in &self.threads {
             task.thread().unpark();
         }
@@ -77,7 +95,11 @@ impl Drop for Place {
 }
 
 struct Server {
-    core: Core,
+    core: Arc<Core>,
+    hooks: Hooks,
+    stopped: Arc<AtomicBool>,
+    other: Places,
+    questions: Places,
     watches: Watches,
     phones: Places,
 }
@@ -85,20 +107,118 @@ struct Server {
 impl Builder {
     /// Serves the public files of an open core.
     pub fn new(core: Core) -> Self {
-        Self { core }
+        Self {
+            core,
+            hooks: Hooks::default(),
+            jobs: vec![],
+            invalid: false,
+        }
+    }
+
+    /// Resolves Bearer tokens. None denies a token. Failure denies the request.
+    pub fn auth(
+        mut self,
+        check: impl Fn(&str) -> Result<Option<Actor>, Failed> + Send + Sync + 'static,
+    ) -> Self {
+        self.invalid |= self.hooks.auth.replace(Arc::new(check)).is_some();
+        self
+    }
+
+    /// Chooses channels for each look. Without this hook all picks are open.
+    pub fn look(
+        mut self,
+        decide: impl Fn(Look<'_>) -> Result<Channels, Failed> + Send + Sync + 'static,
+    ) -> Self {
+        self.invalid |= self.hooks.looks.decide.replace(Arc::new(decide)).is_some();
+        self
+    }
+
+    /// Sets the largest data in one look, in bytes. The default is 1 MiB.
+    pub fn max_data(mut self, bytes: usize) -> Self {
+        self.hooks.looks.limit = bytes;
+        self
+    }
+
+    /// Mounts a subtree at /ext/name or one exact path elsewhere.
+    /// An anonymous request gets no context. Bad credentials never reach the route.
+    pub fn route(
+        mut self,
+        path: &str,
+        answer: impl Fn(Request, Option<&Context<'_>>) -> Result<Response, Failed>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        let names: Vec<String> = if path == "/" {
+            vec![]
+        } else {
+            path.strip_prefix('/')
+                .unwrap_or("")
+                .split('/')
+                .map(Into::into)
+                .collect()
+        };
+        let reserved = match names.as_slice() {
+            [] => false,
+            [root, rest @ ..] => match root.as_str() {
+                "files" | "patches" | "v1" | "apps" => true,
+                "ext" => rest.len() != 1,
+                app if is_app(app) => {
+                    rest.len() >= 3 || matches!(rest,[name] if name=="watch"||name=="look")
+                }
+                _ => false,
+            },
+        };
+        self.invalid |= reserved
+            || path.len() > 700
+            || !names.iter().all(|s| crate::is_plain(s))
+            || self.hooks.routes.iter().any(|(at, _)| *at == names);
+        self.hooks.routes.push((names, Arc::new(answer)));
+        self
+    }
+
+    /// Runs once at startup and again one period after each return. Runs never overlap.
+    pub fn every(
+        mut self,
+        period: Duration,
+        actor: Actor,
+        job: impl Fn(&Context<'_>) -> Result<(), Failed> + Send + Sync + 'static,
+    ) -> Self {
+        self.invalid |=
+            period < Duration::from_millis(10) || actor.lend(&self.core, |_| ()).is_err();
+        self.jobs.push((period, actor, Box::new(job)));
+        self
     }
 
     /// Starts listening. Use port zero to let the system choose a free port.
     pub fn start(self, address: impl ToSocketAddrs) -> io::Result<Running> {
+        if self.invalid || self.hooks.looks.limit > 8 << 20 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid or duplicate server setting",
+            ));
+        }
         let listener = TcpListener::bind(address)?;
+        if self.hooks.auth.is_some()
+            || self.hooks.looks.decide.is_some()
+            || !self.hooks.routes.is_empty()
+            || !self.jobs.is_empty()
+        {
+            hooks::protect();
+        }
         listener.set_nonblocking(true)?;
         let mut running = Running {
             address: listener.local_addr()?,
             stopped: Arc::default(),
             threads: vec![],
+            jobs: vec![],
         };
         let server = Arc::new(Server {
-            core: self.core,
+            core: Arc::new(self.core),
+            hooks: self.hooks,
+            stopped: running.stopped.clone(),
+            other: Places::default(),
+            questions: Places::default(),
             watches: Watches::default(),
             phones: Places::default(),
         });
@@ -128,6 +248,15 @@ impl Builder {
         running.repeat(Duration::from_millis(250), move || {
             watch.watches.tick(&watch.core.keeper)
         })?;
+        for (period, actor, job) in self.jobs {
+            running.jobs.push(hooks::schedule(
+                server.core.clone(),
+                running.stopped.clone(),
+                period,
+                actor,
+                job,
+            )?);
+        }
         running.repeat(REPAIR, move || {
             if let Ok(apps) = server.core.keeper.apps() {
                 for app in apps {
@@ -156,6 +285,53 @@ impl Running {
 }
 
 impl Server {
+    fn actor(&self, head: &Head) -> Result<Actor, u16> {
+        let token = hooks::token(head)?;
+        let auth = self.hooks.auth.clone().ok_or(401u16)?;
+        let actor = hooks::call(&self.hooks.authorizing, Duration::from_secs(2), move |_| {
+            auth(&token)
+        })
+        .map_err(|_| 503u16)?
+        .ok_or(401u16)?;
+        actor.lend(&self.core, |_| ()).map_err(|_| 503u16)?;
+        Ok(actor)
+    }
+
+    fn route(&self, head: &Head, connection: &mut Connection, route: Route) -> Result<Answer, u16> {
+        let actor = head
+            .permission
+            .as_ref()
+            .map(|_| self.actor(head))
+            .transpose()?;
+        let get = matches!(head.method.as_str(), "GET" | "HEAD");
+        let request = Request {
+            method: if get {
+                "GET".into()
+            } else {
+                head.method.clone()
+            },
+            path: head.path.clone(),
+            body: connection.body(head, if get { 0 } else { 1 << 20 }, BODY)?,
+        };
+        let core = self.core.clone();
+        let stopped = self.stopped.clone();
+        hooks::call(
+            &self.hooks.answering,
+            Duration::from_secs(5),
+            move |end| match actor {
+                None => route(request, None),
+                Some(actor) => actor
+                    .lend(&core, |mut context| {
+                        context.deadline = Some(end);
+                        context.stopped = Some(stopped.clone());
+                        route(request, Some(&context))
+                    })
+                    .map_err(|_| Failed)?,
+            },
+        )?
+        .answer()
+    }
+
     fn serve(&self, stream: TcpStream, reading: Place) {
         let mut connection = Connection::new(stream);
         let head = match connection.head(HEAD) {
@@ -166,6 +342,40 @@ impl Server {
                 return;
             }
         };
+        if let [app, name] = head.path.as_slice()
+            && is_app(app)
+            && name == "look"
+        {
+            let Ok(_place) = self.questions.take(1, 16) else {
+                return connection.busy();
+            };
+            drop(reading);
+            let mut answer = self
+                .hooks
+                .looks
+                .answer(&self.core, app, &head, &mut connection)
+                .unwrap_or_else(error);
+            answer.headers = Some(
+                "Cache-Control: no-store\r\nContent-Type: application/octet-stream\r\n".into(),
+            );
+            let _ = connection.answer(&answer, head.method == "HEAD", BODY);
+            return;
+        }
+        let route = self.hooks.routes.iter().find(|(path, _)| {
+            head.path == *path
+                || (path.first().is_some_and(|s| s == "ext") && head.path.starts_with(path))
+        });
+        if let Some((_, route)) = route {
+            let Ok(_place) = self.other.take(1, 16) else {
+                return connection.busy();
+            };
+            drop(reading);
+            let answer = self
+                .route(&head, &mut connection, route.clone())
+                .unwrap_or_else(error);
+            let _ = connection.answer(&answer, head.method == "HEAD", BODY);
+            return;
+        }
         let Ok(_place) = self.phones.take(1, 64) else {
             return connection.busy();
         };
@@ -246,7 +456,7 @@ impl Core {
         Ok(answer)
     }
 
-    fn public(&self, path: &str) -> Result<Option<Vec<u8>>, u16> {
+    pub(crate) fn public(&self, path: &str) -> Result<Option<Vec<u8>>, u16> {
         self.keeper
             .store
             .read(path, MAX_FILE as usize)
@@ -297,6 +507,6 @@ impl Core {
     }
 }
 
-fn short(build: &str) -> bool {
+pub(crate) fn short(build: &str) -> bool {
     build.len() == 16 && build.bytes().all(|it| it.is_ascii_hexdigit())
 }

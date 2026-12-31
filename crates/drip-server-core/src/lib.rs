@@ -27,8 +27,10 @@
 
 mod context;
 mod events;
+mod hooks;
 mod http;
 mod keeper;
+mod look;
 mod pack;
 mod patches;
 mod prune;
@@ -43,7 +45,9 @@ mod watch;
 pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receipt, View};
 pub use drip_engine::release::{Key, Name, Rule};
 pub use events::{Event, Kind, Page};
+pub use hooks::{Actor, Failed, Request, Response};
 pub use keeper::{Part, Trouble};
+pub use look::{Channels, Look};
 pub use prune::Candidate;
 pub use prune::{PruneDone, PruneOptions, PrunePlan};
 pub use server::{Builder, Running};
