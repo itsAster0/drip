@@ -262,7 +262,7 @@ impl Drop for Ends {
 pub enum Runs<'a> {
     /// One module and never another one.
     Module(&'a [u8]),
-    /// While developing: one module with its `.lines` table (`DRIPLINE\x01`).
+    /// While developing: one module with its `.lines` table (`DRIPLINE\x02`).
     #[cfg(any(test, feature = "edits"))]
     Dev { module: &'a [u8], lines: Vec<u8> },
     /// The newest good release, or the one inside the app.

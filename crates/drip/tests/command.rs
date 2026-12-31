@@ -3243,3 +3243,14 @@ test "press what can be seen" {
     let (_, code, shown) = drip("transparent", &[("a.drip", app)], &["test", "a.drip"]);
     assert_eq!(code, 0, "{shown}");
 }
+
+#[test]
+fn a_short_text_reports_its_own_slice_error() {
+    let app = r#"test "short" { check("".slice(0, 1) == "") }"#;
+    let (_, code, shown) = drip("short_text", &[("a.drip", app)], &["test", "a.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(
+        shown.contains("The text is shorter") && !shown.contains("list"),
+        "{shown}"
+    );
+}

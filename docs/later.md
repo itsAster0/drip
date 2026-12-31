@@ -188,7 +188,6 @@ the language need the owner's yes.
 24. `answer(..)` works only directly in a `test`, not in a function that several tests call.
 26. `Clock.move` over years with an `on every(10s)` stops after a million waits (r).
 27. `answer Bugs { .. }` in a file of the app is E083, though the guide reads as if it could stand anywhere (r).
-28. `"".slice(0, 1)` stops the event, and `drip check` says nothing (r). Something that takes less when there is less would help.
 29. The shade of `above` and what lies in it fade together, so a sheet can be seen through on its way out.
 30. `gap` of a `pager` makes each page smaller on both sides, also without `peek`.
 31. In a `scroll` that goes across, `arranged` is asked with `room` nil first, and an answer as wide as the phone counts.

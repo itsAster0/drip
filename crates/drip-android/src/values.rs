@@ -43,7 +43,7 @@ pub enum News {
     Leaves,
     /// As `Active`, after the app was in the background, in one that wants a ready release to start then.
     Returns,
-    /// While developing: the `.lines` table (`DRIPLINE\x01`) for the next edit or current module.
+    /// While developing: the `.lines` table (`DRIPLINE\x02`) for the next edit or current module.
     Lines(Vec<u8>),
 }
 
