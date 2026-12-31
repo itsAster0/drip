@@ -3254,3 +3254,24 @@ fn a_short_text_reports_its_own_slice_error() {
         "{shown}"
     );
 }
+
+#[test]
+fn a_conditional_drag_in_a_look_reports_a_drawing_error() {
+    let app = r#"
+behavior Pull(enabled: bool) {
+  let drag = drag(.Down, rest: [0, 88])
+  action("Pull") { }
+  look { move_y: if enabled { drag.y } else { 0 } }
+}
+screen Home() { box { Pull(true)  text("hello") } }
+fn main() { go(Home()) }
+test "open" { open(Home()) }
+"#;
+    for args in [&["build", "a.drip", "out"][..], &["test", "a.drip"]] {
+        let (_, _, shown) = drip("conditional_drag", &[("a.drip", app)], args);
+        assert!(
+            shown.contains("E100: What a finger does isn't known while drawing"),
+            "{shown}"
+        );
+    }
+}
