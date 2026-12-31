@@ -1652,6 +1652,9 @@ pub effect Replay {
   now() -> text?
   /// The same for the start before this one, which may have ended with a crash.
   before() -> text?
+  /// What happened since the app started, without `record`: to send it after a bug that nobody expected. An app that calls this has it in memory
+  /// from the start on, so ask the user before you send it. Nothing that they type or draw is in it.
+  lately() -> text?
 }
 /// How much an update matters, as `drip release --weight` says. No weight starts it by itself.
 pub enum UpdateWeight { Usual, Important, Urgent }

@@ -4,7 +4,7 @@ pub mod jobs;
 
 use self::jobs::Jobs;
 use crate::engine::Phone;
-use crate::replay::{Recorder, Replays};
+use crate::replay::{Recorder, Replays, Which};
 #[cfg(any(test, feature = "edits"))]
 use crate::slow::SlowWatch;
 use crate::values::{News, Say};
@@ -62,6 +62,8 @@ const FOUND: &str = "Bugs.found";
 
 /// The app says whether it wants to have written down what the user does.
 const RECORD: &str = "Replay.record";
+/// An app that asks for this has a recording in memory from the start on.
+pub const LATELY: &str = "Replay.lately";
 
 enum Heard {
     Out(Out),
@@ -176,6 +178,8 @@ pub struct App {
     pub done: bool,
     /// The calls of `Updates.restart()` that wait. One counts also when it's cancelled, as when a loading screen took the place of the one that asked.
     restarts: Vec<u64>,
+    /// Who waits for what was written down.
+    readers: Vec<(u64, Which)>,
     /// Whether the module calls `Updates.ready()` anywhere.
     uses_updates_ready: bool,
     /// Whether the script has called `Updates.ready()` in this run.
@@ -341,7 +345,7 @@ impl App {
         let mut vm = Vm::empty(LIMITS.for_app(module.settings));
         #[cfg(any(test, feature = "edits"))]
         slow.begin_startup(&mut vm);
-        let is_kept = replays.recorder.as_ref().is_some_and(|it| !it.has_file());
+        let is_kept = replays.recorder.as_ref().is_some_and(Recorder::is_replay);
         let random = random.unwrap_or_else(|| RandomState::new().hash_one(now.clock));
         let mut host = Host::new(now.clock, random);
         // A test that `drip replay` writes needs the numbers.
@@ -387,6 +391,7 @@ impl App {
             untidy: true,
             done: false,
             restarts: Vec::new(),
+            readers: Vec::new(),
             uses_updates_ready,
             updates_ready: false,
             ready_wait: None,
@@ -402,6 +407,7 @@ impl App {
         #[cfg(any(test, feature = "edits"))]
         app.slow.finish_startup(&mut app.live, phone);
         app.note(None);
+        app.give_replays(phone);
         app
     }
 
@@ -542,6 +548,23 @@ impl App {
         }
     }
 
+    /// Only now, because what happens at the moment is written down after the app is done with it. For a report of a bug, that is the step that
+    /// counts. Who asks again at once gets it in the next round, so the app can't hang here.
+    fn give_replays(&mut self, phone: &mut dyn Phone) {
+        if self.readers.is_empty() {
+            return;
+        }
+        self.untidy = true;
+        for (call, which) in std::mem::take(&mut self.readers) {
+            let text = self.replays.text(which).map_or(Value::Nil, Value::Text);
+            self.live.answer(&mut self.said, call, vec![text]);
+            self.settle(phone);
+        }
+        if let Some(recorder) = &mut self.replays.recorder {
+            recorder.heard(&mut self.live, None);
+        }
+    }
+
     /// Comes before everything else that happens then. What is due by now happens here.
     pub fn at(&mut self, now: Now, phone: &mut dyn Phone) {
         self.now = now;
@@ -570,11 +593,12 @@ impl App {
                 .end_segment(&self.live.vm, "a timer".into(), false, cpu, gc);
         }
         self.note(line);
+        self.give_replays(phone);
     }
 
     /// How long nothing is due by itself. `None` is for ever.
     pub fn rests(&self, now: Now) -> Option<Duration> {
-        if self.live.views.has_stills() {
+        if self.live.views.has_stills() || !self.readers.is_empty() {
             return Some(Duration::ZERO);
         }
         let tick = self.live.next_tick().map(|at| {
@@ -615,6 +639,7 @@ impl App {
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.ended(&mut self.live, line);
         }
+        self.give_replays(phone);
         Ok(())
     }
 
@@ -718,6 +743,7 @@ impl App {
             self.slow.end_segment(&self.live.vm, desc, false, cpu, gc);
         }
         self.note(line);
+        self.give_replays(phone);
     }
 
     /// From now on, others do what a `worker fn` has to do.
@@ -770,6 +796,7 @@ impl App {
         #[cfg(any(test, feature = "edits"))]
         self.slow.end_segment(&self.live.vm, desc, true, cpu, gc);
         self.note(line);
+        self.give_replays(phone);
     }
 
     /// A replay does this call now, or has it end with this bug. Says whether the app waits for it.
@@ -855,6 +882,7 @@ impl App {
                     } => self.start_work(call, effect, inputs),
                     Out::Cancel { call } => {
                         self.calls.retain(|it| *it != call);
+                        self.readers.retain(|it| it.0 != call);
                         #[cfg(any(test, feature = "edits"))]
                         self.slow.cancel_call(call);
                         if let Some(recorder) = &mut self.replays.recorder {
@@ -966,9 +994,13 @@ impl App {
             }
             ("Memory.used", _) => Value::Int(self.live.vm.used() as i64),
             ("Clock.zone", _) => Value::Record(Vec::new()),
-            ("Replay.now" | "Replay.before", _) => {
-                let text = self.replays.text(name == "Replay.now");
-                text.map_or(Value::Nil, Value::Text)
+            ("Replay.now" | "Replay.before" | LATELY, _) => {
+                let which = match &*name {
+                    LATELY => Which::Lately,
+                    "Replay.now" => Which::Now,
+                    _ => Which::Before,
+                };
+                return self.readers.push((call, which));
             }
             _ => {
                 if let Some(recorder) = &mut self.replays.recorder {
@@ -1129,6 +1161,11 @@ impl App {
     #[cfg(test)]
     pub fn set_slow_limit_ms(&mut self, ms: u64) {
         self.slow.set_limit_ms(ms);
+    }
+
+    #[cfg(test)]
+    pub fn replays(&mut self) -> &mut Replays {
+        &mut self.replays
     }
 
     /// What was written down so far, from this byte on. Only in a replay.

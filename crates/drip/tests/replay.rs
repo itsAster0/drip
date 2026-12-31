@@ -2,7 +2,7 @@
 
 use drip_android::app::{App, LIMITS, Now, load};
 use drip_android::engine::Phone;
-use drip_android::replay::{Recorder, Replays};
+use drip_android::replay::{Recorder, Replays, To};
 use drip_android::values::{News, Say};
 use drip_code::border::Value;
 use drip_engine::layout::Measure;
@@ -107,6 +107,10 @@ impl Runs {
     }
 
     fn with_files(test: &str, app: &str, plugin: &str, files: &[(&str, &str)]) -> Runs {
+        Runs::with(test, app, plugin, files, To::Replay { lately: false })
+    }
+
+    fn with(test: &str, app: &str, plugin: &str, files: &[(&str, &str)], to: To) -> Runs {
         let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay");
         let folder = folder.join(test);
         let _ = fs::remove_dir_all(&folder);
@@ -125,7 +129,7 @@ impl Runs {
             run: Duration::from_millis(1234),
         };
         let sha = sha256(&bytes).to_string();
-        let recorder = Recorder::new(&module, &sha, "3-1f0c", now, 7, None, false);
+        let recorder = Recorder::new(&module, &sha, "3-1f0c", now, 7, to, false);
         let replays = Replays {
             files: None,
             recorder: Some(recorder),
@@ -269,7 +273,10 @@ fn courses(all: &[(&str, &[i64])]) -> Vec<Value> {
 
 /// Someone types a name and a PIN, loads the courses, opens one without marks and gets a bug.
 fn a_bug(test: &str) -> Runs {
-    let mut runs = Runs::new(test);
+    a_bug_in(Runs::new(test))
+}
+
+fn a_bug_in(mut runs: Runs) -> Runs {
     runs.wait(800);
     runs.write("Bo", "Ada");
     runs.write("12", "PIN");
@@ -339,6 +346,26 @@ fn a_bug_comes_again() {
     assert!(end.starts_with(bug), "{end}");
     // It's the same as on the phone, so there is nothing else to say.
     assert!(end.trim_end().ends_with("in `Detail`"), "{end}");
+}
+
+#[test]
+fn a_bug_that_nobody_expected_comes_again() {
+    let mut runs = a_bug_in(Runs::with("lately", APP, CAMPUS, &[], To::Memory));
+    let text = runs.ends();
+    assert!(
+        text.contains("\nlately\n") && !text.contains("\"Bo\""),
+        "{text}"
+    );
+    let said = runs.replay(&[]);
+    assert!(said.contains("write(\"hidden\")"), "{said}");
+    assert!(said.contains("app.drip:21:35: There is no item"), "{said}");
+    assert!(!said.contains("isn't the same"), "{said}");
+    // It got too large, and these lines are for a person.
+    let newest = "full\n9000 answer campus.Campus.courses 9 (\"half a li ..\n> bug Range 1:2\n";
+    fs::write(runs.folder.join("report.txt"), text + newest).unwrap();
+    let said = runs.replay(&[]);
+    let (_, last) = said.split_once("can't go through:\n\n").unwrap();
+    assert_eq!(last, &newest[5..]);
 }
 
 #[test]

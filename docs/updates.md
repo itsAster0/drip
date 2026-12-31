@@ -1060,22 +1060,21 @@ When the module inside the app runs, SHA-256 took 8.8 ms before, so all of it go
 
 ### D. The last minutes before a bug, with the user's yes
 
-**The gap (`docs/later.md:251` nr 2).** `crates/drip-android/src/replay.rs:27, 109` records only when `Replay.record(true)` was turned on *before* the
-app started, from tick 0 up to 2 MB, and then stops (`full`). Bugs that happen 20 minutes into a normal session with recording off leave only a stack
-trace (`Bug 3:7 0:2`).
+**For somebody who makes an app.** A user finds a mistake that nobody expected. The app asks "May we send what happened?", and with a yes the developer goes through it with `drip replay`, up to the bug.
+Until now that needed `Replay.record(true)` before the app started, so nearly nobody had it on.
 
-**How it could work.** Keep a small in-memory ring buffer (64–128 KB, or last 3–5 minutes) using `Recorder`'s existing `private`-scrubbing rules
-(`replay.rs:255-360, 629`). Nothing is written to disk or sent unless the user explicitly agrees (e.g. tapping "Send bug trace" after seeing a
-preview). Because a mid-session ring lacks initial state, there are two tiers:
-- **Tier 1 (Trace only, ~150 lines):** human-readable timeline of scrubbed events, screen names, effect names/errors, and bugs — readable by a
-  developer, not executable in `drip replay`.
-- **Tier 2 (Replayable checkpoint):** periodic snapshot of non-private `state` + `saved` every ~2 minutes plus the ring since the snapshot — lets
-  `drip replay` reproduce mid-session bugs, at higher RAM/CPU cost and higher risk of capturing unexpected non-`private` fields.
+**How it works.** One new call, [`Replay.lately()`](replay.md#a-bug-that-nobody-expected). An app that has it anywhere writes down each start in memory, with the code that `record` has.
 
-**Still to decide:**
-- Tier 1 (trace only) vs Tier 2 (full replay from middle)?
-- Opt-in per app (e.g. `Replay.ring(true)` or a setting) vs always on, after measuring frame-time overhead on a real phone?
-- How much non-`private` user text (search queries, form fields) should be redacted in an always-on ring even with user consent?
+| Decision | Reason |
+|---|---|
+| From the start on, and not only the last minutes | Ten minutes of use are 46 kB, so nearly every start fits whole. And only what begins with the start can be replayed, without copies of the state |
+| 1 MB, and then the newest 64 kB for reading | An app with large pages gets there. The last steps before the bug are still there |
+| Only in memory | Nothing is written down that nobody agreed to |
+| What somebody types, drops or draws is hidden, also when it isn't `private` | They typed it before anybody asked them |
+| Nothing leaves by itself | The app gets a text. It asks, shows it and sends it, as with [`Bugs`](native.md#the-log-and-bugs) |
+| No switch | Calling it is the switch |
+
+**Done when** a recording from memory brings back a bug in `drip replay`, a test shows that nothing typed is in it, and the emulator has it without a file.
 
 ---
 
@@ -1117,7 +1116,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] C. Put back what a bad release saved
 - [x] A. Send only the safe part of a change
 - [x] B. A start that hardly grows with the app
-- [ ] D. The last minutes before a bug, with the user's yes
+- [x] D. The last minutes before a bug, with the user's yes
 
 ---
 

@@ -1,7 +1,7 @@
 //! The engine's thread: takes what happened from the queue, and shows what that changed.
 
-use crate::app::{App, LIMITS, Now, Rust, load};
-use crate::replay::{Files, Recorder, Replays};
+use crate::app::{self, App, LIMITS, Now, Rust, load};
+use crate::replay::{Files, Recorder, Replays, To};
 use crate::updates::{Inside, Running};
 use crate::values::{News, Say, read};
 use drip_engine::layout::{MOST_STROKE_POINTS, Measure};
@@ -334,10 +334,13 @@ pub fn run<P: Plugins + 'static>(
     };
     let name = release.as_ref().map(Running::name).unwrap_or_default();
     let files = Files::new(folders.device);
-    let recorder = files.begin().map(|(file, before)| {
+    let to = files.begin().map(|(file, before)| (To::File(file), before));
+    let asks_lately = || module.effects.iter().any(|it| it.name == app::LATELY);
+    let to = to.or_else(|| asks_lately().then_some((To::Memory, false)));
+    let recorder = to.map(|(to, before)| {
         let sha = sha256(bytes).to_string();
         let random = RandomState::new().hash_one(began);
-        Recorder::new(&module, &sha, &name, now(), random, Some(file), before)
+        Recorder::new(&module, &sha, &name, now(), random, to, before)
     });
     let replays = Replays {
         files: Some(files),
@@ -697,6 +700,38 @@ mod tests {
                 }
                 assert_eq!(engine.join().unwrap(), Ok(()));
             });
+        }
+    }
+
+    #[test]
+    fn only_an_app_that_asks_for_it_is_written_down() {
+        let app = |asks: &str| {
+            module(&format!(
+                r#"
+                state got = ""
+                screen Home() {{ text("Got {{got}}") }}
+                fn main() {{
+                  open(Home())
+                  wait(1ms)
+                  got = "{{Replay.{asks}() != nil}}"
+                }}
+                "#
+            ))
+        };
+        for (asks, want) in [("lately", "Got true"), ("now", "Got false")] {
+            let app = app(asks);
+            let folder = Folder::new(asks);
+            let (shown, screens) = channel();
+            let inbox = Arc::new(Inbox::default());
+            std::thread::scope(|scope| {
+                let engine = scope.spawn(|| runs(&inbox, &app, &folder, shown));
+                inbox.send(Came::Event(Window::begins()));
+                let last = screens.iter().find(|it| !it.contains("\"Got \""));
+                inbox.close();
+                assert!(last.unwrap().contains(want), "{asks}");
+                assert_eq!(engine.join().unwrap(), Ok(()));
+            });
+            assert!(!folder.0.join("device/replay").exists());
         }
     }
 

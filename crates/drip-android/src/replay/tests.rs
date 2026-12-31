@@ -8,9 +8,9 @@ const NOW: Now = Now {
     run: Duration::from_secs(5),
 };
 
-fn recorder(module: &[u8], file: Option<File>) -> Replays {
+fn recorder(module: &[u8], to: To) -> Replays {
     let module = load(module).unwrap();
-    let recorder = Recorder::new(&module, "ab12", "3-1f0c", NOW, 7, file, false);
+    let recorder = Recorder::new(&module, "ab12", "3-1f0c", NOW, 7, to, false);
     Replays {
         files: None,
         recorder: Some(recorder),
@@ -19,9 +19,13 @@ fn recorder(module: &[u8], file: Option<File>) -> Replays {
 
 /// An app that runs with a recording, and what the phone keeps for it.
 fn runs(text: &str, plugin: &str, files: &Pretend) -> Runs {
+    runs_to(text, plugin, files, To::Replay { lately: false })
+}
+
+fn runs_to(text: &str, plugin: &str, files: &Pretend, to: To) -> Runs {
     let module = module_with(text, plugin);
     let saved = Saved::in_memory(files, ToyVault::new(1)).unwrap();
-    Runs::with(&module, Some(saved), recorder(&module, None))
+    Runs::with(&module, Some(saved), recorder(&module, to))
 }
 
 /// Without the sites of parts, which are only numbers, and without what is the same in every recording.
@@ -795,6 +799,116 @@ fn it_ends_when_it_is_large() {
 }
 
 #[test]
+fn before_anybody_agreed_nothing_that_they_type_is_there() {
+    let app = r#"
+        use more
+        state name = ""
+        state got = ""
+        screen Home() {
+          input(value: name, hint: "Name") { new => name = new }
+          button("Load") { name = more.Web.get() }
+          button("Now") { got = Replay.now() ?? "nothing" }
+          button("Lately") { got = Replay.lately() ?? "nothing" }
+          text(got)
+        }
+        fn main() { open(Home()) }
+    "#;
+    let plugin = "pub effect Web { get() -> text }";
+    let gives = |to: To, asks: &str| {
+        let mut it = runs_to(app, plugin, &Pretend::new(0), to);
+        it.write("A", "Name");
+        it.write("Ad", "A");
+        it.press("Load");
+        it.answers("more.Web.get", &[Value::Text("Bo".into())]);
+        it.press(asks);
+        it.phone.window.screen.to_string()
+    };
+    let lately = gives(To::Memory, "Lately");
+    for part in ["lately\\n", "hidden", "ask more.Web.get 1", "Bo"] {
+        assert!(lately.contains(part), "{part}\n{lately}");
+    }
+    assert!(!lately.contains("Ad"), "{lately}");
+    assert_eq!(lately.matches("typed").count(), 1, "{lately}");
+    assert!(gives(To::Memory, "Now").contains("\"nothing\""));
+    // A replay of it gives the app the same.
+    assert!(gives(To::Replay { lately: true }, "Now").contains("\"nothing\""));
+    assert!(gives(To::Replay { lately: true }, "Lately").contains("typed"));
+    assert!(gives(To::Replay { lately: false }, "Now").contains("typed"));
+}
+
+/// The step that the developer needs the most.
+#[test]
+fn what_led_to_the_bug_is_there_when_the_app_hears_of_it() {
+    let app = r#"
+        use more
+        state got = ""
+        state all: [int] = []
+        screen Home() {
+          button("Now") { got = "{all[3]}" }
+          button("Later") {
+            wait(1s)
+            got = "{all[3]}"
+          }
+          text(more.said())
+        }
+        fn main() { open(Home()) }
+    "#;
+    let plugin = r#"
+        state report = ""
+        answer Bugs { found(bug: text, release: text) { report = Replay.lately() ?? "nothing" } }
+        pub fn said() -> text { return report }
+    "#;
+    for (press, step) in [("Now", "5000 tap"), ("Later", "6000 wake")] {
+        for to in [To::Memory, To::Replay { lately: true }] {
+            let mut it = runs_to(app, plugin, &Pretend::new(0), to);
+            it.press(press);
+            it.wait(1000);
+            let shown = it.phone.window.screen.to_string();
+            let (_, last) = shown.split_once(step).expect(&shown);
+            assert!(last.contains("\\n> bug Range"), "{press}\n{shown}");
+        }
+    }
+}
+
+#[test]
+fn a_long_start_keeps_its_beginning_and_the_newest_lines() {
+    let app = r#"
+        use more
+        state page = ""
+        state taps = 0
+        screen Home() {
+          text("{page.len} {taps}")
+          button("Load") { page = more.Web.get() }
+          button("Tap") { taps += 1 }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let plugin = "pub effect Web { get() -> text }";
+    let mut it = runs_to(app, plugin, &Pretend::new(0), To::Memory);
+    let lately = |it: &mut Runs| it.app.replays().text(Which::Lately).unwrap();
+    for _ in 0..5 {
+        it.press("Load");
+        // Letters of two bytes, so that a line is also cut between them.
+        let page = "é".repeat(MOST_IN_MEMORY / 8);
+        it.answers("more.Web.get", &[Value::Text(page)]);
+    }
+    let text = lately(&mut it);
+    let (first, newest) = text.split_once("\nfull\n").unwrap();
+    assert!(first.starts_with("drip replay 1\n") && first.len() <= MOST_IN_MEMORY);
+    assert!(
+        newest.starts_with("5000 answer more.Web.get 4 "),
+        "{newest}"
+    );
+    assert_eq!(newest.matches("é ..\n").count(), 2, "{newest}");
+    (0..3000).for_each(|_| it.press("Tap"));
+    let text = lately(&mut it);
+    let (same, newest) = text.split_once("\nfull\n").unwrap();
+    assert_eq!(same.len(), first.len());
+    assert!(newest.len() <= NEWEST && newest.len() > NEWEST / 2);
+    assert!(newest.starts_with("5000 tap ") && newest.ends_with(" 500 500\n"));
+}
+
+#[test]
 fn a_new_start_keeps_the_one_before() {
     let folder = std::env::temp_dir().join(format!("drip-replay-{}", std::process::id()));
     let files = Files::new(&folder);
@@ -839,12 +953,13 @@ fn what_it_costs() {
     "#;
     let module = module_with(app, "");
     let path = std::env::temp_dir().join(format!("drip-cost-{}", std::process::id()));
-    let mut times: HashMap<(&str, bool), Vec<f64>> = HashMap::new();
+    let mut times: HashMap<(&str, usize), Vec<f64>> = HashMap::new();
     for round in 0..12 {
-        for on in [round % 2 == 0, round % 2 != 0] {
+        for on in [0, 1, 2].map(|it| (it + round) % 3) {
             let replays = match on {
-                true => recorder(&module, Some(File::create(&path).unwrap())),
-                false => Replays::default(),
+                0 => Replays::default(),
+                1 => recorder(&module, To::File(File::create(&path).unwrap())),
+                _ => recorder(&module, To::Memory),
             };
             let mut it = Runs::with(&module, None, replays);
             let nodes = &it.phone.window.screen.nodes;
@@ -870,12 +985,12 @@ fn what_it_costs() {
         }
     }
     for what in ["a tap", "a letter", "a step of a scroll"] {
-        let [off, on] = [false, true].map(|on| {
+        let [off, on, lately] = [0, 1, 2].map(|on| {
             let times = times.get_mut(&(what, on)).unwrap();
             times.sort_by(f64::total_cmp);
             times[times.len() / 2]
         });
-        println!("{what}: {off:.2} µs, and written down {on:.2} µs");
+        println!("{what}: {off:.2} µs, written down {on:.2} µs, only in memory {lately:.2} µs");
     }
     fs::remove_file(path).unwrap();
 }

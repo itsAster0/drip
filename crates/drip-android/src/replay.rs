@@ -15,7 +15,7 @@ use drip_engine::live::Live;
 use drip_engine::values::Reader;
 use drip_vm::Vm;
 use drip_vm::workers::Done;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::Write as _;
@@ -25,6 +25,13 @@ use values::{Kinds, Rows, put, quoted};
 
 /// So many bytes are kept of one start. The beginning is what counts, because a replay from the middle is none.
 pub const MOST: usize = 2 << 20;
+
+/// The same for what is only in memory. Every user of the app has that, and hardly anybody sends it.
+const MOST_IN_MEMORY: usize = 1 << 20;
+
+/// So many bytes of the newest lines are kept after that, and of each line at most so many.
+const NEWEST: usize = 64 << 10;
+const LINE: usize = 1000;
 
 /// The user can change the clock of the phone. Less than this is only how the two clocks differ.
 const DRIFT: i64 = 100;
@@ -138,6 +145,55 @@ impl Files {
     }
 }
 
+/// Where a recording goes.
+pub enum To {
+    /// Its user agreed before.
+    File(File),
+    /// For `Replay.lately`. Nobody has agreed yet, so nothing that they type or draw is in it.
+    Memory,
+    /// The app runs in `drip`. `lately` says that a phone had it only in memory, so `Replay.now` had nothing.
+    Replay { lately: bool },
+}
+
+/// What an app asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    Now,
+    Before,
+    Lately,
+}
+
+/// The newest lines, after the beginning got too large. A person can read them, and no replay can go through them.
+#[derive(Default)]
+struct Newest {
+    lines: VecDeque<String>,
+    size: usize,
+}
+
+impl Newest {
+    fn add(&mut self, lines: &str) {
+        for line in lines.lines() {
+            let cut = line.floor_char_boundary(LINE);
+            let end = if cut < line.len() { " ..\n" } else { "\n" };
+            let line = format!("{}{end}", &line[..cut]);
+            self.size += line.len();
+            self.lines.push_back(line);
+        }
+        while self.size > NEWEST
+            && let Some(line) = self.lines.pop_front()
+        {
+            self.size -= line.len();
+        }
+    }
+
+    /// From the first one that says when it was.
+    fn text(&self) -> String {
+        let has_time = |line: &&String| line.starts_with(|it: char| it.is_ascii_digit());
+        let lines = self.lines.iter().skip_while(|it| !has_time(it));
+        lines.map(String::as_str).collect()
+    }
+}
+
 /// What an app has for this. Both are nothing for most apps.
 #[derive(Default)]
 pub struct Replays {
@@ -148,16 +204,23 @@ pub struct Replays {
 
 impl Replays {
     /// For the app: what happened since this start, or in the one before.
-    pub fn text(&mut self, now: bool) -> Option<String> {
-        let recorder = self.recorder.as_mut();
-        match (&self.files, recorder) {
-            (Some(files), _) if !now => files.read("before"),
-            (Some(files), Some(recorder)) => {
+    pub fn text(&mut self, which: Which) -> Option<String> {
+        if let (Some(files), Which::Before) = (&self.files, which) {
+            return files.read("before");
+        }
+        let recorder = self.recorder.as_mut()?;
+        match (&recorder.to, which) {
+            (To::Replay { .. }, Which::Before) => recorder.before.then(|| recorder.text.clone()),
+            (To::Memory | To::Replay { lately: true }, Which::Now) => None,
+            (To::Replay { .. }, _) => Some(recorder.text.clone()),
+            (To::File(_), _) => {
                 recorder.moved();
-                files.read("now")
+                self.files.as_ref()?.read("now")
             }
-            (None, Some(it)) => (now || it.before).then(|| it.text.clone()),
-            _ => None,
+            (To::Memory, _) => {
+                recorder.moved();
+                Some(format!("{}{}", recorder.text, recorder.newest.text()))
+            }
         }
     }
 
@@ -203,9 +266,10 @@ pub struct Recorder {
     kinds: Kinds,
     /// What the clock of the phone said at 0.
     clock: i64,
-    /// Without a file, as in a replay, `text` has all of it.
-    file: Option<File>,
+    to: To,
+    /// All of it when there is no file.
     pub text: String,
+    newest: Newest,
     size: usize,
     is_full: bool,
     /// Milliseconds since the engine began.
@@ -229,7 +293,7 @@ impl Recorder {
         release: &str,
         now: Now,
         random: u64,
-        file: Option<File>,
+        to: To,
         before: bool,
     ) -> Self {
         let ms = now.run.as_millis() as u64;
@@ -238,8 +302,9 @@ impl Recorder {
             before,
             kinds: Kinds::new(module),
             clock: now.clock - ms as i64,
-            file,
+            to,
             text: String::new(),
+            newest: Newest::default(),
             size: 0,
             is_full: false,
             ms,
@@ -257,6 +322,9 @@ impl Recorder {
         ));
         if before {
             it.write("before\n");
+        }
+        if matches!(it.to, To::Memory | To::Replay { lately: true }) {
+            it.write("lately\n");
         }
         it.timed("start");
         it
@@ -299,7 +367,9 @@ impl Recorder {
             if way.steps.is_empty() {
                 return None;
             }
-            line.is_private = way.is_private();
+            line.is_private = way.is_private()
+                || matches!(self.to, To::Memory)
+                    && matches!(shape.number, TYPED | DROPPED | STROKES);
             line.way = way.to_string();
         }
         let shown = live.views.size_and_content(node);
@@ -511,9 +581,9 @@ impl Recorder {
         names.map(String::from).collect()
     }
 
-    /// Whether the phone writes it down. A replay does that only in memory.
-    pub fn has_file(&self) -> bool {
-        self.file.is_some()
+    /// Whether `drip` goes through it, and not a phone.
+    pub fn is_replay(&self) -> bool {
+        matches!(self.to, To::Replay { .. })
     }
 
     pub fn cancels(&mut self, call: u64) {
@@ -591,16 +661,25 @@ impl Recorder {
     }
 
     fn write(&mut self, lines: &str) {
-        if self.is_full {
-            return;
+        if !self.is_full {
+            self.size += lines.len();
+            let most = match self.to {
+                To::Memory => MOST_IN_MEMORY,
+                _ => MOST,
+            };
+            self.is_full = self.size > most;
+            let lines = if self.is_full { "full\n" } else { lines };
+            match &mut self.to {
+                // What isn't written is missing, and the app goes on.
+                To::File(file) => self.is_full |= file.write_all(lines.as_bytes()).is_err(),
+                _ => self.text += lines,
+            }
+            if !self.is_full {
+                return;
+            }
         }
-        self.size += lines.len();
-        self.is_full = self.size > MOST;
-        let lines = if self.is_full { "full\n" } else { lines };
-        match &mut self.file {
-            // What isn't written is missing, and the app goes on.
-            Some(file) => self.is_full |= file.write_all(lines.as_bytes()).is_err(),
-            None => self.text += lines,
+        if let To::Memory = self.to {
+            self.newest.add(lines);
         }
     }
 }

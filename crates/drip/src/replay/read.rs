@@ -16,12 +16,16 @@ pub struct Recording {
     pub clock: i64,
     pub random: u64,
     pub before: bool,
+    /// The phone had it only in memory, for `Replay.lately`.
+    pub lately: bool,
     /// What the phone had kept, by the names of the states, each with its line in the file.
     pub saved: Vec<(usize, String, String)>,
     /// The first one is the start.
     pub rounds: Vec<Round>,
     /// It got too large, so the rest is missing.
     pub is_full: bool,
+    /// The last lines of what is missing. Only a person can use them.
+    pub newest: Vec<String>,
 }
 
 /// What came in the same moment, before the screen was drawn again.
@@ -65,12 +69,18 @@ pub fn read(text: &str) -> Result<Recording, String> {
         clock: 0,
         random: 0,
         before: false,
+        lately: false,
         saved: vec![],
         rounds: vec![],
         is_full: false,
+        newest: vec![],
     };
     let mut clock = 0;
     for (line, text) in lines {
+        if it.is_full {
+            it.newest.push(text.into());
+            continue;
+        }
         let wrong = || format!("Line {line} can't be read: {text}");
         let (first, rest) = text.split_once(' ').unwrap_or((text, ""));
         let step = |what: &str| Step {
@@ -89,6 +99,7 @@ pub fn read(text: &str) -> Result<Recording, String> {
             "module" if it.rounds.is_empty() => it.module = rest.into(),
             "random" if it.rounds.is_empty() => it.random = rest.parse().map_err(|_| wrong())?,
             "before" if it.rounds.is_empty() => it.before = true,
+            "lately" if it.rounds.is_empty() => it.lately = true,
             "saved" => {
                 let (name, values) = rest.split_once(' ').unwrap_or((rest, ""));
                 it.saved.push((line, name.into(), values.into()));

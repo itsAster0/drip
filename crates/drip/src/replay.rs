@@ -12,7 +12,7 @@ use crate::seen;
 use drip_android::app::{App, Now, load};
 use drip_android::engine::Phone;
 use drip_android::replay::values::Kinds;
-use drip_android::replay::{EVENTS, Recorder, Replays};
+use drip_android::replay::{EVENTS, Recorder, Replays, To};
 use drip_android::values::{Job, News, Say};
 use drip_code::Bug;
 use drip_code::border::Value;
@@ -115,7 +115,11 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
         }
     }
     if recording.is_full && until.is_none() {
-        println!("\nThe rest is missing, because the file got too large");
+        println!("\nThe rest is missing, because it got too large");
+        if !recording.newest.is_empty() {
+            println!("These are the newest lines, which a replay can't go through:\n");
+            recording.newest.iter().for_each(|it| println!("{it}"));
+        }
     }
     true
 }
@@ -195,7 +199,7 @@ pub fn look(file: &str, app: &Files, until: Option<usize>, shows: Shows) -> bool
         format!("From step {number} on it isn't the same as on the phone: {why}")
     }));
     if recording.is_full && until.is_none() {
-        notes.push("The rest is missing, because the file got too large".into());
+        notes.push("The rest is missing, because it got too large".into());
     }
     drop(run);
     let note = (!notes.is_empty()).then(|| notes.join("\n"));
@@ -365,10 +369,13 @@ impl<'a> Run<'a> {
         });
         let (random, before) = (recording.random, recording.before);
         let release = &recording.release;
+        let to = To::Replay {
+            lately: recording.lately,
+        };
         let replays = Replays {
             files: None,
             recorder: Some(Recorder::new(
-                &module, &sha, release, now, random, None, before,
+                &module, &sha, release, now, random, to, before,
             )),
         };
         let mut screen = Screen::default();

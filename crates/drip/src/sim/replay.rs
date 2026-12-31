@@ -3,7 +3,7 @@
 
 use drip_android::app::{App, Now, load};
 use drip_android::engine::Phone;
-use drip_android::replay::{Recorder, Replays};
+use drip_android::replay::{Recorder, Replays, To};
 use drip_android::values::{News, Say};
 use drip_code::Checked;
 use drip_code::border::{Kept, Value};
@@ -143,7 +143,15 @@ pub fn write_file(
         clock,
         run: Duration::ZERO,
     };
-    let recorder = Recorder::new(&module, &sha, "none", start_now, seed, None, false);
+    let recorder = Recorder::new(
+        &module,
+        &sha,
+        "none",
+        start_now,
+        seed,
+        To::Replay { lately: false },
+        false,
+    );
     let replays = Replays {
         files: None,
         recorder: Some(recorder),

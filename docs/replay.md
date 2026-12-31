@@ -37,11 +37,42 @@ answer Bugs {
 | `Replay.record(on)` | Writes down what happens from the next start of the app on, or stops at once and deletes all of it |
 | `Replay.now() -> text?` | What happened since this start |
 | `Replay.before() -> text?` | What happened in the start before, for after a crash |
+| `Replay.lately() -> text?` | What happened since this start, though nobody asked for `record` before. See [below](#a-bug-that-nobody-expected) |
 
 - **Nothing is written before the app asks for it, and nothing leaves the phone by itself.** The app asks the user, shows the text if it wants, and
   sends it, as with [`Bugs`](native.md#the-log-and-bugs).
 - It begins with the next start, because a replay needs all that happened from the beginning.
 - The text can be read. So an app can show a user what it sends, and a developer can change a line of it.
+
+Each of them gives its text once the app is done with what happens at the moment. So a report from `answer Bugs` has the step with the bug too.
+
+## A bug that nobody expected
+
+`record` has to be on before the bug. Most users never turn it on, so for them there is `lately`:
+
+```
+state report: text? = nil
+
+answer Bugs { found(bug: text, release: text) { report = Replay.lately() } }
+
+view Sorry() {
+  if let what = report {
+    text("Something went wrong. May we send what happened? What you typed isn't in it.")
+    button("Look at it") { go(Shows(what)) }
+    button("Send it") { reports.push(what)  report = nil }
+    button("No") { report = nil }
+  }
+}
+```
+
+- **An app that calls `Replay.lately` anywhere has a recording from each start on, only in memory.** It's in no file, and gone when the app ends. No other
+  app has it, and nothing has to be turned on.
+- **What the user types, drops or draws is `hidden`**, also when it isn't `private`, because nobody had agreed yet. The number of letters is hidden too. Everything else is as in
+  [what is in it](#what-is-in-it), so an answer of the web is there when it isn't `private`. So ask before you send it. What a native view hands over itself is there too, unless it's `private`.
+- **It can be replayed**, because it begins with the start. Ten minutes of use are about 46 kB, so 1 MB is enough for most. After that the beginning stays, then comes
+  `full`, and then the newest 64 kB. `drip replay` goes through the beginning and shows the newest lines for reading. A line has at most 1,000 bytes there.
+- When `record` is on, `lately` gives the same as `now`. `Replay.record(false)` ends this one too, until the next start.
+- **After a crash of the whole app it's gone.** For that there are `record` and `before`.
 
 ## What is in it
 
@@ -78,7 +109,7 @@ saved main.name "Ada"
 - `worked` is when a `worker fn` was done: `worked worker:main.parse(text) 1`. What it gave isn't there, because the replay works it out again. Only a bug that came from
   what else ran on the phone is, with its places in the worker: `worked worker:main.parse(text) 1 Memory 12:34`, or `Time` when too many calls waited.
 - `saved` is what the phone had kept, when the app read it. Without a value there was nothing. Its records come at the end: `@0 | ("Ada", 3)`.
-- `before` in the first lines says that the app also has the start before.
+- `before` in the first lines says that the app also has the start before, and `lately` that it was only in memory.
 - `clock` comes again when the user changed the time of the phone. Random numbers all come from the one after `random`. The script reads both without a pause,
   and its clock only moves between two runs, so a replay gives it the same times and numbers.
 
@@ -126,6 +157,8 @@ On 25 December 2026, on a server with 4 cores, so a phone takes longer. The time
 - **Off**, the difference is smaller than the one between two runs of the same version, which is up to 5 µs.
 - The library for a phone with 64 bits is 62 kB larger, 1674 kB instead of 1611, or 31 kB of the download.
 - `cargo test --release -p drip-android -- --ignored --nocapture what_it_costs` measures off and on again.
+
+Only in memory, for `lately`, costs the same: on 31 December 2026, on another server, a tap took 10.9 µs without it and 11.9 µs with it, a letter 30.8 and 31.2, and a step of a scroll 10.0 and 10.8.
 
 On the emulator, which has the storage of Android but the processor of a server:
 
@@ -184,6 +217,9 @@ the same step, so a comment is also where there were more. The last line is a `c
 |---|---|
 | It's written where events come into the engine, not in Kotlin and not in a script | Every event passes there once, with its order, and a replay is the same code from there on |
 | It begins at the next start | From the middle, the state would have to be in it, with everything that somebody typed before they agreed |
+| `lately` also begins with the start, and isn't a small window of the last minutes | A window can't be replayed, because the state at its begin is missing. Copies of the state would cost more and could have something in them that nobody thought of |
+| Calling `lately` turns it on, and nothing else does | An app that never sends it doesn't pay for it, and nobody forgets to turn it on before the bug |
+| `lately` stays in memory | A file would be something written down that nobody agreed to |
 | The window has one pixel for each unit in the replay | Places are the numbers of the source then, as in `drip show`, and not those of one phone |
 | Text, and not bytes | A user can see what is sent, and a developer can change it. It's a third larger, and nobody sends many |
 | `>` lines, although they follow from the rest | Without them, a replay couldn't say that it differs |

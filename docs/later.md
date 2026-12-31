@@ -323,12 +323,11 @@ same sentence come before each:
 
 ### Ideas to pick from
 
-Written down on 25 December 2026. Nothing here is designed or decided, and the names are only examples. 5 and 10 were taken out, and the others keep their numbers.
+Written down on 25 December 2026. Nothing here is designed or decided, and the names are only examples. 5 and 10 were taken out, 2 [is built](replay.md#a-bug-that-nobody-expected), and the others keep their numbers.
 
 | | Idea | What it would do |
 |---|---|---|
 | 1 | **Search for bad timing**, `drip sim` | Runs an app in many random orders: slow answers, answers in another order, fast taps, back, restarts, a clock that jumps, an update in the middle. The app says what always has to be true. A failure is made as small as possible, with a number that brings it back and a file for [`drip replay`](replay.md) |
-| 2 | **The last minutes before a bug** | A small buffer on the phone that always has the newest events and answers, without what is `private`. A user who agrees sends it with a report. [Replays](replay.md) keep the beginning of a start today, because one from the middle would need the state too |
 | 3 | **Checks of the screen**, `drip check --ui` | Draws each screen light and dark, with letters of 200%, from right to left, on a narrow phone and on a wide one. Finds text that is cut or covered, weak contrast, small places to tap, missing names for a screen reader and translations that are too long. Also says what moved since the last time |
 | 4 | **`private` with a destination** | `private(for: SchoolHttp)` may only go to that plugin and the hosts it's allowed to reach. The compiler refuses the rest, so it costs nothing on the phone |
 | 6 | **Work without a network, and sync**, as plugins | [Changes wait on the phone](arrive.md) already. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |

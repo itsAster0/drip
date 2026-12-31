@@ -50,6 +50,14 @@ private fun World.course(): String {
 internal val replayTests: List<Pair<String, World.() -> Unit>> = listOf(
     "report: what a user does is written down" to {
         if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        // Nobody has agreed yet, so it's only in memory, without what they type.
+        write("reader 7", "Name")
+        press("What happened")
+        until("what happened") { renderer.view.words().any { it.startsWith("drip replay 1") } }
+        val lately = main { renderer.view.words() }.first { it.startsWith("drip replay 1") }
+        check(" typed " in lately && " tap " in lately) { "it isn't all there: $lately" }
+        check("reader" !in lately) { "what somebody typed is there: $lately" }
+        same(false, recording("now").exists(), "a file")
         press("Write down what I do")
         until("the wish") { recording("on").exists() }
         same(false, recording("now").exists(), "it begins with the next start")

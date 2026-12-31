@@ -58,6 +58,7 @@ on App.background { away += 1 }
 
 screen SignIn() {
   state user = ""
+  state happened = ""
   state password: private text = ""
   state pin: private text = ""
   column(pad: 16, gap: 8) {
@@ -80,6 +81,8 @@ screen SignIn() {
       login = Login { user, password }
       open(Courses())
     }
+    button("What happened") { happened = Replay.lately() ?? "nothing" }
+    text(happened)
   }
 }
 
