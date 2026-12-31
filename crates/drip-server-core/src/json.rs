@@ -22,6 +22,14 @@ impl Json {
         if bytes.len() > INPUT {
             return None;
         }
+        Self::response(bytes)
+    }
+
+    /// Reads a reply, which may be larger than a request.
+    pub fn response(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > OUTPUT {
+            return None;
+        }
         let mut reader = Reader(str::from_utf8(bytes).ok()?);
         let value = reader.value(0)?;
         reader.space();
@@ -250,6 +258,14 @@ mod tests {
         assert!(Json::read(format!("{}0", " ".repeat(INPUT)).as_bytes()).is_none());
         assert!(Json::Text("\n".repeat(OUTPUT / 6 + 1)).encode().is_none());
     }
+    #[test]
+    fn a_reply_can_be_larger_than_a_request() {
+        let bytes = vec![b' '; INPUT + 1];
+        let reply = [bytes.as_slice(), b"{}"].concat();
+        assert!(Json::read(&reply).is_none());
+        assert!(Json::response(&reply).is_some());
+    }
+
     #[test]
     fn random_bytes_are_refused_or_round_trip() {
         let mut random = drip_fuzz::Rng::new(9);

@@ -9,7 +9,7 @@ fn open(path: &Path) -> Running {
     })
     .auth(|token| {
         Ok(match token {
-            "owner" => Some(Actor::new(
+            "owner" | "a ! é" => Some(Actor::new(
                 "Ann",
                 &[APP],
                 &["*"],
@@ -136,6 +136,14 @@ fn a_signed_release_crosses_http_and_only_one_change_at_its_revision_wins() {
             403
         );
         run(&release, &parcel.signed);
+        let reply = call(server.address, "GET /v1/state/in.example", "a ! é", b"");
+        let size = u32::from_le_bytes(parcel.signed[..4].try_into().unwrap()) as usize;
+        let signature = hex(&parcel.signed[4..4 + size]);
+        assert!(
+            str::from_utf8(&reply.body)
+                .unwrap()
+                .contains(&format!(r#""signature":"{signature}""#))
+        );
     }
     let change = "POST /v1/change/in.example";
     for body in [

@@ -52,6 +52,8 @@ One release may move several channels. A configured share of 100 can still have 
 Put `Builder::new(core).start("127.0.0.1:8080")` behind HTTPS. Keep the returned handle.
 The server retries publication and ends previews every 30 seconds. It leaves plan steps to you.
 Use `Authorization: Bearer <token>` for all seven operations. Without `auth`, none are open.
+Tokens may contain spaces and punctuation. Use up to 4096 UTF-8 bytes without control characters.
+Each slip in app state includes its hex `signature`, canonical `text` and digest `signed`.
 Send `application/json` for objects and `application/octet-stream` for bytes. Use unsigned whole
 numbers. Duplicate and extra fields are errors. JSON limits are 64 KiB in, 16 MiB out and 16 levels.
 

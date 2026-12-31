@@ -158,7 +158,7 @@ pub(crate) fn token(head: &Head) -> Result<String, u16> {
         .as_deref()
         .and_then(|s| s.strip_prefix("Bearer "))
         .ok_or(401u16)?;
-    if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+    if token.is_empty() || token.len() > 4096 || token.chars().any(char::is_control) {
         return Err(401);
     }
     Ok(token.into())
