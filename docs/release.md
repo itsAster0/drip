@@ -626,7 +626,11 @@ stops.drip:12:9: There is no item at this place of a list
 
 ### Channels and shares
 
-With a channel, `https://..` is the address of [the server](server.md), and the lists are in `<app id>/<channel>/` there. Beside `<turn>.list` there can be `<turn>.next`:
+With a channel, `https://..` is the address of [the server](server.md), and the lists are in `<app id>/<channel>/` there. The phone first posts to `<app id>/look` over HTTPS. Only loopback tests can use HTTP. It sends the short build name, key turn, build channel, running and ready numbers (zero for bundled or absent), any pick and the app's private text. The phone adds no local rule facts.
+
+The answer names a channel, optionally lists choices, and carries the signed lists and shares for that channel and `main`. An ordinary refusal clears the pick and uses the default. An unknown pick leaves the choice, private data and known channels alone and takes repairs from `main`. On other errors except no connection the phone requests the lists of `main` directly. A 404 or 405 means a plain folder and uses the regular paths for the build channel and pick. File requests never contain the private text.
+
+Beside `<turn>.list` there can be `<turn>.next`:
 
 | Part | Bytes |
 |---|---|
@@ -636,7 +640,7 @@ With a channel, `https://..` is the address of [the server](server.md), and the 
 | Signed list | The length of the signature as `u32`, the signature, and the list, as in `.list` |
 
 1. The phone asks for `.next`. If its header and rule parse, this phone fits the rule, the signature and list pass all checks, and it's in the share, this is the list of the channel. If not, or when there is none, `.list` is.
-2. When the user has joined another channel, that one comes first, and then the app's own in the same way.
+2. The chosen channel comes first, then `main` (the build channel for a plain folder).
 3. **The newest of all lists that it may take counts.** From there on it's a release as any other, with every check.
 
 **Whether it fits a rule and is in a share, the phone decides itself.** No fact about the phone is ever sent. A phone that downloads a module file which only a ruled release (such as `language hi`) gives out still shows by asking for that file that it fits the rule; the rule is still the better way, because the server learns nothing from phones that don't fit and the phone names nothing. For the share, it makes a random number once, for its first look, and keeps it next to the releases. The first 8 bytes of SHA-256 of that number and
@@ -657,7 +661,7 @@ All clauses in a rule must fit; several values after one word mean one of them. 
 
 | Decision | Reason |
 |---|---|
-| The random number and all phone facts stay on the phone and are never sent, shown or backed up | Nobody can follow a phone or fingerprint it from update requests. The server still sees only `drip` as the client name (though downloading a file that only a ruled release uses still shows the phone fit that rule) |
+| The random number and all phone facts stay on the phone and are never sent, shown or backed up | Drip adds no identifier. The app's private text may identify a user. The server still sees only `drip` as the client name (though downloading a file that only a ruled release uses still shows the phone fit that rule) |
 | `.next` carries the rule as canonical UTF-8 text after a `u16` length | Small (2 extra bytes with no rule, ~20–60 bytes with one), and a new fact needs no new format: older phones parse unknown words as "not me" |
 | Rule matching runs before signature verification on `.next` | A phone excluded by a rule skips an ECDSA check; because the parser sees untrusted bytes from anybody, it never panics, bounds time and memory by the 1,024-byte limit, and is tested with random and cut bytes. Whatever it can't read means `.list`, and every check after it (signature, SHA-256, build, saved types) stays unchanged |
 | `android` reads the major version from `Build.VERSION.RELEASE` with an `SDK_INT` fallback | Developers think in Android 12, not API 31/32, and future releases still parse without updating the app |
@@ -669,16 +673,15 @@ All clauses in a rule must fit; several values after one word mean one of them. 
 | One shared table of cases tests both the server and the phone | Guarantees that parsing, ranges, quotes, language prefixes, invalid syntax and unknown words mean the exact same thing on both sides |
 | **A phone that joined `beta` also takes what `main` has**, when that is newer | A script can't lock a phone into a channel, also not one that is gone. And when a developer forgets `beta`, its users still get every repair |
 | Native code keeps the channel, in a file of its own | It's there before any script runs, and when none can |
-| What a new release joins is only kept once its first screen was seen | As all that it saves. A release that undoes itself leaves no channel behind |
-| After a change the phone looks at once, but for that reason only once a minute | Somebody who taps "Try new versions" wants to see one. A script that changes it in a loop asks no more |
-| Leaving a channel removes nothing. One that is ready still starts | A phone never takes an older release, so it has something of `beta` until `main` has passed it, with or without the one that waits |
+| What a new release joins is only kept once it proves itself | As all that it saves. A release that undoes itself leaves no channel behind |
+| Each join asks for a decision. A folder gets at most one extra check per minute after channel changes | A look already includes the signed lists. A folder needs separate requests |
+| Leaving a channel keeps downloaded releases. One that is ready still starts | A phone never takes an older release, so it has something of `beta` until `main` has passed it, with or without the one that waits |
 | A release that a phone has taken stays there when the server stops it | [Going back](#going-back) is the way to repair those |
 | `Updates.join` takes regular channel names and `preview/<slug>`, and nothing else with `/`; an app build's own channel may never be a preview | Previews are temporary and must always have a regular `own` channel beside them |
-| Only `410 Gone` on a joined preview's `.list` leaves that preview and removes `releases.channel` | `404` also means there is nothing for this build yet, and `410` on `own` or a non-preview joined channel changes nothing. A static bucket cannot answer `410`, so phones there keep asking (one small question per look, and `own` is still asked). After leaving, the phone keeps the preview's higher number until its own channel has a newer release |
+| With a folder, `410 Gone` on a joined preview's `.list` clears that pick | `404` also means there is nothing for this build yet, and `410` on `own` or a non-preview joined channel changes nothing. A static bucket cannot answer `410`, so phones there keep asking (one small question per look, and `own` is still asked). After leaving, the phone keeps the preview's higher number until its own channel has a newer release |
 
-**What it costs.** An app without a channel asks for nothing more. One with a channel and no share asks one question more for each look: 147 bytes
-to the server and 186 back, measured on the emulator with `drip-server` and without HTTPS. It goes over the connection that the second question uses too, when what is in front of the
-server leaves it open, as nginx does. `drip-server` itself closes each. Whoever joined another channel asks up to four times.
+**What it costs.** An app without channels sends no look. With channels, one POST gets the lists.
+With a plain folder, the phone follows a 404 or 405 with up to four GETs, one for each possible list.
 
 [tools/android-channels](../tools/android-channels) does all this on the emulator with `drip-server` on the same computer: a share of nobody, the last one without this phone and the
 first one with it, a rule that fits and one that doesn't, a plan, a stop, going back, a channel that isn't there, joining and leaving one, and the server away.
@@ -706,13 +709,16 @@ Readers check the size and UTF-8. Handle a decoding error in the app.
 
 ### What a script can do
 
+`Updates.join("beta")` keeps any private text. `Updates.join(data: key)` keeps the pick. Give both to replace both, or `nil` alone to forget both. Only `.Joined(channel, channels)` saves a change. A refusal returns `.Refused(channels)`, a failed request `.Failed(why)`. The phone keeps the whole choice together in one private file outside backups, after the release proves itself.
+
+
 | Call | Does |
 |---|---|
 | `Updates.check()` | Looks now, or waits for the look that runs, and gives what came of it |
 | `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
 | `settings updates { .. }` in `app.drip` | Looks earlier or more often, may start a ready release when the user comes back, and sets `ready_wait` |
 | `Updates.ready()` | Tells the engine that a new release finished its startup work and is ready to stay |
-| `Updates.now`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined (`beta`, `preview/<slug>`, or `nil`), and joining or leaving one |
+| `Updates.now`, `Updates.join(..)` | The running number, release data, [channel](#channels-and-shares) and choices. A join asks the server before changing them |
 | `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
 
 | Decision | Reason |

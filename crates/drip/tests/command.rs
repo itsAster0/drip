@@ -2255,7 +2255,7 @@ fn main() -> bool {{ flags.new_list() }}
     };
     let (code, shown) = run("6h");
     assert_eq!(code, 0, "{shown}");
-    let line = shown.lines().find(|it| it.contains("every"));
+    let line = shown.lines().find(|it| it.starts_with("switches.every "));
     assert!(line.is_some_and(|it| it.contains("6h")), "{shown}");
     let (code, shown) = run("8d");
     assert_ne!(code, 0, "{shown}");

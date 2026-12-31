@@ -34,8 +34,12 @@ test "a tap joins, and another one leaves" {
 
 - `Updates.join("beta")` also gets the releases of `beta` from now on, and looks for one at once. `Updates.join(nil)` goes back to the channel that the app was built for.
 - `Updates.now.channel` gives the current channel. `Updates.now.channels` lists the choices the server returned.
-- **A phone never goes back to an older release.** Who leaves keeps what they have until the app's own channel has something newer, so say that. Who stays in it gets what the own channel has too, when that is newer.
+- **A phone never goes back to an older release.** Who leaves keeps what they have until the app's own channel has something newer, so say that. A server with channel checks always offers repairs from `main` too.
 - A test can set `Updates.now = RunningRelease { channel: "beta" }` and use `answer(Updates.join, .Refused(["main"]))`.
+
+- `Updates.join(data: key)` keeps the pick. `Updates.join("pro", data: key)` asks for both. The server receives this private text over HTTPS on each look. The phone saves it outside backups once the release has proved itself.
+- `.Joined(name, channels)` gives the new choice. `.Refused(channels)` and `.Failed(why)` leave the old one in place. Leaving with `Updates.join(nil)` forgets the pick and data.
+- A folder without channel checks takes names and returns an empty list of choices. Keep secrets out of release data and files, which anyone may read.
 
 ## Previews that end by themselves
 

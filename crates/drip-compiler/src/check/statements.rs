@@ -2364,9 +2364,21 @@ impl<'a> Checker<'a> {
                 let (name, file, place) = (decl.name.clone(), decl.file, decl.span);
                 match self.nodes[*id] {
                     Node::State(_) if file == self.home() => true,
-                    Node::State(_) if file == self.language && name == "updates_now" && self.ctx.test => true,
-                    Node::State(_) if file == self.language && matches!(name.as_str(), "updates_now" | "updates_state") => {
-                        self.error("E031", span, format!("`{source}` changes only with updates"), "leave this out");
+                    Node::State(_)
+                        if file == self.language && name == "updates_now" && self.ctx.test =>
+                    {
+                        true
+                    }
+                    Node::State(_)
+                        if file == self.language
+                            && matches!(name.as_str(), "updates_now" | "updates_state") =>
+                    {
+                        self.error(
+                            "E031",
+                            span,
+                            format!("`{source}` changes only with updates"),
+                            "leave this out",
+                        );
                         false
                     }
                     Node::State(_) if file == self.language => {

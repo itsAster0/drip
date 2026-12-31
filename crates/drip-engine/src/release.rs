@@ -3,6 +3,7 @@
 //! [`List`] says what a release or an app build is, [`accept`] decides whether a build takes a release, and [`Releases`]
 //! keeps them on the phone. The developer's computer uses the first two as well, in the crate `drip-release`.
 
+pub mod answer;
 mod compare;
 mod download;
 mod etags;

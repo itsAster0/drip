@@ -530,17 +530,7 @@ pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
     }
     let text = str::from_utf8(bytes).map_err(|_| "channels that aren't text")?;
     let lines: Vec<&str> = text.split('\n').collect();
-    let [
-        own,
-        joined,
-        chance,
-        android,
-        language,
-        cpu,
-        maker,
-        model,
-    ] = lines[..]
-    else {
+    let [own, joined, chance, android, language, cpu, maker, model] = lines[..] else {
         return Err("channels without eight lines".into());
     };
     let cpu = if cpu.is_empty() { current_cpu() } else { cpu };
@@ -570,6 +560,13 @@ pub fn fits(lines: &[u8], key: &[u8], share: i32, rule: &[u8]) -> bool {
             1..=99 => is_in_by(&phone.chance, key, share as u8),
             _ => false,
         }
+}
+
+/// Build, key turn and release numbers for the next look.
+pub fn question(folder: &Path) -> Result<String, String> {
+    let updates = find(folder);
+    let held = lock(&updates);
+    Ok(held.as_ref().ok_or(NOBODY)?.releases.question())
 }
 
 /// Begins to look for an update, and gives its number and the first thing to ask for.
@@ -935,12 +932,10 @@ mod tests {
         assert_eq!(all.facts.cpu, "arm64");
         assert_eq!(all.facts.maker, "Acme");
         assert_eq!(all.facts.model, "Pixel 8");
-        let preview =
-            read("main\npreview/login-fix\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
+        let preview = read("main\npreview/login-fix\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(preview.joined.as_deref(), Some("preview/login-fix"));
         // Invalid joined channel is ignored safely.
-        let bad_names =
-            read("main\npreview/../x\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
+        let bad_names = read("main\npreview/../x\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(bad_names.joined, None);
         let bare = read("main\n\n\n\n\n\n\n").unwrap();
         assert_eq!((bare.joined, bare.chance), (None, vec![]));

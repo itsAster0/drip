@@ -855,6 +855,19 @@ impl Releases {
         &self.inside.app
     }
 
+    /// The non-private part of a look. A bundled release has no server number.
+    pub fn question(&self) -> String {
+        let build = self.inside.short_name();
+        let turn = self.state.key.turn;
+        let runs = if self.running == self.inside {
+            0
+        } else {
+            self.called(&self.running)
+        };
+        let ready = self.ready().map_or(0, |release| release.number);
+        format!("{}\n{build}\n{turn}\n{runs}\n{ready}", self.app())
+    }
+
     /// Where the server has the newest release for this phone.
     pub(super) fn list_path(&self) -> String {
         list_path(&self.inside.short_name(), self.state.key.turn)

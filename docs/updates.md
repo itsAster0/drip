@@ -5,11 +5,14 @@ four shorter sketches (`C`, `A`, `B`, `D`), the build order, what is decided, an
 
 - [x] Sign up to 4,096 bytes of developer JSON in version 8 of the list. A refresh can replace it without changing the code.
 
+- [x] Put update timing in `app.drip`, expose the running release and let apps ask for a channel with private data.
+- [x] Ask for channels and signed lists together, with a fallback for plain folders and for repairs on `main`.
+
 ## Rules for all of it
 
 - **No crates from outside** in `drip-engine`, `drip-android`, `drip-release`, `drip-server` or `drip` without the owner's yes. `./check` enforces
   this for every crate except `drip`.
-- **The engine stays small.** No signing key ever touches a server. Nothing in update requests lets a phone be recognised or tracked.
+- **The engine stays small.** No signing key ever touches a server. Drip sends no phone identifier. Private text supplied by the app can identify its user.
 - **No new syntax in the language.** Where a choice could use new syntax, the plan takes a file or a built-in effect.
 - **Nothing has shipped, so old wire and disk forms are replaced cleanly** across `drip-code`, `drip-engine`, `drip-release`, `drip-server`, `drip`
   and Android in the same commit, with no legacy decoders kept.

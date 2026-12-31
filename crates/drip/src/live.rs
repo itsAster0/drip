@@ -1377,10 +1377,18 @@ pub fn settle_pressure(
 pub(crate) fn join_channel(channel: &mut Option<String>, name: &Value, data: &Value) -> Vec<Value> {
     let mut case = 0;
     match name {
-        Value::Text(name) if drip_engine::release::is_channel(name) => *channel = Some(name.clone()),
+        Value::Text(name) if drip_engine::release::is_channel(name) => {
+            *channel = Some(name.clone())
+        }
         Value::Nil if matches!(data, Value::Nil) => *channel = None,
-        Value::Nil => {},
+        Value::Nil => {}
         _ => case = 1,
     }
-    vec![Value::Int(case), Value::Text(channel.clone().unwrap_or_else(|| "main".into())),Value::List(vec![]),Value::Int(0), Value::Nil]
+    vec![
+        Value::Int(case),
+        Value::Text(channel.clone().unwrap_or_else(|| "main".into())),
+        Value::List(vec![]),
+        Value::Int(0),
+        Value::Nil,
+    ]
 }

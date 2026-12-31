@@ -605,6 +605,10 @@ fn settings_keep_what_is_usual() {
         ("source kept", 32),
         ("display width", 0),
         ("display limit", 15),
+        ("updates after", 3000),
+        ("updates every", 1_800_000),
+        ("updates on_leave", 0),
+        ("updates ready_wait", 15_000),
     ];
     assert_eq!(usual, want);
 }

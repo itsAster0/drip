@@ -495,14 +495,7 @@ fn run_with_probe(
         let Ok(saved) = Saved::in_memory(&files, ToyVault::new(1)) else {
             return RunResult { fault: None, stats };
         };
-        if !run_clean_prefix(
-            plan,
-            earlier,
-            saved,
-            &mut now,
-            clock_offset,
-            &mut channel,
-        ) {
+        if !run_clean_prefix(plan, earlier, saved, &mut now, clock_offset, &mut channel) {
             return RunResult { fault: None, stats };
         }
         if let Ok(mut reopen) = Saved::in_memory(&files, ToyVault::new(1)) {
@@ -574,15 +567,7 @@ fn run_with_probe(
         });
     }
 
-    let mut sim = SimState::new(
-        plan,
-        saved,
-        now,
-        clock_offset,
-        channel,
-        &test.start,
-        seed,
-    );
+    let mut sim = SimState::new(plan, saved, now, clock_offset, channel, &test.start, seed);
     let mut last_sync = sim.now;
     let mut dirty = true;
     let mut steps: Vec<Step> = vec![];
@@ -750,8 +735,8 @@ fn run_with_probe(
                             sim.live.answer(&mut sim.said, call, nothing);
                         }
                         ("Updates.join", [name, data]) => {
-                        let answer = crate::live::join_channel(&mut sim.channel, name, data);
-                        sim.live.answer(&mut sim.said, call, answer);
+                            let answer = crate::live::join_channel(&mut sim.channel, name, data);
+                            sim.live.answer(&mut sim.said, call, answer);
                         }
                         // On a phone, if no update is ready, `no_restart` answers so the app resets its state.
                         ("Updates.restart", _) => {

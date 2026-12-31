@@ -164,6 +164,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         this.updates = updates
         server = updates?.server?.also {
             it.hears = ::tellUpdate
+            it.current = ::tellCurrent
             it.onLooked = { published ->
                 plugins?.app?.let { a -> if (a.hasObservers) a.syncNow(currentInfo(published)) }
             }
@@ -644,14 +645,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
             "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
             "Updates.join" -> {
-                val channel = inputs[0] as String?
-                val channels = updates?.channels
-                val allowed = channels != null && (channel == null || Channels.isJoinName(channel))
-                if (allowed) {
-                    server?.join(channel, goesBack)
-                    tellCurrent()
-                }
-                answer(call, listOf(if (allowed) 0L else 1L, channels?.asks ?: "main", emptyList<String>(), 0L, null))
+                val target = server
+                if (target == null) answer(call, listOf(2L, "", emptyList<String>(), 0L, null))
+                else target.join(inputs[0] as String?, inputs[1] as String?) { answer(call, it) }
             }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
@@ -659,7 +655,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     private var releaseData = ""
     private fun tellCurrent() {
-        val now = Record(listOf(release?.number ?: 0L, updates?.channels?.asks ?: "main", emptyList<String>(), releaseData))
+        val now = Record(listOf(release?.number ?: 0L, updates?.channels?.asks ?: "main", updates?.channels?.choice?.allowed.orEmpty(), releaseData))
         happened("ReleaseInfo.current", listOf(now))
     }
 

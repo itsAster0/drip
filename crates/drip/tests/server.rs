@@ -1571,7 +1571,15 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
     // `--for "language hi"` works on another channel (`beta`) too.
     ann.good("channel app.drip beta --add --yes");
     let (ok, beta_ruled) = ann.drip(&[
-        "channel", "app.drip", "beta", "1.4", "--share", "100", "--for", "language hi", "--yes",
+        "channel",
+        "app.drip",
+        "beta",
+        "1.4",
+        "--share",
+        "100",
+        "--for",
+        "language hi",
+        "--yes",
     ]);
     assert!(ok, "{beta_ruled}");
     let ch_beta = ann.good("channel app.drip");

@@ -170,10 +170,10 @@ class Updates(
      * or was unchanged (`304`). [loads] hears how much of all is here, from 0 to 1.
      */
     @Synchronized
-    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came, loads: (Double) -> Unit = {}): UpdateState.Ready? {
+    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came, route: Pair<String, String?>? = null, loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
         val spoken = language ?: appContext?.let(Languages::current) ?: Locale.getDefault().toLanguageTag()
-        val lines = channels?.lines(spoken).orEmpty().encodeToByteArray()
+        val lines = channels?.lines(spoken, route).orEmpty().encodeToByteArray()
         val look = look(place, ByteBuffer.allocateDirect(lines.size).put(lines))
         while (true) {
             val next = want ?: return ready
@@ -193,6 +193,29 @@ class Updates(
             came(place, look, answer.status, tagBuffer)
         }
     }
+
+    private var partsFromLook = emptyList<ByteArray>()
+
+    @Suppress("unused")
+    private fun lookParts(block: ByteBuffer) {
+        val bytes = block.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
+        partsFromLook = buildList { while (bytes.hasRemaining()) add(bytes.part()) }
+    }
+
+    @Synchronized
+    internal fun question(): List<String> {
+        question(place)
+        return partsFromLook.single().decodeToString().split('\n')
+    }
+
+    @Synchronized
+    internal fun readLook(bytes: ByteArray): List<ByteArray> {
+        envelope(ByteBuffer.allocateDirect(bytes.size).put(bytes))
+        return partsFromLook.also { partsFromLook = emptyList() }
+    }
+
+    private external fun question(place: ByteBuffer)
+    private external fun envelope(buffer: ByteBuffer)
 
     // Rust calls these two.
 

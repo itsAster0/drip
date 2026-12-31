@@ -220,38 +220,165 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     /** The current pick, if any. */
     val joined get() = channels?.joined
 
-    /**
-     * `Updates.join`. With null it's the app's own channel again. What a release does that is still [isNew] only counts for this start until
-     * [settles], as all that it saves. The next look comes at once, but after a change only once a minute.
-     */
-    fun join(channel: String?, isNew: Boolean) {
-        if (channels == null || channel != null && !Channels.isJoinName(channel)) {
-            told(if (channels == null) "this app has no channels to join" else "`$channel` can't be the name of a channel")
-            return
+    private class Route(
+        val path: Pair<String, String?>?,
+        val files: Map<String, ByteArray> = emptyMap(),
+        val same: String? = null,
+        val unchanged: Boolean = false,
+    )
+    // Only acknowledge a complete, verified download. An interrupted one must get the files again.
+    private var seenAnswer: String? = null
+    private class Refused(val names: List<String>) : Exception()
+    var current: () -> Unit = {}
+
+    /** Never pass a request body or an error from the server to a log or a script. */
+    private fun post(app: String, body: ByteArray): List<ByteArray>? {
+        val connection = URL("$address$app/look").openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = WAIT
+            connection.readTimeout = WAIT
+            connection.useCaches = false
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.setRequestProperty("User-Agent", "drip")
+            connection.setRequestProperty("Content-Type", "application/octet-stream")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.outputStream.use { it.write(body) }
+            when (connection.responseCode) {
+                404, 405 -> return null
+                200 -> return updates.readLook(Whole(connection.inputStream, 2L shl 20).use { it.readBytes() })
+                else -> throw IOException("look failed")
+            }
+        } finally {
+            connection.disconnect()
         }
-        // This process may not have looked yet, because the one before it did.
-        if (last.channel == null) last.channel = channels.asks
-        channels.join(channel)
-        if (!isNew) settles()
-        afterChange()
     }
 
-    private fun afterChange() {
-        if (!isElsewhere()) return
-        if (!begun) {
-            // A job without a screen has no time for it, so the next start does it.
-            note.delete()
-            return
+    private fun resolve(join: Boolean, pick: String?, data: String): Route {
+        val names = channels ?: return Route(null)
+        val (app, build, turn, runs, ready) = updates.question()
+        val seen = if (join) null else seenAnswer
+        seenAnswer = null
+        val payload = data.encodeToByteArray()
+        val head = buildString {
+            append("drip look 1\nbuild $build\nturn $turn\nown ${names.own}\nruns $runs\nready $ready\n")
+            if (pick != null) append("channel $pick\n")
+            if (join) append("join\n")
+            if (seen != null) append("seen $seen\n")
+            append("data ${payload.size}\n")
         }
-        // Also when the app is closed before that.
-        looked = 0
-        // Another engine of this process may have looked for the same reason.
-        tried = maxOf(tried, last.changed)
-        look()
-        plan()
+        val answer = post(app, head.encodeToByteArray() + payload)
+        if (answer == null) {
+            if (join && data.isNotEmpty()) throw IOException("no channel service")
+            names.change(Channels.Choice(pick, if (join) "" else data, pick ?: names.own, emptyList()))
+            return Route(null)
+        }
+        val status = answer[0].decodeToString()
+        val allowed = answer[1].decodeToString().split(' ').filter(String::isNotEmpty)
+        val channel = answer[2].decodeToString()
+        val same = answer[3].decodeToString()
+        val unchanged = answer[4].decodeToString() == "1"
+        if (unchanged && seen != same || status == "unknown" && join ||
+            status != "unknown" && (status == "none") != (pick == null) ||
+            status == "allowed" && channel != pick) throw IOException("invalid look")
+        if (join && status == "refused") throw Refused(allowed)
+        if (status != "unknown") names.change(Channels.Choice(if (status == "refused") null else pick, data, channel, allowed))
+        val files = mutableMapOf<String, ByteArray>()
+        fun add(name: String, at: Int) {
+            val base = "$app/$name/$build/$turn"
+            files["$base.list"] = answer[at]
+            files["$base.next"] = answer[at + 1]
+        }
+        add(channel, 5)
+        if (channel != "main") add("main", 7)
+        return Route("main" to channel.takeUnless { it == "main" }, files, same, unchanged)
     }
 
-    /** The release that runs is good, and so are the channel it set. */
+    private fun ordinary(): Route {
+        val choice = channels?.choice ?: return Route(null)
+        return try {
+            resolve(false, choice.pick, choice.data)
+        } catch (error: Exception) {
+            if (error is UnknownHostException || error is ConnectException || error is NoRouteToHostException) throw error
+            Route("main" to null)
+        }
+    }
+
+    /** Serialize changes with scheduled looks so an older answer cannot replace a newer choice. */
+    fun join(channel: String?, data: String?, done: (List<Any?>) -> Unit) {
+        val names = channels
+        if (names == null || channel != null && !Channels.isJoinName(channel)) {
+            done(listOf(1L, "", names?.choice?.allowed.orEmpty(), 0L, null))
+            return
+        }
+        thread {
+            synchronized(this) {
+                val pick = channel ?: if (data != null) names.joined else null
+                val payload = data ?: if (channel == null) "" else names.choice.data
+                val previous = names.asks
+                val route = try {
+                    resolve(true, pick, payload)
+                } catch (refused: Refused) {
+                    done(listOf(1L, "", refused.names, 0L, null))
+                    return@synchronized
+                } catch (error: Exception) {
+                    done(listOf(2L, "", emptyList<String>(), if (error is SocketTimeoutException) 1L else 0L, null))
+                    return@synchronized
+                }
+                current()
+                done(listOf(0L, names.asks, names.choice.allowed, 0L, null))
+                if (route.path == null) {
+                    if (last.channel == null) last.channel = previous
+                    if (isElsewhere()) {
+                        if (!begun) note.delete()
+                        else {
+                            looked = 0
+                            tried = maxOf(tried, last.changed)
+                            look()
+                            plan()
+                        }
+                    }
+                } else {
+                    last.channel = names.asks
+                    try {
+                        waits = download(route)
+                        tell(waits ?: UpdateState.Nothing)
+                    } catch (_: Exception) {
+                        tell(UpdateState.Failed(0))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun download(route: Route, gone: () -> Unit = {}): UpdateState.Ready? {
+        if (route.unchanged) {
+            seenAnswer = route.same
+            return updates.ready()
+        }
+        var percent = -1
+        val result = updates.look({ want, piece ->
+            val bytes = route.files[want.path]
+            when {
+                bytes == null -> get(want, piece, gone)
+                bytes.isEmpty() -> Came(Came.MISSING)
+                else -> {
+                    piece(0, bytes, bytes.size)
+                    Came(Came.BODY)
+                }
+            }
+        }, route.path) { done ->
+            val next = (done * 100).toInt()
+            if (next > percent) tell(UpdateState.Loading(done))
+            percent = maxOf(percent, next)
+        }
+        seenAnswer = route.same
+        return result
+    }
+
+    /** The release has proved itself and may keep its channel and data. */
     fun settles() {
         try {
             channels?.keep()
@@ -320,6 +447,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     }, "updates").apply { isDaemon = true }.start()
 
     /** Whoever calls it has set [busy]. The script hears of a mistake only when it [asked]: nobody can do anything about any other one. */
+    @Synchronized
     private fun now(asked: Boolean, published: Boolean = false) {
         val now = System.currentTimeMillis()
         last.began = now
@@ -327,16 +455,14 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         val joinedAtStart = channels?.joined
         last.channel = asks
         var previewEnded = false
-        var percent = -1
         val (state, line) = try {
-            val new = updates.look({ want, piece -> get(want, piece) { previewEnded = true } }) { done ->
-                // A script hears of each once, and not of every piece that comes.
-                val next = (done * 100).toInt()
-                if (next > percent) tell(UpdateState.Loading(done))
-                percent = maxOf(percent, next)
-            }
+            val route = ordinary()
+            last.channel = channels?.asks
+            current()
+            val new = download(route) { previewEnded = true }
             if (previewEnded && joinedAtStart != null) {
                 channels?.leavePreview(joinedAtStart)
+                current()
                 last.channel = channels?.asks
             }
             // Not when the user has joined another channel meanwhile.
@@ -347,6 +473,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         } catch (error: Exception) {
             if (previewEnded && joinedAtStart != null) {
                 channels?.leavePreview(joinedAtStart)
+                current()
                 last.channel = channels?.asks
             }
             // Offline, a server that is broken, or a file that isn't what was signed.
