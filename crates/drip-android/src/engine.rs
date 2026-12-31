@@ -100,6 +100,21 @@ impl Inbox {
         (std::mem::take(&mut waiting.all), waiting.closed)
     }
 
+    /// Kotlin answers the language and zone on this thread. Leave every other message in order.
+    pub fn answer(&self, call: u64) -> Option<News> {
+        let mut waiting = lock(&self.waiting);
+        let at = waiting.all.iter().position(|item| {
+            matches!(item, Came::News(bytes)
+            if bytes.first() == Some(&1) && bytes.get(1..9) == Some(&call.to_le_bytes()))
+        })?;
+        let Came::News(bytes) = &waiting.all[at] else {
+            unreachable!()
+        };
+        let news = read(bytes).ok()?;
+        waiting.all.remove(at);
+        Some(news)
+    }
+
     /// What has come since.
     fn more(&self) -> Vec<Came> {
         std::mem::take(&mut lock(&self.waiting).all)
@@ -329,6 +344,7 @@ pub fn run<P: Plugins + 'static>(
     });
     let _ends = Ends(own.clone());
     let rust = Rust {
+        inbox: inbox.clone(),
         plugins: Box::new(plugins(own.clone())),
         app: own,
     };
@@ -914,7 +930,7 @@ mod tests {
     /// The language and the time zone would otherwise be wrong in the first frame.
     #[test]
     fn what_the_phone_answers_at_once_is_in_the_same_frame() {
-        struct Answers(Shows, Arc<Inbox>);
+        struct Answers(Shows, Arc<Inbox>, bool);
         impl Measure for Answers {
             fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
                 self.0.measure(questions)
@@ -925,18 +941,46 @@ mod tests {
                 self.0.present(block)
             }
             fn say(&mut self, say: &Say) {
+                if let Say::Worked { why, .. } = say {
+                    assert_eq!(*why, None);
+                    self.1.send(Came::News(vec![7]));
+                    self.1.send(Came::News(vec![2]));
+                    self.1.send(Came::Event(Window::begins()));
+                }
                 if let Say::Call { call, effect, .. } = say {
-                    assert_eq!(*effect, "Phone.zone");
-                    let zone = Value::List(vec![Value::Int(19_800_000)]);
-                    self.1.send(Came::News(answer(*call, &[zone])));
+                    let reply = match *effect {
+                        "Phone.zone" => Value::List(vec![Value::Int(19_800_000)]),
+                        "Phone.language" => {
+                            let mut table: Vec<_> =
+                                "en|0123456789|.|,|331|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|1"
+                                    .split('|')
+                                    .map(|s| Value::Text(s.into()))
+                                    .collect();
+                            if self.2 {
+                                table[10] = Value::Text("AM".into());
+                            }
+                            self.2 = true;
+                            table.resize(59, Value::Text(String::new()));
+                            Value::List(table)
+                        }
+                        _ => panic!("{effect}"),
+                    };
+                    self.1.send(Came::News(answer(*call, &[reply])));
                 }
             }
         }
-        let app = module(
+        let app = crate::app::tests::module_with(
             r#"
-            screen Home() { text("{Clock.zone().ahead[0]}") }
-            fn main() { open(Home()) }
+            use more
+            state worked = ""
+            job Ring(every: 1h) { worked = Clock.epoch().show() }
+            state first = ""
+            state active = ""
+            on App.active { active = Clock.epoch().show() }
+            screen Home() { text("{first} job {worked} then {active}") }
+            fn main() { first = Clock.epoch().show()  open(Home()) }
             "#,
+            crate::app::jobs::tests::MORE,
         );
         let (folder, inbox) = (Folder::new("answers"), Arc::new(Inbox::default()));
         let folders = Folders {
@@ -945,26 +989,33 @@ mod tests {
             cache: &folder.0.join("cache"),
         };
         let (shown, screens) = channel();
-        inbox.send(Came::News(vec![2]));
-        inbox.send(Came::Event(Window::begins()));
-        let phone = &mut Answers(Shows(Test::default(), shown), inbox.clone());
+        inbox.send(Came::News(crate::values::tests::job(
+            1,
+            "main.Ring",
+            60_000,
+        )));
+        let phone = &mut Answers(Shows(Test::default(), shown), inbox.clone(), false);
         let ends = inbox.clone();
         let first = std::thread::spawn(move || {
-            let first = screens.recv();
+            let first = screens.recv_timeout(Duration::from_secs(20));
             ends.close();
             first.unwrap()
         });
         run(
             &inbox,
             Runs::Module(&app),
-            true,
+            false,
             &folders,
             ToyVault::default(),
             Plugins::new,
             phone,
         )
         .unwrap();
-        assert!(first.join().unwrap().contains("\"19800000\""));
+        let screen = first.join().unwrap();
+        assert!(
+            screen.contains("5:30 am job 5:30 am then 5:30 AM"),
+            "{screen}"
+        );
     }
 
     /// One that waits for time asks nobody to wake it.

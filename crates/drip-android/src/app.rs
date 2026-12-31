@@ -194,6 +194,7 @@ pub struct App {
 struct Hears<Start> {
     /// Each `on App.active` and `on App.background`.
     active: Vec<Start>,
+    language: Vec<Start>,
     background: Vec<Start>,
     /// Each `on` for an effect, by the effect's event.
     events: HashMap<String, Vec<Start>>,
@@ -221,8 +222,13 @@ impl Hears<String> {
         let denied = effects.filter_map(|it| Some((it.name.clone(), denied(module, &it.results)?)));
         let bugs = format!("{ANSWER}{FOUND}");
         let answers = module.starts.iter().any(|it| it.name == bugs);
+        let active: Vec<String> = named(" App.active(");
+        let (language, active) = active
+            .into_iter()
+            .partition(|name| name.starts_with("language."));
         Hears {
-            active: named(" App.active("),
+            language,
+            active,
             background: named(" App.background("),
             events,
             bugs: answers.then_some(bugs),
@@ -234,6 +240,7 @@ impl Hears<String> {
         let mut all = |names: Vec<String>| names.iter().map(|it| vm.name(it)).collect();
         Hears {
             active: all(self.active),
+            language: all(self.language),
             background: all(self.background),
             events: (self.events.into_iter())
                 .map(|(event, it)| (event, all(it)))
@@ -246,6 +253,7 @@ impl Hears<String> {
 
 /// The plugins in Rust, and what they are called through.
 pub struct Rust {
+    pub inbox: Arc<crate::engine::Inbox>,
     pub app: drip_plugin::App,
     pub plugins: Box<dyn Plugins>,
 }
@@ -399,6 +407,7 @@ impl App {
             slow,
         };
         app.settle(phone);
+        app.language(phone);
         if let Some(main) = main {
             let main = app.begins(APP, main);
             app.jobs.main = main;
@@ -643,6 +652,25 @@ impl App {
         Ok(())
     }
 
+    /// Refresh before main (even without a screen) and before the app's active handlers.
+    fn language(&mut self, phone: &mut dyn Phone) {
+        if self.hears.language.is_empty() {
+            return;
+        }
+        let before = self.calls.len();
+        for &start in &self.hears.language {
+            self.live.on(&mut self.said, APP, start, vec![]);
+        }
+        self.settle(phone);
+        let Some(rust) = &self.plugins else { return };
+        let inbox = rust.inbox.clone();
+        for call in self.calls.iter().skip(before).copied().collect::<Vec<_>>() {
+            if let Some(answer) = inbox.answer(call) {
+                self.hear(answer, phone);
+            }
+        }
+    }
+
     pub fn hear(&mut self, news: News, phone: &mut dyn Phone) {
         self.untidy = true;
         let recorder = self.replays.recorder.as_mut();
@@ -684,6 +712,7 @@ impl App {
                 self.visible = true;
                 reconcile = true;
                 self.live.away(&mut self.said, false);
+                self.language(phone);
                 let starts = &self.hears.active;
                 (self.live).happened(&mut self.said, "App.active", starts, vec![]);
             }
@@ -3150,6 +3179,7 @@ pub mod tests {
         );
         let seen = Arc::new(Mutex::new(Vec::new()));
         let rust = Rust {
+            inbox: Arc::default(),
             app: drip_plugin::App::new(|_| {}),
             plugins: Box::new(RustListener { seen: seen.clone() }),
         };
