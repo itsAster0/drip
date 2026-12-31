@@ -1,20 +1,50 @@
-//! Storage for signed updates.
-mod store;
+//! Keep signed updates in a folder and decide when to offer them.
+//!
+//! ```
+//! use drip_server_core::*;
+//! use std::path::Path;
+//!
+//! fn send(folder: &Path, first: Key, second: Vec<u8>, parts: &[(Part, Vec<u8>)],
+//!         signed: &[u8]) -> Result<Vec<Event>, Trouble> {
+//!     let core = Core::open(Box::new(Folder::new(folder)?))?;
+//!     let app = "in.example";
+//!     let caller = core.context("Ann", &["in.example"], &["*"], &[
+//!         Action::Register, Action::Put, Action::Release, Action::Override,
+//!         Action::Stop, Action::Events,
+//!     ])?;
+//!     let initial = caller.register(app, first, second)?;
+//!     let start = caller.events(app, None, 20)?.next;
+//!     for (part, bytes) in parts { caller.put(app, *part, bytes)?; }
+//!     let ten = Rollout::decode("10").unwrap();
+//!     let sent = caller.release(app, initial.seen, signed, Delivery::With(ten))?;
+//!     caller.change(app, sent.seen, MAIN, Command::Stop, "check reports")?;
+//!     Ok(caller.events(app, Some(&start), 20)?.items)
+//! }
+//! ```
+//!
+//! The operator keeps [Core] and lends a [Context] to each caller. Poll [Context::events]
+//! with the saved position. Run [Core::repair] periodically to retry late writes and end previews.
 
-pub use store::{Dated, Folder, Meta, Store, is_plain, try_out};
-
+mod context;
+mod events;
 mod keeper;
 mod pack;
 mod patches;
 mod prune;
 mod state;
+mod store;
 #[cfg(test)]
 mod tests;
 mod time;
 
+pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receipt, View};
+pub use drip_engine::release::{Key, Name, Rule};
+pub use events::{Event, Kind, Page};
 pub use keeper::{Part, Trouble};
+pub use prune::Candidate;
 pub use prune::{PruneDone, PruneOptions, PrunePlan};
 pub use state::{Channel, Going, MAIN, Rollout, Shares, State, Step, Waiting, is_app};
+pub use store::{Dated, Folder, Meta, Store, is_plain, try_out};
 pub use time::Hours;
 
 fn clock() -> u64 {
@@ -58,8 +88,3 @@ impl Core {
         prune::apply(&*self.keeper.store, &plan, &clock)
     }
 }
-
-mod context;
-pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receipt, View};
-pub use drip_engine::release::{Key, Name, Rule};
-pub use prune::Candidate;
