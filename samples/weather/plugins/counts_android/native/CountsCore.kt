@@ -274,7 +274,7 @@ class CountsCore internal constructor(
         sendDue(info)
     }
 
-    internal fun handleStart(info: AppInfo) = lock.withLock {
+    internal fun handleStart(info: AppInfo): Unit = lock.withLock {
         ensureLoadedLocked()
         lastInfo = info
         if (!info.hasScreen) return
@@ -321,7 +321,7 @@ class CountsCore internal constructor(
         if (shouldSend && info.server == null && customServer != null) sendInBackground(info)
     }
 
-    internal fun handleBug(bug: String) = lock.withLock {
+    internal fun handleBug(bug: String): Unit = lock.withLock {
         ensureLoadedLocked()
         if (!isAllowedLocked()) return
         // A deep stack can exceed the wire limit. Keep whole frames starting at the fault.

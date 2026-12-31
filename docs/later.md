@@ -865,3 +865,8 @@ From [the Android plugin robustness audit](plugins-robust.md), kept out of the c
 - `background` and `notices`: Direct Boot (`LOCKED_BOOT_COMPLETED`) support and an OEM battery-exemption settings helper.
 - `camera`: zoom and exposure controls and video recording.
 - `http` and `sockets`: HTTP/2 transport plugin and WebSocket `permessage-deflate` or binary frames.
+
+### A newer Kotlin for the tests
+
+`tools/apk` turns every warning into an error, and it was last clean with Kotlin 2.2. Kotlin 2.5 warns 86 times, mostly about values that nobody uses, such as the
+result of `runCatching { .. }`. Apps build with it, because `drip` lets warnings pass.
