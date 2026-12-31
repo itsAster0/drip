@@ -99,7 +99,7 @@ pub(crate) fn plan(
     }
     let mut pinned = BTreeSet::new();
     for app in &apps {
-        let book = read_book(store, app)?;
+        let book = read_book(store, app, false)?;
         pin_app(store, &book.state, options, now, &mut pinned)?;
     }
     let grace = options.older_than.max(GRACE);
@@ -299,7 +299,7 @@ fn verify_after_remove(
                 "Post-prune check found unrecognized entry `apps/{app}`"
             ));
         }
-        let book = read_book(store, app)?;
+        let book = read_book(store, app, false)?;
         let mut pinned_by_release = BTreeMap::new();
         collect_app_pins(store, &book.state, options, now, &mut pinned_by_release)?;
         for (hash, releases) in pinned_by_release {
@@ -508,7 +508,29 @@ fn decode_signed_list(app: &str, paper: Name, bytes: &[u8]) -> Result<List, Stri
 }
 
 /// Reads an app's complete `Book` without writing or mending anything in the store.
-fn read_book(store: &dyn Store, app: &str) -> Result<Book, String> {
+/// Checks the entire history against the saved state without opening or repairing the store.
+pub fn inspect(store: &dyn Store, app: &str) -> Result<State, String> {
+    if !is_app(app) {
+        return Err("Invalid app".into());
+    }
+    let book = read_book(store, app, true)?;
+    for (index, chunk) in book.texts().chunks(BATCH).enumerate() {
+        let paths: Vec<_> = (1..=chunk.len())
+            .map(|number| format!("apps/{app}/log/{}", index * BATCH + number))
+            .collect();
+        let entries = store
+            .read_all(&paths, ENTRY_LIMIT)
+            .map_err(|error| at(&paths[0], error))?;
+        for (i, expected) in chunk.iter().enumerate() {
+            if entries.get(i).and_then(Option::as_deref) != Some(expected.as_bytes()) {
+                return Err(format!("{} is missing or damaged", paths[i]));
+            }
+        }
+    }
+    Ok(book.state)
+}
+
+fn read_book(store: &dyn Store, app: &str, require_state: bool) -> Result<Book, String> {
     let log_dir = format!("apps/{app}/log");
     let names = store.list(&log_dir).map_err(|error| at(&log_dir, error))?;
     let mut last = 0u64;
@@ -517,13 +539,11 @@ fn read_book(store: &dyn Store, app: &str) -> Result<Book, String> {
             .parse::<u64>()
             .ok()
             .filter(|n| *n >= 1 && n.to_string() == *name)
-            .ok_or_else(|| {
-                format!("Unrecognized log file `{log_dir}/{name}`; refusing to prune")
-            })?;
+            .ok_or_else(|| format!("Unrecognized log file `{log_dir}/{name}`"))?;
         last = last.max(number);
     }
     if last != names.len() as u64 || last == 0 {
-        return Err(format!("`{log_dir}` has no log entries; refusing to prune"));
+        return Err(format!("`{log_dir}` has no log entries"));
     }
 
     let state_path = format!("apps/{app}/state");
@@ -533,23 +553,21 @@ fn read_book(store: &dyn Store, app: &str) -> Result<Book, String> {
     let mut book = if let Some(bytes) = state_bytes {
         let book = Book::read(&bytes)
             .filter(|it| it.state.app == app)
-            .ok_or_else(|| format!("{state_path} is damaged; refusing to prune"))?;
+            .ok_or_else(|| format!("{state_path} is damaged"))?;
         if book.count() > last {
-            return Err(format!(
-                "{state_path} is ahead of `{log_dir}`; refusing to prune"
-            ));
+            return Err(format!("{state_path} is ahead of `{log_dir}`"));
         }
         let anchor_path = format!("{log_dir}/{}", book.count());
         let anchor = store
             .read(&anchor_path, ENTRY_LIMIT)
             .map_err(|error| at(&anchor_path, error))?
-            .ok_or_else(|| format!("{anchor_path} is missing; refusing to prune"))?;
+            .ok_or_else(|| format!("{anchor_path} is missing"))?;
         if sha256(&anchor) != book.last() {
-            return Err(format!(
-                "{state_path} does not match {anchor_path}; refusing to prune"
-            ));
+            return Err(format!("{state_path} does not match {anchor_path}"));
         }
         Some(book)
+    } else if require_state {
+        return Err(format!("{state_path} is missing"));
     } else {
         None
     };
@@ -565,9 +583,8 @@ fn read_book(store: &dyn Store, app: &str) -> Result<Book, String> {
                 return Err("Missing log entries".into());
             }
             for (path, bytes) in chunk.iter().zip(texts) {
-                let bytes = bytes.ok_or_else(|| format!("{path} is missing; refusing to prune"))?;
-                let text = std::str::from_utf8(&bytes)
-                    .map_err(|_| format!("{path} is damaged; refusing to prune"))?;
+                let bytes = bytes.ok_or_else(|| format!("{path} is missing"))?;
+                let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} is damaged"))?;
                 append_entry(&mut book, app, path, text)?;
             }
         }
@@ -583,13 +600,12 @@ fn read_book(store: &dyn Store, app: &str) -> Result<Book, String> {
         else {
             break;
         };
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| format!("{path} is damaged; refusing to prune"))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} is damaged"))?;
         append_entry(&mut book, app, &path, text)?;
         next_number += 1;
     }
 
-    book.ok_or_else(|| format!("`{log_dir}` could not be read; refusing to prune"))
+    book.ok_or_else(|| format!("`{log_dir}` could not be read"))
 }
 
 fn append_entry(book: &mut Option<Book>, app: &str, path: &str, text: &str) -> Result<(), String> {
@@ -597,13 +613,13 @@ fn append_entry(book: &mut Option<Book>, app: &str, path: &str, text: &str) -> R
         None => {
             let first = Book::new(text)
                 .filter(|it| it.state.app == app)
-                .ok_or_else(|| format!("{path} is damaged; refusing to prune"))?;
+                .ok_or_else(|| format!("{path} is damaged"))?;
             *book = Some(first);
         }
         Some(existing) => {
             existing
                 .add(text)
-                .ok_or_else(|| format!("{path} is damaged; refusing to prune"))?;
+                .ok_or_else(|| format!("{path} is damaged"))?;
         }
     }
     Ok(())
