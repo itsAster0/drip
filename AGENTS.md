@@ -30,10 +30,15 @@ Drip is a small typed language for phone apps, with its engine in Rust. Start wi
 
 ## Machines
 
-Use a Boat sandbox for builds, tests and long jobs, not this computer.
+Use a [Heaven](https://heaven.dev/docs/getting-started.md) sandbox for builds, tests and long jobs, not this computer.
 
-- Keep one machine and use it again, because starts are limited for each day: `boat new --no-env --name drip-<task>`, then
-  `boat push <id> .` and `boat exec <id> --cwd drip 'PATH=$HOME/.cargo/bin:$PATH ./check'`. Delete it at the end. `boat run`
-  starts a new machine every time, so it's only for a single job.
+- Make one and use it again: `hvn sandbox create large nested --name drip-<task> --idle-timeout 30m --quiet`. `nested` is for the
+  Android emulator. It costs money while it runs, and stops by itself after 30 idle minutes.
+- Send the files that git knows and the new ones, never `.keys/`. A file that is gone here has to be deleted there too:
+  `git ls-files -coz --exclude-standard | tar --null -T - -cz | hvn sandbox exec <name> --input - 'mkdir -p drip && tar xz -C drip'`.
+- Everything runs as root there, but one test and the emulator's folder need an ordinary user:
+  `useradd -d /work -M -s /bin/bash -G kvm drip; chown -R drip: /work` once, and then `runuser -u drip -- env HOME=/work bash -c '<command>'`.
+- Then `hvn sandbox exec <name> --cwd drip 'PATH=$HOME/.cargo/bin:$PATH ./check'`.
+- `hvn sandbox stop <name>` when you pause, `start <name> --idle-timeout 30m` to go on. The files stay. Delete it when the task is done.
 - After a change to the instructions: `model/check`. It needs elan, so it isn't part of `./check`.
-- `boat --help` shows the rest. Pass GitHub access only to a machine that has to commit.
+- `hvn sandbox --help` shows the rest. Pass GitHub access only to a machine that has to commit.

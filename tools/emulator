@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the Android emulator on a boat machine without a window, and waits until it's ready.
+# Starts the Android emulator on a Linux machine without a window, and waits until it's ready.
 set -eu
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android}"
 adb="$ANDROID_HOME/platform-tools/adb"
