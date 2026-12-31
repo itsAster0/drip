@@ -272,6 +272,21 @@ fn views(name: &str, word: &str) {
             && said.contains("write `class Map(app: App) : MapView` in Map.kt"),
         "{said}"
     );
+    let checked = drip(&app.0, &["check", "main.drip"]);
+    let message = String::from_utf8(checked.stdout).unwrap();
+    assert!(
+        !checked.status.success()
+            && message.contains("There is no class `Map` in `plugins/maps/native`"),
+        "{message}"
+    );
+    assert!(
+        drip(&app.0, &["check", "plugins/maps/maps.drip"])
+            .status
+            .success()
+    );
+    app.write("app.drip", "targets ios\n");
+    assert!(drip(&app.0, &["check", "main.drip"]).status.success());
+    app.write("app.drip", "");
     // Whoever writes the class now sees what it has to fit.
     let shown = app.read("out/kotlin/maps.kt");
     let show = "    fun show(place: String, moved: (plugin.maps.Spot, Long?) -> Unit, in_: Long, close: () -> Unit)\n";

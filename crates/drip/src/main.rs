@@ -256,6 +256,7 @@ fn check(files: &[String], as_json: bool, texts: bool, deny_missing: bool) -> bo
                 errors.extend(drip_compiler::untranslated(&typed));
             }
             errors.extend(app.more(&typed));
+            errors.extend(native::missing_views(app, &typed));
         }
         for error in &errors {
             good &= error.warning;

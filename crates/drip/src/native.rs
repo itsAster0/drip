@@ -15,7 +15,7 @@ use drip_compiler::native::{
 };
 use drip_compiler::tree::FnKind;
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
-use drip_compiler::{Built, show_place};
+use drip_compiler::{Built, Error, show_place};
 use drip_release::Manifest;
 pub use each::{not_there, xml};
 use std::collections::{BTreeMap, BTreeSet};
@@ -267,6 +267,34 @@ const FIRST: &str = "// `drip native` wrote this file. A change here is lost.\n"
 
 /// Finds the code for each effect that a plugin answers and for each native view, and says what is missing.
 pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
+    let (code, mut missing, views) = inspect(app, typed, phones(typed).0);
+    for error in views {
+        if let Some(fix) = error.fix {
+            let shown = show_place(&app.shown(), error.file, error.span, &error.message);
+            missing.push(format!("{}\n  Fix: {fix}", shown.trim_end()));
+        } else {
+            missing.push(error.message);
+        }
+    }
+    missing.dedup();
+    (code, missing)
+}
+
+/// A plugin can be checked on its own before its Android class is written.
+pub fn missing_views(app: &app::App, typed: &App) -> Vec<Error> {
+    if app.files.iter().all(|file| file.plugin)
+        || !app.targets.is_empty() && !app.targets.iter().any(|name| name.starts_with("android-"))
+    {
+        return vec![];
+    }
+    let views = phones(typed).0;
+    if views.is_empty() {
+        return vec![];
+    }
+    inspect(app, typed, views).2
+}
+
+fn inspect(app: &app::App, typed: &App, views: Vec<Phone>) -> (Code, Vec<String>, Vec<Error>) {
     let mut code = Code {
         kotlin: BTreeMap::new(),
         rust: BTreeMap::new(),
@@ -323,23 +351,32 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
             )),
         }
     }
-    for view in phones(typed).0 {
+    let mut errors = vec![];
+    for view in views {
         let (name, plugin) = (&view.name, &typed.files[view.file].name);
-        let found = read(view.file, "it has a native view").and_then(|texts| {
-            let there = texts.kotlin.iter().any(|text| has(text, "class", name));
-            there.then_some(()).ok_or_else(|| {
-                let why = format!("There is no class `{name}` in `plugins/{plugin}/native`");
-                let shown = show_place(&app.shown(), view.file, view.span, &why);
-                format!(
-                    "{}\n  Fix: write `class {name}(app: App) : {name}View` in {name}.kt",
-                    shown.trim_end()
-                )
-            })
+        let (message, fix) = match read(view.file, "it has a native view") {
+            Ok(texts) if texts.kotlin.iter().any(|text| has(text, "class", name)) => {
+                code.views.insert(format!("{plugin}.{name}"), view.file);
+                continue;
+            }
+            Ok(_) => (
+                format!("There is no class `{name}` in `plugins/{plugin}/native`"),
+                Some(format!(
+                    "write `class {name}(app: App) : {name}View` in {name}.kt"
+                )),
+            ),
+            Err(why) => (why, None),
+        };
+        errors.push(Error {
+            file: view.file,
+            span: view.span,
+            code: "E094".into(),
+            warning: false,
+            message,
+            fix,
+            edits: vec![],
+            notes: vec![],
         });
-        match found {
-            Ok(()) => _ = code.views.insert(format!("{plugin}.{name}"), view.file),
-            Err(why) => missing.push(why),
-        }
     }
     // One that works in Drip can still bring something for the manifest, such as a permission that Android gives without a question.
     for (_, file) in done(typed) {
@@ -348,8 +385,7 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
             code.folders.entry(file).or_insert(folder);
         }
     }
-    missing.dedup();
-    (code, missing)
+    (code, missing, errors)
 }
 
 /// Whether somebody does the work of this effect: the engine, or a plugin.
