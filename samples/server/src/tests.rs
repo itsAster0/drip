@@ -241,3 +241,36 @@ fn nobody_sees_the_secret() {
         assert!(!it.contains(SECRET));
     }
 }
+
+#[test]
+fn one_change_wins_and_a_damaged_last_value_stops_writers(){
+    let temp=Temp::new("changes");
+    let fake=Fake::new();
+    for settings in [Settings::new(&temp.0),settings(&fake,&temp,"values")]{
+        let setups=[Setup::new(settings.clone()).unwrap(),Setup::new(settings.clone()).unwrap()];
+        assert!(setups[0].own("../apps").is_err());
+        let own=setups[0].own("limits").unwrap();
+        assert!(own.create("../logins",b"x").is_err());
+        let logs=setups.each_ref().map(|setup|setup.own("limits").unwrap().values("in.example","main").unwrap());
+        assert_eq!(logs[0].latest().unwrap(),None);
+        let barrier=std::sync::Barrier::new(2);
+        let results=std::thread::scope(|scope|{
+            let both=logs.each_ref().map(|log|scope.spawn(||{barrier.wait();log.change(0,"Ann","trial","one\ntwo")}));
+            both.map(|it|it.join().unwrap())
+        });
+        assert_eq!(results.iter().filter(|it|it.is_ok()).count(),1);
+        let first=logs[1].latest().unwrap().unwrap();
+        assert_eq!(first.text,"one\ntwo");
+        assert_eq!(first.who,"Ann");
+        assert_eq!(first.reason,"trial");
+        assert!(first.when>0);
+        assert_eq!(logs[1].change(0,"Ann","stale","x").unwrap_err().kind(),io::ErrorKind::AlreadyExists);
+        let second=logs[0].change(first.seen,"Ben","test","second").unwrap();
+        own.replace("values/in.example/main/latest",b"1").unwrap();
+        assert_eq!(logs[1].latest().unwrap().unwrap(),second);
+        own.replace("values/in.example/main/2",b"cut").unwrap();
+        assert!(logs[0].latest().is_err());
+        assert!(logs[1].change(2,"Ann","guess","x").is_err());
+        assert_eq!(own.values("in.example","beta").unwrap().latest().unwrap(),None);
+    }
+}
