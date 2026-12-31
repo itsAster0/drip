@@ -227,6 +227,11 @@ the language need the owner's yes.
 39. A `pager` turns with any throw over Android's smallest speed, 50 units a second, where Compose wants 400. So a pull of 40 units in half a second turns
     the page. 400 as the usual, or a way to set it.
 
+**Sent on 31 December, seen on `450972ba`**
+
+40. A wish: `http` and `downloads` ask with Android's `HttpEngine` where the phone has it (API 34, or S extension 7), as a setting. A server answered it with 200, and `HttpURLConnection`
+    with the same cookie and `User-Agent` with 403. Mate does it for one host with `URL.setURLStreamHandlerFactory`, which an app can set only once.
+
 ### Older Androids
 
 Found on 30 December 2026, when every test ran on the emulators of Android 8 and 11. All of these fail on `d9c1a333` too, so none came

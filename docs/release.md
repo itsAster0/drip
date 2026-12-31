@@ -399,7 +399,7 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
 `drip keys app.drip` makes two P-256 keys. It asks twice for each new passphrase (at least twelve characters).
 OpenSSL passes each new key straight through a pipe to `pkcs8` with AES-256-CBC. The folder has mode 0700 and the keys 0600.
 OpenSSL 3 makes each guess slow with 600,000 rounds. The `openssl` of macOS only knows 2,048, so a longer one is worth it there. A key from either opens on both.
-Only `--no-passphrase` makes plain keys. Keep `.keys/second.pem` offline in two safe places. Keep both passphrases safe too.
+Only `--no-passphrase` makes plain keys. A build script without a terminal needs it for the throwaway keys of a trial app, or `drip keys` stops. Keep `.keys/second.pem` offline in two safe places. Keep both passphrases safe too.
 
 - Existing plain keys keep working. `drip keys app.drip --protect` protects each private key here, or changes its passphrase.
   It checks the public half, signs and verifies a test, syncs the new file, replaces the old one and syncs the folder.

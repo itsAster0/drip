@@ -21,9 +21,13 @@ whole thing as a `test` of the app.
 ## In an app
 
 ```
+// app.drip
+answer Bugs with reports
 view Help() {
   toggle("Write down what I do, to find a mistake", on: helps) { on => helps = on; Replay.record(on) }
 }
+
+// plugins/reports.drip: only a plugin can answer an effect
 answer Bugs {
   found(bug: text, release: text) {
     let said = Replay.now() else { return }
@@ -51,16 +55,24 @@ Each of them gives its text once the app is done with what happens at the moment
 `record` has to be on before the bug. Most users never turn it on, so for them there is `lately`:
 
 ```
-state report: text? = nil
+// plugins/reports.drip
+state kept: text? = nil
+pub fn report() -> text? { return kept }
+pub fn done() { kept = nil }
+answer Bugs { found(bug: text, release: text) { kept = Replay.lately() } }
 
-answer Bugs { found(bug: text, release: text) { report = Replay.lately() } }
-
+// app.drip
+use reports
+answer Bugs with reports
 view Sorry() {
-  if let what = report {
+  if let what = reports.report() {
     text("Something went wrong. May we send what happened? What you typed isn't in it.")
     button("Look at it") { go(Shows(what)) }
-    button("Send it") { reports.push(what)  report = nil }
-    button("No") { report = nil }
+    button("Send it") {
+      sent.push(what)
+      reports.done()
+    }
+    button("No") { reports.done() }
   }
 }
 ```
