@@ -214,7 +214,7 @@ fn release_tracks_env_changes_omissions_and_newly_missing_without_leaking_values
         "app.drip",
         "use http\nenv API_HOST: text\nenv MAPS_ID: text?\nneeds Http(API_HOST)\nsaved found = \"\"\nfn main() {\n  found = Http.get(\"/\") else { return }\n}\n",
     );
-    let (ok, out, err) = dir.drip(&["keys", "app.drip"], &[]);
+    let (ok, out, err) = dir.drip(&["keys", "app.drip", "--no-passphrase"], &[]);
     assert!(ok, "{out}{err}");
 
     let host_v1 = "v1.in.example";

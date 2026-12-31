@@ -256,6 +256,25 @@ private fun World.looks(at: Int): String {
 }
 
 val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "updates: a refresh asks for no restart" to {
+        good("One 0", 1)
+        brings(5)
+        restart()
+        good("Five 0", 5)
+        brings(6)
+        restart()
+        good("One 0", 6)
+        hits("Tap")
+        good("One 1", 6)
+        val asked = mutableListOf<String>()
+        same(false, takes(server(7) { want, bytes -> asked.add(want.path); bytes }), "no update waiting")
+        check(asked.single().endsWith(".list")) { "only the list: $asked" }
+        shows("Up to date")
+        shows("Session 1")
+        restart()
+        good("One 1", 7)
+    },
+
     "updates: a release runs from the next start on, and a broken one is undone" to {
         good("One 0", 1)
         hits("Tap")

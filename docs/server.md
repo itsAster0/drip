@@ -256,14 +256,22 @@ at 1798224250
 by Ann
 after <SHA-256 of the signed slip before>
 back to 7            # or `back to app` for `drip rollback --to-app`
-preview login-fix    # for `drip preview`; never together with `back to`
+preview login-fix    # for `drip preview`
+refresh of 7         # for `drip release --refresh`, instead of a preview or rollback
 air <SHA-256 of the list> <SHA-256 of it with its signature>
 inside <SHA-256 of a list that is only in the app for the store>
 past <SHA-256 of a list from before the app came here, without a signature>
 build 42 <SHA-256 of its list> <SHA-256 of what its native halves contain>
 ```
 
-`after`, `back to`, `inside`, `past` and `build` are only there when they say something.
+Only one of `back to`, `preview` and `refresh of` can appear. A [refresh](release.md#refreshing-a-release) goes to the regular
+channels that already have that code for everyone. A share, rule, scheduled start or stopped release blocks it.
+The server checks this again when it takes the slip. It checks each list against the latest regular list for that build group,
+allowing only the number and date to change. A refresh takes no extra place among the releases kept by `prune`.
+
+A login lets Drip check the history before asking to send, with no signing command or passphrase. Without a login,
+a protected key or signing command signs the permission to read only after confirmation. The server can still refuse the send.
+For `drip sync` with a protected key use a login or an external signer. Signing keys and passphrases stay off the server.
 
 ## Channels, shares and stopping
 

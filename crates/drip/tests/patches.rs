@@ -68,7 +68,7 @@ const SOURCE: &str = include_str!("../../../samples/weather/main.drip");
 #[test]
 fn a_patch_in_the_plain_folder_rebuilds_the_signed_weather_module() {
     let app = Weather::new("release");
-    app.drip(&["keys", "main.drip"]);
+    app.drip(&["keys", "main.drip", "--no-passphrase"]);
     app.drip(&["native", "main.drip", "native", "AndroidManifest.xml"]);
     let release = [
         "release",

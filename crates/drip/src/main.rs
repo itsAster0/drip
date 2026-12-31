@@ -145,15 +145,15 @@ fn run(command: Command) -> ExitCode {
             };
             android::command(&classes, &to, sdk.as_deref(), out)
         }
-        Command::Keys(app) => release::keys(&app.file),
+        Command::Keys(it) => release::keys(it),
         Command::Release(it) => release::command(it),
         Command::Preview(it) => preview::command(it),
         Command::Built { app, files } => built::built(&app.app.file, &app.manifest, &files),
         Command::Rollback(it) => rollback::command(it),
-        Command::Sync(it) => sync::command(&it.app.app.file, &it.app.manifest, it.restore),
+        Command::Sync(it) => sync::command(it),
         Command::Channel(it) => channel::command(&it),
         Command::Switch(it) => switch::command(&it),
-        Command::Counts(app) => release::say(channel::counts(&app.file)),
+        Command::Counts(it) => release::say(channel::counts(it)),
         Command::At { place, json } => question(&place, json),
         Command::Lsp => lsp::serve(),
     };

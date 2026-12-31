@@ -137,7 +137,7 @@ traces() { # apk: which of these are in it. The classes are looked up before R8 
 # server has after so many releases.
 release_all() {
   rm -rf out/test-assets && mkdir -p out/test-assets/server
-  "$drip" keys out/updates/main.drip > /dev/null
+  "$drip" keys out/updates/main.drip --no-passphrase > /dev/null
   for number in 1 2 3 4 5; do
     cp android/demo/updates/$number.drip out/updates/main.drip
     # Release two calls the old Kotlin plugin with a new default and one extra input.
@@ -157,12 +157,14 @@ release_all() {
   done
   "$drip" rollback out/updates/main.drip $manifest --to-app --yes --note "Back to app" > out/updates/said || { cat out/updates/said; exit 1; }
   cp -r out/updates/release/server out/test-assets/server/6
+  "$drip" release out/updates/main.drip $manifest --refresh --yes > out/updates/said || { cat out/updates/said; exit 1; }
+  cp -r out/updates/release/server out/test-assets/server/7
   cp -r out/updates/release/app "out/$kind-assets/updates"
   # A signed list with plugin defaults, for an update look on the emulator.
   rm -rf out/switch_build && mkdir -p out/switch_build/plugins
   cp android/demo/switch_app.drip out/switch_build/main.drip
   cp -r plugins/switches* android/demo/plugins/work.drip out/switch_build/plugins
-  "$drip" keys out/switch_build/main.drip > /dev/null
+  "$drip" keys out/switch_build/main.drip --no-passphrase > /dev/null
   "$drip" release out/switch_build/main.drip $manifest --yes > out/switch_build/said || { cat out/switch_build/said; exit 1; }
   cp -r out/switch_build/release/app "out/$kind-assets/switch_app"
   sed -e 's/heading/title/g' -e 's/paused: bool = false/paused: int = 0/' -e 's/alerts.paused()/alerts.paused() > 0/' \
@@ -176,7 +178,7 @@ release_all() {
   cp android/demo/assets/icons/bell.png out/air_build/pictures/extra.png
   cp android/demo/assets/icons/bell.png out/air_build/pictures/shared.png
   printf 'pictures/hero.png\npictures/extra.png\npictures/shared.png\n' > out/air_build/release/air_assets
-  "$drip" keys out/air_build/main.drip > /dev/null
+  "$drip" keys out/air_build/main.drip --no-passphrase > /dev/null
   "$drip" release out/air_build/main.drip $manifest --yes > out/air_build/said || { cat out/air_build/said; exit 1; }
   cp -r out/air_build/release/app "out/$kind-assets/air_app"
   cp -r out/air_build/release/server out/test-assets/air_server/1

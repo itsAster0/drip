@@ -20,7 +20,8 @@ use drip_compiler::environment::Mode;
 use drip_compiler::saved;
 use drip_engine::release::{List, is_slug};
 use drip_release::{
-    About, Keys, Manifest, Release, Sent, Way, gone, lost, plan_preview, stays, swapped,
+    About, Keys, Manifest, Release, Sent, SignerConfig, Way, gone, lost, plan_preview, stays,
+    swapped,
 };
 use drip_server::words::moment;
 use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone, read_preview_ttl, shown_span};
@@ -72,8 +73,18 @@ fn preview(it: cli::Preview) -> Result<String> {
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
     let project = &app.folder;
+    let signer = SignerConfig::from_cli(it.sign.sign_cmd, None).map_err(one)?;
+    let keys = Keys::new(project).with_signer(signer);
     let command = format!("{file} {}", manifest_path.display());
-    let (kept, online) = send::begin(project, &manifest.app, &command, !it.tries, None)?;
+    let (kept, online) = send::begin(
+        project,
+        &manifest.app,
+        &command,
+        !it.tries,
+        None,
+        false,
+        &keys,
+    )?;
     let online = online.ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })?;
@@ -83,25 +94,27 @@ fn preview(it: cli::Preview) -> Result<String> {
             online.server.address
         )));
     }
-    if online.book.is_none() {
+    if online.book.is_none() && !online.deferred() {
         return Err(one(format!(
             "{} doesn't know {} yet\n  Fix: send the first release with `drip release {command} --send` first",
             online.server.address, manifest.app
         )));
     }
 
-    let keys = Keys::new(project);
     let no_key = no_key(file);
-    let has_key = keys.has_first();
+    let has_key = keys.can_sign_first();
     let key = kept.key_for(&keys, file, false, it.tries)?;
     let now_app = scripts.build(&manifest, key)?;
     let warnings = scripts.permissions(&now_app.list, &manifest)?;
 
-    let old = || {
-        let inside = kept.builds.iter().map(|build| &build.app.list);
-        let sent = kept.sent.iter();
-        inside.chain(sent.filter(|it| !kept.history.went_back(it.number)))
-    };
+    let old =
+        || {
+            let inside = kept.builds.iter().map(|build| &build.app.list);
+            let sent = kept.sent.iter();
+            inside.chain(sent.filter(|it| {
+                !kept.history.went_back(it.number) && !kept.history.is_refresh(it.number)
+            }))
+        };
     let mut in_source = List::default();
     let all_saved = saved(&typed);
     add_saved(&mut in_source, &typed, &all_saved);
@@ -220,6 +233,7 @@ fn preview(it: cli::Preview) -> Result<String> {
         version: planned.plan.version.clone(),
         back_to: None,
         preview: Some(slug.into()),
+        refresh_of: None,
     };
     let lines = scripts.lines.borrow();
     note(&to, &sent, &air, |release| {

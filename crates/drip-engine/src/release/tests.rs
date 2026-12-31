@@ -501,7 +501,9 @@ fn leaving_the_app_before_a_late_first_screen_ends_well() {
 #[test]
 fn many_failed_releases_are_never_tried_again() {
     let disk = Pretend::new(1);
-    let bad: Vec<Release> = (4..80).map(|number| release(number, &["bad"])).collect();
+    let bad: Vec<Release> = (4..80)
+        .map(|number| release(number, &[&format!("bad {number}")]))
+        .collect();
     let (mut releases, _) = start(&disk, sample());
     for one in &bad {
         download(&mut releases, one).unwrap();
@@ -1130,7 +1132,7 @@ fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64)
     }
     for next in 4..=5 {
         if shows && number == [0, 4][next as usize - 4] {
-            let _ = download(&mut releases, &release(next, &["a"]));
+            let _ = download(&mut releases, &release(next, &[&format!("module {next}")]));
         }
     }
     (number, found)
@@ -1235,7 +1237,11 @@ fn random_case(seed: u64) {
     let all = (4..16).map(|number| {
         let count = rng.below(5);
         let files: Vec<&str> = (0..count).map(|_| contents[rng.below(6)]).collect();
-        release(number, &files)
+        // This model counts different trials by number. Exercise identical code
+        // separately in the refresh tests, including power cuts during a try.
+        let mut one = release(number, &files);
+        one.list.hosts.insert(format!("release{number}.example"));
+        one
     });
     let mut app = App::new(seed, all.collect());
     let mut offered = None;
@@ -1459,7 +1465,7 @@ fn what_is_gone_leaves_when_no_release_here_has_it() {
         ..sample()
     };
     let with = |number, saved: &[&str], gone: &[&str]| {
-        let mut release = release(number, &["a"]);
+        let mut release = release(number, &[&format!("module {number}")]);
         release.list.saved = saved
             .iter()
             .map(|it| (it.to_string(), Type::Bool))
@@ -1544,8 +1550,8 @@ fn duplicate_enum_cases_and_malformed_state_are_refused() {
     let state = State::new(key(0));
     let mut bad_flag = state.encode();
     let body_len = bad_flag.len() - 32;
-    // The four optional `Id`s sit right at the end of the body when `failed` is empty (4 * 41 bytes).
-    bad_flag[body_len - 4 * 41] = 2;
+    // The four optional `Id`s sit right at the end of the body when `failed` is empty (4 * 73 bytes).
+    bad_flag[body_len - 4 * 73] = 2;
     let sum = sha256(&bad_flag[..body_len]);
     bad_flag[body_len..].copy_from_slice(&sum.0);
     assert_eq!(State::decode(&bad_flag), None);
@@ -1644,7 +1650,7 @@ fn hostile_signed_list_lying_lengths_and_keys() {
     let mut longer = encoded.to_vec();
     longer.push(0);
     assert_eq!(Run::decode(&longer), None);
-    for (at, value) in [(0, b'X'), (4, 2), (49, 3), (50, 2), (51, 2)] {
+    for (at, value) in [(0, b'X'), (4, 1), (49, 3), (50, 2), (51, 2)] {
         let mut bad = encoded;
         bad[at] = value;
         assert_eq!(Run::decode(&bad), None, "byte {at} = {value}");
@@ -2308,4 +2314,228 @@ fn cold_start_never_reads_or_hashes_air_assets() {
     assert!(needed.contains(&hero4));
     assert!(needed.contains(&hero5));
     assert_eq!(needed.len(), 3);
+}
+
+fn refreshed(base: &Release, number: u64, made_at: u64) -> Release {
+    let mut next = base.clone();
+    next.list.number = number;
+    next.list.made_at = made_at;
+    next
+}
+
+#[test]
+fn a_refresh_or_rollback_cannot_retry_a_failure_but_repairs_can() {
+    for broken in [release(4, &["broken"]), to_app_release(4)] {
+        let disk = Pretend::new(1);
+        download(&mut run(&disk).0, &broken).unwrap();
+        for _ in 0..2 {
+            assert_eq!(start(&disk, sample()).1.as_ref(), Some(&broken));
+        }
+        let (mut phone, running) = start(&disk, sample());
+        assert_eq!(running, None);
+        assert_eq!(phone.undone(), vec![4]);
+        let mut again = refreshed(&broken, 5, 2000);
+        again.list.important_at = 5;
+        again.list.notes.insert("en".into(), "Again".into());
+        assert_eq!(phone.offer(&signed(&again.list)), Err(Error::Failed));
+        for repair in ["hosts", "saved"] {
+            let mut fixed = again.clone();
+            if repair == "hosts" {
+                fixed.list.hosts.insert("new.example".into());
+            } else {
+                fixed.list.saved.insert("app.fixed".into(), Type::Bool);
+            }
+            assert!(phone.offer(&signed(&fixed.list)).is_ok());
+        }
+        let good = release(6, &["works"]);
+        download(&mut phone, &good).unwrap();
+        let (mut phone, _) = run(&disk);
+        assert_eq!(
+            phone.offer(&signed(&refreshed(&broken, 7, 3000).list)),
+            Err(Error::Failed)
+        );
+    }
+}
+
+#[test]
+fn a_refresh_during_a_try_keeps_both_limits_and_the_previous_release() {
+    for exit in [LastExit::Clean, LastExit::Crash] {
+        let disk = Pretend::new(1);
+        let good = release(4, &["good"]);
+        let broken = release(5, &["broken"]);
+        download(&mut run(&disk).0, &good).unwrap();
+        download(&mut run(&disk).0, &broken).unwrap();
+        let limit = if exit == LastExit::Clean { 8 } else { 2 };
+        for attempt in 0..limit {
+            let (mut phone, running) = start_with(&disk, sample(), info(attempt, exit));
+            assert_eq!(running.unwrap().list.number, 5 + u64::from(attempt));
+            let next = refreshed(&broken, 6 + u64::from(attempt), 2000 + u64::from(attempt));
+            assert_eq!(download(&mut phone, &next), Ok(0));
+            assert!(phone.is_new());
+            assert_eq!(phone.ready(), None);
+        }
+        let (mut phone, running) = start_with(&disk, sample(), info(10, exit));
+        assert_eq!(running, Some(good));
+        assert_eq!(
+            phone.offer(&signed(&refreshed(&broken, 20, 5000).list)),
+            Err(Error::Failed)
+        );
+    }
+}
+
+#[test]
+fn in_place_refresh_updates_date_and_number_without_restart_or_clearing_crashes_or_before() {
+    let disk = Pretend::new(1);
+    let r4 = release(4, &["v4-fallback"]);
+    let r5 = release(5, &["v5-current"]);
+    let r6_refresh = refreshed(&r5, 6, 9_999);
+
+    // Install r4 (good), then r5 (good) so `before = r4` and `good = r5`.
+    let (mut rel, _) = run(&disk);
+    assert_eq!(download(&mut rel, &r4), Ok(1));
+    let (mut rel, _) = run(&disk);
+    rel.shown().unwrap();
+    rel.went_well().unwrap();
+    assert_eq!(download(&mut rel, &r5), Ok(1));
+    let (mut rel, _) = run(&disk);
+    rel.shown().unwrap();
+    rel.went_well().unwrap();
+
+    // Crash r5 TWICE early (BAD_STARTS is 3, so one more early crash must roll back to r4!).
+    let (rel, running) = start(&disk, sample());
+    assert_eq!(running, Some(r5.clone()));
+    drop(rel);
+    let (rel, running) = start(&disk, sample());
+    assert_eq!(running, Some(r5.clone()));
+    drop(rel);
+
+    // Third start of r5 (early_crashes is now 2): receive refresh r6 via `Download`!
+    let (mut rel, running) = start(&disk, sample());
+    assert_eq!(running, Some(r5.clone()));
+    let signed_r6 = signed(&r6_refresh.list);
+    let etag_r6 = sha256(&signed_r6).to_string();
+    let (mut dl, want) = Download::new(&rel, None);
+    assert_eq!(want.path, list_path(&r5.list.made_for, 0));
+    dl.piece(&mut rel, 0, &signed_r6).unwrap();
+    // In-place refresh: 0 files downloaded, returns `Next::Nothing`, no ready update, no Trying!
+    assert_eq!(dl.ended(&mut rel, Some(&etag_r6)), Ok(Next::Nothing));
+    assert_eq!(rel.ready(), None);
+    assert!(!rel.is_new());
+    // Date updated to 9_999!
+    assert_eq!(rel.age(10_000), 1);
+
+    // Next look sends `If-None-Match` and gets `304 Not Modified` cleanly.
+    let (mut dl2, want2) = Download::new(&rel, None);
+    assert_eq!(want2.etag.as_deref(), Some(etag_r6.as_str()));
+    assert_eq!(dl2.unchanged(&mut rel), Ok(Next::Nothing));
+
+    // Now this third early start crashes WITHOUT calling `went_well()`:
+    // Because refresh did NOT clear `early_crashes` (was 2 -> now 3) and updated `run.release_name`
+    // and kept `before = r4`, the next start MUST roll back to `r4` and mark r5/r6's code failed!
+    drop(rel);
+    let (mut rel, running) = start(&disk, sample());
+    assert_eq!(running, Some(r4));
+    // Neither r6 nor a further refresh r7 of the same crashed code may be tried again.
+    assert_eq!(rel.offer(&signed(&r6_refresh.list)), Err(Error::Failed));
+    let r7_refresh = refreshed(&r5, 7, 12_000);
+    assert_eq!(rel.offer(&signed(&r7_refresh.list)), Err(Error::Failed));
+
+    // Behind phone (running only inside) takes r6_refresh as an ordinary release.
+    let behind_disk = Pretend::new(9);
+    let (mut behind, _) = run(&behind_disk);
+    let (mut dl, _) = Download::new(&behind, None);
+    dl.piece(&mut behind, 0, &signed_r6).unwrap();
+    let want_file = match dl.ended(&mut behind, None).unwrap() {
+        Next::Get(w) => w,
+        other => panic!("expected file download, got {other:?}"),
+    };
+    assert!(want_file.path.starts_with("files/"));
+    let want_plain = match dl.missing(&mut behind).unwrap() {
+        Next::Get(w) => w,
+        other => panic!("expected plain fallback, got {other:?}"),
+    };
+    assert_eq!(want_plain.path, file_path(r6_refresh.list.files[0].name));
+    dl.piece(&mut behind, 0, &r6_refresh.files[0]).unwrap();
+    assert_eq!(dl.ended(&mut behind, None), Ok(Next::Ready));
+    assert_eq!(behind.ready().map(|r| r.number), Some(6));
+}
+
+#[test]
+fn losing_power_at_any_step_of_a_refresh_keeps_the_try_or_crash_and_fallback() {
+    let good = release(4, &["fallback"]);
+    let bad = release(5, &["broken"]);
+    let newer = refreshed(&bad, 6, 5000);
+    for trying in [false, true] {
+        let prepare = |seed| {
+            let disk = Pretend::new(seed);
+            download(&mut run(&disk).0, &good).unwrap();
+            download(&mut run(&disk).0, &bad).unwrap();
+            if !trying {
+                run(&disk);
+                // Two early crashes. This start and its crash must still be counted.
+                start(&disk, sample());
+                start(&disk, sample());
+            } else {
+                // The refresh happens during the last allowed try.
+                start(&disk, sample());
+            }
+            let (mut phone, running) = start(&disk, sample());
+            assert_eq!(running.as_ref(), Some(&bad));
+            phone.failed();
+            (disk, phone)
+        };
+        let (probe, mut phone) = prepare(0);
+        let before = probe.world().steps;
+        assert_eq!(download(&mut phone, &newer), Ok(0));
+        let steps = probe.world().steps - before;
+        assert!(steps > 5);
+        for left in 0..=steps {
+            for seed in 0..5 {
+                let (disk, mut phone) = prepare(seed);
+                disk.world().left = left;
+                let _ = download(&mut phone, &newer);
+                disk.world().lose_power();
+                disk.world().restart();
+                let (mut phone, running) = start(&disk, sample());
+                assert_eq!(running.as_ref(), Some(&good), "step {left}, seed {seed}");
+                assert!(!phone.is_new());
+                assert_eq!(phone.ready(), None);
+                assert_eq!(
+                    phone.offer(&signed(&refreshed(&bad, 7, 6000).list)),
+                    Err(Error::Failed)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_refresh_of_the_bundled_module_survives_a_restart_without_a_download() {
+    let disk = Pretend::new(1);
+    let mut next = release(4, &["inside"]);
+    next.list.features.clear();
+    next.list.permissions.clear();
+    let (mut phone, _) = run(&disk);
+    assert_eq!(download(&mut phone, &next), Ok(0));
+    assert_eq!(phone.ready(), None);
+    let (phone, running) = start(&disk, sample());
+    assert!(!phone.is_new());
+    let running = running.unwrap();
+    assert!(running.files.is_empty());
+    assert_eq!(running.list, next.list);
+}
+
+#[test]
+fn a_refresh_during_a_try_can_still_be_shown() {
+    let disk = Pretend::new(1);
+    let first = release(4, &["one"]);
+    let next = refreshed(&first, 5, 7000);
+    download(&mut run(&disk).0, &first).unwrap();
+    let (mut phone, _) = start(&disk, sample());
+    assert_eq!(download(&mut phone, &next), Ok(0));
+    phone.shown().unwrap();
+    let (phone, running) = start(&disk, sample());
+    assert!(!phone.is_new());
+    assert_eq!(running, Some(next));
+    assert_eq!(phone.age(7001), 1);
 }

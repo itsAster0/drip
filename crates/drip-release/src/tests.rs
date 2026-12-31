@@ -658,7 +658,7 @@ fn a_signature_by_openssl_is_right_and_one_changed_bit_is_not() {
     let project = Folder::new("sign");
     let keys = Keys::new(&project.0);
     assert!(keys.first_public().is_err());
-    keys.make().unwrap();
+    keys.make_unprotected().unwrap();
     let builds = [
         build(40, signed_with(http(1), 0, &keys)),
         build(42, signed_with(with_camera(http(3)), 0, &keys)),
@@ -704,30 +704,30 @@ fn a_signature_by_openssl_is_right_and_one_changed_bit_is_not() {
     // Signed with a key that the apps in the store don't have.
     let other = Folder::new("other");
     let others = Keys::new(&other.0);
-    others.make().unwrap();
+    others.make_unprotected().unwrap();
     let wrong = plan.sign(&others, &builds);
-    assert_eq!(wrong.unwrap_err(), "the signature is wrong");
+    assert!(wrong.unwrap_err().contains("doesn't match the public key"));
 }
 
 #[test]
 fn making_keys_replaces_none_and_sends_the_second_one_away() {
     let project = Folder::new("keys");
     let keys = Keys::new(&project.0);
-    let said = keys.make().unwrap();
+    let said = keys.make_unprotected().unwrap();
     let file = |name: &str| project.0.join(".keys").join(name);
     assert!(said.contains(&format!("{} is for", file("second.pem").display())));
     assert!(said.contains("away from this computer"));
     let second = keys.second_public().unwrap();
     assert_ne!(keys.first_public().unwrap(), second);
-    assert!(keys.make().is_err());
-    assert!(keys.make_first().is_err());
+    assert!(keys.make_unprotected().is_err());
+    assert!(keys.make_first_unprotected().is_err());
 
     // Once the second one is away, the rest still works, and `make` still replaces nothing.
     fs::rename(file("second.pem"), project.0.join("stick")).unwrap();
     assert_eq!(keys.second_public(), Ok(second));
     fs::remove_file(file("release.pem")).unwrap();
-    assert!(keys.make().is_err());
-    keys.make_first().unwrap();
+    assert!(keys.make_unprotected().is_err());
+    keys.make_first_unprotected().unwrap();
 }
 
 /// From the theft to the first usual release with the new key, with real signatures and a phone.
@@ -735,7 +735,7 @@ fn making_keys_replaces_none_and_sends_the_second_one_away() {
 fn a_new_first_key_goes_over_the_air() {
     let project = Folder::new("new-key");
     let keys = Keys::new(&project.0);
-    keys.make().unwrap();
+    keys.make_unprotected().unwrap();
     let stick = project.0.join("stick");
     fs::rename(project.0.join(".keys/second.pem"), &stick).unwrap();
     let mut builds = vec![build(40, signed_with(http(1), 0, &keys))];
@@ -761,7 +761,7 @@ fn a_new_first_key_goes_over_the_air() {
 
     // The first key is lost. Nothing in the scripts changed, but the new one has to get to the phones.
     fs::remove_file(project.0.join(".keys/release.pem")).unwrap();
-    keys.make_first().unwrap();
+    keys.make_first_unprotected().unwrap();
     let now = signed_with(http(0), 1, &keys);
     let first = plan(&builds, &now, &[], unchanged).unwrap();
     assert!(first.to_string().contains("Over the air to build 40"));
@@ -773,7 +773,7 @@ fn a_new_first_key_goes_over_the_air() {
         Err(Error::Signature),
         "nobody told the phone about the new key"
     );
-    let signed = first.sign_new_key(&keys, &stick, &builds).unwrap();
+    let signed = first.sign_new_key(&keys, Some(&stick), &builds).unwrap();
     take(&inside, &signed[0], &first).unwrap();
     assert_eq!(start(&inside).1, Some(2));
 
@@ -787,12 +787,12 @@ fn a_new_first_key_goes_over_the_air() {
     assert_eq!(start(&inside).1, Some(3));
 
     // Any other key can't stand in for the second one, and a build that came with the new key needs none of this.
-    let wrong = next.sign_new_key(&keys, &project.0.join(".keys/release.pem"), &builds);
-    assert_eq!(wrong.unwrap_err(), "the signature is wrong");
+    let wrong = next.sign_new_key(&keys, Some(&project.0.join(".keys/release.pem")), &builds);
+    assert!(wrong.unwrap_err().contains("don't belong together"));
     builds[0].app = now;
     builds[0].app.list.number = 2;
     assert!(
-        next.sign_new_key(&keys, &stick, &builds)
+        next.sign_new_key(&keys, Some(&stick), &builds)
             .unwrap()
             .is_empty()
     );
@@ -887,6 +887,7 @@ fn history(last: u64, backs: &[(u64, u64)]) -> History {
             version: format!("1.{}", number - 1),
             back_to: back.map(|it| BackTo::Release(it.1)),
             preview: None,
+            refresh_of: None,
         };
         (number, sent)
     });
@@ -1269,6 +1270,7 @@ fn a_slip_is_read_in_one_way_only() {
         after: Some(name(1)),
         back_to: Some(BackTo::Release(7)),
         preview: None,
+        refresh_of: None,
         lists: vec![
             Listed {
                 list: name(2),
@@ -1336,6 +1338,7 @@ fn removed_builds_never_reuse_a_build_number_or_go_backwards() {
                             version: v.into(),
                             back_to: back.map(BackTo::Release),
                             preview: None,
+                            refresh_of: None,
                         },
                     )
                 })
@@ -1615,6 +1618,7 @@ fn history_and_slip_back_to_app() {
                 version: "1.0".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -1623,6 +1627,7 @@ fn history_and_slip_back_to_app() {
                 version: "1.1".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -1631,6 +1636,7 @@ fn history_and_slip_back_to_app() {
                 version: "1.2".into(),
                 back_to: Some(BackTo::App),
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -1639,6 +1645,7 @@ fn history_and_slip_back_to_app() {
                 version: "1.3".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
     ]);
@@ -1664,6 +1671,7 @@ fn history_and_slip_back_to_app() {
         after: Some(name(1)),
         back_to: Some(BackTo::App),
         preview: None,
+        refresh_of: None,
         lists: vec![Listed {
             list: name(2),
             went: Went::Air(name(3)),
@@ -1697,6 +1705,7 @@ fn history_and_slip_back_to_app() {
         after: None,
         back_to: None,
         preview: None,
+        refresh_of: None,
         lists: vec![Listed {
             list: build_name,
             went: Went::Inside,
@@ -1748,6 +1757,7 @@ fn history_and_slip_back_to_app() {
         after: Some(sha256(&signed_slip1)),
         back_to: Some(BackTo::App),
         preview: None,
+        refresh_of: None,
         lists: vec![Listed {
             list: to_app_name,
             went: Went::Air(to_app_signed_name),
@@ -1910,6 +1920,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
                 version: "1.0".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -1918,6 +1929,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
                 version: "1.1".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -1926,6 +1938,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
                 version: "1.2".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -1934,6 +1947,7 @@ fn back_to_app_respects_recorded_insides_and_same_short_name_builds() {
                 version: "1.3".into(),
                 back_to: Some(BackTo::App),
                 preview: None,
+                refresh_of: None,
             },
         ),
     ]));
@@ -2046,6 +2060,7 @@ fn code_for_after_back_to_app_terminates_when_inside_list_is_missing() {
                 version: "1.2".into(),
                 back_to: Some(BackTo::App),
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -2054,6 +2069,7 @@ fn code_for_after_back_to_app_terminates_when_inside_list_is_missing() {
                 version: "2.1".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
     ]));
@@ -2074,6 +2090,7 @@ fn preview_slip_roundtrips_and_refuses_bad_slugs_or_back_to() {
         after: Some(name(1)),
         back_to: None,
         preview: Some("login-fix".into()),
+        refresh_of: None,
         lists: vec![Listed {
             list: name(2),
             went: Went::Air(name(3)),
@@ -2114,6 +2131,7 @@ fn history_runs_plan_and_back_leave_previews_out_while_numbers_count_up() {
                 version: "1.0".into(),
                 back_to: None,
                 preview: None,
+                refresh_of: None,
             },
         ),
         (
@@ -2122,6 +2140,7 @@ fn history_runs_plan_and_back_leave_previews_out_while_numbers_count_up() {
                 version: "1.1".into(),
                 back_to: None,
                 preview: Some("login-fix".into()),
+                refresh_of: None,
             },
         ),
     ]));
@@ -2474,5 +2493,672 @@ fn air_assets_affect_same_content_back_to_app_and_slip_take() {
             .iter()
             .any(|it| it.contains("pictures/a.webp") && it.contains("different pictures")),
         "{conflict:?}"
+    );
+}
+
+#[test]
+fn keys_make_encrypts_pem_and_writes_release_der() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    let project = Folder::new("keys-encrypted");
+    let first_pass = Secret::new_checked("first-pass-1234".into()).unwrap();
+    let second_pass = Secret::new_checked("second-pass-5678".into()).unwrap();
+    let keys = Keys::new(&project.0);
+    let said = keys.make_protected(&first_pass, &second_pass).unwrap();
+    assert!(said.contains("protected with a passphrase"), "{said}");
+    assert!(said.contains("password manager"), "{said}");
+    assert!(!said.contains("first-pass-1234"), "{said}");
+    assert!(!said.contains("second-pass-5678"), "{said}");
+
+    let folder = project.0.join(".keys");
+    let first_pem = folder.join("release.pem");
+    let second_pem = folder.join("second.pem");
+    assert_eq!(
+        fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&first_pem).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(&second_pem).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(is_encrypted(&first_pem).unwrap());
+    assert!(is_encrypted(&second_pem).unwrap());
+    assert!(folder.join("release.der").is_file());
+    assert!(folder.join("second.der").is_file());
+
+    // `first_public()` reads `release.der` without ever prompting.
+    let prompts = Arc::new(AtomicUsize::new(0));
+    let count = prompts.clone();
+    let session = Keys::new(&project.0).with_prompter(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok("first-pass-1234".into())
+    });
+    let pub_key = session.first_public().unwrap();
+    assert_eq!(prompts.load(Ordering::SeqCst), 0);
+
+    // Signing asks once and caches the unlocked passphrase across multiple calls.
+    let sig1 = session.signed(None, b"payload one").unwrap();
+    let sig2 = session.signed(None, b"payload two").unwrap();
+    assert_eq!(prompts.load(Ordering::SeqCst), 1);
+    let len1 = u32::from_le_bytes(sig1[..4].try_into().unwrap()) as usize;
+    assert!(verify(&pub_key, b"payload one", &sig1[4..4 + len1]));
+    let len2 = u32::from_le_bytes(sig2[..4].try_into().unwrap()) as usize;
+    assert!(verify(&pub_key, b"payload two", &sig2[4..4 + len2]));
+}
+
+/// Generate a fresh key with the flags shared with LibreSSL. Never keep a private key in git.
+#[test]
+fn a_key_with_the_libressl_options_opens_and_signs() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let project = Folder::new("libressl-interop");
+    let dir = project.0.join(".keys");
+    let keys = Keys::new(&project.0);
+    keys.make_unprotected().unwrap();
+    let expected = keys.first_public().unwrap();
+    fs::remove_file(dir.join("release.der")).unwrap();
+    let mut child = Command::new("openssl")
+        .args([
+            "pkcs8",
+            "-topk8",
+            "-v2",
+            "aes-256-cbc",
+            "-passout",
+            "stdin",
+            "-in",
+        ])
+        .arg(dir.join("release.pem"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"test-passphrase-1234\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    fs::write(dir.join("release.pem"), output.stdout).unwrap();
+    assert!(is_encrypted(&dir.join("release.pem")).unwrap());
+
+    let keys = Keys::new(&project.0).with_prompter(|_| Ok("test-passphrase-1234".into()));
+    let signed = keys.signed(None, b"cross-platform check").unwrap();
+    let len = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
+    assert!(verify(
+        &expected,
+        b"cross-platform check",
+        &signed[4..4 + len]
+    ));
+    // Opening an older key without `.der` also writes `.keys/release.der`.
+    assert_eq!(fs::read(dir.join("release.der")).unwrap(), expected);
+}
+
+#[test]
+fn passphrase_validation_wrong_tries_and_no_terminal() {
+    assert!(
+        Secret::new_checked(String::new())
+            .err()
+            .unwrap()
+            .contains("empty")
+    );
+    assert!(
+        Secret::new_checked("only-eleven".into())
+            .err()
+            .unwrap()
+            .contains("12 characters")
+    );
+    assert!(Secret::new_checked("line1\nline2".into()).is_err());
+
+    let project = Folder::new("pass-tries");
+    // Mismatching confirmation stops without writing any key.
+    let mut answers = vec!["good-pass-1234", "other-pass-5678"].into_iter();
+    let bad = Keys::new(&project.0)
+        .with_prompter(move |_| Ok(answers.next().unwrap().into()))
+        .make_missing(true)
+        .unwrap_err();
+    assert!(bad.contains("don't match"), "{bad}");
+    assert!(!project.0.join(".keys/release.pem").exists());
+
+    // Create a protected key, then test wrong passphrases (3 tries, no openssl output).
+    let pass = Secret::new_checked("right-pass-9999".into()).unwrap();
+    let second = Secret::new_checked("second-pass-9999".into()).unwrap();
+    Keys::new(&project.0)
+        .make_protected(&pass, &second)
+        .unwrap();
+
+    let mut wrong_three = vec!["wrong-1111", "wrong-2222", "wrong-3333"].into_iter();
+    let err = Keys::new(&project.0)
+        .with_prompter(move |_| Ok(wrong_three.next().unwrap().into()))
+        .signed(None, b"hello")
+        .unwrap_err();
+    assert_eq!(err, "that isn't the passphrase");
+    assert!(!err.contains("openssl") && !err.contains("bad decrypt"));
+
+    // Succeeding on the 3rd try works cleanly.
+    let mut third_works = vec!["wrong-1111", "wrong-2222", "right-pass-9999"].into_iter();
+    let ok = Keys::new(&project.0)
+        .with_prompter(move |_| Ok(third_works.next().unwrap().into()))
+        .signed(None, b"hello");
+    assert!(ok.is_ok(), "{ok:?}");
+
+    // Without a terminal (headless test runner), stops immediately with a helpful fix.
+    if !crate::prompt::has_tty() {
+        let err = Keys::new(&project.0).signed(None, b"hello").unwrap_err();
+        assert!(
+            err.contains("No terminal") && err.contains("DRIP_SIGN_CMD"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn mismatched_der_stops_before_signing_and_older_project_gets_der() {
+    let project = Folder::new("der-check");
+    let other = Folder::new("der-other");
+    let keys = Keys::new(&project.0);
+    keys.make_unprotected().unwrap();
+    let other_keys = Keys::new(&other.0);
+    other_keys.make_unprotected().unwrap();
+
+    // Remove `release.der` to simulate an older project: opening writes it back.
+    let der = project.0.join(".keys/release.der");
+    let expected = fs::read(&der).unwrap();
+    fs::remove_file(&der).unwrap();
+    assert!(!der.exists());
+    assert_eq!(keys.first_public().unwrap(), expected);
+    assert_eq!(fs::read(&der).unwrap(), expected);
+
+    // Replace `release.der` with another key's public key: signing must refuse before signing.
+    fs::write(&der, other_keys.first_public().unwrap()).unwrap();
+    let err = keys.signed(None, b"test").unwrap_err();
+    assert!(err.contains("don't belong together"), "{err}");
+}
+
+#[test]
+fn protect_power_loss_at_every_step_and_rekey() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let all_steps = [
+        ProtectStep::CreatedTemp,
+        ProtectStep::WrittenTemp,
+        ProtectStep::VerifiedTemp,
+        ProtectStep::SyncedTemp,
+        ProtectStep::Renamed,
+    ];
+    for cut in all_steps {
+        let project = Folder::new(&format!("protect-cut-{cut:?}"));
+        let keys = Keys::new(&project.0);
+        keys.make_unprotected().unwrap();
+        let orig_first = keys.first_public().unwrap();
+        let orig_second = keys.second_public().unwrap();
+
+        let mut inputs = vec![
+            "protect-pass-1111",
+            "protect-pass-1111",
+            "protect-pass-2222",
+            "protect-pass-2222",
+        ]
+        .into_iter();
+        let cut_keys =
+            Keys::new(&project.0).with_prompter(move |_| Ok(inputs.next().unwrap().into()));
+        let err = cut_keys
+            .protect_with_hook(|_, step| {
+                if step == cut {
+                    Err("power gone".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+        assert_eq!(err, "power gone");
+
+        // After power loss at `cut`, `release.pem` MUST still exist with mode 0600 and work!
+        let pem = project.0.join(".keys/release.pem");
+        assert_eq!(
+            fs::metadata(&pem).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let check = Keys::new(&project.0).with_prompter(|_| Ok("protect-pass-1111".into()));
+        let signed = check.signed(None, b"still works").unwrap();
+        let len = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
+        assert!(verify(&orig_first, b"still works", &signed[4..4 + len]));
+
+        // Re-running `--protect` after a cut finishes cleanly and preserves both public keys.
+        let finish_inputs: Vec<&str> = if cut == ProtectStep::Renamed {
+            vec![
+                "protect-pass-1111",
+                "final-pass-1111",
+                "final-pass-1111",
+                "final-pass-2222",
+                "final-pass-2222",
+            ]
+        } else {
+            vec![
+                "final-pass-1111",
+                "final-pass-1111",
+                "final-pass-2222",
+                "final-pass-2222",
+            ]
+        };
+        let mut iter = finish_inputs.into_iter();
+        let done = Keys::new(&project.0)
+            .with_prompter(move |_| Ok(iter.next().unwrap().into()))
+            .protect()
+            .unwrap();
+        assert!(done.contains("backups stay unprotected"), "{done}");
+        assert!(is_encrypted(&pem).unwrap());
+        assert!(is_encrypted(&project.0.join(".keys/second.pem")).unwrap());
+        let final_keys = Keys::new(&project.0).with_prompter(|_| Ok("final-pass-1111".into()));
+        assert_eq!(final_keys.first_public().unwrap(), orig_first);
+        assert_eq!(final_keys.second_public().unwrap(), orig_second);
+        let signed = final_keys.signed(None, b"after protect").unwrap();
+        let len = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
+        assert!(verify(&orig_first, b"after protect", &signed[4..4 + len]));
+    }
+
+    // Rekeying an already protected key changes its passphrase while keeping the same public key.
+    let project = Folder::new("protect-rekey");
+    let p1 = Secret::new_checked("old-first-1111".into()).unwrap();
+    let p2 = Secret::new_checked("old-second-2222".into()).unwrap();
+    Keys::new(&project.0).make_protected(&p1, &p2).unwrap();
+    let orig_first = Keys::new(&project.0).first_public().unwrap();
+    let mut rekey_inputs = vec![
+        "old-first-1111",
+        "new-first-3333",
+        "new-first-3333",
+        "old-second-2222",
+        "new-second-4444",
+        "new-second-4444",
+    ]
+    .into_iter();
+    let msg = Keys::new(&project.0)
+        .with_prompter(move |_| Ok(rekey_inputs.next().unwrap().into()))
+        .protect()
+        .unwrap();
+    assert!(msg.contains("Changed the passphrase"), "{msg}");
+    // Old passphrase is now refused; new passphrase works with the exact same public key.
+    let mut old_tries = vec!["old-first-1111", "old-first-1111", "old-first-1111"].into_iter();
+    assert_eq!(
+        Keys::new(&project.0)
+            .with_prompter(move |_| Ok(old_tries.next().unwrap().into()))
+            .signed(None, b"x")
+            .unwrap_err(),
+        "that isn't the passphrase"
+    );
+    let new_keys = Keys::new(&project.0).with_prompter(|_| Ok("new-first-3333".into()));
+    let signed = new_keys.signed(None, b"rekeyed").unwrap();
+    let len = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
+    assert!(verify(&orig_first, b"rekeyed", &signed[4..4 + len]));
+}
+
+#[test]
+fn external_sign_cmd_signs_list_and_passes_env_and_sha256() {
+    use std::time::Duration;
+
+    let project = Folder::new("ext-sign");
+    let keys = Keys::new(&project.0);
+    keys.make_unprotected().unwrap();
+    let first_pub = keys.first_public().unwrap();
+    let second_pub = keys.second_public().unwrap();
+
+    // Move private keys away from `.keys/` so only `.der` stays in the project.
+    let external_first = project.0.join("hsm-first.pem");
+    let external_second = project.0.join("hsm-second.pem");
+    fs::rename(project.0.join(".keys/release.pem"), &external_first).unwrap();
+    fs::rename(project.0.join(".keys/second.pem"), &external_second).unwrap();
+    assert!(!keys.has_first());
+
+    let log_file = project.0.join("env.log");
+    let cmd = format!(
+        "printf '%s|%s|%s|%s\\n' \"$DRIP_SIGN_KIND\" \"$DRIP_SIGN_APP\" \"$DRIP_SIGN_KEY\" \"$DRIP_SIGN_SHA256\" >> '{}'; openssl dgst -sha256 -sign '{}'",
+        log_file.display(),
+        external_first.display()
+    );
+    let second_cmd = format!(
+        "printf '%s|%s|%s|%s\\n' \"$DRIP_SIGN_KIND\" \"$DRIP_SIGN_APP\" \"$DRIP_SIGN_KEY\" \"$DRIP_SIGN_SHA256\" >> '{}'; openssl dgst -sha256 -sign '{}'",
+        log_file.display(),
+        external_second.display()
+    );
+    let ext = Keys::new(&project.0).with_signer(SignerConfig {
+        first_cmd: Some(cmd),
+        second_cmd: Some(second_cmd),
+        second_explicit: false,
+        wait_notice_after: Some(Duration::from_millis(50)),
+    });
+    assert!(ext.can_sign_first());
+
+    // Sign a list, slip, and permission with the first key command.
+    let payload = b"sample list bytes";
+    let signed = ext
+        .signed_for(
+            SignKind::List,
+            "in.example",
+            SignKey::First,
+            None,
+            &first_pub,
+            payload,
+        )
+        .unwrap();
+    let len = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
+    assert!(verify(&first_pub, payload, &signed[4..4 + len]));
+
+    let second_signed = ext
+        .signed_for(
+            SignKind::Slip,
+            "in.example",
+            SignKey::Second,
+            None,
+            &second_pub,
+            b"slip bytes",
+        )
+        .unwrap();
+    let len2 = u32::from_le_bytes(second_signed[..4].try_into().unwrap()) as usize;
+    assert!(verify(
+        &second_pub,
+        b"slip bytes",
+        &second_signed[4..4 + len2]
+    ));
+
+    let logged = fs::read_to_string(&log_file).unwrap();
+    let expected_sha = sha256(payload).to_string();
+    let expected_slip_sha = sha256(b"slip bytes").to_string();
+    assert!(
+        logged.contains(&format!("list|in.example|first|{expected_sha}\n")),
+        "{logged}"
+    );
+    assert!(
+        logged.contains(&format!("slip|in.example|second|{expected_slip_sha}\n")),
+        "{logged}"
+    );
+
+    // Slow command waits cleanly without timing out and still succeeds.
+    let slow_cmd = format!(
+        "sleep 0.15; openssl dgst -sha256 -sign '{}'",
+        external_first.display()
+    );
+    let slow = Keys::new(&project.0).with_signer(SignerConfig {
+        first_cmd: Some(slow_cmd),
+        second_cmd: None,
+        second_explicit: false,
+        wait_notice_after: Some(Duration::from_millis(50)),
+    });
+    assert!(
+        slow.signed_for(
+            SignKind::Permission,
+            "in.example",
+            SignKey::First,
+            None,
+            &first_pub,
+            b"perm"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn external_sign_cmd_wrong_key_raw_rs_empty_flood_and_escape_stderr_are_refused() {
+    let project = Folder::new("ext-hostile");
+    let keys = Keys::new(&project.0);
+    keys.make_unprotected().unwrap();
+    let first_pub = keys.first_public().unwrap();
+    fs::remove_file(project.0.join(".keys/release.pem")).unwrap();
+
+    let rogue = Folder::new("ext-rogue");
+    let rogue_keys = Keys::new(&rogue.0);
+    rogue_keys.make_unprotected().unwrap();
+    let rogue_pem = rogue.0.join(".keys/release.pem");
+
+    let run_cmd = |cmd: &str, expected: &[u8]| {
+        Keys::new(&project.0)
+            .with_signer(SignerConfig {
+                first_cmd: Some(cmd.into()),
+                ..SignerConfig::default()
+            })
+            .signed_for(
+                SignKind::List,
+                "in.example",
+                SignKey::First,
+                None,
+                expected,
+                b"important bytes",
+            )
+    };
+
+    // 1. Another key's valid DER signature is refused.
+    let wrong_key = run_cmd(
+        &format!("openssl dgst -sha256 -sign '{}'", rogue_pem.display()),
+        &first_pub,
+    )
+    .unwrap_err();
+    assert!(wrong_key.contains("signature is wrong"), "{wrong_key}");
+
+    // 2. Raw 64-byte output (not ASN.1 DER) is refused with a clear hint.
+    let raw_64 = run_cmd("head -c 64 /dev/zero", &first_pub).unwrap_err();
+    assert!(raw_64.contains("64 raw bytes"), "{raw_64}");
+
+    // 3. Empty stdout is refused.
+    let empty = run_cmd("true", &first_pub).unwrap_err();
+    assert!(empty.contains("wrote no signature"), "{empty}");
+
+    // 4. 10 MB stdout flood is stopped immediately without buffering 10 MB.
+    let flood = run_cmd(
+        "dd if=/dev/zero bs=1048576 count=10 2>/dev/null",
+        &first_pub,
+    )
+    .unwrap_err();
+    assert!(flood.contains("more than 72 bytes"), "{flood}");
+
+    // 5. Non-zero exit with ANSI escape sequences and control characters in stderr is sanitized.
+    let escaped = run_cmd(
+        "printf '  \\033[31mboom\\033[0m\\033]0;evil\\007\\007\\r\\nsecond\\tline\\000  ' >&2; exit 7",
+        &first_pub,
+    )
+    .unwrap_err();
+    assert!(escaped.contains("boom second line"), "{escaped}");
+    assert!(
+        !escaped.chars().any(char::is_control),
+        "control char leaked: {escaped:?}"
+    );
+    assert!(!escaped.contains('\x1b'), "escape leaked: {escaped:?}");
+
+    // 6. Swapping `.keys/release.der` to match the rogue key is STILL refused when phones have `first_pub`.
+    let rogue_pub = rogue_keys.first_public().unwrap();
+    fs::write(project.0.join(".keys/release.der"), &rogue_pub).unwrap();
+    let swapped = run_cmd(
+        &format!("openssl dgst -sha256 -sign '{}'", rogue_pem.display()),
+        &first_pub,
+    )
+    .unwrap_err();
+    assert!(
+        swapped.contains("doesn't match the public key that phones already have"),
+        "{swapped}"
+    );
+}
+
+#[test]
+fn refresh_reuses_exact_hashes_updates_date_keeps_to_app_and_skips_in_history() {
+    let app = http(1);
+    let b1 = build(1, app.clone());
+    let mut r1 = kept(1, &app, |_| ());
+    r1.made_at = 1_000;
+    let mut r2 = kept(2, &app, |l| {
+        l.notes.insert("en".into(), "Keep me".into());
+        l.important_at = 2;
+    });
+    r2.made_at = 2_000;
+    let mut r3_preview = kept(3, &app, |l| {
+        l.notes.insert("en".into(), "Preview note".into());
+    });
+    r3_preview.made_at = 3_000;
+
+    let hist = History::new(BTreeMap::from([
+        (
+            1,
+            Sent {
+                version: "1.0".into(),
+                back_to: None,
+                preview: None,
+                refresh_of: None,
+            },
+        ),
+        (
+            2,
+            Sent {
+                version: "1.1".into(),
+                back_to: None,
+                preview: None,
+                refresh_of: None,
+            },
+        ),
+        (
+            3,
+            Sent {
+                version: "1.2".into(),
+                back_to: None,
+                preview: Some("exp".into()),
+                refresh_of: None,
+            },
+        ),
+    ]));
+    let past = [r1.clone(), r2.clone(), r3_preview.clone()];
+
+    // Refresh ignores preview 3 and refreshes release 2 as release 4, keeping notes/weight/hashes.
+    let done = super::refresh(
+        std::slice::from_ref(&b1),
+        &r2.key,
+        &past,
+        &hist,
+        9_000,
+        |_| Ok(module(2)),
+    )
+    .unwrap();
+    assert_eq!(done.of, 2);
+    assert_eq!(done.plan.number, 4);
+    let Way::Air(ref r4) = done.plan.groups[0].way else {
+        panic!("expected Air");
+    };
+    assert_eq!(r4.list.number, 4);
+    assert_eq!(r4.list.made_at, 9_000);
+    assert_eq!(r4.list.files, r2.files);
+    assert_eq!(r4.list.notes, r2.notes);
+    assert_eq!(r4.list.important_at, 2);
+    assert!(!r4.list.to_app);
+
+    // History sees through refreshes: `@` is 4, `@-1` is 1 (skips 2 and preview 3), `code_of(4) == 2`.
+    let hist4 = History::new(BTreeMap::from([
+        (
+            1,
+            Sent {
+                version: "1.0".into(),
+                ..Sent::default()
+            },
+        ),
+        (
+            2,
+            Sent {
+                version: "1.1".into(),
+                ..Sent::default()
+            },
+        ),
+        (
+            3,
+            Sent {
+                version: "1.2".into(),
+                preview: Some("exp".into()),
+                ..Sent::default()
+            },
+        ),
+        (
+            4,
+            Sent {
+                version: "1.3".into(),
+                refresh_of: Some(2),
+                ..Sent::default()
+            },
+        ),
+    ]));
+    assert_eq!(hist4.find("@"), Ok(4));
+    assert_eq!(hist4.find("@-1"), Ok(1));
+    assert_eq!(hist4.code_of(4), 2);
+
+    // Refreshing a `back to app` release keeps `to_app = true` and needs 0 modules.
+    let mut r5_to_app = r2.clone();
+    r5_to_app.number = 5;
+    r5_to_app.to_app = true;
+    r5_to_app.files.clear();
+    r5_to_app.gone.clear();
+    let hist5 = History::new(BTreeMap::from([
+        (
+            1,
+            Sent {
+                version: "1.0".into(),
+                ..Sent::default()
+            },
+        ),
+        (
+            5,
+            Sent {
+                version: "1.4".into(),
+                back_to: Some(BackTo::App),
+                ..Sent::default()
+            },
+        ),
+    ]));
+    let done_to_app = super::refresh(
+        std::slice::from_ref(&b1),
+        &r2.key,
+        &[r1, r5_to_app],
+        &hist5,
+        10_000,
+        |_| Err("no module should be read for to_app refresh".into()),
+    )
+    .unwrap();
+    assert_eq!(done_to_app.of, 5);
+    let Way::Air(ref r6) = done_to_app.plan.groups[0].way else {
+        panic!("expected Air");
+    };
+    assert!(r6.list.to_app);
+    assert!(r6.list.files.is_empty());
+
+    // Slip roundtrip and mutual exclusion with `back to` and `preview`.
+    let name = |it: u8| Name([it; 32]);
+    let slip = Slip {
+        app: "in.example".into(),
+        number: 4,
+        version: "1.3".into(),
+        at: 9_000,
+        by: "Ann".into(),
+        after: Some(name(1)),
+        back_to: None,
+        preview: None,
+        refresh_of: Some(2),
+        lists: vec![Listed {
+            list: name(2),
+            went: Went::Air(name(3)),
+        }],
+        build: None,
+    };
+    let text = slip.encode();
+    assert!(text.contains("refresh of 2\n"), "{text}");
+    assert_eq!(Slip::decode(text.as_bytes()), Some(slip));
+    assert_eq!(
+        Slip::decode(text.replacen("refresh of 2", "refresh of 0", 1).as_bytes()),
+        None
+    );
+    assert_eq!(
+        Slip::decode(
+            text.replacen("refresh of 2\n", "back to 1\nrefresh of 2\n", 1)
+                .as_bytes()
+        ),
+        None
     );
 }

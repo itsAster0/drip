@@ -113,7 +113,7 @@ pub struct Download {
     asked_etag: bool,
     chance: Vec<u8>,
     facts: Facts,
-    best: Option<Offer>,
+    best: Option<(Offer, Option<(String, String)>)>,
     /// Why a list can't be used.
     why: Option<Error>,
     /// What is still missing. The last one is on its way. Nothing before the lists are here.
@@ -360,9 +360,15 @@ impl Download {
                     // What the same channel has for all is older.
                     self.places.pop();
                 }
-                let is_newer = |best: &Offer| offer.age() > best.age();
+                let is_newer = |(best, _): &(Offer, _)| offer.age() > best.age();
                 if self.best.as_ref().is_none_or(is_newer) {
-                    self.best = Some(offer);
+                    let list_etag = (!is_share)
+                        .then(|| {
+                            etag.and_then(|tag| matching_hash(tag, &list))
+                                .map(|hash| (path.clone(), hash))
+                        })
+                        .flatten();
+                    self.best = Some((offer, list_etag));
                 }
             }
             // What a server has is the newest one for this build, and that can be the one inside the app, or one that waits already.
@@ -397,13 +403,25 @@ impl Download {
         if let Some(want) = self.list_wanted() {
             return Ok(Next::Get(want));
         }
-        let Some(offer) = self.best.take() else {
+        let Some((offer, list_etag)) = self.best.take() else {
             return match self.why.take() {
                 Some(why) => Err(why),
                 None if releases.ready().is_some() => Ok(Next::Ready),
                 None => Ok(Next::Nothing),
             };
         };
+        if releases.refresh(&offer) {
+            releases.take(offer);
+            releases.finish()?;
+            if let Some((path, hash)) = list_etag {
+                let mut cache = releases.etags();
+                cache.set(&path, hash);
+                if cache.is_dirty() {
+                    releases.save_etags(&cache);
+                }
+            }
+            return Ok(Next::Nothing);
+        }
         let files = releases.take(offer);
         self.total = files.iter().map(|file| u64::from(file.size)).sum();
         self.files = Some(files);

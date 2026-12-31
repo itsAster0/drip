@@ -1,29 +1,51 @@
 //! `drip sync`: gets the releases that are on the server and not here, checks them, and gives the server what it has lost.
 
+use crate::cli;
 use crate::native::files_in;
 use crate::release::{Kept, Result, at, folder_of, one, read, say, write};
 use crate::send::{described, differences, settle, two_made_it};
 use crate::server::Server;
 use drip_engine::release::{List, Name, file_path, packed_file_path, sha256};
-use drip_release::{Manifest, Slip, Went};
+use drip_release::{Keys, Manifest, SignerConfig, Slip, Went};
 use drip_server::{Part, State};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-pub fn command(file: &str, manifest: &str, restore: bool) -> bool {
-    say(sync(file, Path::new(manifest), restore))
+pub fn command(it: cli::Sync) -> bool {
+    say(sync(
+        &it.app.app.file,
+        Path::new(&it.app.manifest),
+        it.restore,
+        it.sign.sign_cmd,
+    ))
 }
 
-fn sync(file: &str, manifest_path: &Path, restore: bool) -> Result<String> {
+fn sync(
+    file: &str,
+    manifest_path: &Path,
+    restore: bool,
+    sign_cmd: Option<String>,
+) -> Result<String> {
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
-    let server = Server::of(project, &manifest.app)?.ok_or_else(|| {
-        one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
-    })?;
+    let signer = SignerConfig::from_cli(sign_cmd, None).map_err(one)?;
+    let keys = Keys::new(project).with_signer(signer);
     let release = project.join("release");
     let kept = Kept::read(&release)?;
+    let server = Server::of(project, &manifest.app)?
+        .ok_or_else(|| {
+            one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
+        })?
+        .with_keys(keys)
+        .with_known_first(kept.last_key().map(|it| it.public.clone()));
+    if !server.has_login() && server.keys().first_needs_prompt() {
+        return Err(one(
+            "Reading releases needs a login in `.keys/login` or a signing command (`--sign-cmd`)"
+                .into(),
+        ));
+    }
     let book = server.book(kept.last_key())?.ok_or_else(|| {
         one(format!(
             "{} doesn't know {} yet\n  Fix: `drip release .. --send` brings it there",
@@ -153,6 +175,9 @@ fn bring(
     }
     if let Some(slug) = &slip.preview {
         about += &format!("preview {slug}\n");
+    }
+    if let Some(of) = slip.refresh_of {
+        about += &format!("refresh of {of}\n");
     }
     whole(
         &sent.join(format!("{}.about", slip.number)),

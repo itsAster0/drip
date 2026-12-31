@@ -49,7 +49,7 @@ pub fn show(
         let prev = previous_sent(kept, first_build);
         let builds = join_builds(&group.builds);
         let prev_version = kept.history.version(prev.number);
-        let note = if prev.to_app { ", back to app" } else { "" };
+        let note = prev_note(kept, prev);
         let _ = writeln!(
             out,
             "\nDiff for {builds} (vs release {}, version {prev_version}{note}):",
@@ -73,7 +73,7 @@ pub fn show(
         if let Some(prev_build) = kept.builds.iter().max_by_key(|it| it.number) {
             let prev = previous_sent(kept, prev_build);
             let prev_version = kept.history.version(prev.number);
-            let note = if prev.to_app { ", back to app" } else { "" };
+            let note = prev_note(kept, prev);
             let _ = writeln!(
                 out,
                 "\nDiff for store build {} (vs release {}, version {prev_version}{note}):",
@@ -119,6 +119,15 @@ pub fn show(
     }
 
     out
+}
+
+fn prev_note(kept: &Kept, prev: &List) -> String {
+    match (prev.to_app, kept.history.refresh_of(prev.number)) {
+        (true, Some(of)) => format!(", refresh of release {of}, back to app"),
+        (true, None) => ", back to app".into(),
+        (false, Some(of)) => format!(", refresh of release {of}"),
+        (false, None) => String::new(),
+    }
 }
 
 fn previous_sent<'a>(kept: &'a Kept, build: &'a drip_release::Build) -> &'a List {

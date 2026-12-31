@@ -69,21 +69,21 @@ follow a list any more. The short name of a build only covers its types, feature
    are removed.
 6. **If that didn't happen**, the next start tries it once more, and nothing else before that. After two such starts the
    release has failed: the last good one runs, or the one inside the app, and the failed one isn't taken again. It's known by
-   its list, because anyone can make a second valid signature from the first.
+   what it ran, even if a new signature, date or release number comes along. See [refreshing](#refreshing-a-release).
 
 Every start checks the signature and every file again. A release with a damaged file isn't run, and can be downloaded again.
 A new app build wins when its own release has the same number or a higher one, or when it can't do what the other one needs.
 A release that came before the new build may go on there, although it was made for the old one: it was checked when it came,
 and what is inside the app is older.
 
-`state` is `DRST`, the version as `u32` (2), the first key as in the list, the lowest number that is still taken and the date of
+`state` is `DRST`, the version as `u32` (3), the first key as in the list, the lowest number that is still taken and the date of
 the newest list, both `u64`, and four one-byte counts: failed tries of the started release, total unconfirmed starts of it (capped
 at 8 even on clean kills), consecutive early crashes of the good release (limit 3), and consecutive late crashes after settling
-(limit 5). Then four times (good, the good one before, started, ready for the next start) a yes or no as one byte, a number and
-the name of a list. Then the failed ones, at most 64, and the SHA-256 of all this.
+(limit 5). Then four times (good, the good one before, started, ready for the next start) a yes or no as one byte, a number, the
+SHA-256 of the list and the SHA-256 of what runs. Then the failed ones in the same form without the yes or no, at most 64, and the SHA-256 of all this.
 
-Beside `state`, a 52-byte file `run` records the running release: `DRUN`, version `1`, `pid: u32`, `started_at: u64` (milliseconds
-since 1970, to ignore reused PIDs), the 32-byte list SHA-256, `phase` (`0` trying, `1` early, `2` settled), `engine_fatal` and
+Beside `state`, a 52-byte file `run` records the running release: `DRUN`, version `2`, `pid: u32`, `started_at: u64` (milliseconds
+since 1970, to ignore reused PIDs), the 32-byte SHA-256 of what runs, `phase` (`0` trying, `1` early, `2` settled), `engine_fatal` and
 `clean_end`. On Android 11 and newer, Kotlin reads the previous `pid` and `started_at` from `run` before Rust locks the folder and
 asks `ActivityManager.getHistoricalProcessExitReasons` for that process; a record only counts when its timestamp is not before
 `started_at`. Only a known clean exit refunds a try or resets early crashes. Unknown exits still count in `Trying` (limit 2) and
@@ -364,16 +364,47 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     same for an old line that another value starts with.
   - A phone can have missed a name: `was b, a`. In the wrong order it doesn't pass, because a phone with both would take the older value.
 - New web addresses go over the air, and the message always names them.
-- `openssl` signs with `.keys/release.pem`. Then the release is checked with the public key of the app, as a phone does.
-- `Keys::make` makes both keys. **`.keys/second.pem` belongs away from the computer**, in two places that aren't online.
-  Its public half stays as `.keys/second.der`, because each app build needs it.
-- When the first key is lost or stolen: move away what is left of it, call `make_first`, and raise the turn by one.
-  `sign_new_key` then signs the next release with the second key, also when nothing in the scripts changed. After that the
-  second key goes away again. The next build for the store should have the new key inside.
-- **The server keeps that release** for phones that don't know the new key yet, for as long as such builds are in use. They
-  need it before any later one, and find it under their own turn.
-- With the command: move `.keys/release.pem` away, call `drip keys`, and give `drip release` the file of the second key once, after the
-  manifest.
+### Signing keys
+
+`drip keys app.drip` makes two P-256 keys. It asks twice for each new passphrase (at least twelve characters).
+OpenSSL passes each new key straight through a pipe to `pkcs8` with AES-256-CBC. The folder has mode 0700 and the keys 0600.
+OpenSSL 3 makes each guess slow with 600,000 rounds. The `openssl` of macOS only knows 2,048, so a longer one is worth it there. A key from either opens on both.
+Only `--no-passphrase` makes plain keys. Keep `.keys/second.pem` offline in two safe places. Keep both passphrases safe too.
+
+- Existing plain keys keep working. `drip keys app.drip --protect` protects each private key here, or changes its passphrase.
+  It checks the public half, signs and verifies a test, syncs the new file, replaces the old one and syncs the folder.
+  If interrupted, use the old or new passphrase for each key. Older backups stay as they were.
+- The two public halves, `.keys/release.der` and `.keys/second.der`, stay for builds. Keep `.keys` out of git.
+  To sign locally, Drip asks once per key on the terminal, with echo off. The passphrase goes to OpenSSL through a pipe.
+- To replace a lost first key, move `release.pem` away, run `drip keys app.drip` and give the second key once after the
+  manifest on `drip release`. The next turn of the first key then goes to phones under the old turn. Keep that list available.
+- To sign elsewhere, keep the public halves here and use `--sign-cmd 'my-signer'` or `DRIP_SIGN_CMD`. For a new first key,
+  use `--sign-second-cmd` or `DRIP_SIGN_SECOND_CMD` for the second. A flag wins over the environment, then comes the local file.
+  A project setting cannot name a command.
+- Drip runs the command with `/bin/sh -c`. Standard input holds the exact bytes to sign. `DRIP_SIGN_KIND` says `list`, `slip` or
+  `permission`, `DRIP_SIGN_APP` the app id, `DRIP_SIGN_KEY` first or second and `DRIP_SIGN_SHA256` the digest in lowercase hex.
+  Sign the bytes with SHA-256, or sign the digest without hashing it again. Write only the P-256 DER signature (1 to 72 bytes)
+  to standard output. Drip verifies each signature against the expected public key before using it.
+
+## Refreshing a release
+
+`drip release app.drip AndroidManifest.xml --refresh` gives each active build group's latest regular list the next number
+and today's date. It reads the original files and pictures by hash, even if the sources no longer compile. It keeps the notes,
+weights, `to_app` and every other field. Use `--try` to look first and `--send` for a [server](server.md#sending-a-release).
+Flags that change the release can't go with it. A preview never counts. A refresh of a rollback still names the original code
+in `refresh of <number>`, so `@` gives the newest number and `@-1` the previous distinct release.
+
+A phone checks the ordinary signed list first. It recognises what runs by the app, build group, key, ordered modules,
+web addresses, saved names and their types (including the types they use), gone names, pictures and whether it runs the app's
+own module. For `to_app` it includes that module's hash. Capabilities can differ between an APK and its list. Notes, weight,
+date and number change nothing about what runs.
+
+- A failed release stays refused, even after another release works or a rollback brings the failed code back.
+  A change to hosts, saved values or pictures can repair it and gets a new try. A rollback to other working code is an ordinary update.
+- A phone already running it downloads only the signed list. No restart, new trial, ready message or change of `Updates.state`.
+  It syncs the list and its name before replacing `state`, keeping the fallback, trial and crash counts. The name in `run` still
+  matches on either side of that write. The current start keeps its number for bugs and counts. The next start uses the new one.
+- A phone that missed it takes the release as usual.
 
 ## Going back
 
@@ -493,12 +524,10 @@ stops.drip:12:9: There is no item at this place of a list
 - **A first screen with nothing but an empty box in it counts as good.** Only one without any part doesn't.
 - **The computer has to keep the list of every release ever made.** A saved name that was dropped and comes back with another
   type meets the old value. The phone can't find this, because it only knows the release that runs.
-- **The age doesn't say why.** It looks the same when nobody made a release for a while. Sending the last release again with
-  a new date now and then would tell the two apart, but nothing makes one yet.
+- **The age doesn't say why.** It looks the same when nobody made a release for a while. Use `--refresh` now and then to tell the two apart.
 - **Until the second key is used, a stolen first key does harm**, and nobody notices the theft by itself. A thief who also
   has the server, or the network of a phone, can keep the new key away for as long as that lasts.
 - **The app has to look for updates in native code.** If a script did it, the thief's release would just not look.
-- The keys aren't encrypted on the disk. `make` writes the second one to the computer first, so for a moment it's there.
 - **After going back, a value that isn't in the list has less protection.** Say a new release takes `me` along to another name, `me` goes from the phone, and that
   release crashes three times. Then the one that went back runs again and finds no `me`. A release that never went back keeps it for this.
 - A damaged `state` forgets the new first key, which releases failed and which numbers are too old. The phone then takes

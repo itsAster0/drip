@@ -286,6 +286,25 @@ impl List {
         super::sha256(&can.bytes).to_string()[..16].into()
     }
 
+    /// What will run here. A build lists all its capabilities, while a release lists
+    /// only those it uses. Both have the same modules and rules for saved values.
+    pub(super) fn code(&self, inside: &List) -> Name {
+        let names = self.names_from(self.saved.values().collect());
+        let mut list = self.clone();
+        list.number = 0;
+        list.made_at = 0;
+        list.important_at = 0;
+        list.urgent_at = 0;
+        list.notes.clear();
+        list.features.clear();
+        list.permissions.clear();
+        list.types.retain(|name, _| names.contains(name));
+        if list.to_app {
+            list.files.clone_from(&inside.files);
+        }
+        super::sha256(&list.write().bytes)
+    }
+
     fn types_of_features(&self) -> Vec<&Type> {
         let looks = self.features.values();
         looks

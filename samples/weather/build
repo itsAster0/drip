@@ -43,7 +43,7 @@ if [ "$made" ]; then
   # It knows the releases before, and what the APK that phones have can do. So nothing is decided here again.
   cp -R "$made" "$out/project/release"
 elif "$trial"; then
-  "$drip" keys "$app" > /dev/null
+  "$drip" keys "$app" --no-passphrase > /dev/null
 else
   mkdir "$out/project/.keys"
   cp "$first" "$out/project/.keys/release.der"

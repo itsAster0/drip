@@ -142,7 +142,7 @@ class Updates(
             return 0
         }
         if (bytes.size != 52 || bytes[0] != 'D'.code.toByte() || bytes[1] != 'R'.code.toByte() ||
-            bytes[2] != 'U'.code.toByte() || bytes[3] != 'N'.code.toByte() || bytes[4] != 1.toByte()
+            bytes[2] != 'U'.code.toByte() || bytes[3] != 'N'.code.toByte() || bytes[4] != 2.toByte()
         ) return 0
         val view = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val oldPid = view.getInt(5)

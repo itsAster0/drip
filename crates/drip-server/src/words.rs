@@ -711,11 +711,12 @@ fn made(state: &State) -> String {
     let Some((number, (_, slip))) = state.slips.last_key_value() else {
         return String::new();
     };
-    let extra = match (&slip.back_to, &slip.preview) {
-        (Some(BackTo::Release(to)), _) => format!(", back to release {to}"),
-        (Some(BackTo::App), _) => ", back to the app".into(),
-        (_, Some(slug)) => format!(", for preview `preview/{slug}`"),
-        (None, None) => String::new(),
+    let extra = match (&slip.back_to, &slip.preview, slip.refresh_of) {
+        (Some(BackTo::Release(to)), _, _) => format!(", back to release {to}"),
+        (Some(BackTo::App), _, _) => ", back to the app".into(),
+        (_, Some(slug), _) => format!(", for preview `preview/{slug}`"),
+        (_, _, Some(of)) => format!(", refresh of release {of}"),
+        (None, None, None) => String::new(),
     };
     format!("made {}{extra}", named(state, *number))
 }

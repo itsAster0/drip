@@ -454,14 +454,15 @@ date so phones can tell "quiet month" from "blocked network".
   - A phone that runs the same files, saved values, hosts and exports only takes the new date and number. It asks for no restart and shows nothing.
   - Records `refresh of <base_code_number>` in `sent/<n>.about` and `Slip` (`refresh of <n>`), so `History::code_of()` (`back.rs:45`) maps it to
     `<base>` and `@-1` skips refreshes just like rollbacks.
-  - On phones already running `<base>`: `Releases::take` (`store.rs:436`) sees every module hash is already on disk -> 0 bytes of modules downloaded;
-    the new signed list updates `state.seen = list.made_at`, resetting `Releases::age()`.
+  - Refused while a release is on its way, waits or is paused, and for previews.
 
 ### Order of checks on the phone, and power loss
 
-- **Unchanged on the phone.** Phones see ordinary P-256 ECDSA DER signatures and an ordinary `DREL` list with `number = last + 1` and existing module
-  hashes. On `finish()`, `state.seen` updates atomically with `state.next`; on `shown()`, `state.good` advances and `remove_litter()` keeps the same
-  module files. Power loss at any step behaves identically to any release (`docs/release.md:36-50`).
+- The signature and the list are checked as for any release. `Id` has a third part, `code`: the SHA-256 of what runs, without number, date, notes,
+  weight and capabilities. `failed` and `run` go by it. So code that failed on a phone stays refused under any number, also after a rollback.
+- **A phone that runs this code already** writes the new list, syncs its name and replaces `state` once. The tries, the crash counts and the release
+  before stay as they are, also in the middle of a try. Nothing else is downloaded, and nothing is ready for the next start.
+- **A phone that is behind** takes it as any release. Power loss is the same as for any release (`docs/release.md`).
 
 ### Who could attack, and which check stops it
 
@@ -501,9 +502,8 @@ date so phones can tell "quiet month" from "blocked network".
 
 ### Doubts
 
-- **OpenSSL 3 vs macOS LibreSSL differences:** `openssl genpkey ... -aes-256-cbc` uses PBKDF2 in OpenSSL 3 and older EVP_BytesToKey in some LibreSSL
-  builds. We should verify the exact `openssl pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA256` flags on both macOS and Linux CI so keys generated
-  on macOS open cleanly on Linux and vice versa.
+- **The `openssl` of macOS (LibreSSL 3.3) is weaker:** it has no `-v2prf` and no `-iter`, so it protects a key with 2,048 rounds instead of 600,000.
+  A passphrase needs 12 characters for this reason. Keys from either open and sign on both: tried by hand with LibreSSL 3.3.6 and OpenSSL 3.0.13.
 - **Passphrase prompting without a crate:** Reading a passphrase once via `stty -echo` on `/dev/tty` works on Unix/macOS, not Windows (Drip targets
   macOS/Linux today). Passing `-pass stdin` requires writing the public payload (list/slip, not secret) to a `0700` temp file; that's safe because
   the payload isn't secret and `verify()` already does this (`sign.rs:164`).
@@ -1077,7 +1077,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [ ] 3. Back to the version in the app, and a way back signed in advance
   - Done: `to_app` in `DREL` v4, phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, `--inside` tracking in `release/builds/<n>.inside`, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
   - Still to build, after item 6: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
-- [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
+- [x] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [x] 5. Small module patches
 - [ ] 6. Previews that end, and groups
   - Done: `preview <slug>` in signed slips and `.about` with isolation from `History::good`, `runs()`, `plan`, `back`, `back_to_app`, `--diff`, `--inside`, rollbacks and other channels; `preview/<slug>` channels (`--ttl` 1h to 90d, max 50 active, `410 Gone` on expiry, `prune` of ended previews), `drip preview` with saved-value guard (`--allow-saved`), landing page (`/<app>/preview/<slug>`, `<app-id>://preview/<slug>`), plain-Rust Version 1–6 QR encoder, dashboard preview management (end/extend), `Updates.join("preview/..")` with `410 Gone` return to `main`, and local `Updates.group()` / `Updates.set_group(..)` with `--for "group .."`; unit, integration and emulator tests, and docs.

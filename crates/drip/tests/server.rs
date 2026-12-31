@@ -64,7 +64,7 @@ impl Place {
         let project = Project(self.folder.join(name));
         project.write("app.drip", &script(1));
         project.write("AndroidManifest.xml", MANIFEST);
-        assert!(project.drip(&["keys", "app.drip"]).0);
+        assert!(project.drip(&["keys", "app.drip", "--no-passphrase"]).0);
         project.write(
             "release/settings",
             &format!("server http://{}\n", self.running.address),
@@ -532,7 +532,7 @@ fn an_app_with_a_past_moves_to_the_server() {
         ann.good(release);
     }
     std::fs::rename(ann.0.join(".keys/release.pem"), ann.0.join("lost.pem")).unwrap();
-    ann.good("keys app.drip");
+    ann.good("keys app.drip --no-passphrase");
     ann.write("app.drip", &script(4));
     ann.good(&format!("{release} .keys/second.pem"));
     ann.write("app.drip", &script(5));
@@ -565,12 +565,12 @@ fn an_app_with_a_past_moves_to_the_server() {
 
     // And a key that is replaced later.
     std::fs::rename(ann.0.join(".keys/release.pem"), ann.0.join("lost2.pem")).unwrap();
-    ann.good("keys app.drip");
+    ann.good("keys app.drip --no-passphrase");
     ann.write("app.drip", &script(7));
-    // The server doesn't know the new key until the second one vouches for it.
+    // Nobody takes the new key until the second one vouches for it.
     let text = ann.bad(SEND);
     assert!(
-        text.contains("When it was you, give the file of the second key"),
+        text.contains("only take it when the second key signs this release. Give its file too"),
         "{text}"
     );
     let text = ann.good(&format!("{SEND} .keys/second.pem"));
@@ -627,7 +627,7 @@ fn what_the_server_says_is_checked_and_what_it_lost_comes_back() {
     let eve = place.with_login("Eve");
     let text = eve.bad(SEND);
     assert!(
-        text.contains("The signature isn't from the key of this app"),
+        text.contains("isn't signed with a key that is here, so nothing of it is used"),
         "{text}"
     );
     // Even when the server gives it away.
@@ -1222,6 +1222,11 @@ fn releases_of_an_older_format_sync_between_developers() {
     // Ben (fresh checkout with same keys) syncs both releases and keeps the very bytes.
     let ben = place.with_login("Ben");
     std::fs::copy(
+        ann.0.join(".keys/release.der"),
+        ben.0.join(".keys/release.der"),
+    )
+    .unwrap();
+    std::fs::copy(
         ann.0.join(".keys/release.pem"),
         ben.0.join(".keys/release.pem"),
     )
@@ -1316,6 +1321,11 @@ fn sync_handles_pruned_old_modules_without_failing() {
     // Ben (fresh clone with keys, no local releases) runs `drip sync`: succeeds and skips the 2 pruned modules.
     let ben = place.with_login("Ben");
     std::fs::copy(
+        ann.0.join(".keys/release.der"),
+        ben.0.join(".keys/release.der"),
+    )
+    .unwrap();
+    std::fs::copy(
         ann.0.join(".keys/release.pem"),
         ben.0.join(".keys/release.pem"),
     )
@@ -1378,6 +1388,11 @@ fn rollback_to_app_sends_syncs_and_shows_in_channel() {
 
     // Ben (fresh clone with keys) syncs and gets release 3 with `back to app` in `.about`.
     let ben = place.with_login("Ben");
+    std::fs::copy(
+        ann.0.join(".keys/release.der"),
+        ben.0.join(".keys/release.der"),
+    )
+    .unwrap();
     std::fs::copy(
         ann.0.join(".keys/release.pem"),
         ben.0.join(".keys/release.pem"),
@@ -1577,6 +1592,11 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
     // 8. `drip sync` fetches previews with `preview <slug>` in `.about`.
     let ben = place.with_login("Ben");
     std::fs::copy(
+        ann.0.join(".keys/release.der"),
+        ben.0.join(".keys/release.der"),
+    )
+    .unwrap();
+    std::fs::copy(
         ann.0.join(".keys/release.pem"),
         ben.0.join(".keys/release.pem"),
     )
@@ -1640,6 +1660,11 @@ fn air_assets_send_sync_give_back_and_server_check() {
 
     // Ben (fresh checkout) syncs and receives BOTH pictures plain (and no `.gz` written by sync for them).
     let ben = place.with_login("Ben");
+    std::fs::copy(
+        ann.0.join(".keys/release.der"),
+        ben.0.join(".keys/release.der"),
+    )
+    .unwrap();
     std::fs::copy(
         ann.0.join(".keys/release.pem"),
         ben.0.join(".keys/release.pem"),
@@ -1711,4 +1736,440 @@ fn sync_and_the_server_make_the_same_patches_into_and_out_of_a_preview() {
     std::fs::remove_dir_all(ben.0.join("release/server/patches")).unwrap();
     ben.good(SYNC);
     assert_eq!(files(&ben.0.join("release/server/patches")), here);
+}
+
+#[test]
+fn external_sign_cmd_works_across_commands_and_spares_permissions_with_login() {
+    let place = Place::new("ext-sign-cmd");
+    let ann = place.with_login("Ann");
+
+    // Move private keys outside the project so only `.der` remains in `.keys/`.
+    let hsm_first = place.folder.join("hsm-first.pem");
+    let hsm_second = place.folder.join("hsm-second.pem");
+    std::fs::rename(ann.0.join(".keys/release.pem"), &hsm_first).unwrap();
+    std::fs::rename(ann.0.join(".keys/second.pem"), &hsm_second).unwrap();
+
+    let log = place.folder.join("sign.log");
+    let cmd = format!(
+        "printf '%s:%s:%s\\n' \"$DRIP_SIGN_KIND\" \"$DRIP_SIGN_KEY\" \"$DRIP_SIGN_APP\" >> '{}'; openssl dgst -sha256 -sign '{}'",
+        log.display(),
+        hsm_first.display()
+    );
+
+    // 1. Release 1 (store build + slip) with `--sign-cmd` and `.keys/login`:
+    //    login spares `permission` signing, so only `slip` is signed!
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--sign-cmd",
+        &cmd,
+    ]);
+    assert!(ok, "{out}");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(logged, "slip:first:in.example\n", "{logged}");
+
+    // 2. Release 2 over the air via `--sign-cmd`: signs `list` and `slip`, zero `permission`!
+    std::fs::write(&log, "").unwrap();
+    ann.write("app.drip", &script(2));
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--sign-cmd",
+        &cmd,
+    ]);
+    assert!(ok, "{out}");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(logged.contains("list:first:in.example\n"), "{logged}");
+    assert!(logged.contains("slip:first:in.example\n"), "{logged}");
+    assert!(!logged.contains("permission:"), "{logged}");
+
+    // 3. `preview` and `rollback` both work with `--sign-cmd`.
+    ann.write("app.drip", &script(3));
+    let (ok, out) = ann.drip(&[
+        "preview",
+        "app.drip",
+        "AndroidManifest.xml",
+        "cmd-check",
+        "--yes",
+        "--sign-cmd",
+        &cmd,
+    ]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--sign-cmd",
+        &cmd,
+    ]);
+    assert!(ok, "{out}");
+
+    // 4. With `.keys/login`, `sync`, `channel`, and `counts` make ZERO signing calls!
+    std::fs::write(&log, "").unwrap();
+    let (ok, out) = ann.drip(&[
+        "sync",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--sign-cmd",
+        &cmd,
+    ]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&["channel", "app.drip", "--sign-cmd", &cmd]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&["counts", "app.drip", "--sign-cmd", &cmd]);
+    assert!(ok, "{out}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+
+    // 5. Without `.keys/login`, `sync`, `channel`, and `counts` sign `permission` via `--sign-cmd`.
+    let saved_login = std::fs::read_to_string(ann.0.join(".keys/login")).unwrap();
+    std::fs::remove_file(ann.0.join(".keys/login")).unwrap();
+    let (ok, out) = ann.drip(&[
+        "sync",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--sign-cmd",
+        &cmd,
+    ]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&["channel", "app.drip", "--sign-cmd", &cmd]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&["counts", "app.drip", "--sign-cmd", &cmd]);
+    assert!(ok, "{out}");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(logged.contains("permission:first:in.example\n"), "{logged}");
+    ann.write(".keys/login", &saved_login);
+
+    // 6. Hostile `--sign-cmd` (wrong key, 10 MB output, error with escapes) writes nothing and sends nothing.
+    let before_sent: Vec<_> = std::fs::read_dir(ann.0.join("release/sent"))
+        .unwrap()
+        .collect();
+    ann.write("app.drip", &script(4));
+    for hostile in [
+        format!("openssl dgst -sha256 -sign '{}'", hsm_second.display()),
+        "dd if=/dev/zero bs=1048576 count=10 2>/dev/null".into(),
+        "printf '\\033[31mbad stick\\033[0m\\007\\n' >&2; exit 2".into(),
+    ] {
+        let (ok, out) = ann.drip(&[
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--send",
+            "--yes",
+            "--sign-cmd",
+            &hostile,
+        ]);
+        assert!(!ok, "{hostile}: {out}");
+        assert!(!out.contains('\x1b') && !out.contains('\x07'), "{out:?}");
+    }
+    let after_sent: Vec<_> = std::fs::read_dir(ann.0.join("release/sent"))
+        .unwrap()
+        .collect();
+    assert_eq!(before_sent.len(), after_sent.len());
+
+    // 7. Key rotation via `--sign-second-cmd` without any local `second.pem`.
+    let new_project = place.folder.join("new-first");
+    let new_keys = drip_release::Keys::new(&new_project);
+    new_keys.make_unprotected().unwrap();
+    let new_first_pem = new_project.join(".keys/release.pem");
+    std::fs::copy(
+        new_project.join(".keys/release.der"),
+        ann.0.join(".keys/release.der"),
+    )
+    .unwrap();
+    let new_first_cmd = format!("openssl dgst -sha256 -sign '{}'", new_first_pem.display());
+    let second_cmd = format!("openssl dgst -sha256 -sign '{}'", hsm_second.display());
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--sign-cmd",
+        &new_first_cmd,
+        "--sign-second-cmd",
+        &second_cmd,
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Sent release 5"), "{out}");
+}
+
+#[test]
+fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compiling() {
+    let place = Place::new("refresh-e2e");
+    let ann = place.with_login("Ann");
+
+    // 1. Refused when nothing was sent yet.
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--yes",
+    ]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("Nothing was released here yet"), "{out}");
+
+    // 2. Refused with flags that change a release (`--weight`, `--note`, `--share`, `--for`, `--at`, `--inside`, `--diff`).
+    for bad_args in [
+        vec![
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--refresh",
+            "--weight",
+            "important",
+        ],
+        vec![
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--refresh",
+            "--note",
+            "hi",
+        ],
+        vec![
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--refresh",
+            "--send",
+            "--share",
+            "10",
+        ],
+        vec![
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--refresh",
+            "--send",
+            "--for",
+            "android 12..",
+        ],
+        vec![
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--refresh",
+            "--inside",
+        ],
+        vec![
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--refresh",
+            "--diff",
+        ],
+    ] {
+        let (ok, out) = ann.drip(&bad_args);
+        assert!(!ok, "{bad_args:?}: {out}");
+    }
+
+    // Ship release 1 (store) and release 2 (OTA at 10% share).
+    ann.good(SEND);
+    ann.write("app.drip", &script(2));
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--share",
+        "10",
+    ]);
+    assert!(ok, "{out}");
+
+    // 3. Refused while a release is on its way (share 10%).
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--send",
+        "--yes",
+    ]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("on its way"), "{out}");
+
+    // 4. Refused while a rule is active at 100%.
+    let (ok, out) = ann.drip(&[
+        "channel",
+        "app.drip",
+        "main",
+        "--share",
+        "100",
+        "--for",
+        "android 12..",
+        "--yes",
+    ]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--send",
+        "--yes",
+    ]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("on its way"), "{out}");
+
+    // 5. Refused while paused by `--stop`.
+    ann.good("channel app.drip main --stop --yes");
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--send",
+        "--yes",
+    ]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("paused"), "{out}");
+
+    // 6. Refused while a release is waiting for `--at`.
+    ann.good("channel app.drip main 1.1 --share 100 --yes");
+    ann.write("app.drip", &script(3));
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--at",
+        &drip_server::format_offset(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 7200,
+            0,
+        ),
+    ]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--send",
+        "--yes",
+    ]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("waiting to begin"), "{out}");
+
+    // Cancel the waiting release so release 2 (version 1.1) is settled at 100%.
+    ann.good("channel app.drip main --cancel --yes");
+    // Ship release 3 immediately to 100% so release 3 is settled at 100%.
+    ann.good("channel app.drip main 1.2 --share 100 --yes");
+
+    // 7. Break `app.drip` with a syntax error: `--refresh` still succeeds without compiling!
+    ann.write("app.drip", "this is not valid drip syntax {{{{");
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--try",
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("refreshes release 3"), "{out}");
+    assert!(out.contains("only a try"), "{out}");
+
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--send",
+        "--yes",
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Sent release 4, version 1.3"), "{out}");
+    assert_eq!(
+        ann.read("release/sent/4.about"),
+        b"version 1.3\nrefresh of 3\n"
+    );
+
+    // 8. `drip sync` brings the refresh to another developer with `refresh of 3` in `.about`.
+    let ben = place.with_login("Ben");
+    std::fs::copy(
+        ann.0.join(".keys/release.der"),
+        ben.0.join(".keys/release.der"),
+    )
+    .unwrap();
+    std::fs::copy(
+        ann.0.join(".keys/second.der"),
+        ben.0.join(".keys/second.der"),
+    )
+    .unwrap();
+    std::fs::remove_file(ben.0.join(".keys/release.pem")).unwrap();
+    let synced = ben.good(SYNC);
+    assert!(synced.contains("Gets release 4, version 1.3"), "{synced}");
+    assert_eq!(
+        ben.read("release/sent/4.about"),
+        b"version 1.3\nrefresh of 3\n"
+    );
+
+    // 9. `@-1` sees through refresh 4 (which refreshed 3) to release 2!
+    let (ok, out) = ann.drip(&["rollback", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("brings back release 2"), "{out}");
+
+    // 10. `--diff` after refresh compares cleanly against the refreshed release's `.lines`.
+    ann.write("app.drip", &script(4));
+    let (ok, out) = ann.drip(&["release", "app.drip", "AndroidManifest.xml", "--diff"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("refresh of release 3"), "{out}");
+
+    // 11. Refresh after `drip rollback --to-app` keeps `to_app = true`!
+    let (ok, out) = ann.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--to-app",
+        "--send",
+        "--yes",
+    ]);
+    assert!(ok, "{out}");
+    let (ok, out) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--refresh",
+        "--send",
+        "--yes",
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Sent release 6, version 1.5"), "{out}");
+    let sent6 = std::fs::read_dir(ann.0.join("release/sent"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("6-") && n.ends_with(".list"))
+        })
+        .unwrap();
+    let list6 = drip_engine::release::List::decode(&std::fs::read(sent6).unwrap()).unwrap();
+    assert!(list6.to_app);
+    assert!(list6.files.is_empty());
+    // Rolling back `--to-app` again sees through the refresh of release 5 (`back to app`).
+    let (ok, out) = ann.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--to-app",
+        "--try",
+    ]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("back to the app already"), "{out}");
 }

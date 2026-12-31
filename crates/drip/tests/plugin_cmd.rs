@@ -866,7 +866,7 @@ test "sensors stand-in and events" {
     );
     let plain_manifest = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"in.example.sensors\">\n  <application />\n</manifest>\n";
     fs::write(dir.join("AndroidManifest.xml"), plain_manifest).unwrap();
-    good(&dir, &["keys", "main.drip"]);
+    good(&dir, &["keys", "main.drip", "--no-passphrase"]);
     good(
         &dir,
         &["release", "main.drip", "AndroidManifest.xml", "--try"],

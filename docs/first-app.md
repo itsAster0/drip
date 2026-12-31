@@ -63,11 +63,11 @@ the channel `main`. On the signing computer, from the repository root, run
 ```sh
 cd samples/weather
 drip keys main.drip
-openssl pkey -in .keys/release.pem -pubout -outform DER -out .keys/release.der
 ```
 
-Move `.keys/second.pem` to two offline backups. Keep `.keys/release.pem` for
-signing releases. Transfer the login securely into `.keys/login`. Send **only**
+It asks for a passphrase for each key. Keep both safe, because a lost one is a
+lost key. Move `.keys/second.pem` to two offline backups. Keep `.keys/release.pem`
+for signing releases. Transfer the login securely into `.keys/login`. Send **only**
 `release.der` and `second.der` from that folder to the builder.
 
 On Linux with the Android SDK, NDK, Kotlin, JDK and Rust, use the same sources

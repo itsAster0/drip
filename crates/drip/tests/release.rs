@@ -53,7 +53,7 @@ impl Project {
             "class HttpAnswer",
         );
         project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
-        assert!(project.drip(&["keys", "app.drip"]).0);
+        assert!(project.drip(&["keys", "app.drip", "--no-passphrase"]).0);
         project
     }
 
@@ -947,10 +947,10 @@ fn a_lost_key_is_replaced_with_the_second_one() {
     let second = project.0.join("elsewhere.pem");
     std::fs::rename(project.0.join(".keys/second.pem"), &second).unwrap();
     // Never replaces a key by itself.
-    assert!(!project.drip(&["keys", "app.drip"]).0);
+    assert!(!project.drip(&["keys", "app.drip", "--no-passphrase"]).0);
     std::fs::remove_file(project.0.join(".keys/release.pem")).unwrap();
     assert!(project.refused().contains("`drip keys app.drip` makes it"));
-    let (good, text) = project.drip(&["keys", "app.drip"]);
+    let (good, text) = project.drip(&["keys", "app.drip", "--no-passphrase"]);
     assert!(
         good && text.contains("signed with the second key"),
         "{text}"
@@ -4447,4 +4447,292 @@ fn air_assets_old_build_with_apk_asset_still_gets_ota() {
             && try3.contains("pictures over the air"),
         "{try3}"
     );
+}
+
+/// Runs `drip_args` inside a Linux `script` PTY, waiting for each prompt ending in `:` before
+/// feeding the next line from `answers`, and snapshots `ps -eo args` while it runs to prove no
+/// passphrase ever appears in process arguments.
+fn run_in_pty(
+    dir: &std::path::Path,
+    drip_args: &[&str],
+    answers: &[&str],
+) -> (bool, String, Vec<String>) {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    let mut quoted = format!("'{}'", env!("CARGO_BIN_EXE_drip").replace('\'', "'\\''"));
+    for arg in drip_args {
+        quoted.push(' ');
+        quoted.push('\'');
+        quoted.push_str(&arg.replace('\'', "'\\''"));
+        quoted.push('\'');
+    }
+
+    let done = Arc::new(AtomicBool::new(false));
+    let flag = done.clone();
+    let ps_thread = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        while !flag.load(Ordering::Relaxed) {
+            if let Ok(out) = Command::new("ps").args(["-eo", "args"]).output() {
+                seen.push(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        seen
+    });
+
+    let mut child = Command::new("script")
+        .args(["-qefc", &quoted, "/dev/null"])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script command must be available on Linux");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+
+    let mut out = String::new();
+    let mut next_answer = 0;
+    let mut buf = [0u8; 512];
+    loop {
+        match stdout.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                out.push_str(&String::from_utf8_lossy(&buf[..n]));
+                while next_answer < answers.len() {
+                    let prompts_seen = out.matches("Passphrase for ").count()
+                        + out.matches("Confirm passphrase for ").count()
+                        + out.matches("Type `yes`:").count();
+                    if prompts_seen > next_answer {
+                        let _ = writeln!(stdin, "{}", answers[next_answer]);
+                        let _ = stdin.flush();
+                        next_answer += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    drop(stdin);
+    let status = child.wait().unwrap();
+    done.store(true, Ordering::Relaxed);
+    let err = err_thread.join().unwrap();
+    let ps_snapshots = ps_thread.join().unwrap();
+    let output = format!("{out}{err}");
+    for answer in answers
+        .iter()
+        .filter(|answer| !matches!(**answer, "yes" | "no"))
+    {
+        assert!(
+            !output.contains(answer),
+            "a passphrase appeared on the terminal"
+        );
+        assert!(
+            ps_snapshots.iter().all(|line| !line.contains(answer)),
+            "a passphrase appeared in ps"
+        );
+    }
+    (status.success(), output, ps_snapshots)
+}
+
+#[test]
+fn encrypted_keys_tty_never_leak_passphrase_and_readonly_never_prompts() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = Project::new("enc-tty");
+    std::fs::remove_dir_all(project.0.join(".keys")).unwrap();
+
+    // Without a terminal, `drip keys` stops immediately and tells how to proceed.
+    let (ok, out) = project.drip(&["keys", "app.drip"]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("No terminal") && out.contains("--no-passphrase"),
+        "{out}"
+    );
+
+    // Ctrl-C during a passphrase prompt restores terminal echo cleanly.
+    {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+        let cmd = format!(
+            "trap ':' INT; '{}' keys app.drip; sleep 0.1; stty -a </dev/tty | tr ' ' '\\n' | grep -E '^-?echo$' | head -1",
+            env!("CARGO_BIN_EXE_drip").replace('\'', "'\\''")
+        );
+        let mut child = Command::new("script")
+            .args(["-qefc", &cmd, "/dev/null"])
+            .current_dir(&project.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut seen = String::new();
+        let mut sent = false;
+        let mut buf = [0u8; 256];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    if !sent && seen.contains("Passphrase for ") {
+                        sent = true;
+                        let _ = stdin.write_all(&[0x03]);
+                        let _ = stdin.flush();
+                    }
+                }
+            }
+        }
+        drop(stdin);
+        let _ = child.wait();
+        assert!(seen.contains("echo") && !seen.contains("-echo"), "{seen}");
+        assert!(!project.0.join(".keys/release.pem").exists());
+    }
+
+    // Interactive `drip keys` in a PTY encrypts both keys, writes `.der`, and never echoes or
+    // leaks passphrases in output or `ps`.
+    let pass1 = "MY_UNIQUE_PASS_998877";
+    let pass2 = "MY_SECOND_PASS_665544";
+    let (ok, out, ps) = run_in_pty(
+        &project.0,
+        &["keys", "app.drip"],
+        &[pass1, pass1, pass2, pass2],
+    );
+    assert!(ok, "{out}");
+    assert!(!out.contains(pass1), "passphrase 1 leaked in output: {out}");
+    assert!(!out.contains(pass2), "passphrase 2 leaked in output: {out}");
+    for snap in &ps {
+        assert!(!snap.contains(pass1), "passphrase leaked in ps");
+        assert!(!snap.contains(pass2), "passphrase leaked in ps");
+    }
+    assert!(out.contains("protected with a passphrase"), "{out}");
+    assert!(drip_release::is_encrypted(&project.0.join(".keys/release.pem")).unwrap());
+    assert!(drip_release::is_encrypted(&project.0.join(".keys/second.pem")).unwrap());
+    assert!(project.0.join(".keys/release.der").is_file());
+    assert!(project.0.join(".keys/second.der").is_file());
+    assert_eq!(
+        std::fs::metadata(project.0.join(".keys"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(project.0.join(".keys/release.pem"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+
+    // Read-only commands NEVER ask for a passphrase, even with no terminal.
+    let (ok, out) = project.drip(&["check", "app.drip"]);
+    assert!(ok, "{out}");
+    let (ok, out) = project.drip(&["build", "app.drip", "out/app"]);
+    assert!(ok, "{out}");
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(ok, "{out}");
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--diff"]);
+    assert!(ok, "{out}");
+
+    // First build (store only, no OTA signature) succeeds without prompting because `release.der` is there.
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--yes"]);
+    assert!(ok, "{out}");
+
+    // Release 2 goes over the air: without a terminal, stops immediately and never hangs.
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/v2\""));
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--yes"]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("No terminal") && out.contains("DRIP_SIGN_CMD"),
+        "{out}"
+    );
+
+    // Read-only `--try` and `--diff` still succeed without a terminal or passphrase.
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(ok, "{out}");
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--diff"]);
+    assert!(ok, "{out}");
+
+    // Question order: answering "no" to "Sign and write" stops BEFORE asking for the passphrase.
+    let (ok, out, _) = run_in_pty(
+        &project.0,
+        &["release", "app.drip", "AndroidManifest.xml"],
+        &["no"],
+    );
+    assert!(!ok, "{out}");
+    assert!(out.contains("Sign and write"), "{out}");
+    assert!(
+        !out.contains("Passphrase for"),
+        "asked for passphrase before confirmation: {out}"
+    );
+
+    // Answering "yes" then entering the passphrase signs release 2 without leaking the passphrase.
+    let (ok, out, ps) = run_in_pty(
+        &project.0,
+        &["release", "app.drip", "AndroidManifest.xml"],
+        &["yes", pass1],
+    );
+    assert!(ok, "{out}");
+    assert!(!out.contains(pass1), "passphrase leaked in output: {out}");
+    for snap in &ps {
+        assert!(!snap.contains(pass1), "passphrase leaked in ps");
+    }
+
+    // `rollback --try` also needs no passphrase.
+    let (ok, out) = project.drip(&["rollback", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(ok, "{out}");
+
+    // `drip keys --protect` in a PTY changes the passphrase on both encrypted keys cleanly.
+    let new1 = "NEW_FIRST_PASS_112233";
+    let new2 = "NEW_SECOND_PASS_445566";
+    let (ok, out, ps) = run_in_pty(
+        &project.0,
+        &["keys", "app.drip", "--protect"],
+        &[pass1, new1, new1, pass2, new2, new2],
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("Changed the passphrase"), "{out}");
+    for secret in [pass1, pass2, new1, new2] {
+        assert!(!out.contains(secret), "passphrase leaked");
+        for snap in &ps {
+            assert!(!snap.contains(secret), "passphrase leaked in ps");
+        }
+    }
+}
+
+#[test]
+fn release_try_and_built_work_with_only_release_der() {
+    let project = Project::new("only-der");
+    project.release();
+    puts_together(&project);
+    // Move private keys away; only `.der` files remain.
+    std::fs::remove_file(project.0.join(".keys/release.pem")).unwrap();
+    std::fs::remove_file(project.0.join(".keys/second.pem")).unwrap();
+    let args = ["built", "app.drip", "AndroidManifest.xml"];
+    let (ok, out) = project.drip(&[&args[..], &FINISHED].concat());
+    assert!(ok, "{out}");
+
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/next\""));
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Over the air to build 1"), "{out}");
+    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--diff"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Diff for build 1"), "{out}");
 }

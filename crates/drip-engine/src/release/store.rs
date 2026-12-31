@@ -46,11 +46,11 @@ pub struct StartInfo {
 }
 
 /// What runs now: a release from the network, whole and checked.
-/// When `list.to_app` is true, `files` is empty and the host runs the module inside the app.
+/// For a return to the app or a refresh of its bundled module the host uses the verified app copy.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Release {
     pub list: List,
-    /// In the order of `list.files` (empty when `list.to_app` is true).
+    /// In list order. Empty for the verified app copy.
     pub files: Vec<Vec<u8>>,
 }
 
@@ -263,7 +263,7 @@ impl Releases {
         let clean =
             !previous.engine_fatal && (previous.clean_end || info.last_exit == LastExit::Clean);
         if let Some(tried) = self.state.tried
-            && previous.release_name == tried.name
+            && previous.release_name == tried.code
             && previous.phase == Phase::Trying
         {
             // Only a known clean exit refunds a try; unknown and crash both count against `TRIES`.
@@ -273,7 +273,7 @@ impl Releases {
             return (true, self.state != before);
         }
         if let Some(good) = self.state.good
-            && previous.release_name == good.name
+            && previous.release_name == good.code
         {
             match previous.phase {
                 Phase::Trying => {
@@ -353,9 +353,9 @@ impl Releases {
                 if saved.is_ok() {
                     if run_changed_state {
                         // Sync the new `run` so power loss cannot resurrect the consumed one and double-count it.
-                        self.begin_run_synced(good.name, Phase::Early);
+                        self.begin_run_synced(good.code, Phase::Early);
                     } else {
-                        self.begin_run(good.name, Phase::Early);
+                        self.begin_run(good.code, Phase::Early);
                     }
                 }
             } else if saved.is_ok() && had_previous_run {
@@ -376,7 +376,7 @@ impl Releases {
         }
         self.seen = true;
         if let Some(good) = self.state.good {
-            self.begin_run(good.name, Phase::Early);
+            self.begin_run(good.code, Phase::Early);
         }
     }
 
@@ -397,7 +397,7 @@ impl Releases {
             };
             self.state.tries = self.state.tries.saturating_add(1);
             self.state.unconfirmed = self.state.unconfirmed.saturating_add(1);
-            let run = self.make_run(id.name, Phase::Trying);
+            let run = self.make_run(id.code, Phase::Trying);
             // Write `run` before `state` so `self.save()` syncs both in one folder sync. If power
             // goes before `state` renames, `run` matches neither `tried` nor `good` and is ignored.
             match write_whole(&mut *self.disk, RUN, &run.encode()) {
@@ -471,8 +471,16 @@ impl Releases {
         if name != id.name || list.key != self.state.key || can_run(&self.inside, &list).is_err() {
             return None;
         }
-        let files = list.files.iter().map(|file| self.read_file(file));
-        let files = files.collect::<Option<_>>()?;
+        // Android verified the bundled module before opening this folder. A refresh
+        // of the app's own list need not have a second copy of that module here.
+        let files = if list.files == self.inside.files {
+            Vec::new()
+        } else {
+            list.files
+                .iter()
+                .map(|file| self.read_file(file))
+                .collect::<Option<_>>()?
+        };
         Some(Release { list, files })
     }
 
@@ -548,7 +556,7 @@ impl Releases {
         if was_trying && let Some(good) = self.state.good {
             // Only after `state` is synced: if power went before `sync_folder`, `run` still says
             // `Trying`, which tells the next start to sync the folder before writing `saved`.
-            self.begin_run(good.name, Phase::Early);
+            self.begin_run(good.code, Phase::Early);
         }
         if self.ended_well {
             self.went_well()?;
@@ -678,6 +686,7 @@ impl Releases {
         let id = Id {
             number: list.number,
             name,
+            code: list.code(&self.inside),
         };
         // With a new key everything starts anew, because the old one may have used up the numbers.
         if signer == Signer::First {
@@ -690,6 +699,19 @@ impl Releases {
         })
     }
 
+    /// Only the running list changes. In particular the name in `run` stays
+    /// valid on either side of the rename of `state`, even during a try.
+    fn refreshes(&self, id: Id, list: &List) -> bool {
+        list.key == self.state.key
+            && list.key == self.running.key
+            && id.number > self.running.number
+            && id.code == self.running.code(&self.inside)
+    }
+
+    pub(super) fn refresh(&self, offer: &Offer) -> bool {
+        self.refreshes(offer.id, &offer.list)
+    }
+
     /// Takes the signed list of a release and says which files are missing. Each goes to [`Releases::file`]. This forgets
     /// a list that was offered before, but not the files that came for it.
     pub fn offer(&mut self, signed: &[u8]) -> Result<Vec<File>, Error> {
@@ -699,12 +721,18 @@ impl Releases {
 
     pub(super) fn take(&mut self, offer: Offer) -> Vec<File> {
         let Offer { id, signed, list } = offer;
-        let mut files = list.files.clone();
+        let made_at = list.made_at;
+        let refresh = self.refreshes(id, &list);
+        let mut files = if refresh {
+            Vec::new()
+        } else {
+            list.files.clone()
+        };
         files.sort_unstable_by_key(|file| file.name);
         files.dedup_by_key(|file| file.name);
         // One that a cut-off download left here is as good as any: it only got its name once it was whole and synced.
         files.retain(|file| self.read_file(file).is_none());
-        self.state.seen = self.state.seen.max(list.made_at);
+
         self.coming = Some(Coming {
             id,
             signed,
@@ -712,13 +740,21 @@ impl Releases {
             missing: files.iter().map(|file| file.name).collect(),
             part: None,
         });
-        // The date can wait for the next save, and an error is in `trouble`.
-        let _ = self.save();
+        if !refresh {
+            // The date can wait for the next save, and an error is in `trouble`.
+            self.state.seen = self.state.seen.max(made_at);
+            let _ = self.save();
+        }
         files
     }
 
     fn is_newer(&self, id: Id) -> Result<(), Error> {
-        if self.state.failed.contains(&id) {
+        if self
+            .state
+            .failed
+            .iter()
+            .any(|old| old.code == id.code || old.name == id.name)
+        {
             return Err(Error::Failed);
         }
         if self.state.kept().any(|kept| kept == id) {
@@ -845,11 +881,36 @@ impl Releases {
 
     /// Once every file is here: from the next start on, this release runs. After an error of the disk, call it again.
     pub fn finish(&mut self) -> Result<(), Error> {
-        let coming = self.coming.as_mut().ok_or(Error::NotWanted)?;
+        let coming = self.coming.as_ref().ok_or(Error::NotWanted)?;
         if !coming.missing.is_empty() {
             return Err(Error::Missing(coming.missing.len()));
         }
         write_whole(&mut *self.disk, &list_file(coming.id.name), &coming.signed)?;
+        if self.refreshes(coming.id, &coming.list) {
+            // Keep both lists until the new name is durable. Then one rename
+            // advances the number and date without resetting any crash counter.
+            self.disk.sync_folder()?;
+            let old = self.state.clone();
+            let id = coming.id;
+            let trying = self.trying.is_some() && self.trying == self.state.tried;
+            if trying {
+                self.state.tried = Some(id);
+            } else {
+                self.state.good = Some(id);
+            }
+            self.state.next = None;
+            self.state.least = self.state.least.max(id.number);
+            self.state.seen = self.state.seen.max(coming.list.made_at);
+            if let Err(error) = self.save() {
+                self.state = old;
+                return Err(error);
+            }
+            if trying {
+                self.trying = Some(id);
+            }
+            self.running = self.coming.take().expect("the offered list").list;
+            return Ok(());
+        }
         if coming.list.key != self.state.key {
             // In one step with `next`, so the old key counts until the first release with the new one is here. After that
             // there is no older release to go back to, so the names of the files have to be safe first.

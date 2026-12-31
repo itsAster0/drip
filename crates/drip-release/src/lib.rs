@@ -5,9 +5,12 @@
 //! as a phone would.
 
 mod back;
+mod external;
 mod manifest;
 mod message;
 mod plugin;
+pub mod prompt;
+mod refresh;
 mod sign;
 mod slip;
 #[cfg(test)]
@@ -23,9 +26,12 @@ use drip_engine::release::{
 };
 
 pub use back::{Back, BackTo, Before, History, Sent, back, back_to_app};
+pub use external::{SignKey, SignKind, SignerConfig, clean_error};
 pub use manifest::{Manifest, covers, line_for};
 pub use plugin::{Names, Permission, Plugin, asks_user, class_in, holds, outermost};
-pub use sign::{Keys, verify};
+pub use prompt::{MIN_PASSPHRASE, Secret};
+pub use refresh::{Refresh, refresh};
+pub use sign::{Keys, ProtectStep, is_encrypted, verify};
 pub use slip::{
     Air, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, permission, signed_by, take,
     went_by_air,
@@ -977,15 +983,16 @@ impl Plan {
     /// Signs each release that goes over the air with the first key. Every release is read and checked again, as a phone
     /// does, so a wrong key or a damaged one shows here.
     pub fn sign(&self, keys: &Keys, builds: &[Build]) -> Result<Vec<Signed>, String> {
-        self.sign_with(keys, &keys.first(), Signer::First, builds)
+        self.sign_with(keys, None, Signer::First, builds)
     }
 
-    /// Signs the release that brings a new first key. `second` is the private half of the second key, wherever it's kept.
+    /// Signs the release that brings a new first key. `second` is the private half of the second key,
+    /// or `None` when `--sign-second-cmd` / `DRIP_SIGN_SECOND_CMD` is configured.
     /// Only builds that came with an older first key get it.
     pub fn sign_new_key(
         &self,
         keys: &Keys,
-        second: &Path,
+        second: Option<&Path>,
         builds: &[Build],
     ) -> Result<Vec<Signed>, String> {
         self.sign_with(keys, second, Signer::Second, builds)
@@ -994,12 +1001,16 @@ impl Plan {
     fn sign_with(
         &self,
         keys: &Keys,
-        private: &Path,
+        second_path: Option<&Path>,
         by: Signer,
         builds: &[Build],
     ) -> Result<Vec<Signed>, String> {
         let second = keys.second_public()?;
         let verify: Box<Verify> = Box::new(sign::verify);
+        let sign_key = match by {
+            Signer::First => SignKey::First,
+            Signer::Second => SignKey::Second,
+        };
         let mut out = Vec::new();
         for group in &self.groups {
             let Way::Air(release) = &group.way else {
@@ -1014,8 +1025,20 @@ impl Plan {
             if ours.is_empty() {
                 continue;
             }
+            let expected_public = match by {
+                Signer::First => &key.public,
+                Signer::Second => &second,
+            };
             let list = release.list.encode()?;
-            let bytes = join(&sign::sign(private, &list)?, &list);
+            let sig = keys.sign_raw_for(
+                SignKind::List,
+                &release.list.app,
+                sign_key,
+                second_path,
+                expected_public,
+                &list,
+            )?;
+            let bytes = join(&sig, &list);
             for build in ours {
                 let inside = &build.app.list;
                 // A phone with an older build takes the first key only after the release that brought it.

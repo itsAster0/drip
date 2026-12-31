@@ -406,10 +406,17 @@ fn collect_app_pins(
         if slip.preview.is_some() {
             continue;
         }
-        let code = match slip.back_to {
-            Some(BackTo::Release(to)) => Some(to),
-            Some(BackTo::App) => None,
-            None => Some(slip.number),
+        let code = match (slip.back_to, slip.refresh_of) {
+            (Some(BackTo::Release(to)), _) => Some(to),
+            (Some(BackTo::App), _) => None,
+            (_, Some(of)) => {
+                if state.is_to_app(of) {
+                    None
+                } else {
+                    Some(state.base_release(of))
+                }
+            }
+            (None, None) => Some(slip.number),
         };
         let in_keep = match code {
             Some(code) => distinct_codes.len() < options.keep || distinct_codes.contains(&code),

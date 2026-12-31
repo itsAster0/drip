@@ -354,13 +354,16 @@ pub enum Command {
         list: bool,
     },
 
-    /// Makes the keys that sign releases
+    /// Makes or protects the keys that sign releases
     ///
-    /// They go into `.keys` next to the app. Git should never see that folder. Move `second.pem` to a safe place offline: it's for the day on
-    /// which the first key is lost.
-    #[command(after_help = "Example:
-  drip keys main.drip")]
-    Keys(App),
+    /// They go into `.keys` next to the app and are encrypted with a passphrase by default. Git should never see that folder.
+    /// Who loses a passphrase can't sign with that key any more; then the second key is the only way. Keep both keys and their
+    /// passphrases in a password manager, or in two safe offline places, and move `second.pem` off this computer.
+    #[command(after_help = "Examples:
+  drip keys main.drip
+  drip keys main.drip --protect
+  drip keys main.drip --no-passphrase")]
+    Keys(Keys),
 
     /// Makes an update for each app build in use, or says why the store is needed
     ///
@@ -449,7 +452,7 @@ pub enum Command {
     /// Shows daily and monthly phones, starts, bugs and memory by release
     #[command(after_help = "Example:
   drip counts main.drip")]
-    Counts(App),
+    Counts(Counts),
 
     /// Says what can stand at a place in a file
     ///
@@ -703,8 +706,8 @@ impl Rollout {
 #[derive(Args)]
 pub struct About {
     /// How soon people should have it
-    #[arg(long, default_value = "usual", hide_default_value = true)]
-    pub weight: HowSoon,
+    #[arg(long)]
+    pub weight: Option<HowSoon>,
     /// What is new, for people
     #[arg(long, value_name = "text", allow_hyphen_values = true)]
     pub note: Vec<String>,
@@ -745,6 +748,34 @@ pub struct Doing {
 }
 
 #[derive(Args)]
+pub struct Keys {
+    #[command(flatten)]
+    pub app: App,
+    /// Leave new keys without a passphrase (for build machines and tests)
+    #[arg(long, conflicts_with = "protect")]
+    pub no_passphrase: bool,
+    /// Put a passphrase on existing keys, or change the passphrase they have
+    #[arg(long)]
+    pub protect: bool,
+}
+
+/// External signing command override (never read from project files).
+#[derive(Args, Clone, Default)]
+pub struct SignCmd {
+    /// Command to sign with the first key (overrides `DRIP_SIGN_CMD` and `.keys/release.pem`)
+    #[arg(long, value_name = "command")]
+    pub sign_cmd: Option<String>,
+}
+
+#[derive(Args)]
+pub struct Counts {
+    #[command(flatten)]
+    pub app: App,
+    #[command(flatten)]
+    pub sign: SignCmd,
+}
+
+#[derive(Args)]
 pub struct Release {
     #[command(flatten)]
     pub app: AppAndManifest,
@@ -762,6 +793,31 @@ pub struct Release {
     /// Show line-by-line source differences (use with `--diff`)
     #[arg(long, requires = "diff")]
     pub full: bool,
+    /// Re-sign the current release with a new number and date without recompiling scripts
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "second",
+            "inside",
+            "diff",
+            "full",
+            "sign_second_cmd",
+            "weight",
+            "note",
+            "note_in",
+            "share",
+            "rule",
+            "at",
+            "steps",
+            "error"
+        ]
+    )]
+    pub refresh: bool,
+    #[command(flatten)]
+    pub sign: SignCmd,
+    /// Command to sign with the second key (overrides `DRIP_SIGN_SECOND_CMD` and a second key file)
+    #[arg(long, value_name = "command", conflicts_with = "second")]
+    pub sign_second_cmd: Option<String>,
     #[command(flatten)]
     pub rollout: Rollout,
     #[command(flatten)]
@@ -795,6 +851,8 @@ pub struct Preview {
     #[arg(long, value_names = ["language", "text"], num_args = 2, action = ArgAction::Append, allow_hyphen_values = true)]
     pub note_in: Vec<String>,
     #[command(flatten)]
+    pub sign: SignCmd,
+    #[command(flatten)]
     pub strict: Strict,
 }
 
@@ -811,6 +869,8 @@ pub struct Rollback {
     #[command(flatten)]
     pub doing: Doing,
     #[command(flatten)]
+    pub sign: SignCmd,
+    #[command(flatten)]
     pub about: About,
     /// Only there to say why it can't be. The help leaves these out.
     #[command(flatten)]
@@ -824,6 +884,8 @@ pub struct Sync {
     /// Also upload old modules that were pruned from the server
     #[arg(long)]
     pub restore: bool,
+    #[command(flatten)]
+    pub sign: SignCmd,
 }
 
 #[derive(Args)]
@@ -865,6 +927,8 @@ pub struct Channel {
     /// Don't ask
     #[arg(long)]
     pub yes: bool,
+    #[command(flatten)]
+    pub sign: SignCmd,
 }
 
 const ROLLOUT: [&str; 4] = ["share", "rule", "at", "steps"];
@@ -893,6 +957,8 @@ pub struct Switch {
     /// One object, for other programs
     #[arg(long)]
     pub json: bool,
+    #[command(flatten)]
+    pub sign: SignCmd,
 }
 
 /// `main.drip:12:7`
@@ -942,10 +1008,10 @@ impl Command {
             Command::Sync(it) => &it.app.app.file,
             Command::Built { app: it, .. } => &it.app.file,
             Command::Channel(it) => &it.app.file,
+            Command::Keys(it) => &it.app.file,
+            Command::Counts(it) => &it.app.file,
             Command::Run(app)
             | Command::Settings(app)
-            | Command::Keys(app)
-            | Command::Counts(app)
             | Command::Expand { app, .. }
             | Command::Texts { app, .. }
             | Command::Replay { app, .. }

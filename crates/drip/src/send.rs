@@ -6,7 +6,9 @@ use crate::others;
 use crate::release::{Kept, Result, at, one, read, write};
 use crate::server::Server;
 use drip_engine::release::{Key, List, Name, Rule, sha256};
-use drip_release::{BackTo, Keys, Listed, Slip, Went, called, went_by_air, when};
+use drip_release::{
+    BackTo, Keys, Listed, SignKey, SignKind, Slip, Went, called, went_by_air, when,
+};
 use drip_server::words::{moment, named, replaced_warning, shown_shares};
 use drip_server::{Book, Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +23,8 @@ pub struct Online {
     pub book: Option<Book>,
     /// The releases that are only here.
     unsent: Vec<u64>,
+    /// Reading this server itself needs a signature. Wait for "Send it?".
+    deferred: bool,
 }
 
 fn waiting(project: &Path) -> PathBuf {
@@ -34,6 +38,8 @@ pub fn begin(
     command: &str,
     send: bool,
     second: Option<&Path>,
+    use_second: bool,
+    keys: &Keys,
 ) -> Result<(Kept, Option<Online>)> {
     let Some(server) = Server::of(project, app)? else {
         if send {
@@ -45,8 +51,35 @@ pub fn begin(
         others::look(project, false)?;
         return Ok((Kept::read(&project.join("release"))?, None));
     };
-    let server = server.with(second);
     let last = Kept::read(&project.join("release"))?;
+    let server = server
+        .with(second, use_second)
+        .with_keys(keys.clone())
+        .with_known_first(last.last_key().map(|it| it.public.clone()));
+    // Never ask for a passphrase on read-only or local runs just to check the server when no login is present.
+    if !server.has_login() && (use_second || keys.first_needs_prompt() || keys.has_first_cmd()) {
+        if waiting(project).join("slip").exists() {
+            return Err(one(
+                "The last release was on its way to the server when something stopped, and nobody knows whether it arrived. Run `drip sync` or send with a login to find out"
+                    .into(),
+            ));
+        }
+        others::look(project, false)?;
+        if !send {
+            eprintln!(
+                "The server needs a signature to read its releases. Put a login in `.keys/login` to check without signing"
+            );
+        }
+        return Ok((
+            last,
+            Some(Online {
+                server,
+                book: None,
+                unsent: vec![],
+                deferred: true,
+            }),
+        ));
+    }
     let book = match server.book(last.last_key()) {
         Ok(book) => {
             others::look(project, true)?;
@@ -75,6 +108,7 @@ pub fn begin(
         server,
         book,
         unsent,
+        deferred: false,
     };
     Ok((kept, Some(online)))
 }
@@ -174,6 +208,59 @@ fn compare(server: &Server, book: Option<&Book>, kept: &Kept, command: &str) -> 
 }
 
 impl Online {
+    /// Check the authenticated history before signing any list. A login lets
+    /// us do this before the question, without touching either private key.
+    pub fn confirmed(&mut self, kept: &Kept, command: &str, refresh: Option<u64>) -> Result<()> {
+        if self.deferred {
+            let book = self.server.book(kept.last_key())?;
+            if book.is_none() {
+                return Err(one("Adding an app needs a login in `.keys/login`".into()));
+            }
+            self.unsent = compare(&self.server, book.as_ref(), kept, command)?;
+            self.book = book;
+            self.deferred = false;
+        }
+        if let Some(of) = refresh {
+            self.check_refresh(of)?;
+        }
+        Ok(())
+    }
+
+    /// A refresh may only reach channels that already have the release.
+    pub fn check_refresh(&self, of: u64) -> Result<()> {
+        let Some(book) = &self.book else {
+            return Err(one(
+                "No release was sent to this server yet, so there is nothing to refresh".into(),
+            ));
+        };
+        if let Some(why) = book.state.refresh_blocked() {
+            return Err(one(why));
+        }
+        if self.has_unsent() {
+            return Err(one(
+                "Send the releases made here before refreshing them".into()
+            ));
+        }
+        if book
+            .state
+            .lands_in(&Slip {
+                refresh_of: Some(of),
+                ..Slip::default()
+            })
+            .is_empty()
+        {
+            return Err(one(format!(
+                "No channel has release {of} for all phones, so there is nothing to refresh"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether the history still needs an authenticated read.
+    pub fn deferred(&self) -> bool {
+        self.deferred
+    }
+
     /// Resolves `--share`, `--for`, `--steps` and `--at` on `drip release --send`, inheriting omitted fields from app defaults.
     pub fn resolve_rollout(
         &self,
@@ -236,12 +323,17 @@ impl Online {
     /// Says where a new release goes and to whom, before anybody is asked. Without a number nothing is new here.
     pub fn will(
         &self,
-        new: Option<(u64, Option<BackTo>, bool)>,
+        new: Option<(u64, Option<BackTo>, Option<u64>, bool)>,
         rollout: Option<&Rollout>,
     ) -> Result<String> {
         let mut out = String::new();
         let address = &self.server.address;
-        if self.book.is_none() {
+        if self.deferred && rollout.is_none() {
+            return Ok(format!(
+                "After confirmation, check the releases on {address} and send there with its channel settings. A login in `.keys/login` lets you see them first.\n"
+            ));
+        }
+        if self.book.is_none() && !self.deferred {
             if !self.server.has_login() {
                 return Err(one(format!(
                     "{address} doesn't know this app yet, and adding it needs a login\n  \
@@ -267,7 +359,7 @@ impl Online {
                 all.join(", ")
             );
         }
-        let Some((number, back_to, air)) = new else {
+        let Some((number, back_to, refresh_of, air)) = new else {
             return Ok(out);
         };
         if !air {
@@ -279,6 +371,7 @@ impl Online {
         let slip = Slip {
             number,
             back_to,
+            refresh_of,
             ..Slip::default()
         };
         let (channels, resolved) = match &self.book {
@@ -339,7 +432,7 @@ impl Online {
     }
 
     pub fn has_unsent(&self) -> bool {
-        !self.unsent.is_empty()
+        self.deferred || !self.unsent.is_empty()
     }
 
     /// Sends what is missing there, and then the release that waits, if there is one. `second` is the file of the second key when this
@@ -350,27 +443,30 @@ impl Online {
         kept: &Kept,
         key: &Key,
         second: Option<&Path>,
+        use_second: bool,
         rollout: Option<&Rollout>,
     ) -> Result<String> {
-        self.send_inner(project, kept, key, second, rollout, None)
+        self.send_inner(project, kept, key, second, use_second, rollout, None)
     }
 
     /// Sends what is missing there, and then the preview release that waits, creating or extending
     /// its preview channel for `ttl` seconds atomically.
     pub fn send_preview(&self, project: &Path, kept: &Kept, key: &Key, ttl: u64) -> Result<String> {
-        self.send_inner(project, kept, key, None, None, Some(ttl))
+        self.send_inner(project, kept, key, None, false, None, Some(ttl))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn send_inner(
         &self,
         project: &Path,
         kept: &Kept,
         key: &Key,
         second: Option<&Path>,
+        use_second: bool,
         rollout: Option<&Rollout>,
         preview_ttl: Option<u64>,
     ) -> Result<String> {
-        let keys = Keys::new(project);
+        let keys = self.server.keys();
         let by = name_of(project);
         let mut state: Option<&State> = self.book.as_ref().map(|it| &it.state);
         if state.is_none() {
@@ -380,14 +476,32 @@ impl Online {
             .take()
             .and_then(|it| it.slips.last_key_value())
             .map(|it| it.1.0);
-        let parcel = |from: &Kept, number: u64, after: Option<Name>, second: Option<&Path>| {
-            let (slip, parts) = parcel(from, kept, number, &keys, after, &by)?;
-            let signed = keys.signed(second, slip.encode().as_bytes()).map_err(one)?;
+        let parcel = |from: &Kept,
+                      number: u64,
+                      after: Option<Name>,
+                      second_file: Option<&Path>,
+                      with_second: bool| {
+            let (slip, parts) = parcel(from, kept, number, keys, after, &by)?;
+            let (sign_key, expected) = if with_second {
+                (SignKey::Second, keys.second_public().map_err(one)?)
+            } else {
+                (SignKey::First, key.public.clone())
+            };
+            let signed = keys
+                .signed_for(
+                    SignKind::Slip,
+                    &slip.app,
+                    sign_key,
+                    second_file,
+                    &expected,
+                    slip.encode().as_bytes(),
+                )
+                .map_err(one)?;
             Ok::<_, Vec<String>>((slip, parts, signed))
         };
         let mut said = String::new();
         for &number in &self.unsent {
-            let (slip, parts, signed) = parcel(kept, number, after, None)?;
+            let (slip, parts, signed) = parcel(kept, number, after, None, false)?;
             said += &self.server.send(&parts, &signed, None)?;
             said += &format!("Sent release {number}, version {}\n", slip.version);
             after = Some(sha256(&signed));
@@ -399,11 +513,19 @@ impl Online {
         let new = Kept::read(&waiting)?;
         let number = new.sent.first().map_or(0, |it| it.number);
         // Who is new there came with this key already.
-        let second = second.filter(|_| {
-            let known = self.book.as_ref().map(|it| it.state.key.turn);
-            known.is_some_and(|it| it < key.turn)
-        });
-        let (slip, parts, signed) = parcel(&new, number, after, second)?;
+        let rotate_on_server = use_second
+            && self
+                .book
+                .as_ref()
+                .map(|it| it.state.key.turn)
+                .is_some_and(|it| it < key.turn);
+        let (slip, parts, signed) = parcel(
+            &new,
+            number,
+            after,
+            second.filter(|_| rotate_on_server),
+            rotate_on_server,
+        )?;
         write(&waiting.join("slip"), &signed)?;
         let sent = match preview_ttl {
             Some(ttl) => self.server.send_preview(&parts, &signed, ttl),
@@ -485,7 +607,17 @@ fn parcel(
             && went_by_air(&all.builds, &all.sent, &all.history, list)
         {
             // Only the newest signed list of each build is kept here. The bytes that are signed are the same, so this one is as good.
-            signed = Some(keys.signed(None, &bytes).map_err(one)?);
+            signed = Some(
+                keys.signed_for(
+                    SignKind::List,
+                    &list.app,
+                    SignKey::First,
+                    None,
+                    &list.key.public,
+                    &bytes,
+                )
+                .map_err(one)?,
+            );
         }
         let inside = build.is_some_and(|it| it.app.list.made_for == list.made_for);
         if inside {
@@ -554,6 +686,7 @@ fn parcel(
         after,
         back_to: from.history.back_to(number),
         preview: from.history.preview_of(number).map(Into::into),
+        refresh_of: from.history.refresh_of(number),
         lists,
         build,
     };

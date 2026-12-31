@@ -161,7 +161,7 @@ impl Running {
             number = list.number;
             made_for = list.made_for;
             air_assets = list.air_assets;
-            if !list.to_app {
+            if !list.to_app && (list.files.is_empty() || !files.is_empty()) {
                 modules = files;
             }
         }

@@ -1482,6 +1482,7 @@ fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
             after: st.slips.last_key_value().map(|it| it.1.0),
             back_to: Some(BackTo::App),
             preview: None,
+            refresh_of: None,
             lists: vec![Listed {
                 list: name,
                 went: Went::Air(signed_name),

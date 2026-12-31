@@ -32,8 +32,9 @@ use drip_engine::release::{
     list_path, packed_file_path, sha256,
 };
 use drip_release::{
-    About, BackTo, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, class_in,
-    covers, gone, holds, line_for, lost, plan, runs, stays, swapped, version,
+    About, BackTo, Build, History, Keys, Made, Manifest, Release, Sent, Signed, SignerConfig, Way,
+    class_in, covers, gone, holds, line_for, lost, plan, refresh, runs, stays, swapped, version,
+    when,
 };
 use std::cell::RefCell;
 use std::collections::btree_map::Entry;
@@ -50,8 +51,14 @@ const FOR_NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 pub type Result<T, E = Vec<String>> = std::result::Result<T, E>;
 
-pub fn keys(file: &str) -> bool {
-    say(Keys::new(&folder_of(file)).make_missing().map_err(one))
+pub fn keys(it: cli::Keys) -> bool {
+    let keys = Keys::new(&folder_of(&it.app.file));
+    let done = if it.protect {
+        keys.protect()
+    } else {
+        keys.make_missing(!it.no_passphrase)
+    };
+    say(done.map_err(one))
 }
 
 /// What `drip release` and `drip rollback` are asked for besides the app.
@@ -71,12 +78,16 @@ pub struct Asked {
     pub full: bool,
     /// Only for `drip release --send`, instead of what the channel usually does.
     pub rollout: Rollout,
+    /// Optional `--sign-cmd` override (never from project files).
+    pub sign_cmd: Option<String>,
+    /// Optional `--sign-second-cmd` override (never from project files).
+    pub sign_second_cmd: Option<String>,
 }
 
 impl Asked {
     pub fn new(doing: &cli::Doing, about: cli::About, rollout: Rollout) -> Result<Asked> {
         let mut all = About {
-            weight: about.weight.into(),
+            weight: about.weight.map_or(Default::default(), Into::into),
             ..About::default()
         };
         let own = about.note.into_iter().map(|it| (ORIGINAL.to_string(), it));
@@ -98,24 +109,36 @@ impl Asked {
             diff: false,
             full: false,
             rollout,
+            sign_cmd: None,
+            sign_second_cmd: None,
         })
     }
 }
 
 pub fn command(it: cli::Release) -> bool {
     let (file, manifest) = (it.app.app.file, it.app.manifest);
-    let standalone_diff =
-        it.diff && !it.doing.send && !it.doing.yes && !it.inside && it.second.is_none();
+    let standalone_diff = it.diff
+        && !it.doing.send
+        && !it.doing.yes
+        && !it.inside
+        && it.second.is_none()
+        && it.sign_second_cmd.is_none();
     let made = Asked::new(&it.doing, it.about, it.rollout).and_then(|asked| {
         let asked = Asked {
             deny_missing: it.strict.on(),
             inside: it.inside,
             diff: it.diff,
             full: it.full,
+            sign_cmd: it.sign.sign_cmd,
+            sign_second_cmd: it.sign_second_cmd,
             ..asked
         };
-        let second = it.second.as_deref();
-        make(&file, Path::new(&manifest), second, &asked)
+        if it.refresh {
+            make_refresh(&file, Path::new(&manifest), &asked)
+        } else {
+            let second = it.second.as_deref();
+            make(&file, Path::new(&manifest), second, &asked)
+        }
     });
     let good = say(made);
     if good && !it.doing.tries && !standalone_diff {
@@ -211,43 +234,67 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
     let project = &app.folder;
+    let signer = SignerConfig::from_cli(asked.sign_cmd.clone(), asked.sign_second_cmd.clone())
+        .map_err(one)?;
+    let keys = Keys::new(project).with_signer(signer);
+    let local_kept = Kept::read(&project.join("release"))?;
+    let use_second = second.is_some()
+        || keys.has_explicit_second_cmd()
+        || (keys.has_second_cmd()
+            && local_kept.last_key().is_some_and(|last| {
+                keys.first_public_without_prompt()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|public| public != last.public)
+            }));
     let command = format!("{file} {}", manifest_path.display());
-    let (kept, online) = if asked.diff && !asked.send {
+    let (kept, mut online) = if asked.diff && !asked.send {
         // `--diff` without `--send` is local and needs no server or git fetch.
-        (Kept::read(&project.join("release"))?, None)
+        (local_kept, None)
     } else {
-        send::begin(project, &manifest.app, &command, asked.send, second)?
+        send::begin(
+            project,
+            &manifest.app,
+            &command,
+            asked.send,
+            second,
+            use_second,
+            &keys,
+        )?
     };
-    let send = online.as_ref().filter(|_| asked.send);
+    let has_server = online.is_some();
+    let mut send = online.as_mut().filter(|_| asked.send);
     let (env_report, env_diff) = check_env_changes(&kept, &env_entries)?;
 
-    let keys = Keys::new(project);
     let no_key = no_key(file);
-    let has_key = keys.has_first();
+    let has_key = keys.can_sign_first();
     // Only the first store build has no earlier phones to sign for. Sending its slip still needs the private key.
     let key = if !has_key
         && !asked.send
-        && second.is_none()
+        && !use_second
         && kept.builds.is_empty()
         && kept.sent.is_empty()
         && let Some(public) = keys.build_public().map_err(one)?
     {
         Key { turn: 0, public }
-    } else if asked.inside && !has_key && second.is_none() && kept.last_key().is_some() {
+    } else if asked.inside && !has_key && !use_second && kept.last_key().is_some() {
         // Refreshing `release/app` from an already-signed release needs no private key.
         kept.key_for(&keys, file, false, true)?
     } else {
-        kept.key_for(&keys, file, second.is_some(), read_only)?
+        kept.key_for(&keys, file, use_second, read_only)?
     };
     let now = scripts.build(&manifest, key)?;
     let warnings = scripts.permissions(&now.list, &manifest)?;
 
-    // One that went back has nothing that an older one hasn't, and its number would make old names look newer than they are.
-    let old = || {
-        let inside = kept.builds.iter().map(|build| &build.app.list);
-        let sent = kept.sent.iter();
-        inside.chain(sent.filter(|it| !kept.history.went_back(it.number)))
-    };
+    // One that went back or refreshed has nothing that an older one hasn't, and its number would make old names look newer than they are.
+    let old =
+        || {
+            let inside = kept.builds.iter().map(|build| &build.app.list);
+            let sent = kept.sent.iter();
+            inside.chain(sent.filter(|it| {
+                !kept.history.went_back(it.number) && !kept.history.is_refresh(it.number)
+            }))
+        };
     let mut in_source = List::default();
     let all_saved = saved(&typed);
     add_saved(&mut in_source, &typed, &all_saved);
@@ -312,7 +359,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     });
     let air: Vec<&Release> = air.collect();
     let is_new = !air.is_empty() || plan.store.is_some();
-    let rollout = match send {
+    let rollout = match send.as_deref() {
         Some(online) if has_rollout => {
             if air.is_empty() {
                 return Err(one(
@@ -330,9 +377,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         }
         _ => None,
     };
-    if let Some(online) = send {
+    if let Some(online) = send.as_deref() {
         said += &online.will(
-            is_new.then_some((plan.number, None, !air.is_empty())),
+            is_new.then_some((plan.number, None, None, !air.is_empty())),
             rollout.as_ref(),
         )?;
     }
@@ -368,7 +415,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         return Err(one(no_key));
     }
     let mut to = kept.folder.clone();
-    if let Some(online) = send {
+    if let Some(online) = send.as_deref_mut() {
         if !is_new && !online.has_unsent() {
             if asked.inside {
                 said += &refresh_inside(&kept, &to, None, &plan.version, &keys)?;
@@ -380,8 +427,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         if !asked.yes {
             ask("Send it?")?;
         }
-        if is_new {
-            to = make_waiting(project)?;
+        online.confirmed(&kept, &command, None)?;
+        if !is_new && !online.has_unsent() {
+            return Ok(said);
         }
     } else if is_new && !asked.yes {
         paint::out(said.trim_end());
@@ -392,20 +440,20 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         said += &refresh_inside(&kept, &to, None, &plan.version, &keys)?;
         return Ok(said);
     }
-    let signed = match second {
-        Some(second) => plan.sign_new_key(&keys, second, &kept.builds),
-        None => plan.sign(&keys, &kept.builds),
+    let signed = if use_second {
+        plan.sign_new_key(&keys, second, &kept.builds)
+    } else {
+        plan.sign(&keys, &kept.builds)
     };
     let signed = signed.map_err(one)?;
+    if send.is_some() && is_new {
+        to = make_waiting(project)?;
+    }
 
     // What was sent is noted last. If this stops before, the same release is made again.
     let turn = now.list.key.turn;
     // With a new key, every phone that still has an older one has to find it.
-    let turns = if second.is_some() {
-        0..turn
-    } else {
-        turn..turn + 1
-    };
+    let turns = if use_second { 0..turn } else { turn..turn + 1 };
     let serves = serve(&to, &air, &signed, turns)?;
     if send.is_none() {
         said += &serves;
@@ -446,6 +494,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             version: plan.version.clone(),
             back_to: None,
             preview: None,
+            refresh_of: None,
         };
         let lines = scripts.lines.borrow();
         note(&to, &sent, &releases, |release| {
@@ -471,9 +520,16 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     }
     match send {
         Some(online) => {
-            said += &online.send(project, &kept, &now.list.key, second, rollout.as_ref())?
+            said += &online.send(
+                project,
+                &kept,
+                &now.list.key,
+                second,
+                use_second,
+                rollout.as_ref(),
+            )?
         }
-        None if online.is_some() && is_new => {
+        None if has_server && is_new => {
             said += "It isn't on the server. `drip release .. --send` sends it\n";
         }
         None => {}
@@ -483,6 +539,145 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         &kept,
         releases.iter().map(|it| (&it.list, None)),
     );
+    Ok(said)
+}
+
+/// `drip release --refresh`: re-signs the current release of each build group with the next
+/// release number and a fresh date, without recompiling scripts.
+fn make_refresh(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
+    let project = &folder_of(file);
+    let manifest = Manifest::read(&read(manifest_path)?);
+    let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
+    let signer = SignerConfig::from_cli(asked.sign_cmd.clone(), None).map_err(one)?;
+    let keys = Keys::new(project).with_signer(signer);
+    let command = format!("{file} {}", manifest_path.display());
+    let (kept, mut online) = send::begin(
+        project,
+        &manifest.app,
+        &command,
+        asked.send,
+        None,
+        false,
+        &keys,
+    )?;
+    let last = kept.history.last().ok_or_else(|| {
+        one("Nothing was released here yet, so there is nothing to refresh".into())
+    })?;
+    match &online {
+        Some(online) if !online.deferred() => online.check_refresh(kept.history.code_of(last))?,
+        _ if !asked.send && !asked.tries && Server::is_named(project) => {
+            return Err(one("Can't check for a rollout. Use `--send` or put a login in `.keys/login` and try again".into()));
+        }
+        _ => {}
+    }
+    if let Some(other) = kept.sent.iter().find(|it| it.app != manifest.app) {
+        return Err(one(format!(
+            "{} is for {}, and the releases here are for {}",
+            manifest_path.display(),
+            manifest.app,
+            other.app
+        )));
+    }
+    let key = kept.key_for(&keys, file, false, asked.tries)?;
+    let made_at = self::now();
+    let module = |name| {
+        kept.module(name).ok_or_else(|| {
+            let path = file_path(name);
+            let folder = project.join("release");
+            format!(
+                "A module isn't here: {}\n  Fix: copy it from the web server, where it's `{path}`, or run `drip sync`",
+                folder.join("server").join(&path).display()
+            )
+        })
+    };
+    let refreshed = refresh(
+        &kept.builds,
+        &key,
+        &kept.sent,
+        &kept.history,
+        made_at,
+        module,
+    )?;
+    let air: Vec<&Release> = refreshed
+        .plan
+        .groups
+        .iter()
+        .filter_map(|group| match &group.way {
+            Way::Air(release) => Some(&**release),
+            _ => None,
+        })
+        .collect();
+    if air.is_empty() {
+        return Err(one("No app build has a release to refresh".into()));
+    }
+    let has_server = online.is_some();
+    let mut send = online.as_mut().filter(|_| asked.send);
+    let mut said = format!(
+        "Release {}, version {}, refreshes release {} (version {}) with date {}\n{}",
+        refreshed.plan.number,
+        refreshed.plan.version,
+        refreshed.of,
+        kept.history.version(refreshed.of),
+        when(made_at),
+        refreshed.plan
+    );
+    if let Some(online) = send.as_deref() {
+        said += &online.will(
+            Some((refreshed.plan.number, None, Some(refreshed.of), true)),
+            None,
+        )?;
+    }
+    if asked.tries {
+        said += "This was only a try: nothing is signed or written\n";
+        if !keys.can_sign_first() {
+            said += &no_key(file);
+        }
+        return Ok(said);
+    }
+    if !keys.can_sign_first() {
+        return Err(one(no_key(file)));
+    }
+    paint::out(said.trim_end());
+    said.clear();
+    if !asked.yes {
+        if send.is_some() {
+            ask("Send it?")?;
+        } else {
+            ask(&format!(
+                "Sign and write release {}?",
+                refreshed.plan.number
+            ))?;
+        }
+    }
+    if let Some(online) = send.as_deref_mut() {
+        online.confirmed(&kept, &command, Some(refreshed.of))?;
+    }
+    let signed = refreshed.plan.sign(&keys, &kept.builds).map_err(one)?;
+    let to = match send.as_deref() {
+        Some(_) => make_waiting(project)?,
+        None => kept.folder.clone(),
+    };
+    let serves = serve(&to, &air, &signed, key.turn..key.turn + 1)?;
+    if send.is_none() {
+        said += &serves;
+    }
+    let sent = Sent {
+        version: refreshed.plan.version.clone(),
+        back_to: None,
+        preview: None,
+        refresh_of: Some(refreshed.of),
+    };
+    note(&to, &sent, &air, |release| {
+        let source = refreshed.sources.get(&release.list.made_for)?;
+        fs::read(kept.lines_of(source)).ok()
+    })?;
+    match send {
+        Some(online) => said += &online.send(project, &kept, &key, None, false, None)?,
+        None if has_server => {
+            said += "It isn't on the server. `drip release .. --send` sends it\n";
+        }
+        None => {}
+    }
     Ok(said)
 }
 
@@ -1657,8 +1852,19 @@ impl Kept {
 
     /// The key that signs, with its turn. For a try without one it's as if it was still that of the last release.
     pub fn key_for(&self, keys: &Keys, file: &str, second: bool, tries: bool) -> Result<Key> {
-        if keys.has_first() {
-            return self.key(keys.first_public().map_err(one)?, second);
+        if !tries && !keys.can_sign_first() {
+            return Err(one(no_key(file)));
+        }
+        if let Some(public) = keys.first_public_without_prompt().map_err(one)? {
+            return self.key(public, second);
+        }
+        if keys.can_sign_first() {
+            if !second && let Some(last) = self.last_key() {
+                return Ok(last.clone());
+            }
+            if !tries {
+                return self.key(keys.first_public().map_err(one)?, second);
+            }
         }
         if !tries {
             return Err(one(no_key(file)));
@@ -1777,13 +1983,21 @@ pub fn note(
     releases: &[&Release],
     lines: impl Fn(&Release) -> Option<Vec<u8>>,
 ) -> Result<()> {
-    debug_assert!(!(sent.back_to.is_some() && sent.preview.is_some()));
+    debug_assert!(
+        usize::from(sent.back_to.is_some())
+            + usize::from(sent.preview.is_some())
+            + usize::from(sent.refresh_of.is_some())
+            <= 1
+    );
     let mut text = format!("version {}\n", sent.version);
     if let Some(back) = sent.back_to {
         text += &format!("back to {back}\n");
     }
     if let Some(slug) = &sent.preview {
         text += &format!("preview {slug}\n");
+    }
+    if let Some(of) = sent.refresh_of {
+        text += &format!("refresh of {of}\n");
     }
     // The lists come last, so that none is there without the rest.
     for release in releases {
@@ -1834,6 +2048,7 @@ fn read_note(folder: &Path, number: u64) -> Result<Sent> {
         version: format!("release {number}"),
         back_to: None,
         preview: None,
+        refresh_of: None,
     };
     if !path.exists() {
         return Ok(sent);
@@ -1845,6 +2060,12 @@ fn read_note(folder: &Path, number: u64) -> Result<Sent> {
             sent.back_to = Some(to);
         } else if let Some(slug) = line.strip_prefix("preview ").filter(|it| is_slug(it)) {
             sent.preview = Some(slug.into());
+        } else if let Some(of) = line
+            .strip_prefix("refresh of ")
+            .and_then(|it| it.parse::<u64>().ok())
+            .filter(|&it| it > 0 && it < number && sent.refresh_of.is_none())
+        {
+            sent.refresh_of = Some(of);
         } else {
             return Err(one(format!(
                 "{}: `{line}` isn't what `drip release` wrote",
@@ -1852,9 +2073,12 @@ fn read_note(folder: &Path, number: u64) -> Result<Sent> {
             )));
         }
     }
-    if sent.back_to.is_some() && sent.preview.is_some() {
+    let kinds = usize::from(sent.back_to.is_some())
+        + usize::from(sent.preview.is_some())
+        + usize::from(sent.refresh_of.is_some());
+    if kinds > 1 {
         return Err(one(format!(
-            "{}: a release can't have both `back to` and `preview`",
+            "{}: a release can only have one of `back to`, `preview`, or `refresh of`",
             path.display()
         )));
     }
@@ -1942,7 +2166,10 @@ struct EnvSnapshot {
 fn read_prev_env(kept: &Kept) -> Result<Option<EnvSnapshot>> {
     let mut prev: Option<u64> = None;
     for list in &kept.sent {
-        if kept.history.went_back(list.number) || kept.history.is_preview(list.number) {
+        if kept.history.went_back(list.number)
+            || kept.history.is_preview(list.number)
+            || kept.history.is_refresh(list.number)
+        {
             continue;
         }
         let path = kept.folder.join(format!("sent/{}.env", list.number));

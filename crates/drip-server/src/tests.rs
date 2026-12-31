@@ -1004,7 +1004,7 @@ struct Real {
 fn real(name: &str, change: impl FnOnce(&mut Settings)) -> Real {
     let temp = Temp::new(name);
     let keys = Keys::new(&temp.0);
-    keys.make().unwrap();
+    keys.make_unprotected().unwrap();
     let signs = Keys::new(&temp.0);
     let dev = Developer {
         sign: Box::new(move |it| signs.signed(None, it).unwrap()),
@@ -2569,6 +2569,7 @@ impl Developer {
             after: state.slips.last_key_value().map(|it| it.1.0),
             back_to: None,
             preview: Some(slug.into()),
+            refresh_of: None,
             lists: vec![Listed {
                 list: name,
                 went: Went::Air(signed_name),

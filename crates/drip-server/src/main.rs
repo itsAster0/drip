@@ -397,7 +397,7 @@ mod tests {
         drip_server::new(&home).unwrap();
         let keys_dir = home.join("keys");
         let keys = Keys::new(&keys_dir);
-        keys.make().unwrap();
+        keys.make_unprotected().unwrap();
         let first_pub = keys.first_public().unwrap();
         let second_pub = keys.second_public().unwrap();
 

@@ -45,7 +45,7 @@ fn run(a: &cli::Switch) -> Result<String> {
     };
     let project = &folder_of(&a.app.file);
     let kept = Kept::read(&project.join("release"))?;
-    let (server, book) = channel::online(project, &kept)?
+    let (server, book) = channel::online_with(project, &kept, a.sign.sign_cmd.clone())?
         .ok_or_else(|| one("No server is named. Set `server` in release/settings".into()))?;
     let state = &book.state;
     let switches = &state.switches;

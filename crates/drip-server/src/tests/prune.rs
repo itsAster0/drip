@@ -1193,6 +1193,7 @@ fn prune_handles_back_to_app_without_consuming_keep_slot_and_keeps_build_inside(
         after: state(&keeper).slips.last_key_value().map(|it| it.1.0),
         back_to: Some(BackTo::App),
         preview: None,
+        refresh_of: None,
         lists: vec![Listed {
             list: to_app_name,
             went: Went::Air(to_app_signed_name),

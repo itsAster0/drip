@@ -28,7 +28,7 @@ impl Sweep {
             "main.drip",
             "screen Home() { text(\"v1\") }\nfn main() { open(Home()) }\n",
         );
-        assert!(s.drip(&["keys", "main.drip"]).0);
+        assert!(s.drip(&["keys", "main.drip", "--no-passphrase"]).0);
         s
     }
 

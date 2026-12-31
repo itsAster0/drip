@@ -225,7 +225,7 @@ fn a_release_needs_every_plugin_on_every_target() {
     let project = Project::new("release");
     project.camera("  targets: android-arm64\n");
     project.write("app.drip", SCANS);
-    project.good(&["keys", "app.drip"]);
+    project.good(&["keys", "app.drip", "--no-passphrase"]);
     let why = "The plugin `camera` doesn't run on `android-x86`, and a release is for all targets of the app\n  \
                Fix: write `targets` in app.drip without `android-x86`, or take the plugin out\n";
     assert_eq!(project.wrong(&RELEASE), why);
@@ -247,7 +247,7 @@ fn one_release_is_for_all_targets() {
     let project = Project::new("one");
     project.camera("");
     project.write("app.drip", SCANS);
-    project.good(&["keys", "app.drip"]);
+    project.good(&["keys", "app.drip", "--no-passphrase"]);
     project.good(&RELEASE);
     project.libraries();
     project.good(

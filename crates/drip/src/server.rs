@@ -3,7 +3,7 @@
 
 use crate::release::{Result, one};
 use drip_engine::release::{Key, Name, Verify, sha256};
-use drip_release::{Keys, permission, signed_by, verify};
+use drip_release::{Keys, SignKey, SignKind, SignerConfig, permission, signed_by, verify};
 use drip_server::curl::{Aside, basics, curl, is_address};
 use drip_server::{
     Book, Change, Part, Rollout, encode_release_preview, encode_release_with, hex, new_app,
@@ -36,10 +36,15 @@ pub struct Server {
     pub address: String,
     app: String,
     project: PathBuf,
+    keys: Keys,
     /// How many seconds one request may take.
     wait: u64,
     /// The file of the second key, when the first one is so new that the server doesn't know it.
     second: Option<PathBuf>,
+    /// Whether the second key signs permissions (either from a file or `--sign-second-cmd`).
+    use_second: bool,
+    /// The first public key phones already have, if known from `release/sent`.
+    known_first: Option<Vec<u8>>,
     /// The last permission, with its end.
     permission: RefCell<Option<(u64, String)>>,
 }
@@ -71,12 +76,16 @@ impl Server {
                 _ => return Err(wrong(format!("There is no setting `{line}`"))),
             }
         }
+        let signer = SignerConfig::from_env().map_err(one)?;
         Ok(address.map(|address| Server {
             address,
             app: app.into(),
             project: project.into(),
+            keys: Keys::new(project).with_signer(signer),
             wait,
             second: None,
+            use_second: false,
+            known_first: None,
             permission: RefCell::default(),
         }))
     }
@@ -86,15 +95,27 @@ impl Server {
         Server::of(project, "").is_ok_and(|it| it.is_some())
     }
 
-    pub fn with(self, second: Option<&Path>) -> Server {
+    pub fn with(self, second: Option<&Path>, use_second: bool) -> Server {
         Server {
             second: second.map(Path::to_path_buf),
+            use_second,
             ..self
         }
     }
 
-    fn keys(&self) -> Keys {
-        Keys::new(&self.project)
+    pub fn with_keys(self, keys: Keys) -> Server {
+        Server { keys, ..self }
+    }
+
+    pub fn with_known_first(self, known_first: Option<Vec<u8>>) -> Server {
+        Server {
+            known_first,
+            ..self
+        }
+    }
+
+    pub(crate) fn keys(&self) -> &Keys {
+        &self.keys
     }
 
     /// The login of whoever may change channels. It lies where the keys do, and never in git.
@@ -120,14 +141,18 @@ impl Server {
         Ok(format!("Drip-Login {login}"))
     }
 
-    /// The key of the app is enough to see its releases, and to send parts of one.
+    /// The login or the key of the app is enough to see its releases, and to send parts of one.
+    /// Prefers `.keys/login` / `DRIP_LOGIN` when present so signing keys are asked as rarely as possible.
     fn as_developer(&self) -> Result<String, No> {
+        if self.has_login() {
+            return self.as_owner();
+        }
         let keys = self.keys();
-        if !keys.has_first() {
-            return self.as_owner().map_err(|_| No {
+        if !self.use_second && !keys.can_sign_first() {
+            return Err(No {
                 status: None,
                 why: format!(
-                    "Neither the key of the app nor a login is here, so {} says nothing\n  Fix: get `.keys/release.pem` from whoever has it",
+                    "Neither the key of the app nor a login is here, so {} says nothing\n  Fix: get `.keys/release.pem` from whoever has it, or set `DRIP_SIGN_CMD`",
                     self.address
                 ),
             });
@@ -141,7 +166,29 @@ impl Server {
         }
         let until = now + PERMITTED;
         let text = permission(&self.app, until);
-        let signed = keys.signed(self.second.as_deref(), text.as_bytes());
+        let (sign_key, expected) = if self.use_second {
+            (
+                SignKey::Second,
+                keys.second_public()
+                    .map_err(|why| No { status: None, why })?,
+            )
+        } else {
+            let public = match &self.known_first {
+                Some(public) => public.clone(),
+                None => keys
+                    .first_public()
+                    .map_err(|why| No { status: None, why })?,
+            };
+            (SignKey::First, public)
+        };
+        let signed = keys.signed_for(
+            SignKind::Permission,
+            &self.app,
+            sign_key,
+            self.second.as_deref(),
+            &expected,
+            text.as_bytes(),
+        );
         let signed = signed.map_err(|why| No { status: None, why })?;
         // The length of the signature comes first.
         let given = format!(
@@ -210,7 +257,9 @@ impl Server {
         );
         let bytes = match asked {
             Err(no) if no.status == Some(404) => return Ok(None),
-            Err(mut no) if no.status == Some(401) && self.keys().has_first() => {
+            Err(mut no)
+                if no.status == Some(401) && !self.has_login() && self.keys().can_sign_first() =>
+            {
                 no.why += "\n  Fix: when somebody made a new first key, get `.keys/release.pem` from them. When it was you, give the file of the second key: `drip release app.drip AndroidManifest.xml second.pem --send`";
                 return Err(no);
             }
@@ -236,8 +285,8 @@ impl Server {
         };
         let keys = self.keys();
         let mut firsts: Vec<Vec<u8>> = own.map(|it| it.public.clone()).into_iter().collect();
-        if keys.has_first() {
-            firsts.push(keys.first_public().map_err(wrong)?);
+        if let Some(public) = keys.first_public_without_prompt().map_err(wrong)? {
+            firsts.push(public);
         }
         let second = keys.second_public().unwrap_or_default();
         let verify: Box<Verify> = Box::new(verify);

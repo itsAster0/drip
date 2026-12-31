@@ -7,7 +7,7 @@ use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
 use crate::server::Server;
 use drip_engine::release::Rule;
-use drip_release::{History, when};
+use drip_release::{History, Keys, SignerConfig, when};
 use drip_server::words::{
     behind_warning, guarded, has_in, moment, new_ones, room, stopped, told, will_in,
 };
@@ -24,21 +24,21 @@ pub fn command(asked: &cli::Channel) -> bool {
     say(channel(asked))
 }
 
-pub fn counts(file: &str) -> Result<String> {
-    let (server, _) = connected(file)?;
+pub fn counts(asked: cli::Counts) -> Result<String> {
+    let (server, _) = connected(&asked.app.file, asked.sign.sign_cmd)?;
     server.counts()
 }
 
-fn connected(file: &str) -> Result<(Server, Book)> {
+fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book)> {
     let project = &folder_of(file);
     let kept = Kept::read(&project.join("release"))?;
-    online(project, &kept)?.ok_or_else(|| {
+    online_with(project, &kept, sign_cmd)?.ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })
 }
 
 fn channel(asked: &cli::Channel) -> Result<String> {
-    let (server, book) = connected(&asked.app.file)?;
+    let (server, book) = connected(&asked.app.file, asked.sign.sign_cmd.clone())?;
     let state = &book.state;
     let (zone, zone_note) = LocalZone::system_or_utc();
     let Rollout {
@@ -209,6 +209,14 @@ fn channel(asked: &cli::Channel) -> Result<String> {
 
 /// The server of a project, with what it knows. The app is that of the releases here.
 pub(crate) fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book)>> {
+    online_with(project, kept, None)
+}
+
+pub(crate) fn online_with(
+    project: &Path,
+    kept: &Kept,
+    sign_cmd: Option<String>,
+) -> Result<Option<(Server, Book)>> {
     let builds = kept.builds.iter().map(|it| &it.app.list);
     let mut all = builds.chain(&kept.sent);
     let app = all.next().map(|it| it.app.clone());
@@ -221,6 +229,10 @@ pub(crate) fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book
     let Some(server) = Server::of(project, &app)? else {
         return Ok(None);
     };
+    let signer = SignerConfig::from_cli(sign_cmd, None).map_err(one)?;
+    let server = server
+        .with_keys(Keys::new(project).with_signer(signer))
+        .with_known_first(kept.last_key().map(|it| it.public.clone()));
     let book = server.book(kept.last_key())?;
     let book = book.ok_or_else(|| {
         one(format!(

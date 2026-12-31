@@ -3,12 +3,12 @@
 use super::{Key, Name, sha256};
 
 const START: &[u8; 4] = b"DRST";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// More releases than this that failed one after the other aren't kept apart.
 const FAILED: usize = 64;
 
 const RUN_START: &[u8; 4] = b"DRUN";
-const RUN_VERSION: u8 = 1;
+const RUN_VERSION: u8 = 2;
 /// Exact byte length of `releases/run`.
 pub const RUN_LEN: usize = 52;
 
@@ -97,6 +97,8 @@ impl Run {
 pub struct Id {
     pub number: u64,
     pub name: Name,
+    /// What runs, unchanged by a refresh. Also the name in `run`.
+    pub code: Name,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -168,7 +170,7 @@ impl State {
         self.late_crashes = 0;
         self.before = self.good.replace(tried);
         self.least = self.least.max(tried.number);
-        self.failed.retain(|id| id.number >= self.least);
+        // Even after a repair, a rollback can give failed code a higher number.
     }
 
     pub fn kept(&self) -> impl Iterator<Item = Id> {
@@ -224,7 +226,7 @@ impl State {
         let mut kept = [None; 4];
         for id in &mut kept {
             let (is_some, after) = rest.split_first()?;
-            let (bytes, after) = after.split_first_chunk::<40>()?;
+            let (bytes, after) = after.split_first_chunk::<72>()?;
             *id = match *is_some {
                 0 => None,
                 1 => Some(get(bytes)),
@@ -232,7 +234,7 @@ impl State {
             };
             rest = after;
         }
-        let (failed, rest) = rest.as_chunks::<40>();
+        let (failed, rest) = rest.as_chunks::<72>();
         if !rest.is_empty() || failed.len() > FAILED {
             return None;
         }
@@ -260,17 +262,21 @@ impl State {
 const NOBODY: Id = Id {
     number: 0,
     name: Name([0; 32]),
+    code: Name([0; 32]),
 };
 
 fn put(out: &mut Vec<u8>, id: Id) {
     out.extend(id.number.to_le_bytes());
     out.extend(id.name.0);
+    out.extend(id.code.0);
 }
 
-fn get(bytes: &[u8; 40]) -> Id {
-    let (number, name) = bytes.split_at(8);
+fn get(bytes: &[u8; 72]) -> Id {
+    let (number, rest) = bytes.split_at(8);
+    let (name, code) = rest.split_at(32);
     Id {
         number: u64::from_le_bytes(number.try_into().expect("8 bytes")),
         name: Name(name.try_into().expect("32 bytes")),
+        code: Name(code.try_into().expect("32 bytes")),
     }
 }

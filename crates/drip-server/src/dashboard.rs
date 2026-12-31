@@ -1139,6 +1139,9 @@ fn show_cards(out: &mut Page, book: &Book, cards: &[Card], now: u64) {
         if let Some(slug) = &slip.preview {
             put!(out; "<p>Preview for <code>preview/" (slug) "</code></p>\n");
         }
+        if let Some(of) = slip.refresh_of {
+            put!(out; "<p>It refreshed release " (of) " with a new date</p>\n");
+        }
         let places = places(state, *number);
         if !places.is_empty() {
             out.html("<p>");
@@ -1146,7 +1149,7 @@ fn show_cards(out: &mut Page, book: &Book, cards: &[Card], now: u64) {
             out.html("</p>\n");
         }
         if newest != Some(number) && slip.preview.is_none() {
-            back_to(out, slip);
+            back_to(out, state, slip);
         }
         out.html("</li>\n");
     }
@@ -1202,8 +1205,8 @@ fn places(state: &State, number: u64) -> String {
 }
 
 /// The server has no key, so only a command can do it. Somebody copies this into a shell, so a version that could mean more there isn't shown.
-fn back_to(out: &mut Page, slip: &Slip) {
-    if slip.back_to == Some(BackTo::App) {
+fn back_to(out: &mut Page, state: &State, slip: &Slip) {
+    if state.is_to_app(slip.number) {
         out.html("<details><summary>Go back to it</summary>\n<p>That makes a new release that runs what is inside each app, and needs the key of the app. \
             So it's done on the computer that has it:</p>\n<pre>drip rollback app.drip AndroidManifest.xml --to-app --send</pre></details>\n");
     } else if is_plain(&slip.version) {

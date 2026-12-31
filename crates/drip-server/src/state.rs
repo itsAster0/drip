@@ -1071,6 +1071,19 @@ impl State {
         if slip.back_to.is_some() && it.rollout.is_some() {
             return Err("Going back is a repair and always goes to all phones at once".into());
         }
+        if let Some(of) = slip.refresh_of {
+            if it.rollout.is_some() {
+                return Err("A refresh release always goes to all phones at once".into());
+            }
+            if let Some(why) = self.refresh_blocked() {
+                return Err(why);
+            }
+            if self.lands_in(&slip).is_empty() {
+                return Err(format!(
+                    "No channel has release {of} for all phones, so there is nothing to refresh"
+                ));
+            }
+        }
         if let Some(slug) = &slip.preview {
             if it.rollout.is_some() {
                 return Err(
@@ -1129,11 +1142,66 @@ impl State {
         Ok(())
     }
 
+    /// Why a `--refresh` release cannot land right now, if any regular channel has a rollout in
+    /// progress (a share, a rule, a scheduled `--at`, or a release paused by `--stop`).
+    pub fn refresh_blocked(&self) -> Option<String> {
+        for (name, channel) in &self.channels {
+            if preview_slug(name).is_some() {
+                continue;
+            }
+            if let Some(going) = &channel.going {
+                return Some(format!(
+                    "Can't refresh while release {} is on its way in `{name}`",
+                    going.release
+                ));
+            }
+            if let Some(waiting) = &channel.waiting {
+                return Some(format!(
+                    "Can't refresh while release {} is waiting to begin in `{name}`",
+                    waiting.release
+                ));
+            }
+            if let Some(&stopped) = crate::words::stopped(channel).first() {
+                return Some(format!(
+                    "Can't refresh while release {stopped} is paused in `{name}`"
+                ));
+            }
+        }
+        None
+    }
+
+    /// Underlying non-refresh release behind `number` (follows `refresh_of` and `BackTo::Release`).
+    pub fn base_release(&self, number: u64) -> u64 {
+        self.slips
+            .get(&number)
+            .map_or(number, |(_, slip)| slip.code())
+    }
+
+    /// Whether this release runs the module in the app.
+    pub fn is_to_app(&self, number: u64) -> bool {
+        self.slips
+            .get(&self.base_release(number))
+            .is_some_and(|(_, slip)| slip.back_to == Some(BackTo::App))
+    }
+
     /// The channels that a new release goes to. One that goes back is for each regular channel where phones may have what it undoes, or a repair
     /// would only reach those who try things first. Preview channels never receive rollbacks or regular releases.
     pub fn lands_in(&self, slip: &Slip) -> Vec<String> {
         if let Some(slug) = &slip.preview {
             return vec![format!("preview/{slug}")];
+        }
+        if let Some(of) = slip.refresh_of {
+            let target = self.base_release(of);
+            return self
+                .channels
+                .iter()
+                .filter(|(name, ch)| {
+                    preview_slug(name).is_none()
+                        && ch.at() > 0
+                        && self.base_release(ch.at()) == target
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
         }
         let Some(back) = slip.back_to else {
             return vec![self.new_to.clone()];
@@ -1142,16 +1210,13 @@ impl State {
             // Phones that took a stopped one keep it, and wait for this.
             let top = it.stopped.iter().fold(it.newest(), |a, b| a.max(*b));
             match back {
-                BackTo::Release(back) => {
-                    let slip = self.slips.get(&top);
-                    top > back && slip.and_then(|it| it.1.back_to) != Some(BackTo::Release(back))
-                }
+                BackTo::Release(back) => top > back && self.base_release(top) != back,
                 BackTo::App => {
                     let last_app = self
                         .slips
                         .range(..=top)
                         .rev()
-                        .find_map(|(&n, (_, s))| (s.back_to == Some(BackTo::App)).then_some(n))
+                        .find_map(|(&n, _)| self.is_to_app(n).then_some(n))
                         .unwrap_or(0);
                     top > last_app
                         && self.air.range(last_app + 1..=top).any(|(&n, lists)| {
@@ -1168,17 +1233,17 @@ impl State {
         all.map(|(name, _)| name.clone()).collect()
     }
 
-    /// Going back is a repair, so it doesn't wait for a plan, a rule, hours or a moment.
+    /// Going back and refreshing always go to all phones at once, without waiting for a plan, rule, hours or moment.
     pub fn rollout_of(&self, slip: &Slip, custom: Option<&Rollout>) -> Rollout {
-        match (slip.back_to, custom) {
-            (Some(_), _) => Rollout {
+        match (slip.back_to.is_some() || slip.refresh_of.is_some(), custom) {
+            (true, _) => Rollout {
                 shares: Shares::all(),
                 rule: Rule::all(),
                 hours: None,
                 at: None,
             },
-            (None, Some(it)) => it.clone(),
-            (None, None) => Rollout {
+            (false, Some(it)) => it.clone(),
+            (false, None) => Rollout {
                 shares: self.new_shares.clone(),
                 rule: self.new_rule.clone(),
                 hours: self.new_hours,
@@ -1246,6 +1311,7 @@ impl State {
                 version: slip.version.clone(),
                 back_to: slip.back_to,
                 preview: slip.preview.clone(),
+                refresh_of: slip.refresh_of,
             };
             (slip.number, sent)
         });

@@ -252,7 +252,7 @@ fn git_never_sees_the_keys() {
     good(&place, &["new", "app"]);
     let app = place.join("app");
     assert!(app.join(".git").is_dir());
-    good(&app, &["keys", "main.drip"]);
+    good(&app, &["keys", "main.drip", "--no-passphrase"]);
     assert!(app.join(".keys/release.pem").is_file());
     fs::write(app.join("app.apk"), "").unwrap();
     let seen = git(&app, &["status", "--porcelain", "--untracked-files=all"]);

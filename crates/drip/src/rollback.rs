@@ -11,7 +11,7 @@ use crate::send::{self, make_waiting};
 use drip_compiler::Lines;
 use drip_engine::release::{List, file_path};
 use drip_release::{
-    Back, BackTo, Before, Keys, Manifest, Release, Sent, Way, back, back_to_app, when,
+    Back, BackTo, Before, Keys, Manifest, Release, Sent, SignerConfig, Way, back, back_to_app, when,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -24,7 +24,10 @@ pub fn command(it: cli::Rollback) -> bool {
             "Going back is a repair and always goes to all phones at once".into(),
         )));
     }
-    let asked = Asked::new(&it.doing, it.about, it.rollout);
+    let asked = Asked::new(&it.doing, it.about, it.rollout).map(|mut asked| {
+        asked.sign_cmd = it.sign.sign_cmd;
+        asked
+    });
     let (file, manifest) = (&it.app.app.file, Path::new(&it.app.manifest));
     say(asked.and_then(|asked| go_back(file, manifest, it.to.as_deref(), it.to_app, &asked)))
 }
@@ -42,16 +45,26 @@ fn go_back(
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let texts = languages(project);
     has_languages(&asked.about, texts.iter().map(String::as_str))?;
+    let signer = SignerConfig::from_cli(asked.sign_cmd.clone(), None).map_err(one)?;
+    let keys = Keys::new(project).with_signer(signer);
     let command = format!("{file} {}", manifest_path.display());
-    let (kept, online) = send::begin(project, &manifest.app, &command, asked.send, None)?;
-    let send = online.as_ref().filter(|_| asked.send);
+    let (kept, mut online) = send::begin(
+        project,
+        &manifest.app,
+        &command,
+        asked.send,
+        None,
+        false,
+        &keys,
+    )?;
+
     let history = &kept.history;
     let state = online.as_ref().and_then(|it| it.book.as_ref());
     let (last, target) = if to_app {
         let last = history
             .last()
             .ok_or_else(|| one("Nothing was released here yet".into()))?;
-        if history.back_to(last) == Some(BackTo::App) {
+        if history.is_to_app(last) {
             return Err(one(format!("Release {last} is back to the app already")));
         }
         (last, BackTo::App)
@@ -67,14 +80,14 @@ fn go_back(
         let last = history
             .last()
             .ok_or_else(|| one("Nothing was released here yet".into()))?;
-        if history.back_to(found) == Some(BackTo::App) {
-            if history.back_to(last) == Some(BackTo::App) {
+        if history.is_to_app(found) {
+            if history.is_to_app(last) {
                 return Err(one(format!("Release {last} is back to the app already")));
             }
             (last, BackTo::App)
         } else {
             let code = history.code_of(found);
-            if history.back_to(last) != Some(BackTo::App) && history.code_of(last) == code {
+            if !history.is_to_app(last) && history.code_of(last) == code {
                 return Err(one(format!(
                     "Release {last} has the code of release {code} already"
                 )));
@@ -90,7 +103,6 @@ fn go_back(
             other.app
         )));
     }
-    let keys = Keys::new(project);
     let key = kept.key_for(&keys, file, false, asked.tries)?;
     let before = Before {
         past: &kept.sent,
@@ -174,12 +186,14 @@ fn go_back(
     }
     said += &plan.to_string();
     said += "The files of the app stay as they are here, so repair them before the next `drip release`\n";
-    if let Some(online) = send {
-        said += &online.will(Some((plan.plan.number, Some(target), true)), None)?;
+    let has_server = online.is_some();
+    let mut send = online.as_mut().filter(|_| asked.send);
+    if let Some(online) = send.as_deref() {
+        said += &online.will(Some((plan.plan.number, Some(target), None, true)), None)?;
     }
     if asked.tries {
         said += "This was only a try: nothing is signed or written\n";
-        if !keys.has_first() {
+        if !keys.can_sign_first() {
             said += &no_key(file);
         }
         return Ok(said);
@@ -189,8 +203,11 @@ fn go_back(
         ask("Go back?")?;
     }
 
+    if let Some(online) = send.as_deref_mut() {
+        online.confirmed(&kept, &command, None)?;
+    }
     let signed = plan.plan.sign(&keys, &kept.builds).map_err(one)?;
-    let folder = match send {
+    let folder = match send.as_deref() {
         Some(_) => make_waiting(project)?,
         None => project.join("release"),
     };
@@ -199,6 +216,7 @@ fn go_back(
         version: plan.plan.version.clone(),
         back_to: Some(target),
         preview: None,
+        refresh_of: None,
     };
     // A bug in the old code has the lines that it had, including for `--to-app`.
     note(&folder, &sent, &air, |release| {
@@ -206,8 +224,8 @@ fn go_back(
         fs::read(kept.lines_of(then)).ok()
     })?;
     match send {
-        Some(online) => said = online.send(project, &kept, &key, None, None)?,
-        None if online.is_some() => {
+        Some(online) => said = online.send(project, &kept, &key, None, false, None)?,
+        None if has_server => {
             said += "It isn't on the server. `drip release .. --send` sends it\n";
         }
         None => {}
@@ -258,7 +276,11 @@ fn described(kept: &Kept, number: u64) -> String {
         match kept.history.back_to(number) {
             Some(BackTo::Release(code)) => out += &format!(", with the code of release {code}"),
             Some(BackTo::App) => out += ", back to the app",
-            None => {}
+            None => {
+                if let Some(of) = kept.history.refresh_of(number) {
+                    out += &format!(", refresh of release {of}");
+                }
+            }
         }
         let note = list.notes.get(drip_compiler::ORIGINAL);
         if let Some(note) = note.or_else(|| list.notes.values().next()) {

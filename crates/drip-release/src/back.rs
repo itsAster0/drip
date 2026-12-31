@@ -49,15 +49,17 @@ pub struct Sent {
     pub version: String,
     /// What this release went back to, if it was a rollback.
     pub back_to: Option<BackTo>,
-    /// The preview slug if `drip preview` made this release (`preview/<slug>`). Never set with `back_to`.
+    /// The preview slug if `drip preview` made this release (`preview/<slug>`). Never set with `back_to` or `refresh_of`.
     pub preview: Option<String>,
+    /// The underlying release number if `drip release --refresh` made this release. Never set with `back_to` or `preview`.
+    pub refresh_of: Option<u64>,
 }
 
 /// Every release so far, by its number, and which of them count when somebody goes back.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     all: BTreeMap<u64, Sent>,
-    /// Those that weren't undone and aren't previews, the newest last. One that went back stands where the release was whose code it has.
+    /// Those that weren't undone and aren't previews, the newest last. One that went back or refreshed stands where the release was whose code it has.
     good: Vec<u64>,
 }
 
@@ -68,17 +70,24 @@ impl History {
             if sent.preview.is_some() {
                 continue;
             }
-            match sent.back_to {
-                Some(BackTo::App) => history.good.clear(),
-                Some(BackTo::Release(to)) => {
-                    let same = |&good: &u64| {
-                        history.back_to(good) != Some(BackTo::App) && history.code_of(good) == to
-                    };
+            match (sent.back_to, sent.refresh_of) {
+                (Some(BackTo::App), _) => history.good.clear(),
+                (Some(BackTo::Release(to)), _) => {
+                    let same =
+                        |&good: &u64| !history.is_to_app(good) && history.code_of(good) == to;
                     if let Some(at) = history.good.iter().position(same) {
                         history.good.truncate(at);
                     }
                 }
-                None => {}
+                (None, Some(of)) => {
+                    if history
+                        .last()
+                        .is_some_and(|last| history.code_of(last) == of)
+                    {
+                        history.good.pop();
+                    }
+                }
+                (None, None) => {}
             }
             history.good.push(number);
         }
@@ -88,6 +97,24 @@ impl History {
     /// What this release went back to, if it was a rollback.
     pub fn back_to(&self, number: u64) -> Option<BackTo> {
         self.all.get(&number).and_then(|it| it.back_to)
+    }
+
+    /// The release this one refreshed, if `drip release --refresh` made it.
+    pub fn refresh_of(&self, number: u64) -> Option<u64> {
+        self.all.get(&number).and_then(|it| it.refresh_of)
+    }
+
+    /// Whether `drip release --refresh` made this release.
+    pub fn is_refresh(&self, number: u64) -> bool {
+        self.refresh_of(number).is_some()
+    }
+
+    /// Whether this release (or the release it refreshes) is a `back to app` release.
+    pub fn is_to_app(&self, number: u64) -> bool {
+        self.back_to(number) == Some(BackTo::App)
+            || self
+                .refresh_of(number)
+                .is_some_and(|of| self.back_to(of) == Some(BackTo::App))
     }
 
     /// The preview slug of this release, if `drip preview` made it.
@@ -104,7 +131,7 @@ impl History {
     pub fn code_of(&self, number: u64) -> u64 {
         match self.back_to(number) {
             Some(BackTo::Release(to)) => to,
-            Some(BackTo::App) | None => number,
+            _ => self.refresh_of(number).unwrap_or(number),
         }
     }
 
@@ -192,6 +219,7 @@ impl History {
                 Some(0) => format!("{version} (`@`)"),
                 Some(back) => format!("{version} (`@-{back}`)"),
                 None if self.is_preview(*number) => format!("{version} (preview)"),
+                None if self.is_refresh(*number) => format!("{version} (refreshed)"),
                 None => format!("{version} (undone)"),
             }
         });
@@ -255,7 +283,11 @@ pub fn back(
         let mut later: Vec<&List> = old
             .iter()
             .copied()
-            .filter(|it| it.number > list.number && !history.went_back(it.number))
+            .filter(|it| {
+                it.number > list.number
+                    && !history.went_back(it.number)
+                    && !history.is_refresh(it.number)
+            })
             .collect();
         later.sort_by_key(|it| it.number);
         later
@@ -428,7 +460,11 @@ pub fn back_to_app(
         let mut later: Vec<&List> = old
             .iter()
             .copied()
-            .filter(|it| it.number > list.number && !history.went_back(it.number))
+            .filter(|it| {
+                it.number > list.number
+                    && !history.went_back(it.number)
+                    && !history.is_refresh(it.number)
+            })
             .collect();
         later.sort_by_key(|it| it.number);
         later
@@ -651,6 +687,13 @@ fn code_for<'a>(
     });
     if let Some(own) = own.max_by_key(|it| it.number) {
         // Its list leaves out what couldn't be read then.
+        if let Some(of) = history.refresh_of(own.number) {
+            return if of < own.number {
+                code_for(can, short_name, past, history, of)
+            } else {
+                None
+            };
+        }
         return match history.back_to(own.number) {
             None => Some(own),
             Some(BackTo::Release(code)) if code < own.number => {

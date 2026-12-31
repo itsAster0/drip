@@ -32,8 +32,10 @@ pub struct Slip {
     /// having seen the newest.
     pub after: Option<Name>,
     pub back_to: Option<BackTo>,
-    /// The preview slug if `drip preview` made this release (`preview/<slug>`). Never set with `back_to`.
+    /// The preview slug if `drip preview` made this release (`preview/<slug>`). Never set with `back_to` or `refresh_of`.
     pub preview: Option<String>,
+    /// The underlying release number if `drip release --refresh` made this release. Never set with `back_to` or `preview`.
+    pub refresh_of: Option<u64>,
     pub lists: Vec<Listed>,
     /// The build for the store that came with it: its number, its list, and what its native halves contain.
     pub build: Option<(u32, Name, Name)>,
@@ -58,6 +60,14 @@ pub enum Went {
 }
 
 impl Slip {
+    /// The release whose code this slip carries.
+    pub fn code(&self) -> u64 {
+        match self.back_to {
+            Some(BackTo::Release(to)) => to,
+            _ => self.refresh_of.unwrap_or(self.number),
+        }
+    }
+
     pub fn encode(&self) -> String {
         let mut out = format!(
             "drip slip 1\napp {}\nnumber {}\nversion {}\nat {}\nby {}\n",
@@ -71,6 +81,9 @@ impl Slip {
         }
         if let Some(slug) = &self.preview {
             let _ = writeln!(out, "preview {slug}");
+        }
+        if let Some(of) = self.refresh_of {
+            let _ = writeln!(out, "refresh of {of}");
         }
         for Listed { list, went } in &self.lists {
             let _ = match went {
@@ -113,6 +126,13 @@ impl Slip {
                     }
                     slip.preview = Some(rest.into());
                 }
+                "refresh" => {
+                    let of: u64 = rest.strip_prefix("of ")?.parse().ok()?;
+                    if of == 0 || of >= slip.number {
+                        return None;
+                    }
+                    slip.refresh_of = Some(of);
+                }
                 "air" => slip.lists.push(Listed {
                     list: name()?,
                     went: Went::Air(name()?),
@@ -134,10 +154,10 @@ impl Slip {
             }
         }
         let shown = |text: &str| !text.is_empty() && !text.contains(char::is_control);
-        let good = shown(&slip.app)
-            && shown(&slip.version)
-            && shown(&slip.by)
-            && !(slip.back_to.is_some() && slip.preview.is_some());
+        let kinds = usize::from(slip.back_to.is_some())
+            + usize::from(slip.preview.is_some())
+            + usize::from(slip.refresh_of.is_some());
+        let good = shown(&slip.app) && shown(&slip.version) && shown(&slip.by) && kinds <= 1;
         (good && slip.by.chars().count() <= MAX_BY && slip.encode() == text).then_some(slip)
     }
 
@@ -218,7 +238,7 @@ pub fn permission(app: &str, until: u64) -> String {
 
 /// Whether this list went to a build over the air when it was made. `past` has all lists.
 pub fn went_by_air(builds: &[Build], past: &[List], history: &History, list: &List) -> bool {
-    if history.is_preview(list.number) {
+    if history.is_preview(list.number) || history.is_refresh(list.number) {
         return true;
     }
     let before: Vec<List> = past
@@ -362,6 +382,9 @@ pub fn take(
             if slip.preview.is_some() {
                 return wrong("A preview release can't change the first key");
             }
+            if slip.refresh_of.is_some() {
+                return wrong("A refresh release can't change the first key");
+            }
             new.clone()
         }
         _ => return wrong("The second key only signs the release that brings the next first key"),
@@ -374,11 +397,41 @@ pub fn take(
             return wrong("A preview release can only carry over-the-air lists");
         }
     }
+    if let Some(of) = slip.refresh_of {
+        if slip.build.is_some() {
+            return wrong("A refresh release can't carry a store build");
+        }
+        if !lists.iter().all(|(went, _)| matches!(went, Went::Air(_))) {
+            return wrong("A refresh release can only carry over-the-air lists");
+        }
+        let Some((_, base)) = known.slips.get(&of) else {
+            return wrong(format!(
+                "Can't refresh release {of}: it isn't on this server"
+            ));
+        };
+        if base.preview.is_some() {
+            return wrong("A preview release can't be refreshed");
+        }
+        let latest = known
+            .slips
+            .values()
+            .rev()
+            .map(|(_, slip)| slip)
+            .find(|it| it.preview.is_none());
+        if latest.is_none_or(|it| it.code() != of) {
+            return wrong("Only the newest release can be refreshed");
+        }
+    }
     let mut olds = vec![];
+    let mut current = BTreeMap::new();
     let mut builds = vec![];
     for (_, old) in known.slips.values() {
         for it in &old.lists {
-            olds.push(read(old, it.list)?);
+            let list = read(old, it.list)?;
+            if slip.refresh_of.is_some() && old.preview.is_none() {
+                current.insert(list.made_for.clone(), olds.len());
+            }
+            olds.push(list);
         }
         if let Some((number, list, _)) = old.build {
             builds.push((number, read(old, list)?));
@@ -400,8 +453,11 @@ pub fn take(
         files.remove(&it.name);
     }
     // A phone with a new key has forgotten what came with an older one, and doesn't compare with it either.
-    olds.retain(|it| it.key == key);
-    olds.extend(builds.iter().map(|it| it.1.clone()));
+    let originals = olds;
+    let olds = originals
+        .iter()
+        .filter(|it| it.key == key)
+        .chain(builds.iter().map(|it| &it.1));
 
     let mut air = vec![];
     for (went, list) in &lists {
@@ -412,14 +468,29 @@ pub fn take(
             return wrong("A list inside a build can't be back to the app");
         }
         if matches!(went, Went::Air(_)) {
-            match (slip.back_to, list.to_app) {
-                (Some(BackTo::App), false) => {
-                    return wrong("A `back to app` slip can only carry lists back to the app");
+            if slip.refresh_of.is_some() {
+                let Some(at) = current.remove(&list.made_for) else {
+                    return wrong(format!(
+                        "No list left to refresh for build {}",
+                        list.made_for
+                    ));
+                };
+                let mut previous = originals[at].clone();
+                previous.number = list.number;
+                previous.made_at = list.made_at;
+                if previous != *list {
+                    return wrong("A refresh list may only change the number and date");
                 }
-                (other, true) if other != Some(BackTo::App) => {
-                    return wrong("A list back to the app needs `back to app` in its slip");
+            } else {
+                match (slip.back_to, list.to_app) {
+                    (Some(BackTo::App), false) => {
+                        return wrong("A `back to app` slip can only carry lists back to the app");
+                    }
+                    (other, true) if other != Some(BackTo::App) => {
+                        return wrong("A list back to the app needs `back to app` in its slip");
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         // A build from before a new key came along when its app is new on the server.
@@ -427,7 +498,7 @@ pub fn take(
         if list.key != key && !older {
             return wrong("A list names another first key than the one that counts");
         }
-        for old in &olds {
+        for old in olds.clone() {
             if let Some(why) = saved_changes(old, list).first() {
                 return wrong(format!(
                     "saved {why}, unlike in release {}. Phones that have it would refuse this one",
