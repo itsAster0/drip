@@ -23,26 +23,83 @@
 //! ```
 //!
 //! The operator keeps [Core] and lends a [Context] to each caller. Poll [Context::events]
-//! with the saved position. Run [Core::repair] periodically to retry late writes and end previews.
+//! with the saved position. [Builder] runs [Core::repair] for each app.
+//!
+//! Give the server a private folder and a token. Only the owner can list apps.
+//!
+//! ```
+//! use drip_server_core::*;
+//! use std::{path::Path, time::Duration};
+//! use drip_engine::release::sha256;
+//!
+//! fn serve(path: &Path, token: &str) -> Result<Running, Trouble> {
+//!     let core = Core::open(Box::new(Folder::new(path)?))?;
+//!     let expected = sha256(token.as_bytes());
+//!     let owner = Actor::new("Ann", &["*"], &["*"], &[Action::State]);
+//!     let job = Actor::new("clock", &["in.example"], &["main"],
+//!                          &[Action::State, Action::Advance]);
+//!     Ok(Builder::new(core)
+//!         .auth(move |key| Ok((sha256(key.as_bytes()) == expected).then(|| owner.clone())))
+//!         .look(|_| Ok(Channels {
+//!             default: MAIN.into(),
+//!             allowed: vec!["beta".into()],
+//!         }))
+//!         .route("/ext/status", |_, _| Ok(Response::new(200, "text/plain", "up")))
+//!         .every(Duration::from_secs(60), job, |caller| {
+//!             let app = "in.example";
+//!             if let View::Channel { seen, channel, now, .. } =
+//!                 caller.state(Query::Channel(app, MAIN))?
+//!                 && (channel.begin_ready(now) || channel.step_ready(now))
+//!             {
+//!                 caller.change(app, seen, MAIN, Command::Advance, "due")?;
+//!             }
+//!             Ok(())
+//!         })
+//!         .start("127.0.0.1:0")?)
+//! }
+//! # let path = std::env::temp_dir().join(format!("drip-example-{}", std::process::id()));
+//! # std::fs::create_dir(&path).unwrap();
+//! # use std::io::{Read, Write};
+//! # let running = serve(&path, "example").unwrap();
+//! # for (token, status) in [("example",200),("exampl",401),("example2",401),("examplE",401)] {
+//! #     let mut stream = std::net::TcpStream::connect(running.address).unwrap();
+//! #     write!(stream, "GET /v1/state HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\r\n").unwrap();
+//! #     let mut reply=String::new();
+//! #     stream.read_to_string(&mut reply).unwrap();
+//! #     assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")));
+//! # }
+//! # running.stop();
+//! # std::fs::remove_dir_all(path).unwrap();
+//! ```
 
+mod api;
 mod context;
 mod events;
+mod hooks;
+mod http;
+mod json;
 mod keeper;
+mod look;
 mod pack;
 mod patches;
 mod prune;
+mod server;
 mod state;
 mod store;
 #[cfg(test)]
 mod tests;
 mod time;
+mod watch;
 
 pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receipt, View};
 pub use drip_engine::release::{Key, Name, Rule};
 pub use events::{Event, Kind, Page};
+pub use hooks::{Actor, Failed, Request, Response};
 pub use keeper::{Part, Trouble};
+pub use look::{Channels, Look};
 pub use prune::Candidate;
 pub use prune::{PruneDone, PruneOptions, PrunePlan};
+pub use server::{Builder, Running};
 pub use state::{Channel, Going, MAIN, Rollout, Shares, State, Step, Waiting, is_app};
 pub use store::{Dated, Folder, Meta, Store, is_plain, try_out};
 pub use time::Hours;

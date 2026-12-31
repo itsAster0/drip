@@ -30,6 +30,8 @@ pub enum Action {
 
 /// An admitted caller. Only the owner of a [Core] can grant rights.
 pub struct Context<'a> {
+    pub(crate) stopped: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) deadline: Option<std::time::Instant>,
     pub(crate) keeper: &'a Keeper,
     actor: &'a str,
     apps: &'a [&'a str],
@@ -143,6 +145,8 @@ impl Core {
             return Err(invalid());
         }
         Ok(Context {
+            stopped: None,
+            deadline: None,
             keeper: &self.keeper,
             actor,
             apps,
@@ -157,7 +161,21 @@ fn includes(names: &[&str], name: &str) -> bool {
 }
 
 impl Context<'_> {
+    fn live(&self) -> Result<(), Trouble> {
+        if self
+            .stopped
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+            || self
+                .deadline
+                .is_some_and(|end| std::time::Instant::now() >= end)
+        {
+            return Err(Trouble::Denied);
+        }
+        Ok(())
+    }
     pub(crate) fn check(&self, app: &str, action: Action) -> Result<(), Trouble> {
+        self.live()?;
         if !is_app(app) {
             return Err(invalid());
         }
@@ -189,6 +207,7 @@ impl Context<'_> {
     pub fn state(&self, query: Query<'_>) -> Result<View, Trouble> {
         let app = match query {
             Query::Apps => {
+                self.live()?;
                 if !self.actions.contains(&Action::State)
                     || self.channels.is_empty()
                     || self.apps.is_empty()
@@ -338,7 +357,23 @@ impl Context<'_> {
                 (None, Some(seconds))
             }
         };
-        let book = self.observed(app, seen)?;
+        let book = self.keeper.book(app)?;
+        if book.count() != seen {
+            // A reply can be lost after commit, even across a key change. Only
+            // the exact signed bytes establish that this upload already landed.
+            let digest = drip_engine::release::sha256(signed);
+            if let Some((number, _)) = book
+                .state
+                .slips
+                .iter()
+                .find(|(_, (name, _))| *name == digest)
+            {
+                return Err(Trouble::Changed(format!(
+                    "Release {number} is already here"
+                )));
+            }
+            return Err(Trouble::Changed("The app has changed. Look again".into()));
+        }
         self.keeper
             .take_release(book, signed, rollout, preview, self.actor)
             .map(Into::into)
@@ -451,6 +486,7 @@ impl Context<'_> {
                 .and_then(|it| it.advance(&channel, at))
                 .ok_or_else(|| Trouble::Refused("No step is due".into()))?,
         };
+        self.live()?;
         let book = self.keeper.commit(book, change, self.actor, reason, at)?;
         Ok(self.keeper.done(book).into())
     }

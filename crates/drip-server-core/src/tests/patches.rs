@@ -191,3 +191,24 @@ fn only_the_last_five_and_the_app_get_patches() {
         }
     }
 }
+
+#[test]
+fn a_phone_gets_both_forms_of_a_patch_and_never_makes_one() {
+    let temp = Temp::new("patch-http");
+    let keeper = keeper(&temp.0);
+    write(&*keeper.store);
+    let server = Builder::new(Core { keeper }).start("127.0.0.1:0").unwrap();
+    let patch = patch::make(&code(1), &code(2));
+    for (path, bytes) in [
+        (path(1, 2), patch.clone()),
+        (format!("{}.gz", path(1, 2)), pack::gzip(&patch).unwrap()),
+    ] {
+        let got = super::network::request(server.address, &format!("GET /{path}"), "", b"");
+        assert_eq!(got.body, bytes);
+        assert!(got.head.contains("immutable"));
+    }
+    assert_eq!(
+        super::network::request(server.address, &format!("GET /{}", path(2, 1)), "", b"").status,
+        404
+    );
+}

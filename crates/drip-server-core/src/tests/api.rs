@@ -1,0 +1,282 @@
+use super::network::{Reply, request};
+use super::*;
+use crate::{json::Json, state::hex};
+use std::net::SocketAddr;
+
+fn open(path: &Path) -> Running {
+    Builder::new(Core {
+        keeper: keeper(path),
+    })
+    .auth(|token| {
+        Ok(match token {
+            "owner" => Some(Actor::new(
+                "Ann",
+                &[APP],
+                &["*"],
+                &[
+                    Action::State,
+                    Action::Events,
+                    Action::Parts,
+                    Action::Put,
+                    Action::Register,
+                    Action::Release,
+                    Action::Create,
+                ],
+            )),
+            "weak" => Some(Actor::new("Joe", &[APP], &["main"], &[Action::Stop])),
+            "reader" => Some(Actor::new("Bo", &[APP], &["main"], &[Action::State])),
+            _ => None,
+        })
+    })
+    .start("127.0.0.1:0")
+    .unwrap()
+}
+
+fn call(address: SocketAddr, path: &str, token: &str, body: &[u8]) -> Reply {
+    let mut headers = if path.contains("/put/") || path.contains("/release/") {
+        "Content-Type: application/octet-stream\r\n".to_owned()
+    } else {
+        "Content-Type: application/json\r\n".to_owned()
+    };
+    if !token.is_empty() {
+        headers += &format!("Authorization: Bearer {token}\r\n")
+    }
+    request(address, path, &headers, body)
+}
+
+#[test]
+fn every_operation_refuses_missing_unknown_and_insufficient_tokens() {
+    let temp = Temp::new("tokens");
+    let server = open(&temp.0);
+    for (path, body) in [
+        ("GET /v1/state/in.example", ""),
+        ("POST /v1/events/in.example", r#"{"limit":1}"#),
+        ("POST /v1/parts/in.example", r#"{"read":[]}"#),
+        (
+            &format!("PUT /v1/put/in.example/file/{}", sha256(b"x")),
+            "x",
+        ),
+        (
+            "POST /v1/register/in.example",
+            r#"{"turn":0,"first":"","second":""}"#,
+        ),
+        ("POST /v1/release/in.example/1", "slip"),
+        (
+            "POST /v1/change/in.example",
+            r#"{"seen":1,"channel":"beta","command":"create"}"#,
+        ),
+    ] {
+        for (token, status) in [("", 401), ("unknown", 401), ("weak", 403)] {
+            let reply = call(server.address, path, token, body.as_bytes());
+            assert_eq!(reply.status, status, "{path}");
+            assert!(reply.head.contains("Content-Type: application/json"));
+            assert!(
+                matches!(Json::read(&reply.body), Some(Json::Object(fields)) if !fields.contains_key("why"))
+            );
+        }
+    }
+    assert!(keeper(&temp.0).apps().unwrap().is_empty());
+}
+
+#[test]
+fn a_signed_release_crosses_http_and_only_one_change_at_its_revision_wins() {
+    let temp = Temp::new("operations");
+    let server = open(&temp.0);
+    let send = |path: &str, body: &[u8]| call(server.address, path, "owner", body);
+    let run = |path: &str, body: &[u8]| {
+        let got = send(path, body);
+        assert_eq!(
+            got.status,
+            200,
+            "{path} {:?}",
+            String::from_utf8_lossy(&got.body)
+        );
+        got.body
+    };
+    let dev = developer("Ann");
+    let keys = format!(
+        r#"{{"turn":0,"first":"{}","second":"{}"}}"#,
+        hex(&dev.key.public),
+        hex(&dev.second)
+    );
+    assert_eq!(
+        run("POST /v1/register/in.example", keys.as_bytes()),
+        br#"{"late":false,"seen":1}"#
+    );
+    assert_eq!(run("GET /v1/state", b""), br#"{"apps":["in.example"]}"#);
+    let events = "POST /v1/events/in.example";
+    let Some(Json::Object(mut page)) = Json::read(&run(events, br#"{"limit":10}"#)) else {
+        panic!()
+    };
+    let Some(Json::Text(next)) = page.remove("next") else {
+        panic!()
+    };
+    for n in 1..=2 {
+        let parcel = dev.release(&state(&keeper(&temp.0)), n, n as i64);
+        for (part, bytes) in parcel.parts {
+            let name = match part {
+                Part::File(name) => format!("file/{name}"),
+                Part::Paper(name) => format!("paper/{name}"),
+            };
+            let path = "POST /v1/parts/in.example";
+            let probe = format!(r#"{{"missing":["{name}"]}}"#);
+            assert_eq!(run(path, probe.as_bytes()), br#"{"missing":[true]}"#);
+            run(&format!("PUT /v1/put/in.example/{name}"), &bytes);
+            assert_eq!(run(path, probe.as_bytes()), br#"{"missing":[false]}"#);
+            let read = format!(r#"{{"read":["{name}","file/{}"]}}"#, sha256(b"missing"));
+            let got = run(path, read.as_bytes());
+            let mut expected = format!("[{},null]\n", bytes.len()).into_bytes();
+            expected.extend(bytes);
+            assert_eq!(got, expected);
+        }
+        let release = format!("POST /v1/release/in.example/{n}");
+        let override_header = "Authorization: Bearer owner\r\nContent-Type: application/octet-stream\r\nDrip-Delivery: {\"rollout\":\"10\"}\r\n";
+        assert_eq!(
+            request(server.address, &release, override_header, &parcel.signed).status,
+            403
+        );
+        run(&release, &parcel.signed);
+    }
+    let change = "POST /v1/change/in.example";
+    for body in [
+        r#"{"seen":3,"channel":"beta","command":"create","extra":1}"#,
+        r#"{"seen":3,"channel":"beta","command":"create","command":"create"}"#,
+        r#"{"seen":3,"channel":"beta","command":"step"}"#,
+    ] {
+        assert_eq!(send(change, body.as_bytes()).status, 400)
+    }
+    let mut results = thread::scope(|scope| {
+        let jobs = ["beta", "test"].map(|name| {
+            scope.spawn(move || {
+                let body = format!(
+                    r#"{{"seen":3,"channel":"{name}","command":"create","reason":"try \"it\""}}"#
+                );
+                send(change, body.as_bytes()).status
+            })
+        });
+        jobs.map(|job| job.join().unwrap())
+    });
+    results.sort();
+    assert_eq!(results, [200, 409]);
+    let app = run("GET /v1/state/in.example", b"");
+    let Some(Json::Object(mut fields)) = Json::read(&app) else {
+        panic!()
+    };
+    assert_eq!(fields.remove("seen"), Some(Json::Number(4)));
+    assert!(fields.contains_key("state"));
+    let page = run(
+        events,
+        format!(r#"{{"after":"{next}","limit":10}}"#).as_bytes(),
+    );
+    let text = str::from_utf8(&page).unwrap();
+    assert!(text.contains(r#""kind":"released""#));
+    assert!(text.contains(r#""reason":"try \"it\"""#));
+    assert!(Json::read(&page).is_some());
+    let narrow = call(
+        server.address,
+        "GET /v1/state/in.example/main",
+        "reader",
+        b"",
+    );
+    assert_eq!(narrow.status, 200);
+    assert!(!str::from_utf8(&narrow.body).unwrap().contains("slips"));
+    assert_eq!(
+        call(server.address, "GET /v1/state/in.example", "reader", b"").status,
+        403
+    );
+    assert_eq!(send(change, &vec![b' '; 65537]).status, 413);
+}
+
+fn why(reply: Reply, status: u16) -> String {
+    assert_eq!(reply.status, status);
+    let Some(Json::Object(mut fields)) = Json::read(&reply.body) else {
+        panic!()
+    };
+    let Some(Json::Text(why)) = fields.remove("why") else {
+        panic!("missing reason for {status}")
+    };
+    assert!(!why.is_empty());
+    why
+}
+
+#[test]
+fn callers_can_correct_a_bad_request_without_seeing_credentials_or_disk_paths() {
+    let temp = Temp::new("why");
+    let keep = with_releases(&temp.0, 1);
+    let server = open(&temp.0);
+    let send = |path: &str, bytes: &[u8]| call(server.address, path, "owner", bytes);
+    let change = "POST /v1/change/in.example";
+    let message = why(
+        send(change, br#"{"command":"create","channel":"beta","seen":1}"#),
+        409,
+    );
+    assert_eq!(message, "The app has changed. Look again");
+    let message = why(
+        send(
+            change,
+            br#"{"channel":"beta","command":"create","seen":"private"}"#,
+        ),
+        400,
+    );
+    assert!(message.contains("seen") && !message.contains("private"));
+    let message = why(send(change, b"{"), 400);
+    assert!(message.contains("JSON"));
+    let name = sha256(b"right");
+    let message = why(
+        send(&format!("PUT /v1/put/in.example/file/{name}"), b"private"),
+        422,
+    );
+    assert_eq!(message, format!("These bytes aren't {name}"));
+    let parcel = developer("Ann").release(&state(&keep), 2, 2);
+    let message = why(send("POST /v1/release/in.example/2", &parcel.signed), 422);
+    assert!(
+        !message.contains("apps/") && !message.contains("files/") && !message.contains("owner")
+    );
+    let broken = sha256(b"whole");
+    keep.store
+        .replace(&format!("files/{broken}"), b"bad")
+        .unwrap();
+    let read = format!(r#"{{"read":["file/{broken}"]}}"#);
+    let reply = send("POST /v1/parts/in.example", read.as_bytes());
+    assert_eq!(reply.status, 500);
+    assert_eq!(reply.body, br#"{"error":"Server Error"}"#);
+}
+
+#[test]
+fn retrying_the_exact_slip_after_a_lost_answer_identifies_the_accepted_release() {
+    let temp = Temp::new("lost-answer");
+    let keep = with_releases(&temp.0, 1);
+    let parcel = developer("Ann").release(&state(&keep), 2, 2);
+    for (part, bytes) in parcel.parts {
+        keep.put(APP, part, &bytes).unwrap()
+    }
+    let server = open(&temp.0);
+    let send = |seen, bytes: &[u8]| {
+        call(
+            server.address,
+            &format!("POST /v1/release/{APP}/{seen}"),
+            "owner",
+            bytes,
+        )
+    };
+    let missing = call(
+        server.address,
+        "POST /v1/release/in.example",
+        "owner",
+        &parcel.signed,
+    );
+    assert!(why(missing, 400).contains("seen"));
+    assert_eq!(send(2, &parcel.signed).status, 200);
+    ask(&keep, "channel beta").unwrap();
+    for seen in [0, 2] {
+        let message = why(send(seen, &parcel.signed), 409);
+        assert_eq!(message, "Release 2 is already here");
+    }
+    let mut altered = parcel.signed;
+    altered[5] ^= 1;
+    assert_eq!(
+        why(send(2, &altered), 409),
+        "The app has changed. Look again"
+    );
+    assert_eq!(keep.book(APP).unwrap().count(), 4);
+}

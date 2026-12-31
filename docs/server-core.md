@@ -9,7 +9,8 @@ patches save downloads. See the [Rust example](../crates/drip-server-core/src/li
 
 Each app has its own revision, `seen`. A slip number and a revision are different. For a write, the first
 exclusive create of the next log file wins. If the answer is lost, read state before deciding again.
-A stale revision gets `Trouble::Changed`, even when a different channel changed.
+A stale revision gets `Trouble::Changed`, even when a different channel changed. If the exact signed
+slip is already there, a retry at an old revision says which release landed. It changes nothing.
 
 | Operation | Does | Refuses | After a crash | Safe twice? |
 |---|---|---|---|---|
@@ -37,7 +38,7 @@ lists grant nothing. Keep the core and its store private. Give callers only the 
 
 Each entry starts with `drip log 1`, names its predecessor by SHA-256 and has its own checksum.
 The copy starting with `drip state 1` can repair a damaged entry. Keep backups. A successful commit
-with `late` still counts. Run `Core::repair` regularly to retry publication and end expired previews.
+with `late` still counts. Run `Core::repair` regularly if serving without `Builder`.
 One entry may take up to 1 MiB. Further writes stop if the history would exceed 128 MiB.
 Use `candidates` to see what is old and unreferenced. `prune` scans again before deleting. Pause uploads
 and releases during pruning to avoid a race between checking a file's date and removing it.
@@ -46,5 +47,54 @@ Start with `events(app, None, limit)` and save `next` before admitting new chang
 to read what followed. Save the next position after processing a page. A crash may repeat an id.
 One release may move several channels. A configured share of 100 can still have a rule.
 
-The caller supplies authentication, HTTP, timers, reports and policy. Keep their data in separate stores.
-The existing server still runs independently.
+## HTTP
+
+Put `Builder::new(core).start("127.0.0.1:8080")` behind HTTPS. Keep the returned handle.
+The server retries publication and ends previews every 30 seconds. It leaves plan steps to you.
+Use `Authorization: Bearer <token>` for all seven operations. Without `auth`, none are open.
+Send `application/json` for objects and `application/octet-stream` for bytes. Use unsigned whole
+numbers. Duplicate and extra fields are errors. JSON limits are 64 KiB in, 16 MiB out and 16 levels.
+
+| Under `/v1/` | Send | Receive |
+|---|---|---|
+| `GET state`, `state/<app>` or `state/<app>/<channel>` | Nothing | `apps`, or `seen`, `now`, `published` and either `state` or `channel` with `back` |
+| `POST events/<app>` | `{"limit":20}`, then include `"after":"<next>"` | `items` and `next` |
+| `POST parts/<app>` | `{"missing":["file/<hash>","paper/<hash>"]}` or use `read` | `missing` booleans, or one JSON line of lengths (`null` if absent) then the bytes in order |
+| `PUT put/<app>/file/<hash>` or `paper/<hash>` | Bytes | `{}` |
+| `POST register/<app>` | `{"turn":0,"first":"<hex>","second":"<hex>"}` | `seen` and `late` |
+| `POST release/<app>/<seen>` | Signed slip bytes. Optional header `Drip-Delivery: {"rollout":"10"}` or `{"preview":3600}` | `seen` and `late` |
+| `POST change/<app>` | `{"seen":3,"channel":"beta","command":"stop","reason":"check reports"}` | `seen` and `late` |
+
+`reason` is optional. Use `create`, `stop`, `cancel`, `expire` or `advance` alone. Give `preview` its
+`seconds`, `revert` a `release`, `share` and `defaults` a `rollout` string, and `give` both `release`
+and `rollout`. Errors carry `error`. Check the status, especially 401 for login, 403 for rights,
+409 for stale state, 422 for a refused write and 503 for a busy server. A 400, 409 or 422
+also gives a short `why`.
+
+## Phones and hooks
+
+The [download](release.md#the-download) files and `/<app>/watch` are public. Anyone with a hash
+can read the file. Channel choices cannot protect secrets. The phone still checks each signature,
+share and rule. A look sends private text to `POST /<app>/look`. Keep bodies and tokens out of logs.
+
+- `look` gets the app, data, pick, own channel and running and ready numbers. Return a default and
+  up to 128 distinct names in display order. The default and main are added if missing. Treat own and pick as untrusted wishes.
+  Only main and previews allow direct list downloads with a hook. Keep the backing store private.
+  Without a hook any regular pick works and the names are omitted. A live preview link allows
+  that pick with or without a hook. Missing and ended previews are refused.
+  `max_data` defaults to 1 MiB, up to 8 MiB.
+  Looks share 8 MiB for questions plus room for framing. Excess data gets 413. If the hook fails
+  or has no place, a join gets 503 and a regular check gets `pick unknown` and main, keeping the old pick and names.
+- `auth` gives an actor or nobody. `route` takes a subtree at `/ext/name` or an exact free path.
+  No token means no context. A bad token stops the request. Bodies and replies are at most 1 MiB.
+  Read the raw query (up to 2 KiB) and any header except Authorization. HEAD runs GET.
+  Return 200 to 599 and up to 32 headers (8 KiB each). The server owns Content-Length,
+  Transfer-Encoding, Connection, Upgrade and Date. Cache-Control defaults to no-store.
+- `every` has its own actor and thread. It runs at startup and waits the period after each return,
+  even on failure. A stuck job stays alone. Dropping the server stops new work without waiting for hooks.
+
+Auth, looks and routes have 16 places each, separate from downloads. Waiting and running together
+get two seconds (five for routes). Late replies are discarded. A place stays taken until the hook returns. A write in flight can
+still commit. The server wraps the process panic handler to silence panics inside hooks. Use only
+trusted code and storage in the process. The [example](../crates/drip-server-core/src/lib.rs)
+runs all four hooks. The existing server still runs independently.
