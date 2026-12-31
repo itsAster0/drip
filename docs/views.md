@@ -925,7 +925,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `over(time, f)` | The same. `f` is worked out at 65 places while drawing, and only the points go out |
 | `repeat: true` | For both: it begins again at its end. `loading` and `skeleton` use it |
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
-| `scrolled()`, `scroll.follow(points)` | A track over how far a `list`, `scroll` or `pager` with `scroll: scroll` is scrolled. For a `pager`, points are in percent of a page (100 is one page) across all pages, guarded by `has pager.scroll` |
+| `scrolled()`, `scroll.follow(points)` | A track over how far a `list`, `scroll` or `pager` with `scroll: scroll` is scrolled. While nothing uses that `scrolled()` for scrolling, the track reads 0. For a `pager`, points are in percent of a page (100 is one page) across all pages, guarded by `has pager.scroll` |
 | `drag.follow(points)`, `move_x: drag.x`, `move_y: drag.y` | A track over how far the finger went, and the way of the finger itself |
 | `slip(74)`, `slip(74, first: true)`, `move_y: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it. With `first: true` (`has slip.first`), the bar takes the finger and fling before the scroll moves in both directions |
 | `Sensors.roll.follow(points)` | A track over the number that [an event of a plugin](#what-moves-with-the-phone) brings |

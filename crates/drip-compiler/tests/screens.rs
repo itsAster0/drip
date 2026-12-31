@@ -1856,6 +1856,35 @@ fn around(phone: &Phone, what: &str) -> Shown {
 }
 
 #[test]
+fn a_track_follows_zero_until_a_scroll_uses_it_and_again_when_it_goes() {
+    let mut phone = Phone::new(
+        r#"
+screen Home() {
+  state shown = false
+  let where = scrolled()
+  column {
+    box(opacity: where.follow([-100: 0, 100: 1])) { text("Title") }
+    button("Toggle") { shown = !shown }
+    if shown { scroll(height: 100, scroll: where) { space(500) } }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    let at_zero = |phone: &Phone| {
+        let title = around(phone, "Title");
+        assert_eq!(title.follows[0].points, [[0.0, 0.5]]);
+    };
+    at_zero(&phone);
+    phone.press("Toggle", "");
+    let title = around(&phone, "Title");
+    assert!(matches!(title.follows[0].along, Along::Scroll(_)));
+    assert_eq!(title.follows[0].points, [[-100.0, 0.0], [100.0, 1.0]]);
+    phone.press("Toggle", "");
+    at_zero(&phone);
+}
+
+#[test]
 fn what_moves_goes_to_the_renderer_as_points() {
     let mut phone = Phone::new(MOVES);
     let title = around(&phone, "Title");

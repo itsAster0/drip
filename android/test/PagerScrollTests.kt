@@ -45,6 +45,24 @@ private fun World.runPagerScrollTest(mirrored: Boolean) {
 }
 
 internal val pagerScrollTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "pager_scroll: a track returns to zero when its scroll goes away" to {
+        press("Track")
+        shows("Title")
+        fun opacity(value: Float) = until("opacity $value") {
+            abs((showing("Title")!!.parent as BoxPart).alpha - value) < 0.01f
+        }
+        opacity(0.2f)
+        press("Toggle")
+        val (x, y, height) = main {
+            val scroll = scroller()
+            val at = IntArray(2).also(scroll::getLocationOnScreen)
+            Triple(at[0] + scroll.width / 2, at[1] + scroll.height / 4, scroll.height)
+        }
+        drag(x, y + height / 2, x, y)
+        opacity(1f)
+        press("Toggle")
+        opacity(0.2f)
+    },
     "pager_scroll: pager scroll follows page progress purely in the renderer" to {
         runPagerScrollTest(mirrored = false)
     },

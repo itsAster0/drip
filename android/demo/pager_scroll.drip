@@ -6,6 +6,7 @@ screen Home() {
     box(width: 40, height: 24, fill: .accent, opacity: turned.follow([0: 1, 100: 0.5, 200: 0]), move_x: turned.follow([0: 0, 100: 60, 200: 120])) {
       text("Dot")
     }
+    button("Track") { go(TrackScreen()) }
     pager(["Page 1", "Page 2", "Page 3"], at, next => { at = next }, scroll: turned, width: .fill, height: .fill) { item =>
       box(width: .fill, height: .fill, fill: .card, align: .center, justify: .center) {
         text(item)
@@ -15,3 +16,15 @@ screen Home() {
 }
 
 fn main() { go(Home()) }
+
+screen TrackScreen() {
+  state shown = false
+  let where = scrolled()
+  column {
+    button("Toggle") { shown = !shown }
+    box(opacity: where.follow([0: 0.2, 100: 1])) { text("Title") }
+    if shown {
+      scroll(height: 300, width: .fill, scroll: where) { space(600) }
+    }
+  }
+}

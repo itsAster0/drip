@@ -244,6 +244,15 @@ fn main() { open(Home()) }
         },
         other => panic!("expected Track uniform, got {other:?}"),
     }
+
+    let unused = text
+        .replace("scroll: sc, ", "")
+        .replace("0: 0, 200: 1", "-200: 0, 200: 1");
+    let phone = Phone::new(&unused);
+    assert_eq!(
+        phone.window.screen.paints[0].uniforms[0],
+        ShaderUniform::Float(0.5)
+    );
 }
 
 #[test]

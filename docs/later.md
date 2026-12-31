@@ -198,7 +198,6 @@ the language need the owner's yes.
 31. In a `scroll` that goes across, `arranged` is asked with `room` nil first, and an answer as wide as the phone counts.
 32. A part placed beyond the size of its `arranged` makes the page around it higher.
 33. `on where.past(place)` says nothing when the scroll is already past a place that moved.
-34. `where.follow(..)` with a `scrolled()` that no `scroll` uses acts as if the page weren't at 0.
 35. What an `on open` waits for ends without a word when its view goes away.
 36. `drip check` doesn't see a native view outside the plugin with its Kotlin. Only the APK build fails.
 37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
