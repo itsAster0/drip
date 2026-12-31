@@ -4,7 +4,7 @@ use crate::{
     http::{Answer, Connection, Head},
     server::{BODY, Places, short},
 };
-use drip_engine::release::{is_channel, sha256};
+use drip_engine::release::{is_channel, preview_slug, sha256};
 use std::{sync::Arc, time::Duration};
 
 /// A phone's own channel, optional pick and private text. Zero means no release.
@@ -185,12 +185,25 @@ impl Looks {
 impl Question {
     fn reply(&self, core: &Core, app: &str, choices: Option<Channels>) -> Result<Answer, u16> {
         let default = choices.as_ref().map_or(&self.own, |c| &c.default);
-        let (pick, channel) = match &self.picked {
-            None => ("none", default.as_str()),
-            Some(name) if choices.as_ref().is_none_or(|c| c.allowed.contains(name)) => {
-                ("allowed", name.as_str())
-            }
-            Some(_) => ("refused", if self.join { MAIN } else { default.as_str() }),
+        let Some(name) = &self.picked else {
+            return self.write(core, app, "none", default, choices.as_ref());
+        };
+        let allowed = if preview_slug(name).is_some() {
+            core.keeper.active_preview(app, name).map_err(|_| 500u16)?
+        } else {
+            choices.as_ref().is_none_or(|c| c.allowed.contains(name))
+        };
+        let (pick, channel) = if allowed {
+            ("allowed", name.as_str())
+        } else {
+            (
+                "refused",
+                if self.join || default == name {
+                    MAIN
+                } else {
+                    default.as_str()
+                },
+            )
         };
         self.write(core, app, pick, channel, choices.as_ref())
     }

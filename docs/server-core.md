@@ -80,7 +80,9 @@ share and rule. A look sends private text to `POST /<app>/look`. Keep bodies and
 - `look` gets the app, data, pick, own channel and running and ready numbers. Return a default and
   up to 128 distinct names in display order. The default and main are added if missing. Treat own and pick as untrusted wishes.
   Only main and previews allow direct list downloads with a hook. Keep the backing store private.
-  Without a hook any pick works and the names are omitted. `max_data` defaults to 1 MiB, up to 8 MiB.
+  Without a hook any regular pick works and the names are omitted. A live preview link allows
+  that pick with or without a hook. Missing and ended previews are refused.
+  `max_data` defaults to 1 MiB, up to 8 MiB.
   Looks share 8 MiB for questions plus room for framing. Excess data gets 413. If the hook fails
   or has no place, a join gets 503 and a regular check gets `pick unknown` and main, keeping the old pick and names.
 - `auth` gives an actor or nobody. `route` takes a subtree at `/ext/name` or an exact free path.

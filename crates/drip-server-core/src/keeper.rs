@@ -354,6 +354,33 @@ impl Keeper {
             .filter(|n| *n != 0)
     }
 
+    /// A preview can have no list for a build, or still offer a way back after expiry.
+    /// Check the channel itself. Avoid copying the whole history on every phone look.
+    pub(crate) fn active_preview(&self, app: &str, name: &str) -> Result<bool> {
+        let now = (self.now)();
+        let active = |book: &Book| {
+            book.state
+                .channels
+                .get(name)
+                .is_some_and(|channel| !channel.expired_at(now))
+        };
+        let cached = self
+            .seen()
+            .get(app)
+            .map(|it| (it.book.count(), active(&it.book)));
+        // Another writer may have opened or ended the preview since our last repair.
+        if let Some((count, open)) = cached
+            && self.store.meta(&log_path(app, count + 1))?.is_none()
+        {
+            return Ok(open);
+        }
+        match self.book(app) {
+            Ok(book) => Ok(active(&book)),
+            Err(Trouble::Missing(_)) => Ok(false),
+            Err(why) => Err(why),
+        }
+    }
+
     /// Makes the files that phones ask for what they have to be.
     pub fn show(&self, app: &str) -> Result<()> {
         for _ in 0..TRIES {

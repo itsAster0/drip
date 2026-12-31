@@ -291,7 +291,75 @@ fn picks_keep_order_and_the_digest_covers_each_of_the_four_files() {
 }
 
 #[test]
-fn without_a_function_all_picks_are_open_and_damaged_questions_are_refused() {
+fn only_a_live_preview_link_allows_the_pick_with_or_without_a_function() {
+    let temp = Temp::new("preview-link");
+    let writer = with_releases(&temp.0, 2);
+    let parcel = developer("Ann").preview_release(&state(&writer), 3, 3, "fix");
+    for (part, bytes) in parcel.parts {
+        writer.put(APP, part, &bytes).unwrap();
+    }
+    writer.take_preview(APP, &parcel.signed, 3600).unwrap();
+    let time = Arc::new(AtomicU64::new(NOW));
+    let make = || {
+        let mut keeper = keeper(&temp.0);
+        let clock = time.clone();
+        keeper.now = Box::new(move || clock.load(Ordering::SeqCst));
+        Builder::new(Core { keeper })
+    };
+    let plain = start(make());
+    let restricted = start(make().look(|_| {
+        Ok(Channels {
+            default: "beta".into(),
+            allowed: vec!["beta".into(), "preview/never".into()],
+        })
+    }));
+    let check = |slug: &str, active: bool| {
+        for (address, names, default) in [
+            (plain.address, "", MAIN),
+            (
+                restricted.address,
+                "channels beta preview/never main\n",
+                "beta",
+            ),
+        ] {
+            for join in ["", "join\n"] {
+                let channel = format!("preview/{slug}");
+                let got = look(address, &format!("channel {channel}\n{join}"), "");
+                assert_eq!(got.status, 200);
+                let (pick, selected) = if active {
+                    ("allowed", channel.as_str())
+                } else {
+                    ("refused", if join.is_empty() { default } else { MAIN })
+                };
+                let head = format!("drip look 1\npick {pick}\n{names}channel {selected}\nsame ");
+                assert!(
+                    got.body.starts_with(head.as_bytes()),
+                    "{slug} expected {head}"
+                );
+            }
+        }
+    };
+    check("fix", true);
+    check("never", false);
+    // The channel is live even before the first list for this build.
+    let context = Core { keeper: writer };
+    let caller = context
+        .context("Ann", &[APP], &["*"], &[Action::Preview])
+        .unwrap();
+    let created = caller
+        .change(APP, 4, "preview/empty", Command::Preview(3600), "")
+        .unwrap();
+    check("empty", true);
+    caller
+        .change(APP, created.seen, "preview/empty", Command::Expire, "")
+        .unwrap();
+    check("empty", false);
+    time.store(NOW + 3600, Ordering::SeqCst);
+    check("fix", false);
+}
+
+#[test]
+fn without_a_function_regular_picks_are_open_and_damaged_questions_are_refused() {
     let temp = Temp::new("bad-looks");
     let server = start(
         Builder::new(Core {
@@ -299,9 +367,9 @@ fn without_a_function_all_picks_are_open_and_damaged_questions_are_refused() {
         })
         .max_data(5),
     );
-    let result = look(server.address, "channel preview/ok\njoin\n", "12345");
+    let result = look(server.address, "channel beta\njoin\n", "12345");
     let text = str::from_utf8(&result.body).unwrap();
-    assert!(text.starts_with("drip look 1\npick allowed\nchannel preview/ok\nsame "));
+    assert!(text.starts_with("drip look 1\npick allowed\nchannel beta\nsame "));
     assert_eq!(look(server.address, "", "123456").status, 413);
     let valid = "drip look 1\nbuild 0123456789abcdef\nturn 0\nown beta\nruns 0\nready 0\nchannel main\njoin\ndata 5\nhello";
     let send = |data: &[u8]| request(server.address, "POST /in.example/look", BINARY, data);

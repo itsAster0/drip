@@ -124,7 +124,7 @@ impl Builder {
         self
     }
 
-    /// Chooses channels for each look. Without this hook all picks are open.
+    /// Chooses channels for each look. Without this hook all regular channels are open.
     pub fn look(
         mut self,
         decide: impl Fn(Look<'_>) -> Result<Channels, Failed> + Send + Sync + 'static,
