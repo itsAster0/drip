@@ -1,7 +1,7 @@
 //! Reclaims old unreferenced module files from a store without breaking any app, channel or build.
 //!
 //! Only `files/<sha256>` and its paired `files/<sha256>.gz` entries that no app needs and whose
-//! modification date is older than `max(older_than, GRACE)` are removed. Logs, `state`, `papers/`,
+//! modification date is older than `max(older_than, GRACE)` are removed, with patches using either end. Logs, `state`, `papers/`,
 //! `sessions/`, `counts/` and `damaged/` are never deleted.
 //!
 //! The pin set is worked out over all apps in `apps/` before the first file is removed. If any
@@ -80,10 +80,12 @@ impl Default for PruneOptions {
     }
 }
 
-/// One module (plain file, packed `.gz`, or both) chosen for deletion by [`plan`].
+/// One module or patch (plain file, packed `.gz`, or both) chosen for deletion by [`plan`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Candidate {
     pub name: Name,
+    /// A patch goes with either of the two modules it joins.
+    pub from: Option<Name>,
     /// Plain `files/<sha256>`, or `files/<sha256>.gz` when only the packed copy exists.
     pub path: String,
     /// Paired `files/<sha256>.gz` when both plain and packed copies exist.
@@ -107,7 +109,9 @@ pub struct PrunePlan {
 impl PrunePlan {
     /// Total bytes that would be freed if every candidate is still old when removed.
     pub fn remove_bytes(&self) -> u64 {
-        self.remove.iter().map(|it| it.size).sum()
+        self.remove
+            .iter()
+            .fold(0u64, |sum, it| sum.saturating_add(it.size))
     }
 }
 
@@ -157,6 +161,7 @@ pub fn plan(store: &dyn Store, options: PruneOptions, now: u64) -> Result<PruneP
             pair.0 = Some(meta);
         }
     }
+    let mut remaining: BTreeSet<Name> = grouped.keys().copied().collect();
     let mut kept_files = 0usize;
     let mut kept_bytes = 0u64;
     let mut recent_files = 0usize;
@@ -185,12 +190,61 @@ pub fn plan(store: &dyn Store, options: PruneOptions, now: u64) -> Result<PruneP
                 (None, Some(_)) => (packed_file_path(hash), None),
                 (None, None) => continue,
             };
+            remaining.remove(&hash);
             remove.push(Candidate {
                 name: hash,
+                from: None,
                 path,
                 packed: packed_path,
                 size,
             });
+        }
+    }
+    // Scan before any deletion. A previous prune may have stopped between a module
+    // and its patches. Pair a lone plain or packed file with its missing half too.
+    for folder in store
+        .list("patches")
+        .map_err(|error| at("patches", error))?
+    {
+        let from = Name::read(&folder)
+            .filter(|it| it.to_string() == folder)
+            .ok_or_else(|| {
+                format!("Unrecognized patch folder `patches/{folder}`; refusing to prune")
+            })?;
+        let folder = format!("patches/{folder}");
+        let mut patches = BTreeMap::new();
+        for (name, meta) in store
+            .list_meta(&folder)
+            .map_err(|error| at(&folder, error))?
+        {
+            let path = format!("{folder}/{name}");
+            let (to, packed) = parse_file_entry(&name)
+                .filter(|(hash, _)| hash.to_string() == name.trim_end_matches(".gz"))
+                .ok_or_else(|| format!("Unrecognized patch `{path}`; refusing to prune"))?;
+            let pair = patches.entry(to).or_insert(Candidate {
+                name: to,
+                from: Some(from),
+                path: String::new(),
+                packed: None,
+                size: 0,
+            });
+            if packed {
+                pair.packed = Some(path);
+            } else {
+                pair.path = path;
+            }
+            pair.size = pair.size.saturating_add(meta.size);
+        }
+        for (to, mut patch) in patches {
+            if remaining.contains(&from) && remaining.contains(&to) {
+                kept_files += 1;
+                kept_bytes = kept_bytes.saturating_add(patch.size);
+            } else {
+                if patch.path.is_empty() {
+                    patch.path = patch.packed.take().expect("one of the two");
+                }
+                remove.push(patch);
+            }
         }
     }
     Ok(PrunePlan {
@@ -229,7 +283,21 @@ pub fn apply(
         }
         let current = now();
         let is_recent = |meta: Meta| current.saturating_sub(meta.modified) < plan.grace;
-        if plain_meta.is_some_and(is_recent) || packed_meta.is_some_and(is_recent) {
+        let spare = if let Some(from) = candidate.from {
+            // A concurrent release may have saved a module from removal. A patch
+            // needs no grace period of its own once one end has gone.
+            let here = |name| {
+                let path = file_path(name);
+                store
+                    .meta(&path)
+                    .map(|it| it.is_some())
+                    .map_err(|error| at(&path, error))
+            };
+            here(from)? && here(candidate.name)?
+        } else {
+            plain_meta.is_some_and(is_recent) || packed_meta.is_some_and(is_recent)
+        };
+        if spare {
             done.spared += 1;
             continue;
         }
@@ -245,7 +313,9 @@ pub fn apply(
                 .map_err(|error| at(&candidate.path, error))?;
             freed = freed.saturating_add(meta.size);
         }
-        removed_hashes.insert(candidate.name);
+        if candidate.from.is_none() {
+            removed_hashes.insert(candidate.name);
+        }
         done.removed += 1;
         done.freed_bytes = done.freed_bytes.saturating_add(freed);
     }

@@ -32,6 +32,8 @@ A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer th
 
 ## Every byte that leaves the phone, and when
 
+An update request for `patches/<from>/<to>.gz` reveals both module hashes, which can single out someone in a small group or preview even without a phone id. The server neither logs nor counts these requests, but a proxy or bucket may log them.
+
 One plain-text `POST <server>/<app>/counts` per `(build, release, channel, day)` bucket. Headers: `Content-Type: text/plain; charset=utf-8`,
 `Content-Length`, and `User-Agent: drip` (never Android's default, which holds the phone model). HTTPS only (except `http://127.0.0.1` in tests),
 no redirects, 10 s connect and read timeouts by default (`counts.timeout`), at most 4 KB per message.

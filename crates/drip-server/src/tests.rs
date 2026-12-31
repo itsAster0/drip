@@ -4,6 +4,7 @@ mod bucket;
 mod counts;
 mod counts_phone;
 mod dashboard;
+mod patches;
 mod prune;
 mod switches;
 
@@ -106,7 +107,17 @@ impl Developer {
         list_too: impl FnOnce(&mut List),
         slip_too: impl FnOnce(&mut Slip),
     ) -> Parcel {
-        let module = module(code);
+        self.with_module(state, number, module(code), list_too, slip_too)
+    }
+
+    fn with_module(
+        &self,
+        state: &State,
+        number: u64,
+        module: Vec<u8>,
+        list_too: impl FnOnce(&mut List),
+        slip_too: impl FnOnce(&mut Slip),
+    ) -> Parcel {
         let file = File {
             name: sha256(&module),
             size: module.len() as u32,

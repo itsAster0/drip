@@ -722,6 +722,7 @@ impl Keeper {
         let verify = self.verify.clone();
         let verify: Box<Verify> =
             Box::new(move |key, text, signature| verify(key, text, signature));
+        let mut channels = Vec::new();
         let took = self.change(app, |book| {
             let slips = book.state.slips.values();
             let papers = slips.flat_map(|(_, it)| it.papers()).map(Part::Paper);
@@ -739,6 +740,13 @@ impl Keeper {
                 Refused::Wrong(why) => Trouble::Refused(why),
             })?;
             Ok(took.map(|it| {
+                // Keep the previous share too, before the incoming one replaces it.
+                channels = book
+                    .state
+                    .lands_in(&it.slip)
+                    .iter()
+                    .map(|name| book.state.channels.get(name).cloned().unwrap_or_default())
+                    .collect();
                 let landed = Landed {
                     switches: crate::switches::defaults(it.exports),
                     signed: signed.into(),
@@ -752,7 +760,15 @@ impl Keeper {
             }))
         });
         // Also when it was here already: whoever sends it again may do so because this stopped too early.
-        took.map(|(book, _)| self.done(book))
+        took.map(|(book, added)| {
+            let done = self.done(book);
+            if added {
+                crate::patches::landed(&*self.store, &done.book.state, &channels, |name| {
+                    part(Part::Paper(name))
+                });
+            }
+            done
+        })
     }
 
     /// Does what somebody with a login asks. `seen` is the number of the last change that they have seen: what they said yes to has to be

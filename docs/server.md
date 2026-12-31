@@ -68,6 +68,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 |---|---|---|
 | `files/<SHA-256>` | A module, or an over-the-air picture (pictures stay plain, with no `.gz`) | Never |
 | `files/<SHA-256>.gz` | A module packed once with `gzip -9 -n`, when smaller | Never |
+| `patches/<from>/<to>` and `.gz` | A patch between modules named by their SHA-256 | Never |
 | `apps/<app id>/log/<number>` | One change: who, when and what | Never |
 | `apps/<app id>/state` | All of the log joined | With each change |
 | `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
@@ -92,6 +93,17 @@ is made at the next start, and every minute. Each start also reads all of the lo
 | Papers belong to an app, modules to all | A module is known to everybody who has the app. A list says who made it and what people save |
 | A module of an older version of Drip is taken without a look into it | One server has apps of several versions. Their `drip` checked it, and the phone does it again. One of a newer version is refused, so the server is updated first |
 | No release is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes, and [`drip-server prune`](#pruning-old-modules) frees old ones safely |
+
+### Small patches
+
+When a release lands, the server tries the last five different modules of its build group on each receiving channel,
+and those recorded as inside a store build. It also looks back across the trip between a preview and `main`.
+The original store modules already come with the releases. Later `--inside` choices are known only where the
+`builds/*.inside` files are kept. The plain folder uses them too. `drip sync` makes patches again from the modules it has.
+
+The plain patch must be smaller than its target and the packed patch at most 70% of the packed target.
+An error or a stop can leave a patch out. A request never makes one. Both forms are immutable like modules.
+A phone asks for the `.gz` once and can always use [the whole module](release.md#the-download) instead.
 
 ## A bucket
 
@@ -166,12 +178,12 @@ everybody, so phones always read through the program. A small release took 3 to 
 
 ### Phones without the program
 
-Everybody may read `files/` and the folder of each app, such as `in.example/`. **Never open the whole bucket**: `apps/` has who made which release, and the lists that never went
+Everybody may read `files/`, `patches/` and the folder of each app, such as `in.example/`. **Never open the whole bucket**: `apps/` has who made which release, and the lists that never went
 out. The program and `drip-server check` warn when it's open. A policy for the bucket:
 
 ```json
 {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject",
-  "Resource": ["arn:aws:s3:::our-releases/files/*", "arn:aws:s3:::our-releases/in.example/*"]}]}
+  "Resource": ["arn:aws:s3:::our-releases/files/*", "arn:aws:s3:::our-releases/patches/*", "arn:aws:s3:::our-releases/in.example/*"]}]}
 ```
 
 Phones ask for the same paths that the bucket has, so its own address can be the one in the app. Then nothing is in front, and `drip` needs another address, that of the
@@ -190,6 +202,7 @@ server {
   location ^~ /dashboard { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location = / { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location ~ ^/[^/]+\.[^/]+/counts$ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 4k; }
+  location ~ ^/patches/[0-9a-f]+/[0-9a-f]+(\.gz)?$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/files/[0-9a-f]+(\.gz)?$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/[^/]+\.[^/]+/(switches|[^/]+/[0-9a-f]+/[0-9]+\.(list|next))$ {
     proxy_pass https://our-releases.s3.amazonaws.com$uri;
@@ -526,7 +539,7 @@ For the server, in the file `settings` of its folder. It's read when the program
 | `head` | `10s` | How long the head of a request may take, up to 60s |
 | `body` | `60s` | How long the rest may take, and the answer, up to 600s |
 | `look` | `60s` | How often it does the steps of plans, and mends what phones ask for, up to 3600s |
-| `log` | `changes` | `all` is each request too, and `off` nothing |
+| `log` | `changes` | `all` includes requests except for patches, and `off` nothing |
 | `counts_days` | `90` | How many UTC days of counts to keep, including today (1 to 365) |
 | `dashboard` | `on` | `off` takes away [the pages for a browser](#the-dashboard), and no byte of them is given out |
 | `session` | `7d` | How long a login in a browser lasts, up to 90d |
@@ -566,6 +579,7 @@ Before deleting anything, it reads every app in `apps/` and keeps every module a
 - the newest `--keep` distinct code releases of each app (default `10`, at least `1`) or any release newer than `--older-than` (default `30d`, at least `1d`).
 
 Logs, `state`, `papers/`, `sessions/`, `counts/` and `damaged/` are never deleted. If any app, log, paper, list or file name cannot be read or understood, `prune` stops and deletes nothing.
+A patch goes when either of its modules goes. Each pair of plain and packed copies counts as one file, with the bytes of both.
 It prints how many files and bytes would be freed and asks before deleting (`--yes` skips the question; `--try` changes nothing).
 
 `prune` may run while `drip-server run` serves releases. Any file written or touched within the last hour (or within `--older-than`) is spared. A release that reuses an already-stored module refreshes its modification date when it is at least 12 hours old (`set_modified` in a folder, re-putting the object in a bucket), and `prune` checks the date again right before removing each file. After the last removal, `prune` reads all app books once more and exits with an error naming the file and release if a release landed in that gap and now needs a removed file.

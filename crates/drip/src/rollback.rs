@@ -212,6 +212,11 @@ fn go_back(
         }
         None => {}
     }
+    crate::patches::write(
+        &project.join("release"),
+        &kept,
+        air.iter().map(|it| (&it.list, None)),
+    );
     Ok(said)
 }
 

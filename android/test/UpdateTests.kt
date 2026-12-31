@@ -107,6 +107,10 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
 
     /** Serves pre-packed `.gz` files from assets without `Content-Encoding: gzip`, as a static bucket does. */
     var servesGz = true
+    var servesPatches = false
+    var damagePatch = false
+    var patchBytes = 0
+    var wholeBytes = 0
 
     /** Sends a whole plain file packed with `Content-Encoding: gzip`, as `drip-server` does for older clients. */
     var isPacking = false
@@ -181,6 +185,21 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val out = one.getOutputStream()
         fun say(text: String) = out.write(text.toByteArray())
         if (path == "drip.demo/switches") return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+        if (path.startsWith("patches/")) {
+            asked += "patch"
+            if (!servesPatches) return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+            val assets = world.runner.context.assets
+            val patch = try {
+                assets.open("server/$number/$path").use { it.readBytes() }
+            } catch (_: FileNotFoundException) {
+                return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+            }
+            patchBytes = patch.size
+            wholeBytes = assets.open("server/$number/files/${path.substringAfterLast('/')}").use { it.readBytes().size }
+            if (damagePatch) patch[patch.size / 2] = patch[patch.size / 2].inc()
+            say("HTTP/1.1 200 OK\r\nContent-Length: ${patch.size}\r\n\r\n")
+            return out.write(patch)
+        }
         asked += (if (isGz) "file.gz" else if (path.startsWith("files/")) "file" else name ?: "list") + (if (from > 0) " $from" else "")
         says(path)?.let { return say("HTTP/1.1 $it\r\nContent-Length: 0\r\n\r\n") }
         if (isGz && !servesGz) return say("HTTP/1.1 $missingGzStatus\r\nContent-Length: 0\r\n\r\n")
@@ -326,14 +345,37 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         brings(2)
     },
 
+    "updates: a patch updates in fewer bytes and a damaged one brings the whole module" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            server.servesPatches = true
+            restart()
+            same("an update is here for the next start", looks(0))
+            same(listOf("list", "patch"), server.asked.toList())
+            check(server.patchBytes in 1 until server.wholeBytes) { "${server.patchBytes} bytes of ${server.wholeBytes}" }
+            restart()
+            good("Two 0", 2)
+            server.asked.clear()
+            server.number = 5
+            server.damagePatch = true
+            server.patchBytes = 0
+            restart { File(runner.targetContext.noBackupFilesDir, "releases.looked").delete() }
+            same("an update is here for the next start", looks(1))
+            check(server.patchBytes > 0)
+            same(listOf("list", "patch", "file.gz"), server.asked.toList())
+            restart()
+            good("Five 0", 5)
+        }
+    },
+
     "updates: the app's own code brings one from a server, and doesn't ask too often" to {
         good("One 0", 1)
         Folder(this, 2).use { server ->
             restart()
             same("an update is here for the next start", looks(0))
-            until("the switch look") { server.heads.size >= 3 }
-            same(listOf("list", "file.gz"), server.asked.toList(), "paths: ${server.heads.map { it.substringBefore(' ') }}")
-            same("drip.demo/switches", server.heads[2].substringBefore(" "))
+            until("the switch look") { server.heads.size >= 4 }
+            same(listOf("list", "patch", "file.gz"), server.asked.toList(), "paths: ${server.heads.map { it.substringBefore(' ') }}")
+            same("drip.demo/switches", server.heads[3].substringBefore(" "))
             restart()
             good("Two 0", 2)
             for (way in 1..2) main {
@@ -341,8 +383,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 activity.engine.active()
             }
             Thread.sleep(500)
-            same(2, server.asked.size, "requests")
-            same(3, server.heads.size, "no extra switch look")
+            same(3, server.asked.size, "requests")
+            same(4, server.heads.size, "no extra switch look")
             // Half an hour later.
             server.number = 5
             val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
@@ -370,7 +412,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             server.cut = Int.MAX_VALUE
             restart()
             same("an update is here for the next start", looks(2))
-            same(listOf("list", "file.gz", "file", "list", "file 5000", "list", "file 6000"), server.asked.toList())
+            same(listOf("list", "patch", "file.gz", "file", "list", "file 5000", "list", "file 6000"), server.asked.toList())
             restart()
             good("Two 0", 2)
             // Another server sends all of it again.
@@ -405,9 +447,9 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             server.cut = Int.MAX_VALUE
             restart()
             same("an update is here for the next start", looks(2))
-            same(listOf("list", "file.gz", "file", "list", "file.gz", "file", "list"), server.asked.take(7))
+            same(listOf("list", "patch", "file.gz", "file", "list", "patch", "file.gz", "file", "list"), server.asked.take(9))
             // More came out of the packed bytes than were sent, and none of it is asked for again.
-            val from = server.asked[7].removePrefix("file ").toInt()
+            val from = server.asked[9].removePrefix("file ").toInt()
             check(from > 1500) { "it goes on at $from" }
             restart()
             good("Two 0", 2)
@@ -416,7 +458,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
             restart { note.delete() }
             same("an update is here for the next start", looks(3))
-            same(listOf("list", "file.gz", "file"), server.asked.takeLast(3))
+            same(listOf("list", "patch", "file.gz", "file"), server.asked.takeLast(4))
             restart()
             good("Five 0", 5)
         }
@@ -432,8 +474,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             server.cut = Int.MAX_VALUE
             restart()
             same("an update is here for the next start", looks(1))
-            same(listOf("list", "file.gz", "list"), server.asked.take(3))
-            val from = server.asked[3].removePrefix("file ").toInt()
+            same(listOf("list", "patch", "file.gz", "list"), server.asked.take(4))
+            val from = server.asked[4].removePrefix("file ").toInt()
             check(from > 1500) { "expected resumed plain offset > 1500, got $from (${server.asked})" }
             restart()
             good("Two 0", 2)
@@ -449,7 +491,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             server.asked.clear()
             restart { note.delete() }
             same("an update is here for the next start", looks(2))
-            same(listOf("list", "file.gz", "file"), server.asked.toList(), "gzip bomb falls back to plain once")
+            same(listOf("list", "patch", "file.gz", "file"), server.asked.toList(), "gzip bomb falls back to plain once")
             restart()
             good("Five 0", 5)
 
@@ -468,7 +510,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 note.delete()
             }
             same("an update is here for the next start", looks(lookAt++))
-            same(listOf("list", "file.gz", "file"), server.asked.toList(), "403 on .gz falls back to plain once")
+            same(listOf("list", "patch", "file.gz", "file"), server.asked.toList(), "403 on .gz falls back to plain once")
 
             // Corrupt `.gz` (not gzip at all)
             server.servesGz = true
@@ -479,7 +521,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 note.delete()
             }
             same("an update is here for the next start", looks(lookAt++))
-            same(listOf("list", "file.gz", "file"), server.asked.toList(), "corrupt .gz falls back to plain once")
+            same(listOf("list", "patch", "file.gz", "file"), server.asked.toList(), "corrupt .gz falls back to plain once")
 
             // One that ends in its head, from a server that doesn't tell the length: nothing came out of it, so nothing would ever change.
             server.gzOverride = byteArrayOf(0x1f, 0x8b.toByte(), 8, 0)
@@ -490,7 +532,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 note.delete()
             }
             same("an update is here for the next start", looks(lookAt++))
-            same(listOf("list", "file.gz", "file"), server.asked.toList(), "a .gz without its end falls back to plain once")
+            same(listOf("list", "patch", "file.gz", "file"), server.asked.toList(), "a .gz without its end falls back to plain once")
             server.tellsLength = true
 
             // Hostile `Content-Encoding: gzip` on a `.gz` URL is refused and falls back to plain once
@@ -502,7 +544,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 note.delete()
             }
             same("an update is here for the next start", looks(lookAt))
-            same(listOf("list", "file.gz", "file"), server.asked.toList(), "double-gzip on .gz falls back to plain once")
+            same(listOf("list", "patch", "file.gz", "file"), server.asked.toList(), "double-gzip on .gz falls back to plain once")
         }
     },
 
@@ -617,7 +659,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             shows("on beta")
             same("an update is here for the next start", looks(2))
             // Also the app's own, so that no script can keep a phone from it.
-            same(listOf("beta.next", "beta.list", "main.next", "main.list", "file.gz"), server.asked.toList(), "the first look in another channel")
+            same(listOf("beta.next", "beta.list", "main.next", "main.list", "patch", "file.gz"), server.asked.toList(), "the first look in another channel")
             restart()
             good("Two 0", 2)
             // From the disk.

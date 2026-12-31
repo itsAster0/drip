@@ -92,7 +92,7 @@ impl Bucket {
             aside = Aside::new()?;
             config += &aside.body(body)?;
             // Phones and caches may read right from the bucket.
-            let keep = if target.starts_with("files/") {
+            let keep = if target.starts_with("files/") || target.starts_with("patches/") {
                 "public, max-age=31536000, immutable"
             } else {
                 "no-cache"

@@ -9,6 +9,7 @@ mod guard;
 mod http;
 mod keeper;
 pub mod pack;
+pub mod patches;
 pub mod prune;
 mod settings;
 mod state;
@@ -33,7 +34,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use drip_engine::release::{Key, MAX_FILE, Name, packed_file_path, sha256};
+use drip_engine::release::{Key, MAX_FILE, Name, sha256};
 use drip_release::{MAX_SLIP, permission, signed_by, when};
 use http::{Answer, Connection, Head};
 use keeper::Done;
@@ -335,11 +336,12 @@ impl Server {
             [] if self.settings.dashboard => Ok(dashboard::from_above()),
             _ => self.route(&head, &mut connection),
         };
+        let patch = head.path.first().is_some_and(|it| it == "patches");
         let answer = match answer {
             Ok(answer) => answer,
             Err(Stop(0, _)) => return,
             Err(Stop(status, why)) => {
-                if status == 500 {
+                if status == 500 && !patch {
                     self.say(&format!("/{}: {why}", head.path.join("/")));
                 }
                 Answer::new(status, why + "\n")
@@ -348,7 +350,7 @@ impl Server {
         let status = answer.status;
         let only_head = head.method == "HEAD";
         let _ = connection.answer(&answer, only_head, self.settings.body);
-        if self.settings.log == Log::All {
+        if self.settings.log == Log::All && !patch {
             // The path is made of plain names, and a permission is never in it.
             let (path, took) = (head.path.join("/"), begin.elapsed().as_millis());
             self.say(&format!("{} /{path} {status} {took}ms", head.method));
@@ -367,7 +369,11 @@ impl Server {
         );
         match (&path[..], head.method.as_str()) {
             // What phones ask for. Everybody may.
-            (["files", name], _) if gets => self.file(head, name),
+            (["files", name], _) if gets => self.file(head, "files", name),
+            (["patches", from, name], _) if gets => {
+                let from = Name::read(from).ok_or(404)?;
+                self.file(head, &format!("patches/{from}"), name)
+            }
             ([app, "switches"], _) if gets && is_app(app) => {
                 let path = format!("{app}/switches");
                 let bytes = self
@@ -481,7 +487,7 @@ impl Server {
         }
     }
 
-    fn file(&self, head: &Head, name: &str) -> Result<Answer, Stop> {
+    fn file(&self, head: &Head, folder: &str, name: &str) -> Result<Answer, Stop> {
         // Pre-packed `.gz` is served straight from the store without `Content-Encoding: gzip`,
         // and never packed on the fly for a request.
         if let Some(stem) = name.strip_suffix(".gz") {
@@ -489,7 +495,7 @@ impl Server {
             let body = self
                 .keeper
                 .store
-                .read(&packed_file_path(hash))
+                .read(&format!("{folder}/{hash}.gz"))
                 .map_err(Trouble::Disk)?
                 .ok_or(404)?;
             return Ok(Answer {
@@ -509,7 +515,7 @@ impl Server {
             && let Some(packed) = self
                 .keeper
                 .store
-                .read(&packed_file_path(hash))
+                .read(&format!("{folder}/{hash}.gz"))
                 .map_err(Trouble::Disk)?
         {
             return Ok(Answer {
@@ -523,13 +529,20 @@ impl Server {
             });
         }
         // No app has to be named, because a module is under its own hash.
-        let body = self
-            .keeper
-            .part("", Part::File(hash))
-            .map_err(|why| match why {
-                Trouble::Missing(_) => Stop::from(404),
-                other => other.into(),
-            })?;
+        let body = if folder == "files" {
+            self.keeper
+                .part("", Part::File(hash))
+                .map_err(|why| match why {
+                    Trouble::Missing(_) => Stop::from(404),
+                    other => other.into(),
+                })?
+        } else {
+            self.keeper
+                .store
+                .read(&format!("{folder}/{hash}"))
+                .map_err(Trouble::Disk)?
+                .ok_or(404)?
+        };
         Ok(Answer {
             status: 200,
             body,

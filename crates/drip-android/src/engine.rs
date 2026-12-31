@@ -10,7 +10,6 @@ use drip_engine::release::sha256;
 use drip_engine::saved::{Folders, Saved, Vault};
 use drip_plugin::{Plugins, Told};
 use drip_vm::workers::{self, Workers};
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
@@ -282,19 +281,21 @@ pub fn run<P: Plugins + 'static>(
     let _using = Using::new(folders.files);
     #[cfg_attr(not(any(test, feature = "edits")), allow(unused_mut))]
     let mut dev_lines: Option<Vec<u8>> = None;
-    let (mut release, bytes) = match runs {
-        Runs::Module(module) => (None, Cow::Borrowed(module)),
+    let started;
+    let (mut release, bytes): (_, &[u8]) = match runs {
+        Runs::Module(module) => (None, module),
         #[cfg(any(test, feature = "edits"))]
         Runs::Dev { module, lines } => {
             dev_lines = Some(lines);
-            (None, Cow::Borrowed(module))
+            (None, module)
         }
         Runs::Releases(inside) => {
             let (release, module) = Running::start(inside, screen, &mut |it| phone.say(it))?;
-            (release, module.into())
+            started = module;
+            (release, &started)
         }
     };
-    let module = match load(&bytes) {
+    let module = match load(bytes) {
         Ok(module) => module,
         Err(why) => {
             if let Some(release) = &mut release {
@@ -331,7 +332,7 @@ pub fn run<P: Plugins + 'static>(
     let name = release.as_ref().map(Running::name).unwrap_or_default();
     let files = Files::new(folders.device);
     let recorder = files.begin().map(|(file, before)| {
-        let sha = sha256(&bytes).to_string();
+        let sha = sha256(bytes).to_string();
         let random = RandomState::new().hash_one(began);
         Recorder::new(&module, &sha, &name, now(), random, Some(file), before)
     });

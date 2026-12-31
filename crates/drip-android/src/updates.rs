@@ -105,7 +105,7 @@ impl Running {
         inside: Inside,
         screen: bool,
         say: &mut dyn FnMut(&Say),
-    ) -> Result<(Option<Self>, Vec<u8>), String> {
+    ) -> Result<(Option<Self>, Arc<Vec<u8>>), String> {
         Self::start_with_wait(inside, screen, LOCK_WAIT, say)
     }
 
@@ -114,7 +114,7 @@ impl Running {
         screen: bool,
         wait: Duration,
         say: &mut dyn FnMut(&Say),
-    ) -> Result<(Option<Self>, Vec<u8>), String> {
+    ) -> Result<(Option<Self>, Arc<Vec<u8>>), String> {
         let list = List::for_phone(&inside.list);
         let list = list.map_err(|why| format!("the list in the app: {why}"))?;
         if list.to_app {
@@ -139,7 +139,7 @@ impl Running {
             wait,
             inside.start,
         );
-        let (releases, release) = match started {
+        let (mut releases, release) = match started {
             Ok(started) => started,
             Err(Error::Disk(ErrorKind::WouldBlock)) => {
                 // Never fall back to the older module inside the app while another process holds the releases folder.
@@ -150,7 +150,7 @@ impl Running {
                 if !air_assets.is_empty() {
                     say(&Say::AirAssets(&air_assets));
                 }
-                return Ok((None, inside.module));
+                return Ok((None, inside.module.into()));
             }
         };
         if let Some(why) = releases.trouble() {
@@ -164,6 +164,11 @@ impl Running {
             if !list.to_app {
                 modules = files;
             }
+        }
+        let module = modules.pop().filter(|_| modules.is_empty()).map(Arc::new);
+        if let Some(module) = &module {
+            // Before a look can begin, or it would find no base for a patch.
+            releases.keep_module(module.clone());
         }
         let is_new = releases.is_new();
         let undone = releases.undone();
@@ -193,10 +198,8 @@ impl Running {
         if !running.air_assets.is_empty() {
             say(&Say::AirAssets(&running.air_assets));
         }
-        match (modules.pop(), modules.is_empty()) {
-            (Some(module), true) => Ok((Some(running), module)),
-            _ => Err(format!("release {number} hasn't one module")),
-        }
+        let module = module.ok_or_else(|| format!("release {number} hasn't one module"))?;
+        Ok((Some(running), module))
     }
 
     /// Such as `3-1f0c`, as `drip release` calls its file with the lines.
@@ -1416,6 +1419,23 @@ mod tests {
             (phase(), running.rests(WELL * 2)),
             (Some(drip_engine::release::Phase::Settled), None)
         );
+    }
+
+    #[test]
+    fn a_look_right_after_the_start_can_already_use_a_patch() {
+        let place = Place::new("patch-at-once");
+        let app = release(1, COUNTS);
+        let _running = Running::start(place.inside(&app), true, &mut |_| {}).unwrap();
+        let new = release(2, ADDS);
+        let bytes = new.0.encode().unwrap();
+        let (number, _) = look(&place.releases(), None).unwrap();
+        piece(&place.releases(), number, 0, &join(&sign(&bytes), &bytes)).unwrap();
+        let next = came(&place.releases(), number, BODY, None).unwrap();
+        let Wants::Get { want, .. } = next else {
+            panic!("nothing to ask for, but {next:?}");
+        };
+        let path = format!("patches/{}/{}.gz", app.0.files[0].name, new.0.files[0].name);
+        assert_eq!(want.path, path);
     }
 
     #[test]

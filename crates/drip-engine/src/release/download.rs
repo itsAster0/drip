@@ -2,6 +2,7 @@
 //! asks for them. A script has no part in it: a broken one must not be able to stop its own repair.
 
 use super::etags::{Etags, matching_hash};
+use super::patch;
 use super::rule::{Facts, NEXT_HEAD, decode_next, preview_slug};
 use super::store::Offer;
 use super::{Error, File, MAX_LIST, MAX_SIGNATURE, Name, Releases, sha256};
@@ -64,7 +65,7 @@ pub struct Want {
     pub from: u64,
     /// Stop reading after so many bytes, whatever the server says.
     pub most: u64,
-    /// Another list comes after it. So any error that the server answers with only means that it isn't there.
+    /// Another request can take its place. So any error that the server answers with only means that it isn't there.
     pub spare: bool,
     /// True only for the `.list` of a joined preview channel (`preview/<slug>`). Only then does HTTP `410 Gone` end the preview on the phone.
     pub preview_list: bool,
@@ -90,6 +91,14 @@ pub enum Next {
     Nothing,
 }
 
+// Each file goes through these in order, skipping the first two when a part is here.
+enum Transfer {
+    Start,
+    Patch(Option<Vec<u8>>),
+    Packed,
+    Plain,
+}
+
 /// One look for an update. After an error it's over, and the next one goes on where it was, also after a restart. When the server
 /// has no list for this build, there is nothing to do either.
 ///
@@ -109,10 +118,7 @@ pub struct Download {
     why: Option<Error>,
     /// What is still missing. The last one is on its way. Nothing before the lists are here.
     files: Option<Vec<File>>,
-    /// The request in flight is for the pre-packed `.gz` copy of the current file.
-    trying_packed: bool,
-    /// The current file already tried its `.gz` copy, so a fallback asks for plain once.
-    tried_packed: bool,
+    transfer: Transfer,
     /// The bytes of all files that were missing, of those that are whole by now, and of the one on its way.
     total: u64,
     done: u64,
@@ -167,8 +173,7 @@ impl Download {
             best: None,
             why: None,
             files: None,
-            trying_packed: false,
-            tried_packed: false,
+            transfer: Transfer::Start,
             total: 0,
             done: 0,
             current: 0,
@@ -220,6 +225,17 @@ impl Download {
             return Ok(());
         };
         let file = files.last().ok_or(Error::NotWanted)?;
+        if let Transfer::Patch(patch) = &mut self.transfer {
+            // Even a bad piece must leave the look alive for the whole file.
+            if let Some(here) = patch {
+                if at != here.len() as u64 || bytes.len() >= file.size as usize - here.len() {
+                    *patch = None;
+                } else {
+                    here.extend_from_slice(bytes);
+                }
+            }
+            return Ok(());
+        }
         releases.piece(file, at, bytes)?;
         self.current = at + bytes.len() as u64;
         Ok(())
@@ -236,19 +252,31 @@ impl Download {
         };
         let file = files.last().cloned().ok_or(Error::NotWanted)?;
         let size = u64::from(file.size);
-        match releases.whole(&file) {
+        let whole = if let Transfer::Patch(bytes) = &self.transfer {
+            let made = releases
+                .base()
+                .zip(bytes.as_deref())
+                .ok_or(Error::Damaged)
+                .and_then(|((from, base), bytes)| patch::apply(from, base, bytes, file));
+            // Only the checked result goes to disk, through the same .new, sync and rename.
+            made.and_then(|bytes| releases.file(&bytes))
+        } else {
+            releases.whole(&file)
+        };
+        match whole {
             Ok(()) => {
                 files.pop();
-                self.trying_packed = false;
-                self.tried_packed = false;
+                self.transfer = Transfer::Start;
                 self.done += size;
                 self.current = 0;
                 self.next_file(releases)
             }
+            Err(_) if matches!(self.transfer, Transfer::Patch(_)) => self.next_file(releases),
             // A broken or wrong `.gz` falls back to the plain file once, never looping.
-            Err(Error::Damaged | Error::Missing(_)) if self.trying_packed => {
+            Err(Error::Damaged | Error::Missing(_))
+                if matches!(self.transfer, Transfer::Packed) =>
+            {
                 releases.abandon_part(&file);
-                self.trying_packed = false;
                 self.current = 0;
                 self.next_file(releases)
             }
@@ -278,12 +306,14 @@ impl Download {
     pub fn missing(&mut self, releases: &mut Releases) -> Result<Next, Error> {
         self.asked_etag = false;
         if let Some(files) = &self.files {
-            if !self.trying_packed {
+            if matches!(self.transfer, Transfer::Patch(_)) {
+                return self.next_file(releases);
+            }
+            if !matches!(self.transfer, Transfer::Packed) {
                 return Err(Error::NotWanted);
             }
             let file = files.last().cloned().ok_or(Error::NotWanted)?;
             releases.abandon_part(&file);
-            self.trying_packed = false;
             self.current = 0;
             return self.next_file(releases);
         }
@@ -388,9 +418,28 @@ impl Download {
         };
         let from = releases.begun(file);
         self.current = from;
-        if from == 0 && !self.tried_packed {
-            self.trying_packed = true;
-            self.tried_packed = true;
+        if from == 0
+            && matches!(self.transfer, Transfer::Start)
+            && file.size > 82
+            && let Some((base, _)) = releases.base()
+            && base != file.name
+        {
+            let most = file.size - 1;
+            let mut bytes = Vec::new();
+            if bytes.try_reserve_exact(most as usize).is_ok() {
+                self.transfer = Transfer::Patch(Some(bytes));
+                return Ok(Next::Get(Want {
+                    path: format!("{}.gz", patch::path(base, file.name)),
+                    from: 0,
+                    most: most.into(),
+                    spare: true,
+                    preview_list: false,
+                    etag: None,
+                }));
+            }
+        }
+        if from == 0 && !matches!(self.transfer, Transfer::Packed | Transfer::Plain) {
+            self.transfer = Transfer::Packed;
             return Ok(Next::Get(Want {
                 path: packed_file_path(file.name),
                 from: 0,
@@ -400,7 +449,7 @@ impl Download {
                 etag: None,
             }));
         }
-        self.trying_packed = false;
+        self.transfer = Transfer::Plain;
         Ok(Next::Get(Want {
             path: file_path(file.name),
             from,

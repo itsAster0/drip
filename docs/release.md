@@ -199,12 +199,20 @@ them. A script can only [ask for more looks](#updates-from-a-script), so a broke
 | `<short name of the build>/<turn of the first key>.list` | The newest release for such phones, signed |
 | `files/<SHA-256>` | A module, or an over-the-air picture (plain, never `.gz`) |
 | `files/<SHA-256>.gz` | A module packed once with `gzip`, when smaller |
+| `patches/<from>/<to>` and `.gz` | How to make one module from another, by their SHA-256 names |
 
 1. The list comes first, and is checked as a whole. A release that this build can't run costs nothing more.
-2. Then each missing file, one after the other. What comes is added to `<SHA-256>.part`. A phone that stops in the middle asks for the
+2. For a missing module the phone first tries one packed patch from the module it runs, including the one in the app.
+   A partial file goes straight to the rest of that file. Pictures and a list going back to the app use no patches.
+3. If anything goes wrong with a patch, the whole file follows in the same look. What comes is added to `<SHA-256>.part`. A phone that stops in the middle asks for the
    rest the next time, with `Range`. A server that sends the whole file again is fine too.
-3. A whole file counts only when its hash is right. Otherwise all of it is thrown away. Pieces aren't synced, because the hash also
+4. A whole file counts only when its hash is right. Otherwise all of it is thrown away. Pieces aren't synced, because the hash also
    finds what a loss of power did to them.
+
+A patch has no signature. The download thread reads less than the signed module size both on the wire and after
+unpacking. It checks the base hash and every range it copies. Only the exact size and SHA-256 from the signed list
+can pass. The result takes the same `.new`, sync and rename as any whole module, and the engine checks the instructions
+as usual when it starts. Losing power loses at most the work in memory. The base stays as it was.
 
 The turn is in the name, so that a plain server still has the release with a new key for phones that don't know it yet.
 
@@ -246,7 +254,7 @@ release says, and `check` runs after every edit and stays quick.
 
 | In the folder `release` | |
 |---|---|
-| `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there. The modules of older app builds are here too, for [going back](#going-back) |
+| `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there. Copy `patches` too for smaller downloads. The modules of older app builds are here too, for [going back](#going-back) |
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
 | `settings` | The address of [the server](server.md#settings), if there is one. You write it |
 | `builds/` | Each app build in use: what it can do (`<n>.list`), the SHA-256 of its native halves (`<n>.native`), and any newer release numbers placed into it with `--inside` (`<n>.inside`, one per line, sorted). Take a build out when nobody uses it any more |

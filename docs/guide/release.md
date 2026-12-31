@@ -41,7 +41,7 @@ test "people keep what they chose" {
 - which saved names are gone, what people would lose, and how long a `was` must stay,
 - which phones get the release over the air, and which need a store build. Guard optional engine features with `if has canvas { chart() } else { summary() }`. A plugin call fits if new trailing inputs keep their plain defaults; use `if has Http.get` for a fallback.
 
-Without `--try` it shows the plan, asks before signing (`--yes` skips the question), and signs with the key `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`. `drip rollback app.drip AndroidManifest.xml` brings back an older release, or `--to-app` returns phones to the code inside their APK without downloading a module. Both take `--send`; `drip sync` fetches releases of others, and `drip channel` sets shares, rules and `--stop-bad on` (with `use counts`).
+Without `--try` it shows the plan, asks before signing (`--yes` skips the question), and signs with the key `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`. `drip rollback app.drip AndroidManifest.xml` brings back an older release, or `--to-app` returns phones to the code inside their APK without downloading a module. Both take `--send`; `drip sync` fetches releases of others, and `drip channel` sets shares, rules and `--stop-bad on` (with `use counts`). After a small edit phones only download a patch. With `--send` the server makes it. With a plain web server copy `release/server/patches` along with `files` before the lists.
 
 ## Large pictures over the air
 
