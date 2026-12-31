@@ -175,7 +175,6 @@ the language need the owner's yes.
 
 11. Receiving a file or a text from Android's Share menu. Native too.
 12. Which row of a scroll or a list is at the top.
-13. `where.show(key, at: .Center)` that leaves out a bar lying over the scroll.
 14. Reading `source.updated` or `.loading` while drawing without a fetch.
 15. How wide a text is, and how many lines it takes.
 16. `zoom`: hearing how large it is, and setting it.
