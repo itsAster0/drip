@@ -367,6 +367,7 @@ mod tests {
         assert_eq!(class("java.net.URL"), Some("java.net.URL"));
         assert_eq!(class("android.R.id"), Some("android.R"));
         assert_eq!(class("android.intent.action.VIEW"), None);
+        assert_eq!(class("android.permission.POST_NOTIFICATIONS"), None);
         assert_eq!(class("android.webkit."), None);
         assert_eq!(class("java.util is a package. Yes"), None);
         assert_eq!(class("The end"), None);
