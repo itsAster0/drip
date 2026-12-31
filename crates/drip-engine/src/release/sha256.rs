@@ -1,6 +1,7 @@
 //! SHA-256 from FIPS 180-4, in plain Rust.
 
 use std::fmt;
+use std::sync::OnceLock;
 
 /// What a file is called: the SHA-256 of what it holds. Shown as 64 hex digits.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -36,7 +37,8 @@ const START: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-const ROUNDS: [u32; 64] = [
+/// What goes into each round.
+pub const ROUNDS: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
     0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -47,12 +49,21 @@ const ROUNDS: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
+/// Takes whole blocks into the state.
+pub type Blocks = fn(&mut [u32; 8], &[[u8; 64]]);
+
+static FASTER: OnceLock<Blocks> = OnceLock::new();
+
+/// From now on `sha256` works with this one instead of [`plain`]. It has to do the same. The first one stays.
+pub fn hash_with(blocks: Blocks) {
+    let _ = FASTER.set(blocks);
+}
+
 pub fn sha256(bytes: &[u8]) -> Name {
+    let take = FASTER.get().copied().unwrap_or(plain);
     let mut state = START;
     let (blocks, rest) = bytes.as_chunks::<64>();
-    for one in blocks {
-        block(&mut state, one);
-    }
+    take(&mut state, blocks);
     // The end: a 1 bit, zeros, and the number of bits, in one block or two.
     let mut end = [0; 128];
     end[..rest.len()].copy_from_slice(rest);
@@ -60,14 +71,19 @@ pub fn sha256(bytes: &[u8]) -> Name {
     let size = if rest.len() < 56 { 64 } else { 128 };
     let bits = bytes.len() as u64 * 8;
     end[size - 8..size].copy_from_slice(&bits.to_be_bytes());
-    for one in end[..size].as_chunks::<64>().0 {
-        block(&mut state, one);
-    }
+    take(&mut state, end[..size].as_chunks::<64>().0);
     let mut out = [0; 32];
     for (bytes, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         *bytes = word.to_be_bytes();
     }
     Name(out)
+}
+
+/// For a processor without instructions for this.
+pub fn plain(state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+    for one in blocks {
+        block(state, one);
+    }
 }
 
 fn block(state: &mut [u32; 8], bytes: &[u8; 64]) {

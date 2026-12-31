@@ -24,6 +24,8 @@ codegen-units = 16
 # `drip-android` and `drip-plugin` catch panics at the native border with `catch_unwind`.
 panic = "unwind"
 
-# The library for phones is built to be small, but not its interpreter.
+# The library for phones is built to be small, but not its interpreter, and not what each start does with the whole module.
 [profile.release.package.drip-vm]
+opt-level = 3
+[profile.release.package.drip-code]
 opt-level = 3

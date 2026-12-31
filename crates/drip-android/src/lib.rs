@@ -28,6 +28,7 @@ pub mod pressure;
 mod priority;
 #[forbid(unsafe_code)]
 pub mod replay;
+mod sha;
 #[cfg(any(test, feature = "edits"))]
 #[forbid(unsafe_code)]
 pub mod slow;
@@ -74,11 +75,12 @@ thread_local! {
 
 /// Runs what is behind the border. A panic may not go on into Java, so it becomes an exception there.
 fn guard<T: Default>(env: Env, work: impl FnOnce() -> Result<T, String>) -> T {
-    static HOOK: Once = Once::new();
-    HOOK.call_once(|| {
+    static FIRST: Once = Once::new();
+    FIRST.call_once(|| {
         panic::set_hook(Box::new(|info| {
             PANIC.with(|said| *said.borrow_mut() = info.to_string());
         }));
+        sha::begin();
     });
     let result = panic::catch_unwind(AssertUnwindSafe(work));
     result

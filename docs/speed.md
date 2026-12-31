@@ -326,6 +326,11 @@ The library is built to be small, but since then its interpreter to be fast (`op
 - On ARM all instructions share one jump to the next one, which small processors guess badly. LLVM never copies a jump through a table there. Another
   way needs the tail calls of Rust, and these aren't stable yet.
 
+### The start of a large app
+
+`drip-code`, which reads and checks the module at each start, is built to be fast too. The library for ARM has 2,566 kB with it instead of 2,544, or 11 kB more of
+the download. An app of 75,563 lines needs about 11 ms before its first screen can begin, and 31 before: [what was done](updates.md#b-a-start-that-hardly-grows-with-the-app).
+
 ## What isn't built, and why
 
 The [design](design.md#from-source-to-instructions) names three more improvements. Before building one, a copy of the interpreter counted what each could save at most, in

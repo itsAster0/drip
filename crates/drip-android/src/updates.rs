@@ -134,10 +134,17 @@ impl Running {
         if list.to_app {
             return Err("the list in the app can't be back to the app".into());
         }
-        // If the two don't belong together, nothing that the list promises is sure.
-        if !matches!(&list.files[..], [file] if file.name == sha256(&inside.module)) {
-            return Err("the module in the app isn't the one of its list".into());
-        }
+        // If the two don't belong together, nothing that the list promises is sure. Only what runs has to be looked at, because
+        // this takes longer than anything else in a start.
+        let name = match &list.files[..] {
+            [file] => Some(file.name),
+            _ => None,
+        };
+        let belongs = |module: &[u8]| {
+            let same = name == Some(sha256(module));
+            same.then_some(())
+                .ok_or("the module in the app isn't the one of its list")
+        };
         let (mut number, mut made_for) = (list.number, list.short_name());
         let mut air_assets = list.air_assets.clone();
         let mut since = since(&list, number);
@@ -165,22 +172,30 @@ impl Running {
                 if !air_assets.is_empty() {
                     say(&Say::AirAssets(&air_assets));
                 }
+                belongs(&inside.module)?;
                 return Ok((None, inside.module.into(), since));
             }
         };
         if let Some(why) = releases.trouble() {
             say(&Say::Trouble(&format!("the releases: {why}")));
         }
-        let mut modules = vec![inside.module];
+        let mut newer = None;
         if let Some(Release { list, files }) = release {
             number = releases.called(&list);
             since = self::since(&list, number);
             made_for = list.made_for;
             air_assets = list.air_assets;
             if !list.to_app && (list.files.is_empty() || !files.is_empty()) {
-                modules = files;
+                newer = Some(files);
             }
         }
+        let mut modules = match newer {
+            Some(files) => files,
+            None => {
+                belongs(&inside.module)?;
+                vec![inside.module]
+            }
+        };
         let module = modules.pop().filter(|_| modules.is_empty()).map(Arc::new);
         if let Some(module) = &module {
             // Before a look can begin, or it would find no base for a patch.
@@ -1560,6 +1575,15 @@ mod tests {
         app.1 = module_with(ADDS, "");
         let (ended, _) = place.runs(&app, true, |_, _| {});
         assert!(ended.unwrap_err().contains("isn't the one of its list"));
+
+        // It's only looked at when it runs, because that takes longer than anything else in a start.
+        let place = Place::new("other_unused");
+        let good = release(1, COUNTS);
+        place.shows(&good, "one 0");
+        place.brings_ready(&release(2, ADDS));
+        place.shows(&good, "two 10");
+        app.0 = good.0.clone();
+        place.shows(&app, "two 20");
     }
 
     /// Its loading screen is there from the tap on, and goes when nothing was started.

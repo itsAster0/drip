@@ -117,7 +117,7 @@ Decided here:
 | Every start of an engine counts, also a second one in the same process | Android keeps the process for days. So an update doesn't wait for that, only until the app is closed and opened |
 | When Android makes the activity anew, that is no start | The engine goes on, and so does its release |
 | The files are in `noBackupFilesDir` | A backup may come to a phone with another app build |
-| The list in the app has to name the module in the app, or the engine doesn't start | Someone put the wrong files together. That shows at the first try, and not on the phone of a user who never gets an update |
+| The list in the app has to name the module in the app, or that module doesn't run | Someone put the wrong files together. That shows at the first try. While a downloaded release runs, nobody looks, because it would [cost time](updates.md#b-a-start-that-hardly-grows-with-the-app) at each start |
 | When the disk can't be read, the release inside the app runs and the app is told | The app works, although it's older |
 | When another process still has the folder after two seconds, the engine doesn't start, and the page with a button to try again comes | Older code must not read what a newer release saved. A process that was killed gives its folders back within milliseconds |
 
@@ -191,7 +191,8 @@ A new app build has its first key and the turn in its own list. It wins when its
 
 **Time.** Checking 50 files with 1 MB together took 4.1 to 4.7 ms at each start, and nearly all of that is SHA-256. This was a
 cloud machine with an AMD EPYC processor, without the phone's check of the signature and without the byte for each start. No
-phone was measured. If it's too slow there, the phone's own SHA-256 can take its place.
+phone was measured. Since then the library takes [the processor's own instructions](../crates/drip-android/src/sha.rs) for it, which
+are six times as fast.
 
 ### The download
 

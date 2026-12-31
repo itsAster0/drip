@@ -7,7 +7,7 @@
 use crate::needs::{WORKER, WORKER_GAVE, is_for_a_plugin};
 use crate::settings::Settings;
 use crate::told::{self, FIELDS, Kind, SLOTS, THINGS, WHENS, field, look_of};
-use crate::{Given, Module, OPS, Op, Tell, To};
+use crate::{Given, Input, Module, OPS, Op, To};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -124,15 +124,23 @@ impl Can {
 
     /// Everything that a module uses of its engine. What it wants from plugins isn't here.
     pub fn used(module: &Module) -> BTreeSet<Can> {
-        let code = module.funcs.iter().flat_map(|it| &it.code);
-        let ops: BTreeSet<u8> = code.map(|ins| ins.op as u8).collect();
-        let mut all: BTreeSet<Can> = ops.into_iter().map(Can::Run).collect();
-        for effect in &module.effects {
-            all.extend(Can::heard(&effect.name));
+        // Each start goes through all of the code here.
+        let mut ops = [false; 256];
+        for ins in module.funcs.iter().flat_map(|it| &it.code) {
+            ops[usize::from(ins.op as u8)] = true;
         }
+        let ops = (0..=u8::MAX).filter(|op| ops[usize::from(*op)]);
+        let mut all: BTreeSet<Can> = ops.map(Can::Run).collect();
+        // A large app tells the same few things thousands of times. So each name is looked up once.
+        let heard = module.effects.iter().map(|it| Can::heard(&it.name));
+        let heard: Vec<Option<Can>> = heard.collect();
         for tell in &module.tells {
-            Can::told(module, tell, &mut |it| _ = all.insert(it));
+            let To::Effect(at) = tell.to else { continue };
+            if let Some(Some(Can::Hear(name))) = heard.get(at as usize) {
+                Can::told(name, &tell.inputs, &mut |it| _ = all.insert(it));
+            }
         }
+        all.extend(heard.into_iter().flatten());
         let settings = module.settings.custom_pairs().into_iter();
         all.extend(settings.map(|it| Can::Set(it.0)));
         all
@@ -159,24 +167,23 @@ impl Can {
                 }
             }
             Op::Tell => {
-                if let Some(tell) = module.tells.get(at) {
-                    Can::told(module, tell, each);
+                if let Some(tell) = module.tells.get(at)
+                    && let To::Effect(at) = tell.to
+                    && let Some(effect) = module.effects.get(at as usize)
+                    && let Some(Can::Hear(name)) = Can::heard(&effect.name)
+                {
+                    Can::told(&name, &tell.inputs, each);
+                    each(Can::Hear(name));
                 }
             }
             _ => {}
         }
     }
 
-    fn told(module: &Module, tell: &Tell, each: &mut dyn FnMut(Can)) {
-        let To::Effect(at) = tell.to else { return };
-        let Some(effect) = module.effects.get(at as usize) else {
-            return;
-        };
-        let Some(Can::Hear(name)) = Can::heard(&effect.name) else {
-            return;
-        };
-        let thing = told::thing(&name);
-        for input in &tell.inputs {
+    /// What the engine has to know of these inputs of something that it hears.
+    fn told(name: &Name, inputs: &[Input], each: &mut dyn FnMut(Can)) {
+        let thing = told::thing(name);
+        for input in inputs {
             let look = look_of(input.at).filter(|_| thing.is_some_and(|it| it.dressed));
             let kind = thing.and_then(|it| it.kind(input.at));
             if kind == Some(Kind::Whens) {
@@ -208,7 +215,6 @@ impl Can {
                 _ => {}
             }
         }
-        each(Can::Hear(name));
     }
 }
 
@@ -276,7 +282,7 @@ const _: () = assert!(SLOTS <= 256);
 mod tests {
     use super::*;
     use crate::told::{input, look_set, slot};
-    use crate::{Effect, Input, Type};
+    use crate::{Effect, Tell, Type};
 
     fn tells(name: &str, inputs: &[(u16, u16, Option<Given>)]) -> BTreeSet<Can> {
         let input = |&(at, ty, given): &(u16, u16, _)| Input { at, ty, given };

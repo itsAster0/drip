@@ -1019,30 +1019,44 @@ as it was in the release that it runs now. The new app for the store gets all of
 | A name that a `was` replaces counts as moved only in a release where every build has the new name | Otherwise the `was` could go while phones with the mix still have the old name |
 | `if has` stays the better way | It's in the source and is tested there. `--partial` is for a change that is made already |
 | Not for a preview | Its testers can install the app |
-| One module, as always | Several of them would be for the size, which is [B](#b-load-screens-that-are-used-rarely-only-when-they-are-needed) |
+| One module, as always | Several of them [aren't worth it](#b-a-start-that-hardly-grows-with-the-app) |
 
 **Tests.** A change in two files of which one fits; a chain of three; a new file, one that went and one that got another function; a plugin whose call got another input; a second partial release on top of the first;
 a value with a new name; tests that pass, fail and can't be built; and a phone that takes the mix.
 
 **Done when** a phone with the old app gets the repair, and the new app gets everything, from one `drip release`.
 
-### B. Load screens that are used rarely only when they are needed
+### B. A start that hardly grows with the app
 
-**The gap (`docs/later.md:255` nr 7).** Today an app compiles to a single module (`updates.rs:158`), downloaded in full and verified by
-`drip_code::check` on every cold start (`engine.rs:297`). `List.files` already allows up to `MAX_FILES = 1000` (`release.rs:25`), and `drip-vm` +
-`model/Drip/Tasks.lean` already support multiple modules in one world.
+**For somebody who makes an app.** A large app opens faster, and there is nothing to do for it.
 
-**How it could work.** Compile marked cold screens (e.g. onboarding, annual summary, help) into separate modules listed in `List.lazy_files` (with
-SHA-256 and size, skipped during eager update download and cold-start hashing). When `go(RareScreen(..))` runs and the screen's chunk isn't loaded
-yet, the engine suspends the navigation, native code fetches `files/<sha256>` on demand, checks SHA-256 against the signed `List`, runs
-`drip_code::check`, links the module into `Live`, and opens the screen (returning an error or fallback view if offline). This **does** touch
-`drip-code`, `drip-vm`, `drip-android/src/updates.rs:158`, and `model/` (`Tasks.lean` / `Live.lean` for cross-module screen opens).
+**The first idea was another one:** screens that are used rarely would be modules of their own, and come when somebody opens them. Then a real app was measured, with 75,563 lines, 8,897 functions
+and a module of 3,594 kB, which is 976 kB packed. The samples have 27 to 125 kB.
 
-**Still to decide:**
-- Do real Drip apps ever grow large enough to justify this? Across `samples/*`, whole modules are 27–124 kB (`docs/release.md:504`), where lazy
-  loading adds complexity and offline failure modes for almost no byte savings.
-- How would a screen be marked lazy: new syntax (`lazy screen`) or a `release/lazy` list?
-- What does the user see if they tap a lazy screen while offline?
+- **The download isn't what it costs.** The module comes inside the app, and an update of it is [a patch](#5-small-patches-patchesfrom-sha256to-sha256) of some kB.
+- **Each start is.** Before the first screen, a phone goes through the whole module several times. That took about 31 ms on a fast cloud machine, and more than half of it was SHA-256.
+
+So these passes got faster, for the whole app and not only for some screens. Medians in ms, on the same machine:
+
+| Each start, for the large app | Before | Now | What was done |
+|---|---|---|---|
+| SHA-256 | 17.5 | 1.4 | The processor's own instructions, where it has them. And the module inside the app is only looked at when it's the one that runs |
+| Read the module | 2.7 | 1.9 | `opt-level = 3` for `drip-code` |
+| Check each function | 4.8 to 7.4 | 3.6 to 4.5 | The same |
+| What does it need, and does this app have it? | 1.9 | 0.8 | Each name is looked up once, and not at every call |
+| Get ready to run | 1.8 to 3.9 | 2.3 to 2.9 | Nothing. The code of a function is made when it runs for the first time, as before |
+| **All of it** | **about 31** | **about 11** | |
+
+When the module inside the app runs, SHA-256 took 8.8 ms before, so all of it goes from about 22 to about 11. The largest sample needs less than 1 ms. **No phone was measured.** A phone is slower, and so what it saves is more.
+
+| Decision | Reason |
+|---|---|
+| No modules for single screens | They could take away a part of the 11 ms that are left. For that a tap could fail without a network, and the instructions, the interpreter and its proof would have to know screens that aren't there yet |
+| `opt-level = 3` only for `drip-code` and `drip-vm` | It adds 11 kB to the download of the library. All of the library with `2` would add 197 kB |
+| The plain SHA-256 stays | For processors without the instructions. A test compares the two |
+| The module inside the app isn't looked at while a downloaded one runs | Android has checked the app's signature, and the list is still checked. When that module has to run, it's looked at first |
+
+**Done when** a test shows that both kinds of SHA-256 say the same, on ARM and on x86, and the emulator's tests of updates pass.
 
 ### D. The last minutes before a bug, with the user's yes
 
@@ -1102,7 +1116,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] 8. Pictures that come when they are needed
 - [x] C. Put back what a bad release saved
 - [x] A. Send only the safe part of a change
-- [ ] B. Load screens that are used rarely only when they are needed
+- [x] B. A start that hardly grows with the app
 - [ ] D. The last minutes before a bug, with the user's yes
 
 ---
