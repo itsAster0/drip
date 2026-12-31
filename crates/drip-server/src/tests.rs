@@ -1687,7 +1687,6 @@ fn shared_table_of_rules_on_server_and_phone() {
                 cpu: parts[2].into(),
                 maker: parts[3].into(),
                 model: parts[4].into(),
-                group: parts.get(5).copied().unwrap_or("").into(),
             };
             let rule = current.as_ref().unwrap();
             if !rule.is_empty() {

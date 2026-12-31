@@ -1542,12 +1542,12 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
     let lost_err = ann.bad("release app.drip AndroidManifest.xml --try");
     assert!(lost_err.contains("app.draft"), "{lost_err}");
 
-    // 7. `drip channel` shows previews apart from channels, supports `--for "group qa"`, `--ttl`, and `--end`.
+    // 7. `drip channel` shows previews apart from channels, supports `--for "language hi"`, `--ttl`, and `--end`.
     let ch = ann.good("channel app.drip");
     assert!(ch.contains("Previews:\n"), "{ch}");
     assert!(ch.contains("preview/login-fix"), "{ch}");
     assert!(ch.contains("preview/saved-exp"), "{ch}");
-    // `--for "group qa"` works on regular channels too.
+    // `--for "language hi"` works on regular channels too.
     ann.write(
         "app.drip",
         "saved count: int = 0\nsaved draft: text = \"\"\nscreen Home() { text(\"v5 {count} {draft}\") }\nfn main() { open(Home()) }\n",
@@ -1561,22 +1561,22 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
         "--share",
         "100",
         "--for",
-        "group qa",
+        "language hi",
     ]);
     assert!(ok, "{ruled}");
     assert!(ruled.contains("Sent release 5, version 1.4"), "{ruled}");
     let ch_ruled = ann.good("channel app.drip");
-    assert!(ch_ruled.contains("group qa"), "{ch_ruled}");
+    assert!(ch_ruled.contains("language hi"), "{ch_ruled}");
 
-    // `--for "group qa"` works on another channel (`beta`) too.
+    // `--for "language hi"` works on another channel (`beta`) too.
     ann.good("channel app.drip beta --add --yes");
     let (ok, beta_ruled) = ann.drip(&[
-        "channel", "app.drip", "beta", "1.4", "--share", "100", "--for", "group qa", "--yes",
+        "channel", "app.drip", "beta", "1.4", "--share", "100", "--for", "language hi", "--yes",
     ]);
     assert!(ok, "{beta_ruled}");
     let ch_beta = ann.good("channel app.drip");
     assert!(
-        ch_beta.contains("beta") && ch_beta.contains("group qa"),
+        ch_beta.contains("beta") && ch_beta.contains("language hi"),
         "{ch_beta}"
     );
 

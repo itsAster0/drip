@@ -37,11 +37,6 @@ fn channel_now() -> text {
   return "on {joined}"
 }
 
-fn group_now() -> text {
-  let g = Updates.group() else { return "no group" }
-  return "group {g}"
-}
-
 screen Home() {
   if restarting {
     column(pad: .large, gap: 10) { text("Starting new version", .title) }
@@ -82,7 +77,6 @@ screen Home() {
           Updates.join(nil)
           checked = channel_now()
         }
-        button("Group now") { checked = group_now() }
       }
       button("Check") {
         let got = Updates.check()

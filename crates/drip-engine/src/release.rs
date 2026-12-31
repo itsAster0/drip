@@ -29,7 +29,7 @@ pub use list::{
 };
 pub use rule::{
     Fact, Facts, MAX_RULE, NEXT_HEAD, Rule, VersionRange, decode_next, encode_next, is_channel,
-    is_group, is_slug, preview_slug,
+    is_slug, preview_slug,
 };
 pub use sha256::{Name, ROUNDS, hash_with, plain, sha256};
 pub use state::{Phase, RUN_LEN, Run};

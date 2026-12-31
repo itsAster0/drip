@@ -86,23 +86,6 @@ rule model 'A, B' | model 'a, b'
   yes 14;en;arm64;Acme;A, B
   no 14;en;arm64;Acme;A
 
-rule group QA | group qa
-  yes 14;en;arm64;Acme;A;qa
-  yes 14;en;arm64;Acme;A;QA
-  no 14;en;arm64;Acme;A;staff
-  no 14;en;arm64;Acme;A;
-  no 14;en;arm64;Acme;A
-
-rule group staff qa-1 | group qa-1 staff
-  yes 14;en;arm64;Acme;A;qa-1
-  yes 14;en;arm64;Acme;A;staff
-  no 14;en;arm64;Acme;A;qa
-
-rule group qa, android 12.. | android 12.., group qa
-  yes 12;en;arm64;Acme;A;qa
-  no 11;en;arm64;Acme;A;qa
-  no 14;en;arm64;Acme;A;staff
-
 bad android
 bad android 12.., android 14..
 bad maker acme,
@@ -124,10 +107,7 @@ unknown cpu mips
 unknown language 123
 unknown language e
 unknown language en-
-unknown group -qa
-unknown group a/b
-unknown group a_b
-unknown group 1234567890123456789012345678901
+unknown group qa
 unknown ram 8..
 unknown android 12.., ram 8..
 unknown screen_size large

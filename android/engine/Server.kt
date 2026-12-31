@@ -14,7 +14,6 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -49,13 +48,9 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
 
     /** What a script may ask for depends on this. */
     private class Last(@Volatile var began: Long = 0, @Volatile var state: UpdateState = UpdateState.Nothing) {
-        /** The channel and local group that the last look used, and when a change of either brought a look. */
+        /** The channel that the last look used, and when a change brought a look. */
         @Volatile
         var channel: String? = null
-        @Volatile
-        var group: String? = null
-        @Volatile
-        var groupKnown = false
         @Volatile
         var changed = 0L
     }
@@ -225,9 +220,6 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     /** `Updates.channel`: what the user joined in place of the app's own channel. */
     val joined get() = channels?.joined
 
-    /** `Updates.group`: the local group of this phone. Never leaves the phone. */
-    val group get() = channels?.group
-
     /**
      * `Updates.join`. With null it's the app's own channel again. What a release does that is still [isNew] only counts for this start until
      * [settles], as all that it saves. The next look comes at once, but after a change only once a minute.
@@ -240,25 +232,6 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         // This process may not have looked yet, because the one before it did.
         if (last.channel == null) last.channel = channels.asks
         channels.join(channel)
-        if (!isNew) settles()
-        afterChange()
-    }
-
-    /**
-     * `Updates.set_group`. Sets or clears the phone's local group (normalized to lowercase). Never leaves the phone.
-     * Shares the once-a-minute look rate limit with [join].
-     */
-    fun setGroup(name: String?, isNew: Boolean) {
-        val normalized = name?.lowercase(Locale.ROOT)
-        if (channels == null || normalized != null && !Channels.isGroupName(normalized)) {
-            told(if (channels == null) "this app has no channels for a group" else "`$name` can't be the name of a group")
-            return
-        }
-        if (!last.groupKnown) {
-            last.group = channels.group
-            last.groupKnown = true
-        }
-        channels.setGroup(normalized)
         if (!isNew) settles()
         afterChange()
     }
@@ -278,7 +251,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         plan()
     }
 
-    /** The release that runs is good, and so are the channel and local group it set. */
+    /** The release that runs is good, and so are the channel it set. */
     fun settles() {
         try {
             channels?.keep()
@@ -287,11 +260,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         }
     }
 
-    /** Whether the last look used another channel or local group. */
-    private fun isElsewhere() = channels != null && (
-        (last.channel ?: channels.asks) != channels.asks ||
-            last.groupKnown && last.group != channels.group
-        )
+    /** Whether the last look used another channel. */
+    private fun isElsewhere() = channels != null && (last.channel ?: channels.asks) != channels.asks
 
     /** So that a look after a change of the channel doesn't wait. A script can change it in a loop, so this too is once a minute. */
     private fun isChanged(now: Long) = (isElsewhere() && now - last.changed !in 0 until AGAIN).also { if (it) last.changed = now }
@@ -355,10 +325,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         last.began = now
         val asks = channels?.asks
         val joinedAtStart = channels?.joined
-        val groupAtStart = channels?.group
         last.channel = asks
-        last.group = groupAtStart
-        last.groupKnown = true
         var previewEnded = false
         var percent = -1
         val (state, line) = try {
@@ -372,9 +339,9 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                 channels?.leavePreview(joinedAtStart)
                 last.channel = channels?.asks
             }
-            // Not when the user has joined another channel or changed group meanwhile.
+            // Not when the user has joined another channel meanwhile.
             val sameChannel = channels?.asks == asks || (previewEnded && channels?.joined == null)
-            if (sameChannel && channels?.group == groupAtStart) looked = now
+            if (sameChannel) looked = now
             waits = new
             if (new != null) new to "an update is here for the next start" else UpdateState.Nothing to "there is no update"
         } catch (error: Exception) {

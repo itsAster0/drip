@@ -522,8 +522,8 @@ pub fn start_info(bytes: &[u8]) -> Result<StartInfo, String> {
     })
 }
 
-/// What `Channels.kt` gives: own channel, joined channel, chance number, and the phone's six local facts
-/// (android major version, app language, cpu, maker, model, local group), each on a line. No bytes are an app without channels.
+/// What `Channels.kt` gives: own channel, joined channel, chance number, and the phone's five local facts
+/// (android major version, app language, cpu, maker, model), each on a line. No bytes are an app without channels.
 pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
     if bytes.is_empty() {
         return Ok(None);
@@ -539,18 +539,11 @@ pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
         cpu,
         maker,
         model,
-        group,
     ] = lines[..]
     else {
-        return Err("channels without nine lines".into());
+        return Err("channels without eight lines".into());
     };
     let cpu = if cpu.is_empty() { current_cpu() } else { cpu };
-    let group = group.trim().to_ascii_lowercase();
-    let group = if drip_engine::release::is_group(&group) {
-        group
-    } else {
-        String::new()
-    };
     Ok(Some(Channels {
         own: own.into(),
         joined: Some(joined.into())
@@ -562,7 +555,6 @@ pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
             cpu: cpu.into(),
             maker: maker.into(),
             model: model.into(),
-            group,
         },
     }))
 }
@@ -908,9 +900,9 @@ mod tests {
 
     #[test]
     fn plugins_match_the_same_local_facts_and_chance() {
-        let facts = b"main\n\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\nqa";
+        let facts = b"main\n\n0f3c\n14\nhi\narm64\nAcme\nPixel 8";
         let key = b"switch\0name";
-        let rule = b"android 12.., language hi, group qa";
+        let rule = b"android 12.., language hi";
         assert!(fits(facts, key, 100, rule));
         assert!(!fits(facts, key, 100, b"group staff"));
         assert!(!fits(facts, key, 100, b"android 15.."));
@@ -919,7 +911,7 @@ mod tests {
         assert!(!fits(facts, key, 101, b""));
         assert!(!fits(facts, key, 0, b""));
         assert!(!fits(b"", key, 100, b""));
-        let missing = b"main\n\n\n14\nhi\narm64\nAcme\nPixel 8\nqa";
+        let missing = b"main\n\n\n14\nhi\narm64\nAcme\nPixel 8";
         assert!(!fits(missing, key, 99, b""));
         assert!(fits(missing, key, 100, rule));
         for name in [key.as_slice(), b"switch\0other"] {
@@ -932,10 +924,10 @@ mod tests {
     }
 
     #[test]
-    fn channels_come_as_nine_lines_with_local_group() {
+    fn channels_come_as_eight_lines() {
         assert_eq!(channels(b""), Ok(None));
         let read = |text: &str| channels(text.as_bytes()).map(Option::unwrap);
-        let all = read("main\nbeta\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\nQA").unwrap();
+        let all = read("main\nbeta\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(all.joined.as_deref(), Some("beta"));
         assert_eq!((&*all.own, &*all.chance), ("main", &b"0f3c"[..]));
         assert_eq!(all.facts.android, 14);
@@ -943,25 +935,21 @@ mod tests {
         assert_eq!(all.facts.cpu, "arm64");
         assert_eq!(all.facts.maker, "Acme");
         assert_eq!(all.facts.model, "Pixel 8");
-        assert_eq!(all.facts.group, "qa");
         let preview =
-            read("main\npreview/login-fix\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\n").unwrap();
+            read("main\npreview/login-fix\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(preview.joined.as_deref(), Some("preview/login-fix"));
-        assert_eq!(preview.facts.group, "");
-        // Invalid joined channel or invalid group name is ignored safely.
+        // Invalid joined channel is ignored safely.
         let bad_names =
-            read("main\npreview/../x\n0f3c\n14\nhi\narm64\nAcme\nPixel 8\na/b").unwrap();
+            read("main\npreview/../x\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(bad_names.joined, None);
-        assert_eq!(bad_names.facts.group, "");
-        let bare = read("main\n\n\n\n\n\n\n\n").unwrap();
+        let bare = read("main\n\n\n\n\n\n\n").unwrap();
         assert_eq!((bare.joined, bare.chance), (None, vec![]));
         assert_eq!(bare.facts.cpu, current_cpu());
-        assert_eq!(bare.facts.group, "");
         for bad in [
             "main",
             "main\nbeta",
             "main\nbeta\n0f3c",
-            "main\nbeta\n0f3c\n14\nhi\narm64\nAcme\nPixel 8",
+            "main\nbeta\n0f3c\n14\nhi\narm64\nAcme",
             "a\nb\nc\nd\ne\nf\ng\nh\ni\nj",
         ] {
             assert!(read(bad).is_err(), "{bad}");

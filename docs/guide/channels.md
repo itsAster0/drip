@@ -68,9 +68,3 @@ view PreviewPrompt() {
   }
 }
 ```
-
-## Local groups
-
-- `Updates.set_group("qa")` sets a local group on the phone, `Updates.group()` reads it, and `Updates.set_group(nil)` clears it.
-- Use `--for "group qa"` on any channel or switch. Names are 1 to 30 of `a-z`, `0-9` and `-` (lowercase; invalid names change nothing).
-- **The group never leaves the phone** (no header, address, count, crash report or `drip bug` text). A change from an unshown release is kept only after its first screen.

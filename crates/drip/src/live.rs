@@ -515,7 +515,6 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         Kept {
             saved: None,
             channel: &mut None,
-            group: &mut None,
             moments: &mut Vec::new(),
         },
         (&mut Seen::default(), Eyes::default()),
@@ -541,7 +540,6 @@ pub fn run_test(
     };
     let mut now = Duration::ZERO;
     let mut channel = None;
-    let mut group = None;
     let mut moments = Vec::new();
     for start in earlier {
         let outcome = once(
@@ -553,7 +551,6 @@ pub fn run_test(
             Kept {
                 saved: Some(open()),
                 channel: &mut channel,
-                group: &mut group,
                 moments: &mut moments,
             },
             (seen, Eyes::default()),
@@ -574,7 +571,6 @@ pub fn run_test(
     let kept = Kept {
         saved: (!earlier.is_empty()).then(open),
         channel: &mut channel,
-        group: &mut group,
         moments: &mut moments,
     };
     once(
@@ -802,8 +798,6 @@ struct Kept<'a> {
     saved: Option<Saved>,
     /// What `Updates.join` said.
     channel: &'a mut Option<String>,
-    /// What `Updates.set_group` said.
-    group: &'a mut Option<String>,
 }
 
 /// What `calls(..)` gives for the clock or a random number.
@@ -1091,23 +1085,6 @@ fn once(
                                 *kept.channel = Some(name.clone());
                             }
                             Value::Nil => *kept.channel = None,
-                            _ => {}
-                        }
-                        live.answer(&mut said, call, vec![]);
-                    }
-                    ("Updates.group", _) => {
-                        let current = kept.group.clone().map_or(Value::Nil, Value::Text);
-                        live.answer(&mut said, call, vec![current]);
-                    }
-                    ("Updates.set_group", [name]) => {
-                        match name {
-                            Value::Text(name) => {
-                                let lowered = name.to_ascii_lowercase();
-                                if drip_engine::release::is_group(&lowered) {
-                                    *kept.group = Some(lowered);
-                                }
-                            }
-                            Value::Nil => *kept.group = None,
                             _ => {}
                         }
                         live.answer(&mut said, call, vec![]);

@@ -587,11 +587,10 @@ The signed list alone decides what counts. Patches are outside the list and slip
 
 ---
 
-## 6. Channels for a preview, `drip preview` with link and QR, and local `group`
+## 6. Channels for a preview, `drip preview` with link and QR
 
 **For somebody who makes an app.** `drip preview app.drip AndroidManifest.xml login-fix --ttl 14d` pushes a build to a self-expiring channel
 `preview/login-fix` and prints a link and a terminal QR code for testers; after 14 days the server ends the channel and phones return to `main`.
-An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group qa"` targets testers without sending any tag to the server.
 
 ### What is there today
 
@@ -652,57 +651,27 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
         `[dev-dependencies]` `qrcode` crate; addresses above 134 bytes print a clear sentence and only the address).
   - `drip channel app.drip preview/<slug> --ttl 14d` extends an active preview, `--end` ends it early, and the dashboard shows previews apart from
     channels with their end time, plus buttons to end early or extend (login, confirm, log).
-- **Local `group` (`Updates.set_group` + `--for "group ..."`):**
-  - `language.drip:1680-1697` (`effect Updates`, no new syntax):
-    - `group() -> text?` — returns current local group (`nil` if none).
-    - `set_group(name: text?) -> nil` (Drip has no arity overloading, so `group` + `set_group` mirrors `channel` + `join`).
-  - Name rule: `[a-z0-9][a-z0-9-]{0,29}`, case-insensitive normalized to lowercase; invalid name is ignored and logged to `told`.
-  - Storage: `noBackupFilesDir/releases.group` (`AtomicFile` in `Channels.kt`, persisted only at `settles()` after `shown()`, just like
-    `releases.channel`!).
-  - Wire to Rust: `Channels.lines()` grows from 8 lines to **9 lines** (9th line is `group`); `updates::channels()` reads 9 lines; `Facts` gains
-    `group: String`; `Fact::ALL` adds `Fact::Group` (`"group"`), matching exact lowercase string (supports multiple values: `group qa staff`).
-  - Changing group triggers a rate-limited look (sharing `last.changed` 1-minute cooldown with `join`).
 
 ### Order of checks on the phone, and power loss
 
-1. Script calls `Updates.set_group("qa")` (or `Updates.join("preview/login-fix")` from a preview link handler).
-2. In memory `Channels` updates `group` / `joined`; if `!isNew`, writes `releases.group` / `releases.channel` atomically via `AtomicFile`. If
-   `isNew`, holds in memory until `Releases::shown()` -> `Server.settles()`.
-3. Next look passes the 9-line `Facts` to Rust. `Download` checks `preview/<slug>` (`.next`, `.list`) and then `own` (`main`'s `.next`, `.list`).
-4. For any `.next`, `Rule::parse_wire` evaluates `group` locally before ECDSA verify. `group` never leaves the phone in any header or URL.
-5. **Power loss:** `AtomicFile` guarantees old or new `releases.group` / `releases.channel`; if a new release crashes before `shown()`, neither file
-   was written, so the phone reverts cleanly.
+A channel change waits for the release to prove itself before the phone saves it atomically.
 
 ### Who could attack, and which check stops it
 
-- **Broken or malicious script looping `Updates.set_group` / `Updates.join`:** rate-limited to 1 look per minute (`Server.kt:251`); `own` (`main`)
-  is always polled too so no script can strand a phone on a dead preview channel; unshown releases never persist channel or group.
 - **Someone scanning or guessing a preview QR/URL:** `preview/<slug>` is public like `beta`, holds no secrets, and expires automatically at `--ttl`.
   Signed with the app key, so nobody can upload to a preview channel without the signing key and a server login.
-- **Hostile server dropping `--for "group qa"` from `.next`:** `.next` is unsigned (same as today), so the server can widen a signed release to
-  other phones on that channel, never forge code or downgrade. Note: fetching a module file unique to `group qa` still reveals to the server that
-  the phone matched `group qa` (same privacy limit documented in `docs/release.md:478`).
-
-### What is replaced, and `model/` impact
-
-- Replaces the 8-line `Channels.lines` contract with 9 lines across `Channels.kt` and `updates.rs:330` (both compiled together, no legacy 8-line
-  branch kept).
-- `model/` and `drip-code`: **untouched**. `Updates.set_group` / `Updates.group` are built-in effects, checked by `lacks()` for older builds.
 
 ### Tests
 
-- `crates/drip-engine/src/release/rule_cases.txt` & `crates/drip-server/src/tests.rs`:
-  - `shared_table_of_rules_on_server_and_phone` (extended with `group qa`, `group qa staff`, invalid group names)
 - `crates/drip-server/src/tests.rs`:
   - `preview_channel_expires_at_ttl_and_returns_410`
   - `preview_channel_refuses_path_traversal_and_nested_slashes` (hostile)
 - `crates/drip/src/qr.rs`:
   - `qr_encoder_matches_dev_qrcode_crate_for_preview_urls`
 - `crates/drip-android/src/updates.rs`:
-  - `channels_come_as_nine_lines_with_local_group`
+  - `channels_come_as_eight_lines`
 - `android/test/UpdateTests.kt`:
   - `updates: expired preview channel returns phone to main`
-  - `updates: local group matches rule without leaving phone and rolls back if unshown` (hostile)
 
 ### Cost and dependencies
 
@@ -1096,7 +1065,7 @@ Structured in four phases so at most **two people** work in parallel without tou
   - *Track B — Item 2 (pre-packed `.gz` and `ETag`/`304`):* `drip-server/{http,pack,bucket,lib}.rs`, `android/engine/Server.kt`.
     (Coordinate the small `download.rs` + `Updates.kt` handoff once Track A finishes `DREL` v4.)
 - **Phase 3 (disjoint tracks):**
-  - *Track A — Item 6 (`preview/<name> --ttl`, `drip preview` + QR, local `group`):* `rule.rs`, `Channels.kt`,
+  - *Track A — Item 6 (`preview/<name> --ttl`, `drip preview` + QR):* `rule.rs`, `Channels.kt`,
     `drip-server/{state,keeper,words}.rs`, `drip/src/{cli,channel,qr}.rs`.
   - *Track B — Item 4 (`DRIP_SIGN_CMD`, encrypted PEM default, `--refresh`):* `drip-release/src/{sign,slip,back,lib}.rs`,
     `drip/src/{cli,release,rollback,server,send}.rs`.
@@ -1112,7 +1081,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] 3. Back to the version in the app, and a way back signed in advance
 - [x] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [x] 5. Small module patches
-- [x] 6. Previews that end, and groups
+- [x] 6. Previews that end
 - [x] 7. `prune`, `--diff`, and phones for each release
 - [x] 8. Pictures that come when they are needed
 - [x] C. Put back what a bad release saved
@@ -1134,7 +1103,6 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - **`Updates.ready()` that never comes** lets the release pass after `ready_wait`, unless a script failed. Otherwise a phone without a network would
   throw
   away a good release.
-- **`Updates.set_group(..)` and `Updates.group()`**, as `join` and `channel`.
 - **`release/air_assets`** is a file, as `release/gone` is. No new syntax.
 - **A preview can't change saved values** unless `--allow-saved` says so. After a preview ends, phones go back with
   the way back that was signed with it, for 7 days. Later ones leave it on `410 Gone` and keep its code until their own channel has a higher number.

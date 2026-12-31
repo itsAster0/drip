@@ -4,11 +4,10 @@ import android.os.Build
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
-import java.util.Locale
 import java.util.UUID
 
 /**
- * For an app whose server has channels, as docs/server.md says: which one this phone asks for, its local group, and the number with which it
+ * For an app whose server has channels, as docs/server.md says: which one this phone asks for, and the number with which it
  * finds out itself whether it's in a share. All stay on the phone. Here and not in what a script saves, because a script that is broken must not
  * decide it alone: whatever is joined, a look also asks the [own] channel of the app build, and the newest release counts.
  */
@@ -18,17 +17,11 @@ internal class Channels(val own: String, folder: File) {
     }
 
     private val kept = AtomicFile(File(folder.path + ".channel"))
-    private val keptGroup = AtomicFile(File(folder.path + ".group"))
     private val number = AtomicFile(File(folder.path + ".chance"))
 
     /** What the user joined in place of [own]. */
     @Volatile
     var joined: String? = kept.text()?.takeIf(::isJoinName)
-        private set
-
-    /** The local group of this phone (`Updates.set_group`). Never leaves the phone. */
-    @Volatile
-    var group: String? = keptGroup.text()?.takeIf(::isGroupName)
         private set
 
     /** The one that a look asks first. */
@@ -39,11 +32,6 @@ internal class Channels(val own: String, folder: File) {
         joined = channel.takeIf { it != own }
     }
 
-    /** Until [keep], only this start knows of it. */
-    fun setGroup(name: String?) {
-        group = name?.lowercase(Locale.ROOT)
-    }
-
     /** Leaves an expired preview channel and removes it from disk if it was the persisted one. */
     fun leavePreview(expected: String) {
         if (joined != expected || !isPreview(expected)) return
@@ -51,16 +39,12 @@ internal class Channels(val own: String, folder: File) {
         if (kept.text() == expected) kept.delete()
     }
 
-    /** Makes the last [join] and [setGroup] last. */
+    /** Makes the last [join] last. */
     @Throws(IOException::class)
     fun keep() {
         val channel = joined
         if (channel != kept.text()?.takeIf(::isJoinName)) {
             if (channel == null) kept.delete() else kept.puts(channel)
-        }
-        val currentGroup = group
-        if (currentGroup != keptGroup.text()?.takeIf(::isGroupName)) {
-            if (currentGroup == null) keptGroup.delete() else keptGroup.puts(currentGroup)
         }
     }
 
@@ -76,7 +60,7 @@ internal class Channels(val own: String, folder: File) {
         }
     }
 
-    /** For `updates.rs`: channels, chance, and the six local facts (cpu comes from the library itself). */
+    /** For `updates.rs`: channels, chance, and the five local facts (cpu comes from the library itself). */
     fun lines(language: String = ""): String = listOf(
         own,
         joined ?: "",
@@ -86,7 +70,6 @@ internal class Channels(val own: String, folder: File) {
         "",
         clean(Build.MANUFACTURER ?: ""),
         clean(Build.MODEL ?: ""),
-        group ?: "",
     ).joinToString("\n")
 
     private fun AtomicFile.text() = try {
@@ -108,7 +91,7 @@ internal class Channels(val own: String, folder: File) {
     }
 
     companion object {
-        /** One-part name for a regular channel, preview slug, or local group (same rule as `is_slug` in Rust). */
+        /** One-part name for a regular channel or preview slug (same rule as `is_slug` in Rust). */
         fun isSlug(name: String) = SLUG.matches(name)
 
         /** A preview channel `preview/<slug>`. */
@@ -120,8 +103,6 @@ internal class Channels(val own: String, folder: File) {
         /** Any channel a phone can join (`Updates.join`): a regular channel or `preview/<slug>`, nothing else with `/`. */
         fun isJoinName(name: String) = isSlug(name) || isPreview(name)
 
-        /** A local group name (`Updates.set_group`). */
-        fun isGroupName(name: String) = isSlug(name)
 
         private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,29}")
 

@@ -343,7 +343,6 @@ Beside a share, a channel's release can have a **rule** (`--for`), a **moment to
 | `cpu` | Processor kind: `arm64`, `arm32`, `x86` | `cpu arm64`, `cpu arm32 x86` |
 | `maker` | Phone manufacturer, case-insensitive exact match | `maker acme`, `maker 'hmd global'` |
 | `model` | Phone model, case-insensitive exact match | `model 'pixel 8' 'pixel 8 pro'` |
-| `group` | Local group set on the phone by `Updates.set_group`, lowercase exact match (`[a-z0-9][a-z0-9-]{0,29}`), works on every channel | `group qa`, `group qa staff` |
 
 A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,024 bytes in total. A word may not appear twice, and unknown words are refused by the server and `drip`. Adding a new fact later is one entry in the shared fact table: older phones read an unknown word in `.next` as "not me" ([release.md](release.md#channels-and-shares)).
 

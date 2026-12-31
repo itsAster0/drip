@@ -777,7 +777,6 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Which")
             shows("on its own channel")
             same(false, File(runner.targetContext.noBackupFilesDir, "releases.channel").exists(), "a channel on the disk")
-            same(false, File(runner.targetContext.noBackupFilesDir, "releases.group").exists(), "a group on the disk")
         }
     },
 
@@ -1506,65 +1505,6 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restartAndLook()
             until("the phone left the preview") { !channelFile.exists() }
             good("One 0", 1)
-        }
-    },
-
-    "updates: local group matches rule without leaving phone and rolls back if unshown" to {
-        good("One 0", 1)
-        DemoActivity.channel = "main"
-        val groupFile = File(runner.targetContext.noBackupFilesDir, "releases.group")
-        Folder(this, 5).use { server ->
-            server.has = mapOf("main.next" to 2, "main.list" to 1)
-            server.share = 100
-            server.rule = "group qa"
-            restart()
-            good("One 0", 1)
-            same("there is no update", looks(0))
-
-            // Invalid group name changes nothing.
-            hits("Bad group")
-            shows("no group")
-            same(false, groupFile.exists(), "invalid group must not write releases.group")
-
-            // Setting `"QA"` normalizes to `"qa"`, persists, matches `group qa` locally, and brings release 2.
-            Server.forget()
-            server.heads.clear()
-            hits("Group QA")
-            shows("group qa")
-            until("group rule brought release 2") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
-            same("qa", groupFile.readText())
-
-            // `group` NEVER leaves the phone in any HTTP request header, URL, or counts body.
-            for (head in server.heads) {
-                check("qa" !in head.lowercase() && "group" !in head.lowercase()) { "group leaked in HTTP: $head" }
-            }
-            val app = activity.engine.plugins!!.app
-            CountsCore.of(app).run {
-                drain()
-                sendDue(app.info, force = true)
-            }
-            for (body in server.countsBodies) {
-                check("group" !in body.lowercase() && "qa" !in body.lowercase()) { "group leaked in counts: $body" }
-            }
-
-            // Release 2 starts and keeps `qa` across restarts.
-            restart()
-            good("Two 0", 2)
-            hits("Group now")
-            shows("group qa")
-
-            // Release 4 crashes before first screen after calling `Updates.set_group("broken")`:
-            // phone rolls back to release 2 AND `releases.group` stays `"qa"` (never `"broken"`).
-            server.rule = ""
-            server.has = mapOf("main.list" to 4)
-            Server.forget()
-            hits("Check")
-            shows("ready urgent: ")
-            hits("Update")
-            good("Two 0", 2)
-            hits("Group now")
-            shows("group qa")
-            same("qa", groupFile.readText(), "unshown release must not overwrite releases.group")
         }
     },
 
