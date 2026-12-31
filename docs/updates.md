@@ -1123,7 +1123,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 ## A server that developers can extend
 
 - [x] 1. [The core without HTTP](server-core.md), with its own store, seven operations and events
-- [ ] 2. Serve phones and expose the operations over HTTP
+- [x] 2. Serve phones and expose the operations over HTTP
 - [ ] 3. Build the existing server as a sample on the public interface
 - [ ] 4. Move the command and its tests to the sample and remove the old server
 

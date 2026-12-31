@@ -125,7 +125,9 @@ impl Looks {
         if head.length - question.offset != question.size {
             return Err(400);
         }
-        if memory.is_ok() && str::from_utf8(&body[question.offset..]).is_err() {
+        if memory.is_err() {
+            connection.discard_text(&body[question.offset..], head.length - body.len(), BODY)?;
+        } else if str::from_utf8(&body[question.offset..]).is_err() {
             return Err(400);
         }
         let choices = if let Some(decide) = self.decide.clone() {
@@ -205,7 +207,7 @@ impl Question {
             }
             for (j, suffix) in ["list", "next"].iter().enumerate() {
                 let path = format!("{app}/{name}/{}/{}.{suffix}", self.build, self.turn);
-                parts[2 * i + j] = core.public(&path)?.unwrap_or_default();
+                parts[2 * i + j] = core.list_bytes(&path)?.unwrap_or_default();
             }
         }
         // Fixed-width digests keep the boundaries unambiguous.

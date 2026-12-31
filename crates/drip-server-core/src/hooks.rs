@@ -121,6 +121,12 @@ impl Response {
 #[derive(Debug)]
 pub struct Failed;
 
+impl From<Trouble> for Failed {
+    fn from(_: Trouble) -> Self {
+        Self
+    }
+}
+
 pub(crate) type Auth = Arc<dyn Fn(&str) -> Result<Option<Actor>, Failed> + Send + Sync>;
 pub(crate) type Route =
     Arc<dyn Fn(Request, Option<&Context<'_>>) -> Result<Response, Failed> + Send + Sync>;

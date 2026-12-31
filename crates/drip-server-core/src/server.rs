@@ -342,6 +342,25 @@ impl Server {
                 return;
             }
         };
+        if head.path.first().is_some_and(|name| name == "v1") {
+            let Ok(_place) = self.other.take(1, 16) else {
+                return connection.busy();
+            };
+            drop(reading);
+            let answer = self
+                .actor(&head)
+                .and_then(|actor| {
+                    actor
+                        .lend(&self.core, |mut context| {
+                            context.stopped = Some(self.stopped.clone());
+                            crate::api::serve(&context, &head, &mut connection)
+                        })
+                        .map_err(|_| 503u16)?
+                })
+                .unwrap_or_else(crate::api::error);
+            let _ = connection.answer(&answer, head.method == "HEAD", BODY);
+            return;
+        }
         if let [app, name] = head.path.as_slice()
             && is_app(app)
             && name == "look"
@@ -456,10 +475,18 @@ impl Core {
         Ok(answer)
     }
 
-    pub(crate) fn public(&self, path: &str) -> Result<Option<Vec<u8>>, u16> {
+    fn public(&self, path: &str) -> Result<Option<Vec<u8>>, u16> {
         self.keeper
             .store
             .read(path, MAX_FILE as usize)
+            .map_err(|_| 500)
+    }
+
+    pub(crate) fn list_bytes(&self, path: &str) -> Result<Option<Vec<u8>>, u16> {
+        use drip_engine::release::{MAX_LIST, MAX_SIGNATURE, NEXT_HEAD};
+        self.keeper
+            .store
+            .read(path, MAX_LIST + 4 + MAX_SIGNATURE + NEXT_HEAD)
             .map_err(|_| 500)
     }
 
@@ -481,7 +508,7 @@ impl Core {
         {
             return Err(404);
         }
-        let Some(body) = self.public(&format!("{app}/{channel}/{build}/{list}"))? else {
+        let Some(body) = self.list_bytes(&format!("{app}/{channel}/{build}/{list}"))? else {
             if preview_slug(channel).is_some()
                 && list.ends_with(".list")
                 && let Ok(book) = self.keeper.book(app)

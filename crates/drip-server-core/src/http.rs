@@ -27,6 +27,7 @@ pub struct Head {
     pub length: usize,
     /// It takes a file packed with `gzip`.
     pub unpacks: bool,
+    pub delivery: Option<String>,
     pub content_type: Option<String>,
     /// What follows `If-None-Match: `, for `304 Not Modified` on `.list`.
     pub if_none_match: Option<String>,
@@ -88,6 +89,7 @@ fn parse(head: &[u8]) -> Option<Head> {
         from: 0,
         length: 0,
         unpacks: false,
+        delivery: None,
         content_type: None,
         if_none_match: None,
         waits: false,
@@ -114,6 +116,7 @@ fn parse(head: &[u8]) -> Option<Head> {
             "content-length" => &mut length,
             "range" => &mut range,
             "authorization" => &mut head.permission,
+            "drip-delivery" => &mut head.delivery,
             "content-type" => &mut head.content_type,
             "if-none-match" => {
                 if !valid_if_none_match(value) {
@@ -305,7 +308,7 @@ impl Connection {
         let end = Instant::now() + patience;
         if head.waits && self.early.is_empty() {
             let word = self.stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-            word.map_err(|_| 0u16)?;
+            word.map_err(|_| 400u16)?;
         }
         let mut body = std::mem::take(&mut self.early);
         // More than it said would be a second request.
@@ -324,10 +327,44 @@ impl Connection {
                 Ok(0) => return Err(400),
                 Ok(read) => offset += read,
                 Err(error) if error.kind() == ErrorKind::TimedOut => return Err(408),
-                Err(_) => return Err(0),
+                Err(_) => return Err(400),
             }
         }
         Ok(body)
+    }
+
+    /// Validate the rest of an over-budget look without keeping its private data.
+    pub fn discard_text(
+        &mut self,
+        first: &[u8],
+        mut left: usize,
+        patience: Duration,
+    ) -> Result<(), u16> {
+        let end = Instant::now() + patience;
+        let mut buffer = [0; 4096];
+        let mut bytes = first;
+        loop {
+            let kept = match str::from_utf8(bytes) {
+                Ok(_) => 0,
+                Err(error) if error.error_len().is_none() => bytes.len() - error.valid_up_to(),
+                Err(_) => return Err(400),
+            };
+            if left == 0 {
+                return if kept == 0 { Ok(()) } else { Err(400) };
+            }
+            let mut tail = [0; 3];
+            tail[..kept].copy_from_slice(&bytes[bytes.len() - kept..]);
+            buffer[..kept].copy_from_slice(&tail[..kept]);
+            let count = left.min(buffer.len() - kept);
+            match self.read(&mut buffer[kept..kept + count], end) {
+                Ok(0) => return Err(400),
+                Ok(n) => {
+                    left -= n;
+                    bytes = &buffer[..kept + n];
+                }
+                Err(_) => return Err(408),
+            }
+        }
     }
 
     pub fn answer(
@@ -432,7 +469,7 @@ impl Connection {
 pub fn turn_away(mut stream: TcpStream) {
     let _ = stream.set_nonblocking(true);
     let _ = stream.write_all(
-        b"HTTP/1.1 503 Too Busy\r\nContent-Length: 0\r\nRetry-After: 5\r\nConnection: close\r\n\r\n",
+        b"HTTP/1.1 503 Too Busy\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: 20\r\nRetry-After: 5\r\nConnection: close\r\n\r\n{\"error\":\"Too Busy\"}",
     );
     let _ = stream.shutdown(Shutdown::Write);
     // What has come already, so that closing takes the answer away less often. It never waits for more.

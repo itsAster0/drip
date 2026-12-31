@@ -23,12 +23,50 @@
 //! ```
 //!
 //! The operator keeps [Core] and lends a [Context] to each caller. Poll [Context::events]
-//! with the saved position. Run [Core::repair] periodically to retry late writes and end previews.
+//! with the saved position. [Builder] runs [Core::repair] for each app.
+//!
+//! Give the server a private folder and a token. Only the owner can list apps.
+//!
+//! ```
+//! use drip_server_core::*;
+//! use std::{path::Path, time::Duration};
+//!
+//! fn serve(path: &Path, token: String) -> Result<Running, Trouble> {
+//!     let core = Core::open(Box::new(Folder::new(path)?))?;
+//!     let owner = Actor::new("Ann", &["*"], &["*"], &[Action::State]);
+//!     let job = Actor::new("clock", &["in.example"], &["main"],
+//!                          &[Action::State, Action::Advance]);
+//!     Ok(Builder::new(core)
+//!         .auth(move |key| Ok((key == token).then(|| owner.clone())))
+//!         .look(|phone| Ok(Channels {
+//!             default: phone.own.into(),
+//!             allowed: vec!["beta".into()],
+//!         }))
+//!         .route("/ext/status", |_, _| Ok(Response::new(200, "text/plain", "up")))
+//!         .every(Duration::from_secs(60), job, |caller| {
+//!             let app = "in.example";
+//!             if let View::Channel { seen, channel, now, .. } =
+//!                 caller.state(Query::Channel(app, MAIN))?
+//!                 && (channel.begin_ready(now) || channel.step_ready(now))
+//!             {
+//!                 caller.change(app, seen, MAIN, Command::Advance, "due")?;
+//!             }
+//!             Ok(())
+//!         })
+//!         .start("127.0.0.1:0")?)
+//! }
+//! # let path = std::env::temp_dir().join(format!("drip-example-{}", std::process::id()));
+//! # std::fs::create_dir(&path).unwrap();
+//! # serve(&path, "example".to_owned()).unwrap().stop();
+//! # std::fs::remove_dir_all(path).unwrap();
+//! ```
 
+mod api;
 mod context;
 mod events;
 mod hooks;
 mod http;
+mod json;
 mod keeper;
 mod look;
 mod pack;

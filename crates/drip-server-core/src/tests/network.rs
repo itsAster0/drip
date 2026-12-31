@@ -611,7 +611,17 @@ fn data_stays_charged_after_timeout_and_small_ordinary_looks_can_fall_back() {
     );
     let address = server.address;
     assert_eq!(look(address, "join\n", &"a".repeat(8 << 20)).status, 503);
-    let more = "x".repeat(1024);
+    let more = "💧".repeat(1024);
+    let mut invalid = format!(
+        "drip look 1\nbuild {}\nturn 0\nown main\nruns 0\nready 0\ndata 4096\n{more}",
+        build()
+    )
+    .into_bytes();
+    *invalid.last_mut().unwrap() = 255;
+    assert_eq!(
+        request(address, "POST /in.example/look", BINARY, &invalid).status,
+        400
+    );
     assert_eq!(look(address, "join\n", &more).status, 503);
     let reply = look(address, "", &more);
     assert_eq!(reply.status, 200);
@@ -629,4 +639,110 @@ fn data_stays_charged_after_timeout_and_small_ordinary_looks_can_fall_back() {
         thread::sleep(Duration::from_millis(10))
     }
     panic!("memory wasn't returned")
+}
+
+#[test]
+fn the_engine_checks_a_signed_download_and_keeps_the_larger_share() {
+    use drip_engine::release::{Channels, Download, Next, Releases, is_in};
+    let temp = Temp::new("engine-phone");
+    let path = temp.0.join("store");
+    let keeper = with_releases(&path, 2);
+    let dev = developer("Ann");
+    ask(&keeper, "new main 50").unwrap();
+    dev.send(&keeper, &dev.release(&state(&keeper), 3, 3))
+        .unwrap();
+    let server = start(Builder::new(Core { keeper }));
+    let check = |phone: &mut Releases, channels: &Channels| {
+        let (mut download, mut want) = Download::new(phone, Some(channels));
+        loop {
+            let got = request(server.address, &format!("GET /{}", want.path), "", b"");
+            let next = if got.status == 404 {
+                download.missing(phone)
+            } else {
+                assert_eq!(got.status, 200);
+                let bytes = if want.path.ends_with(".gz") {
+                    pack::gunzip(&got.body, MAX_FILE as usize).unwrap()
+                } else {
+                    got.body
+                };
+                download.piece(phone, 0, &bytes).unwrap();
+                download.ended(phone, None)
+            };
+            match next.unwrap() {
+                Next::Get(another) => want = another,
+                _ => return phone.ready().unwrap().number,
+            }
+        }
+    };
+    let mut phones = vec![];
+    for n in 0..10 {
+        let channels = Channels {
+            own: MAIN.into(),
+            chance: vec![n],
+            ..Default::default()
+        };
+        let (mut phone, _) = Releases::start(
+            &temp.0.join(format!("phone-{n}")),
+            can(&dev.key),
+            dev.second.clone(),
+            Box::new(drip_release::verify),
+        )
+        .unwrap();
+        let gets = if is_in(&channels.chance, 3, 50) { 3 } else { 2 };
+        assert_eq!(check(&mut phone, &channels), gets);
+        phones.push((phone, channels, gets));
+    }
+    ask(&super::keeper(&path), "share main 10").unwrap();
+    for (mut phone, channels, gets) in phones {
+        assert_eq!(check(&mut phone, &channels), gets)
+    }
+}
+
+#[test]
+fn slow_clients_fill_only_their_own_places_and_release_them() {
+    let temp = Temp::new("spare-places");
+    let server = start(
+        Builder::new(Core {
+            keeper: with_releases(&temp.0, 2),
+        })
+        .route("/ext/slow", |_, _| Err(Failed)),
+    );
+    let mut waiting = vec![];
+    for _ in 0..16 {
+        let mut stream = TcpStream::connect(server.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(
+                b"POST /ext/slow HTTP/1.1\r\nContent-Length: 50\r\nExpect: 100-continue\r\n\r\n",
+            )
+            .unwrap();
+        let mut head = [0; 25];
+        stream.read_exact(&mut head).unwrap();
+        assert_eq!(&head, b"HTTP/1.1 100 Continue\r\n\r\n");
+        waiting.push(stream);
+    }
+    assert_eq!(
+        request(server.address, "GET /ext/slow", "", b"").status,
+        503
+    );
+    assert_eq!(
+        request(
+            server.address,
+            &format!("GET /files/{}", sha256(&module(2))),
+            "",
+            b""
+        )
+        .status,
+        200
+    );
+    drop(waiting);
+    for _ in 0..100 {
+        if request(server.address, "GET /ext/slow", "", b"").status == 500 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10))
+    }
+    panic!("connections stayed busy")
 }
