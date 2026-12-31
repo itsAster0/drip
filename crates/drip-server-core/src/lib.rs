@@ -27,15 +27,18 @@
 
 mod context;
 mod events;
+mod http;
 mod keeper;
 mod pack;
 mod patches;
 mod prune;
+mod server;
 mod state;
 mod store;
 #[cfg(test)]
 mod tests;
 mod time;
+mod watch;
 
 pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receipt, View};
 pub use drip_engine::release::{Key, Name, Rule};
@@ -43,6 +46,7 @@ pub use events::{Event, Kind, Page};
 pub use keeper::{Part, Trouble};
 pub use prune::Candidate;
 pub use prune::{PruneDone, PruneOptions, PrunePlan};
+pub use server::{Builder, Running};
 pub use state::{Channel, Going, MAIN, Rollout, Shares, State, Step, Waiting, is_app};
 pub use store::{Dated, Folder, Meta, Store, is_plain, try_out};
 pub use time::Hours;
