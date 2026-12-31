@@ -288,6 +288,8 @@ pub(crate) struct Checker<'a> {
     pub missing: HashSet<(usize, String)>,
     pub looks: Vec<looks::NamedLook>,
     pub used_looks: HashSet<(Id, String)>,
+    /// Where a view's own part name took precedence over a look on the inner part.
+    pub shadowed_looks: HashMap<(Id, String), Id>,
     /// Effects with inputs that a file `needs`.
     pub needed: HashSet<(usize, Id)>,
     /// The types that are `new` for something private, so all of their values are.
@@ -672,6 +674,7 @@ impl<'a> Checker<'a> {
             missing: HashSet::new(),
             looks: vec![],
             used_looks: HashSet::new(),
+            shadowed_looks: HashMap::new(),
             needed: HashSet::new(),
             private_new: HashSet::new(),
             answered: vec![],

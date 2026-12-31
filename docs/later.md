@@ -159,7 +159,6 @@ the language need the owner's yes.
 1. A `list` with high rows jumps when it's drawn again while somebody scrolls up in it.
 2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open.
 4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small one gives E100 (r).
-5. W03 says that `look text.tab` is unused beside `look Bar.tab`, but not why (r).
 6. `drip release` takes `android.permission.POST_NOTIFICATIONS` of `notices_android` for a class that `os` calls, so it has to be in `allow`.
 
 **Then notices, before Mate's next APK, because they are native code**

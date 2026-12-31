@@ -187,6 +187,11 @@ impl<'a> Checker<'a> {
         let part = self.part_of(name).unwrap_or(part);
         let of_part = |look: &&NamedLook| look.part == part;
         if self.looks_of(part).iter().any(|look| look == name) {
+            if wanted != part && self.looks_of(wanted).iter().any(|look| look == name) {
+                self.shadowed_looks
+                    .entry((wanted, name.to_string()))
+                    .or_insert(part);
+            }
             self.used_looks.insert((part, name.to_string()));
             self.mark(own, || Means::Look(part, name.to_string()));
             let kind = ExprKind::Look(part, name.to_string());
@@ -999,17 +1004,27 @@ impl<'a> Checker<'a> {
     pub(super) fn unused_looks(&mut self) {
         let looks = std::mem::take(&mut self.looks);
         for look in &looks {
-            let used = self.used_looks.contains(&(look.part, look.name.clone()));
+            let key = (look.part, look.name.clone());
+            let used = self.used_looks.contains(&key);
             if used || self.files[look.file].from != From::App {
                 continue;
             }
             let shown = format!("{}.{}", self.decls[look.part].name, look.name);
+            let fix = if let Some(&outer) = self.shadowed_looks.get(&key) {
+                let view = &self.decls[outer].name;
+                let name = &look.name;
+                format!(
+                    "in `{view}`, `.{name}` picks `{view}.{name}`. To use the inner look, rename `{shown}` and use the new name there"
+                )
+            } else {
+                format!("ask for it with `.{}`, or leave it out", look.name)
+            };
             self.error_in(
                 look.file,
                 "W03",
                 look.span,
                 format!("Nothing uses the look `{shown}`"),
-                format!("ask for it with `.{}`, or leave it out", look.name),
+                fix,
             );
         }
         self.looks = looks;
