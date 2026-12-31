@@ -1457,6 +1457,34 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "updates: a repair puts back what a bad release saved" to {
+        good("One 0", 1)
+        hits("Tap")
+        good("One 1", 1)
+        brings(2)
+        restart()
+        good("Two 1", 2)
+        hits("Tap")
+        hits("Tap")
+        good("Two 3", 2)
+        DemoActivity.channel = "main"
+        Folder(this, 5).use { server ->
+            // It's release 5 with a line that says release 2 got `taps` wrong.
+            server.has = mapOf("main.list" to "repair-5")
+            restart()
+            same("an update is here for the next start", looks(0))
+            restart()
+            good("Five 1", 5)
+            shows("Kept 2")
+            hits("Tap")
+            good("Five 2", 5)
+            // It happens once.
+            restart()
+            good("Five 2", 5)
+            shows("Kept 3")
+        }
+    },
+
     "updates: a preview that ended brings its phones back" to {
         good("One 0", 1)
         DemoActivity.channel = "main"

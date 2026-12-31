@@ -11,7 +11,7 @@ impl fmt::Display for Plan {
         let nothing = |group: &Group| group.way == Way::Nothing;
         if self.store.is_none() && self.groups.iter().all(nothing) {
             writeln!(f, "Nothing has changed since the last release")?;
-            if self.about != About::default() {
+            if self.about.weight != Weight::Usual || !self.about.notes.is_empty() {
                 writeln!(f, "So nothing goes out with this weight or note")?;
             }
             if self.newer_engine {
@@ -36,6 +36,7 @@ impl fmt::Display for Plan {
             writeln!(f, "The store needs build {}:", store.build)?;
             lines(f, &store.why)?;
         }
+        put_back(f, self)?;
         if self.new_hosts.is_empty() {
             writeln!(f, "No new web addresses")?;
         } else {
@@ -47,6 +48,35 @@ impl fmt::Display for Plan {
         }
         Ok(())
     }
+}
+
+/// What people get back, and what they lose with it.
+fn put_back(f: &mut fmt::Formatter, plan: &Plan) -> fmt::Result {
+    let air = plan.groups.iter().filter_map(|group| match &group.way {
+        Way::Air(release) => Some(&release.list),
+        _ => None,
+    });
+    let lists: Vec<&List> = air
+        .chain(plan.store.iter().map(|it| &it.inside.list))
+        .collect();
+    for (name, (from, to)) in &plan.about.restore {
+        if !lists.iter().any(|it| it.restore.contains_key(name)) {
+            writeln!(
+                f,
+                "`{name}` isn't put back, because this release doesn't save it"
+            )?;
+            continue;
+        }
+        let had = match from == to {
+            true => format!("release {from}"),
+            false => format!("releases {from} to {to}"),
+        };
+        writeln!(
+            f,
+            "Phones that had {had} get `{name}` back as it was before. What people changed in it since then is lost"
+        )?;
+    }
+    Ok(())
 }
 
 impl fmt::Display for About {
@@ -156,6 +186,7 @@ impl fmt::Display for Back {
                 }
             }
         }
+        put_back(f, &self.plan)?;
         if self.changes.is_empty() {
             return Ok(());
         }

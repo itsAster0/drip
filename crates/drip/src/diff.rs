@@ -278,6 +278,13 @@ fn diff_lists(
         let _ = writeln!(out, "  - gone: {name}");
     }
 
+    // What phones put back.
+    for (name, (from, to)) in &next.restore {
+        if prev.restore.get(name) != Some(&(*from, *to)) {
+            let _ = writeln!(out, "  + restore: {name} ({from}-{to})");
+        }
+    }
+
     // Exports (switches and other plugin defaults).
     let prev_exports = exports_map(&prev.exports);
     let next_exports = exports_map(&next.exports);

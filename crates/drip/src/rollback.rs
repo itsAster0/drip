@@ -11,7 +11,8 @@ use crate::send::{self, make_waiting};
 use drip_compiler::Lines;
 use drip_engine::release::{List, file_path};
 use drip_release::{
-    Back, BackTo, Before, Keys, Manifest, Release, Sent, SignerConfig, Way, back, back_to_app, when,
+    About, Back, BackTo, Before, Keys, Manifest, Release, Sent, SignerConfig, Way, back,
+    back_to_app, when,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -116,6 +117,10 @@ fn go_back(
         history,
         moved: &kept.moved(),
     };
+    let about = &About {
+        restore: kept.restore()?,
+        ..asked.about.clone()
+    };
     let plan = match target {
         BackTo::App => {
             let picture = |name| {
@@ -137,7 +142,7 @@ fn go_back(
                     )
                 })
             };
-            back_to_app(&kept.builds, &key, &before, now(), &asked.about, picture)?
+            back_to_app(&kept.builds, &key, &before, now(), about, picture)?
         }
         BackTo::Release(to) => {
             let module = |name| {
@@ -158,7 +163,7 @@ fn go_back(
                     )
                 })
             };
-            back(&kept.builds, &key, &before, to, now(), &asked.about, module)?
+            back(&kept.builds, &key, &before, to, now(), about, module)?
         }
     };
     let ways = plan.plan.groups.iter().map(|group| &group.way);

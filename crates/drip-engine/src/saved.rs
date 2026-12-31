@@ -2,6 +2,7 @@
 //!
 //! [`Saved`] belongs to the engine's thread. It has every value in memory, and hands what changed to a thread that writes.
 
+mod before;
 pub(crate) mod disk;
 mod files;
 mod format;
@@ -21,6 +22,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use before::Before;
+pub use before::Since;
 pub use disk::{Disk, Folder};
 pub use drip_code::Place;
 use drip_code::border::Kept;
@@ -163,7 +166,7 @@ pub struct Saved {
     trim: usize,
     unread: usize,
     /// What waits for the first screen of a new release.
-    held: Option<Batch>,
+    held: Option<Waits>,
     shared: Arc<Shared>,
     writer: Option<JoinHandle<()>>,
 }
@@ -177,9 +180,28 @@ struct Shared {
     done: Condvar,
 }
 
+/// What the writer hasn't got yet.
+#[derive(Default)]
+struct Waits {
+    /// Values from before a bad release, which come before everything else.
+    put_back: Changes,
+    batch: Batch,
+}
+
+impl Waits {
+    fn add(&mut self, later: Waits) {
+        self.put_back.extend(later.put_back);
+        self.batch.add(later.batch);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.put_back.is_empty() && self.batch.is_empty()
+    }
+}
+
 #[derive(Default)]
 struct Inbox {
-    batch: Batch,
+    waits: Waits,
     flush: bool,
     flushed: Option<Result<(), Error>>,
     close: bool,
@@ -212,6 +234,25 @@ impl Saved {
         Self::open_on([files, device, cache], vault)
     }
 
+    /// The same for a release. It keeps what a value was before this release first changed it, and puts back what a bad one saved. For a new
+    /// release it also [holds](Saved::hold) everything.
+    pub fn open_since(
+        folders: &Folders,
+        vault: impl Vault,
+        wait: Duration,
+        since: Since,
+    ) -> Result<Self, Error> {
+        let files = Folder::locked_for(folders.files, wait)?;
+        let mut device = Folder::new(folders.device)?;
+        if device.path() != files.path() {
+            device.lock_for(wait)?;
+        }
+        let cache = Folder::new(folders.cache)?;
+        let old = Folder::new(folders.device)?;
+        let store = Files::open([files, device, cache], PIECE)?;
+        Self::with_old(store, vault, Some((old, since)))
+    }
+
     /// The same for a test on a computer, whose files are only in memory.
     pub fn in_memory(disk: &Pretend, vault: impl Vault) -> Result<Self, Error> {
         Self::open_on(disk.places(), vault)
@@ -221,27 +262,53 @@ impl Saved {
         Self::with(Files::open(disks, PIECE)?, vault)
     }
 
+    #[cfg(test)]
+    fn open_since_on(disk: &Pretend, vault: impl Vault, since: Since) -> Result<Self, Error> {
+        let store = Files::open(disk.places(), PIECE)?;
+        Self::with_old(store, vault, Some((disk.folder("device/"), since)))
+    }
+
     /// Keeps the values in another store than the engine's files.
-    pub fn with(store: impl Store, mut vault: impl Vault) -> Result<Self, Error> {
+    pub fn with(store: impl Store, vault: impl Vault) -> Result<Self, Error> {
+        Self::with_old(store, vault, None::<(Folder, Since)>)
+    }
+
+    fn with_old<D: Disk>(
+        store: impl Store,
+        mut vault: impl Vault,
+        old: Option<(D, Since)>,
+    ) -> Result<Self, Error> {
         let mut values = store.values().clone();
         values.open_private(&mut vault);
+        let is_new = old.as_ref().is_some_and(|it| it.1.is_new);
+        let put_back = old.as_ref().map(|(disk, since)| {
+            let sealed = before::read_back(disk, since);
+            // Half of them would be a mix. The next start tries it again.
+            values::opened(sealed, &mut vault).unwrap_or_default()
+        });
+        let before = old.map(|(disk, since)| Before::new(disk, since));
         let unread = store.unread();
         let shared = Arc::new(Shared::default());
         let theirs = shared.clone();
         let seal = Seal::new(vault, store.values(), &values);
         let writer = thread::Builder::new().name("saved".into());
-        let writer = writer.spawn(move || run(&theirs, store, seal))?;
-        Ok(Saved {
+        let writer = writer.spawn(move || run(&theirs, store, seal, before))?;
+        let mut saved = Saved {
             reads: None,
             values,
             most: MAX_STORE,
             each: MAX_VALUE,
             trim: MAX_STORE / 8 * 7,
             unread,
-            held: None,
+            held: is_new.then(Waits::default),
             shared,
             writer: Some(writer),
-        })
+        };
+        saved.give(Waits {
+            put_back: put_back.unwrap_or_default(),
+            batch: Batch::default(),
+        });
+        Ok(saved)
     }
 
     /// How many bytes at the end of the files `open` couldn't read. After a crash that is what was being written. More
@@ -263,8 +330,8 @@ impl Saved {
 
     /// The release stays, so what it changed may be written.
     pub fn let_go(&mut self) {
-        if let Some(batch) = self.held.take() {
-            self.send(batch);
+        if let Some(waits) = self.held.take() {
+            self.send(waits);
         }
     }
 
@@ -446,7 +513,7 @@ impl Saved {
         if over > 0 {
             return Err(Error::StoreTooLarge(self.most + over, self.most));
         }
-        self.give(Batch {
+        self.give_batch(Batch {
             changes,
             forget,
             ..Batch::default()
@@ -461,7 +528,7 @@ impl Saved {
         let forget =
             all.any(|(key, it)| it.as_ref().is_some_and(|it| it.private) && !self.is_private(key));
         if !changes.is_empty() {
-            self.give(Batch {
+            self.give_batch(Batch {
                 changes,
                 forget,
                 ..Batch::default()
@@ -472,23 +539,31 @@ impl Saved {
     /// Removes every value in the cache. It frees space first and needs none for that, so it also works when the phone is full.
     pub fn clear_cache(&mut self) {
         let changes = self.values.without_cache();
-        self.give(Batch {
+        self.give_batch(Batch {
             changes,
             clear_cache: true,
             ..Batch::default()
         });
     }
 
-    fn give(&mut self, batch: Batch) {
-        self.values.apply(&batch.changes);
+    fn give_batch(&mut self, batch: Batch) {
+        self.give(Waits {
+            put_back: Changes::new(),
+            batch,
+        });
+    }
+
+    fn give(&mut self, waits: Waits) {
+        self.values.apply(&waits.put_back);
+        self.values.apply(&waits.batch.changes);
         match &mut self.held {
-            Some(held) => held.add(batch),
-            None => self.send(batch),
+            Some(held) => held.add(waits),
+            None => self.send(waits),
         }
     }
 
-    fn send(&self, batch: Batch) {
-        self.shared.inbox().batch.add(batch);
+    fn send(&self, waits: Waits) {
+        self.shared.inbox().waits.add(waits);
         self.shared.work.notify_one();
     }
 
@@ -529,19 +604,24 @@ impl Drop for Saved {
 }
 
 /// The writer's thread.
-fn run(shared: &Shared, mut store: impl Store, mut seal: Seal<impl Vault>) {
+fn run(
+    shared: &Shared,
+    mut store: impl Store,
+    mut seal: Seal<impl Vault>,
+    mut before: Option<Before<impl Disk>>,
+) {
     if let Err(error) = store.settle() {
         shared.inbox().trouble = Some(error.into());
     }
     let mut sync_at: Option<Instant> = None;
     // What isn't sealed yet
-    let mut waits = Batch::default();
+    let mut waits = Waits::default();
     loop {
         let mut inbox = shared.inbox();
         let due = loop {
             let left = sync_at.map(|at| at.saturating_duration_since(Instant::now()));
             let due = left == Some(Duration::ZERO);
-            if due || !inbox.batch.is_empty() || inbox.flush || inbox.close {
+            if due || !inbox.waits.is_empty() || inbox.flush || inbox.close {
                 break due;
             }
             let woken = match left {
@@ -550,31 +630,21 @@ fn run(shared: &Shared, mut store: impl Store, mut seal: Seal<impl Vault>) {
             };
             inbox = woken.expect("nothing panics while it holds this");
         };
-        waits.add(mem::take(&mut inbox.batch));
+        waits.add(mem::take(&mut inbox.waits));
         let flush = mem::take(&mut inbox.flush);
         let close = inbox.close;
         drop(inbox);
 
         let write = flush || close || !waits.is_empty();
-        let mut result = Ok(());
+        let mut result = Ok(false);
         if write {
-            result = match seal.sealed(&waits.changes) {
-                Some(changes) => {
-                    let batch = Batch {
-                        changes,
-                        ..mem::take(&mut waits)
-                    };
-                    let written = store.write(&batch);
-                    if written.is_ok() && !batch.is_empty() {
-                        sync_at.get_or_insert_with(|| Instant::now() + SYNC_AFTER);
-                    }
-                    written.map_err(Error::from)
-                }
-                None => Err(Error::Vault),
-            };
+            result = write_all(&mut store, &mut seal, before.as_mut(), &mut waits);
+            if result == Ok(true) {
+                sync_at.get_or_insert_with(|| Instant::now() + SYNC_AFTER);
+            }
         }
         if flush || close || due {
-            result = result.and(store.sync().map_err(Error::from));
+            result = result.and(store.sync().map(|()| false).map_err(Error::from));
             sync_at = None;
         }
 
@@ -584,11 +654,64 @@ fn run(shared: &Shared, mut store: impl Store, mut seal: Seal<impl Vault>) {
             inbox.trouble = result.err();
         }
         if flush {
-            inbox.flushed = Some(result);
+            inbox.flushed = Some(result.map(|_| ()));
             shared.done.notify_one();
         }
         if close {
             return;
         }
     }
+}
+
+/// Writes what waits, and says whether that was anything. After an error it waits still, or the store has it.
+fn write_all(
+    store: &mut impl Store,
+    seal: &mut Seal<impl Vault>,
+    mut before: Option<&mut Before<impl Disk>>,
+    waits: &mut Waits,
+) -> Result<bool, Error> {
+    if !waits.put_back.is_empty() {
+        let put = put_back(store, seal, before.as_deref_mut(), waits);
+        if put.is_err() && waits.batch.clear_cache {
+            // The phone may be full, and this makes room.
+            store.write(&Batch {
+                changes: store.values().without_cache(),
+                clear_cache: true,
+                ..Batch::default()
+            })?;
+        }
+        put?;
+    }
+    let changes = seal.sealed(&waits.batch.changes).ok_or(Error::Vault)?;
+    let batch = Batch {
+        changes,
+        ..waits.batch
+    };
+    if let Some(before) = before {
+        before.keep(store.values(), &batch)?;
+    }
+    waits.batch = Batch::default();
+    store.write(&batch)?;
+    Ok(!batch.is_empty())
+}
+
+/// The old values go to the disk first. Only then they leave the file that had them, so an app that ends in between does it again.
+fn put_back(
+    store: &mut impl Store,
+    seal: &mut Seal<impl Vault>,
+    before: Option<&mut Before<impl Disk>>,
+    waits: &mut Waits,
+) -> Result<(), Error> {
+    let changes = seal.sealed(&waits.put_back).ok_or(Error::Vault)?;
+    let keys = changes.keys().cloned().collect();
+    store.write(&Batch {
+        changes,
+        ..Batch::default()
+    })?;
+    store.sync()?;
+    if let Some(before) = before {
+        before.remove(&keys)?;
+    }
+    waits.put_back.clear();
+    Ok(())
 }

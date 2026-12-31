@@ -127,6 +127,8 @@ pub struct Store {
 pub struct About {
     pub weight: Weight,
     pub notes: BTreeMap<String, String>,
+    /// Saved values that a bad release got wrong: by name, the first and the last of those releases. Phones put back what was there before.
+    pub restore: BTreeMap<String, (u64, u64)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -247,7 +249,8 @@ pub fn plan(
                         && other.gone == release.list.gone
                         && other.key == release.list.key
                 };
-                matches(inside)
+                list.restore == release.list.restore
+                    && matches(inside)
                     && build.insides.iter().all(|&num| {
                         past.iter()
                             .find(|it| it.number == num && it.made_for == short_name && !it.to_app)
@@ -641,6 +644,7 @@ fn next(
         important_at: newest_with(Weight::Important, |list| list.important_at),
         urgent_at: newest_with(Weight::Urgent, |list| list.urgent_at),
         notes: about.notes.clone(),
+        restore: about.restore.clone(),
         ..List::default()
     })
 }
@@ -726,6 +730,7 @@ impl Release {
             air_assets: made.list.air_assets,
             ..about
         };
+        list.keep_saved();
         let mut modules = BTreeMap::new();
         for (at, bytes) in made.modules.into_iter().enumerate() {
             let wrong = |why: &str| vec![format!("module {at} can't be sent: {why}")];
@@ -877,6 +882,7 @@ pub fn same_content(a: &List, b: &List) -> bool {
         && a.hosts == b.hosts
         && a.saved == b.saved
         && a.gone == b.gone
+        && a.restore == b.restore
         && a.key == b.key
 }
 

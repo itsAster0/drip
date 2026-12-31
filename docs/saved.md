@@ -22,6 +22,7 @@ files would have to know events, and a new file could only be made when none wai
 | `cache-7` | What is `in: .cache`, and answers of a `saved source` by default. The number goes up with each new file |
 | `device-3` | What is `in: .device`, and answers of a `saved(in: .device) source`. The number does the same |
 | `saved.new` | The next `saved`, while it's being written |
+| `before` | [What values were before a release first changed them](#what-a-release-changed-first), in the folder of `.device`. `before.new` is the next one |
 
 Each kind has [a folder of its own](#where-a-value-is-kept). All are logs: a change is added at the end. When a file holds more old data than values, and 64 KB on top, a new one with
 only the values takes its place.
@@ -267,6 +268,41 @@ A [new release](release.md#on-the-phone) can be undone until its first screen is
 memory, also those of `forget` and `clear_cache`. Reading gives what was just set. `let_go` hands all of it to the writer
 at once. If the app ends before that, none of it was ever on the disk, and the older release finds what it left there. A
 `flush` during that time is an error, because it can't promise anything.
+
+## What a release changed first
+
+A bad release can save something wrong, and only the release after it knows. So the phone keeps what each value was before, and
+[`release/restore`](release.md#putting-back-what-a-bad-release-saved) says which of them come back.
+
+- **The first time that a release changes an entry, what was there goes into the file `before`**, or that nothing was there. That is synced before the
+  change is written, so an old value is never missing. Every later change of that entry costs nothing.
+- **It has only plain `saved` values.** The cache and the answers of a `saved source` can be fetched again.
+- **It holds the last 3 releases, and at most 4 MB.** The oldest goes first, and leaves its number. Nothing is put back from before a release whose changes
+  aren't all there, because it would be a mix.
+- What is private is sealed in it too. The folder is in no backup.
+- **After `forget` nothing is left in it**, and the release that runs keeps nothing more. The next one begins again. What [leaves the phone](release.md#what-is-gone-leaves-the-phone)
+  goes from it as well.
+
+It has the header and the checksums of `saved`. Each record has the number of the release as `u64`, a byte for the place that the values were in (`Files` 0, `Device` 1, `Cache` 2),
+and changes as above. With 3 in that byte there are none: then what releases up to this number changed isn't all here. That can only be the first record.
+
+**Putting back** happens when the app opens its files, before the first screen. The phone looks for the first release from the bad ones that changed the value. Each entry
+that was changed since then gets what it was first, and one that is new since then goes. All of it is held as long as the release [is new](#while-a-release-is-new). It's written and synced before anything else is, and only then the entries leave
+`before`. When the app ends in between, the next start does it again. When the release has changed the value already, it's too late, and nothing happens.
+
+| What it costs | |
+|---|---|
+| The first change of a value, with a sync | About 0.25 ms, with `before` and without it. It's in the thread that writes, so nobody waits for it |
+| A start with nothing to put back | Nothing. The file isn't read |
+| A start that puts back 2,000 entries of 500 bytes | 1.4 ms, once |
+
+These are from a cloud machine with Linux.
+
+| Decision | Reason |
+|---|---|
+| Old values next to the files, and no copy of all of them | A copy is as large as everything, and the first start of each release would wait for it |
+| In a file of its own | The files stay as they are, and a damaged `before` can harm no value |
+| A damaged end is left out, as in `saved` | After a loss of power it belongs to a change that was never written |
 
 ## What can be lost
 

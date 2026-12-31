@@ -16,7 +16,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 6. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
+| Start | `DREL`, then the version as `u32`, 7. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
@@ -35,6 +35,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Air assets | A list: path as a text (`pictures/...`), 32 bytes of SHA-256, size as `u32`, width as `u32`, height as `u32`, sorted by path |
 | Way back | Two `u64`: the release that this list takes back, and the one whose code runs then, or 0 for the one inside the app. Both are 0 in every other list. See [below](#a-way-back-that-is-signed-in-advance) |
 | Preview | A list with the name of the preview that this belongs to, or with nothing. Only a phone that joined that preview takes it |
+| Put back | A list: the name of a saved value, and the first and the last release that saved it wrongly, each as `u64`. The name has to be among the saved values, and the releases older than this one. A way back has none. See [below](#putting-back-what-a-bad-release-saved) |
 
 A type is one byte: `nil` 0, `int` 1, `num` 2, `bool` 3, `text` 4, `duration` 5, `time` 6, `date` 7. With types after it:
 `[T]` 8, `T?` 9, `private T` 10, `[K: V]` 11, `T!E` 12, a function 13 with a list of inputs and a result. And 14 with a name from
@@ -461,6 +462,37 @@ Go back? Type `yes`:
 After it, the next `drip release` sends the files as they are then. The values that the newer release saved are there again, but what people changed meanwhile under an
 old name isn't in the new one: see [a new name](saved.md#a-new-name).
 
+### Putting back what a bad release saved
+
+Release 9 had a bug and wrote wrong prices into `cart`. Going back brings the old code, but not the old `cart`. So write a line into the file `release/restore`:
+
+```text
+app.cart 9
+app.pins in app.Account(text) 9-10
+```
+
+The next `drip release` or `drip rollback` has it in its list. Phones that had release 9 get the `cart` that they had before it. Everything else that people did since stays,
+and a phone that never had release 9 changes nothing. `9-10` is for two bad releases in a row. The names are those that `drip release` uses, also for `release/gone`.
+
+```text
+Phones that had release 9 get `app.cart` back as it was before. What people changed in it since then is lost
+```
+
+- The line can stay. A phone that skips release 10 gets it with 11, and it happens only once.
+- The phone [keeps what its last 3 releases changed first](saved.md#what-a-release-changed-first). When that isn't there any more, `cart` stays as it is.
+- Only plain `saved` values. The answers of a `saved source` can be fetched again.
+- A line about a release that isn't there yet, or a name that no release saved, stops it.
+- A value that needed another type meanwhile is read as after any update, because it's from the older release.
+- When the app can repair the value in its script, that is better, because it keeps what people did.
+
+| Decision | Reason |
+|---|---|
+| A phone never does it by itself, also not after a crash | Only a person knows whether what was saved is wrong. What people did since would be lost without anybody having said so |
+| Only by name | All of it would take away what people did in the rest of the app |
+| The last bad release is in the line too | Without it, a phone that began with release 12 would lose what release 12 saved |
+| A file, as `release/gone` is | No new syntax, and everybody with the repository has it |
+| Not in a way back or a preview | A way back is signed before anybody knows what is wrong, and a preview is only for some |
+
 ### Going back to the release inside the app (`--to-app`)
 
 `drip rollback app.drip AndroidManifest.xml --to-app` makes a signed list (`to_app = 1`, under 1 KB, no files and no `gone`) for each active build group that isn't already running its own inside code. It checks saved values against every release since each inside release of that build (including any recorded in `release/builds/<n>.inside` by `drip release --inside`) with the same rules as `drip rollback`, lists each target release when a build group has more than one, and writes `back to app` in `release/sent/<n>.about` and the slip (undoing earlier entries in history so `@` is the rollback release). It stops before signing if any saved value became unreadable, or if the release being left is itself an inside release of that build (such as one put there with `--inside`), because going back to the app wouldn't take it away from those phones; use `drip rollback` without `--to-app` instead.
@@ -551,7 +583,7 @@ stops.drip:12:9: There is no item at this place of a list
   counts conservatively as `Unknown`.
 - **On Android 8 to 10, native crashes after ten seconds are not seen** unless the engine catches them itself (`engine_fatal`). On
   Android 11 and newer, five consecutive real crashes after settling roll back automatically.
-- **What a crashing release saved stays**, also when it's wrong. And a release that fails can lead back to the one inside
+- **What a crashing release saved stays** until somebody [names it in `release/restore`](#putting-back-what-a-bad-release-saved), also when it's wrong. And a release that fails can lead back to the one inside
   the app, which can be much older than the saved values: with a new key, after damage, or when both good ones crash.
 - **What the user does before the first screen of a new release is lost** if the app ends there.
 - **A first screen with nothing but an empty box in it counts as good.** Only one without any part doesn't.

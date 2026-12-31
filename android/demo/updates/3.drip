@@ -1,6 +1,7 @@
 // Release 3 of the app in the tests for updates. It saves something and then ends with a bug, before it has a screen.
 
 saved taps = 0
+saved kept = 0
 state none: [int] = []
 
 on every(10s) { taps += 0 }

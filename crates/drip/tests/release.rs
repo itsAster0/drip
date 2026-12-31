@@ -3,10 +3,11 @@
 use drip_code::border::{APP, Interpreter, Value};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::release::{Download, Error, List, Name, Next, Releases, Type, sha256};
-use drip_engine::saved::{Folders, Saved, ToyVault};
+use drip_engine::saved::{Folders, Saved, Since, ToyVault};
 use drip_vm::Vm;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 struct Project(PathBuf);
 
@@ -2324,11 +2325,16 @@ impl Project {
         let list = runs.unwrap_or_else(|| self.build(build));
         let folder = self.0.join("values");
         std::fs::create_dir_all(&folder).unwrap();
-        let mut saved = Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap();
         let is_new = releases.is_new();
-        if is_new {
-            saved.hold();
-        }
+        let since = Since {
+            release: list.number,
+            is_new,
+            names: list.saved.keys().cloned().collect(),
+            restore: list.restore.clone(),
+        };
+        let folders = Folders::one(&folder);
+        let saved = Saved::open_since(&folders, ToyVault::default(), Duration::ZERO, since);
+        let saved = saved.unwrap();
         let mut shown = Shown::default();
         let module_list = if list.to_app {
             self.build(build)
@@ -2492,6 +2498,112 @@ fn a_phone_goes_back_and_forth_with_its_values() {
     let (good, text) = project.rollback(&["--yes", "--to", "1.2"]);
     assert!(
         !good && text.contains("Release 5 has the code of release 1 already"),
+        "{text}"
+    );
+}
+
+/// `release/restore` names what a bad release got wrong, and phones find what they had before it.
+#[test]
+fn a_value_comes_back_as_it_was_before_a_bad_release() {
+    let script = |first: &str| {
+        format!(
+            "use http
+needs Http(\"a.com\")
+saved cart = 0
+saved notes = 0
+fn main() {{
+  let found = \"{{cart}} {{notes}}\"
+  {first}
+  notes += 1
+  Http.get(\"/{{found}}\") else {{ return }}
+}}
+"
+        )
+    };
+    let project = Project::new("restore");
+    project.write("app.drip", &script("if cart == 0 { cart = 7 }"));
+    // Nothing can be wrong before the first release.
+    project.write("release/restore", "app.cart 1\n");
+    assert!(
+        project
+            .refused()
+            .contains("release/restore, line 1: there is no release 1 yet")
+    );
+    project.write("release/restore", "");
+    project.release();
+    assert_eq!(project.starts(1), (1, "0 0".into()));
+    project.write("app.drip", &script("cart = 999"));
+    project.release();
+    project.starts(1);
+    assert_eq!(project.starts(1), (2, "7 2".into()));
+    assert_eq!(project.starts(1), (2, "999 3".into()));
+
+    let not = "isn't a saved value and the releases that got it wrong, such as `app.cart 9` or `app.cart 9-10`";
+    for (line, why) in [
+        ("app.cart", format!("`app.cart` {not}")),
+        ("app.cart 0", format!("`app.cart 0` {not}")),
+        ("app.cart 2-1", format!("`app.cart 2-1` {not}")),
+        ("app.cart two", format!("`app.cart two` {not}")),
+        ("app.cart 2-3", "there is no release 3 yet".into()),
+        ("app.card 2", "no release so far saved `app.card`".into()),
+    ] {
+        project.write("release/restore", &format!("\n{line}\n"));
+        let refused = project.refused();
+        assert!(
+            refused.contains(&format!("release/restore, line 2: {why}")),
+            "{refused}"
+        );
+        let (good, text) = project.rollback(&["--try"]);
+        assert!(!good && text.contains(&why), "{text}");
+    }
+    project.write("release/restore", "app.cart 2\napp.cart 1-2\n");
+    assert!(
+        project
+            .refused()
+            .contains("line 2: `app.cart` is there twice")
+    );
+
+    let says = "Phones that had release 2 get `app.cart` back as it was before. What people changed in it since then is lost\n";
+    project.write("release/restore", "app.cart 2\n");
+    let (good, text) = project.rollback(&["--try"]);
+    assert!(good && text.contains(says), "{text}");
+    // The scripts are the same, but this alone is a release.
+    let (_, text) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(text.contains("Release 3") && text.contains(says), "{text}");
+    project.write("app.drip", &script(""));
+    assert!(project.release().contains(says));
+    project.starts(1);
+    assert_eq!(project.starts(1), (3, "7 5".into()));
+    assert_eq!(project.starts(1), (3, "7 6".into()));
+    let text = project.release();
+    assert!(
+        text.contains("Nothing has changed since the last release"),
+        "{text}"
+    );
+
+    // The old code can do it too.
+    project.write("app.drip", &script("cart = 555"));
+    project.release();
+    project.starts(1);
+    project.starts(1);
+    project.write("release/restore", "app.cart 2-4\n");
+    let (good, text) = project.rollback(&["--yes"]);
+    assert!(
+        good && text.contains("Release 5, version 1.4, brings back release 3"),
+        "{text}"
+    );
+    project.starts(1);
+    assert_eq!(project.starts(1).1.split(' ').next(), Some("7"));
+
+    // What the source doesn't save any more has no old value to go to.
+    let without = script("")
+        .replace("saved cart = 0\n", "")
+        .replace("{cart}", "0");
+    project.write("app.drip", &without);
+    project.write("release/gone", "app.cart\n");
+    let text = project.release();
+    assert!(
+        text.contains("`app.cart` isn't put back, because this release doesn't save it\n"),
         "{text}"
     );
 }

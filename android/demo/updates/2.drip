@@ -3,6 +3,7 @@
 use stand_in
 
 saved taps = 0
+saved kept = 0
 state session = 0
 state received = ""
 state restarting = false
@@ -48,6 +49,7 @@ screen Home() {
       }
       button("Tap") {
         taps += 1
+        kept += 1
         session += 1
       }
       row(gap: 10) {

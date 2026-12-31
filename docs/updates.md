@@ -955,24 +955,44 @@ never get hashed at startup. App fonts, UI icons and sounds always stay inside t
 
 ## Shorter sketches for later (C, A, B, D)
 
-### C. Clean up what a bad release saved
+### C. Put back what a bad release saved
 
-**The hole (`docs/release.md:438`).** `Saved::hold()` (`crates/drip-engine/src/saved.rs:166`, `crates/drip-android/src/engine.rs:306`) only delays
-disk writes until `shown()`. Once a release passes its first screen, anything it writes goes straight into `filesDir/saved` and
-`noBackupFilesDir/device-*` (`saved/files.rs:13-15`). If that release later crashes 3 times (or 5 times under item 1) or is rolled back, corrupt
-values it wrote stay on disk. Restoring an entire pre-update copy of `saved` would throw away legitimate user work made since the update
-(`docs/release.md:134`).
+**For somebody who makes an app.** Release 9 had a bug and wrote wrong prices into `cart`. You write `app.cart 9` into the file `release/restore` and send release 10.
+Phones that had release 9 get the `cart` back that they had before it. Everything else that people did since stays. Phones that never had release 9 change nothing.
 
-**How it could work.** Keep a compact pre-update copy of `saved` + `device-*` (`saved.prev.<n>`, bounded to the app's `saved` cap) taken right before
-`Releases::shown()` promotes release `N`, and tag each written record in `saved/format.rs` with the `release_number: u64` that wrote it. A signed
-repair release (or `drip rollback --reset <name>`) can list specific `reset` keys in `List`: on load, any listed key whose last writer was in the
-bad release range is restored from `saved.prev` (or reset to its initial value if newly created), leaving every other user edit intact. For automatic
-crash-rollback before `Updates.ready()`, `saved.hold()` already prevents bad writes from touching disk.
+**What is there today.** Until the first screen of a new release `Saved::hold` keeps changes in memory. After that they are on the disk for good, and going back
+or a way back leaves them there.
 
-**Still to decide:**
-- Should automatic crash-rollback ever revert user data without a signed `reset` list from the developer, or only on an explicit repair release?
-- How much extra disk budget is acceptable for `saved.prev` on low-storage phones (doubling up to 32 MB)?
-- Should `reset` live in `release/reset` (no syntax) or be passed as `--reset app.cart` on `drip rollback` / `drip release`?
+**How it works.**
+
+- **A log of old values.** The first time that a release changes a saved value, the writer's thread first puts the value from before into a file `before`, with the
+  number of the release. Only the first change of each entry costs that. The file is synced before the change is written, as `device-3` is, so the old value is
+  never missing. It lies in the folder of `.device`, so it's in no backup, and what is private stays sealed in it.
+- **It keeps the last 3 releases, and at most 4 MB** (an eighth of `saved`). The oldest goes first. When one release alone needs more, the whole log goes and the
+  next release begins a new one, because half of it would put back a mix.
+- **Only plain `saved` values.** The cache and the answers of a `saved source` aren't in it: they can be fetched again.
+- **The list says what to put back** (`DREL` v7): `restore`, a list of name, first bad release and last bad release. `drip release` and `drip rollback` take it from
+  `release/restore`, one line for each, such as `app.cart 9` or `app.cart 9-10`.
+- **The phone does it when it opens the files for a release with such a line**, before the first screen. For each value with this name that has an entry of a release from the first to
+  the last bad one, every entry gets the oldest value from the first bad one on. What came new since is removed. All of it is held until the first screen, so a release that is undone
+  has changed nothing. After it's written, those entries leave the log. When the app ends in between, the next start does it again.
+- `forget` and `release/gone` remove the old values from the log too.
+
+| Decision | Reason |
+|---|---|
+| A phone never does it by itself, also not after a crash | Only a person knows whether what was saved is wrong. What people did since would be lost without anybody having said so |
+| Only by name | The whole old state would take away what people did in the rest of the app |
+| The edits to this one value since then are lost, and `drip release` says so before it asks | They were made on top of the wrong value. An app that can repair the value in its script should do that instead |
+| The last bad release has to be there | Otherwise a phone that began with release 12 would lose what release 12 saved |
+| `release/restore` is a file, as `release/gone` is | No new syntax. The line stays there, so a phone that skips release 10 still gets it with 11 |
+| A way back that a server uses puts nothing back | It's signed before anybody knows what is wrong |
+
+**Who could attack.** The list is signed, so a server can't ask for it. A name that isn't in `saved` of the list, or a range that isn't older than the release, is refused.
+
+**Tests.** `promises.rs` stops the store at every step, takes the power away and damages every byte, with the log too. The rest: a skipped release, two bad releases in a row,
+a record that came new, a private value, `forget`, the limit, a release that is undone, and one test on the emulator. **Measure** the first change of a value and the start before and after.
+
+**Done when** the emulator shows a bad release, its repair with the old value back, and another value that kept what the user did.
 
 ### A. Send only the safe part of a change
 
@@ -1066,6 +1086,10 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] 6. Previews that end, and groups
 - [x] 7. `prune`, `--diff`, and phones for each release
 - [x] 8. Pictures that come when they are needed
+- [x] C. Put back what a bad release saved
+- [ ] A. Send only the safe part of a change
+- [ ] B. Load screens that are used rarely only when they are needed
+- [ ] D. The last minutes before a bug, with the user's yes
 
 ---
 

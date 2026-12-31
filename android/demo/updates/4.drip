@@ -2,6 +2,7 @@
 // that it joins a channel, and that must be gone with it.
 
 saved taps = 0
+saved kept = 0
 state none: [int] = []
 
 screen Home() {

@@ -171,6 +171,14 @@ fn whole_name(parts: &Parts) -> String {
     name
 }
 
+/// The name of the `saved` that an entry belongs to, as the list of a release has it, and where the start of all its entries ends. `None` for a state
+/// of a source, and for bytes that aren't a key.
+pub(crate) fn name_in_list(key: &[u8]) -> Option<(String, usize)> {
+    let parts = parts_of(key)?;
+    let is_value = value_of(parts.name) == parts.name;
+    is_value.then(|| (whole_name(&parts), parts.end))
+}
+
 /// The name of the value of the source that a state belongs to.
 pub(super) fn value_of(name: &[u8]) -> &[u8] {
     name.split(|&byte| byte == b' ').next().unwrap_or(name)

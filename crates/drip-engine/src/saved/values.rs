@@ -148,18 +148,7 @@ impl Values {
     /// Opens every private value, or none when the store can't do it now: half of a list would look like all of it. One whose key is gone
     /// counts as never saved.
     pub(super) fn open_private(&mut self, vault: &mut impl Vault) {
-        let start = Instant::now();
-        let mut waits = WAITS.into_iter();
-        let mut open = |sealed: &[u8]| loop {
-            match vault.open(sealed) {
-                Opened::Value(value) => return Some(Some(Bytes::from(value))),
-                Opened::Gone => return Some(None),
-                Opened::NotNow => {}
-            }
-            // The tries take time too.
-            let left = LONGEST_WAIT.saturating_sub(start.elapsed());
-            thread::sleep(waits.next().filter(|_| !left.is_zero())?.min(left));
-        };
+        let mut open = opener(vault);
         let mut opened = Vec::new();
         for (at, side) in self.0.iter().enumerate() {
             for key in &side.private {
@@ -224,6 +213,36 @@ impl Values {
         let keys = self.side(Place::Cache).map.keys();
         keys.map(|key| (key.clone(), None)).collect()
     }
+}
+
+/// Opens one value after another. Gives `None` when the store can't do it now, and nothing in it when the key is gone.
+fn opener(vault: &mut impl Vault) -> impl FnMut(&[u8]) -> Option<Option<Bytes>> {
+    let start = Instant::now();
+    let mut waits = WAITS.into_iter();
+    move |sealed: &[u8]| loop {
+        match vault.open(sealed) {
+            Opened::Value(value) => return Some(Some(Bytes::from(value))),
+            Opened::Gone => return Some(None),
+            Opened::NotNow => {}
+        }
+        // The tries take time too.
+        let left = LONGEST_WAIT.saturating_sub(start.elapsed());
+        thread::sleep(waits.next().filter(|_| !left.is_zero())?.min(left));
+    }
+}
+
+/// These changes with their private values as they are, or `None` when the store can't open them now.
+pub(super) fn opened(mut changes: Changes, vault: &mut impl Vault) -> Option<Changes> {
+    let mut open = opener(vault);
+    for change in changes.values_mut() {
+        if let Some(value) = change.as_mut().filter(|it| it.private) {
+            match open(&value.bytes)? {
+                Some(bytes) => value.bytes = bytes,
+                None => *change = None,
+            }
+        }
+    }
+    Some(changes)
 }
 
 /// Seals the changes before they go into the files.

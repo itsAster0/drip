@@ -1,14 +1,17 @@
 // Release 5 of the app in the tests for updates.
 
 saved taps = 0
+saved kept = 0
 state session = 0
 
 screen Home() {
   column(pad: .large, gap: 10) {
     text("Five {taps}", .title)
     text("Session {session}")
+    text("Kept {kept}")
     button("Tap") {
       taps += 1
+      kept += 1
       session += 1
     }
   }

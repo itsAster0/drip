@@ -31,6 +31,7 @@ use drip_code::told as numbers;
 use drip_code::views::{Draws, Hears, Held, PLACE, Told, open_in};
 use drip_code::{Bug, Checked, Of, Was};
 use notes::{Did, Last, Notes};
+pub(crate) use room::name_in_list;
 pub use room::take_older;
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};

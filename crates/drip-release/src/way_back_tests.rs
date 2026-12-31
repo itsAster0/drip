@@ -111,6 +111,36 @@ fn a_way_back_leads_to_the_code_before_the_release() {
     assert_eq!(list.way_back, Some(WayBack { from: 2, to: 0 }));
 }
 
+/// It's signed before anybody knows what the release gets wrong, and the code before it did its own repair already.
+#[test]
+fn a_way_back_puts_no_values_back() {
+    let mut app = http(1);
+    app.list.saved.insert("app.cart".into(), Type::Int);
+    let b1 = [build(1, app.clone())];
+    let cart = BTreeMap::from([("app.cart".to_string(), (2, 2))]);
+    let mut past: Vec<List> = (2..=3).map(|it| kept(it, &app, |_| ())).collect();
+    past[1].restore = cart.clone();
+    let all = history(3, &[]);
+    let about = About {
+        restore: cart.clone(),
+        ..About::default()
+    };
+    let make = |_: &List, _: &str| {
+        Ok(Made {
+            list: app.list.clone(),
+            modules: vec![module(9)],
+            ..Made::default()
+        })
+    };
+    let plan = super::super::plan(&b1, &app, &past, &all, NOW, &about, make).unwrap();
+    let Way::Air(release) = &plan.groups[0].way else {
+        panic!("{plan}");
+    };
+    assert_eq!(release.list.restore, cart);
+    let list = only(&ways(&b1, &past, &all, &plan, &BEFORE), &plan, &b1);
+    assert!(list.way_back.is_some() && list.restore.is_empty());
+}
+
 #[test]
 fn a_refresh_leads_back_to_what_was_before_the_refreshed_release() {
     let app = http(1);

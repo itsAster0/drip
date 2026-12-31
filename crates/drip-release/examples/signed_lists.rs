@@ -55,6 +55,13 @@ fn main() -> Result<(), Any> {
         ("back-2-app", back(sent(2)?, 0)?),
         ("preview-2", preview(2)?),
         ("back-preview-2-app", back(preview(2)?, 0)?),
+        (
+            "repair-5",
+            List {
+                restore: [("main.taps".into(), (2, 2))].into(),
+                ..sent(5)?
+            },
+        ),
     ];
     for (name, list) in all {
         let signed = keys.signed(None, &list.encode()?)?;

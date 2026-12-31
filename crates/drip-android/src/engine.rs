@@ -282,6 +282,7 @@ pub fn run<P: Plugins + 'static>(
     #[cfg_attr(not(any(test, feature = "edits")), allow(unused_mut))]
     let mut dev_lines: Option<Vec<u8>> = None;
     let started;
+    let mut since = None;
     let (mut release, bytes): (_, &[u8]) = match runs {
         Runs::Module(module) => (None, module),
         #[cfg(any(test, feature = "edits"))]
@@ -290,7 +291,8 @@ pub fn run<P: Plugins + 'static>(
             (None, module)
         }
         Runs::Releases(inside) => {
-            let (release, module) = Running::start(inside, screen, &mut |it| phone.say(it))?;
+            let (release, module, its) = Running::start(inside, screen, &mut |it| phone.say(it))?;
+            since = Some(its);
             started = module;
             (release, &started)
         }
@@ -304,8 +306,12 @@ pub fn run<P: Plugins + 'static>(
             return Err(why);
         }
     };
-    let saved = Saved::open_for(folders, vault, crate::updates::LOCK_WAIT);
-    let mut saved = match saved {
+    let wait = crate::updates::LOCK_WAIT;
+    let saved = match since {
+        Some(since) => Saved::open_since(folders, vault, wait, since),
+        None => Saved::open_for(folders, vault, wait),
+    };
+    let saved = match saved {
         Ok(saved) => saved,
         Err(drip_engine::saved::Error::Disk(std::io::ErrorKind::WouldBlock)) => {
             return Err("the saved values folder is in use by another process".into());
@@ -317,9 +323,6 @@ pub fn run<P: Plugins + 'static>(
             return Err(format!("the saved values: {other}"));
         }
     };
-    if release.as_ref().is_some_and(Running::is_new) {
-        saved.hold();
-    }
     let outside = inbox.clone();
     let own = drip_plugin::App::new(move |told| {
         outside.send(Came::Told(told));

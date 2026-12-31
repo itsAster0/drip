@@ -10,6 +10,7 @@ A new release finds what an older one saved, by the name of each `saved`. So a n
 | You rename it, its file or its scope | Say the old name with `was` |
 | Its type, in any other way | Give the new value a new name, and say the old one with `was`, its type and what makes the new value from it |
 | It goes, and people may lose it | Write its name into the file `release/gone` |
+| Release 9 saved something wrong in it | Write `app.cart 9` into the file `release/restore`. Phones get back what they had before release 9 |
 
 ```
 enum View { Week, Day }

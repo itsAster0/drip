@@ -12,7 +12,7 @@ use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name, is_slug};
 
 const START: &[u8; 4] = b"DREL";
 /// Goes up only when older apps must not follow a list any more.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 /// The one before, which still said of each feature how it looked as a hash. No app and no release follows it, but the tools compare what
 /// it saved, so that nobody loses that with a new app.
 const BEFORE: u32 = 2;
@@ -75,6 +75,8 @@ pub struct List {
     pub way_back: Option<WayBack>,
     /// The name of the preview that this belongs to, or `None`. Only a phone that joined that preview takes it.
     pub preview: Option<String>,
+    /// Saved values that get back what they were before a bad release: by name, the first and the last one that saved them wrongly.
+    pub restore: BTreeMap<String, (u64, u64)>,
     /// Build-time constants for tools. A phone skips their contents.
     pub exports: Vec<drip_code::exports::Export>,
 }
@@ -321,6 +323,12 @@ impl List {
         super::sha256(&list.write().bytes)
     }
 
+    /// Takes out what would be put back under a name that this release doesn't save.
+    pub fn keep_saved(&mut self) {
+        let saved = &self.saved;
+        self.restore.retain(|name, _| saved.contains_key(name));
+    }
+
     fn types_of_features(&self) -> Vec<&Type> {
         let looks = self.features.values();
         looks
@@ -384,6 +392,11 @@ impl List {
         out.bytes.extend(from.to_le_bytes());
         out.bytes.extend(to.to_le_bytes());
         out.list(&self.preview, |out, name| out.text(name));
+        out.list(&self.restore, |out, (name, (from, to))| {
+            out.text(name);
+            out.bytes.extend(from.to_le_bytes());
+            out.bytes.extend(to.to_le_bytes());
+        });
         out
     }
 
@@ -454,6 +467,11 @@ impl List {
             },
             way_back: if older { None } else { r.way_back()? },
             preview: if older { None } else { r.preview()? },
+            restore: if older {
+                BTreeMap::new()
+            } else {
+                r.sorted(Reader::bad)?
+            },
             exports: if tools {
                 drip_code::exports::decode(r.0)?
             } else {
@@ -475,6 +493,14 @@ impl List {
         if list.to_app && (!list.files.is_empty() || !list.gone.is_empty()) {
             return Err("a release back to the app can't have files or gone values");
         }
+        for (name, &(from, to)) in &list.restore {
+            if from == 0 || from > to || to >= list.number {
+                return Err("a value is put back from before the wrong releases");
+            }
+            if !list.saved.contains_key(name) {
+                return Err("a value is put back that isn't saved");
+            }
+        }
         if let Some(back) = list.way_back {
             if back.from != list.number || back.to >= back.from {
                 return Err("a way back has the wrong numbers");
@@ -485,6 +511,10 @@ impl List {
             // It only repairs, so it asks for nobody's attention.
             if list.important_at != 0 || !list.notes.is_empty() {
                 return Err("a way back can't have weights or notes");
+            }
+            // It was signed before anybody knew what is wrong.
+            if !list.restore.is_empty() {
+                return Err("a way back can't put values back");
             }
         }
         if list.files.len() > MAX_FILES {
@@ -798,6 +828,12 @@ impl<'a> Reader<'a> {
         Ok(names.pop())
     }
 
+    fn bad(&mut self) -> Read<(String, (u64, u64))> {
+        let name = self.text()?;
+        let from = u64::from_le_bytes(self.take()?);
+        Ok((name, (from, u64::from_le_bytes(self.take()?))))
+    }
+
     fn air_asset(&mut self) -> Read<(String, AirAsset)> {
         let path = self.text()?;
         let name = Name(self.take()?);
@@ -1011,11 +1047,12 @@ mod tests {
             )]),
             way_back: None,
             preview: Some("p".into()),
+            restore: BTreeMap::from([("s".into(), (5, 6))]),
             exports: vec![],
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[
-            b"DREL\x06\0\0\0",
+            b"DREL\x07\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
@@ -1036,6 +1073,7 @@ mod tests {
             b"\x01\x02\0\0\x80\x02\0\0\xe0\x01\0\0",
             &[0; 16],
             b"\x01\0\0\0\x01p",
+            b"\x01\0\0\0\x01s\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0",
         ];
         assert_eq!(list.encode().unwrap(), bytes.concat());
     }
@@ -1280,6 +1318,33 @@ mod tests {
     }
 
     #[test]
+    fn only_an_older_release_can_have_saved_something_wrongly() {
+        let mut list = sample();
+        list.number = 9;
+        let name = list.saved.keys().next().unwrap().clone();
+        let with = |from, to| {
+            let mut list = list.clone();
+            list.restore.insert(name.clone(), (from, to));
+            list
+        };
+        for good in [with(1, 1), with(3, 8)] {
+            let bytes = good.encode().unwrap();
+            assert_eq!(List::decode(&bytes), Ok(good.clone()));
+            assert_eq!(List::for_phone(&bytes), Ok(good.clone()));
+            assert_eq!(good.short_name(), list.short_name());
+            // A release that failed without it may work with it.
+            assert_ne!(good.code(&list), list.code(&list));
+        }
+        for bad in [with(0, 3), with(4, 3), with(3, 9), with(9, 9)] {
+            let why = "a value is put back from before the wrong releases";
+            assert_eq!(bad.encode(), Err(why));
+        }
+        let mut other = list.clone();
+        other.restore.insert("nobody".into(), (3, 3));
+        assert_eq!(other.encode(), Err("a value is put back that isn't saved"));
+    }
+
+    #[test]
     fn to_app_roundtrip_and_hostile_refusals() {
         let mut list = sample();
         list.to_app = true;
@@ -1309,7 +1374,7 @@ mod tests {
         let mut with_files = sample();
         with_files.gone.clear();
         let mut raw_files = with_files.encode().unwrap();
-        let flag_at = raw_files.len() - 25;
+        let flag_at = raw_files.len() - 29;
         raw_files[flag_at] = 1;
         assert_eq!(
             List::decode(&raw_files),
@@ -1325,7 +1390,7 @@ mod tests {
         let mut with_gone = sample();
         with_gone.files.clear();
         let mut raw_gone = with_gone.encode().unwrap();
-        let flag_at = raw_gone.len() - 25;
+        let flag_at = raw_gone.len() - 29;
         raw_gone[flag_at] = 1;
         assert_eq!(
             List::decode(&raw_gone),
@@ -1340,7 +1405,7 @@ mod tests {
 
         // Hostile: invalid flag byte (> 1).
         let mut bad_flag = bytes.clone();
-        let flag_at = bad_flag.len() - 25;
+        let flag_at = bad_flag.len() - 29;
         bad_flag[flag_at] = 2;
         assert_eq!(List::decode(&bad_flag), Err("a yes or no is neither"));
         assert_eq!(List::for_phone(&bad_flag), Err("a yes or no is neither"));

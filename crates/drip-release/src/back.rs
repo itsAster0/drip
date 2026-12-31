@@ -397,6 +397,7 @@ pub fn back(
                 list.saved.retain(|name, _| !is_about(&why, name));
             }
         }
+        list.keep_saved();
         let mut modules = BTreeMap::new();
         for it in &list.files {
             modules.insert(it.name, whole(it, file(it.name)).map_err(|why| vec![why])?);
@@ -623,6 +624,7 @@ pub fn back_to_app(
                 list.saved.retain(|name, _| !is_about(&why, name));
             }
         }
+        list.keep_saved();
         let mut air_assets = BTreeMap::new();
         for asset in list.air_assets.values() {
             if let std::collections::btree_map::Entry::Vacant(slot) = air_assets.entry(asset.name) {

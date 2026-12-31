@@ -7,6 +7,7 @@ use drip_engine::release::{
     AirAsset, Channels, Download, Error, Facts, LastExit, List, Next, Release, Releases, Rule,
     StartInfo, Verify, is_in_by, sha256,
 };
+use drip_engine::saved::Since;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -82,6 +83,19 @@ pub struct Running {
     trouble: String,
 }
 
+/// What runs, unless the folder with the releases can't be used, then its module, and what its list says about saved values.
+pub type Started = (Option<Running>, Arc<Vec<u8>>, Since);
+
+/// What the store of saved values has to know about the release that runs.
+fn since(list: &List, number: u64) -> Since {
+    Since {
+        release: number,
+        is_new: false,
+        names: list.saved.keys().cloned().collect(),
+        restore: list.restore.clone(),
+    }
+}
+
 /// How far the first screen is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
@@ -99,13 +113,13 @@ enum Step {
 }
 
 impl Running {
-    /// Picks what runs, and gives its module. No other engine may still work with this folder. Without a `screen`, how it goes says
-    /// nothing about the release until [`Running::opens`].
+    /// Picks what runs, and gives its module and what its list says about saved values. No other engine may still work with this folder.
+    /// Without a `screen`, how it goes says nothing about the release until [`Running::opens`].
     pub fn start(
         inside: Inside,
         screen: bool,
         say: &mut dyn FnMut(&Say),
-    ) -> Result<(Option<Self>, Arc<Vec<u8>>), String> {
+    ) -> Result<Started, String> {
         Self::start_with_wait(inside, screen, LOCK_WAIT, say)
     }
 
@@ -114,7 +128,7 @@ impl Running {
         screen: bool,
         wait: Duration,
         say: &mut dyn FnMut(&Say),
-    ) -> Result<(Option<Self>, Arc<Vec<u8>>), String> {
+    ) -> Result<Started, String> {
         let list = List::for_phone(&inside.list);
         let list = list.map_err(|why| format!("the list in the app: {why}"))?;
         if list.to_app {
@@ -126,6 +140,7 @@ impl Running {
         }
         let (mut number, mut made_for) = (list.number, list.short_name());
         let mut air_assets = list.air_assets.clone();
+        let mut since = since(&list, number);
         let updates = find(&inside.folder);
         let mut held = lock(&updates);
         // A download that is on its way is over. The next look goes on where it was.
@@ -150,7 +165,7 @@ impl Running {
                 if !air_assets.is_empty() {
                     say(&Say::AirAssets(&air_assets));
                 }
-                return Ok((None, inside.module.into()));
+                return Ok((None, inside.module.into(), since));
             }
         };
         if let Some(why) = releases.trouble() {
@@ -159,6 +174,7 @@ impl Running {
         let mut modules = vec![inside.module];
         if let Some(Release { list, files }) = release {
             number = releases.called(&list);
+            since = self::since(&list, number);
             made_for = list.made_for;
             air_assets = list.air_assets;
             if !list.to_app && (list.files.is_empty() || !files.is_empty()) {
@@ -171,6 +187,7 @@ impl Running {
             releases.keep_module(module.clone());
         }
         let is_new = releases.is_new();
+        since.is_new = is_new;
         let undone = releases.undone();
         *held = Some(Updates {
             releases,
@@ -199,7 +216,7 @@ impl Running {
             say(&Say::AirAssets(&running.air_assets));
         }
         let module = module.ok_or_else(|| format!("release {number} hasn't one module"))?;
-        Ok((Some(running), module))
+        Ok((Some(running), module, since))
     }
 
     /// Such as `3-1f0c`, as `drip release` calls its file with the lines.
@@ -227,11 +244,6 @@ impl Running {
     /// Nobody has seen it, so what it saves may still go.
     pub fn is_unsure(&self) -> bool {
         self.is_new && self.step != Step::Good
-    }
-
-    /// Nothing that it saves may be on the disk yet.
-    pub fn is_new(&self) -> bool {
-        self.is_new
     }
 
     /// Whether another release waits for the next start.
@@ -640,7 +652,7 @@ mod tests {
     use crate::engine::{Came, Inbox, Phone, Runs, run};
     use crate::values::tests::job as job_news;
     use drip_engine::layout::Measure;
-    use drip_engine::release::{File, Key, Want, join, list_path};
+    use drip_engine::release::{File, Key, Type, Want, join, list_path};
     use drip_engine::saved::{Folders, Opened, ToyVault, Vault};
     use drip_engine::window::Window;
     use std::fs;
@@ -1379,7 +1391,7 @@ mod tests {
             Some(drip_engine::release::Run::decode(&bytes)?.phase)
         };
         let start = || {
-            let (running, _) = Running::start(place.inside(&app), true, &mut |_| {}).unwrap();
+            let (running, ..) = Running::start(place.inside(&app), true, &mut |_| {}).unwrap();
             running.unwrap()
         };
         let mut running = start();
@@ -1405,7 +1417,7 @@ mod tests {
             (Some(drip_engine::release::Phase::Settled), None)
         );
         // One that began for a job counts from when the user came.
-        let (running, _) = Running::start(place.inside(&app), false, &mut |_| {}).unwrap();
+        let (running, ..) = Running::start(place.inside(&app), false, &mut |_| {}).unwrap();
         let mut running = running.unwrap();
         running.works(WELL, &mut |_| {});
         assert_eq!((phase(), running.rests(WELL)), (None, None));
@@ -1436,6 +1448,56 @@ mod tests {
         };
         let path = format!("patches/{}/{}.gz", app.0.files[0].name, new.0.files[0].name);
         assert_eq!(want.path, path);
+    }
+
+    #[test]
+    fn a_repair_puts_back_what_a_bad_release_saved() {
+        let made = |number, name: &str, first: &str| {
+            let mut made = release(
+                number,
+                &format!(
+                    r#"
+                    saved visits = 0
+                    saved notes = 0
+                    on App.background {{ visits += 1  notes += 1 }}
+                    screen Home() {{ text("{name} {{visits}} {{notes}}") }}
+                    fn main() {{ {first}  open(Home()) }}
+                    "#
+                ),
+            );
+            for name in ["main.visits", "main.notes"] {
+                made.0.saved.insert(name.into(), Type::Int);
+            }
+            made
+        };
+        let place = Place::new("restore");
+        let app = made(1, "one", "");
+        let leaves = |before: &str, after: &str| {
+            let (ended, test) = place.runs(&app, true, |inbox, screens| {
+                sees(screens, before);
+                sees(screens, "good");
+                inbox.send(Came::News(vec![3]));
+                sees(screens, after);
+            });
+            assert_eq!((ended, test.troubles), (Ok(()), vec![]));
+        };
+        leaves("one 0 0", "one 1 1");
+        place.brings_ready(&made(2, "two", "visits = 90"));
+        leaves("two 90 1", "two 91 2");
+
+        let mut repair = made(3, "three", "");
+        repair.0.restore.insert("main.visits".into(), (2, 2));
+        place.brings_ready(&repair);
+        // Nobody sees its first screen, so it has changed nothing yet.
+        let (_, test) = place.runs(&app, false, |_, screens| sees(screens, "three 1 2"));
+        assert_eq!(test.releases, [(3, true)]);
+        leaves("three 1 2", "three 2 3");
+        leaves("three 2 3", "three 3 4");
+        // The next one has the same line, and it was done already.
+        repair = made(4, "four", "");
+        repair.0.restore.insert("main.visits".into(), (2, 2));
+        place.brings_ready(&repair);
+        leaves("four 3 4", "four 4 5");
     }
 
     #[test]

@@ -211,7 +211,7 @@ pub fn folder_of(file: &str) -> PathBuf {
 }
 
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
-    let (tries, about) = (asked.tries, &asked.about);
+    let tries = asked.tries;
     let standalone_diff =
         asked.diff && !asked.send && !asked.yes && !asked.inside && second.is_none();
     let read_only = tries || standalone_diff;
@@ -225,7 +225,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
     };
-    has_languages(about, app.texts.iter().map(|it| it.name.as_str()))?;
+    has_languages(&asked.about, app.texts.iter().map(|it| it.name.as_str()))?;
     // Check with environment inputs; promote W09 when asked, and track optional omissions.
     let (typed, check_errors) = app.check_with(Mode::Build, asked.deny_missing);
     let mut missing_optional = vec![];
@@ -280,6 +280,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             use_second,
             &keys,
         )?
+    };
+    let about = &About {
+        restore: kept.restore()?,
+        ..asked.about.clone()
     };
     let has_server = online.is_some();
     let mut send = online.as_mut().filter(|_| asked.send);
@@ -1749,6 +1753,48 @@ impl Kept {
             history: History::new(notes),
             gone: gone.collect(),
         })
+    }
+
+    /// What `release/restore` says: the saved values that phones put back, each with the first and the last release that saved it wrongly.
+    pub fn restore(&self) -> Result<BTreeMap<String, (u64, u64)>> {
+        let path = self.folder.join("restore");
+        let text = if path.exists() { read(&path)? } else { vec![] };
+        let lists = self.builds.iter().map(|it| &it.app.list);
+        let last = lists.chain(&self.sent).map(|it| it.number).max();
+        let last = last.unwrap_or(0);
+        let known: BTreeSet<String> = self.saved().into_iter().collect();
+        let mut all = BTreeMap::new();
+        for (at, line) in String::from_utf8_lossy(&text).lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let wrong = |why: String| one(format!("{}, line {}: {why}", path.display(), at + 1));
+            let read = |(name, releases): (&str, &str)| {
+                let (from, to) = releases.split_once('-').unwrap_or((releases, releases));
+                let from: u64 = from.parse().ok().filter(|it| *it > 0)?;
+                let to = to.parse().ok().filter(|to| from <= *to)?;
+                Some((name.trim_end().to_string(), (from, to)))
+            };
+            let (name, releases) = line.rsplit_once(' ').and_then(read).ok_or_else(|| {
+                wrong(format!(
+                    "`{line}` isn't a saved value and the releases that got it wrong, such as `app.cart 9` or `app.cart 9-10`"
+                ))
+            })?;
+            if releases.1 > last {
+                let to = releases.1;
+                return Err(wrong(format!("there is no release {to} yet")));
+            }
+            if !known.contains(&name) {
+                return Err(wrong(format!("no release so far saved `{name}`")));
+            }
+            if all.insert(name.clone(), releases).is_some() {
+                return Err(wrong(format!(
+                    "`{name}` is there twice\n  Fix: write one line, from the first bad release to the last one"
+                )));
+            }
+        }
+        Ok(all)
     }
 
     /// The names of `saved` values that others started with: each of those with its first release. A module that isn't here any more says

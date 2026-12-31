@@ -454,6 +454,63 @@ fn measure() {
     }
     show("open", times);
 
+    // With the log of what each value was before this release, for values whose keys are as the engine makes them.
+    let start_of = [&[0][..], &8u32.to_le_bytes(), b"app.many"].concat();
+    let many = |i: usize| -> Bytes { [&*start_of, &(i as u32).to_be_bytes()].concat().into() };
+    let all = |value: u8| -> Changes {
+        let one = |i| {
+            let value = Value {
+                bytes: [value; 500][..].into(),
+                place: Place::Files,
+                private: false,
+            };
+            (many(i), Some(value))
+        };
+        (0..2_000).map(one).collect()
+    };
+    let release = |release, restore: &[(String, (u64, u64))]| Since {
+        release,
+        names: ["app.many".to_string()].into(),
+        restore: restore.iter().cloned().collect(),
+        is_new: release == 6,
+    };
+    for (name, number) in [("without the log", 0), ("with the log", 5)] {
+        let folders = Folders::one(&folder.0);
+        let mut saved = match number {
+            0 => Saved::open(&folders, ToyVault::default()).unwrap(),
+            _ => {
+                let since = release(number, &[]);
+                Saved::open_since(&folders, ToyVault::default(), Duration::ZERO, since).unwrap()
+            }
+        };
+        saved.write(all(number as u8 + 1), false).unwrap();
+        saved.flush().unwrap();
+        for (what, value) in [("first", number as u8 + 2), ("second", number as u8 + 3)] {
+            let mut times = Vec::new();
+            for (key, change) in all(value).into_iter().take(200) {
+                saved.write([(key, change)].into(), false).unwrap();
+                let start = Instant::now();
+                saved.flush().unwrap();
+                times.push(start.elapsed());
+            }
+            show(&format!("{what} changes {name}, with a flush"), times);
+        }
+    }
+    let bad = [("app.many".to_string(), (5, 5))];
+    for (name, restore) in [("open with the log", &[][..]), ("and put 2,000 back", &bad)] {
+        let mut times = Vec::new();
+        for _ in 0..100 {
+            let since = release(6, restore);
+            let start = Instant::now();
+            let folders = Folders::one(&folder.0);
+            let saved = Saved::open_since(&folders, ToyVault::default(), Duration::ZERO, since);
+            times.push(start.elapsed());
+            // Held, so that the next one does the same again.
+            drop(saved.unwrap());
+        }
+        show(name, times);
+    }
+
     let mut saved = Saved::open(&Folders::one(&folder.0), ToyVault::default()).unwrap();
     for (name, count, pause) in [
         ("write 1 value, one every 2 ms", 1, 2),

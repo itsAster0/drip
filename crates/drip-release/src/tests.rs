@@ -841,6 +841,7 @@ fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
             .iter()
             .map(|(lang, note)| (lang.to_string(), note.to_string()))
             .collect(),
+        ..About::default()
     };
 
     let notes = [("en", "Fixes sign-in"), ("hi", "साइन-इन ठीक किया")];
