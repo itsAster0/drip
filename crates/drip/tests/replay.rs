@@ -111,6 +111,17 @@ impl Runs {
     }
 
     fn with(test: &str, app: &str, plugin: &str, files: &[(&str, &str)], to: To) -> Runs {
+        Self::record(test, app, plugin, files, to, None)
+    }
+
+    fn record(
+        test: &str,
+        app: &str,
+        plugin: &str,
+        files: &[(&str, &str)],
+        to: To,
+        rust: Option<drip_android::app::Rust>,
+    ) -> Runs {
         let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay");
         let folder = folder.join(test);
         let _ = fs::remove_dir_all(&folder);
@@ -144,7 +155,7 @@ impl Runs {
             module,
             saved,
             now,
-            None,
+            rust,
             "3-1f0c".into(),
             replays,
             &mut screen,
@@ -1301,4 +1312,82 @@ fn main() { open(Songs()) }
     assert!(said.contains("press_long(\"Red\")"), "{said}");
     let said = runs.replay(&["--test"]);
     assert!(said.contains("  press_long(\"Red\")\n"), "{said}");
+}
+
+#[test]
+fn the_phone_answers_before_main_and_before_the_app_becomes_active() {
+    use drip_android::engine::{Came, Inbox};
+    struct Answers(Arc<Inbox>, bool);
+    impl drip_plugin::Plugins for Answers {
+        fn asked(&mut self, call: u64, effect: &str, _: &[Value]) -> bool {
+            let reply = match effect {
+                "Phone.zone" => Value::List(vec![Value::Int(19_800_000)]),
+                "Phone.language" => {
+                    let mut table: Vec<_> =
+                        "en|0123456789|.|,|331|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|1"
+                            .split('|')
+                            .map(|s| Value::Text(s.into()))
+                            .collect();
+                    if self.1 {
+                        table[10] = Value::Text("AM".into());
+                    }
+                    self.1 = true;
+                    table.resize(59, Value::Text(String::new()));
+                    Value::List(table)
+                }
+                _ => return false,
+            };
+            let mut bytes = vec![1];
+            bytes.extend(call.to_le_bytes());
+            drip_engine::values::put_all(&mut bytes, &[reply]);
+            self.0.send(Came::News(bytes))
+        }
+    }
+    let inbox = Arc::new(Inbox::default());
+    let rust = drip_android::app::Rust {
+        plugins: Box::new(Answers(inbox.clone(), false)),
+        inbox,
+        app: drip_plugin::App::new(|_| {}),
+    };
+    let app = r#"use campus
+        state first = ""
+        state active = ""
+        screen Home() { text("{first} then {active}") }
+        fn main() { first = Clock.epoch().show()  open(Home())  load() }
+        on App.active { active = Clock.epoch().show()  load() }
+        fn load() { let courses = Campus.courses("") else { return } }
+    "#;
+    let mut runs = Runs::record("language", app, CAMPUS, &[], To::Memory, Some(rust));
+    assert!(runs.screen.window.shows("5:30 am then "));
+    runs.round(|app, screen| app.hear(News::Active, screen));
+    let text = runs.ends();
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}\n{text}");
+    assert!(runs.screen.window.shows("5:30 am then 5:30 AM"));
+    assert_eq!(said.lines().count(), 3, "{said}");
+    assert_eq!(
+        text.matches("> ask campus.Campus.courses ").count(),
+        2,
+        "{text}"
+    );
+    assert_eq!(
+        said.lines()
+            .filter(|line| line.contains("asks Campus.courses"))
+            .count(),
+        2,
+        "{said}"
+    );
+    let screen = runs.replay(&["3"]);
+    assert!(screen.contains("5:30 am then 5:30 AM"), "{screen}");
+
+    // A late answer is a step of its own. Neither handler waits for the phone.
+    let mut late = Runs::of("late-language", app, CAMPUS);
+    late.round(|app, screen| app.hear(News::Active, screen));
+    assert!(late.screen.window.shows("00:00 then 00:00"));
+    let call = late.app.call_of("Phone.zone", 1).unwrap();
+    let results = vec![Value::List(vec![Value::Int(19_800_000)])];
+    late.round(|app, screen| app.hear(News::Answer { call, results }, screen));
+    assert!(late.ends().contains("1234 answer Phone.zone 1 [19800000]"));
+    let said = late.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
 }

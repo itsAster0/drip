@@ -372,11 +372,27 @@ impl<'a> Run<'a> {
         let to = To::Replay {
             lately: recording.lately,
         };
+        let mut recorder = Recorder::new(&module, &sha, release, now, random, to, before);
+        for step in recording.rounds.iter().flat_map(|round| &round.steps) {
+            for answer in step
+                .did
+                .iter()
+                .filter_map(|line| line.strip_prefix("answer "))
+            {
+                let wrong = || format!("Step at line {} has an unreadable answer", step.line);
+                let (effect, rest) = answer.split_once(' ').ok_or_else(wrong)?;
+                let (nth, text) = rest.split_once(' ').ok_or_else(wrong)?;
+                let nth = nth.parse().map_err(|_| wrong())?;
+                let Some((types, _)) = kinds.effects.get(effect) else {
+                    continue;
+                };
+                let (results, _) = values(&kinds, types, text).map_err(|_| wrong())?;
+                recorder.immediate.insert((effect.into(), nth), results);
+            }
+        }
         let replays = Replays {
             files: None,
-            recorder: Some(Recorder::new(
-                &module, &sha, release, now, random, to, before,
-            )),
+            recorder: Some(recorder),
         };
         let mut screen = Screen::default();
         let release = release.clone();
@@ -1155,6 +1171,7 @@ fn shown(did: &str) -> String {
             let effect = effect.split(' ').next().unwrap_or(effect);
             format!("asks {}", short(effect))
         }
+        Some(("answer", rest)) => format!("{} answers", rest.split(' ').next().unwrap_or(rest)),
         Some(("tell", effect)) => format!("tells {}", short(effect)),
         Some(("bug", _)) => format!("has the {did}"),
         _ => did.into(),

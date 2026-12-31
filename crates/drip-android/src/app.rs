@@ -662,13 +662,33 @@ impl App {
             self.live.on(&mut self.said, APP, start, vec![]);
         }
         self.settle(phone);
-        let Some(rust) = &self.plugins else { return };
-        let inbox = rust.inbox.clone();
         for call in self.calls.iter().skip(before).copied().collect::<Vec<_>>() {
-            if let Some(answer) = inbox.answer(call) {
-                self.hear(answer, phone);
+            let recorder = self.replays.recorder.as_mut();
+            let answer = match &self.plugins {
+                Some(rust) => rust.inbox.answer(call),
+                None => recorder.and_then(|it| it.immediate_answer(call)),
+            };
+            let Some(answer) = answer else { continue };
+            if let Some(recorder) = &mut self.replays.recorder {
+                recorder.answered_at_once(&self.live, &answer);
+            }
+            if let News::Answer { results, .. } = answer {
+                #[cfg(any(test, feature = "edits"))]
+                self.slow.take_call(call);
+                self.answer(call, results);
+                self.settle(phone);
             }
         }
+    }
+
+    fn answer(&mut self, call: u64, results: Vec<Value>) -> bool {
+        // A cancelled call or one that Kotlin made up does nothing.
+        let Some(at) = self.calls.iter().position(|it| *it == call) else {
+            return false;
+        };
+        self.calls.swap_remove(at);
+        self.live.answer(&mut self.said, call, results);
+        true
     }
 
     pub fn hear(&mut self, news: News, phone: &mut dyn Phone) {
@@ -701,12 +721,9 @@ impl App {
         let mut reconcile = false;
         match news {
             News::Answer { call, results } => {
-                // One that was cancelled meanwhile is fine, and one that Kotlin made up does nothing.
-                let Some(at) = self.calls.iter().position(|it| *it == call) else {
+                if !self.answer(call, results) {
                     return;
-                };
-                self.calls.swap_remove(at);
-                self.live.answer(&mut self.said, call, results);
+                }
             }
             News::Active => {
                 self.visible = true;

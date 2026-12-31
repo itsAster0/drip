@@ -283,6 +283,8 @@ pub struct Recorder {
     calls: HashMap<u64, (String, usize)>,
     /// How often each effect was asked for.
     asked: HashMap<String, usize>,
+    /// Answers already waiting at startup or activation, keyed just like an ordinary answer.
+    pub immediate: HashMap<(String, usize), Vec<Value>>,
 }
 
 impl Recorder {
@@ -314,6 +316,7 @@ impl Recorder {
             did: String::new(),
             calls: HashMap::new(),
             asked: HashMap::new(),
+            immediate: HashMap::new(),
         };
         let release = if release.is_empty() { "none" } else { release };
         it.write(&format!(
@@ -566,6 +569,18 @@ impl Recorder {
         *nth += 1;
         _ = writeln!(self.did, "> ask {name} {nth}");
         self.calls.insert(call, (effect.into(), *nth));
+    }
+
+    pub fn immediate_answer(&mut self, call: u64) -> Option<News> {
+        let results = self.immediate.remove(self.calls.get(&call)?)?;
+        Some(News::Answer { call, results })
+    }
+
+    /// Keep the answer with the step that asked, even when the step hasn't been written yet.
+    pub fn answered_at_once(&mut self, live: &Live<Vm>, answer: &News) {
+        if let Some(line) = self.news(live, answer) {
+            _ = writeln!(self.did, "> {line}");
+        }
     }
 
     pub fn call_of(&self, effect: &str, nth: usize) -> Option<u64> {

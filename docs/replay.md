@@ -109,7 +109,9 @@ saved main.name "Ada"
 ```
 
 - A line begins with the milliseconds since the engine began. `+` is the same moment as the line before, without a look at the screen between them. `>` is what the app did
-  then: what it asked for, and its bugs. A replay needs none of the `>` lines. It compares them.
+  then. A replay compares the asks, tells and bugs.
+- If the phone answers `Phone.language` or `Phone.zone` at once, `> answer` under `start` or `active` gives the effect, call number and result.
+  A replay reads these answers before `main` or the app's `on App.active` runs. A later answer gets its own step. The app never waits for it.
 - **A part of the screen** is named by the calls in the source that drew it, from the outside in, each with how many of the same there were before it. `#3` is the row of
   a list, and `+0` the first thing inside a part. These names stay when other code changes. Only a new `button` before other `button`s of the same view
   moves those on.
