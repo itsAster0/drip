@@ -188,7 +188,6 @@ the language need the owner's yes.
 
 23. `press("..")` in a test takes a text with `opacity: 0` (r), and one with `says(.None)`.
 24. `answer(..)` works only directly in a `test`, not in a function that several tests call.
-25. What `Jobs.plan` planned in `earlier { }` is gone after it.
 26. `Clock.move` over years with an `on every(10s)` stops after a million waits (r).
 27. `answer Bugs { .. }` in a file of the app is E083, though the guide reads as if it could stand anywhere (r).
 28. `"".slice(0, 1)` stops the event, and `drip check` says nothing (r). Something that takes less when there is less would help.

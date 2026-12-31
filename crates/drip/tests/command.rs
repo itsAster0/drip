@@ -2917,6 +2917,35 @@ test "at its time of the day" {
   Clock.move(1h)
   check(log == "digest digest ")
 }
+test "a plan survives a start" {
+  earlier { in_time(1h) }
+  Clock.move(1h)
+  check(log == "remind ")
+}
+test "a later start can cancel the plan" {
+  earlier { in_time(1h) }
+  Jobs.plan(Remind.name, at: nil)
+  Clock.move(1h)
+  check(log == "")
+}
+state attempts = 0
+job Retry() {
+  attempts += 1
+  fail("offline")
+}
+test "the second retry still waits a minute after a start" {
+  earlier {
+    Jobs.plan(Retry.name, at: Clock.now() + 1s)
+    Clock.move(1s)
+    check(attempts == 1)
+  }
+  Clock.move(30s)
+  check(attempts == 1)
+  Clock.move(59s)
+  check(attempts == 1)
+  Clock.move(1s)
+  check(attempts == 2)
+}
 test "at a moment, once" {
   in_time(1h)
   Clock.move(59m)
