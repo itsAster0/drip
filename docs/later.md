@@ -195,7 +195,6 @@ the language need the owner's yes.
 28. `"".slice(0, 1)` stops the event, and `drip check` says nothing (r). Something that takes less when there is less would help.
 29. The shade of `above` and what lies in it fade together, so a sheet can be seen through on its way out.
 30. `gap` of a `pager` makes each page smaller on both sides, also without `peek`.
-31. In a `scroll` that goes across, `arranged` is asked with `room` nil first, and an answer as wide as the phone counts.
 32. A part placed beyond the size of its `arranged` makes the page around it higher.
 33. `on where.past(place)` says nothing when the scroll is already past a place that moved.
 35. What an `on open` waits for ends without a word when its view goes away.
