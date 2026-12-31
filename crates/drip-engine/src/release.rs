@@ -24,8 +24,8 @@ pub use download::{
 };
 pub use list::{
     AirAsset, Feature, Field, File, Key, Kind, List, Look, MAX_AIR_ASSET_PIXELS,
-    MAX_AIR_ASSET_SIDE, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_NOTE_CHARS, Shape, Type, Weight,
-    is_air_asset_path,
+    MAX_AIR_ASSET_SIDE, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_NOTE_CHARS, Shape, Type, WayBack,
+    Weight, is_air_asset_path,
 };
 pub use rule::{
     Fact, Facts, MAX_RULE, NEXT_HEAD, Rule, VersionRange, decode_next, encode_next, is_channel,
@@ -76,6 +76,10 @@ pub enum Error {
     Key,
     /// It's for builds with this short name.
     OtherBuild(String),
+    /// It's the way back from a release that isn't on this phone.
+    NotFrom(u64),
+    /// It belongs to a preview that this phone hasn't joined, or the server of a preview gave something else.
+    OtherPreview(Option<String>),
     /// It was undone here: its first screen never came, or it kept crashing.
     Failed,
     /// The phone has it already.
@@ -111,6 +115,16 @@ impl fmt::Display for Error {
             }
             Error::Key => write!(f, "the key of this release doesn't count here"),
             Error::OtherBuild(name) => write!(f, "this release is for the builds {name}"),
+            Error::NotFrom(number) => {
+                write!(
+                    f,
+                    "this is the way back from release {number}, which isn't here"
+                )
+            }
+            Error::OtherPreview(Some(name)) => {
+                write!(f, "this release is only for the preview {name}")
+            }
+            Error::OtherPreview(None) => write!(f, "this release isn't for this preview"),
             Error::Failed => write!(f, "this release was tried here and didn't work"),
             Error::Here => write!(f, "this release is here already"),
             Error::Lacks(lacks) => {
@@ -223,3 +237,5 @@ fn can_run(inside: &List, release: &List) -> Result<(), Error> {
 
 #[cfg(test)]
 mod patch_tests;
+#[cfg(test)]
+mod way_back_tests;

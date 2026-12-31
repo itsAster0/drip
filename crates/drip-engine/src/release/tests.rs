@@ -143,7 +143,7 @@ pub fn key(turn: u32) -> Key {
     }
 }
 
-const SECOND: &[u8] = b"second";
+pub const SECOND: &[u8] = b"second";
 
 /// Stands for ECDSA.
 fn sign(key: &[u8], list: &[u8]) -> Vec<u8> {
@@ -199,13 +199,13 @@ fn try_start(disk: &Pretend, inside: List) -> Result<Start, Error> {
 }
 
 /// For a job.
-fn start_unseen(disk: &Pretend) -> Start {
+pub fn start_unseen(disk: &Pretend) -> Start {
     let disk = Box::new(disk.clone());
     Releases::start_on(disk, sample(), SECOND.into(), verify(), false).unwrap()
 }
 
 /// Offers it, gives every file that is missing and finishes. Says how many files were missing.
-fn download(releases: &mut Releases, release: &Release) -> Result<usize, Error> {
+pub fn download(releases: &mut Releases, release: &Release) -> Result<usize, Error> {
     download_signed(releases, release, &signed(&release.list))
 }
 
@@ -224,7 +224,7 @@ fn download_signed(
 }
 
 /// A start that shows its first screen and ends well.
-fn run(disk: &Pretend) -> (Releases, Option<Release>) {
+pub fn run(disk: &Pretend) -> (Releases, Option<Release>) {
     let (mut releases, running) = start(disk, sample());
     releases.shown().unwrap();
     releases.went_well().unwrap();
@@ -1550,8 +1550,8 @@ fn duplicate_enum_cases_and_malformed_state_are_refused() {
     let state = State::new(key(0));
     let mut bad_flag = state.encode();
     let body_len = bad_flag.len() - 32;
-    // The four optional `Id`s sit right at the end of the body when `failed` is empty (4 * 73 bytes).
-    bad_flag[body_len - 4 * 73] = 2;
+    // The four optional `Id`s (4 * 73 bytes) come before the count of `failed`, when no release was bad.
+    bad_flag[body_len - 1 - 4 * 73] = 2;
     let sum = sha256(&bad_flag[..body_len]);
     bad_flag[body_len..].copy_from_slice(&sum.0);
     assert_eq!(State::decode(&bad_flag), None);

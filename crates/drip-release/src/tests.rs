@@ -10,6 +10,9 @@ use drip_fuzz::Rng;
 
 use super::*;
 
+#[path = "way_back_tests.rs"]
+mod way_back_tests;
+
 /// A folder that goes away at the end.
 struct Folder(PathBuf);
 
@@ -1286,10 +1289,11 @@ fn a_slip_is_read_in_one_way_only() {
             },
         ],
         build: Some((42, name(6), name(7))),
+        ways_back: vec![(name(8), name(9))],
     };
     let text = slip.encode();
     assert_eq!(Slip::decode(text.as_bytes()), Some(slip.clone()));
-    assert_eq!(slip.papers().len(), 5);
+    assert_eq!(slip.papers().len(), 6);
     for (from, to) in [
         ("number 9", "number 09"),
         ("number 9", "number +9"),
@@ -1677,6 +1681,7 @@ fn history_and_slip_back_to_app() {
             went: Went::Air(name(3)),
         }],
         build: None,
+        ways_back: vec![],
     };
     let text = slip.encode();
     assert!(text.contains("back to app\n"), "{text}");
@@ -1711,6 +1716,7 @@ fn history_and_slip_back_to_app() {
             went: Went::Inside,
         }],
         build: Some((1, build_name, native_name)),
+        ways_back: vec![],
     };
     let signed_slip1 = sign(b"first", slip1.encode().as_bytes());
     let slips = BTreeMap::from([(1, (sha256(&signed_slip1), slip1))]);
@@ -1719,6 +1725,7 @@ fn history_and_slip_back_to_app() {
         key: &k0,
         second: b"second",
         slips: &slips,
+        taken_back: &BTreeSet::new(),
     };
 
     let mut to_app_list = build_list.clone();
@@ -1763,6 +1770,7 @@ fn history_and_slip_back_to_app() {
             went: Went::Air(to_app_signed_name),
         }],
         build: None,
+        ways_back: vec![],
     };
     let took = take(
         &known,
@@ -2096,6 +2104,7 @@ fn preview_slip_roundtrips_and_refuses_bad_slugs_or_back_to() {
             went: Went::Air(name(3)),
         }],
         build: None,
+        ways_back: vec![],
     };
     let text = slip.encode();
     assert!(text.contains("preview login-fix\n"), "{text}");
@@ -2209,6 +2218,7 @@ fn plan_preview_stops_on_new_changed_or_gone_saved_values() {
             std::slice::from_ref(&r1),
             &hist,
             &src,
+            "login-fix",
             NOW,
             &About::default(),
             |_, _| {
@@ -3146,6 +3156,7 @@ fn refresh_reuses_exact_hashes_updates_date_keeps_to_app_and_skips_in_history() 
             went: Went::Air(name(3)),
         }],
         build: None,
+        ways_back: vec![],
     };
     let text = slip.encode();
     assert!(text.contains("refresh of 2\n"), "{text}");

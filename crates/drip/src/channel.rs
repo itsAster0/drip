@@ -127,6 +127,13 @@ fn channel(asked: &cli::Channel) -> Result<String> {
         }
     } else if asked.stop {
         Change::Stop(name.clone())
+    } else if asked.revert {
+        Change::Revert {
+            channel: name.clone(),
+            release: state.can_take_back(name).map_err(one)?,
+        }
+    } else if let Some(on) = &asked.revert_bad {
+        Change::RevertBad(name.clone(), on == "on")
     } else if let Some(when) = &asked.stop_bad {
         Change::Guard(name.clone(), read_guard(when).map_err(one)?)
     } else if asked.cancel {

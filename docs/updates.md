@@ -278,7 +278,7 @@ giving a key to the server.
 
 ### What is there today
 
-- `crates/drip-engine/src/release/list.rs:41-70`: `List` has no `to_app` or `revert_from` fields; `files` always lists module files.
+- `crates/drip-engine/src/release/list.rs:41-70`: `List` has no `to_app` or `way_back` fields; `files` always lists module files.
 - `crates/drip-engine/src/release.rs:170-210`: `accept()` checks `key`, `can_run`, `made_for`, `saved_changes`. `can_run()` rejects
   `release.number <= inside.number`.
 - `crates/drip-engine/src/release/store.rs:276-284, 405-470`: `load()` always reads `list.files` from disk; `is_newer()` rejects `id.number < has`.
@@ -290,98 +290,86 @@ giving a key to the server.
 
 ### Exact bytes, fields and commands
 
-- **`List` additions** (`crates/drip-engine/src/release/list.rs`, `DREL` v4):
-  - Append two fields right after `notes` (before `exports`):
-    - `to_app: u8` (`0` = normal module files, `1` = run the module inside the APK; `List::decode` enforces `to_app == 1 => files.is_empty()` and
-      `gone.is_empty()`).
-    - `revert_from: u64` (`0` = normal forward release; `N > 0` = pre-signed single-purpose revert valid **only** when the phone is running, trying,
-      or has ready release `N`).
-  - `List::decode` enforces: if `revert_from != 0`, then `number == revert_from`, `important_at == 0`, `urgent_at == 0`, and `gone.is_empty()`.
-  - Size of a `--to-app` list: header + app + key + `saved` types of `inside` (~250–700 bytes, under 1 KB).
+- **`List` additions** (`crates/drip-engine/src/release/list.rs`), in two steps:
+  - `to_app: u8` (`DREL` v4): `0` = module files, `1` = run the module inside the APK. `List::decode` enforces that `files` and `gone` are empty then.
+  - `way_back {from: u64, to: u64}` and `preview` (`DREL` v6), at the end. `from` is the release that is taken back and equals `number`. `to` is the
+    release whose code runs then, or 0 for the app's own, and only then `to_app` is set. Weights and notes are empty.
+  - Size of such a list: header + app + key + `saved` types (~250–700 bytes, under 1 KB).
 - **Commands:**
   - `drip rollback app.drip AndroidManifest.xml --to-app [--send] [--yes] [--try] [--note ..]`:
-    - Builds one `to_app = true, revert_from = 0, number = last + 1` list per active build group using that build's `inside` list.
+    - Builds one `to_app = true, number = last + 1` list per active build group using that build's `inside` list.
     - Runs `unread()` (`back.rs:337`) and `told()` (`back.rs:358`) comparing `inside` against every release since `inside.number`, prints all
       saved-value warnings, stops if any saved value became unreadable, and strips only fields-dropped-without-default names from `list.saved` (exact
       same rule as `back.rs:258`).
     - Records `back to app` in both `sent/<n>.about` and `Slip` (via `BackTo::App`, never using `0`).
   - `drip release app.drip AndroidManifest.xml --send [--revert-to-app | --no-revert]`:
-    - By default with `--send` ([decided](#for-the-owner)), for each `Way::Air` group at release `N`, signs a second list `R_N`
-      with `number = N`, `revert_from = N`, `made_for = short_name`, `key = current`, and either the code of `N-1` (what that build ran before `N`,
-      checked with `back::unread`) or `to_app = true` (if no previous OTA release exists or `--revert-to-app` is passed).
-    - `Slip` gains optional lines `revert <list-sha> <signed-sha>` (one per build group). `drip_release::take()` checks: signed by `Signer::First`,
-      `list.revert_from == slip.number`, `list.number == slip.number`, `list.made_for` matches an `air` group of the same slip, `list.files` are
-      either empty (`to_app = true`) or already present on the server (`N-1`'s modules), and `saved_changes` passes against release `N`.
-  - When the code to go back to can't read what `N` saves, no `R_N` is signed. The release goes out all the same, and `drip release` says that this
-    one
-    can't be taken back by a server, and why.
+    - For each `Way::Air` group at release `N` it signs a second list `R_N` by default ([decided](#for-the-owner)). `drip-release/src/way_back.rs`
+      makes it as `drip rollback` would right after `N`, so it has the same rules for saved values. It leads to the good release before `N` for these
+      builds that wasn't taken back, or else to the app.
+    - `Slip` has a line `way_back <list-sha> <signed-sha>` for each. `drip_release::take()` checks the key (`Signer::First`), the release, the app, the
+      builds, the preview, the files (only what older releases have), the saved values, and that it leads to a release which wasn't taken back.
+  - When the code to go back to can't read what `N` saves, no `R_N` is signed. The release goes out all the same, and `drip release` says that a
+    server can't take this one back, and why.
 - **Server activation (`drip-server`):**
-  - `Landed` stores `revert: Vec<Air>` (the pre-signed revert papers, never a key).
-  - New `Change::Revert { channel: String, release: u64 }` (from dashboard button "Bring back phones on release N", `drip channel <ch> --revert`, or
-    from `Change::Bad` when the channel has `--stop-bad` with `--revert-bad` enabled).
-  - When `Revert` is active for release `N`: `.list` stays at `channel.at()` (release `N-1`), and `.next` serves `R_N` with `share = 100`, empty rule.
-    Phones on `<= N-1` ignore `R_N` and read `.list`; phones on `N` match `revert_from == N` and take `R_N` at once. Once release `N+1` lands,
-    `Revert` clears automatically.
-  - Note: if a phone couldn't write `.chance`, `Download::new` still fetches `.next` whenever `running.number > inside.number` (so a phone on `N` can
-    receive `R_N` even without `.chance`, only skipping partial-share draws).
+  - `Landed` stores `ways_back`: the signed papers and where each leads, never a key.
+  - `Change::Revert { channel, release }` comes from the dashboard's button "Bring back phones on release N" or `drip channel <ch> --revert`.
+    `Change::Bad` does the same when `--revert-bad` is on.
+  - After it, `.list` leaves `N` out, and `.next` serves `R_N` with a share of 100 and no rule, for each build and key by itself: where a newer
+    release is on its way, that one has the place, and where `.list` has a newer one, `R_N` isn't needed.
+  - No channel can give `N` to more phones, and no way back that leads to `N` is used.
+  - A phone that couldn't write `.chance` still asks for `.next` when it has any release, because `R_N` isn't about chance.
+  - A preview that ended serves its `R_N` for 7 days. `.list` answers `410` at once. The phone takes `R_N` first and leaves the preview after that.
 
 ### Order of checks on the phone, and power loss
 
 1. `open()` verifies ECDSA signature before reading any list bytes.
-2. **Revert guard (before `accept`):** if `list.revert_from != 0`:
+2. `list.preview` has to be the preview whose channel gave it. Otherwise `Error::OtherPreview`.
+3. **For a way back:**
    - Must be `Signer::First` (never `Signer::Second`).
-   - Must match `running.number == revert_from`, or `state.next` / `state.tried` has `number == revert_from`.
-   - Must NOT already be `Error::Here` or `Error::Failed`.
-   - If the phone is not on `revert_from`, return `Error::NotTarget` (treated as skip in `.next`, falls through to `.list`).
-3. `accept()` verifies `list.key == state.key`, `list.app == inside.app`, `list.made_for == inside.short_name()`, `lacks(inside, list)` empty, and
+   - One of `state.good`, `state.tried` and `state.next` must have the number `from`, other code than `R_N` and than the app's own, and be no way
+     back itself. Otherwise `Error::NotFrom`, and the phone goes on to `.list`.
+4. `accept()` verifies `list.key == state.key`, `list.app == inside.app`, `list.made_for == inside.short_name()`, `lacks(inside, list)` empty, and
    `saved_changes(running, list)` empty (runs for BOTH `--to-app` and `R_N`!).
-4. If `list.to_app`: `Download` downloads 0 files -> `Releases::finish()`. If `R_N` points to `N-1`'s module, `Releases::take` checks disk first
+5. If `list.to_app`: `Download` downloads 0 files -> `Releases::finish()`. If `R_N` points to `N-1`'s module, `Releases::take` checks disk first
    (often `before` already holds `N-1`'s module -> 0 bytes downloaded!).
-5. At `Releases::finish()` for `R_N`: writes `<R_N>.list`, sets `state.next = Some(R_N)`, adds the reverted `N`'s `Id` to `state.failed` (so the
-   server can never re-offer `N`), keeps `state.least >= N`, syncs `state`.
-6. At next `Releases::start`: `load(id)` sees `list.to_app == true` and returns `inside`'s module bytes (checked against `inside.list` at startup,
-   `updates.rs:102`) paired with `list` (so `running.number == list.number`, keeping `state.least` high).
-7. **Power loss:**
-   - Before `state` sync in `finish()`: phone still runs `N`; next look fetches `R_N` again.
-   - After `state` sync, before `shown()`: `R_N` is tried up to 2 times like any release; `saved.hold()` stays active until `shown()`. If `R_N`
-     itself fails twice, phone falls back to `before` or `inside`.
+6. At `Releases::finish()` for `R_N`: writes the list, sets `state.next`, and puts the `Id` of `N` into `state.taken_back` (`DRST` v4), apart from
+   `failed`, because nothing went wrong with it on this phone. `state` is synced.
+7. The next `Releases::start` runs the older code. The phone calls itself by the number of the release whose code it is (`Releases::called`), so bugs and
+   counts belong to that one.
+8. **Power loss:**
+   - Before the `state` sync in `finish()`: the phone still runs `N`, and the next look fetches `R_N` again.
+   - After it, before `shown()`: `R_N` is tried up to 2 times like any release. `saved.hold()` stays active until `shown()`. If `R_N` itself fails, the
+     phone goes on to what came before `N`, or to the app's own code, and never to `N`.
 
 ### Who could attack, and which check stops it
 
-- **Compromised server replays `R_10` against a phone on release 11 (or 50) to downgrade it:** stopped by TWO checks: `running.number (11) !=
-  revert_from (10)` AND `list.number (10) < state.least (11)`.
-- **Compromised server serves `R_10` to a phone on release 9:** stopped by `running.number (9) != revert_from (10)`; phone skips `.next` and uses
-  `.list`.
+- **Compromised server replays `R_10` against a phone on release 11 (or 50) to downgrade it:** the phone has no release 10 to go
+  back from (`Error::NotFrom`).
+- **Compromised server serves `R_10` to a phone on release 9:** the same check. The phone uses `.list`.
 - **Compromised server serves `R_10` of another app or another build `short_name`:** stopped by `app`, `made_for` and `key` checks in `accept()`.
-- **Compromised server tampers with `to_app` or `revert_from` bits or swaps `R_10` with an older release 2:** stopped by ECDSA signature over the
+- **Compromised server tampers with `to_app` or `way_back` bits or swaps `R_10` with an older release 2:** stopped by ECDSA signature over the
   entire `DREL` bytes.
 - **Compromised server activates `R_10` while release 10 is actually healthy:** a server holding `R_10` *can* move phones on 10 back to 9 (that is the
   delegated capability). It cannot inject code, cannot go further back than 9 (or `inside`), and cannot stop release 11 once shipped.
 - **Stranger sends forged `POST /<app>/counts` to trigger `--stop-bad` + auto-revert:** if `--stop-bad` activates `R_10` automatically, an
-  unauthenticated flood of 5 fake phone IDs forces phones on 10 back to 9 and puts 10 in `state.failed` (blocking resume of 10!). Mitigation: keep
-  auto-revert opt-in (`--revert-bad` separate from `--stop-bad`), or require a human click on the dashboard.
+  unauthenticated flood of 5 fake phone IDs forces phones on 10 back to 9 for good. So `--revert-bad` is a switch of its own, off at first, and
+  the usual way is a person with a login.
 
 ### What is replaced, and `model/` impact
 
-- `DREL` v4 adds `to_app` (and `revert_from` when pre-signed revert lands) before `exports`. Large pictures (item 8) made it v5, so that an app that knows no pictures says clearly that it needs a newer one.
+- `DREL` v4 adds `to_app` at the end. Large pictures (item 8) made it v5, and the way back with the name of a preview v6. Each time an app that doesn't know it says clearly that it needs a newer one.
 - `model/` and `drip-code`: **untouched** (the inside module was already checked and is unchanged).
 
 ### Tests
 
-- `crates/drip-engine/src/release/tests.rs`:
-  - `to_app_list_runs_inside_module_with_zero_downloads_and_advances_least`
-  - `to_app_list_still_checks_saved_types`
-  - `to_app_list_with_files_is_refused` (hostile)
-  - `presigned_revert_moves_phone_from_n_to_n_minus_1_and_marks_n_failed`
-  - `presigned_revert_for_n_is_refused_on_n_plus_1_and_n_minus_1` (hostile)
-  - `presigned_revert_with_second_key_is_refused` (hostile)
-- `crates/drip-release/src/tests.rs`:
-  - `rollback_to_app_warns_about_saved_changes_and_stays_under_1kb`
-  - `slip_rejects_revert_targeting_wrong_release_or_build` (hostile)
-- `crates/drip-server/src/tests.rs`:
-  - `dashboard_and_stop_bad_activate_presigned_revert_without_key`
-- `android/test/UpdateTests.kt`:
-  - `updates: rollback to app runs apk module without file download`
+- `crates/drip-engine/src/release/{tests,way_back_tests}.rs`: the phone takes a way back only from its release and only once, power loss at every step, the
+  second key, other builds, other previews, and what runs when the old code fails.
+- `crates/drip-release/src/way_back_tests.rs`: where each way leads, when there is none and why, and that a phone would take it.
+- `crates/drip-server/src/tests/way_back.rs`: a release on its way, paused and for all, other channels, `--revert-bad`, previews, `prune`, hostile slips, and a stop of
+  the program at every step.
+- `crates/drip/tests/server.rs`: `drip release --send` and `drip channel --revert` from end to end.
+- `android/test/UpdateTests.kt`: `updates: a release is taken back by the server without a key`, `updates: a way back to the app needs no module` and
+  `updates: a preview that ended brings its phones back`.
 
 ### Cost and dependencies
 
@@ -392,10 +380,8 @@ giving a key to the server.
 
 ### Doubts
 
-- **Auto-revert driven by unauthenticated `counts`:** `docs/counts.md:158` explicitly relies on `--stop-bad` being harmless under forged counts
-  ("only pauses rollout"). Letting `--stop-bad` publish `R_10` automatically breaks that guarantee: 5 forged requests could permanently fail release
-  10 on every phone that received it. Recommendation: `--stop-bad` pauses only; add explicit `--revert-bad` (off by default) and a dashboard button
-  "Bring back phones on release N" behind login + confirmation.
+- **Taking back on unauthenticated `counts`:** a few hundred forged requests could make release 10 fail for good on every phone that has it. So `--stop-bad` only
+  pauses, `--revert-bad` is off by default, and the button needs a login and a yes.
 - **Touches of a key on a stick (item 4):** one more signature for each build at every release. `--no-revert` leaves it out.
 
 ---
@@ -1074,14 +1060,10 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 
 - [x] 1. Crashes told apart, and a rollback after the first 10 seconds
 - [x] 2. Packed files that lie ready, and an answer that nothing changed
-- [ ] 3. Back to the version in the app, and a way back signed in advance
-  - Done: `to_app` in `DREL` v4, phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, `--inside` tracking in `release/builds/<n>.inside`, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
-  - Still to build, after item 6: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
+- [x] 3. Back to the version in the app, and a way back signed in advance
 - [x] 4. Signing outside, a passphrase on keys, and `--refresh`
 - [x] 5. Small module patches
-- [ ] 6. Previews that end, and groups
-  - Done: `preview <slug>` in signed slips and `.about` with isolation from `History::good`, `runs()`, `plan`, `back`, `back_to_app`, `--diff`, `--inside`, rollbacks and other channels; `preview/<slug>` channels (`--ttl` 1h to 90d, max 50 active, `410 Gone` on expiry, `prune` of ended previews), `drip preview` with saved-value guard (`--allow-saved`), landing page (`/<app>/preview/<slug>`, `<app-id>://preview/<slug>`), plain-Rust Version 1–6 QR encoder, dashboard preview management (end/extend), `Updates.join("preview/..")` with `410 Gone` return to `main`, and local `Updates.group()` / `Updates.set_group(..)` with `--for "group .."`; unit, integration and emulator tests, and docs.
-  - Comes with the second half of item 3: a pre-signed revert (`R_N`), served for 7 days after a preview ends.
+- [x] 6. Previews that end, and groups
 - [x] 7. `prune`, `--diff`, and phones for each release
 - [x] 8. Pictures that come when they are needed
 
@@ -1094,8 +1076,8 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
   away a good release.
 - **`Updates.set_group(..)` and `Updates.group()`**, as `join` and `channel`.
 - **`release/air_assets`** is a file, as `release/gone` is. No new syntax.
-- **A preview can't change saved values** unless `--allow-saved` says so. After a preview ends, phones leave it on `410 Gone` and keep its code
-  until their own channel has a higher number; a pre-signed revert, served for 7 days, comes with the second half of item 3.
+- **A preview can't change saved values** unless `--allow-saved` says so. After a preview ends, phones go back with
+  the way back that was signed with it, for 7 days. Later ones leave it on `410 Gone` and keep its code until their own channel has a higher number.
 - **Patches passed the 60% median test** on real changes of `samples/weather`. Keep each packed patch up to 70% of its packed target.
 
 ## For the owner

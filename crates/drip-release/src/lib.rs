@@ -15,6 +15,7 @@ mod sign;
 mod slip;
 #[cfg(test)]
 mod tests;
+mod way_back;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -33,9 +34,11 @@ pub use prompt::{MIN_PASSPHRASE, Secret};
 pub use refresh::{Refresh, refresh};
 pub use sign::{Keys, ProtectStep, is_encrypted, verify};
 pub use slip::{
-    Air, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, permission, signed_by, take,
-    went_by_air,
+    Air, AirBack, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, permission,
+    signed_by, take, unsigned, went_by_air,
 };
+
+pub use way_back::{Leads, WaysBack, said as said_ways_back, sign_ways_back, ways_back};
 
 /// What an app build brings from the store.
 #[derive(Clone, Debug)]
@@ -368,6 +371,7 @@ pub fn plan_preview(
     past: &[List],
     history: &History,
     in_source: &List,
+    slug: &str,
     made_at: u64,
     about: &About,
     mut make: impl FnMut(&List, &str) -> Result<Made, String>,
@@ -408,6 +412,7 @@ pub fn plan_preview(
         let lack_notes = std::mem::take(&mut made.lack_notes);
         let list = List {
             made_for: same[0].app.list.short_name(),
+            preview: Some(slug.into()),
             ..next.clone()
         };
         let release = Release::new(made, list)?;
@@ -864,7 +869,7 @@ pub fn gone<'a>(
 
 /// The same scripts, signed with the same key. What a build can do isn't compared, because its list says more than its
 /// scripts use.
-fn same_content(a: &List, b: &List) -> bool {
+pub fn same_content(a: &List, b: &List) -> bool {
     a.to_app == b.to_app
         && a.files == b.files
         && a.air_assets == b.air_assets

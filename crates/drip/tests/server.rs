@@ -443,7 +443,7 @@ fn channels_from_the_command_line() {
     assert_eq!(
         text,
         "Now `main` has release 4, version 1.3 for all phones\nAfter this `main` has release 3, version 1.2 for all phones\n  \
-         Phones that have release 4 already keep it, because they never take an older one. `drip rollback .. --send` repairs those\nDone\n"
+         Phones that have release 4 already keep it, because they never take an older one. Taking the release back (`--revert`) repairs those\nDone\n"
     );
     assert_eq!(seen("main"), (Some(3), None));
     let text = plain(&ann.good("channel app.drip"), &place);
@@ -1498,7 +1498,7 @@ fn preview_end_to_end_isolation_saved_guard_group_rule_and_sync() {
         "{out}"
     );
     assert!(
-        out.contains("keep release 2 until their own channel has a higher number"),
+        out.contains("on their next look and go back to what they had before it"),
         "{out}"
     );
     assert_eq!(
@@ -2172,4 +2172,121 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
     ]);
     assert!(!ok, "{out}");
     assert!(out.contains("back to the app already"), "{out}");
+}
+
+/// The server takes a release back without a key, and everybody hears what that means before it happens.
+#[test]
+fn the_server_takes_back_a_release_that_was_sent_with_a_way_back() {
+    let place = Place::new("way-back");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    assert!(
+        ann.bad("channel app.drip main --revert --yes")
+            .contains("phones have it from the store")
+    );
+    ann.write("app.drip", &script(2));
+    let text = ann.good(SEND);
+    let says = "It also signs the way back from release 2 to the release inside the app. The server can use that without a key (`--no-revert` leaves it out)\n";
+    assert!(text.contains(says), "{text}");
+
+    // Without a server there is nobody who could use one.
+    ann.write("app.drip", &script(3));
+    let text = ann.bad("release app.drip AndroidManifest.xml --no-revert");
+    assert!(text.contains("--send"), "{text}");
+    let text = ann.good("release app.drip AndroidManifest.xml --try");
+    assert!(!text.contains("way back"), "{text}");
+    let text = ann.good(&format!("{SEND} --revert-to-app --try"));
+    assert!(
+        text.contains("from release 3 to the release inside the app"),
+        "{text}"
+    );
+    let text = ann.good(SEND);
+    assert!(
+        text.contains("from release 3 to release 2, version 1.1"),
+        "{text}"
+    );
+    let ways = |project: &Project| -> Vec<String> {
+        let all = files(&project.0.join("release/sent")).into_keys();
+        all.filter(|it| it.ends_with(".back")).collect()
+    };
+    assert_eq!(ways(&ann).len(), 2);
+
+    // Ben gets those too, so he can give the server what it lost.
+    let ben = ann.copy("Ben");
+    std::fs::remove_dir_all(ben.0.join("release/sent")).unwrap();
+    std::fs::remove_dir_all(ben.0.join("release/builds")).unwrap();
+    ben.good(SYNC);
+    assert_eq!(ways(&ben), ways(&ann));
+    let papers = Folder::new(&place.folder.join("home/store")).unwrap();
+    for name in ways(&ben) {
+        let bytes = ben.read(&format!("release/sent/{name}"));
+        let name = drip_engine::release::sha256(&bytes);
+        papers.remove(&format!("apps/{APP}/papers/{name}")).unwrap();
+    }
+    let text = ben.good(SYNC);
+    assert!(
+        text.contains("had lost 2 files, and has them again"),
+        "{text}"
+    );
+
+    // Nothing happens without a yes.
+    let text = ann.bad("channel app.drip main --revert");
+    for part in [
+        "Now `main` has release 3, version 1.2 for all phones\n",
+        "After this `main` has release 2, version 1.1 for all phones\n    phones that have release 3 go back to the code before it\n",
+        "Nobody gets release 3 any more",
+        "nobody is here to say yes",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(place.phones(&ann, "main", "list"), Some(3));
+    ann.good("channel app.drip main --revert --yes");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), Some(3));
+    let text = ann.bad("channel app.drip main 1.2 --yes");
+    assert!(text.contains("Release 3 was taken back"), "{text}");
+    let text = ann.bad("release app.drip AndroidManifest.xml --refresh --send --yes");
+    assert!(text.contains("was taken back"), "{text}");
+
+    // A repair leads back to what came before the bad one, and the same code again gets a warning.
+    ann.write("app.drip", &script(4));
+    let text = ann.good(&format!("{SEND} --no-revert"));
+    assert!(!text.contains("way back"), "{text}");
+    assert_eq!(place.phones(&ann, "main", "next"), None);
+    let text = ann.bad("channel app.drip main --revert --yes");
+    assert!(text.contains("no way back was signed with it"), "{text}");
+    ann.write("app.drip", &script(3));
+    let text = ann.good(SEND);
+    assert!(
+        text.contains("this is the code of release 3, which was taken back"),
+        "{text}"
+    );
+
+    // Release 5 has the code of the one that was taken back, so the next way back leads past release 3 to release 2.
+    ann.good("channel app.drip main --revert --yes");
+    ann.write("app.drip", &script(6));
+    let text = ann.good(SEND);
+    assert!(
+        text.contains("from release 6 to release 4, version 1.3"),
+        "{text}"
+    );
+    ann.good("channel app.drip main --revert --yes");
+    // Whoever goes back now makes that a release for everybody.
+    let text = ann.good("rollback app.drip AndroidManifest.xml --try --send");
+    assert!(
+        text.contains("brings back release 4, version 1.3"),
+        "{text}"
+    );
+
+    // Going back by itself needs somebody to turn it on.
+    let text = ann.bad("channel app.drip main --revert-bad on --yes");
+    assert!(text.contains("`--stop-bad on`"), "{text}");
+    ann.good("channel app.drip main --stop-bad on --yes");
+    let text = ann.good("channel app.drip main --revert-bad on --yes");
+    assert!(text.contains("Anybody can send wrong counts"), "{text}");
+    let text = ann.good("channel app.drip main");
+    assert!(
+        text.contains("Phones that have it go back by themselves"),
+        "{text}"
+    );
 }

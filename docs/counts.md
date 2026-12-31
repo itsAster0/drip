@@ -136,6 +136,8 @@ and a warning changes no release.
 The server can stop a release on its way when too many of its starts are bad. [The release server](server.md#stopping-a-bad-release-by-itself) has the
 rule and how to turn it on. It's off at first. It counts `bad` starts, `late_crashes` and undone releases, never `cut` or memory.
 
+A phone that [went back](server.md#taking-a-release-back) counts for the release whose code it runs, not for the one that was taken back. That isn't an undone release either, because nothing failed on the phone.
+
 ## False messages
 
 An app holds no secret, so any stranger can send forged `POST /<app>/counts` messages.
@@ -144,6 +146,7 @@ An app holds no secret, so any stranger can send forged `POST /<app>/counts` mes
 |---|---|---|
 | Inflate starts, users, bugs or crashes on the charts | Ship, alter or roll back code (releases are signed) | Known apps/releases only; 4 KB cap; bounded per-id table (last 100,000 app, day and id combinations, 50 starts and 16 bugs each) |
 | Stop a release on its way with forged ids, where somebody turned that on | Stop a release that all phones get, or hide the stop | Whoever sees it in the log lets the release go on, and then it isn't stopped again |
+| Have a good release taken back for good, where somebody turned on `--revert-bad` as well | Choose the code that runs then | It's off at first, and `drip` warns when it's turned on. Make the release again with a small change |
 | Fill the 64-bug list if sent before real bugs | Exhaust disk/memory, inject HTML/shell, or read data | Fixed 4 KB HLL, retention limit, strict bug regex, top-64 eviction, login required to read |
 
 There is room for 1,024 active groups per server, 256 groups and 256 undone releases per app
@@ -162,7 +165,7 @@ Cycling ids can evict old limits. With `phones: .Off` nobody knows how many phon
 | Ride in `onSync`; also send on `onFailed` when nothing to go back to | Reuses update wake/TLS, zero startup cost, and still reports broken releases with no screen |
 | Keystore HMAC-SHA256 + device-bound salt, monthly default | Non-exportable, no hardware/ad ids, deleted on opt-out, accurate DAU/MAU without long-term tracking |
 | Immutable `snap-<k>` compaction via `create_new` | Lock-free on S3 and multi-server with zero double-counting or reader races |
-| Stopping by itself only ends what is on its way, and never goes back | Forged messages cost no more than a pause that a person sees and ends |
+| Stopping by itself only ends what is on its way. Taking back is another switch, `--revert-bad` | Forged messages cost no more than a pause that a person sees and ends, unless somebody wants more |
 | The ids of phones with a bad start are kept as those of all phones are | One phone that can't start the app says so again and again, and must not stop a release |
 
 ## Measurements

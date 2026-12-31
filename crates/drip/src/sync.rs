@@ -2,11 +2,11 @@
 
 use crate::cli;
 use crate::native::files_in;
-use crate::release::{Kept, Result, at, folder_of, one, read, say, write};
+use crate::release::{Kept, Result, at, back_in, folder_of, one, read, say, write};
 use crate::send::{described, differences, settle, two_made_it};
 use crate::server::Server;
 use drip_engine::release::{List, Name, file_path, packed_file_path, sha256};
-use drip_release::{Keys, Manifest, SignerConfig, Slip, Went};
+use drip_release::{Keys, Manifest, SignerConfig, Slip, Went, unsigned};
 use drip_server::{Part, State};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -168,6 +168,17 @@ fn bring(
         let list = server.get(Part::Paper(list))?;
         whole(&builds.join(format!("{number}.list")), &list)?;
     }
+    for &(_, signed) in &slip.ways_back {
+        let bytes = server.get(Part::Paper(signed))?;
+        let list = unsigned(&bytes).and_then(|it| List::decode(it).ok());
+        let list = list.ok_or_else(|| {
+            one(format!(
+                "The way back from release {} is damaged",
+                slip.number
+            ))
+        })?;
+        whole(&back_in(release, &list), &bytes)?;
+    }
     let sent = release.join("sent");
     let mut about = format!("version {}\n", slip.version);
     if let Some(back) = slip.back_to {
@@ -280,6 +291,13 @@ fn live_files(state: &State, kept: &Kept) -> Result<BTreeSet<Name>> {
         if live_lists.contains(&sha256(&kept.sent_bytes(list)?)) {
             files.extend(list.files.iter().map(|it| it.name));
             files.extend(list.air_assets.values().map(|it| it.name));
+        }
+        if let Some(back) = kept.way_back(list)?
+            && live_papers.contains(&sha256(&back))
+            && let Some(back) = unsigned(&back).and_then(|it| List::decode(it).ok())
+        {
+            files.extend(back.files.iter().map(|it| it.name));
+            files.extend(back.air_assets.values().map(|it| it.name));
         }
     }
     Ok(files)

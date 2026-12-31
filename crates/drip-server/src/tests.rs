@@ -7,6 +7,7 @@ mod dashboard;
 mod patches;
 mod prune;
 mod switches;
+mod way_back;
 
 use super::*;
 use crate::keeper::Keeper;
@@ -277,8 +278,11 @@ fn same(a: &BTreeMap<String, Vec<u8>>, b: &BTreeMap<String, Vec<u8>>, when: &str
 fn a_stop_at_any_step_loses_nothing() {
     let temp = Temp::new("every-step");
     let begin = temp.0.join("begin");
-    drop(with_releases(&begin, 3));
     let dev = quick_dev("Ann");
+    let two = with_releases(&begin, 2);
+    let three = dev.release(&state(&two), 3, 3);
+    dev.send(&two, &dev.with_way(three, 2, 2)).unwrap();
+    drop(two);
     let parcel = dev.release(&state(&keeper(&begin)), 4, 4);
     type Do<'a> = &'a dyn Fn(&Keeper) -> Result<Done, Trouble>;
     let give = |keeper: &Keeper| {
@@ -305,10 +309,23 @@ fn a_stop_at_any_step_loses_nothing() {
             })
         }
     };
-    let all: [(&str, Do); 3] = [
+    let revert = |keeper: &Keeper| {
+        let all = keeper.book(APP)?;
+        let change = Change::decode("revert main 3\n").unwrap();
+        if all.count() == 4 {
+            keeper.ask(APP, 4, &change, "owner")
+        } else {
+            Ok(Done {
+                book: all,
+                late: None,
+            })
+        }
+    };
+    let all: [(&str, Do); 4] = [
         ("send", &|keeper| dev.send(keeper, &parcel)),
         ("channel", &give),
         ("stop", &stop),
+        ("revert", &revert),
     ];
     let mut steps = 0;
     for (name, act) in all {
@@ -2550,6 +2567,7 @@ impl Developer {
             made_at: NOW,
             key: self.key.clone(),
             files: vec![file],
+            preview: Some(slug.into()),
             ..can(&self.key)
         };
         list.app = app.into();
@@ -2575,6 +2593,7 @@ impl Developer {
                 went: Went::Air(signed_name),
             }],
             build: None,
+            ways_back: vec![],
         };
         Parcel {
             parts,

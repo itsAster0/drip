@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 
 use drip_engine::release::{Key, Name, Rule, list_path, sha256};
 pub use drip_engine::release::{is_channel, is_slug, preview_slug};
-use drip_release::{Air, BackTo, Known, Sent, Slip, when};
+use drip_release::{Air, AirBack, BackTo, Known, Sent, Slip, when};
 
 use crate::guard::{Guard, read_guard};
 use crate::time::Hours;
@@ -26,6 +26,8 @@ pub const MAX_PREVIEWS: usize = 50;
 /// When `drip channel` and the dashboard warn that phones outside a rule have had nothing new.
 pub const DEFAULT_REMIND: u64 = 30 * 86_400;
 pub const MAX_REMIND: u64 = 365 * 86_400;
+/// How long the phones of a preview that ended can still go back to what they had before it.
+pub const PREVIEW_WAY_BACK: u64 = 7 * 86_400;
 /// The channel that every app has.
 pub const MAIN: &str = "main";
 
@@ -268,8 +270,15 @@ pub enum Change {
     },
     /// The channel has what it had before its newest live release.
     Stop(String),
+    /// The newest release of a channel goes away, and phones that have it go back with the list that was signed for that.
+    Revert {
+        channel: String,
+        release: u64,
+    },
     /// When a release on its way stops by itself (`None` is `off`).
     Guard(String, Option<Guard>),
+    /// Whether one that stops by itself is also taken back.
+    RevertBad(String, bool),
     /// Too many starts of the release on its way were bad: so many of so many, and that was so with the one before. The program does this itself.
     Bad {
         channel: String,
@@ -299,6 +308,8 @@ pub enum Change {
     },
     /// Ends a preview channel (automatically on expiry or early by a logged-in user).
     Expire(String),
+    /// The way back from a preview that ended goes too. The program does this itself.
+    Forget(String),
 }
 
 /// A release that was taken.
@@ -309,6 +320,8 @@ pub struct Landed {
     pub signed: Vec<u8>,
     pub key: Key,
     pub air: Vec<Air>,
+    /// What takes phones back from it.
+    pub ways_back: Vec<AirBack>,
     /// The bytes that only this release brought.
     pub room: u64,
     /// When `drip release --send` overrides the app's defaults in the same step.
@@ -352,6 +365,13 @@ impl Change {
                         air.short_name, air.from, air.to, air.signed
                     );
                 }
+                for AirBack { air, leads_to } in &it.ways_back {
+                    let _ = writeln!(
+                        out,
+                        "way_back {leads_to} {} {} {} {}",
+                        air.short_name, air.from, air.to, air.signed
+                    );
+                }
                 out
             }
             Change::Channel(name) => format!("channel {name}\n"),
@@ -387,6 +407,10 @@ impl Change {
                 format!("share {channel} {}\n", rollout.encode())
             }
             Change::Stop(channel) => format!("stop {channel}\n"),
+            Change::Revert { channel, release } => format!("revert {channel} {release}\n"),
+            Change::RevertBad(channel, on) => {
+                format!("revert_bad {channel} {}\n", if *on { "on" } else { "off" })
+            }
             Change::Guard(channel, guard) => {
                 let guard = guard.map_or_else(|| "off".into(), |it| it.to_string());
                 format!("guard {channel} {guard}\n")
@@ -426,6 +450,7 @@ impl Change {
                 format!("preview {channel} {}\n", shown_span(*ttl))
             }
             Change::Expire(channel) => format!("expire {channel}\n"),
+            Change::Forget(channel) => format!("forget {channel}\n"),
         }
     }
 
@@ -462,8 +487,8 @@ impl Change {
                     }
                     switches.push(unhex(line.strip_prefix("switches ")?)?);
                 }
-                let air = more.map(|line| {
-                    let words: Vec<&str> = line.strip_prefix("air ")?.split(' ').collect();
+                let one = |line: &str| {
+                    let words: Vec<&str> = line.split(' ').collect();
                     let [short_name, from, to, signed] = words[..] else {
                         return None;
                     };
@@ -473,12 +498,24 @@ impl Change {
                         to: to.parse().ok()?,
                         signed: Name::read(signed)?,
                     })
+                };
+                let mut air = vec![];
+                while let Some(line) = more.next_if(|it| it.starts_with("air ")) {
+                    air.push(one(line.strip_prefix("air ")?)?);
+                }
+                let ways_back = more.map(|line| {
+                    let (leads_to, line) = line.strip_prefix("way_back ")?.split_once(' ')?;
+                    Some(AirBack {
+                        air: one(line)?,
+                        leads_to: leads_to.parse().ok()?,
+                    })
                 });
                 Change::Release(Box::new(Landed {
                     signed: unhex(rest)?,
                     switches,
                     key,
-                    air: air.collect::<Option<_>>()?,
+                    air,
+                    ways_back: ways_back.collect::<Option<_>>()?,
                     room,
                     rollout,
                     preview_ttl,
@@ -523,6 +560,17 @@ impl Change {
                 }
             }
             "stop" => Change::Stop(rest.into()),
+            "revert" => {
+                let (channel, release) = two(rest)?;
+                Change::Revert {
+                    channel,
+                    release: release.parse().ok()?,
+                }
+            }
+            "revert_bad" => {
+                let (channel, on) = two(rest)?;
+                Change::RevertBad(channel, on == "on")
+            }
             "guard" => {
                 let (channel, guard) = two(rest)?;
                 Change::Guard(channel, read_guard(&guard).ok()?)
@@ -556,6 +604,10 @@ impl Change {
             "expire" => {
                 preview_slug(rest)?;
                 Change::Expire(rest.into())
+            }
+            "forget" => {
+                preview_slug(rest)?;
+                Change::Forget(rest.into())
             }
             _ => return None,
         };
@@ -628,6 +680,10 @@ pub struct Channel {
     pub behind_since: Option<u64>,
     /// When one on its way stops by itself.
     pub guard: Option<Guard>,
+    /// Whether that also brings back the phones that have it.
+    pub revert_bad: bool,
+    /// The release that phones are brought back from. They have its number, so only a higher one ends this.
+    pub back_from: Option<u64>,
     /// When this preview channel ends (UTC seconds since 1970). `None` for regular channels.
     pub expires_at: Option<u64>,
 }
@@ -662,6 +718,11 @@ impl Channel {
     /// The newest live release (never an unstarted waiting release).
     pub fn newest(&self) -> u64 {
         self.going.as_ref().map_or(self.at(), |it| it.release)
+    }
+
+    /// The newest release that some phones of it may have, also when it was stopped.
+    pub fn top(&self) -> u64 {
+        self.stopped.iter().fold(self.newest(), |a, b| a.max(*b))
     }
 
     fn give(&mut self, release: u64, shares: &Shares, rule: &Rule, hours: Option<Hours>, now: u64) {
@@ -754,9 +815,15 @@ pub struct State {
     /// By number, with the SHA-256 of the signed slip.
     pub slips: BTreeMap<u64, (Name, Slip)>,
     pub air: BTreeMap<u64, Vec<Air>>,
+    /// The lists that take phones back from each release.
+    pub ways_back: BTreeMap<u64, Vec<AirBack>>,
+    /// The releases that some channel has taken back. Phones that went back never take their code again, so they go nowhere any more.
+    pub taken_back: BTreeSet<u64>,
     pub channels: BTreeMap<String, Channel>,
     /// Preview channels (`preview/<slug>`) that ended, so `drip-server` answers `410 Gone` on `.list`.
     pub expired_previews: BTreeSet<String>,
+    /// Those of them whose phones can still go back, and until when.
+    pub ended: BTreeMap<String, u64>,
     /// Where new releases go, and how.
     pub new_to: String,
     pub new_shares: Shares,
@@ -784,6 +851,9 @@ impl State {
             slips: BTreeMap::new(),
             switches: Default::default(),
             air: BTreeMap::new(),
+            ways_back: BTreeMap::new(),
+            taken_back: BTreeSet::new(),
+            ended: BTreeMap::new(),
             channels: BTreeMap::from([(MAIN.into(), Channel::default())]),
             expired_previews: BTreeSet::new(),
             new_to: MAIN.into(),
@@ -801,6 +871,7 @@ impl State {
             key: &self.key,
             second: &self.second,
             slips: &self.slips,
+            taken_back: &self.taken_back,
         }
     }
 
@@ -813,6 +884,59 @@ impl State {
     /// The channel that is meant, or why there is none.
     pub fn see(&self, name: &str) -> Result<&Channel, String> {
         self.clone().channel(name).map(|_| &self.channels[name])
+    }
+
+    /// The release that can be taken back in a channel, or why none can.
+    pub fn can_take_back(&self, name: &str) -> Result<u64, String> {
+        let channel = self.see(name)?;
+        if preview_slug(name).is_some() {
+            return Err(format!(
+                "`{name}` is a preview, and its phones go back when it ends (`--end`)"
+            ));
+        }
+        let top = channel.top();
+        let Some((_, slip)) = self.slips.get(&top) else {
+            return Err(format!("`{name}` has no release to take back"));
+        };
+        let fix = "Fix: `drip rollback .. --send` makes a new release with the old code";
+        if channel.back_from == Some(top) {
+            return Err(format!(
+                "Release {top} was taken back in `{name}` already, and phones can't go back further by themselves\n  {fix}"
+            ));
+        }
+        if self.ways_back_from(top).next().is_some() {
+            return Ok(top);
+        }
+        let why = if self.ways_back.get(&top).is_some_and(|it| !it.is_empty()) {
+            "its way back leads to a release that was taken back too"
+        } else if slip.back_to.is_some() {
+            "it went back itself"
+        } else if self.air.get(&top).is_none_or(Vec::is_empty) {
+            "phones have it from the store"
+        } else {
+            "no way back was signed with it"
+        };
+        Err(format!(
+            "Release {top} can't be taken back, because {why}\n  {fix}"
+        ))
+    }
+
+    /// The channels that still give this release to phones.
+    pub fn still_gives(&self, release: u64) -> Vec<&String> {
+        let gives = |it: &Channel| {
+            it.at() == release || it.going.as_ref().is_some_and(|it| it.release == release)
+        };
+        let all = self.channels.iter().filter(|it| gives(it.1));
+        all.map(|it| it.0).collect()
+    }
+
+    fn refuse_taken_back(&self, release: u64) -> Result<(), String> {
+        if self.taken_back.contains(&release) {
+            return Err(format!(
+                "Release {release} was taken back, and phones that went back never take its code again\n  Fix: repair it in a new release (`drip release .. --send`)"
+            ));
+        }
+        Ok(())
     }
 
     /// How many preview channels are currently active.
@@ -885,6 +1009,7 @@ impl State {
                     );
                 }
                 self.expired_previews.remove(name);
+                self.ended.remove(name);
             }
             Change::Expire(name) => {
                 if preview_slug(name).is_none() {
@@ -894,6 +1019,15 @@ impl State {
                     return Err(format!("There is no active preview `{name}`"));
                 }
                 self.expired_previews.insert(name.clone());
+                if !self.preview_ways_back(name).is_empty() {
+                    let until = now.saturating_add(PREVIEW_WAY_BACK);
+                    self.ended.insert(name.clone(), until);
+                }
+            }
+            Change::Forget(name) => {
+                if self.ended.remove(name).is_none() {
+                    return Err(format!("`{name}` has no way back any more"));
+                }
             }
             Change::Give {
                 channel: name,
@@ -908,6 +1042,7 @@ impl State {
                     .get(release)
                     .map(|(_, s)| s.clone())
                     .ok_or_else(|| format!("There is no release {release} here"))?;
+                self.refuse_taken_back(*release)?;
                 if let Some(slug) = &slip.preview {
                     if preview_slug(name) != Some(slug.as_str()) {
                         return Err(format!(
@@ -946,6 +1081,8 @@ impl State {
                     ));
                 };
                 let release = going.release;
+                self.refuse_taken_back(release)?;
+                let channel = self.channel(name)?;
                 match at {
                     Some(at) => channel.schedule(release, *at, shares, rule, *hours, now)?,
                     None => channel.give(release, shares, rule, *hours, now),
@@ -986,7 +1123,48 @@ impl State {
                 channel.behind_since = None;
                 channel.stopped.push(stopped);
             }
-            Change::Guard(name, guard) => self.channel(name)?.guard = *guard,
+            Change::Revert {
+                channel: name,
+                release,
+            } => {
+                let top = self.can_take_back(name)?;
+                if top != *release {
+                    return Err(format!(
+                        "Only release {top} can be taken back in `{name}`, because it's the newest that phones may have\n  Fix: `drip rollback .. --send` makes a new release with older code"
+                    ));
+                }
+                let gone = |it: &Waiting| it.release <= top;
+                let channel = self.channel(name)?;
+                channel.going.take_if(|it| it.release == top);
+                channel.waiting.take_if(|it| gone(it));
+                channel.had.retain(|it| *it != top);
+                channel.stopped.retain(|it| *it != top);
+                channel.stopped.push(top);
+                channel.back_from = Some(top);
+                channel.behind_since = None;
+                self.taken_back.insert(top);
+                // Another channel that has it goes on giving it to those who could get it, but to no more of them.
+                for other in self.channels.values_mut() {
+                    other.waiting.take_if(|it| it.release == top);
+                    if let Some(going) = other.going.as_mut().filter(|it| it.release == top) {
+                        going.then.clear();
+                    }
+                }
+            }
+            Change::Guard(name, guard) => {
+                let channel = self.channel(name)?;
+                channel.guard = *guard;
+                channel.revert_bad &= guard.is_some();
+            }
+            Change::RevertBad(name, on) => {
+                let channel = self.channel(name)?;
+                if *on && channel.guard.is_none() {
+                    return Err(format!(
+                        "No release of `{name}` stops by itself, so none is taken back either\n  Fix: say first when one is bad (`--stop-bad on`)"
+                    ));
+                }
+                channel.revert_bad = *on;
+            }
             Change::Bad {
                 channel, release, ..
             } => {
@@ -994,7 +1172,14 @@ impl State {
                 if going.is_none_or(|it| it.release != *release) {
                     return Err(format!("Release {release} isn't on its way in `{channel}`"));
                 }
-                self.apply(&Change::Stop(channel.clone()), now)?;
+                let then = match self.takes_back_bad(channel, *release) {
+                    true => Change::Revert {
+                        channel: channel.clone(),
+                        release: *release,
+                    },
+                    false => Change::Stop(channel.clone()),
+                };
+                self.apply(&then, now)?;
             }
             Change::Cancel(name) => {
                 let channel = self.channel(name)?;
@@ -1137,6 +1322,7 @@ impl State {
             .record(number, &it.switches, slip.lists.len())?;
         self.slips.insert(number, (sha256(&it.signed), slip));
         self.air.insert(number, it.air.clone());
+        self.ways_back.insert(number, it.ways_back.clone());
         self.key = it.key.clone();
         self.room += it.room;
         Ok(())
@@ -1161,6 +1347,11 @@ impl State {
                     waiting.release
                 ));
             }
+            if let Some(from) = channel.back_from.filter(|it| *it > channel.at()) {
+                return Some(format!(
+                    "Can't refresh after release {from} was taken back in `{name}`\n  Fix: send a new release, or `drip rollback .. --send`"
+                ));
+            }
             if let Some(&stopped) = crate::words::stopped(channel).first() {
                 return Some(format!(
                     "Can't refresh while release {stopped} is paused in `{name}`"
@@ -1168,6 +1359,12 @@ impl State {
             }
         }
         None
+    }
+
+    /// Whether a release that is bad there is taken back, and not only stopped.
+    pub fn takes_back_bad(&self, name: &str, release: u64) -> bool {
+        let channel = self.channels.get(name);
+        channel.is_some_and(|it| it.revert_bad) && self.can_take_back(name) == Ok(release)
     }
 
     /// Underlying non-refresh release behind `number` (follows `refresh_of` and `BackTo::Release`).
@@ -1208,7 +1405,7 @@ impl State {
         };
         let undone = |it: &Channel| {
             // Phones that took a stopped one keep it, and wait for this.
-            let top = it.stopped.iter().fold(it.newest(), |a, b| a.max(*b));
+            let top = it.top();
             match back {
                 BackTo::Release(back) => top > back && self.base_release(top) != back,
                 BackTo::App => {
@@ -1272,32 +1469,103 @@ impl State {
                 all.insert(format!("{}/{name}/{path}", self.app), shown);
             }
         }
+        let back = |signed| Shown {
+            signed,
+            next: Some((100, Rule::all())),
+        };
+        let mut add = |name: &str, path: &str, signed: Name| {
+            let path = path.strip_suffix(".list").expect("list_path ends so");
+            // A newer one on its way takes this place, because it repairs those phones too.
+            let path = format!("{}/{name}/{path}.next", self.app);
+            all.entry(path).or_insert_with(|| back(signed));
+        };
+        for (name, channel) in &self.channels {
+            let Some(from) = channel.back_from else {
+                continue;
+            };
+            let lists = self.newest_lists(name, channel.at());
+            for (path, signed) in self.paths_back(from) {
+                // Whoever gets nothing from the newer release still has the one that was taken back.
+                if lists.get(&path).is_none_or(|it| it.0 < from) {
+                    add(name, &path, signed);
+                }
+            }
+        }
+        for name in self.ended.keys() {
+            for (path, signed) in self.preview_ways_back(name) {
+                add(name, &path, signed);
+            }
+        }
         all
     }
 
+    /// What takes phones back from a release, without what would lead them to one that was taken back too, in this channel or another.
+    pub fn ways_back_from(&self, release: u64) -> impl Iterator<Item = &Air> {
+        let all = self.ways_back.get(&release).into_iter().flatten();
+        let good = all.filter(|it| !self.taken_back.contains(&it.leads_to));
+        good.map(|it| &it.air)
+    }
+
+    /// The way back from a release, by the path of the list that brought it.
+    fn paths_back(&self, release: u64) -> BTreeMap<String, Name> {
+        let all = self.ways_back_from(release);
+        let paths = |it: &Air| {
+            let (from, to, signed) = (it.from, it.to, it.signed);
+            let short_name = it.short_name.clone();
+            (from..=to).map(move |turn| (list_path(&short_name, turn), signed))
+        };
+        all.flat_map(paths).collect()
+    }
+
+    /// The ways back from what a preview gives each build.
+    pub fn preview_ways_back(&self, name: &str) -> BTreeMap<String, Name> {
+        let lists = self.newest_lists(name, u64::MAX).into_iter();
+        let ways = lists.filter_map(|(path, (release, _))| {
+            let signed = *self.paths_back(release).get(&path)?;
+            Some((path, signed))
+        });
+        ways.collect()
+    }
+
     pub(crate) fn lists_up_to(&self, channel_name: &str, number: u64) -> BTreeMap<String, Name> {
+        let all = self.newest_lists(channel_name, number).into_iter();
+        all.map(|(path, (_, signed))| (path, signed)).collect()
+    }
+
+    /// The newest list for each build, with its release, without those that this channel took back.
+    fn newest_lists(&self, channel_name: &str, number: u64) -> BTreeMap<String, (u64, Name)> {
         let target_preview = preview_slug(channel_name);
+        let stopped = self.channels.get(channel_name).map(|it| &it.stopped);
         let mut all = BTreeMap::new();
         for (&rel, air) in self.air.range(..=number) {
             let rel_preview = self.slips.get(&rel).and_then(|(_, s)| s.preview.as_deref());
             if rel_preview != target_preview {
                 continue;
             }
+            if self.taken_back.contains(&rel) && stopped.is_some_and(|it| it.contains(&rel)) {
+                continue;
+            }
             for it in air {
                 for turn in it.from..=it.to {
-                    all.insert(list_path(&it.short_name, turn), it.signed);
+                    all.insert(list_path(&it.short_name, turn), (rel, it.signed));
                 }
             }
         }
         all
     }
 
-    /// Every signed list paper currently served to phones or waiting to begin (`--at`).
+    /// Every signed list paper currently served to phones or waiting to begin (`--at`), and what would take phones back from them.
     pub fn live_papers(&self) -> BTreeSet<Name> {
         let mut all: BTreeSet<Name> = self.shown().values().map(|it| it.signed).collect();
         for (name, channel) in &self.channels {
             if let Some(waiting) = &channel.waiting {
                 all.extend(self.lists_up_to(name, waiting.release).into_values());
+                all.extend(self.paths_back(waiting.release).into_values());
+            }
+            if preview_slug(name).is_some() {
+                all.extend(self.preview_ways_back(name).into_values());
+            } else {
+                all.extend(self.paths_back(channel.top()).into_values());
             }
         }
         all

@@ -9,7 +9,8 @@ use std::time::Duration;
 use super::etags::{self, Etags};
 use super::state::{Id, Phase, Run, State};
 use super::{
-    Error, File, List, Name, Signer, Verify, Weight, accept, can_run, list_path, open_with, sha256,
+    Error, File, List, Name, Signer, Verify, WayBack, Weight, accept, can_run, list_path,
+    open_with, sha256,
 };
 use crate::saved::disk::{Disk, Folder};
 
@@ -105,6 +106,10 @@ pub(super) struct Offer {
 impl Offer {
     pub(super) fn number(&self) -> u64 {
         self.id.number
+    }
+
+    pub(super) fn is_way_back(&self) -> bool {
+        self.list.way_back.is_some()
     }
 
     /// The higher one is newer. A new key may begin with low numbers again.
@@ -308,6 +313,15 @@ impl Releases {
 
     fn pick(&mut self) -> Option<Release> {
         let (had_previous_run, run_changed_state) = self.evaluate_previous_run();
+        if self
+            .state
+            .tried
+            .is_some_and(|id| self.state.is_taken_back(id))
+        {
+            self.state.tried = None;
+            self.state.tries = 0;
+            self.state.unconfirmed = 0;
+        }
         if (self.state.tries >= TRIES || self.state.unconfirmed >= MAX_UNCONFIRMED)
             && let Some(tried) = self.state.tried.take()
         {
@@ -322,7 +336,11 @@ impl Releases {
         let new_trouble = self.trouble.clone();
         let mut picked = None;
         while let Some(good) = self.state.good {
-            if self.state.early_crashes >= BAD_STARTS || self.state.late_crashes >= LATE_CRASHES {
+            if self.state.is_taken_back(good) {
+                // Its way back didn't work here either. What came before it is still better.
+            } else if self.state.early_crashes >= BAD_STARTS
+                || self.state.late_crashes >= LATE_CRASHES
+            {
                 self.state.fail(good);
             } else {
                 picked = self.load(good);
@@ -535,6 +553,21 @@ impl Releases {
         self.is_new
     }
 
+    /// The number that a release is known by. After a way back it's that of the release whose code runs, because the lines of a bug, the
+    /// counts and the script are about that one.
+    pub fn called(&self, list: &List) -> u64 {
+        match list.way_back {
+            Some(back) if back.to == 0 => self.inside.number,
+            Some(back) => back.to,
+            None => list.number,
+        }
+    }
+
+    /// Whether this phone may have a release that a server can take back.
+    pub(super) fn has_release(&self) -> bool {
+        self.state.good.is_some() || self.state.tried.is_some() || self.state.next.is_some()
+    }
+
     /// Release numbers that were tried and undone on this phone.
     pub fn undone(&self) -> Vec<u64> {
         self.state.failed.iter().map(|id| id.number).collect()
@@ -667,7 +700,7 @@ impl Releases {
             return None;
         }
         Some(Ready {
-            number: list.number,
+            number: self.called(&list),
             weight: list.weight_since(self.running.number),
             notes: list.notes,
         })
@@ -679,9 +712,17 @@ impl Releases {
         now.saturating_sub(self.state.seen.max(self.inside.made_at))
     }
 
-    /// Whether this phone would take the release with this signed list now. Changes nothing.
-    pub(super) fn check(&self, signed: &[u8]) -> Result<Offer, Error> {
+    /// Whether this phone would take the release with this signed list now. `preview` is the name of the preview whose channel gave it.
+    /// Changes nothing.
+    pub(super) fn check(&self, signed: &[u8], preview: Option<&str>) -> Result<Offer, Error> {
         let (signer, name, list) = self.open(signed)?;
+        // Or a server that somebody broke into could give a preview to everybody.
+        if list.preview.as_deref() != preview {
+            return Err(Error::OtherPreview(list.preview));
+        }
+        if list.way_back.is_some() && signer != Signer::First {
+            return Err(Error::Key);
+        }
         accept(&self.inside, &self.running, &self.state.key, signer, &list)?;
         let id = Id {
             number: list.number,
@@ -690,13 +731,40 @@ impl Releases {
         };
         // With a new key everything starts anew, because the old one may have used up the numbers.
         if signer == Signer::First {
-            self.is_newer(id)?;
+            self.is_newer(id)
+                .map_err(|why| match (why, list.way_back) {
+                    // Nothing went wrong now: the phone stays on what it has.
+                    (Error::Failed, Some(back)) => Error::NotFrom(back.from),
+                    (why, _) => why,
+                })?;
+        }
+        if let Some(back) = list.way_back
+            && self.taken_back_by(back, id).is_empty()
+        {
+            return Err(Error::NotFrom(back.from));
         }
         Ok(Offer {
             id,
             signed: signed.into(),
             list,
         })
+    }
+
+    /// The releases here that this way back takes back. None when this phone never had that release, when it went back from it already,
+    /// or when it would go on with the same code. The app's own code is never among them.
+    fn taken_back_by(&self, back: WayBack, id: Id) -> Vec<Id> {
+        let own = self.inside.code(&self.inside);
+        let here = [self.state.good, self.state.tried, self.state.next];
+        let mut here: Vec<Id> = here.into_iter().flatten().collect();
+        here.dedup();
+        here.retain(|it| {
+            it.number == back.from
+                && it.code != id.code
+                && it.code != own
+                // Another way back has this number too, such as the one for the app build before a new one came.
+                && matches!(self.read_list(*it), Ok(Some((_, list))) if list.way_back.is_none())
+        });
+        here
     }
 
     /// Only the running list changes. In particular the name in `run` stays
@@ -715,7 +783,7 @@ impl Releases {
     /// Takes the signed list of a release and says which files are missing. Each goes to [`Releases::file`]. This forgets
     /// a list that was offered before, but not the files that came for it.
     pub fn offer(&mut self, signed: &[u8]) -> Result<Vec<File>, Error> {
-        let offer = self.check(signed)?;
+        let offer = self.check(signed, None)?;
         Ok(self.take(offer))
     }
 
@@ -749,12 +817,7 @@ impl Releases {
     }
 
     fn is_newer(&self, id: Id) -> Result<(), Error> {
-        if self
-            .state
-            .failed
-            .iter()
-            .any(|old| old.code == id.code || old.name == id.name)
-        {
+        if self.state.is_bad(id) {
             return Err(Error::Failed);
         }
         if self.state.kept().any(|kept| kept == id) {
@@ -806,6 +869,12 @@ impl Releases {
 
     pub(super) fn save_etags(&mut self, cache: &Etags) {
         etags::save(&mut *self.disk, cache);
+    }
+
+    /// Whether this signed list, which is here already, is the way back from a release.
+    pub(super) fn is_way_back(&self, signed: &[u8]) -> bool {
+        let list = self.open(signed);
+        list.is_ok_and(|(_, _, list)| list.way_back.is_some())
     }
 
     /// True when `name` is the list currently running or ready for the next start (not `before`).
@@ -886,6 +955,9 @@ impl Releases {
             return Err(Error::Missing(coming.missing.len()));
         }
         write_whole(&mut *self.disk, &list_file(coming.id.name), &coming.signed)?;
+        // All of this goes into one write of `state`, so a phone has either the old release or the way back from it.
+        let back = coming.list.way_back;
+        let taken_back = back.map_or(vec![], |back| self.taken_back_by(back, coming.id));
         if self.refreshes(coming.id, &coming.list) {
             // Keep both lists until the new name is durable. Then one rename
             // advances the number and date without resetting any crash counter.
@@ -899,6 +971,9 @@ impl Releases {
                 self.state.good = Some(id);
             }
             self.state.next = None;
+            for id in taken_back {
+                self.state.take_back(id);
+            }
             self.state.least = self.state.least.max(id.number);
             self.state.seen = self.state.seen.max(coming.list.made_at);
             if let Err(error) = self.save() {
@@ -922,6 +997,9 @@ impl Releases {
         }
         // This makes the names of the files safe too. If only `state` gets there, `load` finds that they are gone.
         self.state.next = Some(coming.id);
+        for id in taken_back {
+            self.state.take_back(id);
+        }
         self.save()?;
         self.coming = None;
         Ok(())

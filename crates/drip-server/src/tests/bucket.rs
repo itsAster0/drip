@@ -533,6 +533,7 @@ fn history(last: u64) -> BTreeMap<String, Vec<u8>> {
             signed,
             key: it.key,
             air: it.air,
+            ways_back: it.ways_back,
             room: it.room,
             rollout: None,
             preview_ttl: None,

@@ -8,11 +8,11 @@ use std::fmt;
 
 use drip_code::can::Can;
 
-use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
+use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name, is_slug};
 
 const START: &[u8; 4] = b"DREL";
 /// Goes up only when older apps must not follow a list any more.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 /// The one before, which still said of each feature how it looked as a hash. No app and no release follows it, but the tools compare what
 /// it saved, so that nobody loses that with a new app.
 const BEFORE: u32 = 2;
@@ -71,8 +71,22 @@ pub struct List {
     pub to_app: bool,
     /// Pictures shipped over the air on demand, by their asset path (`pictures/...`).
     pub air_assets: BTreeMap<String, AirAsset>,
+    /// Set in the way back that is signed together with a release. Only a phone that has that release follows it.
+    pub way_back: Option<WayBack>,
+    /// The name of the preview that this belongs to, or `None`. Only a phone that joined that preview takes it.
+    pub preview: Option<String>,
     /// Build-time constants for tools. A phone skips their contents.
     pub exports: Vec<drip_code::exports::Export>,
+}
+
+/// Takes a phone from one release to the code before it. The list has the number of the release that it takes back, so a
+/// server that holds it can do that one thing and nothing else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WayBack {
+    /// The release that is taken back.
+    pub from: u64,
+    /// The release whose code runs then, or 0 for the one inside the app. The phone calls itself by it.
+    pub to: u64,
 }
 
 /// The most pictures over the air in one release.
@@ -286,15 +300,17 @@ impl List {
         super::sha256(&can.bytes).to_string()[..16].into()
     }
 
-    /// What will run here. A build lists all its capabilities, while a release lists
+    /// The name of what will run in a build with this list inside, whatever the number, date and words are. A build lists all its capabilities, while a release lists
     /// only those it uses. Both have the same modules and rules for saved values.
-    pub(super) fn code(&self, inside: &List) -> Name {
+    pub fn code(&self, inside: &List) -> Name {
         let names = self.names_from(self.saved.values().collect());
         let mut list = self.clone();
         list.number = 0;
         list.made_at = 0;
         list.important_at = 0;
         list.urgent_at = 0;
+        list.way_back = None;
+        list.preview = None;
         list.notes.clear();
         list.features.clear();
         list.permissions.clear();
@@ -364,6 +380,10 @@ impl List {
             out.bytes.extend(asset.width.to_le_bytes());
             out.bytes.extend(asset.height.to_le_bytes());
         });
+        let WayBack { from, to } = self.way_back.unwrap_or(WayBack { from: 0, to: 0 });
+        out.bytes.extend(from.to_le_bytes());
+        out.bytes.extend(to.to_le_bytes());
+        out.list(&self.preview, |out, name| out.text(name));
         out
     }
 
@@ -432,6 +452,8 @@ impl List {
             } else {
                 r.sorted(Reader::air_asset)?
             },
+            way_back: if older { None } else { r.way_back()? },
+            preview: if older { None } else { r.preview()? },
             exports: if tools {
                 drip_code::exports::decode(r.0)?
             } else {
@@ -452,6 +474,18 @@ impl List {
         }
         if list.to_app && (!list.files.is_empty() || !list.gone.is_empty()) {
             return Err("a release back to the app can't have files or gone values");
+        }
+        if let Some(back) = list.way_back {
+            if back.from != list.number || back.to >= back.from {
+                return Err("a way back has the wrong numbers");
+            }
+            if (back.to == 0) != list.to_app {
+                return Err("a way back doesn't say whose code it brings");
+            }
+            // It only repairs, so it asks for nobody's attention.
+            if list.important_at != 0 || !list.notes.is_empty() {
+                return Err("a way back can't have weights or notes");
+            }
         }
         if list.files.len() > MAX_FILES {
             return Err("it has too many files");
@@ -746,6 +780,24 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn way_back(&mut self) -> Read<Option<WayBack>> {
+        let from = u64::from_le_bytes(self.take()?);
+        let to = u64::from_le_bytes(self.take()?);
+        match (from, to) {
+            (0, 0) => Ok(None),
+            (0, _) => Err("a way back has the wrong numbers"),
+            _ => Ok(Some(WayBack { from, to })),
+        }
+    }
+
+    fn preview(&mut self) -> Read<Option<String>> {
+        let mut names = self.list(Self::text)?;
+        if names.len() > 1 || names.iter().any(|name| !is_slug(name)) {
+            return Err("a preview has a name that isn't allowed");
+        }
+        Ok(names.pop())
+    }
+
     fn air_asset(&mut self) -> Read<(String, AirAsset)> {
         let path = self.text()?;
         let name = Name(self.take()?);
@@ -957,11 +1009,13 @@ mod tests {
                     height: 480,
                 },
             )]),
+            way_back: None,
+            preview: Some("p".into()),
             exports: vec![],
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[
-            b"DREL\x05\0\0\0",
+            b"DREL\x06\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
@@ -980,6 +1034,8 @@ mod tests {
             b"\x01\0\0\0\x0fpictures/a.webp",
             &[7; 32],
             b"\x01\x02\0\0\x80\x02\0\0\xe0\x01\0\0",
+            &[0; 16],
+            b"\x01\0\0\0\x01p",
         ];
         assert_eq!(list.encode().unwrap(), bytes.concat());
     }
@@ -1253,7 +1309,7 @@ mod tests {
         let mut with_files = sample();
         with_files.gone.clear();
         let mut raw_files = with_files.encode().unwrap();
-        let flag_at = raw_files.len() - 5;
+        let flag_at = raw_files.len() - 25;
         raw_files[flag_at] = 1;
         assert_eq!(
             List::decode(&raw_files),
@@ -1269,7 +1325,7 @@ mod tests {
         let mut with_gone = sample();
         with_gone.files.clear();
         let mut raw_gone = with_gone.encode().unwrap();
-        let flag_at = raw_gone.len() - 5;
+        let flag_at = raw_gone.len() - 25;
         raw_gone[flag_at] = 1;
         assert_eq!(
             List::decode(&raw_gone),
@@ -1284,7 +1340,7 @@ mod tests {
 
         // Hostile: invalid flag byte (> 1).
         let mut bad_flag = bytes.clone();
-        let flag_at = bad_flag.len() - 5;
+        let flag_at = bad_flag.len() - 25;
         bad_flag[flag_at] = 2;
         assert_eq!(List::decode(&bad_flag), Err("a yes or no is neither"));
         assert_eq!(List::for_phone(&bad_flag), Err("a yes or no is neither"));

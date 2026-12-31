@@ -1488,6 +1488,7 @@ fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
                 went: Went::Air(signed_name),
             }],
             build: None,
+            ways_back: vec![],
         };
         Parcel {
             parts: BTreeMap::from([(Part::Paper(signed_name), signed)]),

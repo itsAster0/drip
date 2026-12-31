@@ -10,7 +10,8 @@ use crate::older::shown;
 use crate::paint;
 use crate::qr;
 use crate::release::{
-    Result, Scripts, has_languages, no_key, note, now, one, read, say, serve_preview,
+    Result, Revert, Scripts, has_languages, no_key, note, now, one, read, say, serve_preview,
+    write_ways_back,
 };
 use crate::rollback::ask;
 use crate::send::{self, make_waiting};
@@ -20,11 +21,12 @@ use drip_compiler::environment::Mode;
 use drip_compiler::saved;
 use drip_engine::release::{List, is_slug};
 use drip_release::{
-    About, Keys, Manifest, Release, Sent, SignerConfig, Way, gone, lost, plan_preview, stays,
-    swapped,
+    About, Keys, Manifest, Release, Sent, SignerConfig, Way, WaysBack, gone, lost, plan_preview,
+    sign_ways_back, stays, swapped,
 };
 use drip_server::words::moment;
 use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone, read_preview_ttl, shown_span};
+use std::collections::BTreeSet;
 use std::iter;
 use std::path::Path;
 
@@ -127,6 +129,7 @@ fn preview(it: cli::Preview) -> Result<String> {
         &kept.sent,
         &kept.history,
         &in_source,
+        slug,
         now_s,
         &about,
         |can, who| {
@@ -205,10 +208,14 @@ fn preview(it: cli::Preview) -> Result<String> {
         shown_span(ttl),
         moment(end_at, Some(&zone))
     );
-    said += &format!(
-        "After it ends, phones leave `{channel_name}` on their next look and keep release {} until their own channel has a higher number\n",
-        planned.plan.number
-    );
+    let revert = if it.no_revert {
+        Revert::None
+    } else {
+        Revert::Before
+    };
+    let ways = kept.ways_back(&planned.plan, revert, None, &online);
+    let after = after_end(&channel_name, planned.plan.number, &ways, air.len());
+    said += &after;
     if it.tries {
         said += &share_block(&url);
         said += "This was only a try: nothing is signed or written\n";
@@ -226,7 +233,9 @@ fn preview(it: cli::Preview) -> Result<String> {
     }
 
     let signed = planned.plan.sign(&keys, &kept.builds).map_err(one)?;
+    let back = sign_ways_back(&ways, &keys, &planned.plan, &kept.builds).map_err(one)?;
     let to = make_waiting(project)?;
+    write_ways_back(&to, planned.plan.number, &back)?;
     let turn = now_app.list.key.turn;
     serve_preview(&to, slug, &air, &signed, turn..turn + 1)?;
     let sent = Sent {
@@ -248,10 +257,7 @@ fn preview(it: cli::Preview) -> Result<String> {
         "Preview `{channel_name}` ends on {}\n",
         moment(end_at, Some(&zone))
     );
-    done += &format!(
-        "After it ends, phones leave `{channel_name}` on their next look and keep release {} until their own channel has a higher number\n",
-        planned.plan.number
-    );
+    done += &after;
     crate::patches::write(
         &project.join("release"),
         &kept,
@@ -259,6 +265,26 @@ fn preview(it: cli::Preview) -> Result<String> {
     );
     done += &share_block(&url);
     Ok(done)
+}
+
+/// What phones do when the preview is over. `all` is how many kinds of builds get it.
+fn after_end(channel: &str, number: u64, ways: &WaysBack, all: usize) -> String {
+    let good = ways.values().filter(|it| it.is_ok()).count();
+    if good == all {
+        return format!(
+            "After it ends, phones leave `{channel}` on their next look and go back to what they had before it\n"
+        );
+    }
+    let some = if good == 0 { "phones" } else { "some phones" };
+    let mut out = format!(
+        "After it ends, phones leave `{channel}` on their next look, and {some} keep release {number} until their own channel has a higher number\n"
+    );
+    let whys = ways.values().filter_map(|it| it.as_ref().err()).flatten();
+    let whys: BTreeSet<&String> = whys.collect();
+    for why in whys {
+        out += &format!("  {}\n", why.replace('\n', "\n  "));
+    }
+    out
 }
 
 fn share_block(url: &str) -> String {

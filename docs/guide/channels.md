@@ -37,7 +37,7 @@ test "a tap joins, and another one leaves" {
 
 ## Previews that end by themselves
 
-`drip preview app.drip AndroidManifest.xml login-fix --ttl 7d` sends a build to `preview/login-fix` and prints its page address and QR code. A preview cannot change `saved` values without `--allow-saved`. When it ends, `drip-server` answers `410 Gone` and phones leave it on their next look, keeping its release until their own channel has a higher number.
+`drip preview app.drip AndroidManifest.xml login-fix --ttl 7d` sends a build to `preview/login-fix` and prints its page address and QR code. A preview cannot change `saved` values without `--allow-saved`. When it ends, `drip-server` answers `410 Gone` and phones go back on their next look to what they had before. One that looks more than 7 days later keeps the preview until its own channel has a higher number.
 
 The page button opens `<application id>://preview/<slug>` (when the id has no `_`). With `use links`, add `<data android:scheme="in.example" android:host="preview" />` to `plugin.links_android.WebLinks` in `AndroidManifest.xml`, ask the person first, and then call `Updates.join("preview/..")`:
 

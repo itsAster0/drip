@@ -94,6 +94,25 @@ impl History {
         history
     }
 
+    /// Those that count when somebody goes back, the newest last.
+    pub fn good(&self) -> &[u64] {
+        &self.good
+    }
+
+    /// Without these, which phones went back from. Their versions are still known.
+    pub fn without(&self, taken_back: &BTreeSet<u64>) -> Self {
+        let mut history = self.clone();
+        history.good.retain(|it| !taken_back.contains(it));
+        history
+    }
+
+    /// With one more release.
+    pub fn with(&self, number: u64, sent: Sent) -> Self {
+        let mut all = self.all.clone();
+        all.insert(number, sent);
+        History::new(all)
+    }
+
     /// What this release went back to, if it was a rollback.
     pub fn back_to(&self, number: u64) -> Option<BackTo> {
         self.all.get(&number).and_then(|it| it.back_to)

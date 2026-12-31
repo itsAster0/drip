@@ -16,7 +16,7 @@ use crate::older::shown;
 use crate::paint;
 use crate::rollback::ask;
 use crate::run::main_of;
-use crate::send::{self, make_waiting};
+use crate::send::{self, Online, make_waiting};
 use crate::server::Server;
 use crate::targets;
 use drip_code::can::Can;
@@ -32,9 +32,9 @@ use drip_engine::release::{
     list_path, packed_file_path, sha256,
 };
 use drip_release::{
-    About, BackTo, Build, History, Keys, Made, Manifest, Release, Sent, Signed, SignerConfig, Way,
-    class_in, covers, gone, holds, line_for, lost, plan, refresh, runs, stays, swapped, version,
-    when,
+    About, BackTo, Before, Build, History, Keys, Leads, Made, Manifest, Plan, Release, Sent,
+    Signed, SignerConfig, Way, WaysBack, class_in, covers, gone, holds, line_for, lost, plan,
+    refresh, runs, said_ways_back, sign_ways_back, stays, swapped, version, ways_back, when,
 };
 use std::cell::RefCell;
 use std::collections::btree_map::Entry;
@@ -61,6 +61,17 @@ pub fn keys(it: cli::Keys) -> bool {
     say(done.map_err(one))
 }
 
+/// The way back that is signed with a release for the server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Revert {
+    /// To what each phone ran before.
+    Before,
+    /// To the release inside the app (`--revert-to-app`).
+    App,
+    /// None (`--no-revert`).
+    None,
+}
+
 /// What `drip release` and `drip rollback` are asked for besides the app.
 pub struct Asked {
     pub tries: bool,
@@ -76,6 +87,8 @@ pub struct Asked {
     pub diff: bool,
     /// Include line-by-line unified source diffs with `--diff`.
     pub full: bool,
+    /// Which way back is signed with it, if any.
+    pub revert: Revert,
     /// Only for `drip release --send`, instead of what the channel usually does.
     pub rollout: Rollout,
     /// Optional `--sign-cmd` override (never from project files).
@@ -108,6 +121,7 @@ impl Asked {
             inside: false,
             diff: false,
             full: false,
+            revert: Revert::None,
             rollout,
             sign_cmd: None,
             sign_second_cmd: None,
@@ -129,6 +143,11 @@ pub fn command(it: cli::Release) -> bool {
             inside: it.inside,
             diff: it.diff,
             full: it.full,
+            revert: match (it.no_revert, it.revert_to_app) {
+                (true, _) => Revert::None,
+                (_, true) => Revert::App,
+                _ => Revert::Before,
+            },
             sign_cmd: it.sign.sign_cmd,
             sign_second_cmd: it.sign_second_cmd,
             ..asked
@@ -382,7 +401,14 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             is_new.then_some((plan.number, None, None, !air.is_empty())),
             rollout.as_ref(),
         )?;
+        said += &online.same_as_taken_back(&kept, &air);
     }
+    let ways = |online: Option<&Online>| {
+        let find = |it| kept.ways_back(&plan, asked.revert, None, it);
+        online.map_or_else(WaysBack::new, find)
+    };
+    let mut back = ways(send.as_deref());
+    said += &said_ways_back(&back, plan.number, &kept.history);
     if read_only {
         if tries {
             if asked.inside
@@ -431,6 +457,12 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         if !is_new && !online.has_unsent() {
             return Ok(said);
         }
+        // Only now it may be known what the server has taken back.
+        let known = ways(Some(online));
+        if known != back {
+            said += &said_ways_back(&known, plan.number, &kept.history);
+            back = known;
+        }
     } else if is_new && !asked.yes {
         paint::out(said.trim_end());
         said.clear();
@@ -446,8 +478,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         plan.sign(&keys, &kept.builds)
     };
     let signed = signed.map_err(one)?;
+    let back = sign_ways_back(&back, &keys, &plan, &kept.builds).map_err(one)?;
     if send.is_some() && is_new {
         to = make_waiting(project)?;
+        write_ways_back(&to, plan.number, &back)?;
     }
 
     // What was sent is noted last. If this stops before, the same release is made again.
@@ -627,6 +661,11 @@ fn make_refresh(file: &str, manifest_path: &Path, asked: &Asked) -> Result<Strin
             None,
         )?;
     }
+    let ways = match send {
+        Some(ref it) => kept.ways_back(&refreshed.plan, asked.revert, Some(refreshed.of), it),
+        None => WaysBack::new(),
+    };
+    said += &said_ways_back(&ways, refreshed.plan.number, &kept.history);
     if asked.tries {
         said += "This was only a try: nothing is signed or written\n";
         if !keys.can_sign_first() {
@@ -653,11 +692,13 @@ fn make_refresh(file: &str, manifest_path: &Path, asked: &Asked) -> Result<Strin
         online.confirmed(&kept, &command, Some(refreshed.of))?;
     }
     let signed = refreshed.plan.sign(&keys, &kept.builds).map_err(one)?;
+    let back = sign_ways_back(&ways, &keys, &refreshed.plan, &kept.builds).map_err(one)?;
     let to = match send.as_deref() {
         Some(_) => make_waiting(project)?,
         None => kept.folder.clone(),
     };
     let serves = serve(&to, &air, &signed, key.turn..key.turn + 1)?;
+    write_ways_back(&to, refreshed.plan.number, &back)?;
     if send.is_none() {
         said += &serves;
     }
@@ -1758,6 +1799,48 @@ impl Kept {
         (!all.is_empty()).then(|| all.swap_remove(good.unwrap_or(0)))
     }
 
+    /// What can take phones back from the releases of `plan`. `refresh_of` is the release that this one refreshes.
+    pub fn ways_back(
+        &self,
+        plan: &Plan,
+        revert: Revert,
+        refresh_of: Option<u64>,
+        online: &Online,
+    ) -> WaysBack {
+        if revert == Revert::None {
+            return WaysBack::new();
+        }
+        let before = Before {
+            past: &self.sent,
+            history: &self.history,
+            moved: &self.moved(),
+        };
+        let leads = Leads {
+            to_app: revert == Revert::App,
+            refresh_of,
+            taken_back: online.taken_back(),
+        };
+        ways_back(&self.builds, &before, plan, &leads, |name| {
+            let missing = || {
+                format!(
+                    "A file of the release before it isn't here: {}",
+                    file_path(name)
+                )
+            };
+            self.module(name).ok_or_else(missing)
+        })
+    }
+
+    /// The signed way back from the release with this list, if one was signed.
+    pub fn way_back(&self, list: &List) -> Result<Option<Vec<u8>>> {
+        let path = back_in(&self.folder, list);
+        if path.exists() {
+            read(&path).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// The signed form of a list, when it's among the newest for the web server.
     pub fn signed(&self, list: &List, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         let folder = match self.history.preview_of(list.number) {
@@ -2012,6 +2095,21 @@ pub fn note(
         write(&path, &bytes_of(&release.list)?)?;
     }
     Ok(())
+}
+
+/// Keeps the signed ways back next to the lists of their release.
+pub fn write_ways_back(folder: &Path, number: u64, signed: &[Signed]) -> Result<()> {
+    for it in signed {
+        let name = format!("{number}-{}.back", it.short_name);
+        write(&folder.join("sent").join(name), &it.bytes)?;
+    }
+    Ok(())
+}
+
+/// Where the signed way back from the release with this list is, or from the list of the way back itself.
+pub fn back_in(folder: &Path, list: &List) -> PathBuf {
+    let name = format!("{}-{}.back", list.number, list.made_for);
+    folder.join("sent").join(name)
 }
 
 fn lines_in(folder: &Path, list: &List) -> PathBuf {

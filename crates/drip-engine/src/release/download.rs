@@ -78,8 +78,8 @@ struct Place {
     path: String,
     /// The first byte says to how many of 100 phones it goes.
     is_share: bool,
-    /// True only for the `.list` of a joined preview channel (`preview/<slug>`).
-    is_preview_list: bool,
+    /// The name of the joined preview (`preview/<slug>`) whose channel this is.
+    preview: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -137,22 +137,22 @@ impl Download {
             facts.clone_from(&channels.facts);
             let joined = channels.joined.iter().filter(|it| **it != channels.own);
             for channel in [&channels.own].into_iter().chain(joined) {
-                let is_preview_list = channels.joined.as_deref() == Some(channel.as_str())
-                    && *channel != channels.own
-                    && preview_slug(channel).is_some();
+                let preview = preview_slug(channel).filter(|_| *channel != channels.own);
+                let preview = preview.map(String::from);
                 let path = format!("{}/{channel}/{list}", releases.app());
                 let next = path.strip_suffix(".list").map(|it| format!("{it}.next"));
                 places.push(Place {
                     path,
                     is_share: false,
-                    is_preview_list,
+                    preview: preview.clone(),
                 });
-                // The one with a share is the newer one, so it comes before.
-                if let Some(path) = next.filter(|_| !chance.is_empty()) {
+                // The one with a share is the newer one, so it comes before. A way back is there too, and that one isn't about chance.
+                let asks = !chance.is_empty() || releases.has_release();
+                if let Some(path) = next.filter(|_| asks) {
                     places.push(Place {
                         path,
                         is_share: true,
-                        is_preview_list: false,
+                        preview,
                     });
                 }
             }
@@ -160,7 +160,7 @@ impl Download {
             places.push(Place {
                 path: list,
                 is_share: false,
-                is_preview_list: false,
+                preview: None,
             });
         }
         let mut download = Download {
@@ -195,7 +195,7 @@ impl Download {
             from: 0,
             most: (MOST + head) as u64,
             spare: self.places.len() > 1,
-            preview_list: place.is_preview_list,
+            preview_list: !place.is_share && place.preview.is_some(),
             etag,
         })
     }
@@ -334,7 +334,7 @@ impl Download {
         let Some(Place {
             path,
             is_share,
-            is_preview_list: _,
+            preview,
         }) = self.places.pop()
         else {
             return;
@@ -351,7 +351,15 @@ impl Download {
             (None, &list[..])
         };
         let mut store_etag = false;
-        match releases.check(signed) {
+        match releases.check(signed, preview.as_deref()) {
+            Ok(offer) if offer.is_way_back() => {
+                // What the same channel has for all is older. When a preview has ended, the next look hears that, once this one is here.
+                self.places.pop_if(|_| is_share);
+                let is_newer = |(best, _): &(Offer, _)| offer.age() > best.age();
+                if self.best.as_ref().is_none_or(is_newer) {
+                    self.best = Some((offer, None));
+                }
+            }
             Ok(offer) => {
                 if share.is_some_and(|it| !is_in(&self.chance, offer.number(), it)) {
                     return;
@@ -372,7 +380,12 @@ impl Download {
                 }
             }
             // What a server has is the newest one for this build, and that can be the one inside the app, or one that waits already.
-            Err(Error::Here) if share.is_some() => _ = self.places.pop(),
+            // After a way back the list still counts: a newer release may be there, or the word that the preview has ended.
+            Err(Error::Here) if share.is_some() => {
+                if !releases.is_way_back(signed) {
+                    self.places.pop();
+                }
+            }
             Err(Error::Here) => {
                 // Only cache an ETag for `.list` when the phone runs this release or has it ready,
                 // never for `before`, `.next`, or any unverified/older/failed list.

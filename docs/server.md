@@ -59,8 +59,8 @@ Timed checks continue in either mode, including on older servers. Plain folders 
 | [The dashboard](#the-dashboard) | Shows it and has buttons. It's a part of the program that can be turned off | `drip` does the same from the command line |
 | The developer's computer | Plans and signs, as without a server | Nobody can make a release |
 
-**The signing keys never go to the server.** So whoever takes it over can hold a release back, but not make or change one. For the same reason the dashboard can't go
-back by itself. It shows the line `drip rollback .. --to 42.7` to run.
+**The signing keys never go to the server.** So whoever takes it over can hold a release back, or [take it back](#taking-a-release-back) with the list that the developer signed for that, but
+not make or change one. For everything else the dashboard shows the line `drip rollback .. --to 42.7` to run.
 
 ## The store
 
@@ -100,6 +100,8 @@ When a release lands, the server tries the last five different modules of its bu
 and those recorded as inside a store build. It also looks back across the trip between a preview and `main`.
 The original store modules already come with the releases. Later `--inside` choices are known only where the
 `builds/*.inside` files are kept. The plain folder uses them too. `drip sync` makes patches again from the modules it has.
+
+A way back gets no patches. The phone mostly has those files still, and else it asks for them whole.
 
 The plain patch must be smaller than its target and the packed patch at most 70% of the packed target.
 An error or a stop can leave a patch out. A request never makes one. Both forms are immutable like modules.
@@ -259,10 +261,13 @@ back to 7            # or `back to app` for `drip rollback --to-app`
 preview login-fix    # for `drip preview`
 refresh of 7         # for `drip release --refresh`, instead of a preview or rollback
 air <SHA-256 of the list> <SHA-256 of it with its signature>
+way_back <SHA-256 of the list that takes phones back> <SHA-256 of it with its signature>
 inside <SHA-256 of a list that is only in the app for the store>
 past <SHA-256 of a list from before the app came here, without a signature>
 build 42 <SHA-256 of its list> <SHA-256 of what its native halves contain>
 ```
+
+A `way_back` line belongs to the builds of one `air` line. The server checks it as a phone would that has this release. A rollback has none, and one that isn't right stops the whole release.
 
 Only one of `back to`, `preview` and `refresh of` can appear. A [refresh](release.md#refreshing-a-release) goes to the regular
 channels that already have that code for everyone. A share, rule, scheduled start or stopped release blocks it.
@@ -285,7 +290,9 @@ A **channel** has its own newest release. Every app has `main`. An app build nam
 | `.. main beta@` | `main` gets the newest of `beta`. `beta@-1` is the good one before that, and `42.7` a version. With `--share` too |
 | `.. main --share "50, 100 after 6h"` | The release on its way goes to more phones |
 | `.. main --stop` | The one on its way stops, or else the channel has what it had before |
+| `.. main --revert` | Phones that have the newest release [go back](#taking-a-release-back) to the code before it, without a key |
 | `.. main --stop-bad on` | One on its way [stops by itself](#stopping-a-bad-release-by-itself) when too many starts are bad |
+| `.. main --revert-bad on` | Then it's also taken back by itself |
 
 Each says what will happen and asks. When somebody changed something meanwhile, nothing is done, because the yes was for something else.
 
@@ -293,7 +300,7 @@ Each says what will happen and asks. When somebody changed something meanwhile, 
 $ drip channel app.drip main --stop
 Now `main` has release 4, version 1.3 for all phones
 After this `main` has release 3, version 1.2 for all phones
-  Phones that have release 4 already keep it, because they never take an older one. `drip rollback .. --send` repairs those
+  Phones that have release 4 already keep it, because they never take an older one. Taking the release back (`--revert`) repairs those
 Do it? Type `yes`:
 ```
 
@@ -381,6 +388,21 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
 - **Two programs on one bucket, or two people at once**: tested with two `Keeper`s seeing the same `begin` and `step` moment simultaneously and with stops in between (each happens once, because only one creates the log file and the other sees it already applied), `seen` conflict checks (409 "Somebody was faster"), and against a bucket store.
 - **Dashboard injection or CSRF**: tested with `<script>` in rule values, missing/wrong tokens, foreign `Sec-Fetch-Site`, and every new button/form over HTTP without script.
 
+### Taking a release back
+
+`drip release --send` also signs [the way back](release.md#a-way-back-that-is-signed-in-advance) from each release, and the server keeps it. "Bring back phones on release 9" on the dashboard,
+or `drip channel app.drip main --revert`, uses it. It needs a login and no key:
+
+- `.list` has what the channel had before, so nobody else gets release 9.
+- `.next` has the way back, for everybody. A phone with release 9 takes it at its next look, and runs the code before it from the next start on. Others leave it out.
+- What people saved stays, as after a rollback.
+- **Only the newest release of a channel can be taken back, and only by one step.** For more there is `drip rollback .. --send`.
+- **It's for good.** Phones that went back never take that code again, so no channel can give it to more phones. Repair it in a new release. When another channel still has it, the page says so.
+- **The next release ends it.** For builds that get nothing from the next one, the way back stays. While the next one goes to only a part of the phones, it has the place in `.next`. So a phone that still
+  has release 9 and isn't in that part waits. When the next one is stopped, the way back is there again.
+- When a build has no way back, the page names it. A rollback and a release that is only in the store have none.
+- A phone that joined `beta` looks in both channels, and each can have its own way back.
+
 ### Previews that end by themselves
 
 `drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--note ..]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `https://<server>/<app>/preview/<slug>` and a terminal QR code (up to 134 bytes; longer addresses print a sentence and the address only).
@@ -389,7 +411,8 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
 - **Saved values stay untouched.** `drip preview` stops if any `saved` value or type is new or different from non-preview releases, or if anything is `gone`. Pass `--allow-saved` to let it through: what testers save stays on their phones, and later releases are checked against it.
 - **Limits and expiry.** `--ttl` goes from `1h` to `90d` (default `14d`), and a server allows at most 50 active previews per app at once. Use `drip channel app.drip preview/<slug> --ttl 30d` to give a preview more time, or `--end` to end it early. The dashboard shows previews apart from regular channels with their end time, and has buttons to end or extend them (logged and confirmed like any other change).
 - **Landing page (`/<app>/preview/<slug>`).** Plain HTML with no scripts, a strict `Content-Security-Policy` and `Cache-Control: no-store`. It shows only the app id, slug and end time, and gives the same `404` whether a slug never existed or already ended. Its button opens `<app-id>://preview/<slug>` (or shows only the channel name to type when the app id cannot be a URI scheme, such as one with `_`).
-- **After it ends.** `drip-server` removes `<app>/preview/<slug>/*` and answers `410 Gone` for its `.list`. On `410 Gone` (and never on `404`), a phone leaves the preview channel and deletes `releases.channel`. A static bucket cannot answer `410`, so phones there keep asking (one small request per look, while their own channel is still asked too). Because a phone never takes a lower number, testers keep the preview's code until their own channel has a higher release number. Ended preview modules may be removed by `drip-server prune` like any other unreferenced files.
+- **After it ends.** `drip-server` removes `<app>/preview/<slug>/*` and answers `410 Gone` for its `.list`. On `410 Gone` (and never on `404`), a phone leaves the preview channel and deletes `releases.channel`. A static bucket cannot answer `410`, so phones there keep asking (one small request per look, while their own channel is still asked too). For 7 days, `.next` there still has the way back that was signed with the preview, so phones that look within that time go back to what they had before, and leave after that. With `drip preview --no-revert`, when no way back
+could be signed, or when a phone looks later than that, testers keep the preview's code until their own channel has a higher release number. Ended preview modules may be removed by `drip-server prune` like any other unreferenced files.
 
 ### Stopping a bad release by itself
 
@@ -399,7 +422,8 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
   with a bug or a crash, or the phone went back to the release before. These numbers are a guess until there are real ones.
 - **Only what goes to a part of the phones**, because of a share or a rule. It then stops as with `--stop`, also in the middle of a plan. One for all phones stays until a person does
   something. So it's of use only with a plan, such as `--new --share "10, 100 after 1d"`.
-- **It never goes back.** That needs the key of the app. Phones that have the release keep it until `drip rollback .. --send`.
+- **It only stops.** Phones that have the release keep it until somebody [takes it back](#taking-a-release-back). With `--revert-bad on` the server does that too, at the same moment. It's off at first, because
+  [anybody can send false counts](counts.md#false-messages): with a few hundred of them, a stranger could take a good release from the phones that have it, for good. They could do nothing worse.
 - **At least 5 phones have to have had trouble.** One that can't start the app any more says so again and again. When phones send no ids, 5 bad starts do.
 - **On its first day, a good start counts for more.** A phone says at once that something went wrong, and only once a day by default (`counts.interval`) that all is well. So after 6 hours each good
   start counts for 4. Without that, each release would look bad at first.
@@ -459,6 +483,7 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 | Go on to 40% now | The next step of the plan, without its wait. The rule, hours and later steps stay | `main --share "40, 100 after 1d"` |
 | Give it to all phones | Ends the plan and removes any rule, so all phones get it | `main --share 100 --for all` |
 | Stop release 9 | The one on its way stops, or else the channel has what it had before | `main --stop` |
+| Bring back phones on release 9 | Phones that have it [go back](#taking-a-release-back). When that can't be, the page says why | `main --revert` |
 | Take back release 10 | Cancels a release or plan that is waiting for `--at` | `main --cancel` |
 | Go on with release 9 | After a stop: the same release goes out again, with the share, rule, time and hours typed | `main 42.7 --share 10 --for ".."` |
 | Change the share, rule or hours | `10`, or `10, 50 after 6h, 100 after 1d`, plus optional rule, start time and step hours | `main --share ".." --for ".." --steps ".."` |
@@ -470,7 +495,7 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 Each one leads to a page that says what will happen, and to how many of 100 phones. Only its "Yes, do it" changes something. When somebody else changed the app meanwhile,
 nothing is done and the page says who it was, because the yes was for something else.
 
-It can't make a release or go back to old code, because that needs a signature. A release has the command for that, to copy.
+It can't make a release or go back to any other code, because that needs a signature. A release has the command for that, to copy.
 
 **Logging in.** One types the login that `drip-server login` made. The browser gets a cookie with another secret, and the store keeps its SHA-256, in `sessions`. It ends after
 7 days (`session`), with the button "Log out", or when the login is taken away. A new start doesn't end it, and with two programs on one store it counts at both.
@@ -511,6 +536,7 @@ request. Where the file is made at each start, it's when the last program with t
   [a crate](#crates-that-would-help). With so many random bits a quick hash is as good, because nobody can try them. A wrong name and a wrong secret get the same answer.
 - Each person can have a login of their own, so the log says who did what. The name in a slip is only what somebody calls themselves: whoever has the key can write any.
 - **Every login may do the same.** Logins with fewer rights were left out on 26 December 2026: nobody needs them, and a login can't make a release anyway.
+- **Whoever takes over the server, or has a login, can take back the newest release** where a way back was signed, also a good one. They can't choose another code, or keep the next release from phones by that.
 - Whoever takes over the server can leave out the newest releases when a developer asks. A developer who has them hears that they aren't there. They can't invent one.
 - `log changes` writes down each change with its name. No setting writes a secret, a header, an address of a phone, or what a request held.
 
@@ -583,6 +609,7 @@ Before deleting anything, it reads every app in `apps/` and keeps every module a
 
 - any channel's `.list` or `.next`,
 - any release waiting to begin (`--at`),
+- the way back from any of these, and from a preview that ended in the last 7 days,
 - any app build ever recorded in a slip, and
 - the newest `--keep` distinct code releases of each app (default `10`, at least `1`) or any release newer than `--older-than` (default `30d`, at least `1d`).
 

@@ -158,7 +158,7 @@ impl Running {
         }
         let mut modules = vec![inside.module];
         if let Some(Release { list, files }) = release {
-            number = list.number;
+            number = releases.called(&list);
             made_for = list.made_for;
             air_assets = list.air_assets;
             if !list.to_app && (list.files.is_empty() || !files.is_empty()) {

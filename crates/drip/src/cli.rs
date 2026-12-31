@@ -813,6 +813,12 @@ pub struct Release {
         ]
     )]
     pub refresh: bool,
+    /// Let the way back lead to the release inside each phone's app, and not to the release before
+    #[arg(long, requires = "send", conflicts_with = "no_revert")]
+    pub revert_to_app: bool,
+    /// Don't sign the way back, so the server can't take this release back by itself
+    #[arg(long, requires = "send")]
+    pub no_revert: bool,
     #[command(flatten)]
     pub sign: SignCmd,
     /// Command to sign with the second key (overrides `DRIP_SIGN_SECOND_CMD` and a second key file)
@@ -838,6 +844,9 @@ pub struct Preview {
     /// Allow adding, changing or removing saved values (what testers save stays on their phones)
     #[arg(long)]
     pub allow_saved: bool,
+    /// Don't sign the way back, so phones keep the preview after it ends
+    #[arg(long)]
+    pub no_revert: bool,
     /// Only say what would happen. It needs no key and writes nothing
     #[arg(long = "try")]
     pub tries: bool,
@@ -906,6 +915,12 @@ pub struct Channel {
     /// Stop a release on its way by itself when too many starts are bad: `on`, `off`, or such as `2% 2x from 200`. It needs `use counts`
     #[arg(long, value_name = "when", group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
     pub stop_bad: Option<String>,
+    /// Bring phones that have the newest release back to the code before it
+    #[arg(long, group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
+    pub revert: bool,
+    /// Also do that by itself when `--stop-bad` stops a release: `on` or `off`
+    #[arg(long, value_name = "when", value_parser = ["on", "off"], group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
+    pub revert_bad: Option<String>,
     /// Take back what waits for its time
     #[arg(long, group = "way", requires = "channel", conflicts_with_all = ROLLOUT)]
     pub cancel: bool,

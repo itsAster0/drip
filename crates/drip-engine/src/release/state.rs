@@ -3,7 +3,7 @@
 use super::{Key, Name, sha256};
 
 const START: &[u8; 4] = b"DRST";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// More releases than this that failed one after the other aren't kept apart.
 const FAILED: usize = 64;
 
@@ -127,6 +127,8 @@ pub struct State {
     pub seen: u64,
     /// Those that were undone, in order.
     pub failed: Vec<Id>,
+    /// Those that their developer took back, in order. They are never tried again either, but nothing went wrong with them here.
+    pub taken_back: Vec<Id>,
 }
 
 impl State {
@@ -145,19 +147,29 @@ impl State {
             least: 0,
             seen: 0,
             failed: Vec::new(),
+            taken_back: Vec::new(),
         }
     }
 
     /// Never tries this one again.
     pub fn fail(&mut self, id: Id) {
-        self.failed.push(id);
-        self.failed.sort_unstable();
-        if self.failed.len() > FAILED {
-            // Nobody may try the forgotten one again either.
-            self.least = self
-                .least
-                .max(self.failed.remove(0).number.saturating_add(1));
-        }
+        remember(&mut self.failed, &mut self.least, id);
+    }
+
+    /// As [`State::fail`], for a release that its developer took back.
+    pub fn take_back(&mut self, id: Id) {
+        remember(&mut self.taken_back, &mut self.least, id);
+    }
+
+    /// Whether this one was taken back, so that it may not even run once more.
+    pub fn is_taken_back(&self, id: Id) -> bool {
+        self.taken_back.contains(&id)
+    }
+
+    /// Whether a release has code that was undone or taken back here.
+    pub fn is_bad(&self, id: Id) -> bool {
+        let mut bad = self.failed.iter().chain(&self.taken_back);
+        bad.any(|old| old.code == id.code || old.name == id.name)
     }
 
     pub fn shown(&mut self) {
@@ -168,7 +180,8 @@ impl State {
         self.unconfirmed = 0;
         self.early_crashes = 0;
         self.late_crashes = 0;
-        self.before = self.good.replace(tried);
+        let before = self.good.replace(tried);
+        self.before = before.filter(|id| !self.is_taken_back(*id));
         self.least = self.least.max(tried.number);
         // Even after a repair, a rollback can give failed code a higher number.
     }
@@ -196,7 +209,9 @@ impl State {
             out.push(id.is_some().into());
             put(&mut out, id.unwrap_or(NOBODY));
         }
-        self.failed.iter().for_each(|id| put(&mut out, *id));
+        out.push(self.failed.len() as u8);
+        let bad = self.failed.iter().chain(&self.taken_back);
+        bad.for_each(|id| put(&mut out, *id));
         let sum = sha256(&out);
         out.extend(sum.0);
         out
@@ -234,8 +249,10 @@ impl State {
             };
             rest = after;
         }
-        let (failed, rest) = rest.as_chunks::<72>();
-        if !rest.is_empty() || failed.len() > FAILED {
+        let (count, rest) = rest.split_first()?;
+        let (bad, rest) = rest.as_chunks::<72>();
+        let (failed, taken_back) = bad.split_at_checked((*count).into())?;
+        if !rest.is_empty() || failed.len() > FAILED || taken_back.len() > FAILED {
             return None;
         }
         let [good, before, tried, next] = kept;
@@ -255,7 +272,20 @@ impl State {
             least: u64::from_le_bytes(*least),
             seen: u64::from_le_bytes(*seen),
             failed: failed.iter().map(get).collect(),
+            taken_back: taken_back.iter().map(get).collect(),
         })
+    }
+}
+
+fn remember(bad: &mut Vec<Id>, least: &mut u64, id: Id) {
+    if bad.contains(&id) {
+        return;
+    }
+    bad.push(id);
+    bad.sort_unstable();
+    if bad.len() > FAILED {
+        // Nobody may try the forgotten one again either.
+        *least = (*least).max(bad.remove(0).number.saturating_add(1));
     }
 }
 

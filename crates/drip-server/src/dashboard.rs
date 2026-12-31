@@ -768,6 +768,11 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
             Change::Guard(channel, guard)
         }
         "stop" => Change::Stop(channel),
+        "revert" => Change::Revert {
+            channel,
+            release: field("release")?.parse().map_err(|_| 400)?,
+        },
+        "revert_bad" => Change::RevertBad(channel, field("on")? == "yes"),
         "cancel" => Change::Cancel(channel),
         "share" => {
             let shares = shares()?;
@@ -948,9 +953,10 @@ fn channel_card(
         out.said(&warn);
         out.html("</p>\n");
     }
-    let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
+    let stopped = stopped(channel);
     if !stopped.is_empty() {
-        put!(out; "<p class=\"bad\">Stopped: release " (stopped.join(", ")) "</p>\n");
+        let all: Vec<String> = stopped.iter().map(u64::to_string).collect();
+        put!(out; "<p class=\"bad\">Stopped: release " (all.join(", ")) "</p>\n");
     }
     out.html("<div class=\"row\">\n");
     match &channel.going {
@@ -970,7 +976,7 @@ fn channel_card(
         }
         // After a stop, the same release can go on.
         None => {
-            if let Some(last) = channel.stopped.last().filter(|it| **it > channel.at()) {
+            if let Some(last) = stopped.last() {
                 asks.form(out, "give", |out| {
                     in_channel(out, name);
                     put!(out; "<input type=\"hidden\" name=\"release\" value=\"" (last) "\">");
@@ -995,7 +1001,21 @@ fn channel_card(
             put!(out; "<button class=\"stop\">Stop release " (channel.newest()) "</button>");
         });
     }
+    let back = state.can_take_back(name);
+    if let Ok(release) = back {
+        asks.form(out, "revert", |out| {
+            in_channel(out, name);
+            put!(out; "<input type=\"hidden\" name=\"release\" value=\"" (release) "\"><button class=\"stop\">Bring back phones on release " (release) "</button>");
+        });
+    }
     out.html("</div>\n");
+    if let Err(why) = back
+        && channel.top() > 0
+    {
+        out.html("<p class=\"soft small lines\">");
+        out.said(&why);
+        out.html("</p>\n");
+    }
     if let Some(going) = &channel.going {
         out.html("<details><summary>Change the share, rule or hours</summary>\n");
         asks.form(out, "share", |out| {
@@ -1023,11 +1043,21 @@ fn channel_card(
         let guard = channel.guard.unwrap_or(crate::guard::USUAL);
         put!(out; "<label>When, such as 2% 2x from 200, or off<input name=\"guard\" value=\"" (guard) "\" autocomplete=\"off\" spellcheck=\"false\" required></label>\n<button>Change it</button>");
     });
+    if channel.guard.is_some() {
+        asks.form(out, "revert_bad", |out| {
+            in_channel(out, name);
+            let (on, text) = match channel.revert_bad {
+                true => ("no", "Only stop it"),
+                false => ("yes", "Also bring back phones that have it"),
+            };
+            put!(out; "<input type=\"hidden\" name=\"on\" value=\"" (on) "\"><button>" (text) "</button>");
+        });
+    }
     out.html("</details>\n");
     let newer = state.slips.range(channel.at() + 1..).rev().take(MANY);
     let going = channel.going.as_ref().map(|it| it.release);
     let newer: Vec<u64> = newer
-        .filter(|(_, (_, slip))| slip.preview.is_none())
+        .filter(|(number, (_, slip))| slip.preview.is_none() && !state.taken_back.contains(number))
         .map(|it| *it.0)
         .filter(|it| Some(*it) != going)
         .collect();

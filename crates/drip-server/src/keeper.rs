@@ -752,6 +752,7 @@ impl Keeper {
                     signed: signed.into(),
                     key: it.key,
                     air: it.air,
+                    ways_back: it.ways_back,
                     room: it.room,
                     rollout: rollout.clone(),
                     preview_ttl,
@@ -781,6 +782,7 @@ impl Keeper {
                 | Change::Step(_)
                 | Change::Begin(_)
                 | Change::Bad { .. }
+                | Change::Forget(_)
                 | Change::Switch(
                     _,
                     crate::switches::Action::Begin | crate::switches::Action::Step
@@ -852,6 +854,17 @@ impl Keeper {
                 if did {
                     self.done(book);
                 }
+            }
+        }
+        for name in book.state.ended.keys() {
+            let over = |book: &Book| {
+                let until = book.state.ended.get(name);
+                until
+                    .is_some_and(|it| *it <= (self.now)())
+                    .then(|| Change::Forget(name.clone()))
+            };
+            if over(&book).is_some() {
+                self.by_itself(app, PLAN, over)?;
             }
         }
         for name in book.state.channels.keys() {

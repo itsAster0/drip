@@ -5,9 +5,10 @@ use crate::native::files_in;
 use crate::others;
 use crate::release::{Kept, Result, at, one, read, write};
 use crate::server::Server;
-use drip_engine::release::{Key, List, Name, Rule, sha256};
+use drip_engine::release::{Key, List, Name, Rule, Signer, sha256};
 use drip_release::{
-    BackTo, Keys, Listed, SignKey, SignKind, Slip, Went, called, went_by_air, when,
+    BackTo, Keys, Listed, Release, SignKey, SignKind, Slip, Went, called, same_content, signed_by,
+    verify, went_by_air, when,
 };
 use drip_server::words::{moment, named, replaced_warning, shown_shares};
 use drip_server::{Book, Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
@@ -254,6 +255,29 @@ impl Online {
             )));
         }
         Ok(())
+    }
+
+    /// The releases that some channel has taken back, as far as it's known by now.
+    pub fn taken_back(&self) -> BTreeSet<u64> {
+        let taken = self.book.iter().flat_map(|it| &it.state.taken_back);
+        taken.copied().collect()
+    }
+
+    /// Phones that were brought back from a release refuse its code for good, so sending it again deserves a word.
+    pub fn same_as_taken_back(&self, kept: &Kept, air: &[&Release]) -> String {
+        let taken = self.taken_back();
+        let same = |old: &&List| {
+            let is =
+                |it: &&Release| it.list.made_for == old.made_for && same_content(&it.list, old);
+            taken.contains(&old.number) && air.iter().any(is)
+        };
+        let numbers: BTreeSet<u64> = kept.sent.iter().filter(same).map(|it| it.number).collect();
+        let one = |it: u64| {
+            format!(
+                "Warning: this is the code of release {it}, which was taken back. Phones that went back from it don't take it again\n"
+            )
+        };
+        numbers.into_iter().map(one).collect()
     }
 
     /// Whether the history still needs an authenticated read.
@@ -597,7 +621,7 @@ fn parcel(
     let mine: Vec<&List> = from.sent.iter().filter(|it| it.number == number).collect();
     let build = from.builds.iter().find(|it| it.app.list.number == number);
     let first = keys.first_public().map_err(one)?;
-    let mut lists = vec![];
+    let (mut lists, mut ways_back, mut backs) = (vec![], vec![], vec![]);
     for list in &mine {
         let bytes = from.sent_bytes(list)?;
         let name = sha256(&bytes);
@@ -631,6 +655,15 @@ fn parcel(
                 list: name,
                 went: Went::Air(paper(signed)),
             });
+            // One that an older first key signed is of no use to phones that know the new one.
+            if list.key.public == first
+                && let Some(back) = from.way_back(list)?
+                && let Some((signer, bytes)) = signed_by(&back, &first, &first, &verify)
+                && signer == Signer::First
+            {
+                backs.push(List::decode(bytes).map_err(|why| one(why.to_string()))?);
+                ways_back.push((sha256(bytes), paper(back.clone())));
+            }
         } else {
             paper(bytes);
             if !inside {
@@ -649,7 +682,9 @@ fn parcel(
         }
         None => None,
     };
-    for file in mine.iter().flat_map(|it| &it.files) {
+    // The server may have cleaned up what only a way back needs.
+    let all_lists: Vec<&List> = mine.iter().copied().chain(&backs).collect();
+    for file in all_lists.iter().flat_map(|it| &it.files) {
         let bytes = from.module(file.name).or_else(|| all.module(file.name));
         let bytes = bytes.filter(|it| sha256(it) == file.name);
         let bytes = bytes.ok_or_else(|| {
@@ -660,7 +695,7 @@ fn parcel(
         })?;
         parts.insert(Part::File(file.name), bytes);
     }
-    for (rel, asset) in mine.iter().flat_map(|it| &it.air_assets) {
+    for (rel, asset) in all_lists.iter().flat_map(|it| &it.air_assets) {
         if parts.contains_key(&Part::File(asset.name)) {
             continue;
         }
@@ -688,6 +723,7 @@ fn parcel(
         preview: from.history.preview_of(number).map(Into::into),
         refresh_of: from.history.refresh_of(number),
         lists,
+        ways_back,
         build,
     };
     Ok((slip, parts))

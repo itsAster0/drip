@@ -69,8 +69,15 @@ fn go_back(
         }
         (last, BackTo::App)
     } else {
-        let name = to.unwrap_or("@-1");
-        let found = channel::find(name, history, state.map(|it| &it.state))?;
+        // One that the server has taken back isn't good, and phones have the one before it already.
+        let taken = online.as_ref().map(|it| it.taken_back());
+        let taken = taken.unwrap_or_default();
+        let usual = match history.last() {
+            Some(last) if taken.contains(&last) => "@",
+            _ => "@-1",
+        };
+        let good = history.without(&taken);
+        let found = channel::find(to.unwrap_or(usual), &good, state.map(|it| &it.state))?;
         if let Some(slug) = history.preview_of(found) {
             return Err(one(format!(
                 "Release {found} (version {}) is a preview (`preview/{slug}`), so you can't go back to it",
@@ -190,6 +197,7 @@ fn go_back(
     let mut send = online.as_mut().filter(|_| asked.send);
     if let Some(online) = send.as_deref() {
         said += &online.will(Some((plan.plan.number, Some(target), None, true)), None)?;
+        said += &online.same_as_taken_back(&kept, &air);
     }
     if asked.tries {
         said += "This was only a try: nothing is signed or written\n";

@@ -159,6 +159,8 @@ release_all() {
   cp -r out/updates/release/server out/test-assets/server/6
   "$drip" release out/updates/main.drip $manifest --refresh --yes > out/updates/said || { cat out/updates/said; exit 1; }
   cp -r out/updates/release/server out/test-assets/server/7
+  # Ways back and a preview, which only a server gives to phones.
+  cargo run --quiet -p drip-release --example signed_lists out/updates out/test-assets/server
   cp -r out/updates/release/app "out/$kind-assets/updates"
   # A signed list with plugin defaults, for an update look on the emulator.
   rm -rf out/switch_build && mkdir -p out/switch_build/plugins

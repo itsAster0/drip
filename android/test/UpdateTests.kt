@@ -90,8 +90,9 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     /** What it answers in place of the file, by the path. */
     var says: (String) -> String? = { null }
 
-    /** For a server with channels: which release each list has, such as `beta.list`. Those that end with `.next` go to [share] of 100 phones matching [rule]. */
-    var has: Map<String, Int>? = null
+    /** For a server with channels: which release each list has, such as `beta.list`. Those that end with `.next` go to [share] of 100 phones matching [rule].
+     * Lists that only a server gives have a name instead of a number, from `signed_lists.rs`. */
+    var has: Map<String, Any>? = null
     var share = 100
     var rule = ""
 
@@ -247,6 +248,12 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     }
 
     override fun close() = socket.close()
+}
+
+/** The app starts again and looks at once, as it does 30 minutes after the last look. */
+private fun World.restartAndLook() = restart {
+    Server.forget()
+    File(runner.targetContext.noBackupFilesDir, "releases.looked").delete()
 }
 
 /** What became of the next look. */
@@ -1294,7 +1301,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         val channelFile = File(runner.targetContext.noBackupFilesDir, "releases.channel")
         Folder(this, 5).use { server ->
             server.etagMode = "SHA-256"
-            server.has = mapOf("preview/login-fix.list" to 2, "main.list" to 1)
+            server.has = mapOf("preview/login-fix.list" to "preview-2", "main.list" to 1)
             restart()
             good("One 0", 1)
             same("there is no update", looks(0))
@@ -1361,7 +1368,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // 4. Rejoin `preview/login-fix` via disk, cache its ETag, then HTTP 410 on `preview/login-fix`'s `.list`
             // (even with `If-None-Match` sent) leaves it and deletes `releases.channel`!
-            server.has = mapOf("preview/login-fix.list" to 2, "main.list" to 1)
+            server.has = mapOf("preview/login-fix.list" to "preview-2", "main.list" to 1)
             server.says = { null }
             channelFile.writeText("preview/login-fix")
             restart { File(runner.targetContext.noBackupFilesDir, "releases.looked").delete() }
@@ -1389,6 +1396,99 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(server.asked.none { "preview/" in it }) { "must not poll expired preview again: ${server.asked}" }
             hits("Update")
             good("Five 0", 5)
+        }
+    },
+
+    "updates: a release is taken back by the server without a key" to {
+        good("One 0", 1)
+        brings(2)
+        restart()
+        good("Two 0", 2)
+        hits("Tap")
+        good("Two 1", 2)
+        DemoActivity.channel = "main"
+        Folder(this, 5).use { server ->
+            server.has = mapOf("main.list" to 5)
+            restart()
+            same("an update is here for the next start", looks(0))
+            restart()
+            good("Five 1", 5)
+
+            // The server takes release 5 back. The phone has the code of release 2 already, and what was saved stays.
+            server.has = mapOf("main.next" to "back-5-2", "main.list" to 2)
+            server.asked.clear()
+            restartAndLook()
+            same("an update is here for the next start", looks(1))
+            check(server.asked.none { it.startsWith("file") }) { "it needs no download: ${server.asked}" }
+            restart()
+            good("Two 1", 2)
+            same(2L, activity.engine.plugins!!.app.info.release, "counts don't see release 5 any more")
+
+            // Neither the way back nor release 5 itself comes again.
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            server.has = mapOf("main.list" to 5)
+            Server.forget()
+            hits("Check")
+            until("release 5 is refused") { server.asked.last() == "main.list" }
+            restart()
+            good("Two 1", 2)
+        }
+    },
+
+    "updates: a way back to the app needs no module" to {
+        good("One 0", 1)
+        brings(2)
+        restart()
+        good("Two 0", 2)
+        DemoActivity.channel = "main"
+        Folder(this, 2).use { server ->
+            server.has = mapOf("main.next" to "back-2-app")
+            restart()
+            same("an update is here for the next start", looks(0))
+            check(server.asked.none { it.startsWith("file") }) { "it needs no download: ${server.asked}" }
+            restart()
+            good("One 0", 1)
+            // A new phone, or one that is back already, has nothing to do.
+            restartAndLook()
+            good("One 0", 1)
+            same("there is no update", looks(1))
+        }
+    },
+
+    "updates: a preview that ended brings its phones back" to {
+        good("One 0", 1)
+        DemoActivity.channel = "main"
+        val channelFile = File(runner.targetContext.noBackupFilesDir, "releases.channel")
+        Folder(this, 2).use { server ->
+            // Only its own channel can give a preview.
+            server.has = mapOf("main.list" to "preview-2")
+            restart()
+            good("One 0", 1)
+            looks(0)
+            restart()
+            good("One 0", 1)
+
+            server.has = mapOf("preview/login-fix.list" to "preview-2")
+            channelFile.writeText("preview/login-fix")
+            restartAndLook()
+            until("the preview is here") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
+            restart()
+            good("Two 0", 2)
+
+            // It has ended: first the way back, and then the phone hears that it's over.
+            server.has = mapOf("preview/login-fix.next" to "back-preview-2-app")
+            server.says = { path -> "410 Gone".takeIf { "/preview/login-fix/" in path && path.endsWith(".list") } }
+            val before = DemoActivity.looks.size
+            restartAndLook()
+            same("an update is here for the next start", looks(before))
+            same(true, channelFile.exists(), "the way back comes first")
+            restart()
+            good("One 0", 1)
+            restartAndLook()
+            until("the phone left the preview") { !channelFile.exists() }
+            good("One 0", 1)
         }
     },
 

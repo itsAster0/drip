@@ -37,6 +37,8 @@ pub struct Slip {
     /// The underlying release number if `drip release --refresh` made this release. Never set with `back_to` or `preview`.
     pub refresh_of: Option<u64>,
     pub lists: Vec<Listed>,
+    /// The way back from each list over the air, when it was signed too: its name, and that of the list with its signature.
+    pub ways_back: Vec<(Name, Name)>,
     /// The build for the store that came with it: its number, its list, and what its native halves contain.
     pub build: Option<(u32, Name, Name)>,
 }
@@ -92,6 +94,9 @@ impl Slip {
                 Went::Past => writeln!(out, "past {list}"),
             };
         }
+        for (list, signed) in &self.ways_back {
+            let _ = writeln!(out, "way_back {list} {signed}");
+        }
         if let Some((number, list, native)) = &self.build {
             let _ = writeln!(out, "build {number} {list} {native}");
         }
@@ -145,6 +150,7 @@ impl Slip {
                     list: name()?,
                     went: Went::Past,
                 }),
+                "way_back" => slip.ways_back.push((name()?, name()?)),
                 "build" => {
                     let number = words.next()?.parse().ok()?;
                     let mut name = || Name::read(words.next()?);
@@ -170,7 +176,8 @@ impl Slip {
             Went::Inside | Went::Past => Some(it.list),
         });
         let build = self.build.iter().flat_map(|it| [it.1, it.2]);
-        lists.chain(build).collect()
+        let ways_back = self.ways_back.iter().map(|it| it.1);
+        lists.chain(ways_back).chain(build).collect()
     }
 
     fn air(&self, list: Name) -> Option<Name> {
@@ -203,8 +210,8 @@ pub fn called(name: &str) -> String {
     if name.is_empty() { "somebody" } else { name }.into()
 }
 
-/// What follows the signature.
-fn unsigned(signed: &[u8]) -> Option<&[u8]> {
+/// What follows the signature, which nobody looks at here.
+pub fn unsigned(signed: &[u8]) -> Option<&[u8]> {
     let (length, rest) = signed.split_first_chunk()?;
     rest.get(u32::from_le_bytes(*length) as usize..)
 }
@@ -262,6 +269,8 @@ pub struct Known<'a> {
     pub second: &'a [u8],
     /// Every slip so far, by the number of its release, with the SHA-256 of its signed bytes.
     pub slips: &'a BTreeMap<u64, (Name, Slip)>,
+    /// The releases that a channel has taken back.
+    pub taken_back: &'a BTreeSet<u64>,
 }
 
 /// What came of a slip that is right.
@@ -273,6 +282,8 @@ pub struct Took {
     /// The first key from now on.
     pub key: Key,
     pub air: Vec<Air>,
+    /// What takes phones back from this release, for whoever runs the server to use later.
+    pub ways_back: Vec<AirBack>,
     /// The bytes of the modules that no release before had.
     pub room: u64,
 }
@@ -284,6 +295,14 @@ pub struct Air {
     pub from: u32,
     pub to: u32,
     pub signed: Name,
+}
+
+/// The signed way back from a release, for the builds that got it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AirBack {
+    pub air: Air,
+    /// The release whose code runs then, or 0 for the one inside the app.
+    pub leads_to: u64,
 }
 
 /// Why a server doesn't take a slip.
@@ -370,6 +389,9 @@ pub fn take(
         let list = read(&slip, it.list)?;
         if list.app != slip.app || list.number != slip.number {
             return wrong(format!("The list {} is of another release", it.list));
+        }
+        if list.way_back.is_some() || list.preview != slip.preview {
+            return wrong(format!("The list {} isn't what the slip says", it.list));
         }
         lists.push((it.went, list));
     }
@@ -559,13 +581,134 @@ pub fn take(
             }
         }
     }
+    let mut ways_back = vec![];
+    for &(name, signed) in &slip.ways_back {
+        let bytes = paper(signed).map_err(Refused::Wrong)?;
+        let back = way_back(known, &slip, &key, &lists, &bytes, name, verify)?;
+        let all = originals.iter().chain(builds.iter().map(|it| &it.1));
+        let mut all = all.filter(|it| it.preview.is_none());
+        let (files, air_assets) = (&back.files, &back.air_assets);
+        if !files
+            .iter()
+            .all(|it| all.clone().any(|old| old.files.contains(it)))
+            || !air_assets
+                .iter()
+                .all(|(path, it)| all.any(|old| old.air_assets.get(path) == Some(it)))
+        {
+            return wrong("A way back can only lead to what an older release has");
+        }
+        for it in files {
+            back::whole(it, file(it.name)).map_err(Refused::Wrong)?;
+        }
+        for it in air_assets.values() {
+            let picture = File {
+                name: it.name,
+                size: it.size,
+            };
+            back::whole(&picture, file(it.name)).map_err(Refused::Wrong)?;
+        }
+        if ways_back
+            .iter()
+            .any(|it: &AirBack| it.air.short_name == back.made_for)
+        {
+            return wrong("There are two ways back for the same builds");
+        }
+        // Whoever runs it reads what any release before it has saved, and this one too.
+        for old in olds.clone().chain(lists.iter().map(|it| &it.1)) {
+            if let Some(why) = saved_changes(old, &back).first() {
+                return wrong(format!(
+                    "saved {why}, unlike in release {}. The way back can't read that",
+                    old.number
+                ));
+            }
+        }
+        ways_back.push(AirBack {
+            air: way_back_for(&builds, &lists, &back, &key, signed)?,
+            leads_to: back.way_back.map_or(0, |it| it.to),
+        });
+    }
     Ok(Some(Took {
+        ways_back,
         exports: lists.into_iter().map(|(_, list)| list.exports).collect(),
         slip,
         key,
         air,
         room: files.values().sum(),
     }))
+}
+
+/// The way back with this name, when it's from this very release and nothing in it can be meant for something else.
+fn way_back(
+    known: &Known,
+    slip: &Slip,
+    key: &Key,
+    lists: &[(Went, List)],
+    bytes: &[u8],
+    name: Name,
+    verify: &Verify,
+) -> Result<List, Refused> {
+    if slip.back_to.is_some() {
+        return wrong("A rollback has no way back");
+    }
+    let opened = open(bytes, &key.public, known.second, verify);
+    let (signer, is, back) = opened.map_err(|why| Refused::Wrong(why.to_string()))?;
+    if signer != Signer::First || is != name || back.key != *key {
+        return wrong("Only the first key signs a way back");
+    }
+    let from = back.way_back.filter(|it| it.from == slip.number);
+    let from = from.ok_or(Refused::Wrong("A way back is from another release".into()))?;
+    if back.app != slip.app || back.preview != slip.preview {
+        return wrong("A way back is of another release");
+    }
+    let to = known.slips.get(&from.to);
+    if from.to != 0 && to.is_none_or(|(_, to)| to.preview.is_some()) {
+        return wrong(format!(
+            "A way back leads to release {}, which isn't on this server",
+            from.to
+        ));
+    }
+    if known.taken_back.contains(&from.to) {
+        return wrong(format!(
+            "A way back leads to release {}, which was taken back",
+            from.to
+        ));
+    }
+    let air = lists
+        .iter()
+        .find(|(went, it)| matches!(went, Went::Air(_)) && it.made_for == back.made_for);
+    if air.is_none() {
+        return wrong("A way back is for builds that get nothing from this release");
+    }
+    Ok(back)
+}
+
+/// Asks each build with its short name, as a phone would that has this release or the one before it.
+fn way_back_for(
+    builds: &[(u32, List)],
+    lists: &[(Went, List)],
+    back: &List,
+    key: &Key,
+    signed: Name,
+) -> Result<Air, Refused> {
+    let ours = builds
+        .iter()
+        .filter(|(_, inside)| inside.short_name() == back.made_for);
+    for (number, inside) in ours {
+        let refuses =
+            |why| Refused::Wrong(format!("Build {number} would refuse a way back: {why}"));
+        for (_, from) in lists.iter().filter(|it| it.1.made_for == back.made_for) {
+            accept(inside, from, key, Signer::First, back).map_err(refuses)?;
+            if back.code(inside) == from.code(inside) {
+                return wrong("A way back leads to the code of the very release");
+            }
+        }
+    }
+    Ok(Air {
+        short_name: back.made_for.clone(),
+        from: key.turn,
+        to: key.turn,
+        signed,
+    })
 }
 
 /// Asks each build with this short name, as a phone would.

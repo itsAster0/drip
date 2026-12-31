@@ -1199,6 +1199,7 @@ fn prune_handles_back_to_app_without_consuming_keep_slot_and_keeps_build_inside(
             went: Went::Air(to_app_signed_name),
         }],
         build: None,
+        ways_back: vec![],
     };
     let parcel5 = Parcel {
         parts: BTreeMap::from([(Part::Paper(to_app_signed_name), to_app_signed)]),

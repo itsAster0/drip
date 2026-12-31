@@ -130,6 +130,9 @@ pub fn has_in(state: &State, channel: &Channel, zone: Option<&LocalZone>) -> Str
             moment(w.at, zone)
         );
     }
+    if let Some(from) = channel.back_from.filter(|it| *it > channel.at()) {
+        out += &format!("\n    phones that have release {from} go back to the code before it");
+    }
     out
 }
 
@@ -156,7 +159,13 @@ pub fn replaced_warning(
     if new_is_all {
         return None;
     }
-    let was = state.channels.get(name)?.going.as_ref()?;
+    let channel = state.channels.get(name)?;
+    let Some(was) = &channel.going else {
+        let from = channel.back_from.filter(|it| *it > channel.at())?;
+        return Some(format!(
+            "Phones that still have release {from} only go back to the code before it until this one is on its way, and then they wait for this one"
+        ));
+    };
     if was.release == new_release {
         return None;
     }
@@ -178,15 +187,25 @@ pub fn replaced_warning(
 /// ``a release of `main` stops by itself when ..``
 pub fn guarded(name: &str, channel: &Channel) -> String {
     match channel.guard {
-        Some(guard) => format!("a release of `{name}` stops by itself {}", guard.words()),
+        Some(guard) => {
+            let back = match channel.revert_bad {
+                true => ". Phones that have it go back by themselves",
+                false => "",
+            };
+            format!(
+                "a release of `{name}` stops by itself {}{back}",
+                guard.words()
+            )
+        }
         None => format!("no release of `{name}` stops by itself"),
     }
 }
 
-/// The releases that were stopped in a channel, and that it could still get.
+/// The releases that were stopped in a channel, and that it could still get. One that was taken back can't go on.
 pub fn stopped(channel: &Channel) -> Vec<u64> {
     let all = channel.stopped.iter().copied();
-    let mut all: Vec<u64> = all.filter(|it| *it > channel.at()).collect();
+    let can = |it: &u64| *it > channel.at() && channel.back_from != Some(*it);
+    let mut all: Vec<u64> = all.filter(can).collect();
     all.sort_unstable();
     all.dedup();
     all
@@ -244,11 +263,19 @@ pub fn will_in(
             };
             return format!("Now phones outside a rule warn {was}\nAfter this they warn {is}\n");
         }
-        Change::Guard(..) => {
+        Change::Guard(..) | Change::RevertBad(..) => {
             let is = &then.channels[name];
             let was = guarded(name, &state.channels[name]);
+            let has = match is.revert_bad {
+                true => {
+                    "Anybody can send wrong counts, so somebody could make a good release go back this way. Nothing worse than that can come of it"
+                }
+                false => {
+                    "Whoever has the release keeps it until it's taken back here or with `drip rollback .. --send`"
+                }
+            };
             return format!(
-                "Now {was}\nAfter this {}\n  It only stops what goes to a part of the phones. Whoever has the release keeps it until `drip rollback .. --send`\n",
+                "Now {was}\nAfter this {}\n  It only stops what goes to a part of the phones. {has}\n",
                 guarded(name, is)
             );
         }
@@ -286,8 +313,14 @@ pub fn will_in(
                     .unwrap_or_default();
                 out += &format!("Now `{name}` {}{end}\n", has_in(state, was, zone));
             }
+            let then = match state.preview_ways_back(name).is_empty() {
+                true => "keep what they have until their own channel has a higher number",
+                false => {
+                    "go back to what they had before it. Those that look only after 7 days keep it until their own channel has a higher number"
+                }
+            };
             out += &format!(
-                "After this `{name}` is ended.\n  Phones that joined `{name}` leave it on their next look and keep what they have until their own channel has a higher number\n"
+                "After this `{name}` is ended.\n  Phones that joined `{name}` leave it on their next look and {then}\n"
             );
             return out;
         }
@@ -300,9 +333,36 @@ pub fn will_in(
     }
     out += &format!("After this `{name}` {}\n", has_in(then, is, zone));
     let stopped = is.stopped.last().copied().unwrap_or(0);
-    if matches!(change, Change::Stop(_)) {
+    if let Change::Revert { release, .. } = change {
         out += &format!(
-            "  Phones that have release {stopped} already keep it, because they never take an older one. `drip rollback .. --send` repairs those\n"
+            "  Phones that have release {release} already go back to the code before it, the next time that they look and start. What people saved stays\n  Nobody gets release {release} any more. The next release ends this, so repair the app first\n"
+        );
+        let without = without_way(then, *release);
+        if !without.is_empty() {
+            out += &format!(
+                "  Builds with the short name {} have no way back and keep it. `drip rollback .. --send` repairs those\n",
+                without.join(", ")
+            );
+        }
+        let others: Vec<String> = then
+            .still_gives(*release)
+            .iter()
+            .map(|it| format!("`{it}`"))
+            .collect();
+        if !others.is_empty() {
+            out += &format!(
+                "  Release {release} stays in {}. Take it back there too\n",
+                others.join(" and ")
+            );
+        }
+    }
+    if matches!(change, Change::Stop(_)) {
+        let repairs = match state.can_take_back(name) {
+            Ok(it) if it == stopped => "Taking the release back (`--revert`) repairs those",
+            _ => "`drip rollback .. --send` repairs those",
+        };
+        out += &format!(
+            "  Phones that have release {stopped} already keep it, because they never take an older one. {repairs}\n"
         );
         if let Some(w) = was.and_then(|it| it.waiting.as_ref()) {
             if is.waiting.is_none() {
@@ -405,6 +465,17 @@ pub fn will_in(
     out
 }
 
+/// The short names of the builds that got this release and can't go back from it by themselves.
+fn without_way(state: &State, release: u64) -> Vec<&str> {
+    let got = state.air.get(&release).into_iter().flatten();
+    let got = got.map(|it| it.short_name.as_str());
+    got.filter(|name| {
+        let mut back = state.ways_back_from(release);
+        !back.any(|it| it.short_name == *name)
+    })
+    .collect()
+}
+
 /// To how many of 100 phones of the channel, before a change is done. `then` is the state after it.
 pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> String {
     match change {
@@ -432,18 +503,31 @@ pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> Strin
                 shares.now
             );
         }
-        Change::Remind(_) | Change::Channel(_) | Change::Guard(..) | Change::Preview { .. } => {
+        Change::Remind(_)
+        | Change::Channel(_)
+        | Change::Guard(..)
+        | Change::RevertBad(..)
+        | Change::Preview { .. } => {
             return "No phone gets anything else because of this".into();
         }
         Change::Expire(_) => {
             let newest = state.channels.get(name).map_or(0, Channel::newest);
-            return if newest > 0 {
+            return if !state.preview_ways_back(name).is_empty() {
+                format!(
+                    "Phones in `{name}` leave it on their next look and go back to what they had before it"
+                )
+            } else if newest > 0 {
                 format!(
                     "Phones in `{name}` leave it on their next look and keep release {newest} until their own channel has a higher number"
                 )
             } else {
                 format!("Phones in `{name}` leave it on their next look")
             };
+        }
+        Change::Revert { release, .. } => {
+            return format!(
+                "Phones of `{name}` that have release {release} go back, and nobody else gets it"
+            );
         }
         Change::Cancel(_) => {
             let ch = state.channels.get(name);
@@ -568,6 +652,16 @@ pub fn told(book: &Book) -> Vec<Told> {
                 let said = match change {
                     Change::Switch(name, action) => action.describe(name),
                     Change::Stop(name) => format!("stopped {} in `{name}`", before(name)),
+                    Change::Revert { channel, release } => format!(
+                        "took back {} in `{channel}`, so phones that have it go back",
+                        named(state, *release)
+                    ),
+                    Change::RevertBad(name, true) => {
+                        format!("let a bad release of `{name}` be taken back by itself")
+                    }
+                    Change::RevertBad(name, false) => {
+                        format!("let a bad release of `{name}` only stop by itself")
+                    }
                     Change::Guard(name, None) => {
                         format!("let no release stop by itself in `{name}`")
                     }
@@ -579,11 +673,15 @@ pub fn told(book: &Book) -> Vec<Told> {
                     }
                     Change::Bad {
                         channel,
+                        release,
                         now,
                         before: was,
-                        ..
                     } => format!(
-                        "stopped {} in `{channel}`: {} of {} starts were bad, and {} of {} with the one before",
+                        "{} {} in `{channel}`: {} of {} starts were bad, and {} of {} with the one before",
+                        match state.takes_back_bad(channel, *release) {
+                            true => "took back",
+                            false => "stopped",
+                        },
                         before(channel),
                         now.0,
                         now.1,
@@ -647,6 +745,9 @@ pub fn told(book: &Book) -> Vec<Told> {
                         }
                     }
                     Change::Expire(channel) => format!("ended preview `{channel}`"),
+                    Change::Forget(channel) => {
+                        format!("let the way back from preview `{channel}` go")
+                    }
                     Change::App { .. }
                     | Change::Release(_)
                     | Change::Step(_)

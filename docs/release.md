@@ -16,7 +16,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 5. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
+| Start | `DREL`, then the version as `u32`, 6. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
@@ -33,6 +33,8 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Notes | A list: the language, and the note as its length in bytes as `u16`, then UTF-8 without control characters |
 | Back to app | One byte: `0` for downloaded files, `1` to run the module inside the app (`files` and `gone` must both be empty) |
 | Air assets | A list: path as a text (`pictures/...`), 32 bytes of SHA-256, size as `u32`, width as `u32`, height as `u32`, sorted by path |
+| Way back | Two `u64`: the release that this list takes back, and the one whose code runs then, or 0 for the one inside the app. Both are 0 in every other list. See [below](#a-way-back-that-is-signed-in-advance) |
+| Preview | A list with the name of the preview that this belongs to, or with nothing. Only a phone that joined that preview takes it |
 
 A type is one byte: `nil` 0, `int` 1, `num` 2, `bool` 3, `text` 4, `duration` 5, `time` 6, `date` 7. With types after it:
 `[T]` 8, `T?` 9, `private T` 10, `[K: V]` 11, `T!E` 12, a function 13 with a list of inputs and a result. And 14 with a name from
@@ -76,11 +78,12 @@ A new app build wins when its own release has the same number or a higher one, o
 A release that came before the new build may go on there, although it was made for the old one: it was checked when it came,
 and what is inside the app is older.
 
-`state` is `DRST`, the version as `u32` (3), the first key as in the list, the lowest number that is still taken and the date of
+`state` is `DRST`, the version as `u32` (4), the first key as in the list, the lowest number that is still taken and the date of
 the newest list, both `u64`, and four one-byte counts: failed tries of the started release, total unconfirmed starts of it (capped
 at 8 even on clean kills), consecutive early crashes of the good release (limit 3), and consecutive late crashes after settling
 (limit 5). Then four times (good, the good one before, started, ready for the next start) a yes or no as one byte, a number, the
-SHA-256 of the list and the SHA-256 of what runs. Then the failed ones in the same form without the yes or no, at most 64, and the SHA-256 of all this.
+SHA-256 of the list and the SHA-256 of what runs. Then how many releases failed as one byte, those in the same form without the yes or no, and
+after them those that their developer [took back](#a-way-back-that-is-signed-in-advance), at most 64 of each. Last comes the SHA-256 of all this.
 
 Beside `state`, a 52-byte file `run` records the running release: `DRUN`, version `2`, `pid: u32`, `started_at: u64` (milliseconds
 since 1970, to ignore reused PIDs), the 32-byte SHA-256 of what runs, `phase` (`0` trying, `1` early, `2` settled), `engine_fatal` and
@@ -467,6 +470,36 @@ On the phone:
 - A newer store build wins or loses by the same rules as for any other release: its inside release wins when `inside.number >= list.number` or when it lacks a feature or permission, and loses while `inside.number < list.number` and compatible.
 - **Crashes:** the same startup rules apply (`TRIES = 2`, clean-kill cap `8`, `BAD_STARTS = 3`, `LATE_CRASHES = 5`). If the code inside the app crashes under a `to_app` list, that release is marked `failed` and the phone falls back to `before` (even when `before` was the release being rolled back, because that code may still start while the older app code fails on newer saved state). If `before` also hits its crash limit, it is marked `failed` too and the phone falls back to the app directly (`None`). Because both releases are in `failed` and `state.least` stays at the higher number, the phone never goes back and forth between them.
 
+### A way back that is signed in advance
+
+With each release for a [server](server.md#taking-a-release-back), `drip release --send`, `--refresh --send` and `drip preview` also sign the way back from it: one more
+list for each group of builds, under 1 KB. The server keeps it, and can use it later without a key. It says "whoever has release 9 runs the code of release 8", and can
+do nothing else. `release/sent/9-<short name>.back` has it on the computer.
+
+| It leads | When |
+|---|---|
+| To the good release before, for these builds | In all other cases. Never to one that was taken back or undone |
+| To the release inside the app | When no other release came before, or with `--revert-to-app` |
+| Nowhere | With `--no-revert`, and when `drip rollback` would refuse it, such as when the old code can't read what the new one saves. Then the release goes out all the same, and `drip release` says why a server can't take it back |
+
+**On the phone:**
+
+- It has the number of the release that it takes back, so it can't be newer than anything. A phone takes it only when that release runs there, waits for the next start,
+  or was just tried. All others leave it out and read `.list`.
+- Only the first key can sign it. The app, the builds, the key and the saved values are checked as for any release.
+- The old files are mostly still there, and then nothing but the list is downloaded.
+- The next start runs the old code. The phone calls itself by the release whose code it is, so bugs and counts belong to that one.
+- **The release that was taken back never runs there again**, also when its code comes under another number. It's in `state`, apart from those that failed.
+- When the old code fails, the phone goes on to the one before that or the one inside the app, and not to the one that was taken back.
+
+| Decision | Reason |
+|---|---|
+| It's made when the release is made | That is the only moment at which the key is there anyway |
+| It has the number of the bad release, and not the next one | The next number belongs to the repair. So a server can't use it to keep a phone from the repair |
+| It leads to what was newest when it was signed | It can't know what comes later. When the release that it leads to was taken back since, in this channel or another, the server doesn't use it |
+| A preview has one too, with the name of the preview in it | [After it ends](server.md#previews-that-end-by-themselves) phones go back by themselves. A server can give neither the preview nor its way back to other phones |
+| A folder without a server gets none | Nobody is there to use it. `drip rollback` does the same with a key |
+
 ### Two developers
 
 Two people could both make release 9, and phones would keep the first that they see. So before `drip release` and `drip rollback` choose a number, they ask git for the
@@ -505,7 +538,7 @@ stops.drip:12:9: There is no item at this place of a list
 | Attacker with | Can | Can't |
 |---|---|---|
 | The network | Stop updates, which shows in the age of the newest list. Without HTTPS also see which release a phone gets | Change a byte, bring back an older release |
-| The server | The same, for as long as they like | Make a release, give a build one made for another, or go below the highest number that was good on that phone |
+| The server | The same, for as long as they like. **Take a phone from its release to the code before it**, when [that way back](#a-way-back-that-is-signed-in-advance) was signed, and so keep that release from it for good | Make a release, give a build one made for another, or bring back older code in any other way |
 | The first key | Run any script with the permissions the app has, read what it saves, and **send it to any address**, until a release signed with the second key arrives. Give a list a date far ahead, so that nobody sees that updates have stopped | Add a permission or native code. Name another first key, or keep one away that the second key signed, without also stopping the network. Leave the interpreter, as long as the check of the instructions has no hole |
 | The second key | The same, and **lock the owner out** with a first key of their own and the highest turn. Only an app from the store with another second key and the same highest turn helps then | Add a permission or native code |
 | The files of the app on the phone | Remove releases, and bring back an older one by removing `state` | Run a script that wasn't signed |
