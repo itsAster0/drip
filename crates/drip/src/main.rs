@@ -24,6 +24,7 @@ mod new;
 mod older;
 mod others;
 mod paint;
+mod partial;
 mod patches;
 mod plugin;
 mod preview;

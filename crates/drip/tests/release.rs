@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+#[path = "release/partial.rs"]
+mod partial;
+
 struct Project(PathBuf);
 
 /// What every release says here, except in the tests about git.
@@ -387,7 +390,7 @@ fn what_a_build_lacks_does_not_build() {
         project.refused(),
         "app.drip:3:3: `Camera.scan` isn't in build 1 of the app\n  3 |   Camera.scan() else { return }\n    \
          |   ^^^^^^^^^^^^^\n  Fix: write `if has Camera.scan { .. } else { .. }` around it. When nobody uses build 1 \
-         any more, take it out of `release/builds`\n"
+         any more, take it out of `release/builds`\n  Or: add `--partial`, and build 1 gets the files that it can run\n"
     );
     // Nothing was written, and nobody uses build 1 any more.
     assert!(!project.0.join("release/builds/2.list").exists());

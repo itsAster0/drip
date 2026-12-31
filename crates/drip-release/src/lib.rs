@@ -85,6 +85,19 @@ pub struct Made {
     pub air_assets: BTreeMap<Name, Vec<u8>>,
     /// Extra detail (one plain sentence with file:line:col and fix) for a missing or changed feature.
     pub lack_notes: BTreeMap<Feature, String>,
+    /// Set when the build can't run all of the app. Without `modules`, no part of it fits either.
+    pub part: Option<Part>,
+}
+
+/// What a build gets that can't run all of the app: its new files, together with older ones.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Part {
+    /// The release that the older files are from.
+    pub from: u64,
+    /// The older files, each with the reason.
+    pub files: Vec<String>,
+    /// What this build can't do.
+    pub lacks: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -101,6 +114,8 @@ pub struct Group {
     pub builds: Vec<u32>,
     pub short_name: String,
     pub way: Way,
+    /// Set when these builds get only a part of the app.
+    pub part: Option<Part>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -162,8 +177,9 @@ pub fn plan(
     let old: Vec<&List> = inside.chain(past).collect();
     let next = next(&now.list.app, &now.list.key, &old, history, made_at, about)?;
     let number = next.number;
-    let mut finish = |can: &List, who: &str| {
-        let mut made = make(can, who).map_err(|why| vec![why])?;
+    let short_names = short_names(builds);
+    // `newest` is the newest build that gets it.
+    let finish = |can: &List, mut made: Made, newest: u32| {
         let extensions = std::mem::take(&mut made.extensions);
         let lack_notes = std::mem::take(&mut made.lack_notes);
         let list = List {
@@ -173,7 +189,12 @@ pub fn plan(
         let release = Release::new(made, list)?;
         // Every one, not only the last: a phone can still hold what an old release saved.
         let mut changes = BTreeMap::new();
-        for list in &old {
+        let phones_had = builds
+            .iter()
+            .filter(|build| build.number <= newest)
+            .map(|build| &build.app.list)
+            .chain(past.iter().filter(|it| ran_on(it, newest, &short_names)));
+        for list in phones_had {
             for why in saved_changes(list, &release.list) {
                 changes.insert(why, list.number);
             }
@@ -206,12 +227,27 @@ pub fn plan(
                 builds: same.iter().map(|build| build.number).collect(),
                 short_name,
                 way: Way::Store(vec![OLDER_FORMAT.into()]),
+                part: None,
             });
             continue;
         }
-        let numbers = same.iter().map(|build| build.number);
-        let release = finish(&same[0].app.list, &message::builds(numbers))?;
-        let (release, lack_notes, extensions) = release;
+        let numbers: Vec<u32> = same.iter().map(|build| build.number).collect();
+        let made = make(&same[0].app.list, &message::builds(numbers.iter().copied()));
+        let mut made = made.map_err(|why| vec![why])?;
+        let part = made.part.take();
+        if let Some(part) = &part
+            && made.modules.is_empty()
+        {
+            groups.push(Group {
+                builds: numbers,
+                short_name,
+                way: Way::Store(part.lacks.clone()),
+                part: None,
+            });
+            continue;
+        }
+        let highest = numbers.iter().copied().max().unwrap_or(0);
+        let (release, lack_notes, extensions) = finish(&same[0].app.list, made, highest)?;
         if newest.is_some_and(|last| same.iter().any(|b| b.number == last.number)) {
             prefixes = extensions;
         }
@@ -268,9 +304,10 @@ pub fn plan(
             Way::Air(release.into())
         };
         groups.push(Group {
-            builds: same.iter().map(|build| build.number).collect(),
+            builds: numbers,
             short_name,
             way,
+            part,
         });
     }
     groups.sort_by(|a, b| a.builds.cmp(&b.builds));
@@ -291,7 +328,10 @@ pub fn plan(
     if why.is_empty()
         && let Some(newest) = newest
         && let Some(group) = groups.iter().find(|g| g.builds.contains(&newest.number))
-        && let Way::Store(reasons) = &group.way
+        && let Some(reasons) = match (&group.way, &group.part) {
+            (Way::Store(reasons), _) => Some(reasons),
+            (_, part) => part.as_ref().map(|it| &it.lacks),
+        }
     {
         let has_engine_upgrade = newest.app.native.get("engine") != now.native.get("engine")
             || lacks(&newest.app.list, &now.list)
@@ -306,7 +346,8 @@ pub fn plan(
     }
     let mut store = None;
     if !why.is_empty() {
-        let (inside, _, _) = finish(&now.list, "the new build")?;
+        let made = make(&now.list, "the new build").map_err(|why| vec![why])?;
+        let (inside, _, _) = finish(&now.list, made, u32::MAX)?;
         let lacks = lacks(&now.list, &inside.list);
         if !lacks.is_empty() {
             return Err(lacks
@@ -406,6 +447,7 @@ pub fn plan_preview(
                 builds: same.iter().map(|build| build.number).collect(),
                 short_name,
                 way: Way::Store(vec![OLDER_FORMAT.into()]),
+                part: None,
             });
             continue;
         }
@@ -472,6 +514,7 @@ pub fn plan_preview(
             builds: same.iter().map(|build| build.number).collect(),
             short_name,
             way,
+            part: None,
         });
     }
     groups.sort_by(|a, b| a.builds.cmp(&b.builds));
@@ -711,6 +754,20 @@ fn alike(builds: &[Build]) -> BTreeMap<String, Vec<&Build>> {
     all
 }
 
+/// The builds with each short name.
+fn short_names(builds: &[Build]) -> BTreeMap<String, Vec<u32>> {
+    let all = alike(builds).into_iter();
+    all.map(|(name, same)| (name, same.iter().map(|it| it.number).collect()))
+        .collect()
+}
+
+/// Whether a phone that has build `newest` now can have run this release. No phone goes back to an older build, so what only newer ones
+/// got was never on it.
+fn ran_on(list: &List, newest: u32, short_names: &BTreeMap<String, Vec<u32>>) -> bool {
+    let builds = short_names.get(&list.made_for);
+    builds.is_none_or(|all| all.iter().any(|it| *it <= newest))
+}
+
 /// Whether this line of [`saved_changes`] is about the value with this name.
 fn is_about(why: &str, name: &str) -> bool {
     why.strip_prefix(name).is_some_and(|it| it.starts_with(':'))
@@ -780,15 +837,20 @@ pub fn swapped<'a>(
     names: impl Iterator<Item = &'a Vec<String>>,
     old: impl Iterator<Item = &'a List>,
 ) -> Vec<String> {
-    let mut last: BTreeMap<&String, u64> = BTreeMap::new();
+    let mut releases: BTreeMap<u64, BTreeSet<&String>> = BTreeMap::new();
     for list in old {
-        for (name, _) in own(list) {
-            let number = last.entry(name).or_default();
-            *number = list.number.max(*number);
-        }
+        let all = releases.entry(list.number).or_default();
+        all.extend(own(list).map(|it| it.0));
     }
     let mut out = vec![];
     for names in names {
+        // A release can have an older name for the builds that got only a part of it. It counts for the newest name that it has.
+        let mut last: BTreeMap<&String, u64> = BTreeMap::new();
+        for (number, all) in &releases {
+            if let Some(name) = names.iter().find(|it| all.contains(it)) {
+                last.insert(name, *number);
+            }
+        }
         let known = names[1..]
             .iter()
             .filter_map(|name| last.get_key_value(name));

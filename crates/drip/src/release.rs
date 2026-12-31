@@ -14,6 +14,7 @@ use crate::native;
 use crate::needs::{self, Needs, parts_of};
 use crate::older::shown;
 use crate::paint;
+use crate::partial::{Mix, Mixer};
 use crate::rollback::ask;
 use crate::run::main_of;
 use crate::send::{self, Online, make_waiting};
@@ -32,7 +33,7 @@ use drip_engine::release::{
     list_path, packed_file_path, sha256,
 };
 use drip_release::{
-    About, BackTo, Before, Build, History, Keys, Leads, Made, Manifest, Plan, Release, Sent,
+    About, BackTo, Before, Build, History, Keys, Leads, Made, Manifest, Part, Plan, Release, Sent,
     Signed, SignerConfig, Way, WaysBack, class_in, covers, gone, holds, line_for, lost, plan,
     refresh, runs, said_ways_back, sign_ways_back, stays, swapped, version, ways_back, when,
 };
@@ -87,6 +88,8 @@ pub struct Asked {
     pub diff: bool,
     /// Include line-by-line unified source diffs with `--diff`.
     pub full: bool,
+    /// Give a build that can't run all of the app the files that it can.
+    pub partial: bool,
     /// Which way back is signed with it, if any.
     pub revert: Revert,
     /// Only for `drip release --send`, instead of what the channel usually does.
@@ -121,6 +124,7 @@ impl Asked {
             inside: false,
             diff: false,
             full: false,
+            partial: false,
             revert: Revert::None,
             rollout,
             sign_cmd: None,
@@ -143,6 +147,7 @@ pub fn command(it: cli::Release) -> bool {
             inside: it.inside,
             diff: it.diff,
             full: it.full,
+            partial: it.partial,
             revert: match (it.no_revert, it.revert_to_app) {
                 (true, _) => Revert::None,
                 (_, true) => Revert::App,
@@ -323,6 +328,15 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     add_saved(&mut in_source, &typed, &all_saved);
     let there = in_source.saved.keys().cloned().chain(all_sources(&typed));
     let gone = gone(&there.collect(), old(), &kept.gone);
+    let mixer = Mixer {
+        file,
+        app,
+        manifest: &manifest,
+        kept: &kept,
+        deny_missing: asked.deny_missing,
+    };
+    let mut mixes: Vec<Mix> = vec![];
+    let mut may_be_partial = false;
     let plan = plan(
         &kept.builds,
         &now,
@@ -331,13 +345,59 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         self::now(),
         about,
         |can, who| {
-            let mut made = match scripts.take_cached(can) {
-                Some(made) => made,
-                None => scripts.compile(can, who)?.made,
+            let with_gone = |mut made: Made| {
+                // It has those already that it reads under a new name itself.
+                made.list.gone.extend(gone.iter().cloned());
+                made
             };
-            // It has those already that it reads under a new name itself.
-            made.list.gone.extend(gone.iter().cloned());
-            Ok(made)
+            if let Some(made) = scripts.take_cached(can) {
+                return Ok(with_gone(made));
+            }
+            let made = scripts.compile(can, who);
+            let stuck = match &made {
+                Ok(it) => scripts.stuck(can, it),
+                Err(stuck) => Some(stuck.clone()),
+            };
+            let Some(stuck) = stuck else {
+                return Ok(with_gone(made?.made));
+            };
+            if !asked.partial {
+                may_be_partial = true;
+                return match made {
+                    Ok(it) => Ok(with_gone(it.made)),
+                    Err(it) => Err(format!(
+                        "{}\n  Or: add `--partial`, and {who} gets the files that it can run",
+                        it.why
+                    )),
+                };
+            }
+            let lacks = stuck.reasons();
+            match mixer.mix(can, who, stuck) {
+                Ok(mut mix) => {
+                    let mut made = std::mem::take(&mut mix.made);
+                    made.list
+                        .gone
+                        .extend(crate::release::gone(&mix.there, old(), &kept.gone));
+                    if let Some(part) = &mut made.part {
+                        part.lacks = lacks;
+                    }
+                    let lines = std::mem::take(&mut mix.lines);
+                    scripts.lines.borrow_mut().extend(lines);
+                    mixes.push(mix);
+                    Ok(made)
+                }
+                Err(why) => {
+                    let mut lacks = lacks;
+                    lacks.push(format!("no part of the app fits either: {why}"));
+                    Ok(Made {
+                        part: Some(Part {
+                            lacks,
+                            ..Part::default()
+                        }),
+                        ..Made::default()
+                    })
+                }
+            }
         },
     )?;
     // A source that is still there, but holds nothing of the app any more, lost only a field. That needs no word for any `saved`.
@@ -365,7 +425,25 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             missing_optional.join(", ")
         );
     }
-    said += &stays(names.iter(), old(), &moved, plan.number);
+    // Phones with a mix can still have the older name after this release.
+    let is_older = |name: &String| mixes.iter().any(|it| it.there.contains(name));
+    let since = plan.number + u64::from(names.iter().flat_map(|it| &it[1..]).any(is_older));
+    said += &stays(names.iter(), old(), &moved, since);
+    if may_be_partial {
+        said += "`--partial` would give older builds the files that they can run\n";
+    }
+    let mut failed = false;
+    for mix in &mixes {
+        let tried = mix.try_tests();
+        failed |= !tried.failed.is_empty();
+        said += &tried.to_string();
+    }
+    if failed && asked.yes {
+        return Err(vec![
+            said,
+            "Nothing is signed or written, because a test failed with the older files\n  Fix: repair it, or leave `--yes` out and say yes yourself".into(),
+        ]);
+    }
     if asked.diff {
         said += &crate::diff::show(
             &kept,
@@ -954,13 +1032,60 @@ pub(crate) struct Compiled {
     pub(crate) made: Made,
     needs: Vec<Use>,
     assets: Vec<(AssetKind, String, Spot)>,
+    /// The file that uses each of these.
+    spots: BTreeMap<Feature, usize>,
+}
+
+/// Why the scripts can't be made for a build.
+#[derive(Clone, Debug)]
+pub(crate) struct Stuck {
+    /// For people, with the lines in the source.
+    pub(crate) why: String,
+    /// The same in short, each with the file that it's about when that is known.
+    pub(crate) parts: Vec<(Option<usize>, String)>,
+}
+
+impl Stuck {
+    /// Each reason once.
+    pub(crate) fn reasons(&self) -> Vec<String> {
+        let mut all: Vec<String> = vec![];
+        for (_, why) in &self.parts {
+            if !all.contains(why) {
+                all.push(why.clone());
+            }
+        }
+        all
+    }
+}
+
+impl std::convert::From<Stuck> for String {
+    fn from(it: Stuck) -> String {
+        it.why
+    }
+}
+
+impl std::convert::From<String> for Stuck {
+    fn from(why: String) -> Stuck {
+        let parts = vec![(None, why.clone())];
+        Stuck { why, parts }
+    }
 }
 
 impl<'a> Scripts<'a> {
     pub(crate) fn new(app: &'a app::App, typed: &'a App, manifest: &Manifest) -> Result<Self> {
+        Self::made(app, typed, manifest, false)
+    }
+
+    /// The same for an app with older files. What its plugins say about their native code belongs to the new files, and the build that
+    /// it's for has the older code.
+    pub(crate) fn older(app: &'a app::App, typed: &'a App, manifest: &Manifest) -> Result<Self> {
+        Self::made(app, typed, manifest, true)
+    }
+
+    fn made(app: &'a app::App, typed: &'a App, manifest: &Manifest, older: bool) -> Result<Self> {
         let main = main_of(app, typed).map_err(one)?;
         let (code, missing) = native::find(app, typed);
-        if !missing.is_empty() {
+        if !missing.is_empty() && !older {
             return Err(missing);
         }
         // One that answers in Drip needs nothing of the build but the effects that it uses itself.
@@ -1023,9 +1148,9 @@ impl<'a> Scripts<'a> {
                 problems.extend(why);
             }
         }
-        if problems.is_empty() {
+        if problems.is_empty() || older {
             // `drip native` has no manifest to look at yet.
-            if !manifest.app.is_empty() {
+            if !manifest.app.is_empty() && !older {
                 scripts.later = native::not_there(typed, &code.folders, manifest).map_err(one)?;
             }
             Ok(scripts)
@@ -1130,7 +1255,7 @@ impl<'a> Scripts<'a> {
     }
 
     /// Makes the module for builds that can do what is in the list.
-    pub(crate) fn compile(&self, can: &List, who: &str) -> Result<Compiled, String> {
+    pub(crate) fn compile(&self, can: &List, who: &str) -> Result<Compiled, Stuck> {
         let mut prefixes = BTreeMap::new();
         let mut extensions = BTreeMap::new();
         for (&id, &file) in &self.doers {
@@ -1237,7 +1362,11 @@ impl<'a> Scripts<'a> {
         let shown = self.app.shown();
         let errors = |errors: &[drip_compiler::Error]| {
             let all = errors.iter().map(|error| error.show_in(&shown));
-            all.collect::<Vec<_>>().join("\n")
+            let parts = errors.iter().map(|it| (Some(it.file), it.message.clone()));
+            Stuck {
+                why: all.collect::<Vec<_>>().join("\n"),
+                parts: parts.collect(),
+            }
         };
         let built = loop {
             let built = build_for_prefixes(
@@ -1265,9 +1394,10 @@ impl<'a> Scripts<'a> {
         }
         let nobody = native::unanswered(self.app, self.typed, &built);
         if !nobody.is_empty() {
-            return Err(nobody.join("\n"));
+            return Err(nobody.join("\n").into());
         }
         let mut list = List::default();
+        let mut spots: BTreeMap<Feature, usize> = BTreeMap::new();
         let mut lack_notes: BTreeMap<Feature, String> = BTreeMap::new();
         let spot_at = |spot: Spot| -> String {
             shown
@@ -1298,10 +1428,13 @@ impl<'a> Scripts<'a> {
                 kind: Kind::Engine,
                 name: it.key(),
             };
+            if let Some(spot) = spot {
+                spots.insert(feature.clone(), spot.file);
+            }
             let spot = spot.map_or(String::new(), spot_at);
             lack_notes.insert(feature, format!("{it} is missing{spot}; {fix}"));
         }
-        let (mut uses, mut lost) = (vec![], vec![]);
+        let (mut uses, mut lost, mut parts) = (vec![], vec![], vec![]);
         for ask in built.asks() {
             let Some(part) = ask.of else {
                 continue;
@@ -1312,8 +1445,11 @@ impl<'a> Scripts<'a> {
                     prefixes[&part].2.clone(),
                     format!("`{input}` of `{name}` needs a new app{}", spot_at(*place)),
                 );
+                spots.insert(prefixes[&part].2.clone(), place.file);
             } else if !available(part.0, part.1) {
-                lost.push(self.lacks(part, ask.place, who));
+                let (why, fix) = self.lacks(part, who);
+                lost.push(self.with_fix(ask.place, &why, &fix));
+                parts.push((Some(ask.place.file), why + &spot_at(ask.place)));
                 continue;
             }
             list.hosts.extend(ask.hosts);
@@ -1321,7 +1457,9 @@ impl<'a> Scripts<'a> {
         }
         for (part, place) in built.screen_needs() {
             if !available(part.0, part.1) && !blocked.borrow().contains_key(&part) {
-                lost.push(self.lacks(part, place, who));
+                let (why, fix) = self.lacks(part, who);
+                lost.push(self.with_fix(place, &why, &fix));
+                parts.push((Some(place.file), why + &spot_at(place)));
                 continue;
             }
             uses.push((part, place));
@@ -1343,13 +1481,17 @@ impl<'a> Scripts<'a> {
                     "write `if has` with the view that shows it around that view. When nobody uses {who} any more, take it out of `release/builds`"
                 );
                 lost.push(self.with_fix(place, &why, &fix));
+                parts.push((Some(place.file), why + &spot_at(place)));
             }
             add_phone(&mut list, self.typed, shown);
             all.push((Needs::View(view.into()), view.into(), place));
         }
         if !lost.is_empty() {
             lost.dedup();
-            return Err(lost.join("\n"));
+            return Err(Stuck {
+                why: lost.join("\n"),
+                parts,
+            });
         }
         uses.extend(built.events());
         for ((effect, part), place) in uses {
@@ -1399,9 +1541,13 @@ impl<'a> Scripts<'a> {
                     continue;
                 };
                 if names.never.iter().any(|it| holds(it, class)) {
-                    return Err(format!(
+                    let why = format!(
                         "`{text}`: no script may use `{class}`, because it leads around what the app allows"
-                    ));
+                    );
+                    return Err(Stuck {
+                        parts: self.naming(class, &why),
+                        why,
+                    });
                 }
                 if names.always.iter().any(|it| holds(it, class)) {
                     continue;
@@ -1441,11 +1587,13 @@ impl<'a> Scripts<'a> {
                             add_own(&mut list, Kind::Asset, path.clone());
                         } else {
                             add_can(&mut list, &Can::AirAssets);
+                            let feature = Feature {
+                                kind: Kind::Engine,
+                                name: Can::AirAssets.key(),
+                            };
+                            spots.entry(feature.clone()).or_insert(used.place.file);
                             lack_notes
-                                .entry(Feature {
-                                    kind: Kind::Engine,
-                                    name: Can::AirAssets.key(),
-                                })
+                                .entry(feature)
                                 .or_insert_with(|| {
                                     let (file, text) = shown[used.place.file];
                                     let (line, col) = place(text, used.place.span.start);
@@ -1457,11 +1605,13 @@ impl<'a> Scripts<'a> {
                         }
                     } else {
                         add_own(&mut list, Kind::Asset, path.clone());
+                        let feature = Feature {
+                            kind: Kind::Asset,
+                            name: path.clone(),
+                        };
+                        spots.entry(feature.clone()).or_insert(used.place.file);
                         lack_notes
-                            .entry(Feature {
-                                kind: Kind::Asset,
-                                name: path.clone(),
-                            })
+                            .entry(feature)
                             .or_insert_with(|| {
                                 let (file, text) = shown[used.place.file];
                                 let (line, col) = place(text, used.place.span.start);
@@ -1519,23 +1669,66 @@ impl<'a> Scripts<'a> {
                 modules,
                 air_assets: air_bytes,
                 lack_notes,
+                part: None,
             },
             needs,
             assets: named_assets,
+            spots,
         })
+    }
+
+    /// What this build lacks for these scripts, or nothing when it can run them.
+    pub(crate) fn stuck(&self, can: &List, it: &Compiled) -> Option<Stuck> {
+        let mut parts = vec![];
+        for lack in lacks(can, &it.made.list) {
+            match &lack {
+                Lack::Permission(permission) => {
+                    let why = lack.to_string();
+                    let needs = it.needs.iter();
+                    let mut needs = needs.filter(|it| it.permission == *permission).peekable();
+                    if needs.peek().is_none() {
+                        parts.push((None, why.clone()));
+                    }
+                    parts.extend(needs.map(|it| (Some(it.place.file), why.clone())));
+                }
+                Lack::Missing(feature) | Lack::Changed(feature) => {
+                    let why = it.made.lack_notes.get(feature);
+                    let why = why.map_or_else(|| lack.to_string(), |it| it.clone());
+                    let why = why.lines().next().unwrap_or_default().to_string();
+                    match it.spots.get(feature) {
+                        Some(&file) => parts.push((Some(file), why)),
+                        None => parts.extend(self.naming(&feature.name, &why)),
+                    }
+                }
+            }
+        }
+        let why = parts.iter().map(|it| &*it.1).collect::<Vec<_>>().join("\n");
+        (!parts.is_empty()).then_some(Stuck { why, parts })
+    }
+
+    /// This reason for each file with this word in it. A text with a class of Android has no other place.
+    fn naming(&self, word: &str, why: &str) -> Vec<(Option<usize>, String)> {
+        let files = self.app.files.iter().enumerate();
+        let all = files.filter(|(_, file)| file.text.contains(word));
+        let mut all: Vec<_> = all.map(|(at, _)| (Some(at), why.to_string())).collect();
+        if all.is_empty() {
+            all.push((None, why.to_string()));
+        }
+        all
     }
 
     pub(crate) fn asset_warnings(&self) -> String {
         self.asset_warnings.borrow().iter().cloned().collect()
     }
 
-    fn lacks(&self, (effect, part): (Id, usize), place: Spot, who: &str) -> String {
+    /// What is wrong with using this in a build without it, and what helps.
+    fn lacks(&self, (effect, part): (Id, usize), who: &str) -> (String, String) {
         let name = native::shown_part(self.typed, effect, part);
         let why = format!("`{name}` isn't in {who} of the app");
         let fix = format!(
             "write `if has {name} {{ .. }} else {{ .. }}` around it. When nobody uses {who} any more, take it out of `release/builds`"
         );
-        self.with_fix(place, &why, &fix)
+        (why, fix)
     }
 
     fn with_fix(&self, place: Spot, why: &str, fix: &str) -> String {
@@ -1558,7 +1751,8 @@ impl<'a> Scripts<'a> {
 
     /// Compares what the scripts need with the finished manifest and the app's bundled files.
     pub(crate) fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
-        let compiled = self.compile(now, "the new build").map_err(one)?;
+        let compiled = self.compile(now, "the new build");
+        let compiled = compiled.map_err(|it| one(it.why))?;
         let uses_air_assets = !compiled.made.list.air_assets.is_empty();
         let android = compiled.made.list.features.keys();
         let android = android.filter(|it| it.kind == Kind::Android);
@@ -1804,7 +1998,18 @@ impl Kept {
         // A build list and its matching sent list reference the same module hash; decode and check each once.
         let mut seen: HashMap<Name, Vec<(String, String)>> = HashMap::new();
         let builds = self.builds.iter().map(|build| &build.app.list);
-        for list in builds.chain(&self.sent) {
+        let lists: Vec<&List> = builds.chain(&self.sent).collect();
+        // A build that got only a part of a release can have just the old name there, and in later ones.
+        let last_without = |old: &String, new: &String| {
+            let own = |it: &&&List| it.saved.contains_key(old) && !it.gone.contains(old);
+            let history = &self.history;
+            let all = lists.iter().filter(own);
+            let all = all.filter(|it| !it.saved.contains_key(new));
+            let all = all.map(|it| it.number);
+            all.filter(|it| !history.went_back(*it) && !history.is_refresh(*it))
+                .max()
+        };
+        for &list in &lists {
             for file in &list.files {
                 let pairs = seen.entry(file.name).or_insert_with(|| {
                     let bytes = self.module(file.name);
@@ -1827,6 +2032,9 @@ impl Kept {
                     pairs
                 });
                 for (old, new) in pairs {
+                    if last_without(old, new).is_some_and(|it| it >= list.number) {
+                        continue;
+                    }
                     let since = all.entry(old.clone()).or_default().entry(new.clone());
                     let since = since.or_insert(list.number);
                     *since = list.number.min(*since);

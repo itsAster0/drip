@@ -996,21 +996,35 @@ a record that came new, a private value, `forget`, the limit, a release that is 
 
 ### A. Send only the safe part of a change
 
-**The gap (`docs/later.md:746`).** In `crates/drip-release/src/lib.rs:171-215`, `plan()` compiles the whole working tree for each capability group.
-If a commit fixes a parser bug and also adds a camera scanner without `if has Camera.scan`, older builds without the camera plugin get `Way::Store`
-and miss the parser fix too.
+**For somebody who makes an app.** One change repairs a mistake in `list.drip` and adds a scanner in `scan.drip`. The app that people have can't scan, so today it gets nothing until they
+install a new one from the store: `drip release` stops, or says that this build needs the store. With `drip release .. --partial` that build gets the new `list.drip`, together with `scan.drip`
+as it was in the release that it runs now. The new app for the store gets all of it, in the same release.
 
-**How it could work.** Today every release ships one merged module (`crates/drip-android/src/updates.rs:158`), and `release/sent/<n>-<short>.lines`
-already preserves the full source files of the previous release. When a build group hits `Way::Store`, `drip release --partial` can partition the
-`.drip` file graph: take the previous release's source files for the minimal subgraph reaching the unsupported capability, keep the new source files
-for everything else, typecheck the hybrid app, verify all `saved` rules, run the app's `drip test` suite on the hybrid, and emit one ordinary signed
-`List` + single module for that build group. Neither the phone nor the server changes at all.
+**How it works.** All of it is on the computer. The phone and the server get an ordinary release.
 
-**Still to decide:**
-- Must `--partial` always be opt-in, and must it stop when *any* file in the kept subgraph shares a `saved` state or modified `type` with a new file?
-- What should happen to tests that exercise the new capability when running `drip test` on the hybrid build (skip tests gated by `has`, or require
-  a passing non-gated subset)?
-- Is source-level mixing into one module enough, or will multi-module releases ever be needed?
+- **The sources of every release are kept already**, in `release/sent/<n>-<builds>.lines`. For each build that can't run the new sources, Drip begins with those and looks where something doesn't fit:
+  a call that the build doesn't have, an instruction, a view, a font. Such a file goes back to how it was in the release that this build runs.
+- **Then it checks the mixed app like any other**, and what no longer fits goes back too: a file with an error, and when that one is old already, the changed files that it uses. When a file is new, the files that use
+  it go back. That goes on until everything fits, or until nothing new is left. Then the build waits for the store, as without `--partial`.
+- **Whole files only.** A file that is half old is code that nobody wrote.
+- **It says which files are old, and why**, before it asks.
+- **It runs the app's tests on the mixed app.** A test that fails is named. With `--yes` it stops there, because nobody is there who could look at it. A file with tests that can't be built with the old files is counted as not tried.
+- Everything that `drip release` checks counts for it: the rules for saved values, addresses, permissions, the way back.
+
+| Decision | Reason |
+|---|---|
+| Only with `--partial` | Nobody has run this mix. Without it, the message says that it's there |
+| Files, and not declarations | Small enough: Drip apps have a file for each screen. A diff by declaration would mix two versions of one thought |
+| The old file comes from what this build runs, not from the last release | Another build may have got something else, also by an earlier `--partial` |
+| A name that a `was` replaces counts as moved only in a release where every build has the new name | Otherwise the `was` could go while phones with the mix still have the old name |
+| `if has` stays the better way | It's in the source and is tested there. `--partial` is for a change that is made already |
+| Not for a preview | Its testers can install the app |
+| One module, as always | Several of them would be for the size, which is [B](#b-load-screens-that-are-used-rarely-only-when-they-are-needed) |
+
+**Tests.** A change in two files of which one fits; a chain of three; a new file, one that went and one that got another function; a plugin whose call got another input; a second partial release on top of the first;
+a value with a new name; tests that pass, fail and can't be built; and a phone that takes the mix.
+
+**Done when** a phone with the old app gets the repair, and the new app gets everything, from one `drip release`.
 
 ### B. Load screens that are used rarely only when they are needed
 
@@ -1087,7 +1101,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - [x] 7. `prune`, `--diff`, and phones for each release
 - [x] 8. Pictures that come when they are needed
 - [x] C. Put back what a bad release saved
-- [ ] A. Send only the safe part of a change
+- [x] A. Send only the safe part of a change
 - [ ] B. Load screens that are used rarely only when they are needed
 - [ ] D. The last minutes before a bug, with the user's yes
 

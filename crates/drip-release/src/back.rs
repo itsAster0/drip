@@ -322,6 +322,7 @@ pub fn back(
             builds: same.iter().map(|build| build.number).collect(),
             short_name: short_name.clone(),
             way,
+            part: None,
         };
         let code = code_for(can, &short_name, past, history, to)
             .ok_or_else(|| vec![format!("release/sent has no list of release {to}")])?;
@@ -499,6 +500,7 @@ pub fn back_to_app(
             builds: same.iter().map(|build| build.number).collect(),
             short_name: short_name.clone(),
             way,
+            part: None,
         };
         let has: Vec<&List> = same
             .iter()

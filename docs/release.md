@@ -274,13 +274,38 @@ release says, and `check` runs after every edit and stays quick.
   did, or its `min`.
 - **What a script uses is read from the finished module**, not from the source. So a branch that `has` takes out leaves no trace: no
   feature, permission or address.
-- **Without `else`, everything stops** and the message names the build and the line. An `on Push.opened` for an effect that a build lacks
+- **Without `else`, everything stops** and the message names the build and the line. [`--partial`](#a-part-for-older-builds) goes on. An `on Push.opened` for an effect that a build lacks
   is left out in silence, because it can never happen there, and nobody could write `has` around it.
 - **An app starts at its `fn main()`**, which opens the first screen.
 - **What the engine itself does is in the lists too**, such as `every` and each part with its inputs. So a build with an older engine never
   gets [a screen that it can't draw](shapes.md).
 - **An effect has no version number.** What it looks like is compared, as for [`has`](design.md#when-a-plugin-adds-native-code).
 - When a build has an effect but not a permission that it needs by now, the build gets no release, and the message says so.
+
+### A part for older builds
+
+One change repairs `list.drip` and adds a scanner to `scan.drip`. An older build has no scanner, so it can't run the new app. With `drip release .. --partial` it gets
+the new `list.drip`, together with `scan.drip` as it was in the release that it runs now. The new app for the store gets everything, in the same release:
+
+```
+Over the air to build 1: 1 file, 2,104 bytes, with these files as they were in release 8
+  scan.drip: `Camera.scan` isn't in build 1 of the app (scan.drip:4:10)
+The store needs build 2:
+  the native half of camera is new
+The tests with the files for build 1: 41 passed, 0 failed
+  not tried, because it needs the new files: scan_test.drip
+```
+
+- **Files go back until everything fits.** First those with something that the build lacks. The mix is then checked and made like any other app, and what doesn't fit any
+  more goes back too: a new file that needs a newer one, or a changed file that an older one uses. A new file is left out when those that use it go back.
+- **Only whole files**, and they come from `release/sent/<n>-<builds>.lines`. Without that file there is no mix.
+- **When nothing new is left, the build waits for the store.** Without `--partial`, a missing effect stops the release for everybody.
+- **The tests of the app run on the mix**, because nobody has run it before. With `--yes`, one that fails stops the release. A file with tests that needs the new files isn't tried,
+  and `drip release` says so.
+- **It proves less than it sounds.** Names, types and saved values fit. That old and new code mean the same thing by a number, only a test can say. `if has` in the source stays the better
+  way, because everybody sees it there.
+- **A name that a `was` replaces** has moved only with the first release in which no build saves just the old one. `drip release` counts that.
+- The phone and the server see an ordinary release with one list. A preview has no `--partial`, because its testers can install the new app.
 
 ### Fonts, pictures and icons
 

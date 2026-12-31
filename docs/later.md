@@ -823,23 +823,6 @@ What it has to get right:
   repair.
 - Nothing of it is in the engine on the phone. Counting phones and crashes is a plugin of its own that an app chooses.
 
-### Sending only the part of a change that is safe
-
-One change repairs the attendance parser and also adds a new scanner, which needs a native camera plugin. Today a build without
-that plugin gets neither, unless the script asks with `has`. If nothing connects the two, that build could get the repair now and
-keep its old scanner until the store brings the new one. The compiler and the planner of `drip release` work this out for each
-group of builds, and the manager only shows it.
-
-- **A part may go alone** only when the whole result fits, not just the modules that changed: everything they use, also through
-  others, the old code that calls them, shared state and the types that go between them, saved values, what plugins have to offer,
-  and permissions.
-- **What can't be taken apart stays together.** When it isn't known whether two changes fit, both wait, and the message says why.
-- **The exact mix is built and tested** against that group of builds before it's signed.
-- **What is sent is a whole release:** one signed list that names every module, the kept ones and the new ones. The phone downloads
-  only the files it lacks and changes to all of them at once. Neither the server nor the phone ever puts modules together.
-- **It proves less than it sounds.** The build can show that names, types and features fit. It can't show that old and new code
-  mean the same thing by a number. So the tests run on the mix, and the message says what was checked and what wasn't.
-
 ### What a finger feels
 
 Use an optional effect plugin so an app without it ships no code for it.

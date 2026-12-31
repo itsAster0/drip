@@ -95,6 +95,7 @@ pub fn refresh(
         groups.push(Group {
             builds: same.iter().map(|build| build.number).collect(),
             short_name,
+            part: None,
             way: Way::Air(
                 Release {
                     list,

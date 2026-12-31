@@ -465,6 +465,20 @@ fn used(item: &tree::Item) -> Option<&tree::Name> {
     }
 }
 
+/// The names of the files that this one uses.
+pub fn uses(text: &str) -> Vec<String> {
+    let read = read_once(text);
+    let names = read.file.items.iter().filter_map(used);
+    names.map(|it| it.text.clone()).collect()
+}
+
+/// Whether there is a test in it.
+pub fn has_tests(text: &str) -> bool {
+    let read = read_once(text);
+    let mut items = read.file.items.iter();
+    items.any(|it| matches!(it.kind, ItemKind::Test(_) | ItemKind::Always(_)))
+}
+
 fn file(path: &Path, plugin: bool, open: &Open) -> Result<File, String> {
     let name = path.file_stem().unwrap_or_default();
     let shown = path.display().to_string();
@@ -520,13 +534,17 @@ fn doers(index: &Index, open: &Open) -> Vec<(PathBuf, Vec<String>)> {
 
 /// One index per app. Keep the order of the arguments, then follow uses in source order.
 pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
-    let open = Open::new();
+    load_with(paths, &Open::new())
+}
+
+/// The same with these texts instead of what is on the disk.
+pub fn load_with(paths: &[&String], open: &Open) -> (Vec<App>, Vec<String>) {
     let (mut groups, mut problems) = (BTreeMap::<PathBuf, App>::new(), vec![]);
     for path in paths {
         let path = Path::new(path);
-        let (home, plugin) = home_of(path, &open);
+        let (home, plugin) = home_of(path, open);
         let app = groups.entry(home).or_default();
-        problems.extend(app.add(path, plugin, &open).err());
+        problems.extend(app.add(path, plugin, open).err());
     }
     let mut apps = vec![];
     for (folder, mut app) in groups {
@@ -538,7 +556,7 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
         } else {
             Request::App
         };
-        match Index::read(&folder, &open, request) {
+        match Index::read(&folder, open, request) {
             Ok(index) => app.index = index,
             Err(problem) => {
                 problems.push(problem.message);
@@ -546,7 +564,7 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
             }
         }
         app.folder = folder;
-        problems.extend(app.finish(&open).err());
+        problems.extend(app.finish(open).err());
         apps.push(app);
     }
     (apps, problems)

@@ -640,6 +640,40 @@ pub fn test(asked: &[String]) -> bool {
     good && failed + not_yet == 0
 }
 
+/// What [`quiet_tests`] found.
+pub struct Quiet {
+    pub passed: usize,
+    /// Each with its file.
+    pub failed: Vec<String>,
+}
+
+/// Runs all tests of these files and shows nothing. Gives nothing when one of them can't be built.
+pub fn quiet_tests(app: &App) -> Option<Quiet> {
+    let (typed, _) = app.check_with(Mode::Test, false);
+    let typed = typed?;
+    let tests = tests_of(app, &typed);
+    let (mut passed, mut failed) = (0, vec![]);
+    for group in test_groups(&typed, &tests) {
+        let mut built = build_to_run(&typed, group).ok()?;
+        if built.runs.iter().any(|it| it.func.is_err()) {
+            return None;
+        }
+        for (at, &id) in group.iter().enumerate() {
+            let good = match run_one(&built, at, Want::Texts, false).0 {
+                Outcome::Gave(results) => built.failed(id, &results).is_none(),
+                _ => false,
+            };
+            if good {
+                passed += 1;
+            } else {
+                let decl = &typed.decls[id];
+                failed.push(format!("{} in {}", decl.name, app.files[decl.file].path));
+            }
+        }
+    }
+    Some(Quiet { passed, failed })
+}
+
 /// Packs consecutive file test slices into small groups (keeping each file's tests together).
 pub fn test_groups<'a>(typed: &typed::App, tests: &'a [Id]) -> Vec<&'a [Id]> {
     const MAX_FILES: usize = 8;

@@ -24,7 +24,19 @@ impl fmt::Display for Plan {
         for group in &self.groups {
             let builds = builds(group.builds.iter().copied());
             match &group.way {
-                Way::Air(release) => writeln!(f, "Over the air to {builds}: {}", size(release))?,
+                Way::Air(release) => {
+                    write!(f, "Over the air to {builds}: {}", size(release))?;
+                    if let Some(part) = &group.part {
+                        writeln!(
+                            f,
+                            ", with these files as they were in release {}",
+                            part.from
+                        )?;
+                        lines(f, &part.files)?;
+                    } else {
+                        writeln!(f)?;
+                    }
+                }
                 Way::Nothing => writeln!(f, "Nothing new for {builds}")?,
                 Way::Store(why) => {
                     writeln!(f, "Only with an app from the store for {builds}:")?;

@@ -793,6 +793,9 @@ pub struct Release {
     /// Show line-by-line source differences (use with `--diff`)
     #[arg(long, requires = "diff")]
     pub full: bool,
+    /// Give a build that can't run all of the app the files that it can, and leave the others as they were
+    #[arg(long)]
+    pub partial: bool,
     /// Re-sign the current release with a new number and date without recompiling scripts
     #[arg(
         long,
@@ -801,6 +804,7 @@ pub struct Release {
             "inside",
             "diff",
             "full",
+            "partial",
             "sign_second_cmd",
             "weight",
             "note",
