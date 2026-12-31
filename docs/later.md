@@ -195,7 +195,6 @@ the language need the owner's yes.
 28. `"".slice(0, 1)` stops the event, and `drip check` says nothing (r). Something that takes less when there is less would help.
 29. The shade of `above` and what lies in it fade together, so a sheet can be seen through on its way out.
 30. `gap` of a `pager` makes each page smaller on both sides, also without `peek`.
-35. What an `on open` waits for ends without a word when its view goes away.
 36. `drip check` doesn't see a native view outside the plugin with its Kotlin. Only the APK build fails.
 37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
 
