@@ -1567,7 +1567,9 @@ impl SimState {
         let start = live.vm.name(start_name);
         let hears_language: Vec<u32> = hears
             .iter()
-            .filter(|it| it.starts_with("language.") && it.ends_with(" App.active(nil)"))
+            .filter(|it| {
+                it.starts_with(drip_code::needs::LANGUAGE_ON) && it.ends_with(" App.active(nil)")
+            })
             .map(|it| live.vm.name(it))
             .collect();
         let hears_active: Vec<u32> = plan

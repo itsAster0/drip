@@ -890,8 +890,9 @@ fn once(
     // The window that the test has now, and the language that it picked.
     let mut phone = Window::begins();
     let mut language = ORIGINAL.to_string();
-    let hears_language =
-        |it: &&String| it.starts_with("language.") && it.ends_with(" App.active(nil)");
+    let hears_language = |it: &&String| {
+        it.starts_with(drip_code::needs::LANGUAGE_ON) && it.ends_with(" App.active(nil)")
+    };
     let hears_language = hears.iter().filter(hears_language);
     let hears_language: Vec<u32> = hears_language.map(|it| live.vm.name(it)).collect();
     live.deliver(&mut said, &phone)

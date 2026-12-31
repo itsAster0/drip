@@ -225,7 +225,7 @@ impl Hears<String> {
         let active: Vec<String> = named(" App.active(");
         let (language, active) = active
             .into_iter()
-            .partition(|name| name.starts_with("language."));
+            .partition(|name| name.starts_with(drip_code::needs::LANGUAGE_ON));
         Hears {
             language,
             active,

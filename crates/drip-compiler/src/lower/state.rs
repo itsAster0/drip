@@ -274,7 +274,11 @@ impl<'t> Lower<'t> {
         let decl = &self.app.decls[id];
         let same = |it: &&Decl| it.file == decl.file && matches!(it.kind, DeclKind::On(_));
         let before = self.app.decls[..id].iter().filter(same).count();
-        format!("{}.on {before}", self.app.files[decl.file].name)
+        if decl.file == self.language {
+            format!("{}{before}", drip_code::needs::LANGUAGE_ON)
+        } else {
+            format!("{}.on {before}", self.app.files[decl.file].name)
+        }
     }
 
     /// What `on change(value)` looks at.

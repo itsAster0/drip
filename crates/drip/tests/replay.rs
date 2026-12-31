@@ -1391,3 +1391,21 @@ fn the_phone_answers_before_main_and_before_the_app_becomes_active() {
     let said = late.replay(&[]);
     assert!(!said.contains("isn't the same"), "{said}");
 }
+
+#[test]
+fn an_active_handler_in_a_file_named_language_runs_only_on_activation() {
+    let app = r#"use language
+        screen Home() { text("{language.count()}") }
+        fn main() { open(Home()) }
+    "#;
+    let language = r#"
+        state times = 0
+        on App.active { times = times + 1 }
+        pub fn count() -> int { return times }
+    "#;
+    let mut runs = Runs::with_files("own-language", app, CAMPUS, &[("language.drip", language)]);
+    runs.round(|app, screen| app.hear(News::Active, screen));
+    runs.ends();
+    let screen = runs.replay(&["3"]);
+    assert!(screen.contains("\"1\""), "{screen}");
+}

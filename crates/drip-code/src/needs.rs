@@ -56,6 +56,9 @@ pub const HAPPEN: &str = "happen:";
 /// The internal effect by which a worker start hands its results back to its worker thread.
 pub const WORKER_GAVE: &str = "worker.gave";
 
+/// A slash can't be part of the file name of an app or plugin.
+pub const LANGUAGE_ON: &str = "/language.on ";
+
 /// The event of an effect that a start hears, as in `main.on 1 camera.Camera.code(text)` for an `on Camera.code`.
 pub fn heard(start: &str) -> Option<&str> {
     let mut words = start.splitn(3, ' ');

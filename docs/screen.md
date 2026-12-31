@@ -397,7 +397,7 @@ and only by an app that uses them.
 What the phone does, on Android in [Languages.kt](../android/engine/Languages.kt):
 
 1. **It sends `App.active` before the first frame**, and each time the app comes to the front. That runs every start whose name ends with
-   ` App.active(nil)`.
+   ` App.active(nil)`. The built-in handlers begin with `/language.on `. A file named `language.drip` in an app or plugin gives `language.on `.
 2. It keeps a pick that isn't empty: `LocaleManager.setApplicationLocales` from Android 13 on, a setting of its own before that. When such a phone
    gets Android 13, the pick moves over.
 3. It answers with the pick when that is among the languages, also with one that was picked in the phone's settings. Otherwise with the best one for
