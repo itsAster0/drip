@@ -200,7 +200,8 @@ impl Store for Folder {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |it| it.as_secs());
         let mut bytes = Vec::new();
-        file.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes)?;
+        file.take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)?;
         if bytes.len() > limit {
             return Err(ErrorKind::InvalidData.into());
         }
@@ -431,7 +432,10 @@ pub mod tests {
             });
             let who = made.iter().position(|it| *it).unwrap();
             assert_eq!(made.iter().filter(|it| **it).count(), 1);
-            assert_eq!(stores[0].read(&path, 5000).unwrap(), Some(vec![who as u8; 5000]));
+            assert_eq!(
+                stores[0].read(&path, 5000).unwrap(),
+                Some(vec![who as u8; 5000])
+            );
         }
         assert_eq!(stores[0].list("apps/in.example/log").unwrap().len(), 50);
         assert_eq!(fs::read_dir(temp.0.join(HALF)).unwrap().count(), 0);
@@ -510,7 +514,10 @@ pub mod tests {
         let paths = ["any/file".to_owned()];
         store.replace(&paths[0], b"123").unwrap();
         assert_eq!(store.read(&paths[0], 3).unwrap().unwrap(), b"123");
-        assert_eq!(store.read(&paths[0], 2).unwrap_err().kind(), ErrorKind::InvalidData);
+        assert_eq!(
+            store.read(&paths[0], 2).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
         assert!(store.read_all(&paths, 1).is_err());
         assert!(store.read_all_dated(&paths, 0).is_err());
     }
