@@ -378,7 +378,7 @@ pub enum Command {
   drip release main.drip AndroidManifest.xml --try
   drip release main.drip AndroidManifest.xml --diff
   drip release main.drip AndroidManifest.xml --diff --full
-  drip release main.drip AndroidManifest.xml --send --note \"Fixes sign-in\"
+  drip release main.drip AndroidManifest.xml --send --data release.json
   drip release main.drip AndroidManifest.xml --send --share \"10, 100 after 1d\"")]
     Release(Release),
 
@@ -708,12 +708,9 @@ pub struct About {
     /// How soon people should have it
     #[arg(long)]
     pub weight: Option<HowSoon>,
-    /// What is new, for people
-    #[arg(long, value_name = "text", allow_hyphen_values = true)]
-    pub note: Vec<String>,
-    /// The same in another language of the app
-    #[arg(long, value_names = ["language", "text"], num_args = 2, action = ArgAction::Append, allow_hyphen_values = true)]
-    pub note_in: Vec<String>,
+    /// A JSON file or an object starting with {, up to 4096 bytes without spaces between parts
+    #[arg(long, value_name = "json")]
+    pub data: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -807,8 +804,6 @@ pub struct Release {
             "partial",
             "sign_second_cmd",
             "weight",
-            "note",
-            "note_in",
             "share",
             "rule",
             "at",
@@ -857,12 +852,9 @@ pub struct Preview {
     /// Don't ask
     #[arg(long)]
     pub yes: bool,
-    /// What is new, for people
-    #[arg(long, value_name = "text", allow_hyphen_values = true)]
-    pub note: Vec<String>,
-    /// The same in another language of the app
-    #[arg(long, value_names = ["language", "text"], num_args = 2, action = ArgAction::Append, allow_hyphen_values = true)]
-    pub note_in: Vec<String>,
+    /// A JSON file or an object starting with {, up to 4096 bytes without spaces between parts
+    #[arg(long, value_name = "json")]
+    pub data: Option<String>,
     #[command(flatten)]
     pub sign: SignCmd,
     #[command(flatten)]

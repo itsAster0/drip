@@ -50,31 +50,31 @@ List large `pictures/...` paths (and optional `limit 16 MB`, up to `32 MB`) in `
 
 ## Updates in the app
 
-The phone looks for updates by itself, and the next start shows a new one. An app that wants more draws it itself:
-
 ```
-state updating = false
+use json
 
-view Update() {
-  match Updates.state {
-    .Loading(done) => progress(done, "Downloading an update")
-    .Ready(.Important, note) => card {
-      text(if note != "" { note } else { "An update is ready" })
-      button("Restart to update") {
-        updating = true // the app shows a loading screen while this is true
-        Updates.restart()
-        updating = false // only when nothing was started
-      }
+type Details { new: text }
+state message = ""
+on Updates.changed { update =>
+  match update {
+    .Ready(_, data) => {
+      let details: Details = json.decode(data) else { return }
+      message = details.new
     }
     _ => { }
   }
 }
+
+view Update() {
+  if message != "" { button(message) { Updates.restart() } }
+}
 ```
 
-- `drip release .. --weight important --note "Fixes sign-in" --note-in hi ".."` says how much a release matters: `usual`, `important` or `urgent`. A phone that skips releases gets the highest weight of them and the newest note, which has at most 300 letters.
+- `drip release .. --weight important --data release.json` signs any JSON value up to 4,096 bytes without spaces between parts. A phone gets the highest skipped weight and the newest data. Decode in an event because drawing can't decode.
+- `Updates.now.data` is the running release's JSON, even offline, or `""`. Everyone can read it. A refresh keeps it unless given new data.
 - **No weight starts an update by itself.** The app asks, the user taps, or the next start brings it.
 - `Updates.restart()` keeps what is `saved`, and `state` begins anew. The last picture stays until the new version has its first.
-- `Updates.check()` looks now, and gives `.Nothing`, `.Ready(weight, note)` or `.Failed(why)`. The server is asked at most once a minute, also in a loop.
+- `Updates.check()` looks now, and gives `.Nothing`, `.Ready(weight, data)` or `.Failed(why)`. The server is asked at most once a minute, also in a loop.
 - `Updates.setup(UpdateSetup { every: 10m, on_leave: true })` in `main` looks more often, and starts a ready update when the user comes back to the app. A form that was half full is empty then, so leave `on_leave` out of an app with long ones. The phone goes on looking whatever the script does.
 - `Updates.ready()` holds back "this new release works" (and what it saves) after the first screen until startup finishes, up to `ready_wait` in `UpdateSetup` (15s by default, 1s to 30s). A script bug while waiting fails the update at once; leaving cleanly or timing out without a bug lets it pass so offline starts and short visits keep what was saved. Apps that don't call `Updates.ready()` pay nothing.
 - In a test there is no update: `answer(Updates.check, .Failed(.Offline))` and `happen(Updates.changed, .Ready(.Urgent, "Fixes sign-in"))` make one. `Updates.restart()` never goes on there, as on a phone. `answer(Updates.restart, nil)` lets it.

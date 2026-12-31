@@ -3,6 +3,8 @@
 A plan for eight improvements to [releases over the air](release.md) and [the release server](server.md), checked against today's code, followed by
 four shorter sketches (`C`, `A`, `B`, `D`), the build order, what is decided, and what the owner has to decide.
 
+- [x] Sign up to 4,096 bytes of developer JSON in version 8 of the list. A refresh can replace it without changing the code.
+
 ## Rules for all of it
 
 - **No crates from outside** in `drip-engine`, `drip-android`, `drip-release`, `drip-server` or `drip` without the owner's yes. `./check` enforces
@@ -293,10 +295,10 @@ giving a key to the server.
 - **`List` additions** (`crates/drip-engine/src/release/list.rs`), in two steps:
   - `to_app: u8` (`DREL` v4): `0` = module files, `1` = run the module inside the APK. `List::decode` enforces that `files` and `gone` are empty then.
   - `way_back {from: u64, to: u64}` and `preview` (`DREL` v6), at the end. `from` is the release that is taken back and equals `number`. `to` is the
-    release whose code runs then, or 0 for the app's own, and only then `to_app` is set. Weights and notes are empty.
+    release whose code runs then, or 0 for the app's own, and only then `to_app` is set. Weights are empty. Data comes from the target.
   - Size of such a list: header + app + key + `saved` types (~250–700 bytes, under 1 KB).
 - **Commands:**
-  - `drip rollback app.drip AndroidManifest.xml --to-app [--send] [--yes] [--try] [--note ..]`:
+  - `drip rollback app.drip AndroidManifest.xml --to-app [--send] [--yes] [--try] [--data release.json]`:
     - Builds one `to_app = true, number = last + 1` list per active build group using that build's `inside` list.
     - Runs `unread()` (`back.rs:337`) and `told()` (`back.rs:358`) comparing `inside` against every release since `inside.number`, prints all
       saved-value warnings, stops if any saved value became unreadable, and strips only fields-dropped-without-default names from `list.saved` (exact
@@ -435,7 +437,7 @@ date so phones can tell "quiet month" from "blocked network".
 - **`drip release --refresh`:**
   - `drip release app.drip AndroidManifest.xml --refresh [--send] [--yes] [--try] [--sign-cmd ..]`
   - Reads the latest sent list per active build group from `release/sent` (does **not** recompile scripts, just like `drip rollback`), keeps the exact
-    same `files`, `features`, `saved`, `gone`, `hosts`, `exports`, `important_at`, `urgent_at`, and `notes`, sets `number = last + 1` and
+    same `files`, `features`, `saved`, `gone`, `hosts`, `exports`, `important_at`, `urgent_at`, and `data` unless replaced, sets `number = last + 1` and
     `made_at = now()`, signs, and writes/sends.
   - A phone that runs the same files, saved values, hosts and exports only takes the new date and number. It asks for no restart and shows nothing.
   - Records `refresh of <base_code_number>` in `sent/<n>.about` and `Slip` (`refresh of <n>`), so `History::code_of()` (`back.rs:45`) maps it to
@@ -444,7 +446,7 @@ date so phones can tell "quiet month" from "blocked network".
 
 ### Order of checks on the phone, and power loss
 
-- The signature and the list are checked as for any release. `Id` has a third part, `code`: the SHA-256 of what runs, without number, date, notes,
+- The signature and the list are checked as for any release. `Id` has a third part, `code`: the SHA-256 of what runs, without number, date, data,
   weight and capabilities. `failed` and `run` go by it. So code that failed on a phone stays refused under any number, also after a rollback.
 - **A phone that runs this code already** writes the new list, syncs its name and replaces `state` once. The tries, the crash counts and the release
   before stay as they are, also in the middle of a try. Nothing else is downloaded, and nothing is ready for the next start.
@@ -636,7 +638,7 @@ An app can tag a phone locally with `Updates.set_group("qa")` so `--for "group q
     the phone's own channel or on a non-preview joined channel changes nothing. After a preview ends, a phone keeps the preview's code until its own
     channel has a higher release number.
 - **`drip preview`, landing page, dashboard and QR code:**
-  - `drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--note ..]`:
+  - `drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--data release.json]`:
     - Stops when a saved value or a type in one is new or different from non-preview releases, or when anything is `gone`, unless `--allow-saved`
       is given (which warns what stays on testers' phones and that later releases are checked against it).
     - Creates/renews `preview/<slug>` with `--ttl` (requires login), compiles and signs the release with `preview <slug>`, sends it to
@@ -774,7 +776,7 @@ server-rendered HTML.
       prints a compact unified diff using a ~60-line LCS/Myers diff in plain Rust, no new crate).
     - Module size delta: plain bytes, `.gz` bytes (item 2), and patch bytes from `prev` (item 5).
     - Added/removed `features`, `hosts`, `permissions`, `saved`, `gone`, `exports` (switches defaults), and `air_assets` (item 8).
-    - Changed env fingerprints (`check_env_changes`, `release.rs:1729`), weight and notes.
+    - Changed env fingerprints (`check_env_changes`, `release.rs:1729`), weight and data.
 - **Per-release phone counts on `/dashboard/<app>/counts` (and `drip counts`):**
   - In `crates/drip-server/src/counts/report.rs`:
     - Add `release_people: BTreeMap<u64, Sketch>` (joined across all retained days for each release) and `recent_people: BTreeMap<u64, Sketch>`

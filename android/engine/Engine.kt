@@ -449,8 +449,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 }
                 val number = bytes.getLong()
                 val madeFor = bytes.text()
+                val data = bytes.text()
                 val isNew = bytes.get().toInt() == 1
                 val undone = List(bytes.getInt()) { bytes.getLong() }
+                if (release == null) happened("ReleaseInfo.current", listOf(Record(listOf(number, updates?.channels?.asks ?: "main", emptyList<String>(), data))))
                 release = Release(number, madeFor, isNew, undone).also { if (!it.isNew) server?.settles() }
                 if (phone !== nobody && plugins?.app?.hasObservers == true) notifyStart()
             }
@@ -625,10 +627,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         languages?.asked(effect, inputs)?.let {
             phone.mirrored(languages.mirrored)
             answer(call, listOf(it))
-            // The note may be there in this one too, and update rules read the app's language locally.
+            // Update rules read the app's language locally.
             if (effect == "Phone.language") {
                 updates?.language = languages.current
-                server?.waits?.let(::tellUpdate)
             }
             return
         }
@@ -659,11 +660,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     private fun tellUpdate(state: UpdateState) = happened("Updates.changed", slots(state))
 
-    /** As `Update` in the file of the language: which case, `done`, the number of the weight or of the error, the note or what went wrong, and no own message. */
+    /** As `Update` in the file of the language: which case, `done`, the number of the weight or of the error, the data or what went wrong, and no own message. */
     private fun slots(state: UpdateState): List<Any?> = when (state) {
         UpdateState.Nothing -> listOf(0L, 0.0, 0L, "", null)
         is UpdateState.Loading -> listOf(1L, state.done, 0L, "", null)
-        is UpdateState.Ready -> listOf(2L, 0.0, state.weight.toLong(), languages?.note(state.notes) ?: "", null)
+        is UpdateState.Ready -> listOf(2L, 0.0, state.weight.toLong(), state.data, null)
         is UpdateState.Failed -> listOf(3L, 0.0, state.kind.toLong(), state.message, null)
     }
 

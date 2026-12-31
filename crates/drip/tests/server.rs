@@ -1363,8 +1363,7 @@ fn rollback_to_app_sends_syncs_and_shows_in_channel() {
 
     let store_files = place.folder.join("home/store/files");
     let files_before = std::fs::read_dir(&store_files).unwrap().count();
-    let sent =
-        ann.good("rollback app.drip AndroidManifest.xml --to-app --send --yes --note Emergency");
+    let sent = ann.good("rollback app.drip AndroidManifest.xml --to-app --send --yes --data {}");
     assert!(sent.contains("Sent release 3, version 1.2"), "{sent}");
     // Zero new module files uploaded to `files/`.
     assert_eq!(
@@ -1917,7 +1916,7 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
     assert!(!ok, "{out}");
     assert!(out.contains("Nothing was released here yet"), "{out}");
 
-    // 2. Refused with flags that change a release (`--weight`, `--note`, `--share`, `--for`, `--at`, `--inside`, `--diff`).
+    // 2. Refused with flags that change a release (`--weight`, `--share`, `--for`, `--at`, `--inside`, `--diff`).
     for bad_args in [
         vec![
             "release",
@@ -1932,8 +1931,7 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
             "app.drip",
             "AndroidManifest.xml",
             "--refresh",
-            "--note",
-            "hi",
+            "--partial",
         ],
         vec![
             "release",
@@ -2088,10 +2086,17 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
         "app.drip",
         "AndroidManifest.xml",
         "--refresh",
+        "--data",
+        r#"{"new":"Updated"}"#,
         "--send",
         "--yes",
     ]);
     assert!(ok, "{out}");
+    assert!(out.contains(r#"Data: {"new":"Updated"}"#), "{out}");
+    assert!(
+        ann.good("channel app.drip")
+            .contains(r#"{"new":"Updated"}"#)
+    );
     assert!(out.contains("Sent release 4, version 1.3"), "{out}");
     assert_eq!(
         ann.read("release/sent/4.about"),

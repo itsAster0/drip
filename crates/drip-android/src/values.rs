@@ -82,6 +82,7 @@ pub enum Say<'a> {
         number: u64,
         /// The short name of the builds that it's for.
         made_for: &'a str,
+        data: &'a str,
         /// It has never shown a screen, so it can still be undone.
         is_new: bool,
         /// Release numbers that were tried and undone on this phone.
@@ -155,12 +156,14 @@ pub fn write(say: &Say) -> Vec<u8> {
         Say::Release {
             number,
             made_for,
+            data,
             is_new,
             undone,
         } => {
             out.push(6);
             out.extend(number.to_le_bytes());
             put_text(&mut out, made_for);
+            put_text(&mut out, data);
             out.push(u8::from(*is_new));
             put_count(&mut out, undone.len());
             for &n in *undone {
@@ -263,11 +266,7 @@ pub fn write_wants(wants: &Wants) -> Vec<u8> {
         Wants::Ready(ready) => {
             out.push(2);
             out.push(ready.weight as u8);
-            put_count(&mut out, ready.notes.len());
-            for (lang, note) in &ready.notes {
-                put_text(&mut out, lang);
-                put_text(&mut out, note);
-            }
+            put_text(&mut out, &ready.data);
         }
     }
     out
@@ -478,12 +477,14 @@ pub mod tests {
         let bytes = write(&Say::Release {
             number: 4,
             made_for: "1f0c",
+            data: "42",
             is_new: false,
             undone: &[2, 3],
         });
         let mut expected = vec![6];
         expected.extend(4u64.to_le_bytes());
         put_text(&mut expected, "1f0c");
+        put_text(&mut expected, "42");
         expected.push(0);
         put_count(&mut expected, 2);
         expected.extend(2u64.to_le_bytes());

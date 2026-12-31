@@ -24,7 +24,7 @@ pub use download::{
 };
 pub use list::{
     AirAsset, Feature, Field, File, Key, Kind, List, Look, MAX_AIR_ASSET_PIXELS,
-    MAX_AIR_ASSET_SIDE, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_NOTE_CHARS, Shape, Type, WayBack,
+    MAX_AIR_ASSET_SIDE, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_DATA_BYTES, Shape, Type, WayBack,
     Weight, is_air_asset_path,
 };
 pub use rule::{

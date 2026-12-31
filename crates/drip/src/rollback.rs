@@ -4,9 +4,7 @@
 use crate::channel;
 use crate::cli;
 use crate::paint;
-use crate::release::{
-    Asked, Kept, Result, folder_of, has_languages, no_key, note, now, one, read, say, serve,
-};
+use crate::release::{Asked, Kept, Result, folder_of, no_key, note, now, one, read, say, serve};
 use crate::send::{self, make_waiting};
 use drip_compiler::Lines;
 use drip_engine::release::{List, file_path};
@@ -44,8 +42,6 @@ fn go_back(
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
-    let texts = languages(project);
-    has_languages(&asked.about, texts.iter().map(String::as_str))?;
     let signer = SignerConfig::from_cli(asked.sign_cmd.clone(), None).map_err(one)?;
     let keys = Keys::new(project).with_signer(signer);
     let command = format!("{file} {}", manifest_path.display());
@@ -272,15 +268,6 @@ pub fn ask_on(question: &str, on_errors: bool) -> Result<()> {
     Err(one("Nothing was done".into()))
 }
 
-/// The languages of the files in `texts`.
-fn languages(project: &Path) -> Vec<String> {
-    let files = fs::read_dir(project.join("texts")).into_iter().flatten();
-    let paths = files.flatten().map(|it| it.path());
-    let texts = paths.filter(|it| it.extension().is_some_and(|it| it == "txt"));
-    let names = texts.filter_map(|it| Some(it.file_stem()?.to_str()?.to_string()));
-    names.collect()
-}
-
 /// `release 8, version 42.7, of 2026-12-24 09:30 UTC: Fixes sign-in`
 fn described(kept: &Kept, number: u64) -> String {
     let mut out = format!("release {number}, version {}", kept.history.version(number));
@@ -295,9 +282,8 @@ fn described(kept: &Kept, number: u64) -> String {
                 }
             }
         }
-        let note = list.notes.get(drip_compiler::ORIGINAL);
-        if let Some(note) = note.or_else(|| list.notes.values().next()) {
-            out += &format!(": {note}");
+        if !list.data.is_empty() {
+            out += &format!(": {}", list.short_data());
         }
     }
     out

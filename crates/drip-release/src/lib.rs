@@ -22,7 +22,7 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    Feature, File, Key, Kind, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Shape, Signer, Type,
+    Feature, File, Key, Kind, Lack, List, MAX_DATA_BYTES, MAX_FILE, Name, Shape, Signer, Type,
     Verify, Weight, accept, join, lacks, open, saved_changes, sha256,
 };
 
@@ -141,7 +141,7 @@ pub struct Store {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct About {
     pub weight: Weight,
-    pub notes: BTreeMap<String, String>,
+    pub data: String,
     /// Saved values that a bad release got wrong: by name, the first and the last of those releases. Phones put back what was there before.
     pub restore: BTreeMap<String, (u64, u64)>,
 }
@@ -653,14 +653,8 @@ fn next(
     made_at: u64,
     about: &About,
 ) -> Result<List, Vec<String>> {
-    // The list refuses these too, but can't say which note it is.
-    for (lang, note) in &about.notes {
-        let chars = note.chars().count();
-        if chars == 0 || chars > MAX_NOTE_CHARS || note.contains(char::is_control) {
-            return Err(vec![format!(
-                "the note for `{lang}` has {chars} characters. It has to be one line of 1 to {MAX_NOTE_CHARS}"
-            )]);
-        }
+    if about.data.len() > MAX_DATA_BYTES {
+        return Err(vec!["release data exceeds 4096 bytes".into()]);
     }
     if let Some(other) = old.iter().find(|list| list.app != app) {
         return Err(vec![format!("{} is another app than {app}", other.app)]);
@@ -686,7 +680,7 @@ fn next(
         key: key.clone(),
         important_at: newest_with(Weight::Important, |list| list.important_at),
         urgent_at: newest_with(Weight::Urgent, |list| list.urgent_at),
-        notes: about.notes.clone(),
+        data: about.data.clone(),
         restore: about.restore.clone(),
         ..List::default()
     })

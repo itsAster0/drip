@@ -693,7 +693,7 @@ impl Server {
         Ok(page(200, text))
     }
 
-    /// The newest releases up to this number, each with one of its lists: they have the same weight and notes.
+    /// The newest releases up to this number, each with one of its lists: they have the same weight and data.
     fn cards(&self, book: &Book, last: u64, most: usize) -> Result<Vec<Card>, Stop> {
         let slips = book.state.slips.range(..=last).rev().take(most);
         let some = slips.filter_map(|(number, (_, slip))| {
@@ -1149,8 +1149,8 @@ fn show_cards(out: &mut Page, book: &Book, cards: &[Card], now: u64) {
                 } else if list.important_at == *number {
                     out.html("<p><strong>Important</strong></p>\n");
                 }
-                for (language, note) in &list.notes {
-                    put!(out; "<p><span class=\"soft\">" (language) "</span> <bdi>" (note) "</bdi></p>\n");
+                if !list.data.is_empty() {
+                    put!(out; "<p><bdi>" (list.short_data()) "</bdi></p>\n");
                 }
             }
         }

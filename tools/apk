@@ -148,14 +148,14 @@ release_all() {
       cp android/demo/$stand out/updates/$stand
     fi
     case $number in
-      2) "$drip" release out/updates/main.drip $manifest --yes --weight important --note "Fixes taps" > out/updates/said || { cat out/updates/said; exit 1; } ;;
-      3) "$drip" release out/updates/main.drip $manifest --yes --weight urgent --note "Security fix" > out/updates/said || { cat out/updates/said; exit 1; } ;;
-      5) "$drip" release out/updates/main.drip $manifest --yes --note "Release five" > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      2) "$drip" release out/updates/main.drip $manifest --yes --weight important --data '{"new":"Fixes taps"}' > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      3) "$drip" release out/updates/main.drip $manifest --yes --weight urgent --data '{"new":"Security fix"}' > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      5) "$drip" release out/updates/main.drip $manifest --yes --data '{"new":"Release five"}' > out/updates/said || { cat out/updates/said; exit 1; } ;;
       *) "$drip" release out/updates/main.drip $manifest --yes > out/updates/said || { cat out/updates/said; exit 1; } ;;
     esac
     [ $number = 1 ] || cp -r out/updates/release/server out/test-assets/server/$number
   done
-  "$drip" rollback out/updates/main.drip $manifest --to-app --yes --note "Back to app" > out/updates/said || { cat out/updates/said; exit 1; }
+  "$drip" rollback out/updates/main.drip $manifest --to-app --yes --data '{"new":"Back to app"}' > out/updates/said || { cat out/updates/said; exit 1; }
   cp -r out/updates/release/server out/test-assets/server/6
   "$drip" release out/updates/main.drip $manifest --refresh --yes > out/updates/said || { cat out/updates/said; exit 1; }
   cp -r out/updates/release/server out/test-assets/server/7

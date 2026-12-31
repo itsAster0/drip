@@ -1664,9 +1664,8 @@ pub enum Update {
   Nothing
   /// `done` goes from 0 to 1.
   Loading(done: num)
-  /// It's whole, and the next start of the app shows it. The weight is the highest of all releases that were skipped, and the note is
-  /// that of the newest, in the app's language, or "".
-  Ready(weight: UpdateWeight, note: text)
+  /// It's whole, and the next start of the app shows it. The weight is the highest of all releases that were skipped, and the newest release supplies the JSON data, or "".
+  Ready(weight: UpdateWeight, data: text)
   Failed(why: Error)
 }
 /// When the phone looks for updates. It can only look earlier and more often than by itself, never later or less.
@@ -1707,8 +1706,17 @@ pub effect Updates {
   /// Something about `Updates.state` is new.
   on changed: Update
 }
+pub type RunningRelease {
+  number: int = 0
+  channel: text = "main"
+  channels: [text] = []
+  data: text = ""
+}
+effect ReleaseInfo { on current: RunningRelease }
+state updates_now = RunningRelease { }
 state updates_state: Update = .Nothing
 on Updates.changed { next => updates_state = next }
+on ReleaseInfo.current { current => updates_now = current }
 
 // Tests.
 

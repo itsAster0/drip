@@ -19,7 +19,7 @@ pub struct Refresh {
 }
 
 /// Plans a refresh release for every active build group, keeping `to_app` and every field of each
-/// group's current list except `number` and `made_at`. Never compiles scripts and never refreshes
+/// group's current list except `number`, `made_at` and any replacement data. Never compiles scripts and never refreshes
 /// a preview release.
 pub fn refresh(
     builds: &[Build],
@@ -27,6 +27,7 @@ pub fn refresh(
     past: &[List],
     history: &History,
     made_at: u64,
+    data: &str,
     mut file: impl FnMut(Name) -> Result<Vec<u8>, String>,
 ) -> Result<Refresh, Vec<String>> {
     let last = history.last().ok_or_else(|| {
@@ -72,6 +73,9 @@ pub fn refresh(
         let mut list = current.clone();
         list.number = number;
         list.made_at = made_at;
+        if !data.is_empty() {
+            list.data = data.into();
+        }
         list.encode()
             .map_err(|why| vec![format!("the list of the release: {why}")])?;
         let mut modules = BTreeMap::new();
@@ -112,7 +116,10 @@ pub fn refresh(
         plan: Plan {
             number,
             version: version_with(newest, history, number),
-            about: About::default(),
+            about: About {
+                data: data.into(),
+                ..About::default()
+            },
             groups,
             store: None,
             newer_engine: false,

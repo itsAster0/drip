@@ -822,7 +822,7 @@ fn sha256_is_the_same_as_that_of_openssl() {
 }
 
 #[test]
-fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
+fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_data() {
     let builds = [build(40, http(1)), build(41, with_camera(http(2)))];
     let now = with_camera(http(0));
     let plan = |past: &[List], about: &About, n| {
@@ -835,34 +835,25 @@ fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
         };
         super::plan(&builds, &now, past, &History::default(), NOW, about, make)
     };
-    let about = |weight, notes: &[(&str, &str)]| About {
+    let about = |weight, data: &str| About {
         weight,
-        notes: notes
-            .iter()
-            .map(|(lang, note)| (lang.to_string(), note.to_string()))
-            .collect(),
+        data: data.into(),
         ..About::default()
     };
-
-    let notes = [("en", "Fixes sign-in"), ("hi", "साइन-इन ठीक किया")];
-    let urgent = about(Weight::Urgent, &notes);
+    let urgent = about(Weight::Urgent, "42");
     let third = plan(&[], &urgent, 3).unwrap();
     let said = third.to_string();
-    for line in [
-        "Weight: Urgent\n",
-        "Note (en): Fixes sign-in\n",
-        "Note (hi): साइन-इन ठीक किया\n",
-    ] {
+    for line in ["Weight: Urgent\n", "Data: 42\n"] {
         assert!(said.contains(line), "{said}");
     }
     let mut past = sent(&third);
     assert_eq!(past.len(), 2);
     for list in &past {
         assert_eq!((list.important_at, list.urgent_at), (3, 3));
-        assert_eq!(list.notes, urgent.notes);
+        assert_eq!(list.data, urgent.data);
     }
 
-    let important = about(Weight::Important, &[("en", "Better layout")]);
+    let important = about(Weight::Important, "true");
     past.extend(sent(&plan(&past, &important, 4).unwrap()));
     // One that says nothing still knows of both.
     let fifth = sent(&plan(&past, &About::default(), 5).unwrap());
@@ -870,7 +861,7 @@ fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
     for list in &fifth {
         let weights = [2, 3, 4].map(|running| list.weight_since(running));
         assert_eq!(weights, [Weight::Urgent, Weight::Important, Weight::Usual]);
-        assert!(list.notes.is_empty());
+        assert!(list.data.is_empty());
     }
 
     // The same scripts again are no release, so nobody hears of the weight.
@@ -878,9 +869,9 @@ fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
     let again = plan(&past, &important, 5).unwrap().to_string();
     assert!(again.contains("nothing goes out with this weight"));
 
-    let too_long = about(Weight::Usual, &[("hi", &"क".repeat(301))]);
+    let too_long = about(Weight::Usual, &"क".repeat(1366));
     let why = plan(&past, &too_long, 6).unwrap_err();
-    assert!(why[0].contains("301 characters"), "{why:?}");
+    assert!(why[0].contains("4096 bytes"), "{why:?}");
 }
 
 /// Releases with these numbers. Each pair went back to the second one.
@@ -3002,12 +2993,12 @@ fn refresh_reuses_exact_hashes_updates_date_keeps_to_app_and_skips_in_history() 
     let mut r1 = kept(1, &app, |_| ());
     r1.made_at = 1_000;
     let mut r2 = kept(2, &app, |l| {
-        l.notes.insert("en".into(), "Keep me".into());
+        l.data = "42".into();
         l.important_at = 2;
     });
     r2.made_at = 2_000;
     let mut r3_preview = kept(3, &app, |l| {
-        l.notes.insert("en".into(), "Preview note".into());
+        l.data = "43".into();
     });
     r3_preview.made_at = 3_000;
 
@@ -3042,13 +3033,14 @@ fn refresh_reuses_exact_hashes_updates_date_keeps_to_app_and_skips_in_history() 
     ]));
     let past = [r1.clone(), r2.clone(), r3_preview.clone()];
 
-    // Refresh ignores preview 3 and refreshes release 2 as release 4, keeping notes/weight/hashes.
+    // Refresh ignores preview 3 and refreshes release 2 as release 4, keeping data/weight/hashes.
     let done = super::refresh(
         std::slice::from_ref(&b1),
         &r2.key,
         &past,
         &hist,
         9_000,
+        "",
         |_| Ok(module(2)),
     )
     .unwrap();
@@ -3060,7 +3052,7 @@ fn refresh_reuses_exact_hashes_updates_date_keeps_to_app_and_skips_in_history() 
     assert_eq!(r4.list.number, 4);
     assert_eq!(r4.list.made_at, 9_000);
     assert_eq!(r4.list.files, r2.files);
-    assert_eq!(r4.list.notes, r2.notes);
+    assert_eq!(r4.list.data, r2.data);
     assert_eq!(r4.list.important_at, 2);
     assert!(!r4.list.to_app);
 
@@ -3130,6 +3122,7 @@ fn refresh_reuses_exact_hashes_updates_date_keeps_to_app_and_skips_in_history() 
         &[r1, r5_to_app],
         &hist5,
         10_000,
+        "",
         |_| Err("no module should be read for to_app refresh".into()),
     )
     .unwrap();

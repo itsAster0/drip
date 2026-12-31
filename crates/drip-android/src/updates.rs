@@ -62,6 +62,7 @@ pub struct Running {
     updates: Held,
     number: u64,
     made_for: String,
+    data: String,
     is_new: bool,
     undone: Vec<u64>,
     step: Step,
@@ -146,6 +147,7 @@ impl Running {
                 .ok_or("the module in the app isn't the one of its list")
         };
         let (mut number, mut made_for) = (list.number, list.short_name());
+        let mut data = list.data.clone();
         let mut air_assets = list.air_assets.clone();
         let mut since = since(&list, number);
         let updates = find(&inside.folder);
@@ -183,6 +185,7 @@ impl Running {
         if let Some(Release { list, files }) = release {
             number = releases.called(&list);
             since = self::since(&list, number);
+            data = list.data;
             made_for = list.made_for;
             air_assets = list.air_assets;
             if !list.to_app && (list.files.is_empty() || !files.is_empty()) {
@@ -213,6 +216,7 @@ impl Running {
             updates,
             number,
             made_for,
+            data,
             is_new,
             undone,
             step: Step::Nothing,
@@ -251,6 +255,7 @@ impl Running {
         say(&Say::Release {
             number: self.number,
             made_for: &self.made_for,
+            data: &self.data,
             is_new: self.is_new,
             undone: &self.undone,
         });
@@ -1828,7 +1833,7 @@ mod tests {
         place.shows(&app, "one 0");
         let mut next = release(2, &works("two", ""));
         next.0.important_at = 2;
-        next.0.notes.insert("en".into(), "Important fix".into());
+        next.0.data = "42".into();
         assert_eq!(place.brings_ready(&next).number, 2);
         // A job starts on release 1 while release 2 waits in `next`, then the user opens the screen.
         let first = vec![Came::News(job_news(7, "main.Count", 60_000))];
@@ -1836,16 +1841,13 @@ mod tests {
             inbox.send(Came::News(vec![7]));
             inbox.send(Came::Event(Window::begins()));
             sees(screens, "one 1");
-            // `came(folder, 0)` reports release 2 immediately as Ready with weight and note.
+            // `came(folder, 0)` reports release 2 immediately as Ready with weight and data.
             let ready = came(&place.releases(), 0, BODY, None).unwrap();
             match ready {
                 Wants::Ready(it) => {
                     assert_eq!(it.number, 2);
                     assert_eq!(it.weight, drip_engine::release::Weight::Important);
-                    assert_eq!(
-                        it.notes.get("en").map(String::as_str),
-                        Some("Important fix")
-                    );
+                    assert_eq!(it.data, "42");
                 }
                 other => panic!("expected Ready after job opens screen, got {other:?}"),
             }
@@ -2104,6 +2106,7 @@ mod tests {
             updates: find(&place.releases()),
             number: 2,
             made_for: String::new(),
+            data: String::new(),
             is_new: true,
             undone: vec![],
             step: Step::Nothing,

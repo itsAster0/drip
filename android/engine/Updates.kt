@@ -50,8 +50,8 @@ internal data class Came(val status: Int, val etag: String = "") {
 internal sealed class UpdateState {
     object Nothing : UpdateState()
     data class Loading(val done: Double) : UpdateState()
-    /** The [notes] by language. */
-    data class Ready(val weight: Int, val notes: Map<String, String>) : UpdateState()
+    /** The newest release's [data]. */
+    data class Ready(val weight: Int, val data: String) : UpdateState()
     /** The number of a case of `Error`. */
     data class Failed(val kind: Int, val message: String = "") : UpdateState()
 }
@@ -210,7 +210,7 @@ class Updates(
         } else {
             null
         }
-        ready = if (kind == 2) UpdateState.Ready(bytes.get().toInt(), List(bytes.getInt()) { bytes.text() to bytes.text() }.toMap()) else null
+        ready = if (kind == 2) UpdateState.Ready(bytes.get().toInt(), bytes.text()) else null
     }
 
     /** Whether the owner of a public key signed a list, by the phone's own ECDSA. Gets the key, the list and the signature. */

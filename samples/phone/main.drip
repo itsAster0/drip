@@ -113,17 +113,17 @@ view UpdateBanner() {
       text("Downloading an update")
       progress(done, "How much is here")
     }
-    .Ready(.Urgent, note) => UpdateCard("This version isn't safe any more", note)
-    .Ready(.Important, note) => UpdateCard("An update is ready", note)
+    .Ready(.Urgent, data) => UpdateCard("This version isn't safe any more", data)
+    .Ready(.Important, data) => UpdateCard("An update is ready", data)
     .Failed(why) => text(why.message, .bad)
     _ => { }
   }
 }
 
-view UpdateCard(what: text, note: text) {
+view UpdateCard(what: text, data: text) {
   card {
     text(what, .title)
-    if note != "" { text(note) }
+    if data != "" { text(data) }
     button("Restart to update") {
       restarting = true
       Updates.restart()
@@ -336,7 +336,7 @@ test "a server that is down is an error, and no empty list" {
   check(all.len < 0)
 }
 
-test "an important update shows its note and starts with a tap" {
+test "an important update shows its data and starts with a tap" {
   answer(Http.get, http.Page { body: sample, status: 200 })
   answer(Pictures.load, picture("photo.png"))
   open(Marks())

@@ -11,12 +11,12 @@ build can do, and the rest describes the release inside the app.
 ## The list
 
 Numbers are little-endian. A list is its length as `u32`, then its items. A text is its length as one byte, 1 to 255, then
-UTF-8 without control characters. Types, features (first by kind), saved values, addresses, permissions and notes are in the order of
+UTF-8 without control characters. Types, features (first by kind), saved values, addresses and permissions are in the order of
 their names' bytes, and none comes twice. So each list has only one way to be written.
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 7. The tools also read version 2, only to see what an app saved. With an older one they stop: take it out of `release/builds` and `release/sent`, and push that |
+| Start | `DREL`, then 8 as `u32`. All readers refuse earlier versions |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
@@ -30,7 +30,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Permissions | A list of texts |
 | Files | A list: 32 bytes of SHA-256, size as `u32` |
 | Weights | The number of the newest release up to this one that is `Important` or `Urgent`, and of the newest that is `Urgent`, each as `u64`, or 0. The second is never higher than the first |
-| Notes | A list: the language, and the note as its length in bytes as `u16`, then UTF-8 without control characters |
+| Data | Length in bytes as `u16`, then UTF-8. Zero means absent |
 | Back to app | One byte: `0` for downloaded files, `1` to run the module inside the app (`files` and `gone` must both be empty) |
 | Air assets | A list: path as a text (`pictures/...`), 32 bytes of SHA-256, size as `u32`, width as `u32`, height as `u32`, sorted by path |
 | Way back | Two `u64`: the release that this list takes back, and the one whose code runs then, or 0 for the one inside the app. Both are 0 in every other list. See [below](#a-way-back-that-is-signed-in-advance) |
@@ -49,7 +49,7 @@ What is sent is the signature's length as `u32`, the signature (ECDSA with P-256
 | Files, one file, all files | 1,000, 4 MB, 16 MB |
 | Air assets, one picture, all pictures | 64, 4 MB, 32 MB (`16 MB` default), 16,384 px per side, 16,000,000 pixels |
 | Types inside each other | 16 |
-| A note | 300 characters |
+| Release data | 4,096 bytes |
 
 **An app reads the lists of every later Drip.** A new part goes to the end, and an app that doesn't know it leaves it out. What can't
 be left out is a kind of feature or a type that the app doesn't know, or a higher version. Then the app says that it needs the one from the
@@ -255,7 +255,7 @@ keys before the first time. The manifest is the finished one, which the build of
 the right to release. It's a flag and not a part of `drip check`, because only the whole decision, with the manifest and all builds in use, says what a
 release says, and `check` runs after every edit and stays quick.
 
-**With `--diff` it compares the planned release against what phones already run**, showing source file line counts (`--diff --full` prints unified line diffs), module size delta, added or removed features, hosts, permissions, saved values, gone names, plugin defaults, weight, notes, and changed environment names (never their values). Used alone it needs no signing key and no server and writes nothing; paired with `--send` or `--yes` it prints the diff before asking.
+**With `--diff` it compares the planned release against what phones already run**, showing source file line counts (`--diff --full` prints unified line diffs), module size delta, added or removed features, hosts, permissions, saved values, gone names, plugin defaults, weight, data, and changed environment names (never their values). Used alone it needs no signing key and no server and writes nothing; paired with `--send` or `--yes` it prints the diff before asking.
 
 | In the folder `release` | |
 |---|---|
@@ -419,14 +419,14 @@ Only `--no-passphrase` makes plain keys. A build script without a terminal needs
 ## Refreshing a release
 
 `drip release app.drip AndroidManifest.xml --refresh` gives each active build group's latest regular list the next number
-and today's date. It reads the original files and pictures by hash, even if the sources no longer compile. It keeps the notes,
+and today's date. It reads the original files and pictures by hash, even if the sources no longer compile. It keeps the data,
 weights, `to_app` and every other field. Use `--try` to look first and `--send` for a [server](server.md#sending-a-release).
-Flags that change the release can't go with it. A preview never counts. A refresh of a rollback still names the original code
+`--data new.json` replaces the data. Phones running this code take only the list, without a ready event or restart. The next start sees the new data. A preview never counts. A refresh of a rollback still names the original code
 in `refresh of <number>`, so `@` gives the newest number and `@-1` the previous distinct release.
 
 A phone checks the ordinary signed list first. It recognises what runs by the app, build group, key, ordered modules,
 web addresses, saved names and their types (including the types they use), gone names, pictures and whether it runs the app's
-own module. For `to_app` it includes that module's hash. Capabilities can differ between an APK and its list. Notes, weight,
+own module. For `to_app` it includes that module's hash. Capabilities can differ between an APK and its list. Data, weight,
 date and number change nothing about what runs.
 
 - A failed release stays refused, even after another release works or a rollback brings the failed code back.
@@ -691,15 +691,20 @@ Native code finds, checks, tries and undoes every update. A script can look soon
 says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the words. Decided by the owner on 25 December 2026: **the app draws all of it**, and
 **no weight starts an update by itself**.
 
-### The weight and the note
+### Weight and release data
 
-`drip release app.drip AndroidManifest.xml --weight urgent --note "Fixes sign-in" --note-in hi ".."` sets both. They are in the list, so they are signed with it.
+`drip release app.drip AndroidManifest.xml --weight urgent --data release.json` signs both.
+Use a UTF-8 file with any JSON value, or give an object directly with `--data '{"new":"Fixes sign-in"}'`.
+The limit is 4,096 bytes after removing whitespace between tokens. Only the release command checks JSON.
+Readers check the size and UTF-8. Handle a decoding error in the app.
 
 - **A phone that skips releases takes the highest weight of those.** For that a list has two numbers: the newest release up to it that is `Important` or `Urgent`, and
   the newest that is `Urgent`. A phone compares them with the release that it runs. That is 16 bytes, however many releases there were.
 - It counts too when the skipped one didn't work on this phone, because the phone still doesn't have what was urgent.
-- **Only the newest note is shown**, in the language that the app is in, or else in its main one. A phone that skipped releases reads nothing about those.
-- `drip release` refuses a note in a language that the app doesn't have, and one that is longer than 300 letters.
+- `.Ready(weight, data)` has only the newest data. `Updates.now.data` gives the running release's data offline too.
+  Both give `""` when absent. A new release starts without data unless supplied. A way back uses the target's data.
+- One field fits both app values and messages in any languages. The app chooses the names and how to display them.
+  Everyone gets the same data and anyone can read it. Keep secrets out. Changing it takes a signed release, so it isn't a live switch.
 
 ### What a script can do
 

@@ -54,7 +54,6 @@ fn only(ways: &WaysBack, plan: &Plan, builds: &[Build]) -> List {
         assert_ne!(list.code(inside), release.list.code(inside));
     }
     assert_eq!((list.number, list.important_at), (plan.number, 0));
-    assert!(list.notes.is_empty());
     list
 }
 
@@ -71,12 +70,15 @@ fn why(ways: &WaysBack) -> String {
 fn a_way_back_leads_to_the_code_before_the_release() {
     let app = http(1);
     let b1 = [build(1, app.clone())];
-    let past: Vec<List> = (2..=4).map(|it| kept(it, &app, |_| ())).collect();
+    let past: Vec<List> = (2..=4)
+        .map(|it| kept(it, &app, |list| list.data = it.to_string()))
+        .collect();
     let all = history(4, &[]);
     let plan = next(&b1, &past, &all, 9);
     let list = only(&ways(&b1, &past, &all, &plan, &BEFORE), &plan, &b1);
     assert_eq!(list.way_back, Some(WayBack { from: 5, to: 4 }));
     assert_eq!(list.files, past[2].files);
+    assert_eq!(list.data, "4");
 
     // After a rollback to release 2, that is what phones ran.
     let mut past = past;
@@ -148,7 +150,7 @@ fn a_refresh_leads_back_to_what_was_before_the_refreshed_release() {
     let past: Vec<List> = (2..=3).map(|it| kept(it, &app, |_| ())).collect();
     let all = history(3, &[]);
     let key = key(0, b"first");
-    let fresh = refresh(&b1, &key, &past, &all, NOW, |_| Ok(module(3))).unwrap();
+    let fresh = refresh(&b1, &key, &past, &all, NOW, "", |_| Ok(module(3))).unwrap();
     let leads = Leads {
         refresh_of: Some(3),
         ..BEFORE

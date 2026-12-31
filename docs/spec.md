@@ -1051,7 +1051,7 @@ account.balance = left                   // warning: worked out before the pause
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
 - The language brings `App`, `Clock`, `Random`, [`Memory` and `Saved`](settings.md), `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user),
-  `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs), and [`Updates`](release.md#updates-from-a-script). `Http`, `Camera` and
+  `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs), and [`Updates`](release.md#updates-from-a-script). `Updates.now.data` and `.Ready(weight, data)` give the running and waiting release data as text, empty when absent. `Http`, `Camera` and
   the rest come from [plugins](#plugins).
 
 ## Plugins

@@ -817,7 +817,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
-    "updates: script hears ready with weight and note, restarts on double tap, and keeps cooldown" to {
+    "updates: script hears ready with weight and data, restarts on double tap, and keeps cooldown" to {
         good("One 0", 1)
         hits("Tap")
         good("One 1", 1)
@@ -841,6 +841,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 activity.engine.release?.number == 2L
             }
             good("Two 1", 2)
+            hits("Read data")
+            shows("Running Fixes taps")
             shows("Session 0")
             // Cooldown survives across `Updates.restart()`: no immediate crash-look on release 2.
             val askedBefore = server.asked.size
@@ -855,7 +857,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "updates: skipped releases take highest weight and broken release rolls back via restart" to {
         good("One 0", 1)
-        // Skipping 3 (Urgent) to 5 (Usual, "Release five") gives Urgent + newest note!
+        // Skipping 3 (Urgent) to 5 (Usual, "Release five") gives Urgent + newest data!
         Folder(this, 5).use {
             restart()
             same("an update is here for the next start", looks(0))
@@ -1002,17 +1004,6 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 looks.ends()
             }
         }
-    },
-
-    "updates: a note comes in the language of the app, or else in its main one" to {
-        val languages = Languages(runner.targetContext, true)
-        val notes = mapOf("en" to "Fixes sign-in", "hi" to "साइन-इन ठीक किया")
-        same("Fixes sign-in", languages.note(notes))
-        for ((pick, note) in listOf("hi" to "साइन-इन ठीक किया", "de" to "Fixes sign-in", "en" to "Fixes sign-in")) {
-            languages.asked("Phone.language", listOf(pick, listOf("en", "de", "hi")))
-            same(note, languages.note(notes), pick)
-        }
-        same("", languages.note(emptyMap()))
     },
 
     "updates: on_leave waits for open_settings, never restarts in background, and restarts on idle return" to {

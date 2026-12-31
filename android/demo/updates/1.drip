@@ -1,5 +1,19 @@
 // Release 1 of the app in the tests for updates.
 
+use json
+
+type Details { new: text }
+state message = ""
+on Updates.changed { update =>
+  match update {
+    .Ready(_, data) => {
+      let details: Details = json.decode(data) else { return }
+      message = details.new
+    }
+    _ => { }
+  }
+}
+
 saved taps = 0
 state session = 0
 state restarting = false
@@ -19,7 +33,7 @@ fn show_update(u: Update) -> text {
   match u {
     .Nothing => "nothing"
     .Loading(done) => "loading {round(done * 100)}"
-    .Ready(w, note) => "ready {weight_name(w)}: {note}"
+    .Ready(w, _) => "ready {weight_name(w)}: {message}"
     .Failed(why) => match why {
       .Offline => "offline"
       .TimedOut => "timedout"
@@ -47,8 +61,8 @@ view Bar() {
   match Updates.state {
     .Nothing => text("Up to date")
     .Loading(done) => text("Loading {round(done * 100)}%")
-    .Ready(w, note) => {
-      text("Ready {weight_name(w)}: {note}")
+    .Ready(w, _) => {
+      text("Ready {weight_name(w)}: {message}")
       button("Update") {
         restarting = true
         Updates.restart()

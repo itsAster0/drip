@@ -779,16 +779,13 @@ mod tests {
     }
 
     #[test]
-    fn looking_again_while_waiting_says_ready_with_weight_and_note() {
+    fn looking_again_while_waiting_says_ready_with_weight_and_data() {
         let disk = Pretend::new(1);
         let mut server = Server::default();
         let mut six = release(6, &["six"]);
         six.list.important_at = 5;
         six.list.urgent_at = 4;
-        six.list.notes.insert("en".into(), "Fixes sign-in".into());
-        six.list
-            .notes
-            .insert("hi".into(), "साइन-इन ठीक किया".into());
+        six.list.data = "42".into();
         server.put(&six);
 
         // Phone runs release 3 (from `sample()`). Skipping 4 (Urgent) and 5 (Important) yields Urgent.
@@ -798,14 +795,7 @@ mod tests {
         let ready = releases.ready().unwrap();
         assert_eq!(ready.number, 6);
         assert_eq!(ready.weight, super::super::Weight::Urgent);
-        assert_eq!(
-            ready.notes.get("en").map(String::as_str),
-            Some("Fixes sign-in")
-        );
-        assert_eq!(
-            ready.notes.get("hi").map(String::as_str),
-            Some("साइन-इन ठीक किया")
-        );
+        assert_eq!(ready.data, "42");
 
         // Looking again while release 6 waits still reports Ready with 0 file requests.
         let asked_before = server.asked.len();
