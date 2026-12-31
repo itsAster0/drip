@@ -186,7 +186,6 @@ the language need the owner's yes.
 
 **What is awkward**
 
-23. `press("..")` in a test takes a text with `opacity: 0` (r), and one with `says(.None)`.
 24. `answer(..)` works only directly in a `test`, not in a function that several tests call.
 26. `Clock.move` over years with an `on every(10s)` stops after a million waits (r).
 27. `answer Bugs { .. }` in a file of the app is E083, though the guide reads as if it could stand anywhere (r).

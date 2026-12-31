@@ -36,6 +36,8 @@ pub struct Shown {
     pub scrolled: [i32; 2],
     /// What changes by itself or with a finger.
     pub follows: Vec<Follow>,
+    /// When the current opacity track began on the test clock.
+    pub(crate) fade_start: std::time::Duration,
     /// The places where it can rest, and which one it's at.
     pub tick: bool,
     pub settle: u16,
@@ -54,6 +56,7 @@ pub struct Shown {
 
 pub struct Screen {
     pub nodes: BTreeMap<Id, Shown>,
+    pub now: std::time::Duration,
     pub colors: Vec<u32>,
     pub motions: Vec<Motion>,
     pub shaders: Vec<String>,
@@ -96,6 +99,7 @@ impl Screen {
         nodes.insert(WINDOW, new_node(1));
         Screen {
             nodes,
+            now: std::time::Duration::ZERO,
             colors: Vec::new(),
             motions: Vec::new(),
             shaders: Vec::new(),
@@ -396,7 +400,12 @@ impl Screen {
                     }
                     follows.push(follow);
                 }
-                self.nodes.get_mut(&id).expect("it was looked up").follows = follows;
+                let node = self.nodes.get_mut(&id).expect("it was looked up");
+                let opacity = |f: &&Follow| f.what == super::Changes::Opacity;
+                if node.follows.iter().find(opacity) != follows.iter().find(opacity) {
+                    node.fade_start = self.now;
+                }
+                node.follows = follows;
             }
             kind @ (change::REST | change::REST_TICK) => {
                 if self.window_is_next(r) {
@@ -660,6 +669,7 @@ fn new_node(part: u8) -> Shown {
         scroll: None,
         scrolled: [0; 2],
         follows: Vec::new(),
+        fade_start: std::time::Duration::ZERO,
         tick: false,
         settle: 0,
         rest: None,

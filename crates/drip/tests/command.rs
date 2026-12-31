@@ -3217,3 +3217,29 @@ test "key resets state and on open, keeps unchanged, preserves saved" {
     let (_, code, shown) = drip("key_view", &[("a.drip", app)], &["test", "a.drip"]);
     assert_eq!(code, 0, "{shown}");
 }
+
+#[test]
+fn a_press_skips_transparent_text_but_can_reach_silent_text() {
+    let app = r#"
+state tapped = 0
+screen Home() {
+  box { text("Tap", opacity: 0)  tap { tapped = 1 } }
+  box(opacity: 0) { box { text("Tap")  tap { tapped = 2 } } }
+  box { text("Tap", opacity: steps(1s, [0: 0, 50: 1, 100: 0]))  tap { tapped = 3 } }
+  box { says(.None)  text("Tap")  tap { tapped = 4 } }
+}
+test "press what can be seen" {
+  open(Home())
+  press("Tap")
+  check(tapped == 4)
+  Clock.move(250ms)
+  press("Tap")
+  check(tapped == 3)
+  Clock.move(750ms)
+  press("Tap")
+  check(tapped == 4)
+}
+"#;
+    let (_, code, shown) = drip("transparent", &[("a.drip", app)], &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+}

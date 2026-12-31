@@ -875,6 +875,7 @@ fn once(
     let mut answered = 0;
     let mut scopes: HashMap<u64, String> = HashMap::new();
     let mut window = Window::default();
+    window.screen.now = *now;
     let mut jobs = Jobs {
         moments: kept.moments,
         all: Vec::new(),
@@ -1306,6 +1307,7 @@ fn once(
                 return Outcome::TooLong(by);
             }
             *now = tick;
+            window.screen.now = *now;
             said.made_up = time.made_up(*now);
             live.tick(&mut said, time.now(*now));
             // An `on` of a view runs while it's drawn.
@@ -1317,6 +1319,7 @@ fn once(
             return Outcome::TooLong(by);
         }
         *now = next.max(*now);
+        window.screen.now = *now;
         said.made_up = time.made_up(*now);
         live.tick(&mut said, time.now(*now));
         if due.is_some() {
