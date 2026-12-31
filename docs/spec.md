@@ -1392,7 +1392,7 @@ test "a like without network goes back" {
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
-  [`was`](saved.md#a-new-name) can be tested. It has to be of the type that the `was` says, when that says one. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
+  [`was`](saved.md#a-new-name) can be tested. It has to be of the type that the `was` says, when that says one. The test begins with new state and none of the answers. Pending waits are lost. Time goes on, and planned jobs keep their times and how often they failed.
 - `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
   `every` or `at`, or that a [stand-in](#a-stand-in-for-tests) planned with `Clock.wake`. One that fails is tried again after 30 seconds, and then after twice as long each time, as Android does it.
   An `at` is a time of day, and the days of a test are in UTC. Each tick of an active `on every` runs during `Clock.move` because it can change state, so moving over years hits the wait limit; move the clock before opening the screen with `on every`, or use `answer(Clock.now, ..)` for a fixed time.

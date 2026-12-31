@@ -157,11 +157,8 @@ the language need the owner's yes.
 **First, mistakes of ours**
 
 1. A `list` with high rows jumps when it's drawn again while somebody scrolls up in it.
-2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open.
-3. A `time` is shown with 24 hours in a `job` and at `App.active`, on a phone that writes PM. `82f03015` may have repaired it.
-4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small one gives E100 (r).
-5. W03 says that `look text.tab` is unused beside `look Bar.tab`, but not why (r).
-6. `drip release` takes `android.permission.POST_NOTIFICATIONS` of `notices_android` for a class that `os` calls, so it has to be in `allow`.
+2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open. A small file on `450972ba` read the new time. The port should send one that still reads the old time.
+4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small file gave E100 on `450972ba`. The port should send one that panics.
 
 **Then notices, before Mate's next APK, because they are native code**
 
@@ -187,12 +184,6 @@ the language need the owner's yes.
 
 **What is awkward**
 
-23. `press("..")` in a test takes a text with `opacity: 0` (r), and one with `says(.None)`.
-24. `answer(..)` works only directly in a `test`, not in a function that several tests call.
-25. What `Jobs.plan` planned in `earlier { }` is gone after it.
-26. `Clock.move` over years with an `on every(10s)` stops after a million waits (r).
-27. `answer Bugs { .. }` in a file of the app is E083, though the guide reads as if it could stand anywhere (r).
-28. `"".slice(0, 1)` stops the event, and `drip check` says nothing (r). Something that takes less when there is less would help.
 29. The shade of `above` and what lies in it fade together, so a sheet can be seen through on its way out.
 30. `gap` of a `pager` makes each page smaller on both sides, also without `peek`.
 31. In a `scroll` that goes across, `arranged` is asked with `room` nil first, and an answer as wide as the phone counts.
@@ -200,7 +191,6 @@ the language need the owner's yes.
 33. `on where.past(place)` says nothing when the scroll is already past a place that moved.
 34. `where.follow(..)` with a `scrolled()` that no `scroll` uses acts as if the page weren't at 0.
 35. What an `on open` waits for ends without a word when its view goes away.
-36. `drip check` doesn't see a native view outside the plugin with its Kotlin. Only the APK build fails.
 37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
 
 **Sent later on 31 December, seen on `88adffb1`**

@@ -516,6 +516,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
             saved: None,
             channel: &mut None,
             group: &mut None,
+            moments: &mut Vec::new(),
         },
         (&mut Seen::default(), Eyes::default()),
     )
@@ -541,6 +542,7 @@ pub fn run_test(
     let mut now = Duration::ZERO;
     let mut channel = None;
     let mut group = None;
+    let mut moments = Vec::new();
     for start in earlier {
         let outcome = once(
             module.clone(),
@@ -552,6 +554,7 @@ pub fn run_test(
                 saved: Some(open()),
                 channel: &mut channel,
                 group: &mut group,
+                moments: &mut moments,
             },
             (seen, Eyes::default()),
         );
@@ -572,6 +575,7 @@ pub fn run_test(
         saved: (!earlier.is_empty()).then(open),
         channel: &mut channel,
         group: &mut group,
+        moments: &mut moments,
     };
     once(
         module.clone(),
@@ -619,11 +623,10 @@ impl Again {
 }
 
 /// The jobs in a test, which `Clock.move` runs when they are due. One at a time, as on a phone.
-#[derive(Default)]
-struct Jobs {
+struct Jobs<'a> {
     all: Vec<Due>,
     /// The moments from `Clock.wake`, each with the name of its word and how often it failed.
-    moments: Vec<(String, Duration, u32)>,
+    moments: &'a mut Vec<(String, Duration, u32)>,
     /// Those of the last moment, one for each open scope.
     waiting: Vec<(u64, u32)>,
     /// The last moment.
@@ -632,7 +635,7 @@ struct Jobs {
     runs: Option<u64>,
 }
 
-impl Jobs {
+impl Jobs<'_> {
     /// Those in a scope are there as long as it's open. Each counts from when it came.
     fn look(&mut self, live: &mut Live<Vm>, said: &mut Said, clock: i64, now: Duration) {
         let words = live.words(said);
@@ -794,6 +797,8 @@ fn is_bad_start(out: &Out) -> bool {
 
 /// What the phone still has from the start before.
 struct Kept<'a> {
+    /// The phone keeps planned wakeups and their retry counts across starts.
+    moments: &'a mut Vec<(String, Duration, u32)>,
     saved: Option<Saved>,
     /// What `Updates.join` said.
     channel: &'a mut Option<String>,
@@ -870,7 +875,14 @@ fn once(
     let mut answered = 0;
     let mut scopes: HashMap<u64, String> = HashMap::new();
     let mut window = Window::default();
-    let mut jobs = Jobs::default();
+    window.screen.now = *now;
+    let mut jobs = Jobs {
+        moments: kept.moments,
+        all: Vec::new(),
+        waiting: Vec::new(),
+        last: None,
+        runs: None,
+    };
     // `drip run` has no clock that moves.
     if seen.want != Want::Start {
         jobs.look(&mut live, &mut said, time.now(*now), *now);
@@ -1295,6 +1307,7 @@ fn once(
                 return Outcome::TooLong(by);
             }
             *now = tick;
+            window.screen.now = *now;
             said.made_up = time.made_up(*now);
             live.tick(&mut said, time.now(*now));
             // An `on` of a view runs while it's drawn.
@@ -1306,6 +1319,7 @@ fn once(
             return Outcome::TooLong(by);
         }
         *now = next.max(*now);
+        window.screen.now = *now;
         said.made_up = time.made_up(*now);
         live.tick(&mut said, time.now(*now));
         if due.is_some() {

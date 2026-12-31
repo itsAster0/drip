@@ -485,3 +485,25 @@ view V(m: Motion) {
 "#;
     assert!(w11(silent).is_empty(), "{:?}", w11(silent));
 }
+
+#[test]
+fn an_unused_look_names_the_one_chosen_in_the_view() {
+    let text = r#"
+look text.tab { opacity: 0.5 }
+look Bar.tab { opacity: 0.8 }
+view Bar() { text("Tab", .tab) }
+screen Home() { Bar() }
+fn main() { go(Home()) }
+"#;
+    let checked = check(&[Source {
+        name: "main",
+        text,
+        plugin: false,
+    }]);
+    let warning = checked.errors.iter().find(|e| e.code == "W03").unwrap();
+    let shown = warning.show_in(&[("main", text)]);
+    assert!(
+        shown.contains("Bar.tab") && shown.contains("rename `text.tab`"),
+        "{shown}"
+    );
+}

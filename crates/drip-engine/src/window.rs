@@ -1,8 +1,8 @@
 //! The window of a test: it shows what a phone would, with letters of a fixed size, and taps what a person would find there.
 
 use crate::layout::{
-    Content, Id, InputKind, Measure, Mistake, Paragraph, Role, Screen, Shown, WINDOW, hears,
-    read_questions, write_answers,
+    Along, Changes, Content, Id, InputKind, Measure, Mistake, Paragraph, Role, Screen, Shown,
+    WINDOW, hears, read_questions, write_answers,
 };
 
 use crate::live::{Paper, Scale};
@@ -431,7 +431,7 @@ impl Window {
             matches!(content, Some(Content::Input(input)) if input.on)
         };
         let mut found = self.reading(|id| {
-            if !self.reachable(id) {
+            if !self.reachable(id) || !types && !self.has_opacity(id) {
                 return None;
             }
             let node = &self.screen.nodes[&id];
@@ -449,7 +449,7 @@ impl Window {
         if !types {
             let mut others = vec![];
             self.reading(|id| {
-                if self.reachable(id) {
+                if self.reachable(id) && self.has_opacity(id) {
                     others.extend(self.others(id).into_iter().map(|it| (id, it.0)));
                 }
                 None
@@ -606,7 +606,8 @@ impl Window {
             let mut others = self.others(*id).into_iter();
             Some(others.find(|it| it.0 == what)?.1)
         };
-        let others = self.in_order(|id| self.reachable(*id) && other(id).is_some());
+        let others =
+            self.in_order(|id| self.reachable(*id) && self.has_opacity(*id) && other(id).is_some());
         let taps = found.len();
         found.extend(others);
         let node = self.closest(&found, by, parent)?;
@@ -763,10 +764,62 @@ impl Window {
         self.around(id).any(|it| it == over)
     }
 
+    /// A partly visible label still counts. A track replaces the opacity of the look.
+    fn has_opacity(&self, id: Id) -> bool {
+        self.around(id).all(|id| {
+            let node = &self.screen.nodes[&id];
+            let Some(track) = node.follows.iter().find(|f| f.what == Changes::Opacity) else {
+                return node.look.opacity > 0.0;
+            };
+            let mut at = match track.along {
+                Along::Time(_) => {
+                    self.screen.now.saturating_sub(node.fade_start).as_millis() as f32
+                }
+                Along::Event(event) => self.screen.events.get(&event).copied().unwrap_or_default(),
+                Along::Scroll(id) => {
+                    let source = &self.screen.nodes[&id];
+                    source.scrolled[usize::from(!source.scroll.is_some_and(|s| s.0))] as f32
+                }
+                Along::Slip(id) => {
+                    let source = &self.screen.nodes[&id];
+                    if source.slipped { source.slip } else { 0.0 }
+                }
+                Along::Pages(id) => self.screen.nodes[&id]
+                    .rest
+                    .as_ref()
+                    .map_or(0.0, |(_, page)| f32::from(*page)),
+                Along::FingerAcross(id) | Along::FingerDown(id) => self.screen.nodes[&id]
+                    .rest
+                    .as_ref()
+                    .and_then(|(places, now)| places.get(usize::from(*now)))
+                    .copied()
+                    .unwrap_or_default(),
+                Along::Back => 0.0,
+            };
+            let points = &track.points;
+            let (Some(first), Some(last)) = (points.first(), points.last()) else {
+                return at > 0.0;
+            };
+            if track.again && last[0] > first[0] {
+                at = first[0] + (at - first[0]).rem_euclid(last[0] - first[0]);
+            }
+            if at <= first[0] {
+                return first[1] > 0.0;
+            }
+            if at >= last[0] {
+                return last[1] > 0.0;
+            }
+            let next = points.partition_point(|p| p[0] <= at);
+            let [x, a] = points[next - 1];
+            let [y, b] = points[next];
+            a + (b - a) * ((at - x) / (y - x)) > 0.0
+        })
+    }
+
     /// What shows exactly this text, or says it to a screen reader, and can be reached now.
     fn showing_reachable(&self, what: &str) -> Vec<Id> {
         self.in_order(|id| {
-            if !self.reachable(*id) {
+            if !self.reachable(*id) || !self.has_opacity(*id) {
                 return false;
             }
             let node = &self.screen.nodes[id];

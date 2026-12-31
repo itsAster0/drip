@@ -246,7 +246,7 @@ class Map(app: App) : MapView {
 }
 ```
 
-- `phone` works only in a plugin. The name is written out, so that the build finds the class. **All that the class gets comes after it, each
+- `phone` works only in a plugin. For an Android app, `drip check` and `drip native` look for the named class in that plugin's `native` folder. Checking the plugin alone needs no Kotlin. **All that the class gets comes after it, each
   with a name.** `drip native` writes the interface `MapView` from that, so a class that doesn't fit doesn't compile.
 - The object is made on the main thread when the part comes on the screen. `show` is called there right after that, and again when something
   in it is another one. When all is the same as before, nothing is sent. The part has the size that Drip gives it.
@@ -418,6 +418,8 @@ class MyApp : Application(), Home {
 - **What an engine took and never began goes to the next one, once.** An engine can fail, or end with a release that nobody has seen, while a job still waits in it.
 
 ## The log and bugs
+
+Put this answer in a plugin, for example in `plugins/reports.drip`. In `app.drip` choose it with `answer Bugs with reports`.
 
 ```
 answer Bugs {

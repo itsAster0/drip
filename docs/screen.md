@@ -403,8 +403,8 @@ What the phone does, on Android in [Languages.kt](../android/engine/Languages.kt
 3. It answers with the pick when that is among the languages, also with one that was picked in the phone's settings. Otherwise with the best one for
    the first of the phone's languages that the app has, else with the first of input 2. Not with `LocaleList.getFirstMatch`: that says which language
    of the phone fits, and not which of the app's.
-4. It answers both at once, before the next `present`. Otherwise the first frame is in the wrong language. So the
-   engine looks once more at what has come before it draws.
+4. The engine asks before `main`, even when only a job starts, and again before the app handles `App.active`. Android answers both at once.
+   The engine takes those answers right away. If one is missing it goes on without waiting.
 5. It sends `window` again when the language of the app is written in the other direction. The activity handles a change of `locale` and
    `layoutDirection` itself, so Android doesn't start it again.
 6. From Android 14 on it tells the phone which languages the app has, so the settings of the phone offer them. A file in the app can't, because

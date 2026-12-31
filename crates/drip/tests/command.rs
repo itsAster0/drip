@@ -2917,6 +2917,35 @@ test "at its time of the day" {
   Clock.move(1h)
   check(log == "digest digest ")
 }
+test "a plan survives a start" {
+  earlier { in_time(1h) }
+  Clock.move(1h)
+  check(log == "remind ")
+}
+test "a later start can cancel the plan" {
+  earlier { in_time(1h) }
+  Jobs.plan(Remind.name, at: nil)
+  Clock.move(1h)
+  check(log == "")
+}
+state attempts = 0
+job Retry() {
+  attempts += 1
+  fail("offline")
+}
+test "the second retry still waits a minute after a start" {
+  earlier {
+    Jobs.plan(Retry.name, at: Clock.now() + 1s)
+    Clock.move(1s)
+    check(attempts == 1)
+  }
+  Clock.move(30s)
+  check(attempts == 1)
+  Clock.move(59s)
+  check(attempts == 1)
+  Clock.move(1s)
+  check(attempts == 2)
+}
 test "at a moment, once" {
   in_time(1h)
   Clock.move(59m)
@@ -3187,4 +3216,62 @@ test "key resets state and on open, keeps unchanged, preserves saved" {
 "#;
     let (_, code, shown) = drip("key_view", &[("a.drip", app)], &["test", "a.drip"]);
     assert_eq!(code, 0, "{shown}");
+}
+
+#[test]
+fn a_press_skips_transparent_text_but_can_reach_silent_text() {
+    let app = r#"
+state tapped = 0
+screen Home() {
+  box { text("Tap", opacity: 0)  tap { tapped = 1 } }
+  box(opacity: 0) { box { text("Tap")  tap { tapped = 2 } } }
+  box { text("Tap", opacity: steps(1s, [0: 0, 50: 1, 100: 0]))  tap { tapped = 3 } }
+  box { says(.None)  text("Tap")  tap { tapped = 4 } }
+}
+test "press what can be seen" {
+  open(Home())
+  press("Tap")
+  check(tapped == 4)
+  Clock.move(250ms)
+  press("Tap")
+  check(tapped == 3)
+  Clock.move(750ms)
+  press("Tap")
+  check(tapped == 4)
+}
+"#;
+    let (_, code, shown) = drip("transparent", &[("a.drip", app)], &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+}
+
+#[test]
+fn a_short_text_reports_its_own_slice_error() {
+    let app = r#"test "short" { check("".slice(0, 1) == "") }"#;
+    let (_, code, shown) = drip("short_text", &[("a.drip", app)], &["test", "a.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(
+        shown.contains("The text is shorter") && !shown.contains("list"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_conditional_drag_in_a_look_reports_a_drawing_error() {
+    let app = r#"
+behavior Pull(enabled: bool) {
+  let drag = drag(.Down, rest: [0, 88])
+  action("Pull") { }
+  look { move_y: if enabled { drag.y } else { 0 } }
+}
+screen Home() { box { Pull(true)  text("hello") } }
+fn main() { go(Home()) }
+test "open" { open(Home()) }
+"#;
+    for args in [&["build", "a.drip", "out"][..], &["test", "a.drip"]] {
+        let (_, _, shown) = drip("conditional_drag", &[("a.drip", app)], args);
+        assert!(
+            shown.contains("E100: What a finger does isn't known while drawing"),
+            "{shown}"
+        );
+    }
 }

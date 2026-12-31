@@ -1236,6 +1236,18 @@ impl<'t> Built<'t> {
             files: files.iter().map(|&(a, b)| (a.into(), b.into())).collect(),
             names: self.app.decls.iter().map(|it| it.name.clone()).collect(),
             stops: stops.collect(),
+            slices: self
+                .module
+                .funcs
+                .iter()
+                .enumerate()
+                .flat_map(|(func, body)| {
+                    body.code
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(at, ins)| (ins.op == Op::CutT).then_some((func, at)))
+                })
+                .collect(),
             funcs: funcs
                 .map(|((&owner, places), sites)| lines::Func {
                     owner,

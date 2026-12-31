@@ -829,3 +829,10 @@ fn main() -> text {
         checked_ago.errors
     );
 }
+
+#[test]
+fn a_phone_report_distinguishes_a_short_text_from_a_short_list() {
+    let text = r#"fn main() -> text { "".slice(0, 1) }"#;
+    let shown = explained(text, "Range", drip_code::Op::CutT);
+    assert!(shown.contains("The text is shorter"), "{shown}");
+}

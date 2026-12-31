@@ -9,7 +9,7 @@ use drip_code::Bug;
 const CALLERS: usize = 8;
 
 /// What a file of lines begins with, and the version of its bytes.
-const START: &[u8] = b"DRIPLINE\x01";
+const START: &[u8] = b"DRIPLINE\x02";
 
 #[derive(PartialEq, Debug)]
 pub struct Lines {
@@ -21,6 +21,8 @@ pub struct Lines {
     pub(crate) stops: Vec<String>,
     /// In the order of the module.
     pub(crate) funcs: Vec<Func>,
+    /// The instructions where a range error refers to text.
+    pub(crate) slices: Vec<(usize, usize)>,
 }
 
 #[derive(PartialEq, Debug)]
@@ -69,6 +71,13 @@ impl Lines {
         let why = match bug {
             Bug::Overflow => "A whole number got too large",
             Bug::DivZero => "Something was divided by zero",
+            Bug::Range
+                if places
+                    .first()
+                    .is_some_and(|at| self.slices.binary_search(at).is_ok()) =>
+            {
+                "The text is shorter than the slice asks for, or its bounds are out of order or negative"
+            }
             Bug::Range => "There is no item at this place of a list",
             Bug::NoRecord => "A record or function that isn't there was used",
             Bug::Time => "It ran for too long",
@@ -152,6 +161,11 @@ impl Lines {
             number(&mut out, func.places.len());
             func.places.iter().for_each(|it| spot(&mut out, it));
         }
+        number(&mut out, self.slices.len());
+        for &(func, at) in &self.slices {
+            number(&mut out, func);
+            number(&mut out, at);
+        }
         out
     }
 
@@ -173,7 +187,9 @@ impl Lines {
                 places: from.list(|from| from.spot(&files))?,
             })
         })?;
+        let slices = from.list(|r| Some((r.number()?, r.number()?)))?;
         from.0.is_empty().then_some(Lines {
+            slices,
             files,
             names,
             stops,

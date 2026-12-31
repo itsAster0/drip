@@ -48,7 +48,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 - `tr("{n} stops", one: "One stop")` is a text in the user's language, and has to stand right there. `drip texts app.drip hi` writes `texts/hi.txt`.
 - For people write `n.show()`, `share.show(.Percent)`, `day.show()` or `t.show()`, as in `1,234`, `76%`, `24 Dec 2026` and `18:45`. A plain `"{n}"` is for servers, and `price.fixed(2)` for a server or a file that wants two places: `3.50` on every phone.
 - `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. `text.len` counts Unicode characters, so some emoji count as more than one. Text has `has`, `find`, `starts`, `ends`, `split`, `slice`, `replace`, `repeat`, `pad`, `lower`, `upper`, `trim` and `codes` (`lower`/`upper` cover Latin with accents, Greek and Cyrillic; `"a-b".replace("-", "+")`, `"ab".repeat(3)`, `"7".pad(2, "0")` or `end: true`), and `character(97)` is `"a"`.
-
+- `name.slice(0, min(8, name.len))` takes up to eight characters. Asking for more than the text has is a bug.
 ## Lists and maps
 
 `push` `insert` `remove` `clear` `len` `get` `find` `has` `count` `sum` `min` `max` `sort` `filter` `map` `slice` `join` `reverse`

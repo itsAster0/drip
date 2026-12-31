@@ -14,7 +14,7 @@ pub const LIMIT_NS: u64 = 16_000_000;
 const LARGE_ALLOC_BYTES: usize = 4 << 20;
 
 /// Header written by `drip_compiler::Lines::encode`.
-const LINES_HEADER: &[u8] = b"DRIPLINE\x01";
+const LINES_HEADER: &[u8] = b"DRIPLINE\x02";
 
 struct FileLines {
     path: String,
@@ -56,7 +56,7 @@ struct FuncLines {
     places: Vec<(usize, usize, u32)>,
 }
 
-/// Decoded `.lines` table (`DRIPLINE\x01`), without depending on `drip-compiler`.
+/// Decoded `.lines` table (`DRIPLINE\x02`), without depending on `drip-compiler`.
 pub struct LineMap {
     files: Vec<FileLines>,
     funcs: Vec<FuncLines>,
@@ -96,6 +96,11 @@ impl LineMap {
             let places = r.list(Reader::spot)?;
             Some(FuncLines { sites, places })
         })?;
+        // Text slice sites only matter when explaining a range error.
+        for _ in 0..from.number()? {
+            from.number()?;
+            from.number()?;
+        }
         from.0.is_empty().then_some(Self { files, funcs })
     }
 
@@ -652,7 +657,7 @@ mod tests {
     #[test]
     fn line_map_rejects_damaged_bytes_without_panicking() {
         assert!(LineMap::decode(b"").is_none());
-        assert!(LineMap::decode(b"DRIPLINE\x01").is_none());
+        assert!(LineMap::decode(b"DRIPLINE\x02").is_none());
         assert!(LineMap::decode(b"DRIPLINE\x02\x00\x00\x00\x00").is_none());
         let (_, lines) = build_with_lines(&[(
             "main",
