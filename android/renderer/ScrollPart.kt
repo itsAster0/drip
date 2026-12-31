@@ -190,7 +190,9 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
     /** Goes to one of its places. Says whether it has any. */
     private fun rests(speed: Float, released: Boolean = false): Boolean {
         if (places.isEmpty()) return false
-        turnTo(places.next(offset.toFloat(), speed, slowest.toFloat()), speed, released)
+        // A slow finger chooses the nearest page. Wheel and screen reader turns always have a direction.
+        val direction = if (released && abs(speed) < 400f * screen.unit) 0f else speed
+        turnTo(places.next(offset.toFloat(), direction, 0f), speed, released)
         return true
     }
 
@@ -658,11 +660,12 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
                 } else if (dragging && !letGo) {
                     speed?.addOnScreen(event)
                     speed?.computeCurrentVelocity(1000, screen.fastest)
-                    val velocity = -((if (across) speed?.getXVelocity(finger) else speed?.getYVelocity(finger)) ?: 0f).toInt()
+                    val velocity = -((if (across) speed?.getXVelocity(finger) else speed?.getYVelocity(finger)) ?: 0f)
                     if (places.isEmpty()) {
-                        if (abs(velocity) > slowest) release(velocity)
-                    } else if (!dispatchNestedPreFling(if (across) velocity.toFloat() else 0f, if (across) 0f else velocity.toFloat())) {
-                        rests(velocity.toFloat(), released = true)
+                        val fling = velocity.toInt()
+                        if (abs(fling) > slowest) release(fling)
+                    } else if (!dispatchNestedPreFling(if (across) velocity else 0f, if (across) 0f else velocity)) {
+                        rests(velocity, released = true)
                     }
                 }
                 end()

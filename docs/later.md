@@ -203,11 +203,6 @@ the language need the owner's yes.
 36. `drip check` doesn't see a native view outside the plugin with its Kotlin. Only the APK build fails.
 37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
 
-**Sent later on 31 December, seen on `88adffb1`**
-
-39. A `pager` turns with any throw over Android's smallest speed, 50 units a second, where Compose wants 400. So a pull of 40 units in half a second turns
-    the page. 400 as the usual, or a way to set it.
-
 **Sent on 31 December, seen on `450972ba`**
 
 40. A wish: `http` and `downloads` ask with Android's `HttpEngine` where the phone has it (API 34, or S extension 7), as a setting. A server answered it with 200, and `HttpURLConnection`

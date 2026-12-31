@@ -2209,6 +2209,15 @@ fn pages_that_peek_have_one_more_beside_them() {
 }
 
 #[test]
+fn a_pager_can_settle_on_the_same_page_before_turning() {
+    let mut phone = Phone::new(MOVES);
+    rests(&mut phone, "Page 10", 0);
+    assert!(phone.has("at 0"));
+    rests(&mut phone, "Page 10", 1);
+    assert!(phone.has("at 1"));
+}
+
+#[test]
 fn a_pager_says_where_it_is() {
     let mut phone = Phone::new(MOVES);
     let pager = around(&phone, "Page 10");

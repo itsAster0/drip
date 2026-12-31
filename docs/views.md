@@ -941,6 +941,7 @@ pub behavior Sheet(closed: () -> nil) {
 - **A box has all of these; a `text` or `canvas` also has `opacity`.** Put a `text` or `canvas` into a `box` for `move`, `scale` or `rotate`.
 - **`scrolled()` is a number that the compiler gives to this call**, and no state. What follows it takes the closest list with that number: in its own view,
   or else in one around it. So the header and the list can be in two views, and a screen that is there twice has no mix-up.
+- When a finger lets go of a `pager` at 400 units a second or faster, it turns to the next page in that direction. At a lower speed it goes to the nearest page.
 - **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. While it settles, a
   tap goes to what was under the finger on the arriving page, never the one leaving.
 - **Give a pager with many pages a `height`**, such as `height: .fill`. Then only the page that is seen and its neighbours are made, and those that a jump glides

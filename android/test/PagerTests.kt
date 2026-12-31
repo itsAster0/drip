@@ -37,6 +37,23 @@ private fun blank(frames: List<Pair<List<Int>, List<Int>>>) = frames.filter { (i
 
 /** A pager that makes only the pages near the one that is seen. */
 internal val pagerTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "turning: a short pull turns a page only when the finger is fast" to {
+        val pager = turner()
+        val (x, y) = main {
+            IntArray(2).also(pager::getLocationOnScreen).let { it[0] + pager.width / 2 to it[1] + pager.height / 2 }
+        }
+        fun pull(distance: Int, steps: Int, page: Int) {
+            val end = x - (distance * unit()).toInt()
+            down(x, y)
+            move(x, y, end, y, steps = steps, rest = false)
+            up(end, y)
+            until("rest on page $page") { pager.scrollX == page * pager.width }
+            shows("at $page, added 0")
+        }
+        pull(40, 49, 0)
+        pull(90, 6, 1)
+    },
+
     "turning: a jump shows no blank page and lets go of those that it passed" to {
         val pager = turner()
         same(listOf(0, 1), main { made() }, "at first")
