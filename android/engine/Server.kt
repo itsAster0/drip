@@ -3,6 +3,7 @@ package drip.engine
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
@@ -47,12 +48,16 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     private var tried = 0L
 
     /** What a script may ask for depends on this. */
+    private class Joined(val pick: String?, val digest: ByteArray, val answer: List<Any?>, val whenAnswered: Long)
+
     private class Last(@Volatile var began: Long = 0, @Volatile var state: UpdateState = UpdateState.Nothing) {
         /** The channel that the last look used, and when a change brought a look. */
         @Volatile
         var channel: String? = null
         @Volatile
         var changed = 0L
+        val questions = ArrayDeque<Long>()
+        var joined: Joined? = null
     }
     private val last = lasts.getOrPut(folder.path) { Last() }
 
@@ -225,9 +230,10 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         val files: Map<String, ByteArray> = emptyMap(),
         val same: String? = null,
         val unchanged: Boolean = false,
+        val facts: String? = null,
     )
     // Only acknowledge a complete, verified download. An interrupted one must get the files again.
-    private var seenAnswer: String? = null
+    private var seenAnswer: Pair<String, String>? = null
     private class Refused(val names: List<String>) : Exception()
     var current: () -> Unit = {}
 
@@ -259,7 +265,9 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     private fun resolve(join: Boolean, pick: String?, data: String): Route {
         val names = channels ?: return Route(null)
         val (app, build, turn, runs, ready) = updates.question()
-        val seen = if (join) null else seenAnswer
+        // Use the same snapshot when checking the share, even if the language changes during the request.
+        val facts = updates.facts()
+        val seen = if (join) null else seenAnswer?.takeIf { it.second == facts }?.first
         seenAnswer = null
         val payload = data.encodeToByteArray()
         val head = buildString {
@@ -293,7 +301,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         }
         add(channel, 5)
         if (channel != "main") add("main", 7)
-        return Route("main" to channel.takeUnless { it == "main" }, files, same, unchanged)
+        return Route("main" to channel.takeUnless { it == "main" }, files, same, unchanged, facts)
     }
 
     private fun ordinary(): Route {
@@ -318,17 +326,41 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                 val pick = channel ?: if (data != null) names.joined else null
                 val payload = data ?: if (channel == null) "" else names.choice.data
                 val previous = names.asks
-                val route = try {
-                    resolve(true, pick, payload)
-                } catch (refused: Refused) {
-                    done(listOf(1L, "", refused.names, 0L, null))
-                    return@synchronized
-                } catch (error: Exception) {
-                    done(listOf(2L, "", emptyList<String>(), if (error is SocketTimeoutException) 1L else 0L, null))
-                    return@synchronized
+                val route = synchronized(last) {
+                    val now = SystemClock.elapsedRealtime()
+                    val digest = MessageDigest.getInstance("SHA-256").digest(payload.encodeToByteArray())
+                    val cached = last.joined
+                    // A choice made by a release that rolled back must never become a later release's choice.
+                    if (cached != null && now - cached.whenAnswered < AGAIN && cached.pick == pick &&
+                        cached.digest.contentEquals(digest) && (cached.answer[0] != 0L ||
+                            names.joined == pick && names.choice.data == payload && names.asks == cached.answer[1] &&
+                                names.choice.allowed == cached.answer[2])) {
+                        done(cached.answer)
+                        return@thread
+                    }
+                    while (last.questions.isNotEmpty() && now - last.questions.first() >= AGAIN) last.questions.removeFirst()
+                    if (last.questions.size >= 10) {
+                        done(listOf(2L, "", emptyList<String>(), 0L, null))
+                        return@thread
+                    }
+                    last.questions.addLast(now)
+                    fun reply(answer: List<Any?>) {
+                        last.joined = Joined(pick, digest, answer, SystemClock.elapsedRealtime())
+                        done(answer)
+                    }
+                    val result = try {
+                        resolve(true, pick, payload)
+                    } catch (refused: Refused) {
+                        reply(listOf(1L, "", refused.names, 0L, null))
+                        return@thread
+                    } catch (error: Exception) {
+                        reply(listOf(2L, "", emptyList<String>(), if (error is SocketTimeoutException) 1L else 0L, null))
+                        return@thread
+                    }
+                    current()
+                    reply(listOf(0L, names.asks, names.choice.allowed, 0L, null))
+                    result
                 }
-                current()
-                done(listOf(0L, names.asks, names.choice.allowed, 0L, null))
                 if (route.path == null) {
                     if (last.channel == null) last.channel = previous
                     if (isElsewhere()) {
@@ -355,7 +387,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
 
     private fun download(route: Route, gone: () -> Unit = {}): UpdateState.Ready? {
         if (route.unchanged) {
-            seenAnswer = route.same
+            seenAnswer = route.same?.let { it to requireNotNull(route.facts) }
             return updates.ready()
         }
         var percent = -1
@@ -369,12 +401,12 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                     Came(Came.BODY)
                 }
             }
-        }, route.path) { done ->
+        }, route.path, route.facts ?: updates.facts()) { done ->
             val next = (done * 100).toInt()
             if (next > percent) tell(UpdateState.Loading(done))
             percent = maxOf(percent, next)
         }
-        seenAnswer = route.same
+        seenAnswer = route.same?.let { it to requireNotNull(route.facts) }
         return result
     }
 
@@ -736,6 +768,10 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             it.state = UpdateState.Nothing
             it.channel = null
             it.changed = 0
+            synchronized(it) {
+                it.questions.clear()
+                it.joined = null
+            }
         }
     }
 }

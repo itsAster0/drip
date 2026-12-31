@@ -98,6 +98,10 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
 
     /** Every request, with all that it says. */
     @Volatile var answersLooks = false
+    @Volatile var previewOpen = true
+    @Volatile var failLook = false
+    val joins = AtomicInteger()
+    val seen = CopyOnWriteArrayList<Boolean>()
     val heads = CopyOnWriteArrayList<String>()
 
     /** Plain-text bodies posted to `/counts`. */
@@ -166,17 +170,21 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
                 at += count
             }
             val out = one.getOutputStream()
-            if (!answersLooks) return out.write("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".toByteArray())
             val question = String(request)
+            if ("\njoin\n" in question) joins.incrementAndGet()
+            seen.add("\nseen " in question)
+            if (failLook) return out.write("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n".toByteArray())
+            if (!answersLooks) return out.write("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".toByteArray())
             check(question.startsWith("drip look 1\nbuild "))
             val pick = when {
+                previewOpen && "channel preview/demo\n" in question -> "allowed"
                 "channel beta\n" in question -> "allowed"
                 "channel " in question -> "refused"
                 else -> "none"
             }
-            val channel = if (pick == "allowed") "beta" else "main"
+            val channel = if (pick == "allowed") question.substringAfter("channel ").substringBefore('\n') else "main"
             val build = question.substringAfter("build ").substringBefore('\n')
-            val list = if (pick == "allowed") {
+            val list = if (channel == "beta") {
                 world.runner.context.assets.open("server/$number/$build/0.list").use { it.readBytes() }
             } else byteArrayOf()
             val body = ("drip look 1\npick $pick\nchannels main beta\nchannel $channel\nsame ${"a".repeat(64)}\n" +
@@ -998,6 +1006,67 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 looks.ends()
             }
             same(3, server.asked.size)
+        }
+    },
+
+    "updates: repeated joins reuse the answer and ten questions exhaust the minute across engines" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            server.answersLooks = true
+            fun engine() = Updates(runner.targetContext, DemoActivity.server, "main", assets = "updates").server!!
+            val first = engine()
+            first.settles()
+            val replies = LinkedBlockingQueue<List<Any?>>()
+            fun ask(service: Server, data: String): Long {
+                service.join("other", data) { replies.put(it) }
+                return replies.poll(10, TimeUnit.SECONDS)!![0] as Long
+            }
+            same(1L, ask(first, "a"))
+            val second = engine()
+            same(1L, ask(second, "a"))
+            same(1, server.joins.get())
+            repeat(9) { same(1L, ask(second, "$it")) }
+            same(1L, ask(first, "8"))
+            same(2L, ask(first, "one too many"))
+            same(10, server.joins.get())
+        }
+    },
+
+    "updates: a new language needs the lists again and only a refusal ends a preview" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            server.answersLooks = true
+            server.has = emptyMap()
+            val app = Updates(runner.targetContext, DemoActivity.server, "main", assets = "updates")
+            app.language = "en"
+            val service = app.server!!
+            service.settles()
+            val replies = LinkedBlockingQueue<List<Any?>>()
+            service.join("preview/demo", "key") { replies.put(it) }
+            same(0L, replies.poll(10, TimeUnit.SECONDS)!![0])
+            val choices = app.channels!!
+            fun look() {
+                Server.forget()
+                val states = LinkedBlockingQueue<UpdateState>()
+                service.check { states.put(it) }
+                check(states.poll(10, TimeUnit.SECONDS) != null)
+            }
+            look()
+            same(true, server.seen.last())
+            app.language = "hi"
+            look()
+            same(false, server.seen.last())
+            server.failLook = true
+            look()
+            same("preview/demo", choices.asks)
+            same("preview/demo", choices.joined)
+            same(listOf("main.next", "main.list"), server.asked.toList())
+            server.failLook = false
+            server.previewOpen = false
+            look()
+            same("main", choices.asks)
+            same(null, choices.joined)
+            check(choices.choice.data == "key")
         }
     },
 
@@ -1869,6 +1938,10 @@ private class AirServer(private val world: World, @Volatile var number: Int) : A
     private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val asked = CopyOnWriteArrayList<String>()
     @Volatile var answersLooks = false
+    @Volatile var previewOpen = true
+    @Volatile var failLook = false
+    val joins = AtomicInteger()
+    val seen = CopyOnWriteArrayList<Boolean>()
     val heads = CopyOnWriteArrayList<String>()
     private val inFlight = AtomicInteger()
     val maxConcurrent = AtomicInteger()

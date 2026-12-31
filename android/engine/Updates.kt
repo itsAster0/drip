@@ -164,16 +164,17 @@ class Updates(
         return ready
     }
 
+    internal fun facts() = channels?.facts(language ?: appContext?.let(Languages::current) ?: Locale.getDefault().toLanguageTag()).orEmpty()
+
     /**
      * Looks for an update, and gives the one that waits for the next start of an engine then. [get] asks the server and gives what comes to
      * its second input, as the place of the first byte and the bytes with their count. It returns whether the file was missing, came with a body,
      * or was unchanged (`304`). [loads] hears how much of all is here, from 0 to 1.
      */
     @Synchronized
-    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came, route: Pair<String, String?>? = null, loads: (Double) -> Unit = {}): UpdateState.Ready? {
+    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Came, route: Pair<String, String?>? = null, facts: String = facts(), loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
-        val spoken = language ?: appContext?.let(Languages::current) ?: Locale.getDefault().toLanguageTag()
-        val lines = channels?.lines(spoken, route).orEmpty().encodeToByteArray()
+        val lines = channels?.lines(route, facts).orEmpty().encodeToByteArray()
         val look = look(place, ByteBuffer.allocateDirect(lines.size).put(lines))
         while (true) {
             val next = want ?: return ready

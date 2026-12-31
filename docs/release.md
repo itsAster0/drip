@@ -628,6 +628,8 @@ stops.drip:12:9: There is no item at this place of a list
 
 With a channel, `https://..` is the address of [the server](server.md), and the lists are in `<app id>/<channel>/` there. The phone first posts to `<app id>/look` over HTTPS. Only loopback tests can use HTTP. It sends the short build name, key turn, build channel, running and ready numbers (zero for bundled or absent), any pick and the app's private text. The phone adds no local rule facts.
 
+The phone sends `seen` only when its local rule facts still match those used to check the last answer. A language change makes the phone ask for the lists again. A live preview is allowed by its link. An expired preview is refused. A failed look leaves the preview in place.
+
 The answer names a channel, optionally lists choices, and carries the signed lists and shares for that channel and `main`. An ordinary refusal clears the pick and uses the default. An unknown pick leaves the choice, private data and known channels alone and takes repairs from `main`. On other errors except no connection the phone requests the lists of `main` directly. A 404 or 405 means a plain folder and uses the regular paths for the build channel and pick. File requests never contain the private text.
 
 Beside `<turn>.list` there can be `<turn>.next`:
@@ -674,7 +676,7 @@ All clauses in a rule must fit; several values after one word mean one of them. 
 | **A phone that joined `beta` also takes what `main` has**, when that is newer | A script can't lock a phone into a channel, also not one that is gone. And when a developer forgets `beta`, its users still get every repair |
 | Native code keeps the channel, in a file of its own | It's there before any script runs, and when none can |
 | What a new release joins is only kept once it proves itself | As all that it saves. A release that undoes itself leaves no channel behind |
-| Each join asks for a decision. A folder gets at most one extra check per minute after channel changes | A look already includes the signed lists. A folder needs separate requests |
+| For one minute, repeating the last join with the same pick and data reuses its answer. After ten join questions in a rolling minute, another question gives `.Failed`, even after a script restart. A folder gets at most one extra check per minute after channel changes | A look already includes the signed lists. A folder needs separate requests |
 | Leaving a channel keeps downloaded releases. One that is ready still starts | A phone never takes an older release, so it has something of `beta` until `main` has passed it, with or without the one that waits |
 | A release that a phone has taken stays there when the server stops it | [Going back](#going-back) is the way to repair those |
 | `Updates.join` takes regular channel names and `preview/<slug>`, and nothing else with `/`; an app build's own channel may never be a preview | Previews are temporary and must always have a regular `own` channel beside them |

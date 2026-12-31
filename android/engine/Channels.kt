@@ -80,9 +80,15 @@ internal class Channels(val own: String, folder: File) {
     }
 
     /** For `updates.rs`: channels, chance, and the five local facts (cpu comes from the library itself). */
-    fun lines(language: String = "", route: Pair<String, String?>? = null): String = listOf(
+    fun lines(language: String = "") = lines(null, facts(language))
+
+    fun lines(route: Pair<String, String?>?, facts: String): String = listOf(
         route?.first ?: own,
         (if (route == null) joined else route.second) ?: "",
+        facts,
+    ).joinToString("\n")
+
+    fun facts(language: String): String = listOf(
         chance,
         androidMajor().toString(),
         clean(language),
