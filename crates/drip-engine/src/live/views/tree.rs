@@ -537,6 +537,9 @@ impl Views {
             justify: set.justify(),
         };
         if part.means == Means::Sized {
+            let filled = [field::WIDTH, field::HEIGHT]
+                .map(|side| matches!(set.size(side), Some(Size::Fill(_))));
+            tree.set_sized_fill(part.node, filled);
             for side in &mut values.size {
                 if matches!(side, Size::Fit | Size::Least) {
                     *side = Size::Fill(1.0);

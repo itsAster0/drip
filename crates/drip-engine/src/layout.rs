@@ -359,6 +359,7 @@ struct Node {
     clear: bool,
     /// Opted out of automatic bar/keyboard clearance via `behind_bars { .. }`.
     behind_bars: bool,
+    sized_fill: [bool; 2],
     span: [Option<Span>; 2],
     /// Minimum intrinsic size along each axis, populated under `Size::Least`.
     least_span: [Option<f64>; 2],
@@ -800,6 +801,7 @@ impl Tree {
             stale: true,
             clear: false,
             behind_bars: false,
+            sized_fill: [false; 2],
             span: [None; 2],
             least_span: [None; 2],
             size: [-1; 2],
@@ -1292,6 +1294,15 @@ impl Tree {
 
     pub(crate) fn values(&self, id: Id) -> Option<&Values> {
         self.known(id).ok().map(|n| &self.nodes[n].values)
+    }
+
+    /// On these axes a sized body learns its room from outside, even if it overflows.
+    pub(crate) fn set_sized_fill(&mut self, id: Id, axes: [bool; 2]) {
+        let node = &mut self.nodes[slot(id)];
+        if node.sized_fill != axes {
+            node.sized_fill = axes;
+            self.mark_dirty(id);
+        }
     }
 
     pub fn set_values(&mut self, id: Id, values: Values) -> Result<(), Refused> {

@@ -79,9 +79,34 @@ screen ClippedScreen() {
   }
 }
 
+screen SlidesScreen() {
+  state slide = 0
+  column(width: .fill, height: .fill) {
+    stack(width: .fill, height: .fill, clip: true) {
+      sized(width: .fill, height: .fill) { wide, high =>
+        if slide == 0 {
+          box(width: 40, height: high, fill: .accent) { }
+          column { space(100)  text("{round(high)}") }
+        } else {
+          stack(width: .fill, height: .fill) {
+            key(slide) {
+              box(height: high + 120, enter: .fade, exit: .fade) { text("slide {slide}") }
+            }
+          }
+        }
+      }
+    }
+    box(width: .fill, height: 60) {
+      tap { slide += 1 }
+      text("foot")
+    }
+  }
+}
+
 screen SizedScreen() {
   state narrow = false
   column(width: .fill, height: .fill, pad: 12, gap: 12) {
+    button("Slides") { go(SlidesScreen()) }
     button("Toggle width") { narrow = !narrow }
     sized(width: if narrow { 160 } else { .fill }, height: 120, fill: .card, pad: 10) { width, height =>
       text("box={round(width)}x{round(height)}")
