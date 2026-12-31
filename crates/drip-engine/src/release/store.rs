@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::etags::{self, Etags};
@@ -71,6 +72,7 @@ pub struct Releases {
     /// The app build with the release inside it.
     inside: List,
     running: List,
+    module: Arc<Vec<u8>>,
     state: State,
     /// What the disk has, if that is known.
     written: Option<State>,
@@ -223,6 +225,7 @@ impl Releases {
             verify,
             second,
             running: inside.clone(),
+            module: Arc::default(),
             inside,
             state,
             written,
@@ -490,6 +493,27 @@ impl Releases {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Shares the module that the engine is about to load, also when it came from the app.
+    /// A patch checks its hash again before copying any bytes.
+    pub fn keep_module(&mut self, bytes: Arc<Vec<u8>>) {
+        if bytes.len() <= super::MAX_FILE as usize {
+            self.module = bytes;
+        }
+    }
+
+    pub(super) fn base(&self) -> Option<(Name, &[u8])> {
+        let list = if self.running.to_app {
+            &self.inside
+        } else {
+            &self.running
+        };
+        let [file] = list.files.as_slice() else {
+            return None;
+        };
+        (self.module.len() == file.size as usize && !self.module.is_empty())
+            .then_some((file.name, &self.module))
     }
 
     fn read_file(&self, file: &File) -> Option<Vec<u8>> {

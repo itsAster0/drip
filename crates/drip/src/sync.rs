@@ -59,6 +59,13 @@ fn sync(file: &str, manifest_path: &Path, restore: bool) -> Result<String> {
         out += &format!("Skipped {} pruned old module{end}\n", skipped.len());
     }
     app(&release, &kept, state, &missing)?;
+    crate::patches::write(
+        &release,
+        &kept,
+        kept.sent
+            .iter()
+            .map(|it| (it, kept.history.preview_of(it.number))),
+    );
     out += &give_back(&server, &release, state, &kept, &needed, restore)?;
     let sent: BTreeSet<u64> = kept.sent.iter().map(|it| it.number).collect();
     let only: Vec<String> = sent

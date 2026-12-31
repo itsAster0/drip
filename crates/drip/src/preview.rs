@@ -238,6 +238,11 @@ fn preview(it: cli::Preview) -> Result<String> {
         "After it ends, phones leave `{channel_name}` on their next look and keep release {} until their own channel has a higher number\n",
         planned.plan.number
     );
+    crate::patches::write(
+        &project.join("release"),
+        &kept,
+        air.iter().map(|it| (&it.list, Some(slug))),
+    );
     done += &share_block(&url);
     Ok(done)
 }

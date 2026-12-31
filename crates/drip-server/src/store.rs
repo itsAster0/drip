@@ -89,7 +89,9 @@ pub fn is_plain(name: &str) -> bool {
 
 /// Stop reading untrusted files at the same limit as their decoder.
 pub(crate) fn read_limit(path: &str) -> Option<usize> {
-    if path.starts_with("counts/") {
+    if path.starts_with("patches/") || path.starts_with("files/") {
+        Some(drip_engine::release::MAX_FILE as usize)
+    } else if path.starts_with("counts/") {
         Some(crate::counts::FILE_LIMIT)
     } else if path.ends_with("/switches") {
         Some(crate::switches::LIMIT)

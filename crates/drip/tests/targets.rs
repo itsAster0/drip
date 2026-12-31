@@ -265,7 +265,9 @@ fn one_release_is_for_all_targets() {
     project.good(&RELEASE);
     let server = std::fs::read_dir(project.0.join("release/server")).unwrap();
     let folders = server.map(|it| it.unwrap().path()).filter(|it| it.is_dir());
-    let builds: Vec<_> = folders.filter(|it| !it.ends_with("files")).collect();
+    let builds: Vec<_> = folders
+        .filter(|it| !it.ends_with("files") && !it.ends_with("patches"))
+        .collect();
     assert_eq!(builds.len(), 1, "{builds:?}");
 }
 

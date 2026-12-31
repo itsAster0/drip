@@ -512,15 +512,8 @@ date so phones can tell "quiet month" from "blocked network".
 
 ## 5. Small patches (`patches/<from-sha256>/<to-sha256>`)
 
-**For somebody who makes an app.** Updating a 100 KB app after a small edit downloads a patch of a few kilobytes instead of the whole module. Patch
-generation and application take ~150 lines of plain Rust with no crates; if a patch is missing, corrupt or fails SHA-256 against the signed list, the
-phone silently falls back to the whole file.
-
-### What is there today
-
-- `crates/drip-engine/src/release/download.rs:19-21, 273-286`: `Download` only knows `files/<sha256>`.
-- `crates/drip-engine/src/release/store.rs:424-480`: `begun`, `piece`, `whole` stream into `<sha256>.part`, check `is(file, &bytes)` and rename.
-- `crates/drip/src/release.rs:1522` and `crates/drip-server/src/lib.rs:365, 467`: only store and serve `files/<sha256>`.
+After a small edit the phone can get a few kilobytes instead of the whole module.
+The signed list alone decides what counts. Patches are outside the list and slip.
 
 ### Exact bytes, fields and commands
 
@@ -540,34 +533,28 @@ phone silently falls back to the whole file.
 - **Generator (`patch::make(base: &[u8], target: &[u8]) -> Vec<u8>`):**
   - Fixed-window (16-byte) hash index over `base` (single-slot table of 65,536 `u32` offsets -> 256 KB, O(n) time), greedy forward match extension
     emitting `Copy` (for matches >= 16 bytes) and `Insert` (merging consecutive literals).
-  - Keep a patch only when `gzip(patch).len() < gzip(target).len() * 70 / 100` (and `patch.len() < target.len()`), so useless patches are never
-    written or served.
-- **Paths & where patches are made:**
-  - Path: `patches/<from-sha256>/<to-sha256>` (and `.gz` under item 2). Immutable: `Cache-Control: public, max-age=31536000, immutable`.
-  - Depth-2 route on `drip-server`: `GET/HEAD /patches/<from>/<to>` (both validated with `Name::read`).
-  - Generated for the last `K = 5` distinct module hashes of each build group (plus `inside`'s module):
-    - By `drip release` into `release/server/patches/<from>/<to>` (for static buckets / plain servers).
-    - By `drip-server` in `Keeper::show` / `take` from already-stored `files/<from>` and `files/<to>` (so developers don't upload patches over the
-      network — the server builds them deterministically from its own `files/`).
+  - Keep both forms only if each is shorter than the plain target and the packed patch is at most 70% of the packed target.
+- **Where they are made**
+  - `drip release` and `drip sync` make `release/server/patches/<from>/<to>` and `.gz` for a static folder.
+  - `drip-server` uses the same generator when a release lands. It uses the last five different modules of the group
+    on the channel, plus store builds. A preview can come from `main`, and a phone can go back with a later release.
+    The original build modules are already on the server. Extra `--inside` choices are only recorded locally.
+  - The store syncs a separate file before linking it into place, or creates a whole object in a bucket. It publishes
+    the packed copy last. Errors leave out patches. No request makes one.
+  - `GET` and `HEAD` check both names and serve immutable bytes as for modules. `prune` counts both forms
+    and removes them when either module goes.
 
 ### Order of checks on the phone, and power loss
 
-1. Signed `List` is already verified by ECDSA. `Download::next_file` picks missing `file = (to, to_size)`.
-2. Candidate base `from`: if `releases.begun(file) == 0` (no partial full-file download already on disk) and `running` has a verified file `from`
-   (loaded from disk or `inside` module) with `from != to`:
-   - Ask for `Want { path: "patches/<from>/<to>", from: 0, most: min(to_size, MAX_FILE), spare: true }` (also supports `.gz` from item 2).
-3. Patch streams into `<to>.patch` (capped at `to_size` bytes).
-   - On 404/403 or network cut: remove `<to>.patch`, immediately ask for whole `files/<to>` (`spare: false`).
-4. When patch download ends:
-   - Verify header `from == from_name`, `to == file.name`, `to_size == file.size <= MAX_FILE`.
-   - Load `base` bytes and verify `sha256(base) == from_name`.
-   - Run `patch::apply(base, patch_bytes, file.size)` -> bounded output `Vec` (`<= file.size`).
-   - **Verify `out.len() == file.size && sha256(&out) == file.name` against the signed `List`.**
-   - On ANY failure: delete `<to>.patch`, do NOT fail the look — fall back immediately to whole `files/<to>`!
-   - On success: `write_whole(&file.name.to_string(), &out)` (`.new` -> sync -> rename), delete `<to>.patch`, continue to `finish()`.
-5. **Power loss:**
-   - During patch download or `apply()`: `<to>.patch` is ignored at startup and cleaned by `remove_litter()`. Base file `from` is never modified.
-   - During `write_whole`: atomic `.new` rename; `state` has not changed yet.
+1. Verify the signed list. Pictures and `to_app` use no patches. A partly downloaded file resumes as usual.
+2. For a different module, try just `patches/<running>/<target>.gz`, including when the running module came from
+   the APK. Read less than the signed size before and after unpacking. Keep the patch in memory on the download thread.
+3. Check the header against the request and signed size, hash the base before copying and check each range.
+   The base, patch and result each fit in `MAX_FILE`.
+4. Require the signed length and SHA-256. Use the same `Releases::file` as a whole download, then the same
+   `finish` and instruction check at startup. The result goes through `.new`, sync and rename. The base never changes.
+5. On any error up to and including writing the module, ask at once for the whole module in this look, packed first.
+   A failed patch costs no failed update. Power loss needs no patch cleanup.
 
 ### Who could attack, and which check stops it
 
@@ -587,24 +574,11 @@ phone silently falls back to the whole file.
 
 ### Tests
 
-- `crates/drip-engine/src/release/patch.rs`:
-  - `patch_roundtrip_on_small_edits_and_real_compiled_modules`
-  - `patch_rejects_wrong_hash_bad_magic_and_trailing_bytes` (hostile)
-  - `patch_rejects_oob_copy_overflow_and_size_bomb` (hostile)
-  - `random_corrupted_patches_never_panic_or_exceed_cap` (hostile fuzz)
-- `crates/drip-engine/src/release/download.rs`:
-  - `download_applies_patch_and_falls_back_to_whole_file_on_404_or_corrupt_patch`
-- `crates/drip-server/src/tests.rs`:
-  - `server_builds_and_serves_immutable_patches_for_last_five_releases`
-- `android/test/UpdateTests.kt`:
-  - `updates: patch updates app in fewer bytes and falls back when damaged`
-
-### Cost and dependencies
-
-- **Cost:** 0 bytes DEX, ~4 KB `libdrip.so`; 0 ms at cold start (~1–2 ms during background download to apply a 124 KB patch); ~250 lines Rust,
-  ~10 lines Kotlin.
-- **Depends on:** item 2 recommended (so patches can also be served `.gz` on static buckets), though standalone works over `Accept-Encoding: gzip`.
-  Touches `drip-engine/src/release/{patch,download,store}.rs`, `drip-server/src/{lib,keeper,bucket}.rs`, `drip/src/release.rs`.
+- `drip-engine` checks hostile commands, every cut, a wrong base, random changes, long repeats, fallback,
+  a full disk, resuming and power loss at each write.
+- `drip-server` checks the five bases and store build, immutable responses, a bucket, concurrent releases,
+  power loss and pruning. `drip` checks sync, previews and a round trip on compiled weather modules.
+- `updates: a patch updates in fewer bytes and a damaged one brings the whole module` checks both trips on Android.
 
 ### Doubts
 
@@ -1104,7 +1078,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
   - Done: `to_app` in `DREL` v4, phone-side support, `drip rollback --to-app [--send] [--yes] [--try] [--note ..]`, `back to app` in `.about`, slips and history, `--inside` tracking in `release/builds/<n>.inside`, server/sync/prune/`--diff`/dashboard handling, unit, integration and emulator tests, and docs.
   - Still to build, after item 6: pre-signed revert (`revert_from`, `R_N`, `revert` slip lines, `Change::Revert`, `--revert-to-app`, `--no-revert`, `--revert-bad`, dashboard button).
 - [ ] 4. Signing outside, a passphrase on keys, and `--refresh`
-- [ ] 5. Patches, if the measurement says so
+- [x] 5. Small module patches
 - [ ] 6. Previews that end, and groups
   - Done: `preview <slug>` in signed slips and `.about` with isolation from `History::good`, `runs()`, `plan`, `back`, `back_to_app`, `--diff`, `--inside`, rollbacks and other channels; `preview/<slug>` channels (`--ttl` 1h to 90d, max 50 active, `410 Gone` on expiry, `prune` of ended previews), `drip preview` with saved-value guard (`--allow-saved`), landing page (`/<app>/preview/<slug>`, `<app-id>://preview/<slug>`), plain-Rust Version 1–6 QR encoder, dashboard preview management (end/extend), `Updates.join("preview/..")` with `410 Gone` return to `main`, and local `Updates.group()` / `Updates.set_group(..)` with `--for "group .."`; unit, integration and emulator tests, and docs.
   - Comes with the second half of item 3: a pre-signed revert (`R_N`), served for 7 days after a preview ends.
@@ -1122,7 +1096,7 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 - **`release/air_assets`** is a file, as `release/gone` is. No new syntax.
 - **A preview can't change saved values** unless `--allow-saved` says so. After a preview ends, phones leave it on `410 Gone` and keep its code
   until their own channel has a higher number; a pre-signed revert, served for 7 days, comes with the second half of item 3.
-- **Patches begin with a measurement** on real changes of `samples/weather`. They are only built when they are at most 60% of the packed file.
+- **Patches passed the 60% median test** on real changes of `samples/weather`. Keep each packed patch up to 70% of its packed target.
 
 ## For the owner
 

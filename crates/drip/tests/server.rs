@@ -1673,3 +1673,42 @@ fn air_assets_send_sync_give_back_and_server_check() {
     );
     assert_eq!(std::fs::read(&server_h2).unwrap(), hero2);
 }
+
+#[test]
+fn sync_and_the_server_make_the_same_patches_into_and_out_of_a_preview() {
+    let place = Place::new("patches");
+    let ann = place.with_login("Ann");
+    let source = |number| {
+        format!("screen Home() {{ text(\"Page {number}\") }}\nfn main() {{ open(Home()) }}\n")
+    };
+    ann.write("app.drip", &source(1));
+    ann.good(SEND);
+    let ben = ann.copy("Ben");
+    ann.write("app.drip", &source(2));
+    ann.good(SEND);
+    ann.write("app.drip", &source(3));
+    ann.good("preview app.drip AndroidManifest.xml try-page --ttl 7d --yes");
+    ann.write("app.drip", &source(4));
+    ann.good(SEND);
+    ben.good(SYNC);
+    let server = files(&place.folder.join("home/store/patches"));
+    let here = files(&ann.0.join("release/server/patches"));
+    assert_eq!(server, here);
+    assert_eq!(files(&ben.0.join("release/server/patches")), here);
+    let name = |number| {
+        let list = files(&ann.0.join("release/sent"))
+            .into_iter()
+            .find(|(path, _)| path.starts_with(&format!("{number}-")) && path.ends_with(".list"))
+            .unwrap()
+            .1;
+        List::decode(&list).unwrap().files[0].name
+    };
+    for (from, to) in [(1, 2), (2, 3), (3, 4), (2, 4), (1, 4)] {
+        let path = format!("{}/{}", name(from), name(to));
+        assert!(server.contains_key(&path), "missing {from} to {to}");
+        assert!(server.contains_key(&format!("{path}.gz")));
+    }
+    std::fs::remove_dir_all(ben.0.join("release/server/patches")).unwrap();
+    ben.good(SYNC);
+    assert_eq!(files(&ben.0.join("release/server/patches")), here);
+}

@@ -424,18 +424,54 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     }
 
     /** Knows whether the server's answer came to its end. A connection that breaks off throws instead, when the server told a length. */
-    private class Whole(input: InputStream) : FilterInputStream(input) {
+    private class Whole(input: InputStream, private var room: Long = Long.MAX_VALUE) : FilterInputStream(input) {
+        private val began = System.nanoTime()
+
+        // A tiny unpacked answer can hide an endless gzip header or empty blocks.
+        private fun left(): Long {
+            if (room != Long.MAX_VALUE && System.nanoTime() - began > TimeUnit.MILLISECONDS.toNanos(WAIT.toLong())) {
+                throw IOException("the patch took too long")
+            }
+            return room
+        }
+
+        private fun took(count: Int) {
+            if (count < 0) ended = true
+            else if (room != Long.MAX_VALUE) {
+                room -= count
+                if (room < 0) throw IOException("the packed patch is too long")
+            }
+        }
+
         var ended = false
             private set
 
-        override fun read() = super.read().also { if (it < 0) ended = true }
+        override fun read(): Int {
+            left()
+            return super.read().also { took(if (it < 0) -1 else 1) }
+        }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int) = super.read(buffer, offset, length).also { if (it < 0) ended = true }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val count = minOf(length.toLong(), left()).toInt()
+            return super.read(buffer, offset, if (count == 0 && length > 0) 1 else count).also(::took)
+        }
+
+        override fun skip(count: Long): Long {
+            if (room == Long.MAX_VALUE) return super.skip(count)
+            val bytes = ByteArray(1024)
+            val read = read(bytes, 0, minOf(count, bytes.size.toLong()).toInt())
+            return maxOf(0, read).toLong()
+        }
     }
 
     /** Asks the server for one file, and returns whether it was missing, came with a body, or was unchanged (`304`). */
     private fun get(want: Want, piece: (Long, ByteArray, Int) -> Unit, onPreviewGone: () -> Unit): Came =
-        fetch(want, onPreviewGone = onPreviewGone, piece = piece)
+        try {
+            fetch(want, onPreviewGone = onPreviewGone, piece = piece)
+        } catch (error: Exception) {
+            if (!want.path.startsWith("patches/")) throw error
+            Came(Came.MISSING)
+        }
 
     /**
      * Fetches one path from the app's release server with the same rules as module updates: HTTPS only (except
@@ -459,7 +495,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             // The page of a hotel's network, or another server than the one that the app was built for.
             connection.instanceFollowRedirects = false
             val isFile = want.path.startsWith("files/")
-            val isPackedFile = !plain && isFile && want.path.endsWith(".gz")
+            val patch = want.path.startsWith("patches/")
+            val isPackedFile = !plain && (isFile || patch) && want.path.endsWith(".gz")
             val isList = !plain && want.path.endsWith(".list")
             // A pre-packed `.gz` comes as raw bytes (`identity`) and is unpacked here; a whole plain file may still come gzipped.
             // Resumed downloads (`from > 0`) and [plain] files (such as already-packed pictures) always come plain.
@@ -472,6 +509,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             val askedTag = want.etag?.takeIf { isList && want.from == 0L }
             if (askedTag != null) connection.setRequestProperty("If-None-Match", "\"$askedTag\"")
             val code = connection.responseCode
+            if (patch && code != 200) return Came(Came.MISSING)
             var at = when {
                 code == 304 && askedTag != null -> {
                     // Drain any empty stream cleanly so keep-alive connections can be reused.
@@ -513,7 +551,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             val unpack = isPackedFile || headerPacked
             val end = want.from + want.most
             val bytes = ByteArray(1 shl 16)
-            val whole = Whole(connection.inputStream)
+            if (patch && connection.contentLengthLong > want.most) return Came(Came.MISSING)
+            val whole = Whole(connection.inputStream, if (patch) want.most else Long.MAX_VALUE)
             try {
                 val input = if (unpack) GZIPInputStream(whole, 1 shl 15) else whole
                 input.use {
@@ -531,6 +570,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                         if (isPackedFile) return Came(Came.MISSING)
                         throw IOException("the file is larger than the list says")
                     }
+                    if (patch && whole.read() >= 0) return Came(Came.MISSING)
                 }
             } catch (error: IOException) {
                 // A `.gz` that is broken, or came to its end too early, is the server's mistake and stays one. So the plain file comes instead, or

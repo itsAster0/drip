@@ -478,6 +478,11 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         }
         None => {}
     }
+    crate::patches::write(
+        &kept.folder,
+        &kept,
+        releases.iter().map(|it| (&it.list, None)),
+    );
     Ok(said)
 }
 

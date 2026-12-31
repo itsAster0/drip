@@ -7,6 +7,7 @@ mod compare;
 mod download;
 mod etags;
 mod list;
+pub mod patch;
 mod rule;
 mod sha256;
 mod state;
@@ -219,3 +220,6 @@ fn can_run(inside: &List, release: &List) -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod patch_tests;
