@@ -419,6 +419,8 @@ class MyApp : Application(), Home {
 
 ## The log and bugs
 
+Put this answer in a plugin, for example in `plugins/reports.drip`. In `app.drip` choose it with `answer Bugs with reports`.
+
 ```
 answer Bugs {
   found(bug: text, release: text) { reports.push(Report { bug, release }) }
