@@ -30,14 +30,16 @@
 //! ```
 //! use drip_server_core::*;
 //! use std::{path::Path, time::Duration};
+//! use drip_engine::release::sha256;
 //!
-//! fn serve(path: &Path, token: String) -> Result<Running, Trouble> {
+//! fn serve(path: &Path, token: &str) -> Result<Running, Trouble> {
 //!     let core = Core::open(Box::new(Folder::new(path)?))?;
+//!     let expected = sha256(token.as_bytes());
 //!     let owner = Actor::new("Ann", &["*"], &["*"], &[Action::State]);
 //!     let job = Actor::new("clock", &["in.example"], &["main"],
 //!                          &[Action::State, Action::Advance]);
 //!     Ok(Builder::new(core)
-//!         .auth(move |key| Ok((key == token).then(|| owner.clone())))
+//!         .auth(move |key| Ok((sha256(key.as_bytes()) == expected).then(|| owner.clone())))
 //!         .look(|_| Ok(Channels {
 //!             default: MAIN.into(),
 //!             allowed: vec!["beta".into()],
@@ -57,7 +59,16 @@
 //! }
 //! # let path = std::env::temp_dir().join(format!("drip-example-{}", std::process::id()));
 //! # std::fs::create_dir(&path).unwrap();
-//! # serve(&path, "example".to_owned()).unwrap().stop();
+//! # use std::io::{Read, Write};
+//! # let running = serve(&path, "example").unwrap();
+//! # for (token, status) in [("example",200),("exampl",401),("example2",401),("examplE",401)] {
+//! #     let mut stream = std::net::TcpStream::connect(running.address).unwrap();
+//! #     write!(stream, "GET /v1/state HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\r\n").unwrap();
+//! #     let mut reply=String::new();
+//! #     stream.read_to_string(&mut reply).unwrap();
+//! #     assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")));
+//! # }
+//! # running.stop();
 //! # std::fs::remove_dir_all(path).unwrap();
 //! ```
 
