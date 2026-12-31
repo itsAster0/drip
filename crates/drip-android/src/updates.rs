@@ -78,7 +78,6 @@ pub struct Running {
     ready_called: bool,
     /// Maximum wait after first paint before promoting a release that uses `Updates.ready()`.
     ready_wait: Duration,
-    ready_wait_set: bool,
     /// Pictures shipped over the air for the running release.
     air_assets: BTreeMap<String, AirAsset>,
     trouble: String,
@@ -226,7 +225,6 @@ impl Running {
             waits_ready: false,
             ready_called: false,
             ready_wait: READY_WAIT_DEFAULT,
-            ready_wait_set: false,
             air_assets,
             trouble: String::new(),
         };
@@ -296,12 +294,9 @@ impl Running {
         self.waits_ready = waits;
     }
 
-    /// Sets `ready_wait` from the first `Updates.setup(..)` call, clamped to 1..=30 seconds.
+    /// The module's limit on how long a release can hold its first save.
     pub fn set_ready_wait(&mut self, wait: Duration) {
-        if !self.ready_wait_set {
-            self.ready_wait_set = true;
-            self.ready_wait = wait.clamp(READY_WAIT_MIN, READY_WAIT_MAX);
-        }
+        self.ready_wait = wait.clamp(READY_WAIT_MIN, READY_WAIT_MAX);
     }
 
     /// Records that the script called `Updates.ready()`.
@@ -712,7 +707,11 @@ mod tests {
     struct Made(List, Vec<u8>);
 
     fn release(number: u64, text: &str) -> Made {
-        let module = module_with(text, MORE);
+        with_settings(number, text, "")
+    }
+
+    fn with_settings(number: u64, text: &str, settings: &str) -> Made {
+        let module = crate::app::tests::module_with_settings(text, MORE, settings);
         let mut list = List {
             app: "in.example".into(),
             number,
@@ -1980,7 +1979,6 @@ mod tests {
             on App.active { Updates.ready() }
             screen Home() { text("two {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
@@ -2018,7 +2016,6 @@ mod tests {
             on App.active { Updates.ready() }
             screen Home() { text("two {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
@@ -2043,7 +2040,6 @@ mod tests {
             on App.background { Updates.ready() }
             screen Home() { text("three {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
@@ -2071,25 +2067,32 @@ mod tests {
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
 
-        // Clamps `ready_wait` below 1s up to 1s, ignores a second `Updates.setup` call, and
+        // Clamps `ready_wait` below 1s up to 1s and
         // promotes cleanly after `ready_wait` when no script bug occurred.
         let timeout_release = r#"
             saved visits = 0
             on App.background { Updates.ready() }
             screen Home() { text("two {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 10ms })
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               visits += 10
               open(Home())
             }
         "#;
-        assert_eq!(place.brings_ready(&release(2, timeout_release)).number, 2);
+        assert_eq!(
+            place
+                .brings_ready(&with_settings(
+                    2,
+                    timeout_release,
+                    "settings updates { ready_wait: 10ms }"
+                ))
+                .number,
+            2
+        );
         let (ended, test) = place.runs(&app, true, |_, screens| {
             sees(screens, "two 10");
             // 10ms was clamped to 1s, so it must still be holding at 400ms.
             assert!(screens.recv_timeout(Duration::from_millis(400)).is_err());
-            // Second `setup(30s)` was ignored, so it promotes once 1s elapses.
+            // It promotes once 1s elapses.
             let promoted = screens
                 .recv_timeout(Duration::from_secs(3))
                 .expect("release should promote after clamped 1s ready_wait");
@@ -2116,12 +2119,10 @@ mod tests {
             waits_ready: true,
             ready_called: false,
             ready_wait: READY_WAIT_DEFAULT,
-            ready_wait_set: false,
             air_assets: BTreeMap::new(),
             trouble: String::new(),
         };
         running.set_ready_wait(Duration::from_secs(999));
-        running.set_ready_wait(Duration::from_secs(2));
         running.step = Step::Given;
         running.drawn(Duration::ZERO);
         assert_eq!(running.rests(Duration::ZERO), Some(READY_WAIT_MAX));
@@ -2138,7 +2139,6 @@ mod tests {
             }
             screen Home() { text("three {visits}") }
             fn main() {
-              Updates.setup(UpdateSetup { ready_wait: 30s })
               open(Home())
             }
         "#;

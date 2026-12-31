@@ -2222,16 +2222,14 @@ screen Home() {
 }
 
 fn main() {
-  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true, ready_wait: 5s })
   open(Home())
   Updates.ready()
 }
 
-test "default check answers nothing and setup counts" {
+test "default check answers nothing and ready counts" {
   check(Updates.now.data == "")
-  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true, ready_wait: 5s })
   Updates.ready()
-  check(calls(Updates.setup) == 1 && calls(Updates.ready) == 1)
+  check(calls(Updates.ready) == 1)
   refresh()
   check(seen == "nothing")
 }

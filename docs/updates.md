@@ -62,7 +62,7 @@ to a hard time limit.
   `Running::failed()` sets `engine_fatal = 1` in `releases/run` (synced) before returning to `Engine.kt`. On clean shutdown, `Running::ended()`
   sets `clean_end = 1` so same-process restarts never count as failures on any Android version.
 - **Optional `Updates.ready()`** (in `crates/drip-compiler/src/language.drip`, no new syntax):
-  - Add `ready()` (tell) to `pub effect Updates` and `ready_wait: duration = 15s` (clamped to `1s..=30s`) to `UpdateSetup`.
+  - Add `ready()` (tell) to `pub effect Updates` and `ready_wait: duration = 15s` (clamped to `1s..=30s`) to `settings updates`.
   - `App::new` detects `Updates.ready` in `module.effects`. If absent, `shown()` fires on first painted frame (`News::Drawn`), unchanged. If
     present, `Running` stays in `Step::DrawnWait` (`saved.hold()` active) until `Updates.ready()` arrives or `ready_wait` elapses.
   - On `ready_wait` expiry, going to the background, or ending the engine cleanly with no bug and no crash while in `Step::DrawnWait`, promote

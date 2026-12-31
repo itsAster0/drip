@@ -95,10 +95,6 @@ screen Home() {
         }
         checked = "loop {n}"
       }
-      button("Leave") {
-        Updates.setup(UpdateSetup { after: 0ms, every: 1m, on_leave: true })
-        checked = "leave on"
-      }
       row(gap: 10) {
         button("Which") { checked = channel_now() }
         button("Join beta") {

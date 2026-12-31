@@ -379,9 +379,9 @@ pub fn run<P: Plugins + 'static>(
             app.set_air_sizes(sizes);
         }
         release.set_waits_ready(app.uses_updates_ready());
-        if let Some(wait) = app.ready_wait() {
-            release.set_ready_wait(wait);
-        }
+        let settings = app.settings();
+        release.set_ready_wait(Duration::from_millis(settings.ready_wait.into()));
+        phone.say(&Say::UpdateSettings(settings));
         if app.updates_ready() {
             release.mark_ready();
         }
@@ -535,9 +535,6 @@ pub fn run<P: Plugins + 'static>(
                 }
             }
             if let Some(release) = &mut release {
-                if let Some(wait) = app.ready_wait() {
-                    release.set_ready_wait(wait);
-                }
                 if app.updates_ready() {
                     release.mark_ready();
                 }

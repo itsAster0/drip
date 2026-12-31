@@ -517,6 +517,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 airAssets = loader
                 Pictures.air = loader
             }
+            17 -> server?.setup(bytes.getInt().toLong(), bytes.getInt().toLong(), bytes.get().toInt() == 1)
             16 -> {
                 val count = bytes.getInt()
                 val keep = HashSet<String>(count)
@@ -641,9 +642,6 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Bugs.found" -> {}
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
             "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
-            "Updates.setup" -> (inputs[0] as Record).fields.let { fields ->
-                server?.setup(fields[0] as Long, fields[1] as Long, fields[2] as Boolean)
-            }
             "Updates.channel" -> answer(call, listOf(server?.joined))
             "Updates.join" -> {
                 server?.join(inputs[0] as String?, goesBack)

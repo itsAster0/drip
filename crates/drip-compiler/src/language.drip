@@ -1668,18 +1668,6 @@ pub enum Update {
   Ready(weight: UpdateWeight, data: text)
   Failed(why: Error)
 }
-/// When the phone looks for updates. It can only look earlier and more often than by itself, never later or less.
-pub type UpdateSetup {
-  /// The first look waits for the first screen, but no longer than this. At most 3s
-  after: duration = 3s
-  /// The time between two looks while the app is open. From 1m to 30m
-  every: duration = 30m
-  /// Whether a ready update starts when the user comes back to the app. Not while a call waits, such as `Permission.open_settings()`.
-  /// All `state` begins anew then, also a form that was half full.
-  on_leave: bool = false
-  /// How long a new release waits for `Updates.ready()` after its first screen. From 1s to 30s
-  ready_wait: duration = 15s
-}
 /// Updates over the air. The phone looks for them by itself, and the app shows what it wants of `Updates.state`.
 pub effect Updates {
   /// Looks for an update now, and goes on when it's `.Ready`, `.Failed` or `.Nothing`. The server is asked at most once a minute, and what
@@ -1688,8 +1676,6 @@ pub effect Updates {
   /// Starts the ready update. `saved` stays, and `state` begins anew. It goes on only when nothing was started: no update is ready, or
   /// there is no space to save something first.
   restart() -> nil
-  /// Only the first call counts.
-  setup(how: UpdateSetup)
   /// Says that a new release finished its startup work and is ready to stay. Without a call to this, the first screen counts by itself.
   ready()
   /// The channel that the user joined, such as "beta". `nil` is the one that the app was built for.

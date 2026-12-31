@@ -209,7 +209,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         if (visible && !over) main.postDelayed(again, if (left in 1..every) left else every)
     }
 
-    /** `Updates.setup`. Whatever a script gives, no look comes later than without it. On the engine's thread, as [check]. */
+    /** The release settings. Whatever a script gives, no look comes later than without it. On the engine's thread, as [check]. */
     fun setup(after: Long, every: Long, onLeave: Boolean) {
         if (isSet) return
         isSet = true

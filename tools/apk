@@ -140,6 +140,9 @@ release_all() {
   "$drip" keys out/updates/main.drip --no-passphrase > /dev/null
   for number in 1 2 3 4 5; do
     cp android/demo/updates/$number.drip out/updates/main.drip
+    if [ "$number" = 1 ]; then echo 'settings updates { on_leave: true }' >> out/updates/app.drip
+    else sed -i '/^settings updates /d' out/updates/app.drip
+    fi
     # Release two calls the old Kotlin plugin with a new default and one extra input.
     stand=plugins/stand_in/stand_in.drip
     if [ "$number" = 2 ]; then
@@ -231,10 +234,10 @@ screen Home() {
 }
 
 fn main() {
-  Updates.setup(UpdateSetup { ready_wait: 30s })
   open(Home())
 }
 DRIP
+  echo 'settings updates { ready_wait: 30s }' >> out/air_build/app.drip
   "$drip" release out/air_build/main.drip $manifest --yes > out/air_build/said || { cat out/air_build/said; exit 1; }
   cp -r out/air_build/release/server out/test-assets/air_server/3
 }

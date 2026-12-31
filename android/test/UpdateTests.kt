@@ -1013,14 +1013,12 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             good("One 0", 1)
             same("an update is here for the next start", looks(0))
             shows("Ready important: Fixes taps")
-            hits("Leave")
-            shows("leave on")
             // Opening Android settings puts the app in background while `Permission.open_settings()` waits.
             // Returning must NOT restart before the answer arrives!
             hits("Settings")
             until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
             runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            shows("Session 0 leave on true")
+            shows("Session 0  true")
             same(1L, activity.engine.release?.number, "stayed on release 1 while settings answered")
             // Leaving to background without returning must NOT start unseen or burn tries.
             main { activity.engine.background() }

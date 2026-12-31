@@ -60,6 +60,7 @@ pub struct Job {
 /// What the engine tells the app.
 #[derive(Debug)]
 pub enum Say<'a> {
+    UpdateSettings(drip_code::settings::Settings),
     /// An effect that the engine doesn't do itself. `News::Answer` has its number.
     Call {
         call: u64,
@@ -72,7 +73,9 @@ pub enum Say<'a> {
         inputs: &'a [Value],
     },
     /// Nobody waits for that one any more.
-    Cancel { call: u64 },
+    Cancel {
+        call: u64,
+    },
     /// For the developer. No value of the app is in it.
     Trouble(&'a str),
     /// From here on all is for the renderer of the last `News::Renderer`.
@@ -91,9 +94,14 @@ pub enum Say<'a> {
     /// The renderer has the first screen. The answer is [`News::Drawn`], once the user can see it.
     First,
     /// The app now does something about a job or a [`News::Wakes`], so nobody may do it once more.
-    Begins { number: u64 },
+    Begins {
+        number: u64,
+    },
     /// A job or a [`News::Wakes`] is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
-    Worked { number: u64, why: Option<&'a str> },
+    Worked {
+        number: u64,
+        why: Option<&'a str>,
+    },
     /// What the app made with words, for the plugins that brought them. First when `main` is over, and again when others are there. One in
     /// several scopes is there once.
     Words(&'a [Word]),
@@ -104,7 +112,10 @@ pub enum Say<'a> {
     /// Per-start sample for interested observers. See Usage::flags.
     Memory(u8),
     /// Whether any visible script listens to this event right now (0->1 and 1->0).
-    Listening { event: &'a str, yes: bool },
+    Listening {
+        event: &'a str,
+        yes: bool,
+    },
     /// Pictures shipped over the air for the running release (`path -> sha256, size, width, height`).
     AirAssets(&'a BTreeMap<String, AirAsset>),
     /// Picture hashes still needed by `inside`, `good`, `before`, `tried` or `next` after `shown()`.
@@ -151,6 +162,12 @@ pub fn write(say: &Say) -> Vec<u8> {
             out.push(4);
             put_text(&mut out, effect);
             put_all(&mut out, inputs);
+        }
+        Say::UpdateSettings(settings) => {
+            out.push(17);
+            out.extend(settings.update_after.to_le_bytes());
+            out.extend(settings.update_every.to_le_bytes());
+            out.push(settings.update_on_leave.into());
         }
         Say::Renderer => out.push(5),
         Say::Release {

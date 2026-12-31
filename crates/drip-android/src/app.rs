@@ -184,8 +184,6 @@ pub struct App {
     uses_updates_ready: bool,
     /// Whether the script has called `Updates.ready()` in this run.
     updates_ready: bool,
-    /// Clamped `ready_wait` from the first `Updates.setup(..)` call, if any.
-    ready_wait: Option<Duration>,
     #[cfg(any(test, feature = "edits"))]
     slow: SlowWatch,
 }
@@ -402,7 +400,6 @@ impl App {
             readers: Vec::new(),
             uses_updates_ready,
             updates_ready: false,
-            ready_wait: None,
             #[cfg(any(test, feature = "edits"))]
             slow,
         };
@@ -428,11 +425,6 @@ impl App {
     /// Whether the script has called `Updates.ready()` in this run.
     pub fn updates_ready(&self) -> bool {
         self.updates_ready
-    }
-
-    /// The `ready_wait` duration from the first `Updates.setup(..)` call, clamped to 1..=30 seconds.
-    pub fn ready_wait(&self) -> Option<Duration> {
-        self.ready_wait
     }
 
     /// Sets declared pixel dimensions for the running release's over-the-air pictures before drawing.
@@ -1121,13 +1113,6 @@ impl App {
             self.updates_ready = true;
             return;
         }
-        if effect == "Updates.setup"
-            && self.ready_wait.is_none()
-            && let [Value::Record(fields)] = inputs
-            && let Some(Value::Int(ms)) = fields.get(3)
-        {
-            self.ready_wait = Some(Duration::from_millis((*ms).clamp(1_000, 30_000) as u64));
-        }
         let own = self.plugins.as_mut();
         if !own.is_some_and(|it| it.plugins.asked(0, effect, inputs)) {
             phone.say(&Say::Tell { effect, inputs });
@@ -1331,6 +1316,10 @@ pub mod tests {
 
     /// The same with one more plugin.
     pub fn module_with(text: &str, more: &str) -> Vec<u8> {
+        module_with_settings(text, more, "")
+    }
+
+    pub fn module_with_settings(text: &str, more: &str, settings: &str) -> Vec<u8> {
         let app = |name, text| Source {
             name,
             text,
@@ -1343,6 +1332,7 @@ pub mod tests {
         };
         let checked = check(&[
             app("main", text),
+            app("app", settings),
             plugin("more", more),
             plugin(
                 "http",
@@ -1458,6 +1448,7 @@ pub mod tests {
                 Say::Restart => self.restarts += 1,
                 Say::Memory(_) => {}
                 Say::AirAssets(_) | Say::KeepAirAssets(_) => {}
+                Say::UpdateSettings(_) => {}
                 Say::Listening { event, yes } => self.listening.push((event.into(), yes)),
                 Say::Begins { number } => self.begun.push(number),
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),

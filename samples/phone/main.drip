@@ -254,7 +254,6 @@ screen OneMark(course: text) {
 look image.photo { width: 96  height: 96 }
 
 fn main() {
-  Updates.setup(UpdateSetup { every: 15m })
   open(Marks())
 }
 
