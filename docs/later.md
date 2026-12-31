@@ -157,6 +157,7 @@ the language need the owner's yes.
 **First, mistakes of ours**
 
 1. A `list` with high rows jumps when it's drawn again while somebody scrolls up in it.
+   On `450972ba` we saw no clear jump in six drags with rows of 490 units or eight with rows of 420 and 650. Please send a small file that shows it.
 2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open.
 3. A `time` is shown with 24 hours in a `job` and at `App.active`, on a phone that writes PM. `82f03015` may have repaired it.
 4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small one gives E100 (r).
