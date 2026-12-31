@@ -20,6 +20,8 @@ pub struct Head {
     pub method: String,
     /// The names between the `/`, each of them [plain](is_plain). None for `/` alone.
     pub path: Vec<String>,
+    pub query: Option<String>,
+    pub headers: Vec<(String, String)>,
     /// What follows `Authorization: `.
     pub permission: Option<String>,
     /// The first byte that is wanted.
@@ -64,17 +66,37 @@ impl Answer {
     }
 }
 
+pub fn header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
+}
+
+pub fn header_value(value: &str) -> bool {
+    !value.contains(|c: char| c.is_control() && c != '\t')
+}
+
 /// `None` when it isn't a request that this server reads.
 fn parse(head: &[u8]) -> Option<Head> {
     let text = str::from_utf8(head).ok()?;
     let mut lines = text.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let (method, target, version) = (first.next()?, first.next()?, first.next()?);
-    let known = matches!(method, "GET" | "HEAD" | "PUT" | "POST");
+    let known = matches!(method, "GET" | "HEAD" | "PUT" | "POST" | "OPTIONS");
     if !known || first.next().is_some() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
         return None;
     }
-    // No `%`, no `?` and no `..`: nothing here needs them.
+    // Keep the query out of path matching and never decode it here.
+    let (target, query) = match target.split_once('?') {
+        Some((path, query))
+            if query.len() <= 2048 && query.bytes().all(|b| b.is_ascii_graphic() && b != b'#') =>
+        {
+            (path, Some(query.to_owned()))
+        }
+        Some(_) => return None,
+        None => (target, None),
+    };
     let path: Vec<String> = match target.strip_prefix('/')? {
         "" => vec![],
         names => names.split('/').map(Into::into).collect(),
@@ -85,6 +107,8 @@ fn parse(head: &[u8]) -> Option<Head> {
     let mut head = Head {
         method: method.into(),
         path,
+        query,
+        headers: vec![],
         permission: None,
         from: 0,
         length: 0,
@@ -99,13 +123,15 @@ fn parse(head: &[u8]) -> Option<Head> {
     let (mut length, mut range) = (None, None);
     for (at, line) in lines.enumerate() {
         let (name, value) = line.split_once(':')?;
-        let is_name = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_');
-        if at == MAX_HEADERS || name.is_empty() || !name.bytes().all(is_name) {
+        if at == MAX_HEADERS || !header_name(name) {
             return None;
         }
         let value = value.trim_matches([' ', '\t']);
-        if value.contains(|c: char| c.is_control() && c != '\t') {
+        if !header_value(value) {
             return None;
+        }
+        if !name.eq_ignore_ascii_case("authorization") {
+            head.headers.push((name.to_owned(), value.to_owned()));
         }
         let one = match name.to_ascii_lowercase().as_str() {
             "upgrade" => &mut upgrade,
@@ -373,26 +399,6 @@ impl Connection {
         only_head: bool,
         patience: Duration,
     ) -> io::Result<()> {
-        if answer.status == 304 {
-            let mut head = String::from(
-                "HTTP/1.1 304 Not Modified\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
-            );
-            if let Some(etag) = &answer.etag {
-                head += &format!("ETag: {etag}\r\n");
-            }
-            head += "Cache-Control: no-cache\r\n\r\n";
-            let end = Instant::now() + patience;
-            self.write(head.as_bytes(), end)?;
-            self.stream.shutdown(Shutdown::Write)?;
-            let end = end.min(Instant::now() + Duration::from_secs(2));
-            let mut chunk = [0; 16 << 10];
-            for _ in 0..512 {
-                if self.read(&mut chunk, end)? == 0 {
-                    break;
-                }
-            }
-            return Ok(());
-        }
         let all = answer.body.len();
         let (status, from) = match answer.from {
             from if answer.status != 200 || from == 0 => (answer.status, 0),
@@ -400,15 +406,21 @@ impl Connection {
             _ => (416, all),
         };
         let mut head = format!(
-            "HTTP/1.1 {status} {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
-            reason(status),
-            all - from
+            "HTTP/1.1 {status} {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
+            reason(status)
         );
-        head += &match status {
-            206 => format!("Content-Range: bytes {from}-{}/{all}\r\n", all - 1),
-            416 => format!("Content-Range: bytes */{all}\r\n"),
-            _ => String::new(),
-        };
+        let empty = matches!(status, 204 | 205 | 304);
+        if !matches!(status, 204 | 304) {
+            let length = if empty { 0 } else { all - from };
+            head += &format!("Content-Length: {length}\r\n");
+        }
+        if answer.from > 0 && answer.status == 200 {
+            if status == 206 {
+                head += &format!("Content-Range: bytes {from}-{}/{all}\r\n", all - 1);
+            } else {
+                head += &format!("Content-Range: bytes */{all}\r\n");
+            }
+        }
         if answer.packed {
             head += "Content-Encoding: gzip\r\n";
         }
@@ -432,7 +444,7 @@ impl Connection {
         head += "\r\n";
         let end = Instant::now() + patience;
         self.write(head.as_bytes(), end)?;
-        if !only_head {
+        if !only_head && !empty {
             self.write(&answer.body[from..], end)?;
         }
         self.stream.shutdown(Shutdown::Write)?;
@@ -479,7 +491,9 @@ pub fn turn_away(mut stream: TcpStream) {
 pub fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        204 => "No Content",
         206 => "Partial Content",
+        302 => "Found",
         303 => "See Other",
         304 => "Not Modified",
         400 => "Bad Request",
@@ -496,7 +510,8 @@ pub fn reason(status: u16) -> &'static str {
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         503 => "Too Busy",
-        _ => "Server Error",
+        500 => "Server Error",
+        _ => "",
     }
 }
 
@@ -522,7 +537,7 @@ mod tests {
             "/a/../b",
             "/.env",
             "/a%2f..",
-            "/a?b",
+            "/a?b#fragment",
             "/a#b",
             "/a\\b",
             "http://x/a",

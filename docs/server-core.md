@@ -83,8 +83,9 @@ share and rule. A look sends private text to `POST /<app>/look`. Keep bodies and
   or has no place, a join gets 503 and a regular check gets `pick unknown` and main, keeping the old pick and names.
 - `auth` gives an actor or nobody. `route` takes a subtree at `/ext/name` or an exact free path.
   No token means no context. A bad token stops the request. Bodies and replies are at most 1 MiB.
-  Replies may set a content type, Content-Security-Policy, Referrer-Policy, X-Frame-Options and
-  Content-Language. HEAD runs GET. Keep browser sessions and other private data outside the core.
+  Read the raw query (up to 2 KiB) and any header except Authorization. HEAD runs GET.
+  Return 200 to 599 and up to 32 headers (8 KiB each). The server owns Content-Length,
+  Transfer-Encoding, Connection, Upgrade and Date. Cache-Control defaults to no-store.
 - `every` has its own actor and thread. It runs at startup and waits the period after each return,
   even on failure. A stuck job stays alone. Dropping the server stops new work without waiting for hooks.
 

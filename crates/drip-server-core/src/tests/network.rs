@@ -893,3 +893,115 @@ fn the_seventeenth_call_waits_for_a_place_in_each_hook() {
         })
     }
 }
+
+#[test]
+fn a_route_can_redirect_set_cookies_and_serve_downloads_without_seeing_the_token() {
+    let temp = Temp::new("dashboard");
+    let server = start(
+        Builder::new(Core {
+            keeper: keeper(&temp.0),
+        })
+        .auth(|_| Ok(Some(reader())))
+        .route("/ext/page", |request, caller| {
+            if caller.is_none()
+                || request.header("aUThorization").is_some()
+                || request.header("COOKIE") != Some("theme=dark")
+                || request.header("Origin") != Some("https://localhost")
+                || request.header("x!custom") != Some("value")
+                || request.header("host") != Some("localhost")
+                || request.query != "file=a%2Fb&filter=one+two?x"
+            {
+                return Err(Failed);
+            }
+            let status = request.path.last().unwrap().parse().unwrap();
+            let mut reply = Response::new(status, "text/plain", "download");
+            reply.headers = vec![
+                ("Set-Cookie".into(), "theme=light; Secure".into()),
+                ("Set-Cookie".into(), "size=large; Secure".into()),
+                ("location".into(), "/ext/page/200".into()),
+                (
+                    "Access-Control-Allow-Origin".into(),
+                    "https://localhost".into(),
+                ),
+                ("Content-Disposition".into(), "attachment".into()),
+                ("cache-control".into(), "private".into()),
+            ];
+            Ok(reply)
+        }),
+    );
+    for status in [200, 204, 206, 302, 304, 418, 599] {
+        let reply = request(
+            server.address,
+            &format!("GET /ext/page/{status}?file=a%2Fb&filter=one+two?x"),
+            "Authorization: Bearer private\r\nCookie: theme=dark\r\nOrigin: https://localhost\r\nX!Custom: value\r\n",
+            b"",
+        );
+        assert_eq!(reply.status, status);
+        assert_eq!(reply.head.matches("Set-Cookie:").count(), 2);
+        assert!(reply.head.contains("cache-control: private"));
+        assert!(!reply.head.contains("no-store"));
+        assert!(reply.head.contains("location: /ext/page/200"));
+        assert!(reply.head.contains("Content-Disposition: attachment"));
+        assert!(!reply.head.contains("Content-Range"));
+        if matches!(status, 204 | 304) {
+            assert!(reply.body.is_empty());
+            assert!(!reply.head.contains("Content-Length:"))
+        } else {
+            assert_eq!(reply.body, b"download")
+        }
+    }
+    for path in [
+        "/ext/page/200?x#fragment",
+        "/ext/page/200?x\tbad",
+        &format!("/ext/page/200?{}", "x".repeat(2049)),
+    ] {
+        assert_eq!(
+            request(server.address, &format!("GET {path}"), "", b"").status,
+            400
+        );
+    }
+}
+
+#[test]
+fn routes_cannot_frame_a_response_or_split_a_header() {
+    let temp = Temp::new("framing");
+    let server = start(
+        Builder::new(Core {
+            keeper: keeper(&temp.0),
+        })
+        .route("/respond", |request, _| {
+            let value = str::from_utf8(&request.body).unwrap();
+            let mut reply = Response::new(value.parse().unwrap_or(200), "text/plain", "ok");
+            reply.headers = match value {
+                "value" => vec![("X".into(), "a\r\nInjected: yes".into())],
+                "newline" => vec![("X".into(), "a\n".into())],
+                "many" => vec![("X".into(), "ok".into()); 33],
+                "limit" => vec![("X".into(), "ok".into()); 32],
+                _ => vec![(value.into(), "test".into())],
+            };
+            Ok(reply)
+        }),
+    );
+    for name in [
+        "199",
+        "600",
+        "Content-Length",
+        "tRansfer-Encoding",
+        "Connection",
+        "Date",
+        "UPGRADE",
+        "bad name",
+        "bad:",
+        "bad\r\nname",
+        "value",
+        "newline",
+        "many",
+    ] {
+        let got = request(server.address, "POST /respond", "", name.as_bytes());
+        assert_eq!(got.status, 500, "{name}");
+        assert!(!got.head.contains("Injected"));
+    }
+    let good = request(server.address, "POST /respond", "", b"limit");
+    assert_eq!(good.status, 200);
+    assert!(good.head.contains("Cache-Control: no-store"));
+}

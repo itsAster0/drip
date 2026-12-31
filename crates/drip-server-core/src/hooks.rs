@@ -2,7 +2,7 @@
 //! function, even if it never comes back.
 use crate::{
     Action, Context, Core, Trouble,
-    http::{Answer, Head},
+    http::{self, Answer, Head},
 };
 use std::{
     cell::Cell,
@@ -54,14 +54,26 @@ impl Actor {
     }
 }
 
-/// Only the method, plain path and body reach a route. HEAD calls GET.
+/// A request for a route. HEAD calls GET. The query excludes the leading question mark.
 pub struct Request {
     pub method: String,
     pub path: Vec<String>,
+    pub query: String,
+    pub(crate) headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
-/// A bounded answer. Only the listed safe headers in the server guide are accepted.
+impl Request {
+    /// Looks up the first value without regard to case. Authorization is never forwarded.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// An answer with up to 32 headers. The server supplies the message framing.
 pub struct Response {
     pub status: u16,
     pub content_type: String,
@@ -70,7 +82,7 @@ pub struct Response {
 }
 
 impl Response {
-    /// Answers with no extra headers. Responses are never cached.
+    /// Answers with no extra headers. Cache-Control defaults to no-store.
     pub fn new(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
         Self {
             status,
@@ -80,34 +92,43 @@ impl Response {
         }
     }
     pub(crate) fn answer(self) -> Result<Answer, u16> {
-        let safe =
-            |s: &str| !s.is_empty() && s.len() <= 1024 && s.bytes().all(|b| (32..127).contains(&b));
-        if !matches!(
-            self.status,
-            200 | 400 | 401 | 403 | 404 | 405 | 409 | 410 | 413 | 422 | 429 | 500 | 503
-        ) || !safe(&self.content_type)
-            || self.headers.len() > 4
+        if !(200..=599).contains(&self.status)
+            || self.content_type.is_empty()
+            || self.content_type.len() > 8192
+            || !http::header_value(&self.content_type)
+            || self.headers.len() > 32
             || self.body.len() > 1 << 20
         {
             return Err(500);
         }
-        let mut headers = format!(
-            "Content-Type: {}\r\nCache-Control: no-store\r\n",
-            self.content_type
-        );
-        for (i, (name, value)) in self.headers.iter().enumerate() {
-            if !matches!(
-                name.as_str(),
-                "Content-Security-Policy"
-                    | "Referrer-Policy"
-                    | "X-Frame-Options"
-                    | "Content-Language"
-            ) || !safe(value)
-                || self.headers[..i].iter().any(|(n, _)| n == name)
+        let mut headers = String::new();
+        let mut has_type = false;
+        let mut has_cache = false;
+        for (name, value) in &self.headers {
+            if name.len() + value.len() > 8192
+                || !http::header_name(name)
+                || !http::header_value(value)
+                || [
+                    "Content-Length",
+                    "Transfer-Encoding",
+                    "Connection",
+                    "Upgrade",
+                    "Date",
+                ]
+                .iter()
+                .any(|key| name.eq_ignore_ascii_case(key))
             {
                 return Err(500);
             }
+            has_type |= name.eq_ignore_ascii_case("content-type");
+            has_cache |= name.eq_ignore_ascii_case("cache-control");
             headers += &format!("{name}: {value}\r\n");
+        }
+        if !has_type {
+            headers += &format!("Content-Type: {}\r\n", self.content_type);
+        }
+        if !has_cache {
+            headers += "Cache-Control: no-store\r\n";
         }
         Ok(Answer {
             headers: Some(headers),

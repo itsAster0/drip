@@ -311,6 +311,8 @@ impl Server {
                 head.method.clone()
             },
             path: head.path.clone(),
+            query: head.query.clone().unwrap_or_default(),
+            headers: head.headers.clone(),
             body: connection.body(head, if get { 0 } else { 1 << 20 }, BODY)?,
         };
         let core = self.core.clone();
@@ -342,6 +344,14 @@ impl Server {
                 return;
             }
         };
+        let route = self.hooks.routes.iter().find(|(path, _)| {
+            head.path == *path
+                || (path.first().is_some_and(|s| s == "ext") && head.path.starts_with(path))
+        });
+        if head.query.is_some() && route.is_none() {
+            let _ = connection.answer(&crate::api::error(400), head.method == "HEAD", HEAD);
+            return;
+        }
         if head.path.first().is_some_and(|name| name == "v1") {
             let Ok(_place) = self.other.take(1, 48) else {
                 return connection.busy();
@@ -380,10 +390,6 @@ impl Server {
             let _ = connection.answer(&answer, head.method == "HEAD", BODY);
             return;
         }
-        let route = self.hooks.routes.iter().find(|(path, _)| {
-            head.path == *path
-                || (path.first().is_some_and(|s| s == "ext") && head.path.starts_with(path))
-        });
         if let Some((_, route)) = route {
             let Ok(_place) = self.other.take(1, 48) else {
                 return connection.busy();
