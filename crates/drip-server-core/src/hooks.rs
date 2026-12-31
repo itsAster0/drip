@@ -3,14 +3,13 @@
 use crate::{
     Action, Context, Core, Trouble,
     http::{Answer, Head},
-    server::Places,
 };
 use std::{
     cell::Cell,
     io,
     panic::{self, AssertUnwindSafe},
     sync::{
-        Arc, Once,
+        Arc, Condvar, Mutex, Once,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -167,17 +166,52 @@ fn guarded<T>(run: impl FnOnce() -> Result<T, Failed>) -> Result<T, Failed> {
     result
 }
 
+/// Only classified request workers wait here. Their own limit bounds the queue.
+#[derive(Default)]
+pub(crate) struct Pool(Arc<(Mutex<usize>, Condvar)>);
+
+struct Slot(Arc<(Mutex<usize>, Condvar)>);
+
+impl Pool {
+    fn until(&self, end: Instant) -> Result<Slot, u16> {
+        let (used, free) = &*self.0;
+        let (mut count, _) = free
+            .wait_timeout_while(
+                used.lock().unwrap(),
+                end.saturating_duration_since(Instant::now()),
+                |count| *count >= 16,
+            )
+            .unwrap();
+        if *count >= 16 || Instant::now() >= end {
+            return Err(503);
+        }
+        *count += 1;
+        Ok(Slot(self.0.clone()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let (used, free) = &*self.0;
+        *used.lock().unwrap() -= 1;
+        free.notify_one();
+    }
+}
+
 pub(crate) fn call<T: Send + 'static>(
-    places: &Places,
+    places: &Pool,
     wait: Duration,
     run: impl FnOnce(Instant) -> Result<T, Failed> + Send + 'static,
 ) -> Result<T, u16> {
-    let place = places.take(1, 4)?;
     let end = Instant::now() + wait;
+    let place = places.until(end)?;
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new()
         .spawn(move || {
             let _place = place;
+            if Instant::now() >= end {
+                return;
+            }
             let result = guarded(|| run(end));
             let _ = send.send(result);
         })

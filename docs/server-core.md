@@ -71,15 +71,16 @@ and `rollout`. Errors carry `error`. Check the status, especially 401 for login,
 
 ## Phones and hooks
 
-The [download](release.md#the-download) paths and `/<app>/watch` are public. Anyone with a hash
+The [download](release.md#the-download) files and `/<app>/watch` are public. Anyone with a hash
 can read the file. Channel choices cannot protect secrets. The phone still checks each signature,
 share and rule. A look sends private text to `POST /<app>/look`. Keep bodies and tokens out of logs.
 
 - `look` gets the app, data, pick, own channel and running and ready numbers. Return a default and
-  up to 128 distinct names in display order. Missing default, main and own names are added. Without
-  a hook any pick works and the names are omitted. `max_data` defaults to 1 MiB, up to 8 MiB.
+  up to 128 distinct names in display order. The default and main are added if missing. Treat own and pick as untrusted wishes.
+  Only main and previews allow direct list downloads with a hook. Keep the backing store private.
+  Without a hook any pick works and the names are omitted. `max_data` defaults to 1 MiB, up to 8 MiB.
   Looks share 8 MiB for questions plus room for framing. Excess data gets 413. If the hook fails
-  or has no place, a join gets 503 and a regular check gets the own channel.
+  or has no place, a join gets 503 and a regular check gets `pick unknown` and main, keeping the old pick and names.
 - `auth` gives an actor or nobody. `route` takes a subtree at `/ext/name` or an exact free path.
   No token means no context. A bad token stops the request. Bodies and replies are at most 1 MiB.
   Replies may set a content type, Content-Security-Policy, Referrer-Policy, X-Frame-Options and
@@ -87,8 +88,8 @@ share and rule. A look sends private text to `POST /<app>/look`. Keep bodies and
 - `every` has its own actor and thread. It runs at startup and waits the period after each return,
   even on failure. A stuck job stays alone. Dropping the server stops new work without waiting for hooks.
 
-Auth, looks and routes have four places each, separate from downloads. After two seconds (five for
-routes) the reply is discarded. A place stays taken until the hook returns. A write in flight can
+Auth, looks and routes have 16 places each, separate from downloads. Waiting and running together
+get two seconds (five for routes). Late replies are discarded. A place stays taken until the hook returns. A write in flight can
 still commit. The server wraps the process panic handler to silence panics inside hooks. Use only
 trusted code and storage in the process. The [example](../crates/drip-server-core/src/lib.rs)
 runs all four hooks. The existing server still runs independently.

@@ -38,8 +38,8 @@
 //!                          &[Action::State, Action::Advance]);
 //!     Ok(Builder::new(core)
 //!         .auth(move |key| Ok((key == token).then(|| owner.clone())))
-//!         .look(|phone| Ok(Channels {
-//!             default: phone.own.into(),
+//!         .look(|_| Ok(Channels {
+//!             default: MAIN.into(),
 //!             allowed: vec!["beta".into()],
 //!         }))
 //!         .route("/ext/status", |_, _| Ok(Response::new(200, "text/plain", "up")))

@@ -37,8 +37,8 @@ struct Hooks {
     auth: Option<Auth>,
     routes: Vec<(Vec<String>, Route)>,
     looks: Looks,
-    authorizing: Places,
-    answering: Places,
+    authorizing: hooks::Pool,
+    answering: hooks::Pool,
 }
 
 /// A listening server. Dropping the handle stops it.
@@ -343,7 +343,7 @@ impl Server {
             }
         };
         if head.path.first().is_some_and(|name| name == "v1") {
-            let Ok(_place) = self.other.take(1, 16) else {
+            let Ok(_place) = self.other.take(1, 48) else {
                 return connection.busy();
             };
             drop(reading);
@@ -365,7 +365,7 @@ impl Server {
             && is_app(app)
             && name == "look"
         {
-            let Ok(_place) = self.questions.take(1, 16) else {
+            let Ok(_place) = self.questions.take(1, 32) else {
                 return connection.busy();
             };
             drop(reading);
@@ -385,7 +385,7 @@ impl Server {
                 || (path.first().is_some_and(|s| s == "ext") && head.path.starts_with(path))
         });
         if let Some((_, route)) = route {
-            let Ok(_place) = self.other.take(1, 16) else {
+            let Ok(_place) = self.other.take(1, 48) else {
                 return connection.busy();
             };
             drop(reading);
@@ -412,7 +412,7 @@ impl Server {
         }
         let answer = connection
             .body(&head, 0, BODY)
-            .and_then(|_| self.core.phone(&head))
+            .and_then(|_| self.core.phone(&head, self.hooks.looks.decide.is_some()))
             .unwrap_or_else(error);
         let _ = connection.answer(&answer, head.method == "HEAD", BODY);
     }
@@ -423,7 +423,7 @@ fn error(status: u16) -> Answer {
 }
 
 impl Core {
-    fn phone(&self, head: &Head) -> Result<Answer, u16> {
+    fn phone(&self, head: &Head, restricted: bool) -> Result<Answer, u16> {
         if !matches!(head.method.as_str(), "GET" | "HEAD") {
             return Err(405);
         }
@@ -438,7 +438,9 @@ impl Core {
             [app, "preview", slug, build, list] => {
                 self.list(head, app, &format!("preview/{slug}"), build, list)
             }
-            [app, channel, build, list] => self.list(head, app, channel, build, list),
+            [app, channel, build, list] if !restricted || *channel == crate::MAIN => {
+                self.list(head, app, channel, build, list)
+            }
             _ => Err(404),
         }
     }

@@ -17,7 +17,7 @@ pub struct Look<'a> {
     pub ready: u64,
 }
 
-/// The default and the names to show, in order. The default, main and own are always open.
+/// The default and the names to show, in order. The default and main are always open.
 pub struct Channels {
     pub default: String,
     pub allowed: Vec<String>,
@@ -29,7 +29,7 @@ pub(crate) struct Looks {
     pub decide: Option<Decide>,
     pub limit: usize,
     pub bytes: Places,
-    pub functions: Places,
+    pub functions: hooks::Pool,
 }
 
 const TOGETHER: usize = 8 << 20;
@@ -162,7 +162,7 @@ impl Looks {
                             return Err(Failed);
                         }
                     }
-                    for name in [&channels.default, MAIN, &own] {
+                    for name in [channels.default.as_str(), MAIN] {
                         if !channels.allowed.iter().any(|s| s == name) {
                             channels.allowed.push(name.to_owned());
                         }
@@ -173,10 +173,7 @@ impl Looks {
             match result {
                 Ok(channels) => Some(channels),
                 Err(_) if question.join => return Err(503),
-                Err(_) => Some(Channels {
-                    default: question.own.clone(),
-                    allowed: vec![question.own.clone()],
-                }),
+                Err(_) => return question.write(core, app, "unknown", MAIN, None),
             }
         } else {
             None
@@ -189,19 +186,30 @@ impl Question {
     fn reply(&self, core: &Core, app: &str, choices: Option<Channels>) -> Result<Answer, u16> {
         let default = choices.as_ref().map_or(&self.own, |c| &c.default);
         let (pick, channel) = match &self.picked {
-            None => ("none", default),
+            None => ("none", default.as_str()),
             Some(name) if choices.as_ref().is_none_or(|c| c.allowed.contains(name)) => {
-                ("allowed", name)
+                ("allowed", name.as_str())
             }
-            Some(_) => ("refused", if self.join { &self.own } else { default }),
+            Some(_) => ("refused", if self.join { MAIN } else { default.as_str() }),
         };
+        self.write(core, app, pick, channel, choices.as_ref())
+    }
+
+    fn write(
+        &self,
+        core: &Core,
+        app: &str,
+        pick: &str,
+        channel: &str,
+        choices: Option<&Channels>,
+    ) -> Result<Answer, u16> {
         let mut head = format!("drip look 1\npick {pick}\n");
         if let Some(channels) = &choices {
             head += &format!("channels {}\n", channels.allowed.join(" "));
         }
         head += &format!("channel {channel}\n");
         let mut parts: [Vec<u8>; 4] = Default::default();
-        for (i, name) in [channel, &self.own].into_iter().enumerate() {
+        for (i, name) in [channel, MAIN].into_iter().enumerate() {
             if i == 1 && name == channel {
                 break;
             }
@@ -241,7 +249,7 @@ impl Default for Looks {
             limit: 1 << 20,
             decide: None,
             bytes: Places::default(),
-            functions: Places::default(),
+            functions: hooks::Pool::default(),
         }
     }
 }

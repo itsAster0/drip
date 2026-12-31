@@ -413,7 +413,7 @@ fn failed_and_panicking_hooks_never_print_the_question_or_credentials() {
         assert!(
             str::from_utf8(&ordinary.body)
                 .unwrap()
-                .starts_with("drip look 1\npick refused\nchannels main\nchannel main\n")
+                .starts_with("drip look 1\npick unknown\nchannel main\n")
         );
         let join = look(server.address, "join\n", value);
         assert_eq!(join.status, 503);
@@ -530,23 +530,32 @@ fn hung_and_late_callbacks_keep_their_places_and_phones_keep_downloading() {
     };
     thread::scope(|scope| {
         let mut jobs = vec![];
-        for _ in 0..4 {
+        for _ in 0..16 {
             jobs.push(scope.spawn(|| status("ok")));
         }
-        for _ in 0..5 {
+        for _ in 0..17 {
             receive.recv_timeout(Duration::from_secs(3)).unwrap()
         }
-        for _ in 0..4 {
+        for _ in 0..16 {
             jobs.push(scope.spawn(|| status("hang")));
             jobs.push(scope.spawn(|| look(address, "join\n", "key").status));
         }
-        for _ in 0..8 {
+        for _ in 0..32 {
             receive.recv_timeout(Duration::from_secs(3)).unwrap()
         }
         download();
-        assert_eq!(look(address, "join\n", "key").status, 503);
-        assert_eq!(look(address, "", "key").status, 200);
-        assert_eq!(status("hang"), 503);
+        let extra = scope.spawn(|| look(address, "join\n", "key").status);
+        let ordinary = scope.spawn(|| look(address, "", "key"));
+        let login = scope.spawn(|| status("hang"));
+        assert_eq!(extra.join().unwrap(), 503);
+        assert_eq!(login.join().unwrap(), 503);
+        let reply = ordinary.join().unwrap();
+        assert_eq!(reply.status, 200);
+        assert!(
+            reply
+                .body
+                .starts_with(b"drip look 1\npick unknown\nchannel main\n")
+        );
         for job in jobs {
             assert_eq!(job.join().unwrap(), 503)
         }
@@ -558,7 +567,7 @@ fn hung_and_late_callbacks_keep_their_places_and_phones_keep_downloading() {
     server.stop();
     *gate.0.lock().unwrap() = true;
     gate.1.notify_all();
-    for _ in 0..4 {
+    for _ in 0..16 {
         assert!(check.recv_timeout(Duration::from_secs(2)).unwrap())
     }
 }
@@ -628,7 +637,7 @@ fn data_stays_charged_after_timeout_and_small_ordinary_looks_can_fall_back() {
     assert!(
         str::from_utf8(&reply.body)
             .unwrap()
-            .contains("channels main\nchannel main\n")
+            .contains("pick unknown\nchannel main\n")
     );
     *gate.0.lock().unwrap() = true;
     gate.1.notify_all();
@@ -708,7 +717,7 @@ fn slow_clients_fill_only_their_own_places_and_release_them() {
         .route("/ext/slow", |_, _| Err(Failed)),
     );
     let mut waiting = vec![];
-    for _ in 0..16 {
+    for _ in 0..48 {
         let mut stream = TcpStream::connect(server.address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -745,4 +754,142 @@ fn slow_clients_fill_only_their_own_places_and_release_them() {
         thread::sleep(Duration::from_millis(10))
     }
     panic!("connections stayed busy")
+}
+
+#[test]
+fn a_claimed_build_channel_and_direct_downloads_do_not_open_private_lists() {
+    let temp = Temp::new("private-lists");
+    let keeper = keeper(&temp.0);
+    let build = build();
+    for channel in ["main", "beta", "preview/open"] {
+        for suffix in ["list", "next"] {
+            keeper
+                .store
+                .replace(
+                    &format!("{APP}/{channel}/{build}/0.{suffix}"),
+                    channel.as_bytes(),
+                )
+                .unwrap();
+        }
+    }
+    let server = start(Builder::new(Core { keeper }).look(|q| {
+        if q.own != "beta" || q.data == "fail" {
+            return Err(Failed);
+        }
+        Ok(Channels {
+            default: MAIN.into(),
+            allowed: vec![],
+        })
+    }));
+    for (channel, status) in [("main", 200), ("preview/open", 200), ("beta", 404)] {
+        for suffix in ["list", "next"] {
+            for method in ["GET", "HEAD"] {
+                let got = request(
+                    server.address,
+                    &format!("{method} /{APP}/{channel}/{build}/0.{suffix}"),
+                    "",
+                    b"",
+                );
+                assert_eq!(got.status, status, "{method} {channel} {suffix}");
+            }
+        }
+    }
+    for (optional, data, pick) in [
+        ("", "", "none"),
+        ("channel beta\n", "", "refused"),
+        ("channel beta\njoin\n", "", "refused"),
+        ("channel beta\n", "fail", "unknown"),
+        ("", "fail", "unknown"),
+    ] {
+        let body = format!(
+            "drip look 1\nbuild {build}\nturn 0\nown beta\nruns 1\nready 0\n{optional}data {}\n{data}",
+            data.len()
+        );
+        let got = request(
+            server.address,
+            "POST /in.example/look",
+            BINARY,
+            body.as_bytes(),
+        );
+        let text = str::from_utf8(&got.body).unwrap();
+        let channels = if pick == "unknown" {
+            ""
+        } else {
+            "channels main\n"
+        };
+        assert!(
+            text.starts_with(&format!(
+                "drip look 1\npick {pick}\n{channels}channel main\nsame "
+            )),
+            "{text}"
+        );
+        assert!(text.ends_with("list 4\nnext 4\nown_list 0\nown_next 0\nmainmain"));
+    }
+}
+
+#[test]
+fn the_seventeenth_call_waits_for_a_place_in_each_hook() {
+    use std::sync::mpsc;
+    let temp = Temp::new("wait-places");
+    let (entered, waiting) = mpsc::channel();
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let pause = {
+        let gate = gate.clone();
+        move || {
+            entered.send(()).unwrap();
+            drop(
+                gate.1
+                    .wait_while(gate.0.lock().unwrap(), |done| !*done)
+                    .unwrap(),
+            );
+        }
+    };
+    let auth = pause.clone();
+    let decide = pause.clone();
+    let server = start(
+        Builder::new(Core {
+            keeper: keeper(&temp.0),
+        })
+        .auth(move |_| {
+            auth();
+            Ok(Some(reader()))
+        })
+        .look(move |_| {
+            decide();
+            Ok(channels())
+        })
+        .route("/status", move |_, caller| {
+            if caller.is_none() {
+                pause()
+            }
+            Ok(Response::new(200, "text/plain", "ok"))
+        }),
+    );
+    let body = format!(
+        "drip look 1\nbuild {}\nturn 0\nown main\nruns 0\nready 0\njoin\ndata 0\n",
+        build()
+    );
+    for (path, headers, bytes) in [
+        ("GET /status", "", ""),
+        ("GET /status", "Authorization: Bearer read\r\n", ""),
+        ("POST /in.example/look", BINARY, &body),
+    ] {
+        *gate.0.lock().unwrap() = false;
+        thread::scope(|scope| {
+            let send = || request(server.address, path, headers, bytes.as_bytes()).status;
+            let jobs: Vec<_> = (0..16).map(|_| scope.spawn(send)).collect();
+            let full = (0..16).all(|_| waiting.recv_timeout(Duration::from_secs(1)).is_ok());
+            let last = scope.spawn(send);
+            thread::sleep(Duration::from_millis(100));
+            let queued = !last.is_finished() && waiting.try_recv().is_err();
+            *gate.0.lock().unwrap() = true;
+            gate.1.notify_all();
+            assert!(full && queued, "{path}");
+            assert_eq!(last.join().unwrap(), 200);
+            waiting.recv_timeout(Duration::from_secs(1)).unwrap();
+            for job in jobs {
+                assert_eq!(job.join().unwrap(), 200)
+            }
+        })
+    }
 }
