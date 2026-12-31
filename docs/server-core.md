@@ -67,7 +67,8 @@ numbers. Duplicate and extra fields are errors. JSON limits are 64 KiB in, 16 Mi
 `reason` is optional. Use `create`, `stop`, `cancel`, `expire` or `advance` alone. Give `preview` its
 `seconds`, `revert` a `release`, `share` and `defaults` a `rollout` string, and `give` both `release`
 and `rollout`. Errors carry `error`. Check the status, especially 401 for login, 403 for rights,
-409 for stale state, 422 for a refused write and 503 for a busy server.
+409 for stale state, 422 for a refused write and 503 for a busy server. A 400, 409 or 422
+also gives a short `why`.
 
 ## Phones and hooks
 

@@ -12,7 +12,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-type Result<T> = std::result::Result<T, u16>;
+type Result<T> = std::result::Result<T, Problem>;
 const JSON: &str = "application/json";
 const BINARY: &str = "application/octet-stream";
 
@@ -32,13 +32,44 @@ fn number(value: Option<u64>) -> Json {
     value.map_or(Null, Number)
 }
 
-fn status(why: Trouble) -> u16 {
-    match why {
-        Trouble::Denied => 403,
-        Trouble::Missing(_) => 404,
-        Trouble::Changed(_) => 409,
-        Trouble::Signature | Trouble::Refused(_) => 422,
-        Trouble::Disk(_) | Trouble::Damaged(_) => 500,
+struct Problem(u16, Option<String>);
+
+fn bad(reason: impl Into<String>) -> Problem {
+    Problem(400, Some(reason.into()))
+}
+
+impl From<u16> for Problem {
+    fn from(status: u16) -> Self {
+        if status == 400 {
+            bad("Check the request path and body")
+        } else {
+            Self(status, None)
+        }
+    }
+}
+impl From<Trouble> for Problem {
+    fn from(why: Trouble) -> Self {
+        match why {
+            Trouble::Denied => 403.into(),
+            Trouble::Missing(_) => 404.into(),
+            Trouble::Changed(reason) => Self(409, Some(reason)),
+            Trouble::Refused(reason) => Self(422, Some(reason)),
+            Trouble::Signature => Self(422, Some(why.to_string())),
+            Trouble::Disk(_) | Trouble::Damaged(_) => 500.into(),
+        }
+    }
+}
+impl Problem {
+    fn reply(self) -> Answer {
+        let Self(status, reason) = self;
+        let message = text(http::reason(status));
+        let body = match reason {
+            Some(why) => {
+                object! { "error" => message, "why" => Text(why.chars().take(512).collect()) }
+            }
+            None => object! { "error" => message },
+        };
+        answer(status, JSON, body.encode().expect("bounded error"))
     }
 }
 
@@ -51,12 +82,9 @@ fn answer(status: u16, kind: &str, body: Vec<u8>) -> Answer {
     }
 }
 pub fn error(status: u16) -> Answer {
-    answer(
-        status,
-        JSON,
-        format!("{{\"error\":\"{}\"}}", http::reason(status)).into_bytes(),
-    )
+    Problem::from(status).reply()
 }
+
 fn json(value: Json) -> Result<Answer> {
     Ok(answer(200, JSON, value.encode().ok_or(413u16)?))
 }
@@ -158,7 +186,7 @@ fn view(value: View) -> Json {
 }
 
 fn receipt(done: std::result::Result<Receipt, Trouble>) -> Result<Answer> {
-    let done = done.map_err(status)?;
+    let done = done?;
     json(object! {"seen" => Number(done.seen), "late" => Bool(done.late)})
 }
 
@@ -168,23 +196,23 @@ impl Fields {
     fn read(body: &[u8]) -> Result<Self> {
         match Json::read(body) {
             Some(Object(map)) => Ok(Self(map)),
-            _ => Err(400),
+            _ => Err(bad("Expected a JSON object with distinct fields")),
         }
     }
     fn string(&mut self, name: &str) -> Result<String> {
         match self.0.remove(name) {
             Some(Text(s)) => Ok(s),
-            _ => Err(400),
+            _ => Err(bad(format!("Expected text for {name}"))),
         }
     }
     fn number(&mut self, name: &str) -> Result<u64> {
         match self.0.remove(name) {
             Some(Number(n)) => Ok(n),
-            _ => Err(400),
+            _ => Err(bad(format!("Expected an unsigned integer for {name}"))),
         }
     }
     fn rollout(&mut self) -> Result<Rollout> {
-        Rollout::decode(&self.string("rollout")?).ok_or(400)
+        Rollout::decode(&self.string("rollout")?).ok_or_else(|| bad("Invalid rollout"))
     }
     fn command(&mut self) -> Result<Command> {
         Ok(match self.string("command")?.as_str() {
@@ -201,40 +229,48 @@ impl Fields {
             "preview" => Command::Preview(self.number("seconds")?),
             "expire" => Command::Expire,
             "advance" => Command::Advance,
-            _ => return Err(400),
+            _ => return Err(bad("Unknown command")),
         })
     }
     fn end(self) -> Result<()> {
-        if self.0.is_empty() { Ok(()) } else { Err(400) }
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(bad("Unexpected field"))
+        }
     }
 }
 
 fn part(kind: &str, hash: &str) -> Result<Part> {
-    let name = Name::read(hash).ok_or(400u16)?;
+    let name = Name::read(hash).ok_or_else(|| bad("Invalid part hash"))?;
     match kind {
         "file" => Ok(Part::File(name)),
         "paper" => Ok(Part::Paper(name)),
-        _ => Err(400),
+        _ => Err(bad("Expected file or paper")),
     }
 }
 fn parts(context: &Context<'_>, app: &str, mut fields: Fields) -> Result<Answer> {
     let missing = fields.0.contains_key("missing");
     let key = if missing { "missing" } else { "read" };
     let Some(Array(items)) = fields.0.remove(key) else {
-        return Err(400);
+        return Err(bad("Expected a read or missing array"));
     };
     fields.end()?;
     if items.len() > 64 {
-        return Err(413);
+        return Err(413.into());
     }
     let mut parts = Vec::new();
     for item in items {
-        let Text(name) = item else { return Err(400) };
-        let (kind, hash) = name.split_once('/').ok_or(400u16)?;
+        let Text(name) = item else {
+            return Err(bad("Expected a part name"));
+        };
+        let (kind, hash) = name
+            .split_once('/')
+            .ok_or_else(|| bad("Expected a part kind and hash"))?;
         parts.push(part(kind, hash)?);
     }
     let mode = if missing { Batch::Missing } else { Batch::Read };
-    let items = context.parts(app, mode, &parts).map_err(status)?;
+    let items = context.parts(app, mode, &parts)?;
     if missing {
         return json(
             object! {"missing" => Array(items.iter().map(|it| Bool(matches!(it, Item::Missing))).collect())},
@@ -259,15 +295,19 @@ fn parts(context: &Context<'_>, app: &str, mut fields: Fields) -> Result<Answer>
     Ok(answer(200, BINARY, body))
 }
 
-pub fn serve(context: &Context<'_>, head: &Head, connection: &mut Connection) -> Result<Answer> {
+pub fn serve(context: &Context<'_>, head: &Head, connection: &mut Connection) -> Answer {
+    respond(context, head, connection).unwrap_or_else(Problem::reply)
+}
+
+fn respond(context: &Context<'_>, head: &Head, connection: &mut Connection) -> Result<Answer> {
     let path: Vec<_> = head.path.iter().skip(1).map(String::as_str).collect();
     let method = head.method.as_str();
     if head.delivery.is_some() && path.first() != Some(&"release") {
-        return Err(400);
+        return Err(bad("Drip-Delivery only applies to release"));
     }
     if let ["state", rest @ ..] = path.as_slice() {
         if !matches!(method, "GET" | "HEAD") {
-            return Err(405);
+            return Err(405.into());
         }
         connection.body(head, 0, BODY)?;
         let preview;
@@ -279,12 +319,12 @@ pub fn serve(context: &Context<'_>, head: &Head, connection: &mut Connection) ->
                 preview = format!("preview/{slug}");
                 Query::Channel(app, &preview)
             }
-            _ => return Err(404),
+            _ => return Err(404.into()),
         };
-        return json(view(context.state(query).map_err(status)?));
+        return json(view(context.state(query)?));
     }
     let [operation, app, rest @ ..] = path.as_slice() else {
-        return Err(404);
+        return Err(404.into());
     };
     let (verb, action, kind, limit) = match *operation {
         "put" => (
@@ -303,28 +343,30 @@ pub fn serve(context: &Context<'_>, head: &Head, connection: &mut Connection) ->
         "parts" => ("POST", Some(Action::Parts), JSON, json::INPUT),
         "register" => ("POST", Some(Action::Register), JSON, json::INPUT),
         "change" => ("POST", None, JSON, json::INPUT),
-        _ => return Err(404),
+        _ => return Err(404.into()),
     };
     if verb != method {
-        return Err(405);
+        return Err(405.into());
     }
     // The command determines the right for change.
     if let Some(action) = action {
-        context.check(app, action).map_err(status)?
+        context.check(app, action)?
     }
     if head.content_type.as_deref() != Some(kind) {
-        return Err(400);
+        return Err(bad(format!("Expected Content-Type {kind}")));
     }
     let body = connection.body(head, limit, BODY)?;
     match (*operation, rest) {
         ("put", [kind, hash]) => {
-            context.put(app, part(kind, hash)?, &body).map_err(status)?;
+            context.put(app, part(kind, hash)?, &body)?;
             json(object! {})
         }
         ("release", [seen]) => {
-            let n = seen.parse::<u64>().map_err(|_| 400u16)?;
+            let n = seen
+                .parse::<u64>()
+                .map_err(|_| bad("Invalid seen revision"))?;
             if n.to_string() != *seen {
-                return Err(400);
+                return Err(bad("Invalid seen revision"));
             }
             let how = if let Some(header) = &head.delivery {
                 let mut fields = Fields::read(header.as_bytes())?;
@@ -346,21 +388,27 @@ pub fn serve(context: &Context<'_>, head: &Head, connection: &mut Connection) ->
             let after = match fields.0.remove("after") {
                 None | Some(Null) => None,
                 Some(Text(s)) => Some(s),
-                _ => return Err(400),
+                _ => return Err(bad("Expected a text position for after")),
             };
-            let limit = fields.number("limit")?.try_into().map_err(|_| 400u16)?;
+            let limit = fields
+                .number("limit")?
+                .try_into()
+                .map_err(|_| bad("Invalid limit"))?;
             fields.end()?;
-            let page = context
-                .events(app, after.as_deref(), limit)
-                .map_err(status)?;
+            let page = context.events(app, after.as_deref(), limit)?;
             let items = page.items.into_iter().map(event).collect();
             json(object! { "next" => Text(page.next), "items" => Array(items) })
         }
         ("register", []) => {
             let mut fields = Fields::read(&body)?;
-            let turn = fields.number("turn")?.try_into().map_err(|_| 400u16)?;
-            let public = unhex(&fields.string("first")?).ok_or(400u16)?;
-            let second = unhex(&fields.string("second")?).ok_or(400u16)?;
+            let turn = fields
+                .number("turn")?
+                .try_into()
+                .map_err(|_| bad("Invalid key turn"))?;
+            let public =
+                unhex(&fields.string("first")?).ok_or_else(|| bad("Expected a hex first key"))?;
+            let second =
+                unhex(&fields.string("second")?).ok_or_else(|| bad("Expected a hex second key"))?;
             fields.end()?;
             receipt(context.register(app, Key { turn, public }, second))
         }
@@ -377,6 +425,6 @@ pub fn serve(context: &Context<'_>, head: &Head, connection: &mut Connection) ->
             fields.end()?;
             receipt(context.change(app, seen, &channel, command, &reason))
         }
-        _ => Err(404),
+        _ => Err(404.into()),
     }
 }

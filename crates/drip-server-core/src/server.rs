@@ -365,7 +365,7 @@ impl Server {
                             context.stopped = Some(self.stopped.clone());
                             crate::api::serve(&context, &head, &mut connection)
                         })
-                        .map_err(|_| 503u16)?
+                        .map_err(|_| 503u16)
                 })
                 .unwrap_or_else(crate::api::error);
             let _ = connection.answer(&answer, head.method == "HEAD", BODY);

@@ -70,7 +70,9 @@ fn every_operation_refuses_missing_unknown_and_insufficient_tokens() {
             let reply = call(server.address, path, token, body.as_bytes());
             assert_eq!(reply.status, status, "{path}");
             assert!(reply.head.contains("Content-Type: application/json"));
-            assert!(matches!(Json::read(&reply.body), Some(Json::Object(_))));
+            assert!(
+                matches!(Json::read(&reply.body), Some(Json::Object(fields)) if !fields.contains_key("why"))
+            );
         }
     }
     assert!(keeper(&temp.0).apps().unwrap().is_empty());
@@ -183,4 +185,59 @@ fn a_signed_release_crosses_http_and_only_one_change_at_its_revision_wins() {
         403
     );
     assert_eq!(send(change, &vec![b' '; 65537]).status, 413);
+}
+
+fn why(reply: Reply, status: u16) -> String {
+    assert_eq!(reply.status, status);
+    let Some(Json::Object(mut fields)) = Json::read(&reply.body) else {
+        panic!()
+    };
+    let Some(Json::Text(why)) = fields.remove("why") else {
+        panic!("missing reason for {status}")
+    };
+    assert!(!why.is_empty());
+    why
+}
+
+#[test]
+fn callers_can_correct_a_bad_request_without_seeing_credentials_or_disk_paths() {
+    let temp = Temp::new("why");
+    let keep = with_releases(&temp.0, 1);
+    let server = open(&temp.0);
+    let send = |path: &str, bytes: &[u8]| call(server.address, path, "owner", bytes);
+    let change = "POST /v1/change/in.example";
+    let message = why(
+        send(change, br#"{"command":"create","channel":"beta","seen":1}"#),
+        409,
+    );
+    assert_eq!(message, "The app has changed. Look again");
+    let message = why(
+        send(
+            change,
+            br#"{"channel":"beta","command":"create","seen":"private"}"#,
+        ),
+        400,
+    );
+    assert!(message.contains("seen") && !message.contains("private"));
+    let message = why(send(change, b"{"), 400);
+    assert!(message.contains("JSON"));
+    let name = sha256(b"right");
+    let message = why(
+        send(&format!("PUT /v1/put/in.example/file/{name}"), b"private"),
+        422,
+    );
+    assert_eq!(message, format!("These bytes aren't {name}"));
+    let parcel = developer("Ann").release(&state(&keep), 2, 2);
+    let message = why(send("POST /v1/release/in.example/2", &parcel.signed), 422);
+    assert!(
+        !message.contains("apps/") && !message.contains("files/") && !message.contains("owner")
+    );
+    let broken = sha256(b"whole");
+    keep.store
+        .replace(&format!("files/{broken}"), b"bad")
+        .unwrap();
+    let read = format!(r#"{{"read":["file/{broken}"]}}"#);
+    let reply = send("POST /v1/parts/in.example", read.as_bytes());
+    assert_eq!(reply.status, 500);
+    assert_eq!(reply.body, br#"{"error":"Server Error"}"#);
 }

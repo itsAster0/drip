@@ -682,26 +682,22 @@ impl Keeper {
             let there = read.borrow().get(&part).cloned();
             there.map_or_else(|| self.part(app, part), Ok)
         };
-        let part = |part| {
-            one(part).map_err(|why| {
-                let text = why.to_string();
-                if let Trouble::Disk(error) = why {
-                    *disk.borrow_mut() = Some(error);
-                }
-                text
-            })
+        // Verifier refusals go to the caller. Name missing or damaged parts
+        // by their digest, keeping the store's paths and errors private.
+        let failure = |name: Name, why: Trouble| match why {
+            Trouble::Disk(error) => {
+                *disk.borrow_mut() = Some(error);
+                "Cannot read part".into()
+            }
+            Trouble::Missing(_) => format!("Part {name} isn't here"),
+            _ => format!("Part {name} is damaged"),
         };
+        let part = |part: Part| one(part).map_err(|why| failure(part.name(), why));
         let touched = RefCell::new(BTreeSet::new());
         let file_part = |name: Name| {
             let (bytes, modified) = match self.part_dated(app, Part::File(name)) {
                 Ok(got) => got,
-                Err(why) => {
-                    let text = why.to_string();
-                    if let Trouble::Disk(error) = why {
-                        *disk.borrow_mut() = Some(error);
-                    }
-                    return Err(text);
-                }
+                Err(why) => return Err(failure(name, why)),
             };
             // Also refresh the date right before the log entry is written if it is still at least
             // 12 hours old (for example, if `lacks` ran long ago or was skipped).
@@ -716,13 +712,7 @@ impl Keeper {
                     *disk.borrow_mut() = Some(wrapped);
                     return Err(text);
                 }
-                if let Err(why) = self.touch_packed(name) {
-                    let text = why.to_string();
-                    if let Trouble::Disk(error) = why {
-                        *disk.borrow_mut() = Some(error);
-                    }
-                    return Err(text);
-                }
+                self.touch_packed(name).map_err(|why| failure(name, why))?;
             }
             Ok(bytes)
         };
