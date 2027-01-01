@@ -8,12 +8,13 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import plugin.pictures.Pictures
+import plugin.pictures.PicturesBase64
 
 /**
  * Keeps each picture in a file, in the folder that Android may clear. The start of its name is made from the address, and its time says when
  * the server was asked last. A new picture gets a new name, because the screen may still show the old one.
  */
-open class PicturesAnswer(app: App) : Pictures {
+open class PicturesAnswer(protected val app: App) : Pictures {
     protected open val folder = File(app.context.cacheDir, "pictures")
     private val lock = Any()
     private val writing = HashSet<File>()

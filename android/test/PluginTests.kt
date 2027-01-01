@@ -74,6 +74,7 @@ import plugin.http.Part
 import plugin.http.Send
 import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
+import plugin.http_android.PicturesBase64Answer
 import plugin.http_android.PicturesAnswer
 import plugin.lines.Line
 import plugin.sockets.Socket
@@ -2060,7 +2061,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val png = hills()
         val text = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
         fun decode(what: String, each: Long = 20L shl 20) = script.ask(Kinds.image) {
-            PicturesAnswer(script.app).from_base64(it, what, each, 64L shl 20)
+            PicturesBase64Answer(script.app).from_base64(it, what, each, 64L shl 20)
         }!!
         val path = decode(text)
         check(File(path).readBytes().contentEquals(png)) { path }
