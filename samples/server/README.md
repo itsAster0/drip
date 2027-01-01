@@ -21,7 +21,7 @@ old modules nothing needs any more (`--keep`, `--older-than`, `--try`, `--yes`).
 `src/main.rs` lists the parts and nothing else:
 
 ```rust
-serve(&[&logins, &previews, &plans, &counts, &stop_bad])
+serve(&[&logins, &previews, &plans, &counts, &stop_bad, &switches])
 ```
 
 - `logins` adds `Authorization: Bearer <name>:<secret>`, reads the `logins`
@@ -78,6 +78,12 @@ serve(&[&logins, &previews, &plans, &counts, &stop_bad])
   stop or take back, by `the counts`, with the numbers in the reason. A person who lets
   the release go on wins: it isn't stopped by itself again. Two servers on one store stop
   it once.
+- `switches` serves the complete switch file at `/ext/switches/<app>` without
+  a login, from the one stored value of each app and the newest release lists.
+  `/ext/switches/<app>/edit` lists names, types, defaults, releases, values and
+  waits as JSON for a login with `State` on all channels, and takes `set`,
+  `stop` and `cancel` with `Share` on all channels. A clock job runs due switch
+  starts and steps within their hours.
 
 ## Leave one out, or add one
 

@@ -1319,7 +1319,7 @@ fn a_release_to_the_public_switch_file() {
                 "-A",
                 "drip",
             ])
-            .arg(format!("{}/{APP}/switches", place.address()))
+            .arg(format!("{}/ext/switches/{APP}", place.address()))
             .output()
             .unwrap();
         assert!(

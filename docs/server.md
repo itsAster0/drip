@@ -74,7 +74,7 @@ not make or change one. For everything else the dashboard shows the line `drip r
 | `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
 | `<app id>/<channel>/<short name>/<turn>.list` | What a phone asks for: a copy of a signed list. Served with `ETag: "<sha256>"` and `304 Not Modified` on matching `If-None-Match` | Follows from the log |
 | `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, a `u16` rule length and its canonical rule text, then the signed list. Always served whole with no `ETag` | The same |
-| `<app id>/switches` | The complete [switch file](switches.md#bytes), even when empty | Follows from the log |
+| `ext/switches/<app id>` | The complete [switch file](switches.md#bytes), even when empty | Follows from the log |
 | `sessions/<SHA-256>` | A browser that is logged in to [the dashboard](#the-dashboard): whose login, its SHA-256 and the end | Never. It goes when it ended |
 | `counts/<app>/<day>/` | Private [daily totals and sketches](counts.md#on-the-server-part-b) | New parts every five minutes, joined hourly and removed after `counts_days` |
 | `damaged/..` | What a file held before it was mended | Never |
@@ -206,7 +206,7 @@ server {
   location ~ ^/ext/counts/[^/]+$ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 4k; }
   location ~ ^/patches/[0-9a-f]+/[0-9a-f]+(\.gz)?$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/files/[0-9a-f]+(\.gz)?$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
-  location ~ ^/[^/]+\.[^/]+/(switches|[^/]+/[0-9a-f]+/[0-9]+\.(list|next))$ {
+  location ~ ^(/ext/switches/[^/]+\.[^/]+|[^/]+\.[^/]+/[^/]+/[0-9a-f]+/[0-9]+\.(list|next))$ {
     proxy_pass https://our-releases.s3.amazonaws.com$uri;
     proxy_ignore_headers Cache-Control;
     proxy_cache_valid 200 404 10s;
@@ -469,7 +469,7 @@ Add `--yes` to confirm from a script and `--json` for structured output.
 The log includes the distinct sets of switch declarations in the checked lists of each release, so a restart needs no extra reads to replay changes.
 Before logging a change the server reserves the larger of the active and waiting entries for each name. That keeps every [public file](switches.md#bytes)
 within 128 entries and 64 KiB, even when several timers fire after an outage. A good empty file clears old overrides.
-The name `switches` is reserved because a folder cannot hold both a channel directory and the public file at the same path.
+The name `switches` is reserved.
 
 ## The dashboard
 

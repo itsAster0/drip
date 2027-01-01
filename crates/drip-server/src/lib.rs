@@ -374,8 +374,8 @@ impl Server {
                 let from = Name::read(from).ok_or(404)?;
                 self.file(head, &format!("patches/{from}"), name)
             }
-            ([app, "switches"], _) if gets && is_app(app) => {
-                let path = format!("{app}/switches");
+            (["ext", "switches", app], _) if gets && is_app(app) => {
+                let path = format!("ext/switches/{app}");
                 let bytes = self
                     .keeper
                     .store

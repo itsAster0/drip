@@ -68,7 +68,7 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
 
     private fun download(info: AppInfo) {
         val address = info.server ?: return
-        val bytes = get(address.trimEnd('/') + "/" + info.id + "/switches", synchronized(this) { wait }) ?: return
+        val bytes = get(address.trimEnd('/') + "/ext/switches/" + info.id, synchronized(this) { wait }) ?: return
         val answer = readSwitches(bytes, app::fits) ?: return
         synchronized(this) {
             next = SystemClock.elapsedRealtime() + pause

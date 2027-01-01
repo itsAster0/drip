@@ -1,6 +1,7 @@
 //! One bounded set of nonblocking sockets, separate from ordinary HTTP slots.
 //! Send the published revision on connect, on change and as a heartbeat.
 use crate::keeper::Keeper;
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
@@ -11,7 +12,10 @@ use std::time::{Duration, Instant};
 const AT_ONCE: usize = 32;
 
 #[derive(Default)]
-pub struct Watches(Mutex<Vec<Phone>>);
+pub struct Watches {
+    phones: Mutex<Vec<Phone>>,
+    counter: Mutex<Option<std::thread::Thread>>,
+}
 
 struct Phone {
     stream: TcpStream,
@@ -27,7 +31,7 @@ impl Watches {
         if stream.set_nonblocking(true).is_err() {
             return;
         }
-        let mut phones = self.0.lock().unwrap();
+        let mut phones = self.phones.lock().unwrap();
         if phones.len() >= 4096 {
             let _ =
                 stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
@@ -37,6 +41,7 @@ impl Watches {
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
         );
         if stream.write_all(reply.as_bytes()).is_ok() {
+            let first = !phones.iter().any(|it| it.app == app);
             phones.push(Phone {
                 stream,
                 app: app.into(),
@@ -44,15 +49,42 @@ impl Watches {
                 at: Instant::now(),
                 input: vec![],
             });
+            drop(phones);
+            // For the others the count is there already.
+            if first
+                && let Some(thread) = self
+                    .counter
+                    .lock()
+                    .unwrap_or_else(|it| it.into_inner())
+                    .as_ref()
+            {
+                thread.unpark();
+            }
         }
+    }
+
+    /// The counter thread parks here and wakes at once when a watch opens.
+    pub fn set_counter_thread(&self, thread: std::thread::Thread) {
+        *self.counter.lock().unwrap_or_else(|it| it.into_inner()) = Some(thread);
     }
 
     pub fn tick(&self, keeper: &Keeper) {
         let mut left = AT_ONCE;
-        self.0
+        self.phones
             .lock()
             .unwrap()
-            .retain_mut(|p| p.tick(keeper.published(&p.app), &mut left));
+            .retain_mut(|p| p.tick(keeper.watch_revision(&p.app), &mut left));
+    }
+
+    /// Reads notice counts for apps that somebody watches, without holding the watch lock.
+    pub fn sync_notices(&self, keeper: &Keeper) {
+        let apps: BTreeSet<String> = {
+            let phones = self.phones.lock().unwrap();
+            phones.iter().map(|p| p.app.clone()).collect()
+        };
+        for app in apps {
+            let _ = keeper.sync_notices(&app);
+        }
     }
 }
 
@@ -88,7 +120,8 @@ impl Phone {
             self.input.drain(..6 + len);
         }
         let Some(n) = published else {
-            return false;
+            // Not ready yet for a watch that is already open, or the app isn't published.
+            return true;
         };
         if n != self.sent {
             if *left == 0 {

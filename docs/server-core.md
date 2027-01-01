@@ -32,6 +32,9 @@ lists grant nothing. Keep the core and its store private. Give callers only the 
 - Overriding the first share needs `Override` too. Setting a preview lifetime on release also needs `Preview`.
 - Grant `Create`, `Give`, `Share`, `Stop`, `Cancel`, `Preview` or `Advance` on chosen channels. `Context::may` and `Context::may_app` ask what a context may do, and `Context::actor` gives its name. Preview includes
   ending one. A stop leaves updated phones alone. A revert uses a signed way back.
+- `Context::actor` names the caller. `Context::may(app, channel, action)` asks whether the action covers the
+  app and that channel; a channel of `"*"` asks for every channel. `Context::may_app(app, action)` asks for any
+  channel.
 - `Advance` runs one due start or step. Hours limit steps. A late step starts the next wait when it runs.
 
 ## Recovery and events
@@ -103,6 +106,12 @@ get two seconds (five for routes). Late replies are discarded. A place stays tak
 still commit. The server wraps the process panic handler to silence panics inside hooks. Use only
 trusted code and storage in the process. The [example](../crates/drip-server-core/src/lib.rs)
 runs all four hooks. The existing server still runs independently.
+
+To tell watching phones that something of an app changed outside its log, a part calls
+`Core::notify(app)`. It changes neither the log nor `seen`, and leaves `published` at the log count.
+Watches get the published count plus a notice count in `apps/<app>/live`, so both only rise. This
+server's own notices are heard at once; another server on the same store reads them for watched apps
+every 5 seconds, so its phones hear within 5 seconds.
 
 For a read-only check use `inspect(store, app)`, `State::live_papers` and `gunzip`.
 `Builder::new` accepts an `Arc<Core>` so a trusted route can borrow a separate, scoped context.
