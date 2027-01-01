@@ -599,7 +599,10 @@ impl App {
 
     /// How long nothing is due by itself. `None` is for ever.
     pub fn rests(&self, now: Now) -> Option<Duration> {
-        if self.live.views.has_stills() || !self.readers.is_empty() {
+        if self.live.views.has_stills()
+            || self.live.views.has_measures()
+            || !self.readers.is_empty()
+        {
             return Some(Duration::ZERO);
         }
         let tick = self.live.next_tick().map(|at| {

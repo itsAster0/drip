@@ -1440,6 +1440,30 @@ impl<'t> Lower<'t> {
             let name = self.in_order(&call.inputs, &[Type::Text]).concat();
             return Some((self.ask("lock.take".into(), name, &Type::Bool), Type::Bool));
         }
+        if self.is_language(id, "measure") {
+            let value = call.inputs.first()?.as_ref()?;
+            let text = self.expr_as(value, &Type::Text);
+            let width = match call.inputs.get(1).and_then(Option::as_ref) {
+                Some(width) => self.expr_as(width, &Type::Num),
+                None => vec![self.num(0.0)],
+            };
+            let name = match &call.look {
+                Some(look) => self.expr(look)[0],
+                None => self.int(-1),
+            };
+            let mut inputs = vec![
+                (drip_code::told::measure::NAMED, Say::Slot(name)),
+                (drip_code::told::measure::VALUE, Say::Slot(text[0])),
+                (drip_code::told::measure::WIDTH, Say::Slot(width[0])),
+            ];
+            for (field, value) in &call.looks {
+                inputs.extend(self.look_value(*field, value));
+            }
+            self.tell_at("text.measure", inputs, vec![]);
+            let size = Type::Named(self.names["TextSize"][0], [].into());
+            let answer = self.ask("text.measured".into(), vec![], &size);
+            return Some((answer, size));
+        }
         if self.is_language(id, "test_wait") || self.is_language(id, "test_wake") {
             let what = if self.is_language(id, "test_wait") {
                 "test_wait"

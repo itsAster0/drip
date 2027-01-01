@@ -139,6 +139,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 Means::Still => self.views.asks_still(&told, line, version),
                 Means::Capture => self.views.asks_capture(&told, line),
+                Means::TextMeasure => self.views.asks_measure(&told, line),
                 Means::Theme => {
                     self.views
                         .looks

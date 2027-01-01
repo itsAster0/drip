@@ -6,6 +6,7 @@ mod clipped;
 mod draw;
 mod kept;
 mod list;
+mod measure;
 mod ons;
 mod reads;
 mod sized;
@@ -156,6 +157,8 @@ enum Means {
     Above,
     End,
     Text,
+    /// Measures a text with a look of `text` and gives its size and lines.
+    TextMeasure,
     /// Holds texts and links, which are pieces of one text.
     Paragraph,
     /// A number that counts to its new value.
@@ -301,7 +304,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 87] = {
+const MEANS: [(&str, Means); 88] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -382,6 +385,7 @@ const MEANS: [(&str, Means); 87] = {
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
         ("screen.still", Means::Still),
+        ("text.measure", Means::TextMeasure),
         ("screen.capture", Means::Capture),
         ("draw.private", Means::Private),
         ("screen.over", Means::Over),
@@ -415,6 +419,7 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
         "screen.answer",
         "screen.captured",
         "screen.drawn_still",
+        "text.measured",
     ];
     told::THINGS.iter().map(|it| it.name).chain(asked)
 }
@@ -729,6 +734,8 @@ pub struct Views {
     /// The pictures that tasks asked for, and what only the views of one have.
     stills: Vec<still::Asked>,
     still: Option<still::Still>,
+    /// Measurements of texts that tasks asked for.
+    measures: Vec<measure::Asked>,
     /// Marked screen captures queued for the next `present`, in flight on the renderer, or dropped on reset.
     captures_pending: Vec<capture::PendingCapture>,
     captures_active: Vec<capture::ActiveCapture>,
@@ -915,6 +922,7 @@ impl Views {
             toast: None,
             stills: Vec::new(),
             still: None,
+            measures: Vec::new(),
             captures_pending: Vec::new(),
             captures_active: Vec::new(),
             captures_abandoned: Vec::new(),

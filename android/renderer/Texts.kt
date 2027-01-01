@@ -49,6 +49,7 @@ internal class Lines(
 
     val height get() = layout.height
     val baseline get() = layout.getLineBaseline(0)
+    val lineCount get() = layout.lineCount
 
     /** The colour of all of it. A text of several pieces has a span with its own colour on each. */
     val ink = (paragraph.pieces.singleOrNull()?.takeIf { it.picture == null }?.style ?: paragraph.style).colour

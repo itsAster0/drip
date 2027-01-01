@@ -846,6 +846,7 @@ impl<'a> Checker<'a> {
             drag: id("drag"),
             rest: id("Rest"),
             text: id("Text"),
+            text_view: id("text"),
             num: id("Num"),
             list: id("List"),
             map: id("Map"),

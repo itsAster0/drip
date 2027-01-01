@@ -23,6 +23,7 @@ fn close() {
 }
 
 look above { enter: .Fade  exit: .Fade  transition: 1s }
+look text.measure_test { font: font("Sans", 20) }
 look Slow.box { fill: .card  width: .fill  pad: .large  enter: .Slide  exit: .Slide  transition: 1s }
 
 view Slow(open: bool, close: () -> nil, body: view) {
@@ -106,14 +107,31 @@ screen FirstRowScreen() {
   }
 }
 
+screen Measure() {
+  state result = "none"
+  on open {
+    let wide = measure("one two three four five", .measure_test, width: 1000)
+    let narrow = measure("one two three four five", .measure_test, width: 80)
+    let single = measure("help", font: font("Sans", 20), lines: 1)
+    let ok = wide.lines == 1 && wide.width > 0 && wide.height > 0 && narrow.lines > wide.lines && narrow.height > wide.height && narrow.width <= 80 && single.lines == 1 && single.width > 0
+    result = "measure {ok}"
+  }
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    text(result)
+    button("To home") { page = "home" }
+  }
+}
+
 screen Home() {
   column(pad: 16, gap: 12) {
+    if page == "measure" { Measure() }
     if page == "first_row" { FirstRowScreen() }
     if page == "distance" { Distance() }
     if page == "pages" { Pages() }
     if page == "shade" { Shade() }
     if page == "encoded" { Encoded() }
     if page == "home" {
+      button("Measure") { page = "measure" }
       button("First row") { page = "first_row" }
       button("Encoded") { page = "encoded" }
       button("Shade") { page = "shade" }

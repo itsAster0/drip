@@ -149,6 +149,24 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Draws the picture that was asked first, and gives it to its task. Says whether there was one. Between frames, with a screen or without.
     /// There is no `paper` where nobody can draw one.
     pub fn draw_still(&mut self, out: &mut impl Outside, paper: Option<&mut dyn Paper>) -> bool {
+        if !self.views.measures.is_empty() {
+            let asked = self.views.measures.remove(0);
+            let waits = |t: &Task, call: u64| matches!(t.wait, Wait::Call(number) if number == call);
+            let is_waited_for = |call: &u64| self.tasks.iter().any(|t| waits(t, *call));
+            let Some(call) = asked.call.filter(is_waited_for) else {
+                return true;
+            };
+            let values = match paper {
+                Some(paper) => self.measure_asked(paper, &asked),
+                None => vec![Value::Record(vec![
+                    Value::Num(0.0),
+                    Value::Num(0.0),
+                    Value::Int(0),
+                ])],
+            };
+            self.answer(out, call, values);
+            return true;
+        }
         if self.views.stills.is_empty() {
             return false;
         }

@@ -2225,6 +2225,14 @@ pub view box(body: view) { }
 /// Shows words on the screen, such as `text("Hello")` or `text(code, selectable: true)`.
 /// With `selectable: true`, the user can mark and copy the words; a `private` value there doesn't build.
 pub view text(value: private text, bold: bool = false, selectable: bool = false) { }
+/// How large a text is: `width` and `height` in units, and `lines` is how many lines it takes.
+pub type TextSize { width: num, height: num, lines: int }
+/// Measures a text with the look of a `text`: `measure("Hello", .title, width: 200)`. `width` is the most units a line may take;
+/// zero or less is as wide as it likes. It uses the phone's fonts and the user's letter size, and in a test its letters.
+pub fn measure(value: private text, width: num = 0) -> TextSize {
+  Engine.wait()
+  return TextSize { width: 0, height: 0, lines: 0 }
+}
 /// Texts, links, icons and pictures that are one text together, such as `paragraph { icon("bell")  text(" New ")  link("terms") { go(Terms()) } }`.
 /// A `fill` on a text or link is a colour behind its letters; an `icon` or `image` without a size is as tall as the letters next to it.
 /// With `selectable: true`, the user can mark and copy the paragraph; a `private` value inside it doesn't build.

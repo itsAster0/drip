@@ -292,6 +292,8 @@ things! {
     joined "draw.joined" {}
     /// Captures a marked part on screen as a `Still`.
     capture "screen.capture" { MARK 0, "" Text; }
+    /// Measures a text with a look of `text` and a width.
+    measure "text.measure" dressed true { NAMED 1, "look" Int; VALUE 2, "value" Text; WIDTH 3, "width" Num; }
     touch "draw.touch" { SITE 0, "site" Int; NAMED 1, "look" Int; DOWN 2, "down" Kept; UP 3, "up" Kept; START 4, "" Start; }
     tap_twice "draw.tap_twice" { SITE 0, "site" Int; NAMED 1, "look" Int; ABOUT 2, "about" Text; RUN 3, "run" Kept; START 4, "" Start; }
     carry "draw.carry" { SITE 0, "site" Int; NAMED 1, "look" Int; WORDS 2, "words" Text; }

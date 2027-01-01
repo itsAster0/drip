@@ -172,7 +172,6 @@ the language need the owner's yes.
 
 11. Receiving a file or a text from Android's Share menu. Native too.
 14. Reading `source.updated` or `.loading` while drawing without a fetch.
-15. How wide a text is, and how many lines it takes.
 16. `zoom`: hearing how large it is, and setting it.
 18. A word for what stays above a `shared` flight, which lies on top about 0.2 s longer than it seems to move.
 19. `slip(..)` that stays where the finger leaves it.

@@ -1271,6 +1271,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 } else if self.views.has_new_capture() {
                     let waits = self.pause(out, task, Wait::Call(call));
                     self.views.capture_waits(waits.then_some(call));
+                } else if self.views.has_new_measure() {
+                    let waits = self.pause(out, task, Wait::Call(call));
+                    self.views.measure_waits(waits.then_some(call));
                 } else if self.vm.text(effect) == LOCK {
                     self.lock(out, task);
                 } else if self.vm.text(effect) == always::UNTIL {

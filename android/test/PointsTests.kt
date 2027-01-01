@@ -100,6 +100,11 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("back at the top") { widget("top r0 calls 3")?.isShown == true }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+    "points: 15 a text measures with real fonts and its line limit" to {
+        press("Measure")
+        until("measured") { widget("measure true")?.isShown == true }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
     "points: 17 a base64 picture becomes an Image and bad text is a plain error" to {
         press("Encoded")
         press("Bad base64")
