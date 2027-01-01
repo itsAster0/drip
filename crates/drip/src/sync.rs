@@ -40,12 +40,6 @@ fn sync(
         })?
         .with_keys(keys)
         .with_known_first(kept.last_key().map(|it| it.public.clone()));
-    if !server.has_login() && server.keys().first_needs_prompt() {
-        return Err(one(
-            "Reading releases needs a login in `.keys/login` or a signing command (`--sign-cmd`)"
-                .into(),
-        ));
-    }
     let book = server.book(kept.last_key())?.ok_or_else(|| {
         one(format!(
             "{} doesn't know {} yet\n  Fix: `drip release .. --send` brings it there",

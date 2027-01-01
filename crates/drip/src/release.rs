@@ -197,7 +197,19 @@ pub fn folder_of(file: &str) -> PathBuf {
     crate::app::home_of(Path::new(file), &Default::default()).0
 }
 
+/// Sending needs a login before anything is built or signed.
+pub fn require_login(file: &str, send: bool, tries: bool) -> Result<()> {
+    if send && !tries {
+        let project = folder_of(file);
+        if let Some(server) = Server::of(&project, "")? {
+            server.need_login().map_err(|no| one(no.why))?;
+        }
+    }
+    Ok(())
+}
+
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
+    require_login(file, asked.send, asked.tries)?;
     let tries = asked.tries;
     let standalone_diff =
         asked.diff && !asked.send && !asked.yes && !asked.inside && second.is_none();
@@ -642,6 +654,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
 /// `drip release --refresh`: re-signs the current release of each build group with the next
 /// release number and a fresh date, without recompiling scripts.
 fn make_refresh(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
+    require_login(file, asked.send, asked.tries)?;
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;

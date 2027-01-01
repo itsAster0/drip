@@ -5,27 +5,28 @@ use crate::cli::{self, Rollout};
 use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
-use crate::server::Server;
+use crate::server::{Book, Server};
 use drip_engine::release::Rule;
-use drip_release::{History, Keys, SignerConfig, when};
+use drip_release::{History, Keys, SignerConfig};
 use drip_server::words::{
-    behind_warning, guarded, has_in, moment, new_ones, room, stopped, told, will_in,
+    behind_warning, guarded, has_in, moment, new_ones, room, stopped, will_in,
 };
 use drip_server::{
-    Book, Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment, preview_slug,
-    read_guard, read_preview_ttl, read_remind, shown_span,
+    Book as OldBook, Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment,
+    preview_slug, read_guard, read_preview_ttl, read_remind, shown_span,
 };
 use std::path::Path;
-
-/// The last changes that are shown.
-const SHOWN: usize = 5;
 
 pub fn command(asked: &cli::Channel) -> bool {
     say(channel(asked))
 }
 
 pub fn counts(asked: cli::Counts) -> Result<String> {
-    let (server, _, _) = connected(&asked.app.file, asked.sign.sign_cmd)?;
+    let project = &folder_of(&asked.app.file);
+    let kept = Kept::read(&project.join("release"))?;
+    let (server, _) = online_old_with(project, &kept, asked.sign.sign_cmd)?.ok_or_else(|| {
+        one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
+    })?;
     server.counts()
 }
 
@@ -38,6 +39,9 @@ fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book, Kept
 }
 
 fn channel(asked: &cli::Channel) -> Result<String> {
+    if asked.remind.is_some() || asked.stop_bad.is_some() || asked.revert_bad.is_some() {
+        return old_flags(asked);
+    }
     let (server, book, kept) = connected(&asked.app.file, asked.sign.sign_cmd.clone())?;
     let state = &book.state;
     let (zone, zone_note) = LocalZone::system_or_utc();
@@ -58,18 +62,6 @@ fn channel(asked: &cli::Channel) -> Result<String> {
         eprintln!("{msg}");
     }
     let now_s = now();
-    if let Some(remind) = &asked.remind {
-        let limit = read_remind(remind).map_err(one)?;
-        let change = Change::Remind(limit);
-        let mut then = state.clone();
-        then.apply(&change, now_s).map_err(one)?;
-        paint::out(will_in(state, &then, "", &change, Some(&zone)).trim_end());
-        if !asked.yes {
-            ask("Do it?")?;
-        }
-        let late = server.change(book.count(), &change)?;
-        return Ok(format!("{late}Done\n"));
-    }
     let Some(name) = &asked.channel else {
         return Ok(shown(&book, &kept, now_s, &zone));
     };
@@ -132,10 +124,6 @@ fn channel(asked: &cli::Channel) -> Result<String> {
             channel: name.clone(),
             release: state.can_take_back(name).map_err(one)?,
         }
-    } else if let Some(on) = &asked.revert_bad {
-        Change::RevertBad(name.clone(), on == "on")
-    } else if let Some(when) = &asked.stop_bad {
-        Change::Guard(name.clone(), read_guard(when).map_err(one)?)
     } else if asked.cancel {
         Change::Cancel(name.clone())
     } else if asked.new {
@@ -217,6 +205,69 @@ fn channel(asked: &cli::Channel) -> Result<String> {
 /// The server of a project, with what it knows. The app is that of the releases here.
 pub(crate) fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book)>> {
     online_with(project, kept, None)
+}
+
+/// The old server's part of `drip channel`: the flags that stay there until their parts are built.
+fn old_flags(asked: &cli::Channel) -> Result<String> {
+    let project = &folder_of(&asked.app.file);
+    let kept = Kept::read(&project.join("release"))?;
+    let (server, book) = online_old_with(project, &kept, asked.sign.sign_cmd.clone())?
+        .ok_or_else(|| {
+            one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
+        })?;
+    let state = &book.state;
+    let now_s = now();
+    let (zone, _) = LocalZone::system_or_utc();
+    let change = if let Some(remind) = &asked.remind {
+        Change::Remind(read_remind(remind).map_err(one)?)
+    } else if let Some(when) = &asked.stop_bad {
+        let name = asked.channel.as_deref().unwrap_or("");
+        Change::Guard(name.to_string(), read_guard(when).map_err(one)?)
+    } else {
+        let name = asked.channel.as_deref().unwrap_or("");
+        Change::RevertBad(name.to_string(), asked.revert_bad.as_deref() == Some("on"))
+    };
+    let name = asked.channel.as_deref().unwrap_or("");
+    let mut then = state.clone();
+    then.apply(&change, now_s).map_err(one)?;
+    paint::out(will_in(state, &then, name, &change, Some(&zone)).trim_end());
+    if !asked.yes {
+        ask("Do it?")?;
+    }
+    let late = server.change_old(book.count(), &change)?;
+    Ok(format!("{late}Done\n"))
+}
+
+/// The old server of a project, for the commands and flags that stay there for now.
+pub(crate) fn online_old_with(
+    project: &Path,
+    kept: &Kept,
+    sign_cmd: Option<String>,
+) -> Result<Option<(Server, OldBook)>> {
+    let builds = kept.builds.iter().map(|it| &it.app.list);
+    let mut all = builds.chain(&kept.sent);
+    let app = all.next().map(|it| it.app.clone());
+    let app = app.ok_or_else(|| {
+        one(
+            "Nothing was released here yet\n  Fix: `drip sync` gets what others have released"
+                .into(),
+        )
+    })?;
+    let Some(server) = Server::of(project, &app)? else {
+        return Ok(None);
+    };
+    let signer = SignerConfig::from_cli(sign_cmd, None).map_err(one)?;
+    let server = server
+        .with_keys(Keys::new(project).with_signer(signer))
+        .with_known_first(kept.last_key().map(|it| it.public.clone()));
+    let book = server.old_book(kept.last_key())?;
+    let book = book.ok_or_else(|| {
+        one(format!(
+            "{} doesn't know {app} yet\n  Fix: `drip release .. --send` brings it there",
+            server.address
+        ))
+    })?;
+    Ok(Some((server, book)))
 }
 
 pub(crate) fn online_with(
@@ -332,12 +383,9 @@ fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone) -> String {
         None => "\nPhones outside a rule never warn".into(),
     };
     out += &format!(
-        "{}{remind}\n{releases} release{end}, {} of modules\nThe last changes:\n",
+        "{}{remind}\n{releases} release{end}, {} of modules\n",
         new_ones(state),
         room(state.room)
     );
-    for it in told(book).iter().rev().take(SHOWN) {
-        out += &format!("  {}: {} {}\n", when(it.at), it.by, it.what);
-    }
     out
 }

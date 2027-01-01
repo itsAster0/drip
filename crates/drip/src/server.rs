@@ -2,21 +2,23 @@
 //! has, which knows HTTPS. `docs/server.md` says what the server does.
 
 use crate::release::{Result, one};
-use drip_engine::release::{Key, Name, Verify, sha256};
+use drip_engine::release::{Key, Name, Rule, Verify, sha256};
 use drip_release::{Keys, SignKey, SignKind, SignerConfig, permission, signed_by, verify};
 use drip_server::curl::{Aside, basics, curl, is_address};
-use drip_server::{
-    Book, Change, Part, Rollout, encode_release_preview, encode_release_with, hex, new_app,
-    read_parts, shown_ask, shown_parts, span,
-};
+use drip_server::{Change, Part, Rollout, hex, shown_ask};
+use drip_server_core::Json::{self, *};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod state;
+pub use state::Book;
+use state::Field;
+
 /// The most bytes of an answer. Ten thousand releases fit.
 const MOST: usize = 64 << 20;
-/// How long one permission is used. The server takes it for longer.
+/// How long one permission is used. The old server takes it for longer.
 const PERMITTED: u64 = 4 * 60;
 
 /// Why the server gave nothing.
@@ -29,6 +31,52 @@ pub struct No {
 impl From<No> for Vec<String> {
     fn from(no: No) -> Self {
         one(no.why)
+    }
+}
+
+/// What the new server says after a write.
+pub struct Receipt {
+    pub seen: u64,
+    pub late: bool,
+}
+
+impl Receipt {
+    pub fn late_text(&self) -> String {
+        if self.late {
+            "The server has it, and phones get it as soon as it can\n".into()
+        } else {
+            String::new()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Right {
+    phrase: &'static str,
+    action: &'static str,
+}
+
+impl Right {
+    const fn new(phrase: &'static str, action: &'static str) -> Self {
+        Right { phrase, action }
+    }
+    const fn read() -> Self {
+        Self::new("see the releases", "State")
+    }
+    const fn parts() -> Self {
+        Self::new("read or check parts", "Parts")
+    }
+    const fn put() -> Self {
+        Self::new("send parts", "Put")
+    }
+    const fn register() -> Self {
+        Self::new("add an app", "Register")
+    }
+    const fn release() -> Self {
+        Self::new("send a release", "Release")
+    }
+    const fn preview_release() -> Self {
+        Self::new("send a preview release", "Release and Preview")
     }
 }
 
@@ -68,7 +116,7 @@ impl Server {
                     address = Some(is_address("server", it.trim()).map_err(wrong)?)
                 }
                 Some(("wait", it)) => {
-                    let time = span(it.trim()).filter(|it| (1..=600).contains(it));
+                    let time = drip_server::span(it.trim()).filter(|it| (1..=600).contains(it));
                     wait = time.ok_or_else(|| {
                         wrong(format!("`wait` is a time from 1s to 10m, not `{it}`"))
                     })?;
@@ -130,13 +178,42 @@ impl Server {
         self.login().is_some()
     }
 
+    pub fn login_needed(&self) -> String {
+        format!(
+            "This needs a login of {}\n  Fix: ask whoever runs it for a login, and put it into the file `.keys/login`, or into `DRIP_LOGIN`",
+            self.address
+        )
+    }
+
+    /// The token for the new server, checked before it goes anywhere.
+    fn token(&self) -> std::result::Result<String, No> {
+        let Some(token) = self.login() else {
+            return Err(No {
+                status: None,
+                why: self.login_needed(),
+            });
+        };
+        if token.len() > 4096 || token.chars().any(char::is_control) {
+            return Err(No {
+                status: None,
+                why: format!(
+                    "The login for {} has a control character or is more than 4096 bytes\n  Fix: put the token into the file `.keys/login`, or into `DRIP_LOGIN`",
+                    self.address
+                ),
+            });
+        }
+        Ok(token)
+    }
+
+    /// Says early how to get a login, before anything is built or signed.
+    pub fn need_login(&self) -> std::result::Result<(), No> {
+        self.token().map(|_| ())
+    }
+
     fn as_owner(&self) -> Result<String, No> {
         let login = self.login().ok_or_else(|| No {
             status: None,
-            why: format!(
-                "This needs a login of {}\n  Fix: put what `drip-server login` shows into the file `.keys/login`, or into `DRIP_LOGIN`",
-                self.address
-            ),
+            why: self.login_needed(),
         })?;
         Ok(format!("Drip-Login {login}"))
     }
@@ -199,7 +276,8 @@ impl Server {
         Ok(given)
     }
 
-    fn ask(
+    /// A request to the old server, for the commands that stay there for now.
+    fn ask_old(
         &self,
         method: &str,
         path: &str,
@@ -246,10 +324,182 @@ impl Server {
         })
     }
 
+    fn config_string(text: &str) -> String {
+        let mut out = String::new();
+        for c in text.chars() {
+            match c {
+                '\\' => out += "\\\\",
+                '"' => out += "\\\"",
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    /// Doubles the quotes and backslashes of a value that goes into a header line of `curl`.
+    fn header_value(text: &str) -> String {
+        Self::config_string(text)
+    }
+
+    fn explain(&self, status: u16, server_why: Option<String>, right: Right) -> String {
+        match status {
+            401 => format!(
+                "This login isn't right\n  Fix: put the login of {} into the file `.keys/login`, or into `DRIP_LOGIN`, and try again",
+                self.address
+            ),
+            403 => format!(
+                "The login can't {} on {}: the `{}` right is missing or not for this app and channel\n  Fix: ask whoever runs {} for a login with that right",
+                right.phrase, self.address, right.action, self.address
+            ),
+            409 => server_why.unwrap_or_else(|| "The app has changed. Look again".into()),
+            503 => server_why.unwrap_or_else(|| {
+                format!("{} is busy\n  Fix: try again in a moment", self.address)
+            }),
+            _ => server_why.unwrap_or_else(|| format!("{} answers with {status}", self.address)),
+        }
+    }
+
+    fn server_why(body: &[u8]) -> Option<String> {
+        let Json::Object(fields) = Json::response(body)? else {
+            return None;
+        };
+        for key in ["why", "error"] {
+            if let Some(Text(text)) = fields.get(key)
+                && !text.is_empty()
+            {
+                return Some(text.clone());
+            }
+        }
+        None
+    }
+
+    /// One request to the seven operations under `/v1`.
+    fn ask_v1(
+        &self,
+        method: &str,
+        path: &str,
+        content_type: Option<&str>,
+        extra: &[(&str, &str)],
+        body: Option<&[u8]>,
+        right: Right,
+    ) -> std::result::Result<Vec<u8>, No> {
+        let token = self.token()?;
+        let unreached = |why: &str| No {
+            status: None,
+            why: format!("{} can't be reached: {why}", self.address),
+        };
+        let mut config = format!(
+            "{}url = \"{}/v1/{path}\"\nrequest = \"{method}\"\nmax-filesize = {MOST}\n",
+            basics(&self.address, self.wait),
+            self.address,
+        );
+        config += &format!(
+            "header = \"Authorization: Bearer {}\"\n",
+            Self::header_value(&token)
+        );
+        if let Some(kind) = content_type {
+            config += &format!("header = \"Content-Type: {kind}\"\n");
+        }
+        for (name, value) in extra {
+            if name.eq_ignore_ascii_case("authorization") || value.chars().any(char::is_control) {
+                return Err(No {
+                    status: None,
+                    why: "A request header isn't one that can be sent".into(),
+                });
+            }
+            config += &format!("header = \"{}: {}\"\n", name, Self::header_value(value));
+        }
+        let aside;
+        if let Some(body) = body {
+            let failed = |error: std::io::Error| unreached(&error.to_string());
+            aside = Aside::new().map_err(failed)?;
+            config += &aside.body(body).map_err(failed)?;
+        }
+        let (status, body) = curl(&config, MOST).map_err(|broken| unreached(&broken.why))?;
+        if status == 200 {
+            return Ok(body);
+        }
+        let server_why = Self::server_why(&body);
+        Err(No {
+            status: Some(status),
+            why: self.explain(status, server_why, right),
+        })
+    }
+
+    fn json_body(value: Json) -> Vec<u8> {
+        value.encode().expect("a small request")
+    }
+
+    fn receipt(&self, bytes: &[u8]) -> std::result::Result<Receipt, No> {
+        let wrong = || No {
+            status: Some(200),
+            why: format!("{} gave something that isn't an answer", self.address),
+        };
+        let answer = Json::response(bytes).ok_or_else(wrong)?;
+        let seen = answer.number("seen").ok_or_else(wrong)?;
+        let late = match answer.field("late") {
+            Some(Bool(late)) => *late,
+            _ => return Err(wrong()),
+        };
+        Ok(Receipt { seen, late })
+    }
+
+    fn bad_book(&self) -> No {
+        No {
+            status: Some(200),
+            why: format!(
+                "{} gave something that isn't a list of releases",
+                self.address
+            ),
+        }
+    }
+
     /// Everything that the server knows of this app, or `None` when it doesn't know the app. Its newest release has to be signed with a key
     /// from here, and that one vouches for all before it. So a server that somebody took over can leave out the newest, and invent nothing.
-    pub fn book(&self, own: Option<&Key>) -> Result<Option<Book>, No> {
-        let asked = self.ask(
+    pub fn book(&self, own: Option<&Key>) -> std::result::Result<Option<Book>, No> {
+        let asked = self.ask_v1(
+            "GET",
+            &format!("state/{}", self.app),
+            None,
+            &[],
+            None,
+            Right::read(),
+        );
+        let bytes = match asked {
+            Err(no) if no.status == Some(404) => return Ok(None),
+            asked => asked?,
+        };
+        let book = Book::read(&bytes, &self.app).ok_or_else(|| self.bad_book())?;
+        let Some(newest) = &book.newest else {
+            return Ok(Some(book));
+        };
+        let keys = self.keys();
+        let mut firsts: Vec<Vec<u8>> = own.map(|it| it.public.clone()).into_iter().collect();
+        if let Some(public) = keys.first_public_without_prompt().map_err(|why| No {
+            status: Some(200),
+            why,
+        })? {
+            firsts.push(public);
+        }
+        let second = keys.second_public().unwrap_or_default();
+        let verify: Box<Verify> = Box::new(verify);
+        let good = |first: &Vec<u8>| signed_by(newest, first, &second, &*verify).is_some();
+        if !firsts.iter().any(good) {
+            return Err(No {
+                status: Some(200),
+                why: format!(
+                    "The newest release on {} isn't signed with a key that is here, so nothing of it is used\n  \
+                     Fix: when somebody made a new key, get `.keys/release.pem` from them. Otherwise somebody has changed the server",
+                    self.address
+                ),
+            });
+        }
+        Ok(Some(book))
+    }
+
+    /// The same read from the old server, while its commands stay there for now.
+    pub fn old_book(&self, own: Option<&Key>) -> Result<Option<drip_server::Book>, No> {
+        let asked = self.ask_old(
             "GET",
             &format!("api/{}", self.app),
             Some(&self.as_developer()?),
@@ -269,7 +519,7 @@ impl Server {
             status: Some(200),
             why,
         };
-        let book = Book::read(&bytes).filter(|it| it.state.app == self.app);
+        let book = drip_server::Book::read(&bytes).filter(|it| it.state.app == self.app);
         let book = book.ok_or_else(|| {
             wrong(format!(
                 "{} gave something that isn't a list of releases",
@@ -302,7 +552,7 @@ impl Server {
     }
 
     pub fn counts(&self) -> Result<String> {
-        let bytes = self.ask(
+        let bytes = self.ask_old(
             "GET",
             &format!("api/{}/counts", self.app),
             Some(&self.as_developer()?),
@@ -315,111 +565,337 @@ impl Server {
     }
 
     /// Adds this app with its public keys.
-    pub fn add(&self, key: &Key, second: Vec<u8>) -> Result<(), No> {
-        let change = new_app(&self.app, key.clone(), second).encode();
-        let path = format!("api/{}", self.app);
-        self.ask(
+    pub fn add(&self, key: &Key, second: Vec<u8>) -> std::result::Result<Receipt, No> {
+        let mut fields = BTreeMap::new();
+        fields.insert("turn".into(), Number(key.turn.into()));
+        fields.insert("first".into(), Text(hex(&key.public)));
+        fields.insert("second".into(), Text(hex(&second)));
+        let body = Self::json_body(Object(fields));
+        let said = self.ask_v1(
             "POST",
-            &path,
-            Some(&self.as_owner()?),
-            Some(change.as_bytes()),
-        )
-        .map(|_| ())
+            &format!("register/{}", self.app),
+            Some("application/json"),
+            &[],
+            Some(&body),
+            Right::register(),
+        )?;
+        self.receipt(&said)
     }
 
-    /// Changes something, if nobody has done so since `seen`. Gives what is late, which is nearly always nothing.
+    fn wire_change(change: &Change) -> Option<(String, String, BTreeMap<String, Json>, Right)> {
+        let rollout = |shares: &drip_server::Shares,
+                       rule: &Rule,
+                       hours: Option<drip_server::Hours>,
+                       at: Option<u64>| {
+            Rollout {
+                shares: shares.clone(),
+                rule: rule.clone(),
+                hours,
+                at,
+            }
+            .encode()
+        };
+        let mut fields = BTreeMap::new();
+        let (channel, command, right) = match change {
+            Change::Channel(name) => (
+                name.clone(),
+                "create".to_string(),
+                Right::new("create a channel", "Create"),
+            ),
+            Change::Give {
+                channel,
+                release,
+                shares,
+                rule,
+                hours,
+                at,
+            } => {
+                fields.insert("release".into(), Number(*release));
+                fields.insert("rollout".into(), Text(rollout(shares, rule, *hours, *at)));
+                (
+                    channel.clone(),
+                    "give".to_string(),
+                    Right::new("give a release to a channel", "Give"),
+                )
+            }
+            Change::Share {
+                channel,
+                shares,
+                rule,
+                hours,
+                at,
+            } => {
+                fields.insert("rollout".into(), Text(rollout(shares, rule, *hours, *at)));
+                (
+                    channel.clone(),
+                    "share".to_string(),
+                    Right::new("change a share", "Share"),
+                )
+            }
+            Change::New {
+                channel,
+                shares,
+                rule,
+                hours,
+            } => {
+                fields.insert("rollout".into(), Text(rollout(shares, rule, *hours, None)));
+                (
+                    channel.clone(),
+                    "defaults".to_string(),
+                    Right::new("change where new releases go", "Defaults"),
+                )
+            }
+            Change::Stop(name) => (
+                name.clone(),
+                "stop".to_string(),
+                Right::new("stop a release", "Stop"),
+            ),
+            Change::Revert { channel, release } => {
+                fields.insert("release".into(), Number(*release));
+                (
+                    channel.clone(),
+                    "revert".to_string(),
+                    Right::new("take back a release", "Revert"),
+                )
+            }
+            Change::Cancel(name) => (
+                name.clone(),
+                "cancel".to_string(),
+                Right::new("take back a waiting release", "Cancel"),
+            ),
+            Change::Preview { channel, ttl } => {
+                fields.insert("seconds".into(), Number(*ttl));
+                (
+                    channel.clone(),
+                    "preview".to_string(),
+                    Right::new("make or extend a preview", "Preview"),
+                )
+            }
+            Change::Expire(name) => (
+                name.clone(),
+                "expire".to_string(),
+                Right::new("end a preview", "Preview"),
+            ),
+            _ => return None,
+        };
+        Some((channel, command, fields, right))
+    }
+
+    /// Changes something on the new server, if nobody has done so since `seen`.
     pub fn change(&self, seen: u64, change: &Change) -> Result<String, No> {
+        let Some((channel, command, mut fields, right)) = Self::wire_change(change) else {
+            return Err(No {
+                status: None,
+                why: "This change isn't one that the new server takes".into(),
+            });
+        };
+        fields.insert("seen".into(), Number(seen));
+        fields.insert("channel".into(), Text(channel));
+        fields.insert("command".into(), Text(command));
+        let body = Self::json_body(Object(fields));
+        let said = self
+            .ask_v1(
+                "POST",
+                &format!("change/{}", self.app),
+                Some("application/json"),
+                &[],
+                Some(&body),
+                right,
+            )
+            .map_err(|mut no| {
+                if no.status == Some(409) {
+                    no.why += "\n  Nothing was done. Run the command again to see what changed";
+                }
+                no
+            })?;
+        Ok(self.receipt(&said)?.late_text())
+    }
+
+    /// The same change on the old server, for the flags that stay there for now.
+    pub fn change_old(&self, seen: u64, change: &Change) -> Result<String, No> {
         let path = format!("api/{}/changes", self.app);
         let ask = shown_ask(seen, change);
-        let said = self.ask("POST", &path, Some(&self.as_owner()?), Some(ask.as_bytes()))?;
+        let said = self.ask_old("POST", &path, Some(&self.as_owner()?), Some(ask.as_bytes()))?;
         Ok(late(&said))
     }
 
-    /// Which of these the server hasn't, or has damaged.
-    pub fn lacks(&self, parts: &BTreeSet<Part>) -> Result<BTreeSet<Part>, No> {
-        let path = format!("api/{}/lacks", self.app);
-        let all: Vec<Part> = parts.iter().copied().collect();
+    /// Which of these the new server hasn't, or has damaged.
+    pub fn lacks(&self, parts: &BTreeSet<Part>) -> std::result::Result<BTreeSet<Part>, No> {
         let mut lacks = BTreeSet::new();
-        for some in all.chunks(2000) {
-            let permission = self.as_developer()?;
-            let said = self.ask(
+        let all: Vec<Part> = parts.iter().copied().collect();
+        for chunk in all.chunks(64) {
+            let names: Vec<Json> = chunk
+                .iter()
+                .map(|part| {
+                    let (kind, name) = match part {
+                        Part::File(name) => ("file", name),
+                        Part::Paper(name) => ("paper", name),
+                    };
+                    Text(format!("{kind}/{name}"))
+                })
+                .collect();
+            let mut fields = BTreeMap::new();
+            fields.insert("missing".into(), Array(names));
+            let body = Self::json_body(Object(fields));
+            let said = self.ask_v1(
                 "POST",
-                &path,
-                Some(&permission),
-                Some(shown_parts(some).as_bytes()),
+                &format!("parts/{}", self.app),
+                Some("application/json"),
+                &[],
+                Some(&body),
+                Right::parts(),
             )?;
-            lacks.extend(read_parts(&said).unwrap_or_default());
+            let answer = Json::response(&said).ok_or_else(|| self.bad_book())?;
+            let Some(Array(missing)) = answer.field("missing") else {
+                return Err(self.bad_book());
+            };
+            if missing.len() != chunk.len() {
+                return Err(self.bad_book());
+            }
+            for (part, item) in chunk.iter().zip(missing) {
+                if matches!(item, Bool(true)) {
+                    lacks.insert(*part);
+                }
+            }
         }
         lacks.retain(|it| parts.contains(it));
         Ok(lacks)
     }
 
-    pub fn put(&self, part: Part, bytes: &[u8]) -> Result<(), No> {
+    pub fn put(&self, part: Part, bytes: &[u8]) -> std::result::Result<(), No> {
         let path = match part {
-            Part::File(name) => format!("api/{}/files/{name}", self.app),
-            Part::Paper(name) => format!("api/{}/papers/{name}", self.app),
+            Part::File(name) => format!("put/{}/file/{name}", self.app),
+            Part::Paper(name) => format!("put/{}/paper/{name}", self.app),
         };
-        self.ask("PUT", &path, Some(&self.as_developer()?), Some(bytes))
-            .map(|_| ())
+        self.ask_v1(
+            "PUT",
+            &path,
+            Some("application/octet-stream"),
+            &[],
+            Some(bytes),
+            Right::put(),
+        )
+        .map(|_| ())
     }
 
     /// A part whose bytes are as its name says.
-    pub fn get(&self, part: Part) -> Result<Vec<u8>, No> {
-        let (name, bytes): (Name, _) = match part {
-            Part::File(name) => (name, self.ask("GET", &format!("files/{name}"), None, None)?),
-            Part::Paper(name) => {
-                let path = format!("api/{}/papers/{name}", self.app);
-                (
-                    name,
-                    self.ask("GET", &path, Some(&self.as_developer()?), None)?,
-                )
-            }
+    pub fn get(&self, part: Part) -> std::result::Result<Vec<u8>, No> {
+        let (name, kind) = match part {
+            Part::File(name) => (name, "file"),
+            Part::Paper(name) => (name, "paper"),
         };
-        if sha256(&bytes) != name {
+        let mut fields = BTreeMap::new();
+        fields.insert("read".into(), Array(vec![Text(format!("{kind}/{name}"))]));
+        let body = Self::json_body(Object(fields));
+        let said = self.ask_v1(
+            "POST",
+            &format!("parts/{}", self.app),
+            Some("application/json"),
+            &[],
+            Some(&body),
+            Right::parts(),
+        )?;
+        let end = said.iter().position(|it| *it == b'\n').ok_or_else(|| No {
+            status: Some(200),
+            why: format!("{} gave something that isn't parts", self.address),
+        })?;
+        let lengths = Json::response(&said[..end]).ok_or_else(|| No {
+            status: Some(200),
+            why: format!("{} gave something that isn't parts", self.address),
+        })?;
+        let Json::Array(items) = lengths else {
+            return Err(No {
+                status: Some(200),
+                why: format!("{} gave something that isn't parts", self.address),
+            });
+        };
+        let Some(Number(length)) = items.first() else {
+            return Err(No {
+                status: Some(404),
+                why: format!("{name} isn't on {}", self.address),
+            });
+        };
+        let length = *length as usize;
+        let bytes = &said[end + 1..];
+        if bytes.len() != length || sha256(bytes) != name {
             return Err(No {
                 status: Some(200),
                 why: format!("{name} came from {} with wrong bytes", self.address),
             });
         }
-        Ok(bytes)
+        Ok(bytes.to_vec())
     }
 
-    /// Sends one release: first the parts that the server hasn't, then the slip, which is the one step that counts. Gives what is late.
-    pub fn send(
+    fn send_common(
         &self,
+        seen: u64,
         parts: &BTreeMap<Part, Vec<u8>>,
         signed: &[u8],
-        rollout: Option<&Rollout>,
-    ) -> Result<String, No> {
+        delivery: Option<&str>,
+        right: Right,
+    ) -> std::result::Result<Receipt, No> {
         for part in self.lacks(&parts.keys().copied().collect())? {
             self.put(part, &parts[&part])?;
         }
-        if let Some(rollout) = rollout {
-            let path = format!("api/{}/releases/with", self.app);
-            let body = encode_release_with(rollout, signed);
-            self.ask("POST", &path, Some(&self.as_owner()?), Some(&body))
-                .map(|it| late(&it))
-        } else {
-            let path = format!("api/{}/releases", self.app);
-            self.ask("POST", &path, None, Some(signed))
-                .map(|it| late(&it))
-        }
+        let extra: Vec<(&str, &str)> = match delivery {
+            Some(value) => vec![("Drip-Delivery", value)],
+            None => vec![],
+        };
+        let said = self.ask_v1(
+            "POST",
+            &format!("release/{}/{seen}", self.app),
+            Some("application/octet-stream"),
+            &extra,
+            Some(signed),
+            right,
+        )?;
+        self.receipt(&said)
+    }
+
+    /// Sends one release: first the parts that the server hasn't, then the slip, which is the one step that counts.
+    pub fn send(
+        &self,
+        seen: u64,
+        parts: &BTreeMap<Part, Vec<u8>>,
+        signed: &[u8],
+        rollout: Option<&Rollout>,
+    ) -> std::result::Result<Receipt, No> {
+        let delivery = rollout.map(|rollout| {
+            let mut fields = BTreeMap::new();
+            fields.insert("rollout".into(), Text(rollout.encode()));
+            String::from_utf8(Self::json_body(Object(fields))).expect("JSON is text")
+        });
+        self.send_common(seen, parts, signed, delivery.as_deref(), Right::release())
     }
 
     /// Sends a preview release and creates or extends its `preview/<slug>` channel for `ttl` seconds.
     pub fn send_preview(
         &self,
+        seen: u64,
         parts: &BTreeMap<Part, Vec<u8>>,
         signed: &[u8],
         ttl: u64,
-    ) -> Result<String, No> {
-        for part in self.lacks(&parts.keys().copied().collect())? {
-            self.put(part, &parts[&part])?;
-        }
-        let path = format!("api/{}/releases/preview", self.app);
-        let body = encode_release_preview(ttl, signed);
-        self.ask("POST", &path, Some(&self.as_owner()?), Some(&body))
-            .map(|it| late(&it))
+    ) -> std::result::Result<Receipt, No> {
+        let mut fields = BTreeMap::new();
+        fields.insert("preview".into(), Number(ttl));
+        let delivery = String::from_utf8(Self::json_body(Object(fields))).expect("JSON is text");
+        self.send_common(
+            seen,
+            parts,
+            signed,
+            Some(&delivery),
+            Right::preview_release(),
+        )
+    }
+
+    /// The status of a tester's page at the address that `drip preview` prints.
+    pub fn preview_page(&self, app: &str, slug: &str) -> Option<u16> {
+        let config = format!(
+            "{}url = \"{}/ext/preview/{app}/{slug}\"\nrequest = \"GET\"\noutput = \"/dev/null\"\n",
+            basics(&self.address, self.wait),
+            self.address,
+        );
+        curl(&config, 0).ok().map(|(status, _)| status)
     }
 }
 

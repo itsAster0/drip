@@ -4130,23 +4130,42 @@ fn release_and_sync_write_prepacked_gz_and_repair_damaged_gz() {
         plain2
     );
 
-    // Send to a local `drip-server`, then damage `.gz` on the server and verify `drip sync` repairs it.
-    let srv_home = p.0.join("srv");
-    drip_server::new(&srv_home).unwrap();
-    std::fs::write(srv_home.join("settings"), "listen 127.0.0.1:0\nhttps off\n").unwrap();
-    let login = drip_server::Logins::new(&srv_home).add("owner").unwrap();
-    let settings = drip_server::Settings::read(&srv_home).unwrap();
-    let running = drip_server::start(
-        drip_server::open(&settings).unwrap(),
-        drip_server::Logins::new(&srv_home),
-        settings,
-    )
-    .unwrap();
+    // Send to a local new server, then damage `.gz` on the server and verify `drip sync` repairs it.
+    use drip_server_core::{Action, Actor, Builder, Core, Folder};
+    let srv_store = p.0.join("srv/store");
+    let core = Core::open(Box::new(Folder::new(&srv_store).unwrap())).unwrap();
+    let actor = Actor::new(
+        "owner",
+        &["*"],
+        &["*"],
+        &[
+            Action::State,
+            Action::Events,
+            Action::Parts,
+            Action::Put,
+            Action::Register,
+            Action::Release,
+            Action::Override,
+            Action::Create,
+            Action::Give,
+            Action::Share,
+            Action::Defaults,
+            Action::Cancel,
+            Action::Stop,
+            Action::Revert,
+            Action::Preview,
+            Action::Advance,
+        ],
+    );
+    let running = Builder::new(core)
+        .auth(move |token| Ok((token == "owner").then(|| actor.clone())))
+        .start("127.0.0.1:0")
+        .unwrap();
     p.write(
         "release/settings",
         &format!("server http://{}\n", running.address),
     );
-    p.write(".keys/login", &format!("{login}\n"));
+    p.write(".keys/login", "owner\n");
     let (ok, out) = p.drip(&[
         "release",
         "app.drip",
@@ -4156,7 +4175,7 @@ fn release_and_sync_write_prepacked_gz_and_repair_damaged_gz() {
     ]);
     assert!(ok, "{out}");
 
-    let server_gz = srv_home.join(format!("store/files/{hash2}.gz"));
+    let server_gz = srv_store.join(format!("files/{hash2}.gz"));
     assert!(server_gz.exists());
     // Damage `.gz` on the server -> `drip sync` detects and repairs it.
     std::fs::write(&server_gz, b"broken gz bytes").unwrap();
@@ -4178,7 +4197,7 @@ fn release_and_sync_write_prepacked_gz_and_repair_damaged_gz() {
         p.0.join(format!("release/server/files/{hash2}.gz"))
             .exists()
     );
-    running.stop();
+    drop(running);
 }
 
 /// Builds a minimal valid PNG header with the given dimensions and distinct bytes per `seed`.

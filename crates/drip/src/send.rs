@@ -4,14 +4,14 @@
 use crate::native::files_in;
 use crate::others;
 use crate::release::{Kept, Result, at, one, read, write};
-use crate::server::Server;
+use crate::server::{Book, Server};
 use drip_engine::release::{Key, List, Name, Rule, Signer, sha256};
 use drip_release::{
     BackTo, Keys, Listed, Release, SignKey, SignKind, Slip, Went, called, same_content, signed_by,
     verify, went_by_air, when,
 };
 use drip_server::words::{moment, named, replaced_warning, shown_shares};
-use drip_server::{Book, Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
+use drip_server::{Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,20 +57,21 @@ pub fn begin(
         .with(second, use_second)
         .with_keys(keys.clone())
         .with_known_first(last.last_key().map(|it| it.public.clone()));
-    // Never ask for a passphrase on read-only or local runs just to check the server when no login is present.
-    if !server.has_login() && (use_second || keys.first_needs_prompt() || keys.has_first_cmd()) {
+    if !server.has_login() {
         if waiting(project).join("slip").exists() {
-            return Err(one(
-                "The last release was on its way to the server when something stopped, and nobody knows whether it arrived. Run `drip sync` or send with a login to find out"
-                    .into(),
-            ));
+            return Err(one(format!(
+                "{}\nThe last release was on its way to the server when something stopped, and nobody knows whether it arrived. Run `drip sync` or send with a login to find out",
+                server.login_needed()
+            )));
+        }
+        if send {
+            server.need_login()?;
         }
         others::look(project, false)?;
-        if !send {
-            eprintln!(
-                "The server needs a signature to read its releases. Put a login in `.keys/login` to check without signing"
-            );
-        }
+        eprintln!(
+            "Nobody else's releases were looked for on the server: {}",
+            server.login_needed()
+        );
         return Ok((
             last,
             Some(Online {
@@ -493,9 +494,13 @@ impl Online {
         let keys = self.server.keys();
         let by = name_of(project);
         let mut state: Option<&State> = self.book.as_ref().map(|it| &it.state);
-        if state.is_none() {
-            self.server.add(key, keys.second_public().map_err(one)?)?;
-        }
+        let mut seen = match &self.book {
+            Some(book) => book.seen,
+            None => {
+                let receipt = self.server.add(key, keys.second_public().map_err(one)?)?;
+                receipt.seen
+            }
+        };
         let mut after = state
             .take()
             .and_then(|it| it.slips.last_key_value())
@@ -526,7 +531,9 @@ impl Online {
         let mut said = String::new();
         for &number in &self.unsent {
             let (slip, parts, signed) = parcel(kept, number, after, None, false)?;
-            said += &self.server.send(&parts, &signed, None)?;
+            let receipt = self.server.send(seen, &parts, &signed, None)?;
+            said += &receipt.late_text();
+            seen = receipt.seen;
             said += &format!("Sent release {number}, version {}\n", slip.version);
             after = Some(sha256(&signed));
         }
@@ -552,20 +559,63 @@ impl Online {
         )?;
         write(&waiting.join("slip"), &signed)?;
         let sent = match preview_ttl {
-            Some(ttl) => self.server.send_preview(&parts, &signed, ttl),
-            None => self.server.send(&parts, &signed, rollout),
+            Some(ttl) => self.server.send_preview(seen, &parts, &signed, ttl),
+            None => self.server.send(seen, &parts, &signed, rollout),
         };
         match sent {
-            Ok(late) => said += &late,
+            Ok(receipt) => said += &receipt.late_text(),
+            // The answer may have been lost after this release landed. Ask state, not the words.
+            Err(no)
+                if no.status == Some(409)
+                    || no.status.is_none()
+                    || no.status.is_some_and(|it| it >= 500) =>
+            {
+                let checked = self.server.book(Some(key));
+                match checked {
+                    Ok(Some(book)) => {
+                        let name = sha256(&signed);
+                        let there = book.state.slips.values().any(|(digest, _)| *digest == name);
+                        if there {
+                            move_in(project)?;
+                            said += &format!("Sent release {number}, version {}\n", slip.version);
+                            return Ok(said);
+                        }
+                        if no.status == Some(409) {
+                            fs::remove_dir_all(&waiting).map_err(|error| at(&waiting, error))?;
+                            let why = match book.state.slips.get(&number) {
+                                Some((_, theirs)) if theirs.number == number => format!(
+                                    "Release {number} is there already. {} made it on {}",
+                                    theirs.by,
+                                    when(theirs.at)
+                                ),
+                                _ => no.why,
+                            };
+                            return Err(one(
+                                why + "\nYours wasn't sent, and nothing in `release` has changed\n  Fix: get theirs (`drip sync`, and `git pull` for the sources), and make yours again. It gets the next number"
+                            ));
+                        }
+                        if no.status.is_none() || no.status.is_some_and(|it| it >= 500) {
+                            return Err(one(format!(
+                                "{}\nNobody knows whether release {number} arrived. The next `drip release` or `drip sync` finds out",
+                                no.why
+                            )));
+                        }
+                    }
+                    _ => {
+                        return Err(one(format!(
+                            "{}\nNobody knows whether release {number} arrived. The next `drip release` or `drip sync` finds out",
+                            no.why
+                        )));
+                    }
+                }
+                return Err(one(no.why));
+            }
             // The server has refused it, so nobody has it.
             Err(no) if no.status.is_some_and(|it| (400..500).contains(&it)) => {
                 fs::remove_dir_all(&waiting).map_err(|error| at(&waiting, error))?;
-                let fix = if no.status == Some(409) {
-                    "\nYours wasn't sent, and nothing in `release` has changed\n  Fix: get theirs (`drip sync`, and `git pull` for the sources), and make yours again. It gets the next number"
-                } else {
-                    "\nNothing was sent, and nothing in `release` has changed"
-                };
-                return Err(one(no.why + fix));
+                return Err(one(
+                    no.why + "\nNothing was sent, and nothing in `release` has changed"
+                ));
             }
             Err(no) => {
                 return Err(one(format!(

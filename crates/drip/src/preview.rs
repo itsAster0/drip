@@ -47,6 +47,7 @@ fn preview(it: cli::Preview) -> Result<String> {
         ..About::default()
     };
     let file = &it.app.app.file;
+    crate::release::require_login(file, !it.tries, it.tries)?;
     let manifest_path = Path::new(&it.app.manifest);
     let (apps, problems) = load(std::slice::from_ref(file));
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
@@ -80,12 +81,6 @@ fn preview(it: cli::Preview) -> Result<String> {
     let online = online.ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })?;
-    if !it.tries && !online.server.has_login() {
-        return Err(one(format!(
-            "Sending a preview needs a login of {}\n  Fix: put what `drip-server login` shows into the file `.keys/login`, or into `DRIP_LOGIN`",
-            online.server.address
-        )));
-    }
     if online.book.is_none() && !online.deferred() {
         return Err(one(format!(
             "{} doesn't know {} yet\n  Fix: send the first release with `drip release {command} --send` first",
@@ -174,7 +169,10 @@ fn preview(it: cli::Preview) -> Result<String> {
     }
 
     let channel_name = format!("preview/{slug}");
-    let url = format!("{}/{}/preview/{slug}", online.server.address, manifest.app);
+    let url = format!(
+        "{}/ext/preview/{}/{slug}",
+        online.server.address, manifest.app
+    );
     let (zone, zone_note) = LocalZone::system_or_utc();
     if let Some(msg) = zone_note {
         eprintln!("{msg}");
@@ -206,8 +204,9 @@ fn preview(it: cli::Preview) -> Result<String> {
     let ways = kept.ways_back(&planned.plan, revert, None, &online);
     let after = after_end(&channel_name, planned.plan.number, &ways, air.len());
     said += &after;
+    let page = online.server.preview_page(&manifest.app, slug);
     if it.tries {
-        said += &share_block(&url);
+        said += &share_block(&url, &channel_name, page);
         said += "This was only a try: nothing is signed or written\n";
         if !has_key {
             said += &no_key;
@@ -253,7 +252,7 @@ fn preview(it: cli::Preview) -> Result<String> {
         &kept,
         air.iter().map(|it| (&it.list, Some(slug))),
     );
-    done += &share_block(&url);
+    done += &share_block(&url, &channel_name, page);
     Ok(done)
 }
 
@@ -277,7 +276,10 @@ fn after_end(channel: &str, number: u64, ways: &WaysBack, all: usize) -> String 
     out
 }
 
-fn share_block(url: &str) -> String {
+fn share_block(url: &str, channel: &str, page: Option<u16>) -> String {
+    if page == Some(404) {
+        return format!("Channel: {channel}\n");
+    }
     match qr::render(url) {
         Ok(code) => format!("Link: {url}\n{code}"),
         Err(why) => format!("{why}\nLink: {url}\n"),

@@ -39,6 +39,7 @@ fn go_back(
     to_app: bool,
     asked: &Asked,
 ) -> Result<String> {
+    crate::release::require_login(file, asked.send, asked.tries)?;
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
