@@ -2538,7 +2538,15 @@ fn channel_json_has_named_fields_for_reading_and_changing() {
         "main"
     );
     assert_eq!(as_number(field(field(&value, "default"), "share")), 100);
-    assert!(err.contains("main has release 1"), "{err}");
+    let changes = as_array(field(&value, "changes"));
+    assert_eq!(changes.len(), 2);
+    assert_eq!(as_text(field(&changes[0], "kind")), "released");
+    assert_eq!(as_number(field(&changes[0], "release")), 1);
+    assert_eq!(as_text(field(&changes[0], "by")), "owner");
+    assert_eq!(as_text(field(&changes[1], "kind")), "added");
+    assert!(matches!(field(&changes[1], "channel"), Json::Null));
+    assert!(err.contains("The last changes:"), "{err}");
+    assert!(err.contains("made release 1, version 1.0"), "{err}");
 
     let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "main", "--json"]);
     assert!(ok, "{err}");

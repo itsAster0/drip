@@ -41,6 +41,44 @@ pub struct Page {
     pub next: String,
 }
 
+/// What a change in the log did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Released,
+    Created,
+    Gave,
+    Shared,
+    Defaults,
+    Stopped,
+    Reverted,
+    Cancelled,
+    Began,
+    Stepped,
+    Previewed,
+    Expired,
+    Forgot,
+}
+
+/// One committed change from the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeEntry {
+    pub number: u64,
+    pub at: u64,
+    pub by: String,
+    pub reason: String,
+    pub channel: Option<String>,
+    pub release: Option<u64>,
+    pub kind: ChangeKind,
+}
+
+/// A page of changes, newest first. Pass `next` as `before` for the older page.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ChangesPage {
+    pub items: Vec<ChangeEntry>,
+    pub next: Option<u64>,
+}
+
 fn invalid() -> Trouble {
     Trouble::Refused("Invalid event position or page size".into())
 }
@@ -130,6 +168,148 @@ impl Context<'_> {
             }
         }
         Ok(page)
+    }
+    /// Reads committed changes newest first, at most 256, within the caller's channels.
+    /// `before` is a change number to stop before; `None` starts at the newest one.
+    pub fn changes(
+        &self,
+        app: &str,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<ChangesPage, Trouble> {
+        self.check(app, Action::Events)?;
+        if !(1..=256).contains(&limit) {
+            return Err(invalid());
+        }
+        let book = self.keeper.book(app)?;
+        let newest = book.count();
+        let upper = match before {
+            None => newest.saturating_add(1),
+            Some(0) => return Err(invalid()),
+            Some(number) if number > newest.saturating_add(1) => return Err(invalid()),
+            Some(number) => number,
+        };
+        let mut state: Option<crate::State> = None;
+        let mut all = Vec::with_capacity(book.count() as usize);
+        for entry in book.entries() {
+            let mut after = match &state {
+                None => match &entry.change {
+                    Change::App { app, key, second } => Some(crate::State::new(app, key, second)),
+                    _ => None,
+                },
+                Some(it) => {
+                    let mut next = it.clone();
+                    next.apply(&entry.change, entry.at)
+                        .map_err(Trouble::Damaged)?;
+                    Some(next)
+                }
+            };
+            let (kind, channel, release) =
+                change_kind(&entry.change, state.as_ref(), after.as_ref());
+            all.push(ChangeEntry {
+                number: entry.number,
+                at: entry.at,
+                by: entry.by.clone(),
+                reason: entry.reason.clone(),
+                channel,
+                release,
+                kind,
+            });
+            state = after.take();
+        }
+        let mut items = Vec::new();
+        let mut next = None;
+        for item in all.into_iter().rev() {
+            if item.number >= upper {
+                continue;
+            }
+            if !self.sees(item.channel.as_deref()) {
+                continue;
+            }
+            if items.len() == limit {
+                break;
+            }
+            items.push(item);
+            if items.len() == limit {
+                // There may be older visible entries after hidden ones.
+                next = items.last().map(|it| it.number).filter(|n| *n > 1);
+            }
+        }
+        if items.len() < limit {
+            next = None;
+        }
+        Ok(ChangesPage { items, next })
+    }
+}
+
+fn some(number: u64) -> Option<u64> {
+    (number != 0).then_some(number)
+}
+
+fn change_kind(
+    change: &Change,
+    before: Option<&crate::State>,
+    after: Option<&crate::State>,
+) -> (ChangeKind, Option<String>, Option<u64>) {
+    let channel = |name: &str| Some(name.to_string());
+    let newest = |name: &str| {
+        before
+            .and_then(|it| it.channels.get(name))
+            .and_then(|it| some(it.newest()))
+    };
+    match change {
+        Change::App { .. } => (ChangeKind::Added, None, None),
+        Change::Release(_) => (
+            ChangeKind::Released,
+            None,
+            after.and_then(|it| it.slips.keys().next_back().copied()),
+        ),
+        Change::Channel(name) => (ChangeKind::Created, channel(name), None),
+        Change::Give {
+            channel: name,
+            release,
+            ..
+        } => (ChangeKind::Gave, channel(name), Some(*release)),
+        Change::Share { channel: name, .. } => (ChangeKind::Shared, channel(name), newest(name)),
+        Change::Stop(name) => (ChangeKind::Stopped, channel(name), newest(name)),
+        Change::Revert {
+            channel: name,
+            release,
+        } => (ChangeKind::Reverted, channel(name), Some(*release)),
+        Change::Cancel(name) => (
+            ChangeKind::Cancelled,
+            channel(name),
+            before
+                .and_then(|it| it.channels.get(name))
+                .and_then(|it| it.waiting.as_ref())
+                .map(|it| it.release),
+        ),
+        Change::Begin(name) => (
+            ChangeKind::Began,
+            channel(name),
+            before
+                .and_then(|it| it.channels.get(name))
+                .and_then(|it| it.waiting.as_ref())
+                .map(|it| it.release)
+                .or_else(|| {
+                    after
+                        .and_then(|it| it.channels.get(name))
+                        .and_then(|it| some(it.newest()))
+                }),
+        ),
+        Change::Step(name) => (
+            ChangeKind::Stepped,
+            channel(name),
+            newest(name).or_else(|| {
+                after
+                    .and_then(|it| it.channels.get(name))
+                    .and_then(|it| some(it.newest()))
+            }),
+        ),
+        Change::New { channel: name, .. } => (ChangeKind::Defaults, channel(name), None),
+        Change::Preview { channel: name, .. } => (ChangeKind::Previewed, channel(name), None),
+        Change::Expire(name) => (ChangeKind::Expired, channel(name), None),
+        Change::Forget(name) => (ChangeKind::Forgot, channel(name), None),
     }
 }
 

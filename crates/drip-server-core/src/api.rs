@@ -108,6 +108,32 @@ fn event(value: crate::Event) -> Json {
     }
 }
 
+fn change(value: crate::ChangeEntry) -> Json {
+    use crate::ChangeKind;
+    let kind = match value.kind {
+        ChangeKind::Added => "added",
+        ChangeKind::Released => "released",
+        ChangeKind::Created => "created",
+        ChangeKind::Gave => "gave",
+        ChangeKind::Shared => "shared",
+        ChangeKind::Defaults => "defaults",
+        ChangeKind::Stopped => "stopped",
+        ChangeKind::Reverted => "reverted",
+        ChangeKind::Cancelled => "cancelled",
+        ChangeKind::Began => "began",
+        ChangeKind::Stepped => "stepped",
+        ChangeKind::Previewed => "previewed",
+        ChangeKind::Expired => "expired",
+        ChangeKind::Forgot => "forgot",
+    };
+    object! {
+        "number" => Number(value.number), "at" => Number(value.at),
+        "by" => Text(value.by), "reason" => Text(value.reason),
+        "channel" => value.channel.map_or(Null, Text),
+        "release" => number(value.release), "kind" => text(kind),
+    }
+}
+
 fn channel(value: &Channel) -> Json {
     object! {
         "had" => numbers(value.had.iter().copied()), "stopped" => numbers(value.stopped.iter().copied()),
@@ -386,6 +412,26 @@ fn respond(context: &Context<'_>, head: &Head, connection: &mut Connection) -> R
         ("parts", []) => parts(context, app, Fields::read(&body)?),
         ("events", []) => {
             let mut fields = Fields::read(&body)?;
+            let has_after = fields.0.contains_key("after");
+            let has_before = fields.0.contains_key("before");
+            if has_after && has_before {
+                return Err(bad("Expected either after or before, not both"));
+            }
+            if has_before {
+                let before = match fields.0.remove("before") {
+                    Some(Null) => None,
+                    Some(Number(n)) => Some(n),
+                    _ => return Err(bad("Expected an unsigned integer or null for before")),
+                };
+                let limit = fields
+                    .number("limit")?
+                    .try_into()
+                    .map_err(|_| bad("Invalid limit"))?;
+                fields.end()?;
+                let page = context.changes(app, before, limit)?;
+                let items = page.items.into_iter().map(change).collect();
+                return json(object! { "next" => number(page.next), "items" => Array(items) });
+            }
             let after = match fields.0.remove("after") {
                 None | Some(Null) => None,
                 Some(Text(s)) => Some(s),
