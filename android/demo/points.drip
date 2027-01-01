@@ -1,7 +1,6 @@
 // Small screens for the tests of the small language and screen points on a phone.
 use pictures
 
-state page = "home"
 state shown = false
 state plain = 0
 state peeked = 0
@@ -43,7 +42,7 @@ screen Distance() {
     popover(shown, close, edge: 24, offset: 12) {
       button("Inside") { close() }
     }
-    button("To home") { page = "home" }
+    button("To home") { back() }
   }
 }
 
@@ -51,7 +50,7 @@ screen Pages() {
   column(width: .fill, height: .fill, gap: 16) {
     pager(["Plain 0", "Plain 1", "Plain 2"], plain, new => { plain = new }, gap: 12, height: 120) { name => text(name) }
     pager(["Peek 0", "Peek 1", "Peek 2"], peeked, new => { peeked = new }, peek: 24, gap: 12, height: 120) { name => text(name) }
-    button("To home") { page = "home" }
+    button("To home") { back() }
   }
 }
 
@@ -62,7 +61,7 @@ screen Shade() {
       text("Sheet text")
       button("Close sheet") { close() }
     }
-    button("To home") { page = "home" }
+    button("To home") { back() }
   }
 }
 
@@ -86,7 +85,7 @@ screen Encoded() {
     }
     if let pic = base64_picture { image(pic, about: "Decoded", width: 32, height: 32) }
     text(picture_text)
-    button("To home") { page = "home" }
+    button("To home") { back() }
   }
 }
 
@@ -103,7 +102,7 @@ screen FirstRowScreen() {
     button("Jump back") { where.show("r0", at: .Start) }
     text("top {top} calls {calls}")
     list(first_rows_all, height: 240, scroll: where) { row => box(height: 80) { text(row.title) } }
-    button("To home") { page = "home" }
+    button("To home") { back() }
   }
 }
 
@@ -118,7 +117,7 @@ screen Measure() {
   }
   column(width: .fill, height: .fill, pad: 16, gap: 12) {
     text(result)
-    button("To home") { page = "home" }
+    button("To home") { back() }
   }
 }
 
@@ -133,28 +132,19 @@ screen ZoomScreen() {
       }
     }
     button("Zoom 2.5") { at = 2.5 }
-    button("To home") { page = "home" }
+    button("To home") { back() }
   }
 }
 
 screen Home() {
   column(pad: 16, gap: 12) {
-    if page == "zoom" { ZoomScreen() }
-    if page == "measure" { Measure() }
-    if page == "first_row" { FirstRowScreen() }
-    if page == "distance" { Distance() }
-    if page == "pages" { Pages() }
-    if page == "shade" { Shade() }
-    if page == "encoded" { Encoded() }
-    if page == "home" {
-      button("Zoom") { page = "zoom" }
-      button("Measure") { page = "measure" }
-      button("First row") { page = "first_row" }
-      button("Encoded") { page = "encoded" }
-      button("Shade") { page = "shade" }
-      button("Distance") { page = "distance" }
-      button("Pages") { page = "pages" }
-    }
+    button("Zoom") { go(ZoomScreen()) }
+    button("Measure") { go(Measure()) }
+    button("First row") { go(FirstRowScreen()) }
+    button("Encoded") { go(Encoded()) }
+    button("Shade") { go(Shade()) }
+    button("Distance") { go(Distance()) }
+    button("Pages") { go(Pages()) }
   }
 }
 
