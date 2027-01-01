@@ -264,6 +264,13 @@ private fun World.follows(link: String, wait: Boolean = true) {
     if (wait) runner.waitForIdleSync()
 }
 
+/** Another app sends a share to the demo's receiving activity. */
+private fun World.shares(intent: Intent, wait: Boolean = true) {
+    val send = Intent(intent).setComponent(android.content.ComponentName("drip.demo", "plugin.share_android.Receive"))
+    runner.targetContext.startActivity(send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    if (wait) runner.waitForIdleSync()
+}
+
 private fun World.canvasCharts(shotName: String, dark: Boolean, mirrored: Boolean, checkList: Boolean = false) {
     shows("Charts")
     press("Charts")
@@ -3083,6 +3090,82 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("hello", pub.open().use { it.readBytes().decodeToString() })
             it.loads.remove("/public-readable")
         }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "sharing: what another app shares comes once, and strangers are refused" to {
+        val folder = File(activity.cacheDir, "received").apply { deleteRecursively() }
+        shows("heard 0 none")
+        val resolve = { type: String ->
+            activity.packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_SEND).setType(type).setPackage("drip.demo"), 0,
+            ).any { it.activityInfo.name == "plugin.share_android.Receive" }
+        }
+        check(resolve("text/plain") && resolve("image/png") && resolve("application/pdf")) { "the activity lacks an asked type" }
+        check(!resolve("application/x-msdownload") && !resolve("video/mp4")) { "the activity takes a type nobody asked for" }
+
+        shares(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://in.example/a?b=1"))
+        shows("heard 1 https://in.example/a?b=1||ok")
+        // Turning the phone doesn't take it again.
+        turn(true)
+        turn(false)
+        android.os.SystemClock.sleep(400)
+        shows("heard 1 https://in.example/a?b=1||ok")
+
+        val multi = Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(
+            Intent.EXTRA_STREAM,
+            arrayListOf(Uri.parse("content://drip.test.feed/image"), Uri.parse("content://drip.test.feed/good")),
+        )
+        shares(multi)
+        shows("heard 2 |photo.png:image/png:69, feed.pdf:application/pdf:10|ok")
+        until("the shared picture") { renderer.view.parts().any { it is ImagePart && it.isPictured } }
+        until("two copied files") { folder.listFiles()?.count { it.isFile } == 2 }
+        val copied = folder.listFiles()!!.filter { it.isFile }
+        check(copied.none { "photo" in it.name || "feed" in it.name || '.' in it.name }) { "a shown name became a file name: ${copied.map { it.name }}" }
+        check(copied.any { it.readBytes().contentEquals(java.io.File(activity.cacheDir, "feed-image").readBytes()) }) { "the image bytes" }
+        check(copied.any { it.readText() == "hello file" }) { "the PDF bytes" }
+        turn(true)
+        turn(false)
+        shows("heard 2 |photo.png")
+
+        shares(Intent(Intent.ACTION_SEND).setType("application/x-msdownload").putExtra(Intent.EXTRA_TEXT, "bad"))
+        shows("heard 3 ||This type isn't taken")
+        shares(
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "file")
+                .putExtra(Intent.EXTRA_STREAM, Uri.fromFile(File(activity.filesDir, "secret"))),
+        )
+        shows("heard 4 file||This file address isn't allowed")
+        shares(
+            Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://drip.demo.drip.share.files/abc")),
+        )
+        shows("heard 5 ||This file address isn't allowed")
+        shares(
+            Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://drip.test.feed/big")),
+        )
+        shows("heard 6 ||This file is too large to share")
+        shares(
+            Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://drip.test.feed/broken")),
+        )
+        shows("heard 7 ||This file can't be read")
+        shares(
+            Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://drip.test.feed/endless")),
+        )
+        until("the endless share", 30) { renderer.view.words().any { "heard 8 " in it } }
+        shows("heard 8 ||This file is too large to share")
+        same(2, folder.listFiles()?.count { it.isFile }, "no broken or too large file stays")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "sharing: a share opens a closed app" to {
+        File(activity.cacheDir, "received").apply { deleteRecursively() }
+        restartBy {
+            shares(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "closed"), wait = false)
+        }
+        shows("heard 1 closed||ok")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

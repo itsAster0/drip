@@ -216,10 +216,12 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         name: "share",
-        about: "Share text and files with other apps through Android's sheet",
+        about: "Share text and files with other apps, and receive what they share",
         deps: &[],
         extras: &[],
-        notes: &[],
+        notes: &[
+            "To receive shares, set settings share { types: \"text/plain, image/*\" } in app.drip, and use an Application class implementing Home (see docs/native.md)",
+        ],
     },
     Spec {
         name: "sockets",

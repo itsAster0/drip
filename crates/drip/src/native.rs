@@ -17,7 +17,7 @@ use drip_compiler::tree::FnKind;
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
 use drip_compiler::{Built, Error, show_place};
 use drip_release::Manifest;
-pub use each::{not_there, xml};
+pub use each::{conditional_manifests, not_there, xml};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};

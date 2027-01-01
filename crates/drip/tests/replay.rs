@@ -729,7 +729,10 @@ fn a_shared_file_with_a_random_name_replays_as_its_text() {
     let named = shared.to_str().unwrap();
     let (code, said) = drip(&runs.folder, &["replay", named, "app.drip"]);
     assert_eq!(code, 0, "{said}");
-    assert!(!said.contains("isn't the same") && said.contains("The bug at step"), "{said}");
+    assert!(
+        !said.contains("isn't the same") && said.contains("The bug at step"),
+        "{said}"
+    );
 }
 
 #[test]

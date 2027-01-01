@@ -2,6 +2,46 @@
 
 Drip comes with a set of plugins for common needs (web requests, JSON, tables, background jobs, notifications, links, downloads, sharing, forms, editing, switches, counts, and more). They live in one place in the repository ([`plugins/`](../plugins)) and are built into the `drip` binary so `drip plugin` works completely offline and always matches this `drip`.
 
+## Shipped plugins
+
+| Plugin | Does |
+|---|---|
+| `apps` | Open a browser, mail draft, dialer or map |
+| `audio` | One player for longer sound that goes on when the app is left |
+| `background` | Scheduled and timed jobs that run while the app is closed |
+| `battery` | Battery level, charging and power saving |
+| `camera` | Live camera preview, QR/barcode scanning, torch and photos |
+| `clipboard` | Copy text and paste it on a tap |
+| `counts` | Counts phones, starts, bugs, crashes and undone releases |
+| `design` | Ready-made pages, sections, rows and Calm theme |
+| `downloads` | Background file downloads that survive restarts |
+| `edit` | Edit a draft copy of a record and detect clashes |
+| `feel` | Touch feedback for a choice, a success or an error |
+| `flow` | Limit calls, try them again, and spare a broken server |
+| `form` | Generated forms with validation and saved drafts |
+| `frames` | Measure frame timings and late frames on the phone |
+| `html` | Parse HTML pages, tables and form fields in pure Drip |
+| `http` | HTTPS requests, cookies, forms, uploads and redirects |
+| `json` | Decode and encode JSON for any Drip type |
+| `lines` | Server-sent event streams over HTTPS (uses http_android) |
+| `links` | Typed deep links to screens with account scoping |
+| `network` | Internet access and whether it may cost money |
+| `notices` | Notifications with channels, buttons and lock-screen privacy |
+| `os` | Android itself from Drip, as far as the app allows it |
+| `outbox` | Reliable calls queued in saved state and sent by a job |
+| `pick` | Choose photos or a file with the system picker |
+| `pictures` | Cached remote images over HTTPS (uses http_android) |
+| `place` | Coarse phone location and town name |
+| `sensors` | Foreground light, proximity, pressure, motion and step sensors |
+| `share` | Share text and files with other apps, and receive what they share |
+| `sockets` | Bidirectional text web sockets over TLS (wss://) |
+| `sounds` | Short sound cues bundled with the app |
+| `switches` | Remote feature switches changed without a release |
+| `table` | SQLite tables for large record lists, with test stand-in |
+| `unlock` | Ask Android to confirm the screen lock or a biometric |
+| `web` | Websites in the app, with their look, scripts, cookies and messages |
+| `widgets` | Widgets on the home screen, drawn from ordinary views |
+
 ## Commands
 
 ```sh

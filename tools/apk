@@ -45,7 +45,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts drawing effects_demo capture_demo shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks browse site awake small nets fills text_ui drags touches double_taps rest_parts pager_scroll cut_header slip_first carry_drop draw_strokes meetings sizes"
+  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts drawing effects_demo capture_demo shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks browse site awake small sharing/sharing nets fills text_ui drags touches double_taps rest_parts pager_scroll cut_header slip_first carry_drop draw_strokes meetings sizes"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/sounds* plugins/audio* plugins/sensors* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/place* plugins/sockets* plugins/unlock* plugins/camera plugins/os plugins/web.drip plugins/webkit.drip $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
@@ -70,6 +70,9 @@ if [ "$kind" != release ]; then
   cp -r android/demo/display_size out/apps
   mkdir -p out/apps/display_size/plugins
   cp -r $given/http.drip $given/captcha.drip android/demo/plugins/stand_in out/apps/display_size/plugins
+  cp -r android/demo/sharing out/apps
+  mkdir -p out/apps/sharing/plugins
+  cp -r plugins/share.drip plugins/share_android out/apps/sharing/plugins
   cp -r crates/drip/tests/native/plugins/all.drip crates/drip/tests/native/plugins/all_kotlin out/apps/plugins
 fi
 cargo build --quiet -p drip
@@ -96,6 +99,7 @@ if [ "$kind" != release ]; then
   for plugin in out/apps/plugins/*; do echo "use $(basename "$plugin" .drip)"; done >> out/updates/app.drip
   # What its files need is on the list by itself. This is for what only a test or another app of the demo names.
   echo 'settings os { allow: "drip.demo.DemoApp, android.no, android.location.LocationListener, android.app, android.content.Intent, android.content.ComponentName, android.content.Context, android.R, android.os.BaseBundle, android.os.PersistableBundle" }' >> out/updates/app.drip
+  echo 'settings share { types: "text/plain, image/*, application/pdf"  bytes: 1 MB }' >> out/updates/app.drip
   # Its widget has to be in the manifest.
   echo "use homes" >> out/updates/app.drip
   # And what it fills in needs a class in the APK.
@@ -107,6 +111,7 @@ if [ "$kind" != release ]; then
   # The server of the tests is on the phone itself, without https. And only this one has plugins that wake an app.
   manifest=out/AndroidManifest.xml
   sed -e '/<\/activity>/r android/demo/web.xml' -e 's/<application /<application android:usesCleartextTraffic="true" android:name=".DemoApp" /' \
+    -e 's#</application>#    <provider android:name="drip.demo.Feed" android:authorities="drip.test.feed" android:exported="true" />\n  </application>#' \
     -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1ACTIVITY_RECOGNITION\2\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2\n\1ACCESS_COARSE_LOCATION\2/' \
     -e 's/^\(.*permission\.\)INTERNET\(" \)\(.*\)$/&\n\1WRITE_EXTERNAL_STORAGE\2android:maxSdkVersion="28" \3/' android/demo/AndroidManifest.xml > $manifest
 fi

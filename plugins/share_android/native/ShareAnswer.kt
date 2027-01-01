@@ -1,5 +1,6 @@
 package plugin.share_android
 
+import android.app.Application
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
@@ -18,10 +19,14 @@ private class TooLarge : Exception()
 
 private fun cleanType(value: String): String? {
     val type = value.trim().lowercase()
-    return type.takeIf { it.length <= 127 && MIME.matches(it) }
+    return type.takeIf { it.length <= 127 && MIME.matches(it) } // fixed: no registered type is longer
 }
 
 class ShareAnswer(private val app: App) : Share {
+    init {
+        (app.context.applicationContext as? Application)?.let(Inbox::watch)
+    }
+
     override fun send(call: Tries<Unit>, words: String, title: String, most: Long) {
         if (words.length > most) return call.fail(Error.Failed("This is too long to share"))
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, words)

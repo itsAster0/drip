@@ -19,7 +19,7 @@ internal class SharedFile(val file: File, val name: String, val type: String)
 /** The cache folder of shared files. Each file has a random name, and its outside name is only for showing. */
 internal object SharedShelf {
     private val folder = "shared"
-    private val DAY = 24L * 60 * 60 * 1000
+    private val DAY = 24L * 60 * 60 * 1000 // fixed: a day
     private val entries = ConcurrentHashMap<String, SharedFile>()
     private val lock = Any()
 
@@ -81,14 +81,14 @@ internal fun displayName(value: String?): String {
     val text = value.orEmpty()
     val out = StringBuilder()
     var i = 0
-    while (i < text.length && out.length < 120) {
+    while (i < text.length && out.length < 120) { // fixed: longest name to show
         val point = text.codePointAt(i)
         i += Character.charCount(point)
         if (point == '/'.code || point == '\\'.code || Character.isISOControl(point) ||
             point in 0xd800..0xdfff || point == 0x061c || point in 0x200e..0x200f ||
             point in 0x202a..0x202e || point in 0x2066..0x2069
         ) continue
-        if (out.length + Character.charCount(point) > 120) break
+        if (out.length + Character.charCount(point) > 120) break // fixed: longest name to show
         out.appendCodePoint(point)
     }
     val name = out.toString()

@@ -339,6 +339,7 @@ Android starts a service or a receiver by its name in the manifest, also when th
 - `drip release` stops when the finished manifest lacks something of a plugin that the app uses, and names it.
 - It counts as native code, so a change of it needs the store.
 - A plugin that does its work in Drip can have one too, as `network` does for its permission.
+- **A part that stands only when the app sets a setting** is `native/AndroidManifest.<setting>.xml`. It is merged only when that text setting isn't empty (or a bool is true, or a number isn't zero). `${setting}` and `${<other setting>}` are XML-escaped values, and lines between `<!-- each: <setting> -->` and `<!-- end -->` repeat once for each comma-separated value, with `${item}` for each. `share_android` puts its `Receive` activity in the manifest only when the app sets `settings share { types: ".." }`.
 - **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
   What Drip itself needs is in [android/keep.pro](../android/keep.pro): what Rust calls, and the fragment for `call.launch`, which Android restores by
   its name after an update. Give R8 that file too. The `android/build` of an app from `drip new` does all of this, and `android/keep.pro` in the app is for its own rules.

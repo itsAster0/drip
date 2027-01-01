@@ -2,6 +2,7 @@
 
 use super::*;
 use drip_compiler::native::{Made, made_with};
+use drip_compiler::settings::{Literal, PluginSetting};
 
 /// The folder of a plugin with these, and in it one for each word, such as `widgets.widget`.
 const EACH: &str = "each";
@@ -34,6 +35,28 @@ pub fn not_there(
     Ok(all)
 }
 
+/// The manifest parts of a plugin that depend on a setting of the app, rendered for it.
+pub fn conditional_manifests(
+    typed: &App,
+    native: &Path,
+) -> Result<Vec<(PathBuf, Manifest)>, String> {
+    let mut all = vec![];
+    for path in files_if_there(native)? {
+        if path.parent() != Some(native) {
+            continue;
+        }
+        let Some(setting) = manifest_setting(&path) else {
+            continue;
+        };
+        if let Some((path, text)) = manifest_template(typed, native, &path, setting)? {
+            let wrong = |why: String| format!("{}: {why}", path.display());
+            let manifest = Manifest::read_library(text.as_bytes()).map_err(wrong)?;
+            all.push((path, manifest));
+        }
+    }
+    Ok(all)
+}
+
 /// Whether this file of a plugin is code or text of its own, and none that is written again and again.
 pub fn is_plain(native: &Path, file: &Path) -> bool {
     let first = file
@@ -47,6 +70,17 @@ pub fn each(typed: &App, folders: &BTreeMap<usize, PathBuf>) -> Result<Each, Str
     let mut all = Each::default();
     let words = made_with(typed);
     for native in folders.values() {
+        for path in files_if_there(native)? {
+            if path.parent() != Some(native) {
+                continue;
+            }
+            let Some(setting) = manifest_setting(&path) else {
+                continue;
+            };
+            if let Some((path, text)) = manifest_template(typed, native, &path, setting)? {
+                all.manifests.push((path, text));
+            }
+        }
         for path in files_if_there(&native.join(RES))? {
             let inside = path.strip_prefix(native).unwrap_or(&path).to_path_buf();
             let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -125,6 +159,143 @@ impl Each {
             false => fs::write(&list, wrote).map_err(|error| wrong(&list, error)),
         }
     }
+}
+
+/// `AndroidManifest.types.xml` is a manifest part that stands in the app only when its setting `types` isn't empty.
+fn manifest_setting(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let setting = name
+        .strip_prefix("AndroidManifest.")?
+        .strip_suffix(".xml")?;
+    (!setting.is_empty() && !setting.contains('.')).then_some(setting)
+}
+
+fn plugin_name(folder: &Path) -> String {
+    let name = folder
+        .parent()
+        .and_then(|it| it.file_name())
+        .and_then(|it| it.to_str())
+        .unwrap_or("");
+    name.strip_suffix("_android").unwrap_or(name).to_string()
+}
+
+fn setting_text(setting: &PluginSetting) -> Result<String, String> {
+    match &setting.value {
+        Literal::Text(text) => Ok(text.clone()),
+        Literal::Bool(value) => Ok(value.to_string()),
+        Literal::Number(number) => Ok(number.to_string()),
+        Literal::Case(_) => Err(format!(
+            "the manifest template uses `${}`, which is an enum; write it as text, a number or a bool",
+            setting.name
+        )),
+    }
+}
+
+fn manifest_template(
+    typed: &App,
+    native: &Path,
+    path: &Path,
+    name: &str,
+) -> Result<Option<(PathBuf, String)>, String> {
+    let wrong = |why: String| format!("{}: {why}", path.display());
+    let owner = plugin_name(native);
+    let folder = native
+        .parent()
+        .and_then(|it| it.file_name())
+        .and_then(|it| it.to_str())
+        .unwrap_or("");
+    let own = typed.plugin_settings.iter().filter(|it| {
+        let of = &typed.files[it.file].name;
+        of == &owner || of == folder
+    });
+    let own: Vec<&PluginSetting> = own.collect();
+    let setting = own
+        .iter()
+        .find(|it| it.name == name)
+        .copied()
+        .ok_or_else(|| wrong(format!("the plugin has no setting `{name}`")))?;
+    match &setting.value {
+        Literal::Text(text) if text.trim().is_empty() => return Ok(None),
+        Literal::Bool(false) | Literal::Number(0) => return Ok(None),
+        _ => {}
+    }
+    let mut values = BTreeMap::new();
+    for one in &own {
+        values.insert(one.name.clone(), setting_text(one).map_err(&wrong)?);
+    }
+    let raw = fs::read_to_string(path).map_err(|error| wrong(error.to_string()))?;
+    let items: Vec<String> = match &setting.value {
+        Literal::Text(text) => text
+            .split(',')
+            .map(str::trim)
+            .filter(|it| !it.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => vec![],
+    };
+    let mut out = String::new();
+    let mut lines = raw.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed == format!("<!-- each: {name} -->") {
+            if !matches!(&setting.value, Literal::Text(_)) {
+                return Err(wrong("a list repeats only in a text setting".into()));
+            }
+            let mut block = vec![];
+            let mut closed = false;
+            for inner in lines.by_ref() {
+                if inner.trim() == "<!-- end -->" {
+                    closed = true;
+                    break;
+                }
+                block.push(inner);
+            }
+            if !closed {
+                return Err(wrong("`<!-- each .. -->` has no `<!-- end -->`".into()));
+            }
+            for item in &items {
+                for inner in &block {
+                    out += &substitute(inner, &values, Some(item)).map_err(&wrong)?;
+                    out.push('\n');
+                }
+            }
+            continue;
+        }
+        if trimmed == "<!-- end -->" {
+            return Err(wrong("`<!-- end -->` without `<!-- each .. -->`".into()));
+        }
+        out += &substitute(line, &values, None).map_err(&wrong)?;
+        out.push('\n');
+    }
+    Ok(Some((path.to_path_buf(), out)))
+}
+
+/// Replaces `${setting}` with its XML-escaped value, and `${item}` inside an `each` block.
+fn substitute(
+    line: &str,
+    values: &BTreeMap<String, String>,
+    item: Option<&str>,
+) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some((before, after)) = rest.split_once("${") {
+        out += before;
+        let Some((name, after)) = after.split_once('}') else {
+            return Err("a `${` has no `}`".into());
+        };
+        if name == "item" {
+            let item =
+                item.ok_or_else(|| "`${item}` stands outside `<!-- each .. -->`".to_string())?;
+            out += &xml(item);
+        } else if let Some(value) = values.get(name) {
+            out += &xml(value);
+        } else {
+            return Err(format!("the plugin has no setting `{name}`"));
+        }
+        rest = after;
+    }
+    out += rest;
+    Ok(out)
 }
 
 fn files_if_there(folder: &Path) -> Result<Vec<PathBuf>, String> {

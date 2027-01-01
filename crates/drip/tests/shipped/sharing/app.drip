@@ -1,14 +1,24 @@
-// Share text and files with another app, for tests of `plugins/share.drip`.
+// Share text and files with other apps, and receive what they share, for tests of `plugins/share.drip`.
 
 use share
 
 state said = ""
 state problem = ""
+state got = ""
+
+on Share.received { it =>
+  var files: [text] = []
+  for file in it.files { files.push("{file.name} {file.mime} {file.size}") }
+  let why = if it.problem == nil { "ok" } else { "problem" }
+  got = "{it.text}|{files.join(", ")}|{why}"
+}
 
 screen Home() {
   column {
     text("said {said}")
     text("problem {problem}")
+    text("got {got}")
+    if let picture = first_picture { image(picture, about: "Shared picture") }
     button("Text") {
       Share.send("Hello") else err { problem = err.message  return }
       said = "text"
@@ -26,6 +36,12 @@ screen Home() {
       said = "image"
     }
   }
+}
+
+state first_picture: private Image? = nil
+
+on Share.received { it =>
+  if it.problem == nil && it.files.len > 0 { first_picture = it.files[0].image }
 }
 
 fn main() { open(Home()) }
@@ -46,4 +62,23 @@ test "a no from the phone shows its message" {
   open(Home())
   press("File")
   check(shows("problem It isn't allowed"))
+}
+
+test "a share from another app comes to the script, and a problem too" {
+  open(Home())
+  happen(
+    Share.received,
+    share.Received {
+      text: "https://in.example"
+      files: [share.ReceivedFile {
+        name: "notes.pdf",
+        mime: "application/pdf",
+        size: 3,
+        image: picture("photo.png")
+      }]
+    }
+  )
+  check(shows("got https://in.example|notes.pdf application/pdf 3|ok"))
+  happen(Share.received, share.Received { text: "late", problem: .Full })
+  check(shows("got late||problem"))
 }

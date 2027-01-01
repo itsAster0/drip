@@ -1,10 +1,28 @@
-// Gives a text or a file to another app that the user picks. `share_android` builds the chooser and the provider.
+// Gives a text or a file to another app that the user picks, and takes what another app shares. `share_android` builds the chooser,
+// the provider and the activity that receives.
 
 pub settings {
   /// The longest text. Android itself can't take more than about a million bytes from one app to another.
   most: int = 100000 from 1 to 400000
   /// The largest file that is shared, in bytes.
   bytes: size = 20 MB from 1 KB to 512 MB
+  /// Types this app takes from Android's Share menu, comma separated, such as "text/plain, image/*". Empty takes none.
+  types: text = "" from 0 to 4000
+}
+
+/// A file that another app shared with this app. Same shape as `pick.Chosen`.
+pub type ReceivedFile {
+  name: text
+  mime: text
+  size: int
+  image: private Image
+}
+
+/// What another app shared with this app. A link is `text`; a broken or too large file leaves `problem`.
+pub type Received {
+  text: text = ""
+  files: [ReceivedFile] = []
+  problem: Error? = nil
 }
 
 pub effect Share {
@@ -23,6 +41,9 @@ pub effect Share {
     title: text = "",
     most: int = settings.bytes
   ) -> nil!
+  /// Somebody shared something with this app. The app may be closed; it opens and hears it once. Only the types in `settings.types`
+  /// come; with none, no activity stands in the manifest and nothing comes.
+  on received: Received
 }
 
 test answer Share {
