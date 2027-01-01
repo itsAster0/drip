@@ -42,10 +42,7 @@ impl Part {
         let names: Vec<String> = switches.values.keys().cloned().collect();
         for name in names {
             let mut tries = 0;
-            loop {
-                let Some(action) = switches.due(&name, now) else {
-                    break;
-                };
+            while let Some(action) = switches.due(&name, now) {
                 let outcome = change(
                     &log,
                     &Declarations::default(),
@@ -85,4 +82,3 @@ impl Part {
         Ok(())
     }
 }
-

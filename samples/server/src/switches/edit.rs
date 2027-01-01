@@ -8,9 +8,7 @@ use drip_server_core::{
 };
 
 use super::json::{self, Json};
-use super::{
-    Action, Declarations, Part, Problem, Switches, change, data, kind, read, shown,
-};
+use super::{Action, Declarations, Part, Problem, Switches, change, data, kind, read, shown};
 
 pub(super) fn get(part: &Part, caller: Option<&Context<'_>>, app: &str) -> Response {
     let Some(caller) = caller else {
@@ -59,10 +57,7 @@ fn entry(declarations: &Declarations, switches: &Switches, name: &str) -> Json {
         .flat_map(|(number, fields)| {
             fields.get(name).into_iter().flatten().map(move |export| {
                 let cases = match &export.value {
-                    Constant::Choice { cases, .. } => cases
-                        .iter()
-                        .map(|case| json::text(case))
-                        .collect(),
+                    Constant::Choice { cases, .. } => cases.iter().map(json::text).collect(),
                     _ => vec![],
                 };
                 object([
@@ -79,9 +74,7 @@ fn entry(declarations: &Declarations, switches: &Switches, name: &str) -> Json {
     let (kind_text, default, cases, timing, warning) = match latest {
         Ok(export) => {
             let cases = match &export.value {
-                Constant::Choice { cases, .. } => {
-                    cases.iter().map(|case| json::text(case)).collect()
-                }
+                Constant::Choice { cases, .. } => cases.iter().map(json::text).collect(),
                 _ => vec![],
             };
             (
@@ -133,10 +126,7 @@ fn plan_json(value: &data::Value) -> Json {
             plan.hours
                 .map_or(Json::Null, |hours| json::text(hours.to_string())),
         ),
-        (
-            "at".into(),
-            plan.at.map_or(Json::Null, json::number),
-        ),
+        ("at".into(), plan.at.map_or(Json::Null, json::number)),
         ("since".into(), json::number(value.since)),
     ])
 }
@@ -235,10 +225,7 @@ fn parse_asked(body: &[u8]) -> Result<Asked, String> {
         Some(text) if text.is_empty() => "switch change".into(),
         Some(text) => text,
     };
-    if reason.len() > 240
-        || reason.trim() != reason
-        || reason.chars().any(char::is_control)
-    {
+    if reason.len() > 240 || reason.trim() != reason || reason.chars().any(char::is_control) {
         return Err("reason is at most 240 bytes without control characters".into());
     }
     if action != "set" {
@@ -305,12 +292,7 @@ fn from_declarations(why: Trouble) -> Problem {
     }
 }
 
-pub(super) fn post(
-    part: &Part,
-    caller: Option<&Context<'_>>,
-    app: &str,
-    body: &[u8],
-) -> Response {
+pub(super) fn post(part: &Part, caller: Option<&Context<'_>>, app: &str, body: &[u8]) -> Response {
     let Some(caller) = caller else {
         return error(401, "This needs a login");
     };
@@ -358,11 +340,7 @@ pub(super) fn post(
             };
             (declarations, action, asked.reason.clone())
         }
-        "stop" => (
-            Declarations::default(),
-            Action::Stop,
-            asked.reason.clone(),
-        ),
+        "stop" => (Declarations::default(), Action::Stop, asked.reason.clone()),
         _ => (
             Declarations::default(),
             Action::Cancel,
@@ -491,7 +469,7 @@ fn parse_value(default: &Constant, value: &Json) -> Result<Constant, String> {
                     closest(text, ["on", "off"].into_iter())
                 ));
             }
-            _ => return Err(wrong().into()),
+            _ => return Err(wrong()),
         },
         Constant::Int(_) => match value {
             Json::Number(raw) => Constant::Int(raw.parse().map_err(|_| wrong())?),
@@ -551,7 +529,10 @@ fn parse_moment(text: &str) -> Result<u64, String> {
             "`{text}` isn't a date and time. Write it as `2026-12-28 09:00` or `2026-12-28 09:00 +05:30`"
         )
     };
-    let (date_time, explicit) = if let Some(rest) = trimmed.strip_suffix('Z').or_else(|| trimmed.strip_suffix('z')) {
+    let (date_time, explicit) = if let Some(rest) = trimmed
+        .strip_suffix('Z')
+        .or_else(|| trimmed.strip_suffix('z'))
+    {
         (rest.trim_end(), Some(0))
     } else if let Some((head, tail)) = trimmed.rsplit_once(' ')
         && looks_like_offset(tail)
@@ -638,7 +619,13 @@ mod tests {
             parse_moment("2026-12-28 09:00 +05:30").unwrap(),
             1_798_448_400 - 5 * 3600 - 30 * 60
         );
-        for bad in ["", "2026-12-28", "2026-12-28 9:00", "2026-02-30 09:00", "2026-12-28 09:00 x"] {
+        for bad in [
+            "",
+            "2026-12-28",
+            "2026-12-28 9:00",
+            "2026-02-30 09:00",
+            "2026-12-28 09:00 x",
+        ] {
             assert!(parse_moment(bad).is_err(), "{bad}");
         }
     }

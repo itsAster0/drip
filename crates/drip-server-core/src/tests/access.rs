@@ -118,7 +118,6 @@ fn local_callers_need_the_right_app_channel_and_action() {
     assert_eq!(apps, [APP]);
 }
 
-
 #[test]
 fn a_part_can_ask_who_acts_and_whether_a_right_covers_all_channels() {
     let temp = Temp::new("allows");
@@ -138,7 +137,12 @@ fn a_part_can_ask_who_acts_and_whether_a_right_covers_all_channels() {
     assert!(!narrow.allows("in.other", Action::State, false));
     let none = core.context("Cy", &[APP], &[], &[Action::State]).unwrap();
     assert!(!none.allows(APP, Action::State, false));
-    assert!(!core.context("bad app", &[APP], &["*"], ACTIONS).unwrap().allows("bad app", Action::State, true));
+    assert!(
+        !core
+            .context("bad app", &[APP], &["*"], ACTIONS)
+            .unwrap()
+            .allows("bad app", Action::State, true)
+    );
 }
 
 #[test]

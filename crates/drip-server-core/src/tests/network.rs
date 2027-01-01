@@ -1079,7 +1079,6 @@ fn routes_cannot_frame_a_response_or_split_a_header() {
     assert!(good.head.contains("Cache-Control: no-store"));
 }
 
-
 #[test]
 fn a_part_says_something_changed_without_changing_seen_and_another_server_hears_it() {
     let temp = Temp::new("live-notice");

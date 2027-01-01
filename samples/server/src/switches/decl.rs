@@ -24,7 +24,7 @@ impl Declarations {
             _ => return Err(Trouble::Damaged("The app state isn't here".into())),
         };
         let mut papers: BTreeMap<Name, bool> = BTreeMap::new();
-        for (_, (_, slip)) in &state.slips {
+        for (_, slip) in state.slips.values() {
             let air: BTreeMap<Name, Name> = slip
                 .lists
                 .iter()
@@ -71,12 +71,10 @@ impl Declarations {
                 let paper = match listed.went {
                     Went::Air(signed) => signed,
                     Went::Inside | Went::Past => {
-                        if let Some(signed) =
-                            slip.lists.iter().find_map(|other| match other.went {
-                                Went::Air(signed) if other.list == listed.list => Some(signed),
-                                _ => None,
-                            })
-                        {
+                        if let Some(signed) = slip.lists.iter().find_map(|other| match other.went {
+                            Went::Air(signed) if other.list == listed.list => Some(signed),
+                            _ => None,
+                        }) {
                             signed
                         } else {
                             listed.list
@@ -98,7 +96,11 @@ impl Declarations {
                 let list = List::decode(plain).map_err(|why| {
                     Trouble::Damaged(format!("A list of {app} can't be read: {why}"))
                 })?;
-                for item in list.exports.into_iter().filter(|it| it.plugin == "switches") {
+                for item in list
+                    .exports
+                    .into_iter()
+                    .filter(|it| it.plugin == "switches")
+                {
                     let items = fields.entry(item.name.clone()).or_default();
                     if !items.contains(&item) {
                         items.push(item);

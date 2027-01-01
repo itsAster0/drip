@@ -461,7 +461,7 @@ Add `--yes` to confirm from a script and `--json` for structured output.
 The log includes the distinct sets of switch declarations in the checked lists of each release, so a restart needs no extra reads to replay changes.
 Before logging a change the server reserves the larger of the active and waiting entries for each name. That keeps every [public file](switches.md#bytes)
 within 128 entries and 64 KiB, even when several timers fire after an outage. A good empty file clears old overrides.
-The name `switches` is reserved because a folder cannot hold both a channel directory and the public file at the same path.
+The name `switches` is reserved.
 
 ## The dashboard
 

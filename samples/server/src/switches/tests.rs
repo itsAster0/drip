@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use drip_code::exports::{Constant, Export};
 use drip_engine::release::{Name, decode_next, sha256};
-use drip_server_core::{Action as CoreAction, Core, Delivery, Folder, Part, Rollout, Store};
 use drip_release::{Keys, Listed, Slip, Went};
+use drip_server_core::{Action as CoreAction, Core, Delivery, Folder, Part, Rollout, Store};
 
+use super::Part as SwitchesPart;
 use crate::switches::data::{LIMIT, MAX_FIELDS, Switches as SwitchState, valid_file};
 use crate::switches::decl::Declarations;
 use crate::switches::json::Json;
-use super::Part as SwitchesPart;
 
 const APP: &str = "in.example";
 const NOW: u64 = 1_800_000_000;
@@ -20,7 +20,8 @@ const NOW: u64 = 1_800_000_000;
 struct Temp(PathBuf);
 impl Temp {
     fn new(name: &str) -> Self {
-        let home = std::env::temp_dir().join(format!("switches-{name}-{}", crate::random().unwrap()));
+        let home =
+            std::env::temp_dir().join(format!("switches-{name}-{}", crate::random().unwrap()));
         std::fs::create_dir(&home).unwrap();
         Self(home)
     }
@@ -142,6 +143,7 @@ fn publish_build(
     (done.seen, sha256(&signed))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish_air(
     core: &Arc<Core>,
     keys: &Keys,
@@ -197,7 +199,16 @@ fn publish_air(
     (done.seen, sha256(&signed))
 }
 
-fn setup_with_core(temp: &Temp) -> (crate::Setup, Arc<Core>, Keys, drip_server_core::Key, u64, Name) {
+fn setup_with_core(
+    temp: &Temp,
+) -> (
+    crate::Setup,
+    Arc<Core>,
+    Keys,
+    drip_server_core::Key,
+    u64,
+    Name,
+) {
     let home = temp.0.join("home");
     crate::new(&home).unwrap();
     let mut settings = crate::Settings::read(&home).unwrap();
@@ -239,8 +250,14 @@ fn declarations_come_from_signed_lists_and_only_the_newest_names_a_value() {
     let temp = Temp::new("decl");
     let (setup, core, keys, key, seen, slip) = setup_with_core(&temp);
     let found = Declarations::load(&core, APP).unwrap();
-    assert_eq!(found.names().into_iter().collect::<Vec<_>>(), ["new_list", "order"]);
-    assert_eq!(found.latest("new_list").unwrap().value, Constant::Bool(false));
+    assert_eq!(
+        found.names().into_iter().collect::<Vec<_>>(),
+        ["new_list", "order"]
+    );
+    assert_eq!(
+        found.latest("new_list").unwrap().value,
+        Constant::Bool(false)
+    );
     assert_eq!(found.latest("order").unwrap().maker, "of");
 
     let log = log(&setup, APP).unwrap();
@@ -280,15 +297,20 @@ fn declarations_come_from_signed_lists_and_only_the_newest_names_a_value() {
         vec![export("new_list", Constant::Bool(false))],
     );
     let found = Declarations::load(&core, APP).unwrap();
-    assert_eq!(found.latest("order").unwrap_err(), "The newest release has no switch `order`");
-    assert!(switches
-        .apply(
-            &found,
-            "order",
-            &Action::Set(Constant::Text("x".into()), order.clone()),
-            NOW
-        )
-        .is_err());
+    assert_eq!(
+        found.latest("order").unwrap_err(),
+        "The newest release has no switch `order`"
+    );
+    assert!(
+        switches
+            .apply(
+                &found,
+                "order",
+                &Action::Set(Constant::Text("x".into()), order.clone()),
+                NOW
+            )
+            .is_err()
+    );
     // An old name can still be taken away.
     switches.apply(&found, "order", &Action::Stop, NOW).unwrap();
     assert!(!switches.values.contains_key("order"));
@@ -381,10 +403,7 @@ fn stored_text_has_a_version_and_is_read_strictly() {
         ("flag", Constant::Bool(true)),
         ("whole", Constant::Int(-7)),
         ("number", Constant::Num(1.25f64.to_bits())),
-        (
-            "words",
-            Constant::Text("hello world; 100% 港".into()),
-        ),
+        ("words", Constant::Text("hello world; 100% 港".into())),
         (
             "choice",
             Constant::Choice {
@@ -395,7 +414,12 @@ fn stored_text_has_a_version_and_is_read_strictly() {
         ),
     ] {
         switches
-            .apply(&decl, name, &Action::Set(value, Rollout::decode("100").unwrap()), NOW)
+            .apply(
+                &decl,
+                name,
+                &Action::Set(value, Rollout::decode("100").unwrap()),
+                NOW,
+            )
             .unwrap();
     }
     let text = switches.encode();
@@ -405,11 +429,23 @@ fn stored_text_has_a_version_and_is_read_strictly() {
     assert_eq!(back.values.len(), switches.values.len());
     for (name, setting) in &switches.values {
         let other = &back.values[name];
-        assert_eq!(other.live.as_ref().unwrap().value, setting.live.as_ref().unwrap().value);
-        assert_eq!(other.live.as_ref().unwrap().plan, setting.live.as_ref().unwrap().plan);
+        assert_eq!(
+            other.live.as_ref().unwrap().value,
+            setting.live.as_ref().unwrap().value
+        );
+        assert_eq!(
+            other.live.as_ref().unwrap().plan,
+            setting.live.as_ref().unwrap().plan
+        );
     }
-    assert_eq!(SwitchState::decode("").unwrap_err(), "The switches value has no version at its start");
-    assert_eq!(SwitchState::decode("drip swaps 1\n").unwrap_err(), "The switches value has no version at its start");
+    assert_eq!(
+        SwitchState::decode("").unwrap_err(),
+        "The switches value has no version at its start"
+    );
+    assert_eq!(
+        SwitchState::decode("drip swaps 1\n").unwrap_err(),
+        "The switches value has no version at its start"
+    );
     for cut in 0..text.len() {
         let Some(prefix) = text.get(..cut) else {
             continue;
@@ -446,7 +482,10 @@ fn stored_text_has_a_version_and_is_read_strictly() {
 fn limits_come_from_the_newest_list_and_keep_room_for_what_waits() {
     let mut fields = BTreeMap::new();
     for i in 0..129 {
-        fields.insert(format!("a{i:03}"), vec![export(&format!("a{i:03}"), Constant::Text(String::new()))]);
+        fields.insert(
+            format!("a{i:03}"),
+            vec![export(&format!("a{i:03}"), Constant::Text(String::new()))],
+        );
     }
     let decl = Declarations {
         releases: BTreeMap::from([(1, fields)]),
@@ -469,7 +508,11 @@ fn limits_come_from_the_newest_list_and_keep_room_for_what_waits() {
     assert!(put(&mut switches, 63, left + 1, false).is_err());
     assert_eq!(switches, before);
     put(&mut switches, 63, left, false).unwrap();
-    assert!(switches.encode().len() <= LIMIT, "{}", switches.encode().len());
+    assert!(
+        switches.encode().len() <= LIMIT,
+        "{}",
+        switches.encode().len()
+    );
     assert!(SwitchState::decode(&switches.encode()).is_ok());
     for i in 0..128 {
         put(&mut switches, i, 0, false).unwrap();
@@ -486,7 +529,14 @@ fn the_public_file_has_the_documented_bytes_and_refuses_cuts() {
         export("whole", Constant::Int(0)),
         export("number", Constant::Num(1.0f64.to_bits())),
         export("words", Constant::Text(String::new())),
-        export("choice", Constant::Choice { ty: "main.Order".into(), case: "Recent".into(), cases: vec!["Nearest".into(), "Recent".into()] }),
+        export(
+            "choice",
+            Constant::Choice {
+                ty: "main.Order".into(),
+                case: "Recent".into(),
+                cases: vec!["Nearest".into(), "Recent".into()],
+            },
+        ),
         export("new_list", Constant::Bool(false)),
     ] {
         fields.insert(item.name.clone(), vec![item]);
@@ -545,17 +595,16 @@ fn the_public_file_has_the_documented_bytes_and_refuses_cuts() {
     assert!(rest.is_empty());
 
     let mut only = SwitchState::default();
-    only
-        .apply(
-            &decl,
-            "new_list",
-            &Action::Set(
-                Constant::Bool(true),
-                Rollout::decode("10 | for android 12..").unwrap(),
-            ),
-            NOW,
-        )
-        .unwrap();
+    only.apply(
+        &decl,
+        "new_list",
+        &Action::Set(
+            Constant::Bool(true),
+            Rollout::decode("10 | for android 12..").unwrap(),
+        ),
+        NOW,
+    )
+    .unwrap();
     assert_eq!(
         only.file(),
         b"DSW1\x01\0\x08new_list\x0a\x0c\0android 12..\x01\x01\0\x01"
@@ -569,7 +618,10 @@ fn a_stale_change_wins_once_and_damage_is_never_guessed() {
     let found = Declarations {
         releases: BTreeMap::from([(
             1,
-            BTreeMap::from([("new_list".into(), vec![export("new_list", Constant::Bool(false))])]),
+            BTreeMap::from([(
+                "new_list".into(),
+                vec![export("new_list", Constant::Bool(false))],
+            )]),
         )]),
     };
     let log = log(&setup, APP).unwrap();
@@ -615,9 +667,7 @@ fn a_stale_change_wins_once_and_damage_is_never_guessed() {
     .unwrap_err();
     assert_eq!(bad.status(), 422);
     let damaged = setup.own("switches").unwrap();
-    damaged
-        .replace("values/in.example/app/2", b"cut")
-        .unwrap();
+    damaged.replace("values/in.example/app/2", b"cut").unwrap();
     assert_eq!(
         change(
             &log,
@@ -635,13 +685,7 @@ fn a_stale_change_wins_once_and_damage_is_never_guessed() {
     );
 }
 
-
-
-fn http_binary(
-    address: std::net::SocketAddr,
-    method_path: &str,
-    token: &str,
-) -> (u16, Vec<u8>) {
+fn http_binary(address: std::net::SocketAddr, method_path: &str, token: &str) -> (u16, Vec<u8>) {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(address).unwrap();
     let mut head = format!("{method_path} HTTP/1.1\r\nHost: x\r\n");
@@ -766,7 +810,17 @@ fn phones_hear_an_empty_answer_and_every_kind_without_a_login() {
     let found = Declarations::load(&core, APP).unwrap();
     let switches_log = log(&setup, APP).unwrap();
     let change = |seen, field, action| {
-        change(&switches_log, &found, field, seen, action, "Ann", "test", NOW).unwrap()
+        change(
+            &switches_log,
+            &found,
+            field,
+            seen,
+            action,
+            "Ann",
+            "test",
+            NOW,
+        )
+        .unwrap()
     };
     change(
         0,
@@ -800,10 +854,7 @@ fn phones_hear_an_empty_answer_and_every_kind_without_a_login() {
     change(
         1,
         "new_list",
-        Action::Set(
-            Constant::Bool(false),
-            Rollout::decode("100").unwrap(),
-        ),
+        Action::Set(Constant::Bool(false), Rollout::decode("100").unwrap()),
     );
     let (status, body) = get("/ext/switches/in.example");
     assert_eq!(status, 200);
@@ -824,22 +875,18 @@ fn phones_hear_an_empty_answer_and_every_kind_without_a_login() {
     let temp2 = Temp::new("public-damage");
     let (setup2, _core2, _keys2, _key2, _seen2, _slip2) = setup_with_core(&temp2);
     let switches_log = log(&setup2, APP).unwrap();
-    switches_log.change(0, "Ann", "bad", "drip switches 9\n").unwrap();
+    switches_log
+        .change(0, "Ann", "bad", "drip switches 9\n")
+        .unwrap();
     let running = setup2
         .build(&[crate::switches as crate::Part])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
-    let (status, _) = http_binary(
-        running.address,
-        "GET /ext/switches/in.example",
-        "",
-    );
+    let (status, _) = http_binary(running.address, "GET /ext/switches/in.example", "");
     assert_eq!(status, 503);
     running.stop();
 }
-
-
 
 #[test]
 fn conflicting_newest_declarations_refuse_writes_and_show_every_release() {
@@ -953,21 +1000,21 @@ fn edit_needs_a_login_its_whole_app_rights_and_unknown_apps_are_missing() {
     let narrow = crate::logins::make_login(
         &home,
         "cy",
-        &["--app", APP, "--channel", "main", "--may", "state,share,stop"],
+        &[
+            "--app",
+            APP,
+            "--channel",
+            "main",
+            "--may",
+            "state,share,stop",
+        ],
     )
     .unwrap();
-    let no_share = crate::logins::make_login(
-        &home,
-        "ben",
-        &["--app", APP, "--may", "state,stop"],
-    )
-    .unwrap();
-    let other = crate::logins::make_login(
-        &home,
-        "dip",
-        &["--app", "in.other", "--may", "state,share"],
-    )
-    .unwrap();
+    let no_share =
+        crate::logins::make_login(&home, "ben", &["--app", APP, "--may", "state,stop"]).unwrap();
+    let other =
+        crate::logins::make_login(&home, "dip", &["--app", "in.other", "--may", "state,share"])
+            .unwrap();
     let running = setup
         .build(&[crate::logins as crate::Part, crate::switches as crate::Part])
         .unwrap()
@@ -1091,13 +1138,19 @@ fn edit_sets_keeps_rules_and_hours_resets_on_change_and_cancels_or_stops() {
     let waiting = object_at(&items[0], "waiting");
     assert!(matches!(object_at(waiting, "value"), Json::Bool(true)));
     assert!(object_at(waiting, "at").unsigned().unwrap() > NOW);
-    assert_eq!(post(r#"{"seen":4,"name":"new_list","action":"cancel"}"#).0, 200);
+    assert_eq!(
+        post(r#"{"seen":4,"name":"new_list","action":"cancel"}"#).0,
+        200
+    );
     let json = get();
     let Json::Array(items) = object_at(&json, "switches") else {
         unreachable!()
     };
     assert!(matches!(object_at(&items[0], "waiting"), Json::Null));
-    assert_eq!(post(r#"{"seen":5,"name":"new_list","action":"stop"}"#).0, 200);
+    assert_eq!(
+        post(r#"{"seen":5,"name":"new_list","action":"stop"}"#).0,
+        200
+    );
     let json = get();
     let Json::Array(items) = object_at(&json, "switches") else {
         unreachable!()
@@ -1123,9 +1176,18 @@ fn edit_refuses_bad_requests_stale_changes_and_a_race_has_one_winner() {
     let post = |body: &str| request(address, "POST", &edit, &ann, body);
     assert_eq!(post("not json").0, 400);
     assert_eq!(post("{}").0, 400);
-    assert_eq!(post(r#"{"seen":0,"name":"new_list","action":"dance"}"#).0, 400);
-    assert_eq!(post(r#"{"seen":0,"name":"new_list","action":"stop","share":"10"}"#).0, 400);
-    assert_eq!(post(r#"{"seen":0,"name":"new_list","action":"set","value":true,"extra":1}"#).0, 400);
+    assert_eq!(
+        post(r#"{"seen":0,"name":"new_list","action":"dance"}"#).0,
+        400
+    );
+    assert_eq!(
+        post(r#"{"seen":0,"name":"new_list","action":"stop","share":"10"}"#).0,
+        400
+    );
+    assert_eq!(
+        post(r#"{"seen":0,"name":"new_list","action":"set","value":true,"extra":1}"#).0,
+        400
+    );
     let bad = |body: &str| {
         let (status, reply) = post(body);
         if status != 422 {
@@ -1206,10 +1268,22 @@ fn edit_reads_numbers_text_and_enums() {
     let address = running.address;
     let edit = format!("/ext/switches/{APP}/edit");
     let post = |body: &str| request(address, "POST", &edit, &ann, body);
-    assert_eq!(post(r#"{"seen":0,"name":"rows","action":"set","value":-7}"#).0, 200);
-    assert_eq!(post(r#"{"seen":1,"name":"scale","action":"set","value":1.25}"#).0, 200);
-    assert_eq!(post(r#"{"seen":2,"name":"heading","action":"set","value":"Harbour"}"#).0, 200);
-    assert_eq!(post(r#"{"seen":3,"name":"order","action":"set","value":"Nearest"}"#).0, 200);
+    assert_eq!(
+        post(r#"{"seen":0,"name":"rows","action":"set","value":-7}"#).0,
+        200
+    );
+    assert_eq!(
+        post(r#"{"seen":1,"name":"scale","action":"set","value":1.25}"#).0,
+        200
+    );
+    assert_eq!(
+        post(r#"{"seen":2,"name":"heading","action":"set","value":"Harbour"}"#).0,
+        200
+    );
+    assert_eq!(
+        post(r#"{"seen":3,"name":"order","action":"set","value":"Nearest"}"#).0,
+        200
+    );
     let (status, reply) = post(r#"{"seen":4,"name":"order","action":"set","value":"Gone"}"#);
     assert_eq!(status, 422);
     assert!(text_at(&json_switch(&reply), "why").contains("Recent"));
@@ -1219,7 +1293,12 @@ fn edit_reads_numbers_text_and_enums() {
     let Json::Array(items) = object_at(&json, "switches") else {
         unreachable!()
     };
-    let find = |name: &str| items.iter().find(|item| text_at(item, "name") == name).unwrap();
+    let find = |name: &str| {
+        items
+            .iter()
+            .find(|item| text_at(item, "name") == name)
+            .unwrap()
+    };
     let rows = object_at(find("rows"), "value");
     assert_eq!(object_at(rows, "value").unsigned(), None);
     assert_eq!(text_at(rows, "type"), "int");
@@ -1243,7 +1322,6 @@ fn edit_reads_numbers_text_and_enums() {
     running.stop();
 }
 
-
 fn controlled(
     temp: &Temp,
     start: u64,
@@ -1264,10 +1342,9 @@ fn controlled(
     let clock = Arc::new(AtomicU64::new(start));
     let tick = clock.clone();
     let core = Arc::new(
-        Core::open_with_clock(
-            Box::new(Folder::new(&settings.store).unwrap()),
-            move || tick.load(Ordering::SeqCst),
-        )
+        Core::open_with_clock(Box::new(Folder::new(&settings.store).unwrap()), move || {
+            tick.load(Ordering::SeqCst)
+        })
         .unwrap(),
     );
     let (keys, key) = keys(temp);
@@ -1291,10 +1368,7 @@ fn controlled(
     (setup, core, clock, keys, key, seen, slip)
 }
 
-fn second_setup(
-    setup: &crate::Setup,
-    clock: &Arc<AtomicU64>,
-) -> (crate::Setup, Arc<Core>) {
+fn second_setup(setup: &crate::Setup, clock: &Arc<AtomicU64>) -> (crate::Setup, Arc<Core>) {
     let tick = clock.clone();
     let core = Arc::new(
         Core::open_with_clock(
@@ -1315,12 +1389,7 @@ fn job_tick(parts: &[(&SwitchesPart, &Core)], clock: &AtomicU64, time: u64) {
             let barrier = &barrier;
             scope.spawn(move || {
                 let caller = core
-                    .context(
-                        "clock",
-                        &["*"],
-                        &["*"],
-                        &[CoreAction::State],
-                    )
+                    .context("clock", &["*"], &["*"], &[CoreAction::State])
                     .unwrap();
                 barrier.wait();
                 part.advance_due(&caller);
@@ -1397,10 +1466,7 @@ fn a_server_back_after_an_outage_runs_one_step_and_waits_from_now() {
     let part = SwitchesPart::new(&setup).unwrap();
     let declarations = Declarations::load(&core, APP).unwrap();
     let switches_log = super::log(&setup, APP).unwrap();
-    let plan = Rollout::decode(&format!(
-        "10, 50 after 1m | at {friday}"
-    ))
-    .unwrap();
+    let plan = Rollout::decode(&format!("10, 50 after 1m | at {friday}")).unwrap();
     clock.store(friday - 60, Ordering::SeqCst);
     change(
         &switches_log,
@@ -1470,7 +1536,6 @@ fn two_servers_advance_two_due_switches_once_each() {
     assert_eq!(read(&switches_log).unwrap().0, 4);
 }
 
-
 #[test]
 fn a_switch_change_tells_watching_phones_without_moving_the_app_seen() {
     use drip_server_core::{Query, View};
@@ -1531,7 +1596,6 @@ fn a_switch_change_tells_watching_phones_without_moving_the_app_seen() {
     running.stop();
 }
 
-
 #[test]
 fn leaving_out_switches_leaves_the_other_parts_working() {
     let temp = Temp::new("leave-out");
@@ -1544,14 +1608,7 @@ fn leaving_out_switches_leaves_the_other_parts_working() {
         .start("127.0.0.1:0")
         .unwrap();
     assert_eq!(
-        request(
-            running.address,
-            "GET",
-            "/ext/switches/in.example",
-            "",
-            ""
-        )
-        .0,
+        request(running.address, "GET", "/ext/switches/in.example", "", "").0,
         404
     );
     assert_eq!(
@@ -1577,14 +1634,7 @@ fn leaving_out_switches_leaves_the_other_parts_working() {
         .start("127.0.0.1:0")
         .unwrap();
     assert_eq!(
-        request(
-            running.address,
-            "GET",
-            "/ext/switches/in.example",
-            "",
-            ""
-        )
-        .0,
+        request(running.address, "GET", "/ext/switches/in.example", "", "").0,
         200
     );
     assert_eq!(

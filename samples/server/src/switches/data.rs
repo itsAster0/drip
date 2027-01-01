@@ -379,11 +379,7 @@ impl Switches {
             if !waiting && plan.at.is_some() {
                 return Err("A live switch can't have a waiting moment".into());
             }
-            let value = Value {
-                value,
-                plan,
-                since,
-            };
+            let value = Value { value, plan, since };
             let setting = values.entry(field.into()).or_default();
             if waiting {
                 if setting.waiting.replace(value).is_some() {
@@ -520,10 +516,7 @@ fn read_text_value(kind: char, body: &str) -> Result<Constant, String> {
         }
         'e' => {
             let (ty, case) = body.split_once(',').ok_or("A switch choice is damaged")?;
-            if ty.len() > 255
-                || !ty.contains('.')
-                || !ty.split('.').all(identifier)
-                || !name(case)
+            if ty.len() > 255 || !ty.contains('.') || !ty.split('.').all(identifier) || !name(case)
             {
                 return Err("A switch choice is damaged".into());
             }
@@ -537,7 +530,8 @@ fn read_text_value(kind: char, body: &str) -> Result<Constant, String> {
     }
 }
 
-const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$&()*+,-./:<=>?@[]^_`{|}~";
+const DIGITS: &[u8] =
+    b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$&()*+,-./:<=>?@[]^_`";
 
 fn base85(mut n: u64) -> String {
     if n == 0 {
@@ -664,4 +658,3 @@ pub(crate) fn valid_file(bytes: &[u8]) -> bool {
     }
     bytes.len() <= LIMIT && check(bytes).is_some()
 }
-

@@ -39,10 +39,9 @@ pub(crate) enum Problem {
 impl Problem {
     pub(crate) fn message(&self) -> &str {
         match self {
-            Self::Missing(why)
-            | Self::Refused(why)
-            | Self::Stale(why)
-            | Self::Unreadable(why) => why,
+            Self::Missing(why) | Self::Refused(why) | Self::Stale(why) | Self::Unreadable(why) => {
+                why
+            }
         }
     }
 
@@ -147,11 +146,7 @@ impl Part {
         })
     }
 
-    fn answer(
-        &self,
-        request: Request,
-        caller: Option<&Context<'_>>,
-    ) -> Result<Response, Failed> {
+    fn answer(&self, request: Request, caller: Option<&Context<'_>>) -> Result<Response, Failed> {
         let path: Vec<&str> = request.path.iter().map(String::as_str).collect();
         Ok(match path.as_slice() {
             ["ext", "switches", app] => self.public_route(&request, app),
@@ -186,7 +181,12 @@ impl Part {
     }
 
     fn exists(&self, app: &str) -> Result<bool, u16> {
-        if self.known.lock().unwrap_or_else(|it| it.into_inner()).contains(app) {
+        if self
+            .known
+            .lock()
+            .unwrap_or_else(|it| it.into_inner())
+            .contains(app)
+        {
             return Ok(true);
         }
         let reader = self
