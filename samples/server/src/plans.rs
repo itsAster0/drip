@@ -24,39 +24,36 @@ pub(crate) fn advance_due(caller: &Context<'_>) {
         }
     };
     for app in apps {
-        loop {
-            let view = match caller.state(Query::App(&app)) {
-                Ok(view) => view,
-                Err(why) => {
-                    eprintln!("{app}: {why}");
-                    break;
-                }
-            };
-            let View::App {
-                seen, now, state, ..
-            } = view
-            else {
-                break;
-            };
-            let Some(channel) = state
-                .channels
-                .iter()
-                .find(|(_, channel)| {
-                    !channel.expired_at(now)
-                        && (channel.begin_ready(now) || channel.step_ready(now))
-                })
-                .map(|(name, _)| name.clone())
-            else {
-                break;
-            };
-            match caller.change(&app, seen, &channel, Command::Advance, "due") {
-                Ok(_) => {}
-                Err(Trouble::Changed(_)) => break,
-                Err(why) => {
-                    eprintln!("{app}: {why}");
-                    break;
-                }
+        let names = match caller.state(Query::App(&app)) {
+            Ok(View::App { state, .. }) => state.channels.keys().cloned().collect::<Vec<_>>(),
+            Ok(_) => continue,
+            Err(why) => {
+                eprintln!("{app}: {why}");
+                continue;
+            }
+        };
+        // Each channel for itself, so one that can't go on holds up no other.
+        for name in names {
+            if let Err(why) = advance_channel(caller, &app, &name) {
+                eprintln!("{app}, {name}: {why}");
             }
         }
     }
+}
+
+fn advance_channel(caller: &Context<'_>, app: &str, name: &str) -> Result<(), Trouble> {
+    while let View::Channel {
+        seen, now, channel, ..
+    } = caller.state(Query::Channel(app, name))?
+    {
+        if channel.expired_at(now) || !(channel.begin_ready(now) || channel.step_ready(now)) {
+            break;
+        }
+        match caller.change(app, seen, name, Command::Advance, "due") {
+            Ok(_) => {}
+            Err(Trouble::Changed(_)) => break,
+            Err(why) => return Err(why),
+        }
+    }
+    Ok(())
 }

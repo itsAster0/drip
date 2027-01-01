@@ -230,11 +230,20 @@ fn parse_text(text: &str) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
+/// Reads the file's text. A line that was cut off could lack its limits and so give more rights.
+/// The end of the line says that it's whole.
+fn parse_file(text: &str) -> Result<Vec<Entry>, String> {
+    if !text.is_empty() && !text.ends_with('\n') {
+        return Err("the last line has no end, so it may be cut off".into());
+    }
+    parse_text(text)
+}
+
 fn read_file(path: &Path) -> Result<Vec<Entry>, String> {
     match fs::read_to_string(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(vec![]),
         Err(error) => Err(format!("{}: {error}", path.display())),
-        Ok(text) => parse_text(&text).map_err(|why| format!("{}: {why}", path.display())),
+        Ok(text) => parse_file(&text).map_err(|why| format!("{}: {why}", path.display())),
     }
 }
 
@@ -292,7 +301,7 @@ impl Logins {
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         let entries = match &seen {
-            Some(text) => parse_text(text).map_err(|why| format!("{}: {why}", path.display()))?,
+            Some(text) => parse_file(text).map_err(|why| format!("{}: {why}", path.display()))?,
             None => vec![],
         };
         Ok(Self {
@@ -376,7 +385,7 @@ impl Logins {
                 if cache.seen.as_deref() == Some(text.as_str()) {
                     return;
                 }
-                match parse_text(&text) {
+                match parse_file(&text) {
                     Ok(entries) => {
                         cache.entries = entries;
                         cache.seen = Some(text);
@@ -723,6 +732,16 @@ mod tests {
         )
         .unwrap();
         assert!(logins.actor(&token).is_some());
+        // A limited line that lost its end would be a whole line with every right.
+        let limited = format!("bo {hash} app in.example may state\n");
+        std::fs::write(temp.0.join("logins"), &limited).unwrap();
+        let bo = format!("bo:{secret}");
+        assert_eq!(logins.actor(&bo).unwrap().actions, [Action::State]);
+        for end in 1..limited.len() {
+            std::fs::write(temp.0.join("logins"), &limited[..end]).unwrap();
+            assert_eq!(logins.actor(&bo).unwrap().actions, [Action::State]);
+            assert!(Logins::open(&temp.0).is_err());
+        }
         // Missing file grants nobody, even after it held a login.
         std::fs::remove_file(temp.0.join("logins")).unwrap();
         assert!(logins.actor(&token).is_none());

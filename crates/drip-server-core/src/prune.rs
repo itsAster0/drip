@@ -507,7 +507,6 @@ fn decode_signed_list(app: &str, paper: Name, bytes: &[u8]) -> Result<List, Stri
     List::decode(unsigned).map_err(|why| wrong(&format!("cannot be read as a list: {why}")))
 }
 
-/// Reads an app's complete `Book` without writing or mending anything in the store.
 /// Checks the entire history against the saved state without opening or repairing the store.
 pub fn inspect(store: &dyn Store, app: &str) -> Result<State, String> {
     if !is_app(app) {
@@ -530,6 +529,7 @@ pub fn inspect(store: &dyn Store, app: &str) -> Result<State, String> {
     Ok(book.state)
 }
 
+/// Reads an app's complete `Book` without writing or mending anything in the store.
 fn read_book(store: &dyn Store, app: &str, require_state: bool) -> Result<Book, String> {
     let log_dir = format!("apps/{app}/log");
     let names = store.list(&log_dir).map_err(|error| at(&log_dir, error))?;

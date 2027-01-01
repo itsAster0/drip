@@ -62,7 +62,7 @@ words are `state`, `events`, `parts`, `put`, `register`, `release`, `override`,
 `create`, `give`, `share`, `defaults`, `cancel`, `stop`, `revert`, `preview`,
 `advance`, `change` (all channel changes) and `all`. Unknown words are an error.
 
-The `logins` file has one line per login. Only a SHA-256 hash is kept, never the
+The `logins` file has one line per login, each with its end. Only a SHA-256 hash is kept, never the
 secret:
 
 ```text
