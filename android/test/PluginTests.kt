@@ -60,6 +60,7 @@ import plugin.downloads_android.Loads
 import plugin.downloads_android.News
 import plugin.downloads_android.Secrets
 import plugin.downloads_android.fileName
+import plugin.downloads_android.finishedDownload
 import plugin.pick.ChosenKind
 import plugin.pick_android.Copy as PickCopy
 import plugin.pick_android.Shelf as PickShelf
@@ -2985,6 +2986,30 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(true, it.loads.places.isGone(load))
             it.loads.remove("/pubgone")
         }
+    },
+
+    "loads: another plugin reads a finished download with the same checks" to {
+        val it = Loading(this)
+        it.serve { Reply(200, "hello".toByteArray(), listOf("Content-Type: text/plain")) }
+        same("", it.start("/readable"))
+        same(null, finishedDownload(it.context, "/readable"), "unfinished")
+        same(State.Done, it.ends(this, "/readable"))
+        val finished = finishedDownload(it.context, "/readable")!!
+        same(listOf("/readable", "text/plain", 5L), listOf(finished.name, finished.type, finished.size), "the finished download")
+        same("hello", finished.open().use { it.readBytes().decodeToString() })
+        same("hello", finished.open().use { it.readBytes().decodeToString() }, "a second read")
+        same(null, finishedDownload(it.context, "/missing"), "missing")
+        it.loads.places.file(it.loads.find("/readable")!!)!!.delete()
+        same(null, finishedDownload(it.context, "/readable"), "the file is gone")
+        it.loads.remove("/readable")
+        if (Build.VERSION.SDK_INT >= 29) {
+            same("", it.start("/public-readable", public = true))
+            same(State.Done, it.ends(this, "/public-readable"))
+            val pub = finishedDownload(it.context, "/public-readable")!!
+            same("hello", pub.open().use { it.readBytes().decodeToString() })
+            it.loads.remove("/public-readable")
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
     "places: a link of the web opens its place, and back goes to where the user was" to {
