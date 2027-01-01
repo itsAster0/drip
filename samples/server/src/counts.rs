@@ -56,7 +56,6 @@ const DAYS: u64 = 90;
 const FLUSH_EVERY: u64 = 300;
 const MAINTAIN_EVERY: u64 = 3_600;
 const HAND_QUEUE: usize = 1024;
-static NEXT_COUNTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 type Handler = Arc<dyn Fn(&Message) + Send + Sync>;
 
 fn stamp(day: u64) -> String {
@@ -520,7 +519,6 @@ impl SeenDays {
 }
 
 pub(crate) struct Counts {
-    id: u64,
     own: Own,
     live: Mutex<Live>,
     seen: SeenDays,
@@ -540,7 +538,6 @@ impl Counts {
     pub(crate) fn open(own: Own, handler: Option<Handler>) -> Result<Self, String> {
         let handler = Arc::new(Mutex::new(handler));
         let counts = Self {
-            id: NEXT_COUNTS.fetch_add(1, Ordering::Relaxed),
             own,
             live: Mutex::new(Live::default()),
             seen: SeenDays::default(),
@@ -560,10 +557,6 @@ impl Counts {
                 .map_err(|error| format!("counts worker: {error}"))?;
         }
         Ok(counts)
-    }
-
-    pub(crate) fn id(&self) -> u64 {
-        self.id
     }
 
     fn start_worker(&self) -> io::Result<()> {

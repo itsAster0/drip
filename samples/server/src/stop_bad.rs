@@ -26,26 +26,26 @@ const SOONEST: u64 = 600;
 const BODY_LIMIT: usize = 64 << 10;
 const LOOK_EVERY: Duration = Duration::from_secs(300);
 
-type LoggedLines = HashMap<(u64, String, String), String>;
-static LOGGED: Mutex<Option<LoggedLines>> = Mutex::new(None);
+/// What was logged last for each app and channel, so the same trouble isn't a new line at every look.
+#[derive(Default)]
+pub(crate) struct Logged(Mutex<HashMap<(String, String), String>>);
 
-/// Logs one line for this rule state, not the same line again at every look. Returns whether it was printed.
-fn log_once(counts: &Counts, app: &str, channel: &str, line: String) -> bool {
-    let mut slot = LOGGED.lock().unwrap_or_else(|error| error.into_inner());
-    let logged = slot.get_or_insert_with(HashMap::new);
-    let key = (counts.id(), app.to_string(), channel.to_string());
-    if logged.get(&key).map(String::as_str) == Some(line.as_str()) {
-        return false;
+impl Logged {
+    /// Returns whether the line was printed.
+    fn once(&self, app: &str, channel: &str, line: String) -> bool {
+        let mut lines = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let key = (app.to_string(), channel.to_string());
+        if lines.get(&key) == Some(&line) {
+            return false;
+        }
+        eprintln!("{line}");
+        lines.insert(key, line);
+        true
     }
-    eprintln!("{line}");
-    logged.insert(key, line);
-    true
-}
 
-fn clear_logged(counts: &Counts, app: &str, channel: &str) {
-    let mut slot = LOGGED.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(logged) = slot.as_mut() {
-        logged.remove(&(counts.id(), app.to_string(), channel.to_string()));
+    fn clear(&self, app: &str, channel: &str) {
+        let mut lines = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        lines.remove(&(app.to_string(), channel.to_string()));
     }
 }
 
@@ -161,13 +161,14 @@ pub fn stop_bad(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     let core = setup.core();
     let route_own = own.clone();
     let job_own = own;
+    let logged = Logged::default();
     let actor = setup.job(COUNTS, &[Action::State, Action::Stop, Action::Revert]);
     Ok(builder
         .route("/ext/stop_bad", move |request, caller| {
             route(&route_own, &core, request, caller)
         })
         .every(LOOK_EVERY, actor, move |caller| {
-            look(caller, &job_own, &counts);
+            look(caller, &job_own, &counts, &logged);
             Ok(())
         }))
 }
@@ -194,12 +195,12 @@ struct Ready {
 }
 
 /// Looks at each release that is on its way, channel by channel. An app or channel that has trouble doesn't keep the others back.
-pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
+pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts, logged: &Logged) {
     let apps = match caller.state(Query::Apps) {
         Ok(View::Apps(apps)) => apps,
         Ok(_) => return,
         Err(why) => {
-            log_once(counts, "*", "*", format!("stop_bad: {why}"));
+            logged.once("*", "*", format!("stop_bad: {why}"));
             return;
         }
     };
@@ -208,18 +209,18 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
             Ok(View::App { now, state, .. }) => (now, state),
             Ok(_) => continue,
             Err(why) => {
-                log_once(counts, &app, "*", format!("stop_bad: {app}: {why}"));
+                logged.once(&app, "*", format!("stop_bad: {app}: {why}"));
                 continue;
             }
         };
         let channels: Vec<String> = state.channels.keys().cloned().collect();
         let mut ready = vec![];
         for channel in channels {
-            let Some(rule) = setting_for(own, counts, &app, &channel) else {
+            let Some(rule) = setting_for(own, logged, &app, &channel) else {
                 continue;
             };
             let Some(guard) = rule.rule else {
-                clear_logged(counts, &app, &channel);
+                logged.clear(&app, &channel);
                 continue;
             };
             let (seen, channel_now, channel_state, back) =
@@ -233,17 +234,12 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
                     }) => (seen, now, channel, back),
                     Ok(_) => continue,
                     Err(why) => {
-                        log_once(
-                            counts,
-                            &app,
-                            &channel,
-                            format!("stop_bad: {app}, {channel}: {why}"),
-                        );
+                        logged.once(&app, &channel, format!("stop_bad: {app}, {channel}: {why}"));
                         continue;
                     }
                 };
             let Some((guard, release, before, since)) = watched(&channel_state, guard) else {
-                clear_logged(counts, &app, &channel);
+                logged.clear(&app, &channel);
                 continue;
             };
             ready.push(Ready {
@@ -264,7 +260,7 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
         let report = match counts.report(&app, now, oldest(now)) {
             Ok(report) => report,
             Err(why) => {
-                log_once(counts, &app, "*", format!("stop_bad: {app}: {why}"));
+                logged.once(&app, "*", format!("stop_bad: {app}: {why}"));
                 continue;
             }
         };
@@ -274,7 +270,7 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
                 .guard
                 .is_bad(&is, &was, item.now.saturating_sub(item.since))
             {
-                clear_logged(counts, &app, &item.channel);
+                logged.clear(&app, &item.channel);
                 continue;
             }
             let command = if item.take_back && item.back == Some(item.release) {
@@ -288,11 +284,10 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
             );
             match caller.change(&app, item.seen, &item.channel, command, &reason) {
                 Ok(_) | Err(Trouble::Changed(_)) => {
-                    clear_logged(counts, &app, &item.channel);
+                    logged.clear(&app, &item.channel);
                 }
                 Err(why) => {
-                    log_once(
-                        counts,
+                    logged.once(
                         &app,
                         &item.channel,
                         format!("stop_bad: {app}, {}: {why}", item.channel),
@@ -303,16 +298,11 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
     }
 }
 
-fn setting_for(own: &Own, counts: &Counts, app: &str, channel: &str) -> Option<Setting> {
+fn setting_for(own: &Own, logged: &Logged, app: &str, channel: &str) -> Option<Setting> {
     let values = match own.values(app, channel) {
         Ok(values) => values,
         Err(why) => {
-            log_once(
-                counts,
-                app,
-                channel,
-                format!("stop_bad: {app}, {channel}: {why}"),
-            );
+            logged.once(app, channel, format!("stop_bad: {app}, {channel}: {why}"));
             return None;
         }
     };
@@ -321,8 +311,7 @@ fn setting_for(own: &Own, counts: &Counts, app: &str, channel: &str) -> Option<S
         Ok(Some(value)) => match Setting::decode(&value.text) {
             Some(setting) => Some(setting),
             None => {
-                log_once(
-                    counts,
+                logged.once(
                     app,
                     channel,
                     format!("stop_bad: damaged rule for {app}, {channel}"),
@@ -331,12 +320,7 @@ fn setting_for(own: &Own, counts: &Counts, app: &str, channel: &str) -> Option<S
             }
         },
         Err(why) => {
-            log_once(
-                counts,
-                app,
-                channel,
-                format!("stop_bad: {app}, {channel}: {why}"),
-            );
+            logged.once(app, channel, format!("stop_bad: {app}, {channel}: {why}"));
             None
         }
     }
@@ -673,21 +657,16 @@ mod tests {
 
     #[test]
     fn a_failed_change_is_logged_once_until_it_changes_or_is_cleared() {
-        use drip_server_core::Folder;
-        let path = std::env::temp_dir().join(format!("stop-bad-log-{}", crate::random().unwrap()));
-        let own = Own::new(Arc::new(Folder::new(&path).unwrap()), "counts").unwrap();
-        let counts = Counts::open(own, None).unwrap();
+        let logged = Logged::default();
         let line = "stop_bad: in.example, main: the store failed".to_string();
-        assert!(log_once(&counts, "in.example", "main", line.clone()));
-        assert!(!log_once(&counts, "in.example", "main", line.clone()));
-        assert!(log_once(
-            &counts,
+        assert!(logged.once("in.example", "main", line.clone()));
+        assert!(!logged.once("in.example", "main", line.clone()));
+        assert!(logged.once(
             "in.example",
             "main",
             "stop_bad: in.example, main: another failure".into()
         ));
-        clear_logged(&counts, "in.example", "main");
-        assert!(log_once(&counts, "in.example", "main", line));
-        let _ = std::fs::remove_dir_all(path);
+        logged.clear("in.example", "main");
+        assert!(logged.once("in.example", "main", line));
     }
 }

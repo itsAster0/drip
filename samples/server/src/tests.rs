@@ -1180,7 +1180,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     assert!(initial.contains("\"rule\":\"off\""), "{initial}");
     assert!(initial.contains("\"take_back\":false"), "{initial}");
     let start = test_owner(&core).events(app, None, 100).unwrap().next;
-    crate::stop_bad::look(&job, &own, &live_counts);
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
     assert_eq!(
         test_channel(&core, app, "main")
             .going
@@ -1198,7 +1198,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     assert!(shown.contains("\"who\":\"ops\""), "{shown}");
     assert!(shown.contains("\"reason\":\"watch release 2\""), "{shown}");
     // The counts are not bad enough yet.
-    crate::stop_bad::look(&job, &own, &live_counts);
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
     assert_eq!(
         test_channel(&core, app, "main")
             .going
@@ -1209,7 +1209,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     );
     // Four more phones have trouble, and the running server stops it without a restart.
     take_counts(&live_counts, NOW, app, 2, 100..104, 4, 3);
-    crate::stop_bad::look(&job, &own, &live_counts);
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
     assert!(
         test_channel(&core, app, "main").going.is_none(),
         "the running server didn't stop the bad release"
@@ -1251,7 +1251,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
         )
         .unwrap();
     take_counts(&live_counts, NOW, app, 2, 200..205, 4, 4);
-    crate::stop_bad::look(&job, &own, &live_counts);
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
     assert_eq!(
         test_channel(&core, app, "main")
             .going
@@ -1366,7 +1366,7 @@ fn a_stopping_rule_can_take_a_bad_release_back_when_somebody_may_revert() {
     );
     assert!(changed.starts_with("HTTP/1.1 200 "), "{changed}");
     assert!(changed.contains("\"take_back\":true"), "{changed}");
-    crate::stop_bad::look(&job, &own, &live_counts);
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
     let channel = test_channel(&core, app, "main");
     assert_eq!(
         channel.back_from,
@@ -1467,7 +1467,7 @@ fn two_servers_on_one_store_stop_a_bad_release_once() {
                     .context("the counts", &["*"], &["*"], &actions)
                     .unwrap();
                 barrier.wait();
-                crate::stop_bad::look(&caller, own, counts.as_ref());
+                crate::stop_bad::look(&caller, own, counts.as_ref(), &Default::default());
             });
         }
     });
@@ -1692,7 +1692,7 @@ fn the_stopping_rule_reads_no_counts_while_off_and_once_for_an_app() {
         )
         .unwrap();
     ops.store(0, Ordering::SeqCst);
-    crate::stop_bad::look(&caller, &stop_own, &counts);
+    crate::stop_bad::look(&caller, &stop_own, &counts, &Default::default());
     assert_eq!(
         ops.load(Ordering::SeqCst),
         0,
@@ -1704,7 +1704,7 @@ fn the_stopping_rule_reads_no_counts_while_off_and_once_for_an_app() {
         .change(0, "ann", "test", "rule on\ntake_back false")
         .unwrap();
     ops.store(0, Ordering::SeqCst);
-    crate::stop_bad::look(&caller, &stop_own, &counts);
+    crate::stop_bad::look(&caller, &stop_own, &counts, &Default::default());
     let one = ops.load(Ordering::SeqCst);
     assert!(one > 0, "the counts weren't read while on");
     stop_own
@@ -1713,7 +1713,7 @@ fn the_stopping_rule_reads_no_counts_while_off_and_once_for_an_app() {
         .change(0, "ann", "test", "rule on\ntake_back false")
         .unwrap();
     ops.store(0, Ordering::SeqCst);
-    crate::stop_bad::look(&caller, &stop_own, &counts);
+    crate::stop_bad::look(&caller, &stop_own, &counts, &Default::default());
     assert_eq!(
         ops.load(Ordering::SeqCst),
         one,
