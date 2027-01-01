@@ -314,11 +314,18 @@ impl<'a> Checker<'a> {
                 } else {
                     function.result.clone()
                 };
+                let view = if matches!(self.nodes[id], Node::View(_)) {
+                    Some(id)
+                } else if self.decls[id].file == self.language && self.decls[id].name == "measure" {
+                    Some(self.known.text_view)
+                } else {
+                    None
+                };
                 let sig = Sig {
                     shown,
                     owner: Some(id),
                     of: Of::Decl(id),
-                    view: matches!(self.nodes[id], Node::View(_)).then_some(id),
+                    view,
                     inputs: function.inputs.clone(),
                     result,
                 };

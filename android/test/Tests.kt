@@ -903,7 +903,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         check(word[0] in 1 until tight[0] && word[1] == 0 && word[2] == 0) { "widest word $word" }
         show { text(0, 1, 0, words, 0, 300, tight[0], tight[1]).text(0, 2, 1, words, 0, 900, free[0] + 50, free[1]) }
         val shown = main { listOf(1, 2).map { (find(it) as TextPart).lines!! } }
-        same(tight, shown[0].let { listOf(it.width, it.height, it.baseline) })
+        same(tight.take(3), shown[0].let { listOf(it.width, it.height, it.baseline) })
+        same(tight[3], shown[0].layout.lineCount)
         same(1, shown[1].layout.lineCount)
         // Laid out once more with nothing known, the answer is the same.
         val limited = Words("The quick brown fox jumps over the lazy dog", black, lines = 2)

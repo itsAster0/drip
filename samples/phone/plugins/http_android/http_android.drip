@@ -5,3 +5,4 @@ use pictures
 answer Http
 answer Lines
 answer Pictures
+answer PicturesBase64

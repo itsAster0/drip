@@ -1,0 +1,151 @@
+// Small screens for the tests of the small language and screen points on a phone.
+use pictures
+
+state shown = false
+state plain = 0
+state peeked = 0
+state sheet_open = false
+state picture_text = ""
+state base64_picture: Image? = nil
+
+type FirstRow { key id: text, title: text }
+fn first_rows() -> [FirstRow] {
+  var all: [FirstRow] = []
+  for i in 0..30 { all.push(FirstRow { id: "r{i}", title: "Row {i} title" }) }
+  return all
+}
+state first_rows_all = first_rows()
+
+fn close() {
+  shown = false
+  sheet_open = false
+}
+
+look above { enter: .Fade  exit: .Fade  transition: 1s }
+look text.measure_test { font: font("Sans", 20) }
+look Slow.box { fill: .card  width: .fill  pad: .large  enter: .Slide  exit: .Slide  transition: 1s }
+
+view Slow(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, justify: .end) {
+      box(.box) {
+        tap { }
+        body()
+      }
+    }
+  }
+}
+
+screen Distance() {
+  column(width: .fill, height: .fill, pad: 16, gap: 16) {
+    button("Place") { shown = true }
+    popover(shown, close, edge: 24, offset: 12) {
+      button("Inside") { close() }
+    }
+    button("To home") { back() }
+  }
+}
+
+screen Pages() {
+  column(width: .fill, height: .fill, gap: 16) {
+    pager(["Plain 0", "Plain 1", "Plain 2"], plain, new => { plain = new }, gap: 12, height: 120) { name => text(name) }
+    pager(["Peek 0", "Peek 1", "Peek 2"], peeked, new => { peeked = new }, peek: 24, gap: 12, height: 120) { name => text(name) }
+    button("To home") { back() }
+  }
+}
+
+screen Shade() {
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    button("Open sheet") { sheet_open = true }
+    Slow(sheet_open, close) {
+      text("Sheet text")
+      button("Close sheet") { close() }
+    }
+    button("To home") { back() }
+  }
+}
+
+screen Encoded() {
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    button("Decode") {
+      let got = pictures.from_base64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==") else err {
+        picture_text = "error {err.message}"
+        return
+      }
+      base64_picture = got
+      picture_text = "picture ready"
+    }
+    button("Bad base64") {
+      let got = pictures.from_base64("not a picture") else err {
+        picture_text = "error {err.message}"
+        return
+      }
+      base64_picture = got
+      picture_text = "picture ready"
+    }
+    if let pic = base64_picture { image(pic, about: "Decoded", width: 32, height: 32) }
+    text(picture_text)
+    button("To home") { back() }
+  }
+}
+
+screen FirstRowScreen() {
+  state top = ""
+  state calls = 0
+  let where = scrolled()
+  on where.first { key =>
+    calls += 1
+    if let one = key { top = if one.is_text { one.text } else { "{one.number}" } }
+  }
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    button("Jump far") { where.show("r20", at: .Start) }
+    button("Jump back") { where.show("r0", at: .Start) }
+    text("top {top} calls {calls}")
+    list(first_rows_all, height: 240, scroll: where) { row => box(height: 80) { text(row.title) } }
+    button("To home") { back() }
+  }
+}
+
+screen Measure() {
+  state result = "none"
+  on open {
+    let wide = measure("one two three four five", .measure_test, width: 1000)
+    let narrow = measure("one two three four five", .measure_test, width: 80)
+    let single = measure("help", font: font("Sans", 20), lines: 1)
+    let ok = wide.lines == 1 && wide.width > 0 && wide.height > 0 && narrow.lines > wide.lines && narrow.height > wide.height && narrow.width <= 80 && single.lines == 1 && single.width > 0
+    result = "measure {ok}"
+  }
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    text(result)
+    button("To home") { back() }
+  }
+}
+
+screen ZoomScreen() {
+  state at = 1.0
+  state heard = 0
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    text("heard {heard} bigger {at > 1}")
+    box(width: 200, height: 200) {
+      zoom(most: 4, at: at, set: next => { at = next  heard += 1 }) {
+        box(width: 200, height: 200) { text("Zoom map") }
+      }
+    }
+    button("Zoom 2.5") { at = 2.5 }
+    button("To home") { back() }
+  }
+}
+
+screen Home() {
+  column(pad: 16, gap: 12) {
+    button("Zoom") { go(ZoomScreen()) }
+    button("Measure") { go(Measure()) }
+    button("First row") { go(FirstRowScreen()) }
+    button("Encoded") { go(Encoded()) }
+    button("Shade") { go(Shade()) }
+    button("Distance") { go(Distance()) }
+    button("Pages") { go(Pages()) }
+  }
+}
+
+fn main() { open(Home()) }

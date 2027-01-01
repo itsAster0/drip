@@ -74,6 +74,7 @@ import plugin.http.Part
 import plugin.http.Send
 import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
+import plugin.http_android.PicturesBase64Answer
 import plugin.http_android.PicturesAnswer
 import plugin.lines.Line
 import plugin.sockets.Socket
@@ -599,8 +600,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             override fun measure(questions: java.nio.ByteBuffer): java.nio.ByteBuffer {
                 val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()
-                return java.nio.ByteBuffer.allocateDirect(12 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
-                    repeat(count) { putInt(10).putInt(10).putInt(10) }
+                return java.nio.ByteBuffer.allocateDirect(16 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                    repeat(count) { putInt(10).putInt(10).putInt(10).putInt(1) }
                     flip()
                 }
             }
@@ -2051,6 +2052,43 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(second != first && File(first).exists()) { "$first and then $second" }
         same(second, load())
         same(emptyList<String>(), folder.listFiles().orEmpty().map { it.name }.filter { it.startsWith("half") }, "no half files left")
+        folder.deleteRecursively()
+    },
+
+    "http_android reads a base64 picture and refuses what isn't one" to {
+        val script = Script(this)
+        val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
+        val png = hills()
+        val text = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
+        fun decode(what: String, each: Long = 20L shl 20) = script.ask(Kinds.image) {
+            PicturesBase64Answer(script.app).from_base64(it, what, each, 64L shl 20)
+        }!!
+        val path = decode(text)
+        check(File(path).readBytes().contentEquals(png)) { path }
+        same("failed 4 This isn't a picture", decode("not a picture"))
+        same(
+            "failed 4 This isn't a picture",
+            decode(android.util.Base64.encodeToString(byteArrayOf(1, 2, 3, 4), android.util.Base64.NO_WRAP)),
+        )
+        same("failed 4 This picture is too large", decode(text, each = 10))
+        val giant = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+            0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0xc9.toByte(), 0x5d, 0xdd.toByte(), 0x66, 0x00, 0x00, 0x00,
+            0x56, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda.toByte(), 0xed.toByte(), 0xc1.toByte(), 0x31, 0x01, 0x00,
+            0x00, 0x00, 0xc2.toByte(), 0xa0.toByte(), 0xf5.toByte(), 0x4f, 0xed.toByte(), 0x63, 0x0c, 0xa0.toByte(), 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0xe0.toByte(), 0x06, 0x00, 0x14, 0x00, 0x01, 0x62, 0x42, 0xa9.toByte(), 0xc4.toByte(), 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae.toByte(), 0x42, 0x60, 0x82.toByte(),
+        )
+        same(
+            "failed 4 This picture is too large",
+            decode(android.util.Base64.encodeToString(giant, android.util.Base64.NO_WRAP)),
+        )
         folder.deleteRecursively()
     },
 
@@ -3658,8 +3696,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 }
                 override fun measure(questions: java.nio.ByteBuffer): java.nio.ByteBuffer {
                     val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()
-                    val answers = java.nio.ByteBuffer.allocateDirect(12 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    repeat(count * 3) { answers.putInt(10) }
+                    val answers = java.nio.ByteBuffer.allocateDirect(16 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    repeat(count * 4) { answers.putInt(10) }
                     return answers.apply { flip() }
                 }
                 override fun ended() = Unit

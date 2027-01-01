@@ -327,7 +327,7 @@ fn helper_functions_loops_and_color_math() {
     let text = r#"
 fn ring_weight(dx: num, dy: num, radius: num) -> num {
   let d = sqrt(dx * dx + dy * dy)
-  return 1.0 - smoothstep(0.0, radius, abs(d - radius))
+  return 1.0 - smoothstep(0.0, radius, ln(abs(d - radius) + 1.0) / 2.0)
 }
 
 fn rings(x: num, y: num, u: num, v: num, width: num, height: num, base: Rgb) -> Rgb {
@@ -356,6 +356,7 @@ fn main() { open(Home()) }
     let agsl = &phone.window.screen.shaders[0];
     assert!(agsl.contains("for (int _t"));
     assert!(agsl.contains("_sqrt("));
+    assert!(agsl.contains("_ln("));
     assert!(agsl.contains("_atan2("));
     assert!(agsl.contains("_smooth("));
     assert!(!agsl.contains("ring_weight"));
@@ -630,11 +631,12 @@ fn odd(u: num, v: num) -> Rgb {
   let nan = 0.0 / 0.0
   let huge = 10000000000000000000.0 * 10000000000000000000.0
   let neg_sqrt = sqrt(-1.0)
+  let neg_ln = ln(-1.0)
   let zero_atan = atan2(0.0, 0.0)
   let inv_clamp = clamp(u, 0.8, 0.2)
   let inv_smooth = smoothstep(0.8, 0.2, v)
   let a = if nan == nan { 1.0 } else { 0.0 }
-  return rgba(inv_clamp + neg_sqrt + a, inv_smooth + zero_atan, clamp(inf / huge, 0.0, 1.0), 1.0)
+  return rgba(inv_clamp + neg_sqrt + neg_ln + a, inv_smooth + zero_atan, clamp(inf / huge, 0.0, 1.0), 1.0)
 }
 
 fn odd_int(u: num) -> Color {

@@ -166,6 +166,34 @@ impl Draws for Vm {
         None
     }
 
+    fn list_key(&self, list: Held, key_slot: i32, row: usize) -> Option<String> {
+        if key_slot < -1 {
+            return None;
+        }
+        let Type::List(ty) = self.heap.types[usize::from(list.ty)] else {
+            return None;
+        };
+        let &value = self.heap.lists[place(list.value)].items.get(row)?;
+        let (val, val_ty) = if key_slot == -1 {
+            (value, ty)
+        } else {
+            let Type::Record(record) = self.heap.types[usize::from(ty)] else {
+                return None;
+            };
+            if value == 0 {
+                return None;
+            }
+            self.heap
+                .fields(record, place(value))
+                .nth(key_slot as usize)?
+        };
+        match self.heap.types[usize::from(val_ty)] {
+            Type::Int => Some(format!("i:{}", val.cast_signed())),
+            Type::Text => Some(format!("t:{}", self.heap.str(val))),
+            _ => None,
+        }
+    }
+
     fn copied(&self, held: Held, reads: &mut dyn FnMut(Cell)) -> Option<Value> {
         let Held { ty, value } = held;
         let mut left = self.limits.copies;

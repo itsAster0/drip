@@ -139,6 +139,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 Means::Still => self.views.asks_still(&told, line, version),
                 Means::Capture => self.views.asks_capture(&told, line),
+                Means::TextMeasure => self.views.asks_measure(&told, line),
                 Means::Theme => {
                     self.views
                         .looks
@@ -667,6 +668,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     turn.stands(usize::from(place));
                 }
             }
+            Some(Event::Zoomed { node, scale }) => self.zoomed(out, node, scale),
             Some(Event::Link { node, link }) => {
                 let line = self.views.link(node, link);
                 self.call_only(out, node, line);
@@ -1081,6 +1083,22 @@ impl<I: Interpreter + Draws> Live<I> {
         }
     }
 
+    /// A zoom came to rest at this scale and tells the script.
+    fn zoomed(&mut self, out: &mut impl Outside, node: Id, scale: f32) {
+        let found = self.views.hears.iter().find_map(|&(of, v, line)| {
+            let parts = &self.views.view(v).parts;
+            let means = parts.iter().find(|it| it.line == line)?.means;
+            (of == node && means == Means::Zoom).then_some((v, line))
+        });
+        let Some((v, line)) = found else {
+            return;
+        };
+        let scale = vec![Value::Num(f64::from(scale))];
+        let start = self.vm.name(SCALED);
+        self.call_at(out, (v, line), told::zooms::SET, start, scale, false);
+        self.settle(out);
+    }
+
     /// A pager shows another page, or a sheet was pulled away.
     fn rested(&mut self, out: &mut impl Outside, node: Id, place: u16) {
         let found = self.views.hears.iter().find_map(|&(of, v, line)| {
@@ -1433,7 +1451,9 @@ impl<I: Interpreter + Draws> Live<I> {
         self.paint_canvases(out, tree);
         self.paint_clips(out, tree);
         self.place_beside(out, tree, measure)?;
-        self.lift_toast(out, tree, measure)
+        self.lift_toast(out, tree, measure)?;
+        self.check_first(tree);
+        Ok(())
     }
 
     /// Scrolls an enclosing upright scroll so the whole `in_sight()` part stays above the keyboard while a field in it has the focus.
@@ -1708,7 +1728,7 @@ impl<I: Interpreter + Draws> Live<I> {
             if let Some(logical) =
                 self.scroll_node_target(tree, scroll_node, target, req.at, &overrides)
             {
-                let way = if was_made {
+                let way = if smooth {
                     ScrollWay::Smooth
                 } else {
                     ScrollWay::Jump
@@ -2518,6 +2538,11 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 Means::Pages => {
                     // It hears nothing while it moves, only where it comes to rest.
+                    views.hears.push((part.node, v, part.line));
+                    continue;
+                }
+                Means::Zoom => {
+                    // It hears only where the fingers leave it.
                     views.hears.push((part.node, v, part.line));
                     continue;
                 }

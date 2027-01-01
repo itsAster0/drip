@@ -35,7 +35,7 @@ class Stills(private val context: Context) {
         val bytes = question.order(ByteOrder.LITTLE_ENDIAN)
         return when (val kind = bytes.get().toInt()) {
             0 -> scale(Sheet(context, mirrored).also { sheet = it })
-            1 -> copy(sheet!!.measuring.answer(bytes.slice()))
+            1 -> copy((sheet ?: Sheet(context, mirrored).also { sheet = it }).measuring.answer(bytes.slice()))
             2 -> image(sheet!!, bytes.rest().decodeToString())
             3 -> paint(sheet!!, bytes).also { sheet = null }
             else -> throw IllegalStateException("a picture has no question $kind")

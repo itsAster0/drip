@@ -21,7 +21,7 @@ pub use list::List;
 pub(crate) use moves::normalize_points;
 pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use own::{Area, LabelAnchor, Piece as OwnPiece, Placed};
-pub use screen::{Screen, Shown, read_questions, write_answers};
+pub use screen::{Screen, Shown, measure_text, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, Count, Dash, DragState, Effect, Enter, Event, Fit, Form, Gradient, InlinePicture, Input,
@@ -1653,6 +1653,13 @@ impl Tree {
     /// Lets two fingers make the only child of a box so much larger. It stays as large as they made it.
     pub fn set_zoom(&mut self, id: Id, most: f32) -> Result<(), Refused> {
         let n = self.known(id)?;
+        let now = self.paint[n].zoom.now[1];
+        self.set_zoom_to(id, most, now)
+    }
+
+    /// The same, and makes it this large now.
+    pub fn set_zoom_to(&mut self, id: Id, most: f32, now: f32) -> Result<(), Refused> {
+        let n = self.known(id)?;
         let holder = self.paint[n].content.now.is_some();
         if id == WINDOW || holder || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. }))
         {
@@ -1660,7 +1667,11 @@ impl Tree {
         }
         // Also what isn't a number becomes 1.
         let most = if most > 1.0 { most.min(100.0) } else { 1.0 };
-        let now = self.paint[n].zoom.now[1].min(most);
+        let now = if now.is_finite() {
+            now.clamp(1.0, most)
+        } else {
+            1.0
+        };
         if self.paint[n].zoom.set([most, now]) {
             self.shown_or_not(id);
         }
@@ -1967,6 +1978,16 @@ impl Tree {
             _ => y,
         };
         Some(offset.max(0) as u32)
+    }
+
+    /// How far a scroll shows from reading start now, or where it is about to jump.
+    pub fn shown_scroll(&self, id: Id) -> i32 {
+        if let Some(&(_, to, way)) = self.scroll_to.iter().rev().find(|it| it.0 == id)
+            && way == ScrollWay::Jump
+        {
+            return to[self.scroll_axis(id).unwrap_or(1)];
+        }
+        self.scroll_offset(id).map_or(0, |it| it as i32)
     }
 
     /// Pixels from the start and the top of what is inside a scroll.
@@ -2433,8 +2454,8 @@ impl Tree {
         let mut sizes = Vec::with_capacity(new.len());
         for _ in 0..new.len() {
             let at = r.at;
-            let [width, height, base] = <[i32; 3]>::get(r)?;
-            if width < 0 || height < 0 {
+            let [width, height, base, lines] = <[i32; 4]>::get(r)?;
+            if width < 0 || height < 0 || lines < 0 {
                 return r.wrong(at, "a text without a size");
             }
             sizes.push([width, height, base]);

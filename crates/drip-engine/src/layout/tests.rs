@@ -34,7 +34,7 @@ struct Ruler {
 impl Ruler {
     fn measure(&mut self, block: &[u8]) -> Vec<u8> {
         self.calls += 1;
-        let answers: Vec<[i32; 3]> = read_questions(block)
+        let answers: Vec<[i32; 4]> = read_questions(block)
             .unwrap()
             .iter()
             .map(|(width, paragraph)| {
@@ -64,7 +64,7 @@ impl Ruler {
                         }
                     }
                     widest = widest.max(current as i32 * 10);
-                    return [widest, 0, 0];
+                    return [widest, 0, 0, 0];
                 }
                 let fits = if *width < 0 {
                     usize::MAX
@@ -91,7 +91,7 @@ impl Ruler {
                 if paragraph.lines > 0 {
                     lines = lines.min(i32::from(paragraph.lines));
                 }
-                [widest as i32 * 10, lines * 20, 15]
+                [widest as i32 * 10, lines * 20, 15, lines]
             })
             .collect();
         write_answers(&answers)
@@ -831,7 +831,7 @@ fn texts_are_asked_for_together_and_remembered() {
     tree.set_content(rows[3], words("new")).unwrap();
     assert!(tree.layout(&mut |_: &[u8]| vec![0; 11]).is_err());
     assert!(
-        tree.layout(&mut |_: &[u8]| write_answers(&[[-1, 0, 0]]))
+        tree.layout(&mut |_: &[u8]| write_answers(&[[-1, 0, 0, 0]]))
             .is_err()
     );
     tree.layout(&mut |block: &[u8]| ruler.measure(block))
@@ -1958,7 +1958,7 @@ fn a_row_can_stand_on_one_line_of_writing() {
     let ruler = &mut |block: &[u8]| {
         let size = |(_, text): &(i32, Paragraph)| {
             let size = text.pieces[0].style.size as i32;
-            [size * 3, size, size * 3 / 4]
+            [size * 3, size, size * 3 / 4, 1]
         };
         write_answers(
             &read_questions(block)
@@ -2902,7 +2902,7 @@ fn speed() {
     // Answers that cost next to nothing, so that the times are those of the engine.
     fn quick(block: &[u8]) -> Vec<u8> {
         let count = u32::from_le_bytes(block[..4].try_into().unwrap()) as usize;
-        write_answers(&vec![[700, 40, 30]; count])
+        write_answers(&vec![[700, 40, 30, 1]; count])
     }
     let build = best(30, || {
         let start = Instant::now();
@@ -5387,7 +5387,7 @@ fn widest_word_joins_styled_pieces_and_splits_at_pictures() {
     with_picture.put(&mut questions);
     let raw = ruler.measure(&questions);
     let joined_w = i32::from_le_bytes(raw[0..4].try_into().unwrap());
-    let pic_w = i32::from_le_bytes(raw[12..16].try_into().unwrap());
+    let pic_w = i32::from_le_bytes(raw[16..20].try_into().unwrap());
     assert_eq!(joined_w, 120, "un + believable = 12 * 10");
     assert_eq!(
         pic_w, 50,

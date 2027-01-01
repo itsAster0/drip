@@ -161,6 +161,13 @@ type Num { is_whole: bool }
 type List<T> { len: int }
 type Map<K, V> { len: int }
 
+/// How a source is now, without starting its fetch when a view reads it.
+pub type SourceState {
+  /// Whether a fetch runs now.
+  loading: bool
+  /// When the last good answer came, or `nil`.
+  updated: time?
+}
 pub type Source<T> {
   /// The last good answer. For a list or a map it's never `nil`.
   value: T?
@@ -168,6 +175,8 @@ pub type Source<T> {
   error: Error?
   updated: time?
   is_old: bool
+  /// The same as `loading` and `updated`, but reading it in a view doesn't make the source fetch.
+  state: SourceState
 }
 
 /// Something that `on` can wait for.
@@ -397,6 +406,45 @@ pub fn sqrt(x: num) -> num {
   var g = 0.5 * (v + 1.0)
   for _ in 0..8 { g = 0.5 * (g + v / g) }
   return g * scale
+}
+
+/// Natural logarithm of `x`. Returns `NaN` for negative numbers and `-inf` for `0`. Pure and identical on every phone.
+pub fn ln(x: num) -> num {
+  if x == 1.0 / 0 { return x }
+  if x - x != 0 || x < 0 { return 0.0 / 0 }
+  if x == 0 { return -1.0 / 0 }
+  var v = x
+  var shift = 0
+  while v >= 4.0 { v *= 0.25  shift += 2 }
+  if v >= 2.0 { v *= 0.5  shift += 1 }
+  while v < 0.25 { v *= 4.0  shift -= 2 }
+  if v < 0.5 { v *= 2.0  shift -= 1 }
+  if v > 1.4142135623730951 { v *= 0.5  shift += 1 }
+  if v < 0.7071067811865476 { v *= 2.0  shift -= 1 }
+  let z = (v - 1.0) / (v + 1.0)
+  let s = z * z
+  let p = 1.0 + s * (
+    0.3333333333333333 + s * (
+      0.2 + s * (
+        0.14285714285714285 + s * (
+          0.1111111111111111 + s * (
+            0.09090909090909091 + s * (
+              0.07692307692307693 + s * (
+                0.06666666666666667 + s * (
+                  0.058823529411764705 + s * (
+                    0.05263157894736842 + s * (
+                      0.047619047619047616 + s * 0.043478260869565216
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  return 2.0 * z * p + shift * 0.6931471805599453
 }
 
 /// Keeps `x` between `low` and `high`.
@@ -2186,6 +2234,14 @@ pub view box(body: view) { }
 /// Shows words on the screen, such as `text("Hello")` or `text(code, selectable: true)`.
 /// With `selectable: true`, the user can mark and copy the words; a `private` value there doesn't build.
 pub view text(value: private text, bold: bool = false, selectable: bool = false) { }
+/// How large a text is: `width` and `height` in units, and `lines` is how many lines it takes.
+pub type TextSize { width: num, height: num, lines: int }
+/// Measures a text with the look of a `text`: `measure("Hello", .title, width: 200)`. `width` is the most units a line may take;
+/// zero or less is as wide as it likes. It uses the phone's fonts and the user's letter size, and in a test its letters.
+pub fn measure(value: private text, width: num = 0) -> TextSize {
+  Engine.wait()
+  return TextSize { width: 0, height: 0, lines: 0 }
+}
 /// Texts, links, icons and pictures that are one text together, such as `paragraph { icon("bell")  text(" New ")  link("terms") { go(Terms()) } }`.
 /// A `fill` on a text or link is a colour behind its letters; an `icon` or `image` without a size is as tall as the letters next to it.
 /// With `selectable: true`, the user can mark and copy the paragraph; a `private` value inside it doesn't build.
@@ -2850,7 +2906,8 @@ pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Sli
 /// it changes, wherever the reader is.
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
 /// Lies over the whole screen, with a shade behind its body. A tap outside and back call `close`.
-pub view above(close: () -> nil, beside: bool = false, shade: num = 0.4, body: view) { }
+/// With `beside`, the body lies next to the part before it: `edge` units from the edges, the bars and the keyboard, and `offset` units from the part.
+pub view above(close: () -> nil, beside: bool = false, shade: num = 0.4, edge: num = 8, offset: num = 4, body: view) { }
 /// What is inside goes on behind the bars of the phone and the keyboard, and keeps clear of them by itself with `edges()`.
 pub view behind_bars(body: view) { }
 /// Keeps all of the part around this line above the keyboard while a field in it has the focus, and not only the field.
@@ -2999,11 +3056,14 @@ fn stays_rows<T>(items: [T], stays: (T) -> bool) -> [num] {
 }
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
-/// `peek` shows that much of each neighbour beyond the `gap` between pages. Tap its edge to turn to it. With a `height`, only the pages
-/// near the one that is seen are made. Without one, all are, because the tallest says how tall it is.
+/// `gap` stands between pages, seen only while turning. Without `peek`, each page is as wide as the pager; `peek` shows that much
+/// of each neighbour beyond the gap and makes each page smaller on both sides by the peek and the gap. Tap its edge to turn to it.
+/// With a `height`, only the pages near the one that is seen are made. Without one, all are, because the tallest says how tall it is.
 pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, tick: bool = false, settle: Transition? = nil, scroll: Scrolled? = nil, body: (T) -> view) {
-  let edge = if items.len > 1 { max(peek, 0) + max(gap, 0) } else { 0 }
-  pages(at, set, tick, settle, scroll, pad_x: edge, gap: max(gap, 0)) {
+  let near = max(peek, 0)
+  let space = max(gap, 0)
+  let edge = if items.len > 1 && near > 0 { near + space } else { 0 }
+  pages(at, set, tick, settle, scroll, pad_x: edge, gap: space) {
     // As tall as the pager. A shorter page is in the middle of that.
     for one in items { box(width: .Part(1), height: .Fill, justify: .Center) { one_page { body(one) } } }
   }
@@ -3012,14 +3072,16 @@ pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: nu
 view one_page(body: view) { body() }
 // Rests at each of its children.
 view pages(at: int, set: (int) -> nil, tick: bool, settle: Transition?, scroll: Scrolled? = nil, body: view) { }
-/// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. It takes the room that is there, so
-/// put it into a `box` with a size when that is too much.
-pub view zoom(most: num = 4, body: view) {
-  zooms(most, width: .fill, height: .fill) {
+/// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. `set` hears how large
+/// it is when the fingers let go, and another `at` makes it that large. It takes the room that is there, so put it into a `box` with a
+/// size when that is too much.
+pub view zoom(most: num = 4, at: num = 1, set: (num) -> nil = no_zoom, body: view) {
+  zooms(most, at, set, width: .fill, height: .fill) {
     box(width: .fill, height: .fill) { body() }
   }
 }
-view zooms(most: num, body: view) { }
+fn no_zoom(scale: num) { return }
+view zooms(most: num, at: num, set: (num) -> nil, body: view) { }
 // What a screen reader says for a button that shows a value.
 fn value_about(about: text, shown: text) -> text { if about == "" { "" } else { "{about}, {shown}" } }
 /// Shows the chosen option, or `hint` when there is none yet. A tap opens a screen with all of them. `about` says to a screen reader what
@@ -3226,9 +3288,10 @@ pub view menu(open: bool, close: () -> nil, body: view) {
   }
 }
 /// Lies next to the part before it, such as a button, while `open` says so: below it, or above it where there is more room.
-pub view popover(open: bool, close: () -> nil, body: view) {
+/// `edge` is how many units it stays from the edges, the bars and the keyboard, and `offset` how many units from the part.
+pub view popover(open: bool, close: () -> nil, edge: num = 8, offset: num = 4, body: view) {
   if open {
-    above(close, beside: true) {
+    above(close, beside: true, edge:, offset:) {
       card(.panel) {
         tap { }
         body()
@@ -3381,6 +3444,15 @@ pub fn rested(self: Drag) -> Event<num> { }
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }
 // The compiler calls this one, with the number that the engine finds the drag by.
 fn finger(drag: int, way: int, points: [int: num]) -> Moving { track(way, drag, 0, false, points, 1) }
+/// The key of the first part or row that is seen in a `scroll` or `list`: `text` when `is_text`, otherwise `number`.
+pub type ScrollKey {
+  /// True when the key is a `text` or a `new` type of `text`.
+  is_text: bool
+  /// The key when `is_text`, else empty.
+  text: text
+  /// The key when not `is_text`, else 0.
+  number: int
+}
 /// How far a list is scrolled.
 pub enum Scrolled { At(at: int) }
 /// For the `scroll` of a `list` or a `scroll`.
@@ -3397,6 +3469,9 @@ pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(1, scroll_nu
 pub fn past(self: Scrolled, at: num) -> Event<bool> { }
 /// Fires once each time the user scrolls the other way for a little while: `true` when it goes up, `false` when it goes down. At the top it goes up.
 pub fn turned(self: Scrolled) -> Event<bool> { }
+/// Fires when the first part or row that is seen changes, with its key. Nothing when there is none. It doesn't draw the list again for
+/// each frame: it changes only when that row changes.
+pub fn first(self: Scrolled) -> Event<ScrollKey?> { }
 /// How far a bar has gone away with a scroll. `y` is that number, for a look such as `move_y: away.y`.
 pub type Slip { y: Moving, number: int }
 /// Lets a bar go away while the user reads on, and brings it back with the finger: `let away = slip(74)`. Each upright `scroll` and `list` in the

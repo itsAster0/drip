@@ -291,8 +291,8 @@ impl Tree {
         let mut sizes = Vec::with_capacity(new.len());
         for _ in 0..new.len() {
             let at = r.at;
-            let [width, height, base] = <[i32; 3]>::get(r)?;
-            if width < 0 || height < 0 {
+            let [width, height, base, lines] = <[i32; 4]>::get(r)?;
+            if width < 0 || height < 0 || lines < 0 {
                 return r.wrong(at, "a text without a size");
             }
             sizes.push([width, height, base]);

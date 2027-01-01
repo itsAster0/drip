@@ -179,6 +179,7 @@ pub(crate) struct Known {
     pub drag: Id,
     pub rest: Id,
     pub text: Id,
+    pub text_view: Id,
     pub num: Id,
     pub list: Id,
     pub map: Id,

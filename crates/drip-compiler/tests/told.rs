@@ -783,6 +783,8 @@ screen Home() {
     log(drawn.words)
     let shot = capture("m") else { return }
     log(shot.words)
+    let size = measure("hello", width: 100)
+    log("{size.lines}")
     wait(until: count >= 0)
     exclusive("job") {
       Display.use(.Compact)
@@ -799,6 +801,7 @@ screen Home() {
     toast("turned")
     away.show()
   }
+  on scroller.first { _ => toast("first") }
   on back { toast("back") }
 
   themed(Alt) {
@@ -942,7 +945,7 @@ fn main() {
         .collect();
     let mut actual = actual;
     actual.sort();
-    let want: [(&str, Vec<&str>); 10] = [
+    let want: [(&str, Vec<&str>); 11] = [
         ("every", vec!["ask(int,text)->()"]),
         ("lock.take", vec!["ask(text)->(bool)"]),
         ("screen.answer", vec!["ask()->({bool,bool})"]),
@@ -952,6 +955,7 @@ fn main() {
                 "ask()->(StillDrawn{text,text,text,[StillSpot{text,text,Spot{num,num,num,num}}]})",
             ],
         ),
+        ("text.measured", vec!["ask()->(TextSize{num,num,int})"]),
         ("wait", vec!["ask(int)->()"]),
         ("wait.until", vec!["ask(bool)->()"]),
         ("word.done", vec!["ask()->()"]),

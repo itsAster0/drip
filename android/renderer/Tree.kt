@@ -450,15 +450,15 @@ internal class Measuring(private val texts: Texts) {
         while (read != count) {
             val space = reader.pixels(-2)
             val paragraph = reader.paragraph()
-            if (answer.remaining() < 12) {
+            if (answer.remaining() < 16) {
                 answer.flip()
                 answer = ByteBuffer.allocateDirect(answer.limit() * 2).order(ByteOrder.LITTLE_ENDIAN).put(answer)
             }
             if (space == -2) {
-                answer.putInt(texts.widestWord(paragraph)).putInt(0).putInt(0)
+                answer.putInt(texts.widestWord(paragraph)).putInt(0).putInt(0).putInt(0)
             } else {
                 val lines = texts.lines(paragraph, space)
-                answer.putInt(lines.width).putInt(lines.height).putInt(lines.baseline)
+                answer.putInt(lines.width).putInt(lines.height).putInt(lines.baseline).putInt(lines.lineCount)
             }
             read++
         }

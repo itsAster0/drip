@@ -693,9 +693,29 @@ pub fn read_questions(bytes: &[u8]) -> Result<Vec<(i32, Paragraph)>, Mistake> {
     Ok(questions)
 }
 
-/// The answers of `measure`: width, height and first baseline of each (or `[word, 0, 0]` for -2).
-pub fn write_answers(answers: &[[i32; 3]]) -> Vec<u8> {
+/// The answers of `measure`: width, height, first baseline and number of lines of each (or `[word, 0, 0, 0]` for -2).
+pub fn write_answers(answers: &[[i32; 4]]) -> Vec<u8> {
     let mut out = Vec::new();
     answers.iter().for_each(|answer| answer.put(&mut out));
     out
+}
+
+/// Measures one text at a width (pixels, negative for no limit): width, height and lines in pixels. None when the answer is bad.
+pub fn measure_text(
+    paragraph: &Paragraph,
+    width: i32,
+    measure: &mut dyn crate::layout::Measure,
+) -> Option<[i32; 3]> {
+    let mut block = Vec::new();
+    1u32.put(&mut block);
+    width.min(1 << 29).put(&mut block);
+    paragraph.put(&mut block);
+    let bytes = measure.measure(&block);
+    let r = &mut Reader::new(&bytes);
+    let [wide, tall, _, lines] = <[i32; 4]>::get(r).ok()?;
+    if wide < 0 || tall < 0 || lines < 0 {
+        return None;
+    }
+    r.done().ok()?;
+    Some([wide, tall, lines])
 }

@@ -6,6 +6,7 @@ mod clipped;
 mod draw;
 mod kept;
 mod list;
+mod measure;
 mod ons;
 mod reads;
 mod sized;
@@ -35,6 +36,8 @@ const CALL: &str = "call () -> nil";
 const TYPED: &str = "call (text) -> nil";
 /// The one for a function that takes the number of a page.
 const PAGED: &str = "call (int) -> nil";
+/// The one for the function that hears the scale of a zoom.
+const SCALED: &str = "call (num) -> nil";
 
 /// What the native view of a plugin may call.
 struct Native {
@@ -156,6 +159,8 @@ enum Means {
     Above,
     End,
     Text,
+    /// Measures a text with a look of `text` and gives its size and lines.
+    TextMeasure,
     /// Holds texts and links, which are pieces of one text.
     Paragraph,
     /// A number that counts to its new value.
@@ -301,7 +306,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 86] = {
+const MEANS: [(&str, Means); 88] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -359,6 +364,7 @@ const MEANS: [(&str, Means); 86] = {
         ("on.drag", Means::On(When::Drag)),
         ("on.past", Means::On(When::Past)),
         ("on.turned", Means::On(When::Turned)),
+        ("on.first", Means::On(When::First)),
         ("on.back", Means::On(When::Back)),
         ("draw.list", Means::List),
         ("draw.loop", Means::Loop),
@@ -381,6 +387,7 @@ const MEANS: [(&str, Means); 86] = {
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
         ("screen.still", Means::Still),
+        ("text.measure", Means::TextMeasure),
         ("screen.capture", Means::Capture),
         ("draw.private", Means::Private),
         ("screen.over", Means::Over),
@@ -414,6 +421,7 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
         "screen.answer",
         "screen.captured",
         "screen.drawn_still",
+        "text.measured",
     ];
     told::THINGS.iter().map(|it| it.name).chain(asked)
 }
@@ -728,6 +736,8 @@ pub struct Views {
     /// The pictures that tasks asked for, and what only the views of one have.
     stills: Vec<still::Asked>,
     still: Option<still::Still>,
+    /// Measurements of texts that tasks asked for.
+    measures: Vec<measure::Asked>,
     /// Marked screen captures queued for the next `present`, in flight on the renderer, or dropped on reset.
     captures_pending: Vec<capture::PendingCapture>,
     captures_active: Vec<capture::ActiveCapture>,
@@ -812,6 +822,8 @@ pub struct Views {
     scroll_marks: Vec<(Id, Vec<u32>)>,
     /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
+    /// The scale that each zoom was told last.
+    zoomed: Vec<(Id, f32)>,
     turns: Vec<Turn>,
     press: backs::Press,
     /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
@@ -914,6 +926,7 @@ impl Views {
             toast: None,
             stills: Vec::new(),
             still: None,
+            measures: Vec::new(),
             captures_pending: Vec::new(),
             captures_active: Vec::new(),
             captures_abandoned: Vec::new(),
@@ -961,6 +974,7 @@ impl Views {
             events: Vec::new(),
             scroll_marks: Vec::new(),
             paged: Vec::new(),
+            zoomed: Vec::new(),
             turns: Vec::new(),
             peeks: None,
             peeking_back: false,

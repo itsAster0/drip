@@ -1164,7 +1164,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                     }
                     override fun measure(questions: ByteBuffer): ByteBuffer {
                         val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(0)
-                        return ByteBuffer.allocateDirect(count * 12)
+                        return ByteBuffer.allocateDirect(count * 16)
                     }
                     override fun trouble(what: String) = Unit
                     override fun ended() = done.countDown()

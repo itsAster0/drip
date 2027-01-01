@@ -2540,6 +2540,7 @@ impl<'a> Checker<'a> {
             ["clipped"] => Some(Ok("clipped".into())),
             ["scroll", "past"] => Some(Ok("scroll.past".into())),
             ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
+            ["scroll", "first"] => Some(Ok("scroll.first".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),
             ["input", "selection"] => Some(Ok("input.selection".into())),
             ["paragraph", "pictures"] => Some(Ok("paragraph.pictures".into())),

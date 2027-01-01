@@ -3,8 +3,8 @@
 
 use super::*;
 use drip_code::told::{
-    SITE, drag, on_change, on_drag, on_every, on_open, on_past, on_sent, on_turned, track, wears,
-    when as when_bit,
+    SITE, drag, on_change, on_drag, on_every, on_first, on_open, on_past, on_sent, on_turned,
+    track, wears, when as when_bit,
 };
 use drip_code::views::number_of;
 
@@ -306,6 +306,16 @@ impl<'t> Lower<'t> {
             let site = self.own_site("turned");
             let own = vec![(on_turned::NUMBER, number[0])];
             return self.tell_on("on.turned", site, own, vec![Type::Bool], &[name], body, "");
+        }
+        if let Some(scrolled) = self.event_input(value, "first", 0) {
+            let scroll_ty = Type::maybe(self.ty(&scrolled.ty));
+            let scroll_slots = self.expr_as(scrolled, &scroll_ty);
+            let number = self.call_language("scroll_number", &[], scroll_slots, &Type::Int);
+            let site = self.own_site("first");
+            let own = vec![(on_first::NUMBER, number[0])];
+            let key = Type::named(self.names["ScrollKey"][0], &[]);
+            let gives = Type::maybe(key);
+            return self.tell_on("on.first", site, own, vec![gives], &[name], body, "");
         }
         for (which, called) in DRAGS.iter().enumerate() {
             let Some(drag) = self.event_input(value, called, 0) else {

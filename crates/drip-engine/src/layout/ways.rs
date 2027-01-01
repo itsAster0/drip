@@ -1,7 +1,7 @@
 //! How a part comes and goes. A new one is sent as it begins and again as it is, with a motion, both in one block. One that is gone stays
 //! with the renderer until its motion has ended, which the engine's own clock says. So the renderer needs to know nothing of this.
 
-use super::wire::{Look, Motion, Wire};
+use super::wire::{Color, Look, Motion, Wire};
 use super::write::{change, near, start};
 use super::{Id, Refused, Tree, slot};
 
@@ -17,6 +17,8 @@ pub enum Way {
     None,
     /// Only a box can fade or grow, because nothing else has a look.
     Fade,
+    /// Only the shade of an `above` fades; what lies in it keeps its opacity and moves by its own way.
+    FadeShade,
     Grow,
     /// From below, by its own height.
     Slide,
@@ -107,6 +109,14 @@ impl Tree {
                 }),
                 None,
             ),
+            Way::FadeShade if is_box => {
+                let current = look();
+                let fill = match current.fill {
+                    Color::Is(argb) => Color::Is(argb & 0x00ff_ffff),
+                    other => other,
+                };
+                (Some(Look { fill, ..current }), None)
+            }
             Way::Grow if is_box => {
                 let mut look = Look {
                     opacity: 0.0,
@@ -214,7 +224,10 @@ impl Tree {
                             )
                         });
                     if had_follows
-                        && matches!(exit, Way::Slide | Way::SlideEnd | Way::Fade | Way::Grow)
+                        && matches!(
+                            exit,
+                            Way::Slide | Way::SlideEnd | Way::Fade | Way::FadeShade | Way::Grow
+                        )
                     {
                         start(out, change::FOLLOW, id);
                         0u8.put(out);

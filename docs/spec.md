@@ -142,7 +142,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `/` always gives a `num`. `div(a, b)` gives an `int`. `%` takes the sign of the right side.
 - `div` rounds down, also below zero: `div(-7, 2)` is `-4`. So `div(a, b) * b + a % b` is always `a`. `ceil(a / b)` rounds up.
 - An `int` that gets too large, or `div` by zero, is a bug.
-- `min` `max` `abs` `round` `floor` `ceil` `div` `sin` `cos` and `n.is_whole` are built in. `sin` and `cos` take radians and give the same result on every phone.
+- `min` `max` `abs` `round` `floor` `ceil` `div` `sin` `cos` `ln` and `n.is_whole` are built in. `sin` and `cos` take radians, `ln` is the natural logarithm, and they give the same result on every phone.
 - `num` follows the usual rules of IEEE 754, so `1.0 / 0` is infinity.
 - `"12.5".num()` is a `num!` and `"12".int()` an `int!`, so a text that is none, or too large a number, is an error and no bug. The `num` is the
   closest one there is. `-3e8`, `+7`, `.5` and `5.` are numbers, and nothing with a space, a `,` or a word in it is one.
@@ -600,11 +600,13 @@ saved source profile: Profile = fetch_profile() fresh for 6h
 | `courses.error` | Why the last fetch failed, or `nil` |
 | `courses.updated` | When the last good answer came, or `nil` |
 | `courses.is_old` | It is past its `fresh for` |
+| `courses.state` | The same as `loading` and `updated`, without showing the source when a view reads it |
 | `courses.refresh()` | Fetch again now. While one is running, this joins it |
 | `courses.expire()` | Count it as old from now on |
 | `courses.get()` | For code without a screen, such as a job: the value if it's fresh, or else a new one. Gives a `T!` |
 
 - The right side gives a `T!`. It runs when a screen first shows the source, not before.
+- **Looking without fetching:** `courses.state.loading` and `courses.state.updated` give the same values as `loading` and `updated`, and a view that reads only `state` still draws again when they change, but doesn't show the source, so no fetch begins.
 - A failure keeps the old value. `saved` also keeps it after the app closes.
 - A source with inputs has one value for each set of inputs: `marks(course.id).value`.
 - When no open screen shows it any more, its fetch is cancelled.

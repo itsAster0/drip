@@ -2227,6 +2227,67 @@ fn a_shared_part_flies_from_the_page_that_is_left() {
     }
 }
 
+/// `gap` stands between full-width pages without `peek`; with `peek` it keeps the room for neighbours as it was.
+#[test]
+fn a_pager_gap_stands_between_pages_without_peek() {
+    let source = MOVES.replace(
+        "at, new => { at = new })",
+        "at, new => { at = new }, gap: 12)",
+    );
+    let place = |phone: &Phone, what: &str| {
+        phone
+            .window
+            .parts()
+            .into_iter()
+            .rev()
+            .find(|it| it.text.as_ref().is_some_and(|it| it.1 == what))
+            .unwrap()
+            .place
+    };
+    let mut phone = Phone::new(&source);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 412.0, 824.0], 0)));
+    let first = place(&phone, "Page 10");
+    assert_eq!((first[0], first[2]), (0, 400));
+    let last = place(&phone, "Page 30");
+    assert_eq!((last[0], last[2]), (824, 400));
+    // From right to left the pages keep their places, with the last at the start.
+    let mut rtl = Window::begins();
+    rtl[39] = 1;
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 412.0, 824.0], 2)));
+    // A lone page is as wide as the pager and has one place.
+    let alone = Phone::new(&source.replace("[10, 20, 30]", "[10]"));
+    assert_eq!(around(&alone, "Page 10").rest, Some((vec![0.0], 0)));
+    let page = place(&alone, "Page 10");
+    assert_eq!((page[0], page[2]), (0, 400));
+    // With `peek`, the page width and places stay the same.
+    let source = MOVES.replace(
+        "at, new => { at = new })",
+        "at, new => { at = new }, peek: 24, gap: 12)",
+    );
+    let phone = Phone::new(&source);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 340.0, 680.0], 0)));
+    let page = place(&phone, "Page 10");
+    assert_eq!((page[0], page[2]), (36, 328));
+}
+
+#[test]
+fn a_pager_with_a_height_makes_pages_near_a_gap() {
+    let source = TURNED.replace(", height: 300)", ", height: 300, gap: 12)");
+    let mut phone = Phone::new(&source);
+    assert_eq!(phone.days(), [0, 1]);
+    rests(&mut phone, "Below 0", 1);
+    assert_eq!(phone.days(), [0, 1, 2]);
+    rests(&mut phone, "Below 1", 2);
+    assert_eq!(phone.days(), [0, 1, 2, 3]);
+    phone.stands(None);
+    assert_eq!(phone.days(), [1, 2, 3]);
+}
+
 #[test]
 fn pages_that_peek_have_one_more_beside_them() {
     let source = TURNED.replace(", height: 300)", ", height: 300, peek: 24, gap: 12)");
@@ -2572,6 +2633,45 @@ fn a_popover_lies_next_to_the_part_before_it() {
     phone.press("c", "");
     let (own, button) = (panel(&phone), place(&phone, "c"));
     assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
+}
+
+/// `edge` and `offset` move the distances from the edges and from the part, for a popover and for `above(beside: true)`.
+#[test]
+fn a_popover_keeps_the_distances_it_is_told() {
+    for opener in [
+        "popover(shown, close, edge: 24, offset: 12) { text(\"Body\") }",
+        "if shown { above(close, beside: true, edge: 24, offset: 12) { box { tap { }  text(\"Body\") } } }",
+    ] {
+        let mut phone = Phone::new(&format!(
+            r#"
+            state shown = false
+            fn close() {{ shown = false }}
+            screen Home() {{
+              column(width: .fill, height: .fill) {{
+                button("Open") {{ shown = true }}
+                {opener}
+              }}
+            }}
+            fn main() {{ open(Home()) }}
+            "#
+        ));
+        phone.press("Open", "");
+        let place = |phone: &Phone, what: &str| {
+            let part = phone.window.parts().into_iter().rev();
+            let mut around = part.filter(|it| it.text.as_ref().is_some_and(|it| it.1 == what));
+            let [x, y, width, height] = around.next().expect(what).place;
+            [x, y, x + width, y + height]
+        };
+        let panel = |phone: &Phone| {
+            let screen = &phone.window.screen;
+            let over = *screen.nodes[&0].kids.last().unwrap();
+            let [x, y, width, height] = screen.nodes[&screen.nodes[&over].kids[0]].place;
+            [x, y, x + width, y + height]
+        };
+        let (own, button) = (panel(&phone), place(&phone, "Open"));
+        assert_eq!(own[1], button[3] + 12, "{opener}\n{}", phone.window.screen);
+        assert_eq!(own[0], 24, "{opener}\n{}", phone.window.screen);
+    }
 }
 
 /// The words go to what gets the finger.
@@ -4659,6 +4759,69 @@ fn over_panel_enters_and_exits_with_motion_and_respects_less_motion() {
     still.press("Yes", "");
     assert!(still.has("State done") && !still.has("Confirm action"));
     assert_eq!(still.live.next_tick(), None);
+}
+
+/// The shade of an `above` fades by itself while what lies in it keeps its opacity and moves by its own exit.
+#[test]
+fn the_shade_of_above_fades_alone_and_the_body_keeps_its_own_motion() {
+    let source = r#"
+        state sheet_open = false
+        state dialog_open = false
+        state plain_open = false
+        fn close() { sheet_open = false  dialog_open = false  plain_open = false }
+        screen Home() {
+          button("Sheet") { sheet_open = true }
+          sheet(sheet_open, close) { text("Sheet body") }
+          button("Dialog") { dialog_open = true }
+          dialog(dialog_open, close) { text("Dialog body") }
+          button("Plain") { plain_open = true }
+          if plain_open {
+            above(close, shade: 0.4) {
+              box(pad: 16) {
+                tap { }
+                text("Plain body")
+              }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+    "#;
+    // A sheet slides down with its opacity kept; only the shade's fill goes clear.
+    let mut phone = Phone::moving(source);
+    phone.press("Sheet", "");
+    phone.back();
+    let root = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let panel = phone.window.screen.nodes[&root].kids[0];
+    let above = &phone.window.screen.nodes[&root];
+    assert_eq!(above.look.opacity, 1.0);
+    assert_eq!(above.look.fill, Color::Is(0));
+    let slide = &phone.window.screen.nodes[&panel];
+    assert_eq!(slide.look.opacity, 1.0);
+    let y = slide.place[1];
+    phone.tick(1_200);
+    assert!(!phone.has("Sheet body"));
+    let _ = y;
+
+    // A dialog grows out with its own fade and scale.
+    phone.press("Dialog", "");
+    phone.back();
+    let root = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let panel = phone.window.screen.nodes[&root].kids[0];
+    assert_eq!(phone.window.screen.nodes[&root].look.opacity, 1.0);
+    assert_eq!(phone.window.screen.nodes[&root].look.fill, Color::Is(0));
+    assert_eq!(phone.window.screen.nodes[&panel].look.opacity, 0.0);
+    phone.tick(1_500);
+
+    // A body without its own exit stays until the shade has gone, then leaves with it.
+    phone.press("Plain", "");
+    phone.back();
+    let root = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let body = phone.window.screen.nodes[&root].kids[0];
+    assert_eq!(phone.window.screen.nodes[&root].look.opacity, 1.0);
+    assert_eq!(phone.window.screen.nodes[&root].look.fill, Color::Is(0));
+    assert_eq!(phone.window.screen.nodes[&body].look.opacity, 1.0);
+    phone.tick(1_700);
+    assert!(!phone.has("Plain body"));
 }
 
 #[test]
@@ -6841,6 +7004,88 @@ fn scroll_show_private_key_and_type_checks() {
     assert!(phone.said.0.iter().any(|out| matches!(out, Out::Log { text } if text.contains("private key") && !text.contains("top-secret-42"))));
 }
 
+/// `on where.first` gives the key of the first row that is seen, only when that row changes.
+#[test]
+fn the_first_visible_row_of_a_list_keys_its_scroll() {
+    let mut phone = Phone::new(
+        r#"
+        type Slot { key id: text, title: text }
+
+        fn slots() -> [Slot] {
+          var all: [Slot] = []
+          for i in 0..40 { all.push(Slot { id: "s{i}", title: "Row {i}" }) }
+          return all
+        }
+        state all_slots = slots()
+        screen Home() {
+          state first = ""
+          state calls = 0
+          let where = scrolled()
+          on where.first { key =>
+            calls += 1
+            if let one = key {
+              first = if one.is_text { one.text } else { "{one.number}" }
+            } else {
+              first = ""
+            }
+          }
+          column(width: .fill, height: .fill) {
+            button("Jump") { where.show("s20", at: .Start) }
+            button("Top") { where.show("s0", at: .Start) }
+            text("first {first} calls {calls}")
+            list(all_slots, height: 300, scroll: where) { slot => box(height: 90) { text(slot.title) } }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(phone.has("first s0 calls 1"), "{}", phone.window.screen);
+    // A small scroll that stays in the first row changes no key.
+    for to in [10, 20, 30] {
+        phone.scroll(to);
+        assert!(
+            phone.has("first s0 calls 1"),
+            "to {to}\n{}",
+            phone.window.screen
+        );
+    }
+    // Once the row changes, it tells once.
+    phone.scroll(100);
+    assert!(phone.has("first s1 calls 2"), "{}", phone.window.screen);
+    phone.press("Jump", "");
+    assert!(phone.has("first s20 calls 3"), "{}", phone.window.screen);
+    phone.press("Top", "");
+    assert!(phone.has("first s0 calls 4"), "{}", phone.window.screen);
+}
+
+#[test]
+fn the_first_visible_part_of_a_scroll_gives_its_int_key() {
+    let mut phone = Phone::new(
+        r#"
+        screen Home() {
+          state first = 0
+          state calls = 0
+          let where = scrolled()
+          on where.first { key =>
+            calls += 1
+            if let one = key { first = one.number }
+          }
+          column(width: .fill, height: .fill) {
+            button("Jump") { where.show(2) }
+            text("first {first} calls {calls}")
+            scroll(height: 100, scroll: where) {
+              for i in 0..6 { box(height: 90, mark: i) { text("Row {i}") } }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(phone.has("first 0 calls 1"), "{}", phone.window.screen);
+    phone.press("Jump", "");
+    assert!(phone.has("first 2 calls 2"), "{}", phone.window.screen);
+}
+
 #[test]
 fn scroll_show_clears_list_seek_on_begin_again_and_resize() {
     let mut phone = Phone::new(
@@ -8564,4 +8809,79 @@ fn main() { go(Home()) }
     phone.drag_full(free, 0, [0.0, 0.0], [0.0, 0.0], [40.0, 25.0]);
     phone.drag_full(free, 2, [-30.0, 20.0], [-600.0, 300.0], [40.0, 25.0]);
     assert!(phone.has("e:160,25:600,300"), "{}", phone.window.screen);
+}
+
+#[test]
+fn a_zoom_hears_its_scale_when_it_rests_and_goes_to_another() {
+    let mut phone = Phone::new(
+        r#"
+screen Home() {
+  state at = 1.0
+  state heard = 0
+  column(pad: 16, gap: 12) {
+    text("at {at} heard {heard}")
+    box(width: 200, height: 200) {
+      zoom(most: 4, at: at, set: next => { at = next  heard += 1 }) {
+        box(width: 200, height: 200) { text("Map") }
+      }
+    }
+    button("Set") { at = 3 }
+    button("Too big") { at = 9 }
+  }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    let id = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, node)| (node.zoom[0] == 4.0).then_some(id))
+        .expect("a zoom");
+    assert_eq!(phone.window.screen.nodes[&id].zoom, [4.0, 1.0]);
+    assert!(phone.has("at 1 heard 0"));
+    let mut event = vec![16];
+    event.extend(id.to_le_bytes());
+    event.extend(2.5f32.to_bits().to_le_bytes());
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.draw();
+    assert!(phone.has("at 2.5 heard 1"), "{}", phone.window.screen);
+    phone.press("Set", "");
+    assert!(phone.has("at 3 heard 1"));
+    assert_eq!(phone.window.screen.nodes[&id].zoom, [4.0, 3.0]);
+    phone.press("Too big", "");
+    assert_eq!(phone.window.screen.nodes[&id].zoom, [4.0, 4.0]);
+}
+
+#[test]
+fn source_state_looks_without_fetching_and_follows_updates() {
+    let mut phone = Phone::new(
+        r#"
+state fetches = 0
+source news: text = load()
+fn load() -> text! {
+  wait(1s)
+  fetches += 1
+  return "one"
+}
+screen Home() {
+  column {
+    text("state {news.state.loading} {news.state.updated != nil} {fetches}")
+    button("Refresh") { news.refresh() }
+  }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    assert!(phone.has("state false false 0"), "{}", phone.window.screen);
+    assert!(
+        phone.waits().is_empty(),
+        "looking at its state must not fetch"
+    );
+    phone.press("Refresh", "");
+    assert!(phone.has("state true false 0"), "{}", phone.window.screen);
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    assert!(phone.has("state false true 1"), "{}", phone.window.screen);
 }

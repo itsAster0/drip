@@ -14,7 +14,7 @@ use crate::layout::{
     Size, Style, TextAlign, Values, Way, Ways, fits, hears,
 };
 use drip_code::told::{self, field};
-use drip_code::views::{Draws, named, number_of};
+use drip_code::views::{Draws, Told, named, number_of};
 use std::cell::RefCell;
 
 /// In `of` of a `slip`: it was away.
@@ -559,6 +559,7 @@ impl Views {
         let motion = transition_motion(tree, set.got(field::TRANSITION));
         tree.set_motion(part.node, motion).expect("it's there");
         let way = |name| match set.int(name) {
+            Some(1) if now & LESS_MOTION == 0 && part.means == Means::Above => Way::FadeShade,
             Some(1) if now & LESS_MOTION == 0 => Way::Fade,
             Some(2) if now & LESS_MOTION == 0 => Way::Slide,
             Some(3) if now & LESS_MOTION == 0 => Way::Grow,
@@ -974,8 +975,12 @@ impl Views {
                 Some(Got::Effects(at)) => Some(looks.effects(at).0.clone()),
                 _ => None,
             };
-            let zoom_most =
-                (part.means == Means::Zoom).then(|| tale.num(line, told::zooms::MOST) as f32);
+            let zoom = (part.means == Means::Zoom).then(|| {
+                (
+                    tale.num(line, told::zooms::MOST) as f32,
+                    tale.num(line, told::zooms::AT) as f32,
+                )
+            });
             let shades = part.means == Means::Above && !tale.is_true(line, told::above::BESIDE);
             let above_shade = shades.then(|| match tale.num(line, told::above::SHADE) {
                 shade if shade.is_finite() => shade.clamp(0.0, 1.0),
@@ -1080,9 +1085,23 @@ impl Views {
             tree.set_effects(part.node, effects)
                 .expect("it holds others");
             look.shift[0] *= mirror;
-            if let Some(most) = zoom_most {
+            if let Some((most, at)) = zoom {
                 look.cut_off = true;
-                tree.set_zoom(part.node, most).expect("it's a box");
+                let at = if at.is_finite() { at } else { 1.0 };
+                let moved = self
+                    .zoomed
+                    .iter()
+                    .find(|it| it.0 == part.node)
+                    .is_none_or(|it| it.1 != at);
+                if moved {
+                    match self.zoomed.iter_mut().find(|it| it.0 == part.node) {
+                        Some(told) => told.1 = at,
+                        None => self.zoomed.push((part.node, at)),
+                    }
+                    tree.set_zoom_to(part.node, most, at).expect("it's a box");
+                } else {
+                    tree.set_zoom(part.node, most).expect("it's a box");
+                }
             }
             // The page stays bright below what belongs to one part of it.
             if let Some(shade) = above_shade {
@@ -1357,9 +1376,10 @@ impl Views {
         turn.goes_to(at);
         let page = tree.kids(node).first().and_then(|it| tree.size(*it));
         let page = page.map_or(0.0, |it| f64::from(it[0]));
-        let beside = if page > 0.0 {
-            // A finger moves it by its own width at most, and then so much can be seen. A pixel that is missing isn't another page.
-            let shows = tree.size(node).map_or(0.0, |it| f64::from(it[0])) / page;
+        let step = page + f64::from(values.gap.max(0.0));
+        let beside = if page > 0.0 && step > 0.0 {
+            // A finger moves it by one step at most, and then so much can be seen. A pixel that is missing isn't another page.
+            let shows = tree.size(node).map_or(0.0, |it| f64::from(it[0])) / step;
             ((shows * 2.0 - 0.02).ceil() - 1.0).clamp(1.0, 9.0) as usize
         } else if values.pad[0] == [0.0; 2] {
             1
@@ -1592,7 +1612,7 @@ impl Views {
                 Means::Takes => hears::TAKES,
                 Means::Strokes => hears::STROKES,
                 // These say what happened without being asked.
-                Means::Pages | Means::Link | Means::Action | Means::Carry => 0,
+                Means::Pages | Means::Link | Means::Action | Means::Carry | Means::Zoom => 0,
                 _ => hears::TAP,
             }
         })
@@ -1911,6 +1931,7 @@ impl Views {
         });
         self.trails = trails;
         self.paged.retain(|it| tree.parent(it.0).is_some());
+        self.zoomed.retain(|it| tree.parent(it.0).is_some());
         self.turns.retain(|it| tree.parent(it.node).is_some());
         self.looks.forget_tracks();
     }
@@ -2293,8 +2314,16 @@ impl<I: Interpreter + Draws> Live<I> {
                 justify: Justify::Start,
                 ..Values::default()
             };
+            let distance = |at, default| match view.tale.input(line as usize, at) {
+                Told::Num(number) if number.is_finite() => (number as f32).max(0.0),
+                _ => default,
+            };
+            let (edge, next) = (
+                distance(told::above::EDGE, EDGE),
+                distance(told::above::OFFSET, NEXT),
+            );
             // As large as it wants to be, and at most as the window.
-            tree.set_values(node, of([[EDGE; 2]; 2]))
+            tree.set_values(node, of([[edge; 2]; 2]))
                 .expect("it holds others");
             self.layout(out, tree, measure)?;
             let unit = tree.unit();
@@ -2303,7 +2332,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let part = before.and_then(|it| Some((tree.in_window(it)?, tree.size(it)?)));
             let (part, size) = part.unwrap_or_default();
             let own = tree.size(panel).unwrap_or_default();
-            let (edge, next) = ((EDGE * unit) as i32, (NEXT * unit) as i32);
+            let (edge, next) = ((edge * unit) as i32, (next * unit) as i32);
             // From where reading begins.
             let start = if tree.right_to_left() {
                 window[0] - part[0] - size[0]
@@ -2339,7 +2368,10 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             let y = y.clamp(first, last);
             let far = |at: i32, side: i32| (at - side) as f32 / unit;
-            let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), EDGE]];
+            let pad = [
+                [far(x, sides[0]), 0.0],
+                [far(y, covered[1]), edge as f32 / unit],
+            ];
             tree.set_values(node, of(pad)).expect("it holds others");
         }
         Ok(())

@@ -116,6 +116,7 @@ things! {
     above "draw.above" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
         CLOSE 2, "close" Kept; BESIDE 3, "beside" Bool; SHADE 4, "shade" Num;
+        EDGE 5, "edge" Num; OFFSET 6, "offset" Num;
     }
     pages "draw.pages" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
@@ -125,7 +126,10 @@ things! {
         /// What something follows it by.
         NUMBER 10, "scroll" Int;
     }
-    zooms "draw.zooms" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; MOST 2, "most" Num; }
+    zooms "draw.zooms" dressed true {
+        SITE 0, "site" Int; NAMED 1, "look" Int; MOST 2, "most" Num;
+        AT 3, "at" Num; SET 4, "set" Kept;
+    }
     arranged "draw.arranged" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
         ACROSS 2, "across" Kept; DOWN 3, "down" Kept; START 4, "" Start;
@@ -236,6 +240,7 @@ things! {
         NUMBER 4, "" Int; AT 5, "" Num;
     }
     on_turned "on.turned" { SITE 0, "site" Int; START 1, "" Start; RUN 2, "" Kept; PRIVATE 3, "" Text; NUMBER 4, "" Int; }
+    on_first "on.first" { SITE 0, "site" Int; START 1, "" Start; RUN 2, "" Kept; PRIVATE 3, "" Text; NUMBER 4, "" Int; }
     kept_begin "kept.begin" { NUMBER 0, "" Int; INPUTS 1, "" Bool; }
     kept_end "kept.end" {}
     kept_used "kept.used" { NUMBER 0, "" Int; }
@@ -290,6 +295,8 @@ things! {
     joined "draw.joined" {}
     /// Captures a marked part on screen as a `Still`.
     capture "screen.capture" { MARK 0, "" Text; }
+    /// Measures a text with a look of `text` and a width.
+    measure "text.measure" dressed true { NAMED 1, "look" Int; VALUE 2, "value" Text; WIDTH 3, "width" Num; }
     touch "draw.touch" { SITE 0, "site" Int; NAMED 1, "look" Int; DOWN 2, "down" Kept; UP 3, "up" Kept; START 4, "" Start; }
     tap_twice "draw.tap_twice" { SITE 0, "site" Int; NAMED 1, "look" Int; ABOUT 2, "about" Text; RUN 3, "run" Kept; START 4, "" Start; }
     carry "draw.carry" { SITE 0, "site" Int; NAMED 1, "look" Int; WORDS 2, "words" Text; }

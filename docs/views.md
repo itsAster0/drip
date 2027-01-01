@@ -393,9 +393,10 @@ view Tools(sort: (bool) -> nil, remove: () -> nil) {
 - **A `popover` lies next to the part before it**, which is its button in nearly every app. Without a part before it, it lies next to what is around it.
   To name the part would take one more word each time. And to always take what is around it would put it next to the whole row here, which looks like a
   mistake of the engine.
-- **The engine finds its place, after everything else has one.** It begins where the button begins, 4 units below. Without room below it goes above.
-  Near the other edge it ends where the button ends. It stays 8 units away from the edges, the bars and the keyboard, and moves when they do.
+- **The engine finds its place, after everything else has one.** It begins where the button begins, `offset` units below (4 by default). Without room below it goes above.
+  Near the other edge it ends where the button ends. It stays `edge` units away from the edges, the bars and the keyboard (8 by default), and moves when they do.
   With room on neither side it covers its button, because all of it can be seen then. A test without a phone sees the same places.
+  `popover(open, close, edge: 16, offset: 8) { .. }` and `above(close, beside: true, edge: 16, offset: 8) { .. }` change both distances.
 - **The page behind it stays bright**, because the popover belongs to one part of it. Otherwise it is like a `dialog`: a tap next to it and back call `close`,
   and a screen reader finds only what is in it.
 - Where a button in a `zoom` is, or one that a finger moved, the engine doesn't follow. The popover is next to its place without that.
@@ -613,8 +614,8 @@ away. The rows are one flat list, with the day above its classes, because then a
 - A screen reader takes the finger for itself, so it finds a button "Refresh" there. In a test, `press("Refresh")` does it.
 - `loading` comes from outside, as `open` of a `dialog` does. So it can't stay down when a fetch fails.
 
-**`zoom(most: 4) { image(map) }`** lets [two fingers](screen.md#zoom) make what is in it larger. It takes the room that is there, so it belongs into a `box` with a size when that is
-too much. No script hears of it.
+**`zoom(most: 4, at: scale, set: next => { scale = next }) { image(map) }`** lets [two fingers](screen.md#zoom) make what is in it larger. It takes the room that is there, so it belongs into a `box` with a size when that is
+too much. `set` hears how large it is when the fingers let go, and also after two quick taps or the wheel, never once for each frame. Another `at` makes it that large, clamped to `1..most`; without it, it stays where the user left it. The choices behave as a `pager`'s `at` and `set`.
 
 **`page(source) { .. }`** is a choice right where it stands, on what the source holds. It needs no instruction.
 
@@ -634,6 +635,7 @@ It reads only what it needs for that. So a refresh in the background draws nothi
 each drawing it tells its [sources](sources.md#what-the-engine-does) which these are. A fetch that begins then is on the screen in the same
 frame.
 
+- **Reading `source.state` doesn't show the source.** Its `loading` and `updated` are for looking without asking: the view still draws again when they change, but no fetch begins. Reading `value`, `error`, `updated`, `is_old` or `loading` does show it.
 - **A screen under another one starts no automatic fetch**, even when it can be seen under a panel. One that runs already goes on,
   and what the screen has stays. When `back` shows it again, what got old by then is fetched.
 - A row that is far away doesn't count, also in a screen under another one. Each row can have a source of its own, such as `seats(bus.id)`,
@@ -713,6 +715,7 @@ palette, `dark` or `pressed`.
 - **`font(family, size, bold: false, weight: 0, line_height: 0, letter_spacing: 0, slanted: false)`** sets a font in a theme or look. `weight` takes `1..1000` (`0` uses `700` when `bold: true` and `400` otherwise). `size`, `line_height` and `letter_spacing` are in units and scale with the phone's letter size (and with `Theme.with(font_scale:)` for named theme fonts) on both `text` and `input`.
 - **`slanted`, `underline`, `strike` and `even_digits`** are `bool` fields on `Look` that go down to the parts inside, as `font` does. `even_digits` gives all digits equal width (`tnum`), also in `measure`. They count for `text`, `link`, `counting`, `button` and the pieces of a `paragraph`; `slanted` and `even_digits` count for `input` too.
 - **`shrink_to: 12`** on `Look` lets a `text`, `link`, `counting`, `button` or `paragraph` scale its letters down (at most down to this unit size) until it fits into its `lines` or its fixed `height`. The engine tries at most 6 smaller sizes by halving the range, caches the answer by text, width, height limit and style so redraws ask `measure` nothing again, and sends the chosen size to the renderer. Without `lines` or a fixed `height`, `drip check` warns (`W11`).
+- **`measure(text, .title, width: 200)`** gives a `TextSize` with `width`, `height` and `lines` of a text in the look of a `text`, with the phone's real fonts and the user's letter size; in a test it uses the test letters. `width` is the most units a line may take; zero or less is as wide as it likes. The look's fields can also be written on the call, as on `text`, and its `lines` limit sets the most lines shown. It waits for the phone, so call it in an event or `on open`.
 - `themed(Paper) { .. }` is a holder that says which theme counts inside. It begins with the plain `ink` and `font` of that theme: the ink
   from outside may not be readable on it.
 - **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it
@@ -767,7 +770,8 @@ view Notes(count: int) {
 - **Only what is new on a screen that is already there comes in.** Not the parts of a screen that opens, or a hundred of them would move at once,
   except for a panel over the page, and not a row that is scrolled into view. The same for going: a row that is scrolled away and a screen that closes just go.
 - **The outermost part that is gone decides how long all of it stays.** Those inside it go their own way meanwhile, so a sheet slides down while
-  the shade around it fades. A part inside of one that has no `exit` goes at once.
+  the shade around it fades. The shade of an `above` fades by itself, while what lies in it keeps its opacity and moves by its own `exit`; a
+  body without one stays until the shade is gone. A part inside of one that has no `exit` goes at once.
 - **A part that is gone stays with the renderer, not in the layout.** The others take its room right away. Its view is closed, it hears nothing, and
   what is behind it can be tapped. When a part with the same site comes back before the end, it's a new one.
 - **The engine's own clock says when it has ended**, as for a toast. The plan was an event from the renderer. This needs no new bytes and no work on
@@ -952,9 +956,11 @@ pub behavior Sheet(closed: () -> nil) {
   - The pager fills that height. A shorter page stands in the middle of it, as it does beside a taller one, so give the page `height: .fill` to begin at the top.
   - A jump over more than 7 pages begins 7 pages before its goal, so it never makes a hundred on the way.
   - The rule is about views: the block of the pager still runs for each item, so let it call a view (`day => Day(day)`) and work things out in there.
-- `peek` shows that much of each neighbour beyond the `gap` between pages. Both default to zero. Centre even the first and last
-  so the card stays the same size and in the same place. A lone page gets the whole width. Tap a visible edge to turn
-  the page safely, without pressing anything on it. A screen reader visits one page at a time.
+- `gap` stands between pages, seen only while turning. Without `peek`, each page is as wide as the pager when it rests, so the
+  places where it rests are the pager's width and the gap apart. `peek` shows that much of each neighbour beyond the gap, and
+  makes each page smaller on both sides by the peek and the gap. Both default to zero. Centre even the first and last so the
+  card in `peek` stays the same size and in the same place. A lone page gets the whole width. Tap a visible edge to turn the page
+  safely, without pressing anything on it. A screen reader visits one page at a time.
 - **A finger pulls a `sheet` down and away**, which calls its `close`. A list in it goes first. When `close` doesn't close it, it comes back.
 
 - **A drag has a number like `scrolled()`.** What follows it takes the closest part around it that hears this drag, or itself. So one behaviour on ten cards
@@ -1045,16 +1051,16 @@ view Ring() {
 - **What the function may use:** `num`, `int`, `bool`, `Rgb`, `Color`, `let`, `var`, arithmetic and comparisons, `if`/`else`, `return`,
   calls to other pure functions (no recursion), fixed-count loops (`for i in a..b` where `a` and `b` are constant integers with
   `0 <= b - a <= 64`), and pure math and colour helpers (`min`, `max`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `clamp`, `mix`,
-  `smoothstep`, `fract`, `sin`, `cos`, `atan2`, `rgba`, `rgb`, `blend`, `with_alpha`, `red`, `green`, `blue`, `alpha`). The build
+  `smoothstep`, `fract`, `sin`, `cos`, `ln`, `atan2`, `rgba`, `rgb`, `blend`, `with_alpha`, `red`, `green`, `blue`, `alpha`). The build
   refuses anything else with a direct message: lists, maps, texts, records, enums, optionals, functions-as-values, `while` or
   non-constant loops, recursion, `state`/`saved`/`source`, effects, `private` values (both inside the function and passed to
   `shader(...)`), a missing `else:`, or going over the step limit.
 - **Step counting:** at build time the compiler sums worst-case per-pixel work: `1` for each operator, binding, assignment, branch
   check, `return`, or simple helper (`min`, `max`, `abs`, `floor`, `ceil`, `round`, `clamp`, `fract`, `mix`, `rgba`, `rgb`,
-  `with_alpha`, `red`, `green`, `blue`, `alpha`); `2` for `smoothstep` and `blend`; `4` for `sqrt`, `sin`, `cos` and `atan2`;
+  `with_alpha`, `red`, `green`, `blue`, `alpha`); `2` for `smoothstep` and `blend`; `4` for `sqrt`, `sin`, `cos`, `ln` and `atan2`;
   `max(then, else)` for `if`; `(b - a) * (1 + body)` for `for i in a..b`; and `1 + callee` for each helper call. The limit is
   **512 steps per pixel**, max helper depth 8, and max 16 KB of generated AGSL per shader.
-- **Odd numbers and accuracy:** integer division and modulo guard against `0` and overflow; `clamp`, `smoothstep`, `sqrt` and `atan2`
+- **Odd numbers and accuracy:** integer division and modulo guard against `0` and overflow; `clamp`, `smoothstep`, `sqrt`, `ln` and `atan2`
   guard out-of-domain inputs; and the final RGBA channels turn `NaN` to `0`, clamp to `[0, 1]`, and premultiply alpha for AGSL.
   Because graphics chips use 32-bit or 16-bit floats, rendered pixels may differ slightly from the interpreter (up to 2/255 per channel).
 - **"Remove animations" and visibility:** with "Remove animations" on, a repeating time track holds at its first point, a one-shot
@@ -1207,6 +1213,7 @@ screen Day(slots: [Slot], now: text) {
 - **Later calls move smoothly, and jump with "Remove animations".** Once a scroll is on screen, `show` glides there. In a `list` whose rows ahead aren't built or measured yet, the engine refines the glide as real row heights arrive until the target row lands in place.
 - **A finger always wins.** Touching, dragging, scrolling with a wheel, or a screen reader action stops a glide at once, and any pending height refinement or later `show` during an active drag is ignored.
 - **Missing or empty keys do nothing.** In development they log once (without printing `private` values); in a release they stay silent. After a bug or `else undo` in the same event, `show` never happened.
+- **The first row that is seen** is readable with `on where.first { key => .. }`. It gives a `ScrollKey?`: its `text` (when `is_text`) or its `number`, or `nil` when there is none. A `new` type of `text` or `int` arrives as its raw text or number. It fires only when that row changes, never once for each frame, and never draws the list again for scrolling within the same row.
 - **Nested, sideways, RTL, keyboard and screen readers.** `where.show` targets the scroll carrying `where`; if the marked part sits inside an inner scroll, that inner scroll aligns first. Sideways scrolls align from reading start in both LTR and RTL. When a scroll fills the page behind the keyboard or bars, `.Center` and `.End` align within the unobstructed area above the keyboard. Android sends spaced `TYPE_VIEW_SCROLLED` events so a screen reader updates focus bounds without stealing focus from a button outside the scroll.
 - **Tests and recordings.** In `drip test`, `shows("..")` sees the rows built by a `list`, `visible("..")` checks whether a text is actually inside the viewport of enclosing `scroll`s and `list`s, and `on scroll.past` settles after `show`. Recordings replay `show` from the triggering event and never write private keys.
 

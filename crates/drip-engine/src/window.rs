@@ -206,10 +206,14 @@ impl Measure for Letters {
         };
         let size = |(width, paragraph): &(i32, Paragraph)| {
             if *width == -2 {
-                return [widest_word(paragraph).1, 0, 0];
+                return [widest_word(paragraph).1, 0, 0, 0];
             }
             let [wide, tall] = extent_of(paragraph, *width);
-            [wide, tall, letter_of(paragraph).1 * 3 / 4]
+            let mut lines = lines_of(paragraph, *width);
+            if paragraph.lines > 0 {
+                lines = lines.min(i32::from(paragraph.lines));
+            }
+            [wide, tall, letter_of(paragraph).1 * 3 / 4, lines]
         };
         write_answers(&questions.iter().map(size).collect::<Vec<_>>())
     }
