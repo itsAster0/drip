@@ -1434,8 +1434,9 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             val verifiesBefore304 = Updates.verifyCalls.get()
             Server.forget()
             hits("Check")
+            // The screen says "nothing" since the check before, so the answer itself is what to wait for.
+            until("active preview .list got 304") { server.returned304.get() == 1 }
             shows("nothing")
-            same(1, server.returned304.get(), "active preview .list got 304")
             same(0, Updates.verifyCalls.get() - verifiesBefore304, "304 on preview .list skips ECDSA verify")
 
             // 1. HTTP 404 on a preview `.list` does NOT leave the preview (could mean nothing for this build yet).
