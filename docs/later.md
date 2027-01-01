@@ -182,7 +182,6 @@ the language need the owner's yes.
 
 **What is awkward**
 
-29. The shade of `above` and what lies in it fade together, so a sheet can be seen through on its way out.
 37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
 
 **Sent on 31 December, seen on `450972ba`**

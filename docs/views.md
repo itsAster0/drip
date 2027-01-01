@@ -768,7 +768,8 @@ view Notes(count: int) {
 - **Only what is new on a screen that is already there comes in.** Not the parts of a screen that opens, or a hundred of them would move at once,
   except for a panel over the page, and not a row that is scrolled into view. The same for going: a row that is scrolled away and a screen that closes just go.
 - **The outermost part that is gone decides how long all of it stays.** Those inside it go their own way meanwhile, so a sheet slides down while
-  the shade around it fades. A part inside of one that has no `exit` goes at once.
+  the shade around it fades. The shade of an `above` fades by itself, while what lies in it keeps its opacity and moves by its own `exit`; a
+  body without one stays until the shade is gone. A part inside of one that has no `exit` goes at once.
 - **A part that is gone stays with the renderer, not in the layout.** The others take its room right away. Its view is closed, it hears nothing, and
   what is behind it can be tapped. When a part with the same site comes back before the end, it's a new one.
 - **The engine's own clock says when it has ended**, as for a toast. The plan was an event from the renderer. This needs no new bytes and no work on

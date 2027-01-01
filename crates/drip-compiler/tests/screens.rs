@@ -4733,6 +4733,69 @@ fn over_panel_enters_and_exits_with_motion_and_respects_less_motion() {
     assert_eq!(still.live.next_tick(), None);
 }
 
+/// The shade of an `above` fades by itself while what lies in it keeps its opacity and moves by its own exit.
+#[test]
+fn the_shade_of_above_fades_alone_and_the_body_keeps_its_own_motion() {
+    let source = r#"
+        state sheet_open = false
+        state dialog_open = false
+        state plain_open = false
+        fn close() { sheet_open = false  dialog_open = false  plain_open = false }
+        screen Home() {
+          button("Sheet") { sheet_open = true }
+          sheet(sheet_open, close) { text("Sheet body") }
+          button("Dialog") { dialog_open = true }
+          dialog(dialog_open, close) { text("Dialog body") }
+          button("Plain") { plain_open = true }
+          if plain_open {
+            above(close, shade: 0.4) {
+              box(pad: 16) {
+                tap { }
+                text("Plain body")
+              }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+    "#;
+    // A sheet slides down with its opacity kept; only the shade's fill goes clear.
+    let mut phone = Phone::moving(source);
+    phone.press("Sheet", "");
+    phone.back();
+    let root = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let panel = phone.window.screen.nodes[&root].kids[0];
+    let above = &phone.window.screen.nodes[&root];
+    assert_eq!(above.look.opacity, 1.0);
+    assert_eq!(above.look.fill, Color::Is(0));
+    let slide = &phone.window.screen.nodes[&panel];
+    assert_eq!(slide.look.opacity, 1.0);
+    let y = slide.place[1];
+    phone.tick(1_200);
+    assert!(!phone.has("Sheet body"));
+    let _ = y;
+
+    // A dialog grows out with its own fade and scale.
+    phone.press("Dialog", "");
+    phone.back();
+    let root = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let panel = phone.window.screen.nodes[&root].kids[0];
+    assert_eq!(phone.window.screen.nodes[&root].look.opacity, 1.0);
+    assert_eq!(phone.window.screen.nodes[&root].look.fill, Color::Is(0));
+    assert_eq!(phone.window.screen.nodes[&panel].look.opacity, 0.0);
+    phone.tick(1_500);
+
+    // A body without its own exit stays until the shade has gone, then leaves with it.
+    phone.press("Plain", "");
+    phone.back();
+    let root = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let body = phone.window.screen.nodes[&root].kids[0];
+    assert_eq!(phone.window.screen.nodes[&root].look.opacity, 1.0);
+    assert_eq!(phone.window.screen.nodes[&root].look.fill, Color::Is(0));
+    assert_eq!(phone.window.screen.nodes[&body].look.opacity, 1.0);
+    phone.tick(1_700);
+    assert!(!phone.has("Plain body"));
+}
+
 #[test]
 fn over_survives_ota_update_and_panel_page_switch() {
     let v1 = r#"

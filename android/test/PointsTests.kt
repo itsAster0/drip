@@ -1,6 +1,8 @@
 package drip.test
 
+import android.os.SystemClock
 import android.view.View
+import drip.renderer.BoxPart
 
 /** The part that shows this text and takes taps, or null. */
 private fun World.widget(text: String): View? = showing(text)
@@ -59,6 +61,33 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
                 "gap with peek: page starts at ${peekAt[0]}, expected $peekInset"
             }
         }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "points: 29 the shade of above fades alone while the body slides" to {
+        press("Shade")
+        press("Open sheet")
+        until("Sheet text") { widget("Sheet text")?.isShown == true }
+        settle()
+        val panel = main {
+            var view: View? = widget("Sheet text")
+            while (view != null && view !is BoxPart) view = view.parent as? View
+            view as BoxPart
+        }
+        val before = main { IntArray(2).also(panel::getLocationInWindow)[1] }
+        press("Close sheet")
+        SystemClock.sleep(180)
+        main {
+            val above = panel.parent as? BoxPart ?: throw Wrong("the sheet has no above around it")
+            check(kotlin.math.abs(above.alpha - 1f) < 0.01f) {
+                "the shade faded the whole subtree: above alpha ${above.alpha}"
+            }
+            check(kotlin.math.abs(panel.alpha - 1f) < 0.01f) {
+                "the sheet faded by itself: panel alpha ${panel.alpha}"
+            }
+            val now = IntArray(2).also(panel::getLocationInWindow)[1]
+            check(now > before) { "the sheet did not slide down: $before to $now" }
+        }
+        until("the sheet gone") { widget("Sheet text")?.isShown != true }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )

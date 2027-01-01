@@ -4,8 +4,26 @@ state page = "home"
 state shown = false
 state plain = 0
 state peeked = 0
+state sheet_open = false
 
-fn close() { shown = false }
+fn close() {
+  shown = false
+  sheet_open = false
+}
+
+look above { enter: .Fade  exit: .Fade  transition: 1s }
+look Slow.box { fill: .card  width: .fill  pad: .large  enter: .Slide  exit: .Slide  transition: 1s }
+
+view Slow(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, justify: .end) {
+      box(.box) {
+        tap { }
+        body()
+      }
+    }
+  }
+}
 
 screen Distance() {
   column(width: .fill, height: .fill, pad: 16, gap: 16) {
@@ -25,11 +43,24 @@ screen Pages() {
   }
 }
 
+screen Shade() {
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    button("Open sheet") { sheet_open = true }
+    Slow(sheet_open, close) {
+      text("Sheet text")
+      button("Close sheet") { close() }
+    }
+    button("To home") { page = "home" }
+  }
+}
+
 screen Home() {
   column(pad: 16, gap: 12) {
     if page == "distance" { Distance() }
     if page == "pages" { Pages() }
+    if page == "shade" { Shade() }
     if page == "home" {
+      button("Shade") { page = "shade" }
       button("Distance") { page = "distance" }
       button("Pages") { page = "pages" }
     }

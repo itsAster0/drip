@@ -559,6 +559,7 @@ impl Views {
         let motion = transition_motion(tree, set.got(field::TRANSITION));
         tree.set_motion(part.node, motion).expect("it's there");
         let way = |name| match set.int(name) {
+            Some(1) if now & LESS_MOTION == 0 && part.means == Means::Above => Way::FadeShade,
             Some(1) if now & LESS_MOTION == 0 => Way::Fade,
             Some(2) if now & LESS_MOTION == 0 => Way::Slide,
             Some(3) if now & LESS_MOTION == 0 => Way::Grow,
