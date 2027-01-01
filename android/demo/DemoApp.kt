@@ -9,6 +9,9 @@ class DemoApp : Application(), Home {
 
     override val wakes get() = DemoActivity.engine(this, kept.getString("app", "demo")!!)
 
+    /** The app of the last screen, for a share that opens the app from outside. */
+    fun current() = kept.getString("app", "demo")!!
+
     /** On the disk at once: a test may stop the app right after it. */
     fun opens(app: String) = kept.edit().putString("app", app).commit()
 }

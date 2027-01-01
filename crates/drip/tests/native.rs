@@ -1049,6 +1049,58 @@ fn outside_plugin_gets_listening_hook_in_kotlin_and_rust() {
     );
 }
 
+/// A plugin puts a part into the manifest only when the app sets a setting, once for each comma-separated value.
+#[test]
+fn a_manifest_part_can_wait_for_a_setting() {
+    let app = App::new(
+        "setting_manifest",
+        &[
+            ("app.drip", "use tiles\n"),
+            (
+                "main.drip",
+                "use tiles\nscreen Home() { button(\"Go\") { Tiles.look(\"x\") } }\nfn main() { open(Home()) }\n",
+            ),
+            (
+                "plugins/tiles.drip",
+                "pub settings {\n  /// Types to take.\n  types: text = \"\" from 0 to 100\n  /// Bytes to take.\n  bytes: size = 2 MB from 1 KB to 10 MB\n}\npub effect Tiles { look(name: text) }\n",
+            ),
+            (
+                "plugins/tiles_android/tiles_android.drip",
+                "use tiles\nanswer Tiles\n",
+            ),
+            (
+                "plugins/tiles_android/native/TilesAnswer.kt",
+                "package plugin.tiles_android\nclass TilesAnswer(app: App) : plugin.tiles.Tiles\n",
+            ),
+            (
+                "plugins/tiles_android/native/AndroidManifest.types.xml",
+                "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application>\n                     <activity android:name=\"plugin.tiles_android.Receive\">\n      <meta-data android:name=\"drip.tiles.types\" android:value=\"${types}\" />\n                       <meta-data android:name=\"drip.tiles.bytes\" android:value=\"${bytes}\" />\n      <!-- each: types -->\n                       <data android:mimeType=\"${item}\" />\n      <!-- end -->\n    </activity>\n  </application>\n</manifest>\n",
+            ),
+        ],
+    );
+    app.good();
+    let without = app.read("out/AndroidManifest.xml");
+    assert!(!without.contains("Receive"), "{without}");
+    app.write(
+        "app.drip",
+        "use tiles\nsettings tiles { types: \"text/plain, image/*\" }\n",
+    );
+    app.good();
+    let manifest = app.read("out/AndroidManifest.xml");
+    assert!(
+        manifest.contains("plugin.tiles_android.Receive")
+            && manifest.contains("android:value=\"text/plain, image/*\"")
+            && manifest.contains("android:value=\"2097152\"")
+            && manifest.contains("<data android:mimeType=\"text/plain\" />")
+            && manifest.contains("<data android:mimeType=\"image/*\" />"),
+        "{manifest}"
+    );
+    assert!(
+        manifest.matches("<data android:mimeType=").count() == 2,
+        "{manifest}"
+    );
+}
+
 /// Android reads some things from the app before a script runs, so they are written once for each thing that a word made.
 #[test]
 fn a_plugin_has_files_for_each_word() {

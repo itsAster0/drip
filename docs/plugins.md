@@ -1,6 +1,46 @@
 # Plugins
 
-Drip comes with a set of plugins for common needs (web requests, JSON, tables, background jobs, notifications, links, downloads, forms, editing, switches, counts, and more). They live in one place in the repository ([`plugins/`](../plugins)) and are built into the `drip` binary so `drip plugin` works completely offline and always matches this `drip`.
+Drip comes with a set of plugins for common needs (web requests, JSON, tables, background jobs, notifications, links, downloads, sharing, forms, editing, switches, counts, and more). They live in one place in the repository ([`plugins/`](../plugins)) and are built into the `drip` binary so `drip plugin` works completely offline and always matches this `drip`.
+
+## Shipped plugins
+
+| Plugin | Does |
+|---|---|
+| `apps` | Open a browser, mail draft, dialer or map |
+| `audio` | One player for longer sound that goes on when the app is left |
+| `background` | Scheduled and timed jobs that run while the app is closed |
+| `battery` | Battery level, charging and power saving |
+| `camera` | Live camera preview, QR/barcode scanning, torch and photos |
+| `clipboard` | Copy text and paste it on a tap |
+| `counts` | Counts phones, starts, bugs, crashes and undone releases |
+| `design` | Ready-made pages, sections, rows and Calm theme |
+| `downloads` | Background file downloads that survive restarts |
+| `edit` | Edit a draft copy of a record and detect clashes |
+| `feel` | Touch feedback for a choice, a success or an error |
+| `flow` | Limit calls, try them again, and spare a broken server |
+| `form` | Generated forms with validation and saved drafts |
+| `frames` | Measure frame timings and late frames on the phone |
+| `html` | Parse HTML pages, tables and form fields in pure Drip |
+| `http` | HTTPS requests, cookies, forms, uploads and redirects |
+| `json` | Decode and encode JSON for any Drip type |
+| `lines` | Server-sent event streams over HTTPS (uses http_android) |
+| `links` | Typed deep links to screens with account scoping |
+| `network` | Internet access and whether it may cost money |
+| `notices` | Notifications with channels, buttons and lock-screen privacy |
+| `os` | Android itself from Drip, as far as the app allows it |
+| `outbox` | Reliable calls queued in saved state and sent by a job |
+| `pick` | Choose photos or a file with the system picker |
+| `pictures` | Cached remote images over HTTPS (uses http_android) |
+| `place` | Coarse phone location and town name |
+| `sensors` | Foreground light, proximity, pressure, motion and step sensors |
+| `share` | Share text and files with other apps, and receive what they share |
+| `sockets` | Bidirectional text web sockets over TLS (wss://) |
+| `sounds` | Short sound cues bundled with the app |
+| `switches` | Remote feature switches changed without a release |
+| `table` | SQLite tables for large record lists, with test stand-in |
+| `unlock` | Ask Android to confirm the screen lock or a biometric |
+| `web` | Websites in the app, with their look, scripts, cookies and messages |
+| `widgets` | Widgets on the home screen, drawn from ordinary views |
 
 ## Commands
 
@@ -96,3 +136,7 @@ For a plugin in `plugins/` that isn't listed in `drip.plugins`:
 - **Deleted, removed, or renamed plugins:** if all files of a tracked plugin were deleted by hand, `status` says `gone`, `add` restores it, and `sync` removes it from `drip.plugins` (unless another installed plugin depends on it, in which case `sync` offers it as a missing dependency). If a plugin in `drip.plugins` was removed from Drip, `status` says `removed` and `sync` leaves its files in place so the app keeps building. If renamed in Drip's table, `status` names the replacement and `sync` does not delete user edits.
 - **Links and paths:** symlinks (for `drip.plugins`, `plugins/`, or any file or directory inside a managed plugin) and any path with `..`, an absolute prefix, or resolving outside the app folder are refused before reading or writing.
 - **Crash-safe writes and concurrent edits:** all new files and the updated `drip.plugins` are written to a staging directory inside the app folder first, existing files are backed up without moving them away, each file is atomically renamed over its target so every file is always whole (never missing or half-written), deletions follow, and `drip.plugins` is updated last. If a run is killed mid-way, files are whole (old or new) with the old `drip.plugins`, so the next `add` or `sync` finishes it cleanly and removes leftover staging folders from dead runs. If rollback itself fails, the backup folder is kept and its path is printed. Before writing, `add` and `sync` re-check `drip.plugins` and every touched plugin on disk and abort without writing if anything changed while waiting.
+
+## A plugin reading a finished download
+
+A plugin with Kotlin in the same app can read what `downloads` has loaded without reaching into its inner classes. Call `plugin.downloads_android.finishedDownload(context, name)` with the name the script gave the download. It gives a `FinishedDownload` with `name`, `title`, `fileName`, `type`, `size` and `open(): InputStream`, or `null` when there is no such download, it isn't done, or its file is gone, with the same checks as `Files.open`. The stream is read only, and its plugin closes it. A download in the phone's Downloads also gives a read-only stream where Android has one; a plugin never gets a path to write.

@@ -1,0 +1,2 @@
+// Receives what another app shares, for android/test/PluginTests.kt.
+settings share { types: "text/plain, image/*, application/pdf"  bytes: 1 MB  cache: 8 KB  reserve: 0 KB }

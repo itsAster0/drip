@@ -1,0 +1,25 @@
+use share
+
+state heard = "none"
+state count = 0
+state preview: private Image? = nil
+
+on Share.received { it =>
+  count += 1
+  var files: [text] = []
+  for file in it.files {
+    files.push("{file.name}:{file.mime}:{file.size}")
+    if file.mime.starts("image/") { preview = file.image }
+  }
+  let why = if let problem = it.problem { problem.message } else { "ok" }
+  heard = "{it.text}|{files.join(", ")}|{why}"
+}
+
+screen Home() {
+  column {
+    text("heard {count} {heard}")
+    if let picture = preview { image(picture, about: "Received picture") }
+  }
+}
+
+fn main() { open(Home()) }

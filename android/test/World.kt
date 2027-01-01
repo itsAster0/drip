@@ -159,6 +159,24 @@ class World(val runner: Runner, private val app: String?) {
         SystemClock.sleep(400)
     }
 
+    /** Closes the app, then opens the next activity from outside, as a share does when the app was closed. */
+    fun restartBy(open: () -> Unit) {
+        val old = activity
+        main { old.finish() }
+        check(old.over.await(20, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
+        until("the end of the activity") { old.isDestroyed }
+        open()
+        until("the new window", 30) {
+            val now = drip.demo.DemoActivity.opened
+            now != null && now !== old && !now.isDestroyed &&
+                runCatching { now.renderer.view.hasWindowFocus() && (now.renderer.view as ViewGroup).childCount > 0 }.getOrDefault(false)
+        }
+        activity = drip.demo.DemoActivity.opened!!
+        renderer = main { activity.renderer }
+        until("the window") { activity.window.decorView.hasWindowFocus() }
+        SystemClock.sleep(400)
+    }
+
     fun <T> main(work: () -> T): T {
         val task = FutureTask(work)
         runner.runOnMainSync(task)

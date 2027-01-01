@@ -17,7 +17,8 @@ internal class Shelf : ContentProvider() {
 
     private fun find(uri: Uri): Pair<Load, File>? {
         val loads = Loads.of(context ?: return null)
-        val load = uri.pathSegments.firstOrNull()?.toIntOrNull()?.let(loads::find)?.takeIf { it.state == State.Done } ?: return null
+        val load = uri.pathSegments.firstOrNull()?.toIntOrNull()?.let(loads::find)
+            ?.takeIf { it.state == State.Done && !loads.places.isGone(it) } ?: return null
         return loads.places.file(load)?.let { load to it }
     }
 
