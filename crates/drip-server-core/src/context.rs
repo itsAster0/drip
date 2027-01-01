@@ -161,6 +161,16 @@ fn includes(names: &[&str], name: &str) -> bool {
 }
 
 impl Context<'_> {
+    /// The name of whoever is acting.
+    pub fn actor(&self) -> &str {
+        self.actor
+    }
+
+    /// Whether the caller holds the action for this app, and for every channel when `whole`.
+    pub fn allows(&self, app: &str, action: Action, whole: bool) -> bool {
+        self.check(app, action).is_ok() && (!whole || self.sees(None))
+    }
+
     fn live(&self) -> Result<(), Trouble> {
         if self
             .stopped

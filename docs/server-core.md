@@ -32,6 +32,8 @@ lists grant nothing. Keep the core and its store private. Give callers only the 
 - Overriding the first share needs `Override` too. Setting a preview lifetime on release also needs `Preview`.
 - Grant `Create`, `Give`, `Share`, `Stop`, `Cancel`, `Preview` or `Advance` on chosen channels. Preview includes
   ending one. A stop leaves updated phones alone. A revert uses a signed way back.
+- `Context::actor` names the caller. `Context::allows(app, action, whole)` asks whether an action covers the app
+  and, when `whole`, every channel.
 - `Advance` runs one due start or step. Hours limit steps. A late step starts the next wait when it runs.
 
 ## Recovery and events

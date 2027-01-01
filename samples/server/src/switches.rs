@@ -15,10 +15,12 @@ use crate::{Own, Setup, Value as Stored, Values};
 
 mod data;
 mod decl;
+mod edit;
+mod json;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use data::{Action, Switches, kind, shown, valid_file};
+pub(crate) use data::{Action, Switches, kind, shown};
 pub use decl::Declarations;
 
 /// The slot name of the one value of an app.
@@ -146,13 +148,22 @@ impl Part {
     fn answer(
         &self,
         request: Request,
-        _caller: Option<&Context<'_>>,
+        caller: Option<&Context<'_>>,
     ) -> Result<Response, Failed> {
         let path: Vec<&str> = request.path.iter().map(String::as_str).collect();
         Ok(match path.as_slice() {
             ["ext", "switches", app] => self.public_route(&request, app),
+            ["ext", "switches", app, "edit"] => match request.method.as_str() {
+                "GET" => edit::get(self, caller, app),
+                "POST" => edit::post(self, caller, app, &request.body),
+                _ => edit::method_not_allowed(),
+            },
             _ => plain(404, "Not found\n"),
         })
+    }
+
+    fn log(&self, app: &str) -> Result<Values, String> {
+        self.own.values(app, SLOT)
     }
 
     fn public_route(&self, request: &Request, app: &str) -> Response {
@@ -195,7 +206,7 @@ impl Part {
         if !self.exists(app)? {
             return Err(404);
         }
-        let log = self.own.values(app, SLOT).map_err(|_| 503u16)?;
+        let log = self.log(app).map_err(|_| 503u16)?;
         let latest = log.latest().map_err(|_| 503u16)?;
         let seen = latest.as_ref().map_or(0, |it| it.seen);
         if let Some(saved) = self

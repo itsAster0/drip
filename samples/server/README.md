@@ -33,6 +33,9 @@ serve(&[logins, previews, plans])
   within the plan's hours.
 - `switches` serves the complete switch file at `/ext/switches/<app>` without
   a login, from the one stored value of each app and the newest release lists.
+  `/ext/switches/<app>/edit` lists names, types, defaults, releases, values and
+  waits as JSON for a login with `State` on all channels, and takes `set`,
+  `stop` and `cancel` with `Share` on all channels.
 
 ## Leave one out, or add one
 

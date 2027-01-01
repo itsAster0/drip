@@ -8,8 +8,9 @@ use drip_engine::release::{Name, decode_next, sha256};
 use drip_server_core::{Action as CoreAction, Core, Delivery, Folder, Part, Rollout, Store};
 use drip_release::{Keys, Listed, Slip, Went};
 
-use crate::switches::data::{LIMIT, MAX_FIELDS, Switches as SwitchState};
+use crate::switches::data::{LIMIT, MAX_FIELDS, Switches as SwitchState, valid_file};
 use crate::switches::decl::Declarations;
+use crate::switches::json::Json;
 
 const APP: &str = "in.example";
 const NOW: u64 = 1_800_000_000;
@@ -200,7 +201,9 @@ fn setup_with_core(temp: &Temp) -> (crate::Setup, Arc<Core>, Keys, drip_server_c
     let mut settings = crate::Settings::read(&home).unwrap();
     settings.store = temp.0.join("store");
     settings.listen = "127.0.0.1:0".parse().unwrap();
-    let core = Arc::new(Core::open(Box::new(Folder::new(&settings.store).unwrap())).unwrap());
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&settings.store).unwrap()), || NOW).unwrap(),
+    );
     let (keys, key) = keys(temp);
     let second = keys.second_public().unwrap();
     let registered = owner(&core)
@@ -831,5 +834,409 @@ fn phones_hear_an_empty_answer_and_every_kind_without_a_login() {
         "",
     );
     assert_eq!(status, 503);
+    running.stop();
+}
+
+
+
+#[test]
+fn conflicting_newest_declarations_refuse_writes_and_show_every_release() {
+    let mut first = BTreeMap::new();
+    first.insert(
+        "new_list".to_string(),
+        vec![export("new_list", Constant::Int(1))],
+    );
+    let mut second = BTreeMap::new();
+    second.insert(
+        "new_list".to_string(),
+        vec![
+            export("new_list", Constant::Bool(false)),
+            export("new_list", Constant::Int(2)),
+        ],
+    );
+    let declarations = Declarations {
+        releases: BTreeMap::from([(1, first.clone()), (2, second.clone())]),
+    };
+    assert_eq!(
+        declarations.latest("new_list").unwrap_err(),
+        "The newest builds disagree about `new_list` or use an unknown timing"
+    );
+    let mut switches = SwitchState::default();
+    let err = switches
+        .apply(
+            &declarations,
+            "new_list",
+            &Action::Set(Constant::Bool(true), Rollout::decode("100").unwrap()),
+            NOW,
+        )
+        .unwrap_err();
+    assert!(err.contains("disagree"), "{err}");
+    // A release with two different lists that agree is not a conflict.
+    let mut both = BTreeMap::new();
+    both.insert(
+        "new_list".to_string(),
+        vec![export("new_list", Constant::Bool(false))],
+    );
+    let ok = Declarations {
+        releases: BTreeMap::from([(1, first), (2, both)]),
+    };
+    assert_eq!(ok.latest("new_list").unwrap().value, Constant::Bool(false));
+    assert_eq!(declarations.has("new_list"), [1, 2]);
+}
+
+fn request(
+    address: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: &str,
+) -> (u16, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: x\r\n");
+    if !token.is_empty() {
+        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if !body.is_empty() {
+        head.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    head.push_str(body);
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut all = String::new();
+    stream.read_to_string(&mut all).unwrap();
+    let at = all.find("\r\n\r\n").unwrap();
+    let head = &all[..at];
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    (status, all[at + 4..].to_string())
+}
+
+fn json_switch(response: &str) -> Json {
+    Json::read(response.as_bytes()).unwrap()
+}
+
+fn object_at<'a>(json: &'a Json, key: &str) -> &'a Json {
+    let Json::Object(fields) = json else {
+        panic!("not an object: {json:?}");
+    };
+    fields.get(key).unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn text_at<'a>(json: &'a Json, key: &str) -> &'a str {
+    let Json::Text(text) = object_at(json, key) else {
+        panic!("{key} isn't text");
+    };
+    text
+}
+
+fn future_at(seconds: u64) -> String {
+    let iso = crate::time::format_iso_utc(seconds);
+    format!("{} {} UTC", &iso[..10], &iso[11..16])
+}
+
+#[test]
+fn edit_needs_a_login_its_whole_app_rights_and_unknown_apps_are_missing() {
+    let temp = Temp::new("edit-auth");
+    let (setup, _core, _keys, _key, _seen, _slip) = setup_with_core(&temp);
+    let home = temp.0.join("home");
+    let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let narrow = crate::logins::make_login(
+        &home,
+        "cy",
+        &["--app", APP, "--channel", "main", "--may", "state,share,stop"],
+    )
+    .unwrap();
+    let no_share = crate::logins::make_login(
+        &home,
+        "ben",
+        &["--app", APP, "--may", "state,stop"],
+    )
+    .unwrap();
+    let other = crate::logins::make_login(
+        &home,
+        "dip",
+        &["--app", "in.other", "--may", "state,share"],
+    )
+    .unwrap();
+    let running = setup
+        .build(&[crate::logins as crate::Part, crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let get = |path: &str, token: &str| request(address, "GET", path, token, "");
+    let post = |path: &str, token: &str, body: &str| request(address, "POST", path, token, body);
+    let edit = format!("/ext/switches/{APP}/edit");
+    assert_eq!(get(&edit, "").0, 401);
+    assert_eq!(get(&edit, &narrow).0, 403);
+    assert_eq!(get(&edit, &no_share).0, 200);
+    assert_eq!(get(&edit, &other).0, 403);
+    assert_eq!(get("/ext/switches/in.other/edit", &ann).0, 404);
+    assert_eq!(post(&edit, "", "{}").0, 401);
+    assert_eq!(post(&edit, &narrow, "{}").0, 403);
+    assert_eq!(post(&edit, &no_share, "{}").0, 403);
+    let (status, body) = get(&edit, &ann);
+    assert_eq!(status, 200, "{body}");
+    let json = json_switch(&body);
+    assert_eq!(object_at(&json, "seen").unsigned(), Some(0));
+    let names: Vec<&str> = match object_at(&json, "switches") {
+        Json::Array(items) => items.iter().map(|item| text_at(item, "name")).collect(),
+        _ => panic!("switches isn't a list"),
+    };
+    assert_eq!(names, ["new_list", "order"]);
+    let first = match object_at(&json, "switches") {
+        Json::Array(items) => &items[0],
+        _ => unreachable!(),
+    };
+    assert_eq!(text_at(first, "type"), "bool");
+    assert_eq!(text_at(first, "timing"), "of");
+    assert!(matches!(object_at(first, "default"), Json::Bool(false)));
+    let Json::Array(releases) = object_at(first, "releases") else {
+        unreachable!()
+    };
+    assert_eq!(releases.len(), 1);
+    assert_eq!(object_at(&releases[0], "release").unsigned(), Some(1));
+    running.stop();
+}
+
+#[test]
+fn edit_sets_keeps_rules_and_hours_resets_on_change_and_cancels_or_stops() {
+    let temp = Temp::new("edit-flow");
+    let (setup, _core, _keys, _key, _seen, _slip) = setup_with_core(&temp);
+    let home = temp.0.join("home");
+    let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let running = setup
+        .build(&[crate::logins as crate::Part, crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let edit = format!("/ext/switches/{APP}/edit");
+    let get = || {
+        let (status, body) = request(address, "GET", &edit, &ann, "");
+        assert_eq!(status, 200, "{body}");
+        json_switch(&body)
+    };
+    let post = |body: &str| request(address, "POST", &edit, &ann, body);
+    let seen = object_at(&get(), "seen").unsigned().unwrap();
+    let at = future_at(NOW + 3600);
+    let body = format!(
+        r#"{{"seen":{seen},"name":"new_list","action":"set","value":true,"share":"10, 50 after 1h","for":"android 12..","steps":"mon-fri 9-17 UTC","reason":"rollout"}}"#
+    );
+    let (status, reply) = post(&body);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(object_at(&json_switch(&reply), "seen").unsigned(), Some(1));
+    let stored = log(&setup, APP).unwrap().latest().unwrap().unwrap();
+    assert_eq!(stored.who, "ann");
+    assert_eq!(stored.reason, "rollout");
+    let json = get();
+    assert_eq!(object_at(&json, "seen").unsigned(), Some(1));
+    let Json::Array(items) = object_at(&json, "switches") else {
+        unreachable!()
+    };
+    let item = &items[0];
+    let value = object_at(item, "value");
+    assert!(matches!(object_at(value, "value"), Json::Bool(true)));
+    assert_eq!(object_at(value, "share").unsigned(), Some(10));
+    assert_eq!(text_at(value, "plan"), "10, 50 after 1h");
+    assert_eq!(text_at(value, "rule"), "android 12..");
+    assert_eq!(text_at(value, "hours"), "mon-fri 9-17 UTC");
+    assert!(matches!(object_at(item, "waiting"), Json::Null));
+
+    // Same value keeps its rule and hours; a new share only changes the share.
+    let body = r#"{"seen":1,"name":"new_list","action":"set","share":"50"}"#;
+    assert_eq!(post(body).0, 200);
+    let json = get();
+    let Json::Array(items) = object_at(&json, "switches") else {
+        unreachable!()
+    };
+    let value = object_at(&items[0], "value");
+    assert_eq!(object_at(value, "share").unsigned(), Some(50));
+    assert_eq!(text_at(value, "rule"), "android 12..");
+    assert_eq!(text_at(value, "hours"), "mon-fri 9-17 UTC");
+
+    // A different value starts fresh.
+    let body = r#"{"seen":2,"name":"new_list","action":"set","value":false}"#;
+    assert_eq!(post(body).0, 200);
+    let json = get();
+    let Json::Array(items) = object_at(&json, "switches") else {
+        unreachable!()
+    };
+    let value = object_at(&items[0], "value");
+    assert!(matches!(object_at(value, "value"), Json::Bool(false)));
+    assert_eq!(object_at(value, "share").unsigned(), Some(100));
+    assert_eq!(text_at(value, "rule"), "");
+    assert!(matches!(object_at(value, "hours"), Json::Null));
+
+    // A scheduled change waits; cancel takes only it away; stop clears everything.
+    let body = format!(
+        r#"{{"seen":3,"name":"new_list","action":"set","value":true,"at":"{at}","reason":"later"}}"#
+    );
+    assert_eq!(post(&body).0, 200);
+    let json = get();
+    let Json::Array(items) = object_at(&json, "switches") else {
+        unreachable!()
+    };
+    assert!(matches!(object_at(&items[0], "value"), Json::Object(_)));
+    let waiting = object_at(&items[0], "waiting");
+    assert!(matches!(object_at(waiting, "value"), Json::Bool(true)));
+    assert!(object_at(waiting, "at").unsigned().unwrap() > NOW);
+    assert_eq!(post(r#"{"seen":4,"name":"new_list","action":"cancel"}"#).0, 200);
+    let json = get();
+    let Json::Array(items) = object_at(&json, "switches") else {
+        unreachable!()
+    };
+    assert!(matches!(object_at(&items[0], "waiting"), Json::Null));
+    assert_eq!(post(r#"{"seen":5,"name":"new_list","action":"stop"}"#).0, 200);
+    let json = get();
+    let Json::Array(items) = object_at(&json, "switches") else {
+        unreachable!()
+    };
+    assert!(matches!(object_at(&items[0], "value"), Json::Null));
+    assert_eq!(object_at(&json, "seen").unsigned(), Some(6));
+    running.stop();
+}
+
+#[test]
+fn edit_refuses_bad_requests_stale_changes_and_a_race_has_one_winner() {
+    let temp = Temp::new("edit-bad");
+    let (setup, _core, _keys, _key, _seen, _slip) = setup_with_core(&temp);
+    let home = temp.0.join("home");
+    let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let running = setup
+        .build(&[crate::logins as crate::Part, crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let edit = format!("/ext/switches/{APP}/edit");
+    let post = |body: &str| request(address, "POST", &edit, &ann, body);
+    assert_eq!(post("not json").0, 400);
+    assert_eq!(post("{}").0, 400);
+    assert_eq!(post(r#"{"seen":0,"name":"new_list","action":"dance"}"#).0, 400);
+    assert_eq!(post(r#"{"seen":0,"name":"new_list","action":"stop","share":"10"}"#).0, 400);
+    assert_eq!(post(r#"{"seen":0,"name":"new_list","action":"set","value":true,"extra":1}"#).0, 400);
+    let bad = |body: &str| {
+        let (status, reply) = post(body);
+        if status != 422 {
+            panic!("expected 422, got {status}: {reply}");
+        }
+        let json = json_switch(&reply);
+        assert!(!text_at(&json, "why").is_empty());
+    };
+    bad(r#"{"seen":0,"name":"missing","action":"set","value":true}"#);
+    bad(r#"{"seen":0,"name":"new_list","action":"set","value":"yes"}"#);
+    bad(r#"{"seen":0,"name":"new_list","action":"set","value":true,"at":"2020-01-01 00:00 UTC"}"#);
+    bad(r#"{"seen":0,"name":"new_list","action":"set","value":true,"share":"200"}"#);
+    bad(r#"{"seen":0,"name":"new_list","action":"set","value":true,"for":"dance 12"}"#);
+    bad(r#"{"seen":0,"name":"new_list","action":"set","value":true,"steps":"mon 9-8"}"#);
+    bad(r#"{"seen":0,"name":"new_list","action":"stop"}"#);
+    bad(r#"{"seen":0,"name":"new_list","action":"cancel"}"#);
+    // A stale change after one that won is 409 and has a why.
+    let first = post(r#"{"seen":0,"name":"new_list","action":"set","value":true}"#);
+    assert_eq!(first.0, 200);
+    let (status, reply) = post(r#"{"seen":0,"name":"new_list","action":"stop"}"#);
+    assert_eq!(status, 409);
+    assert!(text_at(&json_switch(&reply), "why").contains("changed"));
+    // Two writers at one revision: one wins, the other is 409.
+    let barrier = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|scope| {
+        let spawn = |body: &'static str| {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                post(body).0
+            })
+        };
+        let a = spawn(r#"{"seen":1,"name":"new_list","action":"set","value":false,"share":"10"}"#);
+        let b = spawn(r#"{"seen":1,"name":"new_list","action":"set","value":false,"share":"20"}"#);
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    let mut results = results;
+    results.sort();
+    assert_eq!(results, [200, 409]);
+    assert_eq!(log(&setup, APP).unwrap().latest().unwrap().unwrap().seen, 2);
+    running.stop();
+}
+
+#[test]
+fn edit_reads_numbers_text_and_enums() {
+    let temp = Temp::new("edit-kinds");
+    let (setup, core, keys, key, seen, slip) = setup_with_core(&temp);
+    publish_air(
+        &core,
+        &keys,
+        APP,
+        &key,
+        seen,
+        2,
+        Some(slip),
+        vec![
+            export("new_list", Constant::Bool(false)),
+            export("rows", Constant::Int(12)),
+            export("scale", Constant::Num(1.0f64.to_bits())),
+            export("heading", Constant::Text("Stops".into())),
+            export(
+                "order",
+                Constant::Choice {
+                    ty: "main.Order".into(),
+                    case: "Recent".into(),
+                    cases: vec!["Nearest".into(), "Recent".into()],
+                },
+            ),
+        ],
+    );
+    let home = temp.0.join("home");
+    let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let running = setup
+        .build(&[crate::logins as crate::Part, crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let edit = format!("/ext/switches/{APP}/edit");
+    let post = |body: &str| request(address, "POST", &edit, &ann, body);
+    assert_eq!(post(r#"{"seen":0,"name":"rows","action":"set","value":-7}"#).0, 200);
+    assert_eq!(post(r#"{"seen":1,"name":"scale","action":"set","value":1.25}"#).0, 200);
+    assert_eq!(post(r#"{"seen":2,"name":"heading","action":"set","value":"Harbour"}"#).0, 200);
+    assert_eq!(post(r#"{"seen":3,"name":"order","action":"set","value":"Nearest"}"#).0, 200);
+    let (status, reply) = post(r#"{"seen":4,"name":"order","action":"set","value":"Gone"}"#);
+    assert_eq!(status, 422);
+    assert!(text_at(&json_switch(&reply), "why").contains("Recent"));
+    let (status, body) = request(address, "GET", &edit, &ann, "");
+    assert_eq!(status, 200);
+    let json = json_switch(&body);
+    let Json::Array(items) = object_at(&json, "switches") else {
+        unreachable!()
+    };
+    let find = |name: &str| items.iter().find(|item| text_at(item, "name") == name).unwrap();
+    let rows = object_at(find("rows"), "value");
+    assert_eq!(object_at(rows, "value").unsigned(), None);
+    assert_eq!(text_at(rows, "type"), "int");
+    let scale = object_at(find("scale"), "value");
+    assert_eq!(text_at(scale, "type"), "num");
+    let heading = object_at(find("heading"), "value");
+    assert_eq!(text_at(heading, "value"), "Harbour");
+    let order = find("order");
+    assert_eq!(text_at(order, "type"), "main.Order");
+    let cases: Vec<&str> = match object_at(order, "cases") {
+        Json::Array(cases) => cases
+            .iter()
+            .map(|case| match case {
+                Json::Text(text) => text.as_str(),
+                _ => panic!("case isn't text"),
+            })
+            .collect(),
+        _ => panic!("cases"),
+    };
+    assert_eq!(cases, ["Nearest", "Recent"]);
     running.stop();
 }

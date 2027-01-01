@@ -118,6 +118,29 @@ fn local_callers_need_the_right_app_channel_and_action() {
     assert_eq!(apps, [APP]);
 }
 
+
+#[test]
+fn a_part_can_ask_who_acts_and_whether_a_right_covers_all_channels() {
+    let temp = Temp::new("allows");
+    let core = open(&temp);
+    let wide = owner(&core);
+    assert_eq!(wide.actor(), "Ann");
+    assert!(wide.allows(APP, Action::State, true));
+    assert!(wide.allows(APP, Action::Share, true));
+    assert!(!wide.allows("in.other", Action::State, true));
+    let narrow = core
+        .context("Ben", &[APP], &["main"], &[Action::State, Action::Share])
+        .unwrap();
+    assert_eq!(narrow.actor(), "Ben");
+    assert!(narrow.allows(APP, Action::State, false));
+    assert!(!narrow.allows(APP, Action::State, true));
+    assert!(!narrow.allows(APP, Action::Stop, false));
+    assert!(!narrow.allows("in.other", Action::State, false));
+    let none = core.context("Cy", &[APP], &[], &[Action::State]).unwrap();
+    assert!(!none.allows(APP, Action::State, false));
+    assert!(!core.context("bad app", &[APP], &["*"], ACTIONS).unwrap().allows("bad app", Action::State, true));
+}
+
 #[test]
 fn calls_inside_the_program_have_the_same_limits() {
     let temp = Temp::new("bad-input");
