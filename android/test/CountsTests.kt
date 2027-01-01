@@ -165,7 +165,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(2, server.received.size, "second attempt hit server")
             val req = server.received[1]
             same("POST", req.method, "method")
-            same("/in.example/counts", req.path, "path")
+            same("/ext/counts/in.example", req.path, "path")
             same("drip", req.headers["user-agent"], "user-agent")
             same("text/plain; charset=utf-8", req.headers["content-type"], "content-type")
             val lines = parseLines(req.body)
@@ -300,7 +300,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         val bodies = CopyOnWriteArrayList<String>()
         val headersSeen = CopyOnWriteArrayList<Map<String, String>>()
         Web.answer = { asked ->
-            if (asked.method == "POST" && asked.path.endsWith("/counts")) {
+            if (asked.method == "POST" && asked.path.startsWith("/ext/counts/")) {
                 bodies += asked.body
                 headersSeen += asked.headers
                 Reply(204)
@@ -564,7 +564,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
     "counts_app: allow(false) wipes keystore key and salt, allow(true) rotates id" to {
         val bodies = CopyOnWriteArrayList<String>()
         Web.answer = { asked ->
-            if (asked.method == "POST" && asked.path.endsWith("/counts")) {
+            if (asked.method == "POST" && asked.path.startsWith("/ext/counts/")) {
                 bodies += asked.body
                 Reply(204)
             } else {

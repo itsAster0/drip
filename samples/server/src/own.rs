@@ -22,6 +22,9 @@ impl Own {
     }
 
     fn path(&self, path: &str) -> io::Result<String> {
+        if path.is_empty() {
+            return Ok(self.root.clone());
+        }
         if !path.split('/').all(is_plain) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -231,5 +234,17 @@ mod tests {
         assert_ne!(encode_name("preview/a-b"), encode_name("preview-a-b"));
         assert_eq!(encode_name("main"), "main");
         assert!(encode_name("a/b").split('/').all(is_plain));
+    }
+
+    #[test]
+    fn an_empty_path_lists_the_root_of_a_part() {
+        use drip_server_core::Folder;
+        let path = std::env::temp_dir().join(format!("own-root-{}", crate::random().unwrap()));
+        let store: Arc<dyn Store> = Arc::new(Folder::new(&path).unwrap());
+        let own = Own::new(store, "mine").unwrap();
+        own.create("one", b"1").unwrap();
+        own.create("two/three", b"3").unwrap();
+        assert_eq!(own.list("").unwrap(), ["one", "two"]);
+        let _ = std::fs::remove_dir_all(path);
     }
 }

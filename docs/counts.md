@@ -37,7 +37,7 @@ The next start uses the refreshed number. A phone that was behind reports the ne
 
 An update request for `patches/<from>/<to>.gz` reveals both module hashes, which can single out someone in a small group or preview even without a phone id. The server neither logs nor counts these requests, but a proxy or bucket may log them.
 
-One plain-text `POST <server>/<app>/counts` per `(build, release, channel, day)` bucket. Headers: `Content-Type: text/plain; charset=utf-8`,
+One plain-text `POST <server>/ext/counts/<app>` per `(build, release, channel, day)` bucket. Headers: `Content-Type: text/plain; charset=utf-8`,
 `Content-Length`, and `User-Agent: drip` (never Android's default, which holds the phone model). HTTPS only (except `http://127.0.0.1` in tests),
 no redirects, 10 s connect and read timeouts by default (`counts.timeout`), at most 4 KB per message.
 
@@ -94,7 +94,7 @@ undone 8
 
 ## On the server (Part B)
 
-`POST /<app>/counts` needs no login. The server checks the cached release log, including every undone number.
+`POST /ext/counts/<app>` needs no login. The server checks the cached release log, including every undone number.
 Release 0 means a known app without updates. A different server learns of a release on its next look.
 A day more than seven days behind or one ahead becomes today in UTC. Repeating one of the last 65,536
 message numbers for this app on this server does nothing. The ring is shared across apps.
@@ -140,7 +140,7 @@ A phone that [went back](server.md#taking-a-release-back) counts for the release
 
 ## False messages
 
-An app holds no secret, so any stranger can send forged `POST /<app>/counts` messages.
+An app holds no secret, so any stranger can send forged `POST /ext/counts/<app>` messages.
 
 | A stranger can | A stranger cannot | Mitigations |
 |---|---|---|

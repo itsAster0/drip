@@ -192,7 +192,7 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
             out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\n\r\n".toByteArray())
             return out.write(body)
         }
-        if (method == "POST" && path.endsWith("/counts")) {
+        if (method == "POST" && path.startsWith("/ext/counts/")) {
             val length = said["content-length"]?.toIntOrNull() ?: 0
             val chars = CharArray(length)
             var read = 0

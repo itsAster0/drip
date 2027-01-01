@@ -521,7 +521,7 @@ class CountsCore internal constructor(
                     break
                 }
                 val body = formatBatch(bucket, idVal)
-                val result = post("$base/${bucket.app}/counts", body)
+                val result = post("$base/ext/counts/${bucket.app}", body)
                 val keepGoing = lock.withLock {
                     val now = clock()
                     lastTry = now

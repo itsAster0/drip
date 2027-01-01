@@ -9,6 +9,7 @@
 //! part needs only the public interface described in `samples/server/README.md`.
 mod bucket;
 mod check;
+mod counts;
 mod curl;
 mod logins;
 mod own;
@@ -22,6 +23,7 @@ mod settings;
 mod tests;
 mod time;
 
+pub use counts::{Message, counts};
 pub use logins::{Logins, logins};
 pub use own::{Own, Value, Values};
 pub use plans::plans;
@@ -30,7 +32,7 @@ pub use serve::serve;
 pub use settings::{Settings, new};
 
 use drip_server_core::{Action, Actor, Builder, Core, Store};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 fn random() -> std::io::Result<String> {
     use std::io::Read;
@@ -47,6 +49,7 @@ pub struct Setup {
     pub settings: Settings,
     store: Arc<dyn Store>,
     core: Arc<Core>,
+    counts: Mutex<Option<Weak<counts::Counts>>>,
 }
 
 impl Setup {
@@ -62,6 +65,7 @@ impl Setup {
             store: settings.storage()?.into(),
             settings,
             core,
+            counts: Mutex::new(None),
         })
     }
 
