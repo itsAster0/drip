@@ -5,7 +5,7 @@ use crate::release::{Result, one};
 use drip_engine::release::{Key, Name, Rule, Verify, sha256};
 use drip_release::{Keys, SignKey, SignKind, SignerConfig, permission, signed_by, verify};
 use drip_server::curl::{Aside, basics, curl, is_address};
-use drip_server::{Change, Part, Rollout, hex, shown_ask};
+use drip_server::{Change, Guard, Part, Rollout, hex, read_guard, shown_ask};
 use drip_server_core::Json::{self, *};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +38,14 @@ impl From<No> for Vec<String> {
 pub struct Receipt {
     pub seen: u64,
     pub late: bool,
+}
+
+/// The stopping rule of one channel, as the `stop_bad` part keeps it.
+#[derive(Clone, Debug)]
+pub struct StopBad {
+    pub seen: u64,
+    pub rule: Option<Guard>,
+    pub take_back: bool,
 }
 
 /// One entry from the change log, as the new server gives it.
@@ -621,6 +629,104 @@ impl Server {
             status: Some(200),
             why: format!("{} sent an unreadable counts report", self.address),
         })
+    }
+
+    fn read_stop_bad(&self, bytes: &[u8]) -> std::result::Result<StopBad, No> {
+        let wrong = || No {
+            status: Some(200),
+            why: format!("{} gave something that isn't a stopping rule", self.address),
+        };
+        let Some(Json::Object(mut fields)) = Json::response(bytes) else {
+            return Err(wrong());
+        };
+        let seen = match fields.remove("seen") {
+            Some(Number(seen)) => seen,
+            _ => return Err(wrong()),
+        };
+        let rule = match fields.remove("rule") {
+            Some(Text(text)) => read_guard(&text).map_err(|why| No {
+                status: Some(200),
+                why,
+            })?,
+            _ => return Err(wrong()),
+        };
+        let take_back = match fields.remove("take_back") {
+            Some(Bool(value)) => value,
+            _ => return Err(wrong()),
+        };
+        if !matches!(fields.remove("who"), Some(Text(_))) {
+            return Err(wrong());
+        }
+        if !matches!(fields.remove("when"), Some(Number(_))) {
+            return Err(wrong());
+        }
+        if !matches!(fields.remove("reason"), Some(Text(_))) {
+            return Err(wrong());
+        }
+        Ok(StopBad {
+            seen,
+            rule,
+            take_back,
+        })
+    }
+
+    /// The stopping rule of a channel, or `None` when the server has no `stop_bad` part.
+    pub fn stop_bad(&self, channel: &str) -> std::result::Result<Option<StopBad>, No> {
+        let said = match self.ask_ext(
+            "GET",
+            &format!("stop_bad/{}/{}", self.app, channel),
+            None,
+            None,
+            Right::new("see the stopping rule", "State"),
+        ) {
+            Err(No {
+                status: Some(404), ..
+            }) => return Ok(None),
+            other => other?,
+        };
+        self.read_stop_bad(&said).map(Some)
+    }
+
+    /// Changes a channel's stopping rule at the revision it was read at.
+    pub fn stop_bad_set(
+        &self,
+        channel: &str,
+        seen: u64,
+        rule: &str,
+        take_back: bool,
+        reason: Option<&str>,
+    ) -> Result<StopBad, No> {
+        let mut fields = BTreeMap::new();
+        fields.insert("seen".into(), Number(seen));
+        fields.insert("rule".into(), Text(rule.into()));
+        fields.insert("take_back".into(), Bool(take_back));
+        if let Some(reason) = reason {
+            fields.insert("reason".into(), Text(reason.into()));
+        }
+        let body = Self::json_body(Object(fields));
+        let right = if take_back {
+            Right::new(
+                "change the stopping rule and take releases back",
+                "Stop and Revert",
+            )
+        } else {
+            Right::new("change the stopping rule", "Stop")
+        };
+        let said = self
+            .ask_ext(
+                "POST",
+                &format!("stop_bad/{}/{}", self.app, channel),
+                Some("application/json"),
+                Some(&body),
+                right,
+            )
+            .map_err(|mut no| {
+                if no.status == Some(404) {
+                    no.why = format!("{} has no stopping rule for `{channel}`", self.address);
+                }
+                no
+            })?;
+        self.read_stop_bad(&said)
     }
 
     /// The newest committed changes, oldest entry in the page first as the server sends them.

@@ -424,7 +424,7 @@ could be signed, or when a phone looks later than that, testers keep the preview
 
 ### Stopping a bad release by itself
 
-`drip channel app.drip main --stop-bad on` turns it on for a channel, and `off` turns it off again. The dashboard has it too, at each channel. The app needs [`use counts`](counts.md).
+`drip channel app.drip main --stop-bad on` turns it on for a channel, and `off` turns it off again. It reads and changes the `stop_bad` part at `/ext/stop_bad/<app>/<channel>`; without that part, `drip channel` shows no rule and changing one says the server has none. The dashboard has it too, at each channel. The app needs [`use counts`](counts.md).
 
 - **When:** 2 of 100 starts are bad, and twice as many as with the release before, from 200 starts on. Others are set with `--stop-bad "5% 3x from 1000"`. A bad start ends
   with a bug or a crash, or the phone went back to the release before. These numbers are a guess until there are real ones.

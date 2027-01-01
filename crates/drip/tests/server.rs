@@ -2586,12 +2586,104 @@ fn the_flags_that_stay_on_the_old_server_work_there() {
     place.start(&ann);
     let (ok, text) = ann.drip(&["channel", "app.drip", "--remind", "14d", "--yes"]);
     assert!(ok && text.ends_with("Done\n"), "{text}");
-    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--stop-bad", "on", "--yes"]);
-    assert!(ok && text.ends_with("Done\n"), "{text}");
+}
+
+#[test]
+fn stop_bad_and_revert_bad_use_the_stopping_rule_part() {
+    let place = Place::sample(
+        "stop-bad",
+        &[
+            &drip_server_sample::logins,
+            &drip_server_sample::counts,
+            &drip_server_sample::stop_bad,
+        ],
+    );
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let text = ann.good("channel app.drip");
+    assert!(!text.contains("stops by itself"), "{text}");
+    let text = ann.good("channel app.drip main");
+    assert!(
+        text.contains("no release of `main` stops by itself"),
+        "{text}"
+    );
+
     let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--stop-bad", "2%", "--yes"]);
     assert!(!ok && text.contains("doesn't say when to stop"), "{text}");
-    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--revert-bad", "on", "--yes"]);
-    assert!(ok && text.ends_with("Done\n"), "{text}");
+    let text = ann.bad("channel app.drip main --stop-bad on");
+    assert!(
+        text.contains(
+            "After this a release of `main` stops by itself when 2 of 100 starts are bad"
+        ) && text.contains("Nothing was done"),
+        "{text}"
+    );
+    let text = ann.good("channel app.drip main --stop-bad on --yes");
+    assert!(text.ends_with("Done\n"), "{text}");
+    assert!(
+        text.contains("Now no release of `main` stops by itself")
+            && text.contains("After this a release of `main` stops by itself when 2 of 100 starts are bad, and 2 times as many as with the release before, from 200 starts on"),
+        "{text}"
+    );
+    let shown = ann.good("channel app.drip");
+    assert!(
+        shown.contains("a release of `main` stops by itself when 2 of 100 starts are bad, and 2 times as many as with the release before, from 200 starts on"),
+        "{shown}"
+    );
+    assert!(!shown.contains("go back by themselves"), "{shown}");
+
+    let text = ann.good("channel app.drip main --revert-bad on --yes");
+    assert!(
+        text.contains("Now a release of `main` stops by itself")
+            && text.contains("After this a release of `main` stops by itself")
+            && text.contains("Phones that have it go back by themselves"),
+        "{text}"
+    );
+    let shown = ann.good("channel app.drip");
+    assert!(
+        shown.contains("Phones that have it go back by themselves"),
+        "{shown}"
+    );
+    let (ok, out, err) = ann.drip_split(&[
+        "channel",
+        "app.drip",
+        "main",
+        "--revert-bad",
+        "off",
+        "--yes",
+        "--json",
+    ]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    assert!(matches!(field(&value, "good"), Json::Bool(true)));
+    assert_eq!(as_text(field(&value, "channel")), "main");
+    assert_eq!(as_text(field(&value, "command")), "revert-bad");
+    assert_eq!(as_text(field(&value, "notice")), "");
+    assert!(err.contains("Now a release"), "{err}");
+
+    let text = ann.good("channel app.drip main --stop-bad off --yes");
+    assert!(text.ends_with("Done\n"), "{text}");
+    let shown = ann.good("channel app.drip");
+    assert!(!shown.contains("stops by itself"), "{shown}");
+    let detail = ann.good("channel app.drip main");
+    assert!(
+        detail.contains("no release of `main` stops by itself"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn channel_without_the_stopping_rule_part_shows_no_rule_and_says_it_takes_none() {
+    let place = Place::sample("no-stop-bad", &[&drip_server_sample::logins]);
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let detail = ann.good("channel app.drip main");
+    assert!(!detail.contains("stops by itself"), "{detail}");
+    let list = ann.good("channel app.drip");
+    assert!(!list.contains("stops by itself"), "{list}");
+    let text = ann.bad("channel app.drip main --stop-bad on --yes");
+    assert!(text.contains("has no stopping rule"), "{text}");
+    let text = ann.bad("channel app.drip main --revert-bad on --yes");
+    assert!(text.contains("has no stopping rule"), "{text}");
 }
 
 fn json_object(text: &str) -> Json {

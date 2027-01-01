@@ -6,7 +6,7 @@ use crate::json::{good, object, text};
 use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
-use crate::server::{Book, ChangeItem, Server};
+use crate::server::{Book, ChangeItem, Server, StopBad};
 use drip_engine::release::Rule;
 use drip_release::{History, Keys, SignerConfig, when};
 use drip_server::words::{
@@ -16,6 +16,7 @@ use drip_server::{
     Book as OldBook, Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment,
     preview_slug, read_guard, read_preview_ttl, read_remind, shown_span,
 };
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const SHOWN: usize = 5;
@@ -55,11 +56,14 @@ fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book, Kept
 }
 
 fn channel(asked: &cli::Channel) -> Result<Answer> {
-    if asked.remind.is_some() || asked.stop_bad.is_some() || asked.revert_bad.is_some() {
+    if asked.remind.is_some() {
         return old_flags(asked);
     }
     let (server, book, kept) = connected(&asked.app.file, asked.sign.sign_cmd.clone())?;
     let state = &book.state;
+    if asked.stop_bad.is_some() || asked.revert_bad.is_some() {
+        return stop_bad_flags(asked, &server, state);
+    }
     let (zone, zone_note) = LocalZone::system_or_utc();
     let Rollout {
         share,
@@ -80,7 +84,8 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
     let now_s = now();
     let Some(name) = &asked.channel else {
         let changes = server.changes(None, SHOWN)?;
-        let text = shown(&book, &kept, now_s, &zone, &changes);
+        let rules = stop_bad_rules(&server, state)?;
+        let text = shown(&book, &kept, now_s, &zone, &changes, &rules);
         let json = shown_json(&book, &kept, &changes);
         return Ok(Answer { text, json });
     };
@@ -204,8 +209,12 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
         }
     } else {
         let channel = state.see(name).map_err(one)?;
+        let rule = server.stop_bad(name)?;
         let mut out = format!("`{name}` {}\n", has_in(state, channel, Some(&zone)));
-        out += &format!("  {}\n", guarded(name, channel));
+        if let Some(rule) = &rule {
+            let with = channel_with_rule(channel, rule);
+            out += &format!("  {}\n", guarded(name, &with));
+        }
         if let Some(warn) = behind_warning(state, name, channel, now_s) {
             out += &format!("  {warn}\n");
         }
@@ -235,6 +244,93 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
 /// The server of a project, with what it knows. The app is that of the releases here.
 pub(crate) fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book)>> {
     online_with(project, kept, None)
+}
+
+fn channel_with_rule(channel: &drip_server::Channel, rule: &StopBad) -> drip_server::Channel {
+    let mut with = channel.clone();
+    with.guard = rule.rule;
+    with.revert_bad = rule.take_back && rule.rule.is_some();
+    with
+}
+
+fn stop_bad_rules(
+    server: &Server,
+    state: &drip_server::State,
+) -> Result<BTreeMap<String, StopBad>> {
+    let mut all = BTreeMap::new();
+    let mut missing = false;
+    for name in state
+        .channels
+        .keys()
+        .filter(|name| preview_slug(name).is_none())
+    {
+        if missing {
+            break;
+        }
+        match server.stop_bad(name)? {
+            Some(rule) => {
+                all.insert(name.clone(), rule);
+            }
+            None => missing = true,
+        }
+    }
+    Ok(all)
+}
+
+fn stop_bad_flags(
+    asked: &cli::Channel,
+    server: &Server,
+    state: &drip_server::State,
+) -> Result<Answer> {
+    let name = asked.channel.as_deref().unwrap_or("");
+    state.see(name).map_err(one)?;
+    let current = server.stop_bad(name)?.ok_or_else(|| {
+        one(format!(
+            "{} has no stopping rule for `{name}`",
+            server.address
+        ))
+    })?;
+    let now_s = now();
+    let (zone, _) = LocalZone::system_or_utc();
+    let mut before = state.clone();
+    if let Some(channel) = before.channels.get_mut(name) {
+        channel.guard = current.rule;
+        channel.revert_bad = current.take_back && current.rule.is_some();
+    }
+    let (change, rule_text, take_back) = if let Some(text) = &asked.stop_bad {
+        let rule = read_guard(text).map_err(one)?;
+        let text = rule.map_or_else(|| "off".into(), |guard| guard.to_string());
+        let take_back = rule.is_some() && current.take_back;
+        (Change::Guard(name.into(), rule), text, take_back)
+    } else {
+        let on = asked.revert_bad.as_deref() == Some("on");
+        let text = current
+            .rule
+            .map_or_else(|| "off".into(), |guard| guard.to_string());
+        (Change::RevertBad(name.into(), on), text, on)
+    };
+    let mut then = before.clone();
+    then.apply(&change, now_s).map_err(one)?;
+    paint::out(will_in(&before, &then, name, &change, Some(&zone)).trim_end());
+    if !asked.yes {
+        ask("Do it?")?;
+    }
+    let _ = server.stop_bad_set(name, current.seen, &rule_text, take_back, None)?;
+    let command = match &change {
+        Change::Guard(..) => "stop-bad",
+        Change::RevertBad(..) => "revert-bad",
+        _ => "change",
+    };
+    let json = good(&[
+        ("changed", "true".into()),
+        ("channel", text(name)),
+        ("command", text(command)),
+        ("notice", text("")),
+    ]);
+    Ok(Answer {
+        text: "Done\n".into(),
+        json,
+    })
 }
 
 /// The old server's part of `drip channel`: the flags that stay there until their parts are built.
@@ -478,7 +574,14 @@ pub fn find(name: &str, history: &History, state: Option<&State>) -> Result<u64>
 }
 
 /// Everything about an app.
-fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone, changes: &[ChangeItem]) -> String {
+fn shown(
+    book: &Book,
+    kept: &Kept,
+    at: u64,
+    zone: &LocalZone,
+    changes: &[ChangeItem],
+    rules: &BTreeMap<String, StopBad>,
+) -> String {
     let state = &book.state;
     let mut out = String::new();
     for (name, channel) in &state.channels {
@@ -503,8 +606,11 @@ fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone, changes: &[ChangeI
         if let Some(warn) = behind_warning(state, name, channel, at) {
             out += &format!("    {warn}\n");
         }
-        if channel.guard.is_some() {
-            out += &format!("    {}\n", guarded(name, channel));
+        if let Some(rule) = rules.get(name) {
+            let with = channel_with_rule(channel, rule);
+            if with.guard.is_some() {
+                out += &format!("    {}\n", guarded(name, &with));
+            }
         }
         let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
         if !stopped.is_empty() {
