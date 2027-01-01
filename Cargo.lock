@@ -223,6 +223,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "drip-server-sample"
+version = "0.0.0"
+dependencies = [
+ "drip-code",
+ "drip-engine",
+ "drip-fuzz",
+ "drip-release",
+ "drip-server-core",
+]
+
+[[package]]
 name = "drip-trials"
 version = "0.0.0"
 dependencies = [

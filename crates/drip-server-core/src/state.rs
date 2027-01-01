@@ -1463,7 +1463,7 @@ impl State {
     }
 
     /// Every signed list paper currently served to phones or waiting to begin (`--at`), and what would take phones back from them.
-    pub(crate) fn live_papers(&self) -> BTreeSet<Name> {
+    pub fn live_papers(&self) -> BTreeSet<Name> {
         let mut all: BTreeSet<Name> = self.shown().values().map(|it| it.signed).collect();
         for (name, channel) in &self.channels {
             if let Some(waiting) = &channel.waiting {

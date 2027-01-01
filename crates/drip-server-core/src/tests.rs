@@ -1950,3 +1950,26 @@ fn preview_isolation_rollback_skip_and_limit_of_50() {
     assert!(over.to_string().contains("50 active previews"), "{over}");
 }
 mod access;
+
+#[test]
+fn inspection_finds_an_older_damaged_entry_without_repairing_it() {
+    let temp = Temp::new("inspect");
+    drop(with_releases(&temp.0, 2));
+    let store = Folder::new(&temp.0).unwrap();
+    assert_eq!(inspect(&store, APP).unwrap().slips.len(), 2);
+    let core =
+        Arc::new(Core::open_with_clock(Box::new(Folder::new(&temp.0).unwrap()), || NOW).unwrap());
+    let running = Builder::new(core.clone()).start("127.0.0.1:0").unwrap();
+    let reader = core
+        .context("reader", &[APP], &[MAIN], &[Action::State])
+        .unwrap();
+    assert!(matches!(
+        reader.state(Query::Channel(APP, MAIN)),
+        Ok(View::Channel { now: NOW, .. })
+    ));
+    running.stop();
+    let first = format!("apps/{APP}/log/1");
+    store.replace(&first, b"bad").unwrap();
+    assert!(inspect(&store, APP).unwrap_err().contains(&first));
+    assert_eq!(store.read(&first, 3).unwrap().unwrap(), b"bad");
+}

@@ -1,0 +1,1399 @@
+use super::*;
+use crate::bucket::{AWAY, Bucket};
+use crate::s3::{Act, Fake, SECRET, bucket};
+use drip_server_core::{Core, Folder, Store};
+use std::{
+    io,
+    net::TcpListener,
+    path::PathBuf,
+    sync::{Arc, Mutex, atomic::Ordering},
+};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new(name: &str) -> Self {
+        let home = std::env::temp_dir().join(format!("sample-{name}-{}", random().unwrap()));
+        std::fs::create_dir(&home).unwrap();
+        Self(home)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The settings of a server with a new bucket.
+fn settings(fake: &Fake, temp: &Temp, name: &str) -> Settings {
+    let home = temp.0.join(name);
+    let lines = bucket(fake, &home, name);
+    std::fs::write(
+        home.join("settings"),
+        lines + "listen 127.0.0.1:0\ncall 5s\n",
+    )
+    .unwrap();
+    Settings::read(&home).unwrap()
+}
+
+fn store(settings: &Settings) -> Bucket {
+    Bucket::new(settings.bucket.as_ref().unwrap(), settings).unwrap()
+}
+
+#[test]
+fn a_bucket_does_what_a_folder_does() {
+    let (temp, fake) = (Temp::new("like-a-folder"), Fake::new());
+    let folder = Folder::new(&temp.0.join("folder")).unwrap();
+    let bucket = store(&settings(&fake, &temp, "like"));
+    let both: [&dyn Store; 2] = [&folder, &bucket];
+    let [a, b] = both.map(|store| {
+        let mut said = vec![];
+        let long: Vec<u8> = (0..700_000u32).flat_map(u32::to_le_bytes).collect();
+        said.push(format!("{:?}", store.list("a")));
+        said.push(format!("{:?}", store.read("a/b/c", 4 << 20)));
+        said.push(format!("{:?}", store.create("a/b/c", b"one")));
+        said.push(format!("{:?}", store.create("a/b/c", b"two")));
+        said.push(format!("{:?}", store.read("a/b/c", 4 << 20)));
+        store.replace("a/b/c", &long).unwrap();
+        store.replace("a/none", b"").unwrap();
+        assert!(store.read("a/b/c", 4 << 20).unwrap().unwrap() == long);
+        for at in 0..12 {
+            store
+                .replace(&format!("a/x{at}"), &[at, b'\n', 0, 255])
+                .unwrap();
+        }
+        assert_eq!(
+            store.read("a/b/c", 4).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            store
+                .read_all(&["a/b/c".into(), "a/x1".into()], 4)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        store.replace("ab/c", b"elsewhere").unwrap();
+        let names = ["a/x3", "a/x99", "a/none", "a/b", "a/x0"].map(String::from);
+        said.push(format!("{:?}", store.list("a")));
+        said.push(format!("{:?}", store.list("a/b")));
+        said.push(format!("{:?}", store.read_all(&names[..3], 4 << 20)));
+        said.push(format!("{:?}", store.read_all(&[], 4 << 20)));
+        store.remove("a/b/c").unwrap();
+        store.remove("a/b/c").unwrap();
+        said.push(format!("{:?}", store.read("a/b/c", 4 << 20)));
+        for bad in ["../a", "", "a//b", "a?b", "a%2fb", "a\nurl = \"b\""] {
+            assert!(store.read(bad, 4 << 20).is_err() && store.create(bad, b"").is_err());
+            assert!(
+                store.read_all(&["a".into(), bad.into()], 100).is_err(),
+                "{bad}"
+            );
+        }
+        said
+    });
+    assert_eq!(a, b);
+}
+
+/// The promise is tried at each start.
+#[test]
+fn a_bucket_without_the_promise_is_refused() {
+    let (temp, fake) = (Temp::new("careless-bucket"), Fake::new());
+    let settings = settings(&fake, &temp, "careless");
+    fake.careless.store(true, Ordering::SeqCst);
+    assert!(Core::open(settings.storage().unwrap()).is_err());
+}
+
+/// What each call does when a request is lost, when only its answer is lost, and when the bucket says that it can't.
+#[test]
+fn a_second_try_only_where_it_does_no_harm() {
+    let (temp, fake) = (Temp::new("retries"), Fake::new());
+    let settings = settings(&fake, &temp, "retries");
+    let store = store(&settings);
+    let mut count = 0;
+    // Which acts come first, and whether the call works out then, and what is there in the end.
+    let mut one = |acts: &[Act], call: &dyn Fn(&str) -> io::Result<bool>| {
+        count += 1;
+        let path = format!("try/{count}");
+        let begin = fake.count.load(Ordering::SeqCst);
+        let acts = acts.to_vec();
+        *fake.plan.lock().unwrap() =
+            Box::new(move |at, _| acts.get(at - begin).copied().unwrap_or(Act::Good));
+        let said = call(&path);
+        let asked = fake.count.load(Ordering::SeqCst) - begin;
+        *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
+        (
+            said.map_err(|it| it.kind()),
+            asked,
+            store.read(&path, 4 << 20).unwrap().is_some(),
+        )
+    };
+    let create = |path: &str| store.create(path, b"new");
+    let replace = |path: &str| store.replace(path, b"new").map(|()| true);
+    let read = |path: &str| store.read(path, 4 << 20).map(|it| it.is_some());
+    let (away, slow) = (Err(AWAY), Act::Says(503, "SlowDown"));
+    // Nobody can know whether these are done, so they aren't asked for twice.
+    assert_eq!(one(&[Act::Lost], &create), (away, 1, false));
+    assert_eq!(one(&[Act::Unheard], &create), (away, 1, true));
+    let broken = Act::Says(500, "InternalError");
+    assert_eq!(one(&[broken], &create), (away, 1, false));
+    assert_eq!(one(&[Act::Says(503, "x")], &create), (away, 1, false));
+    // With these the bucket says that it did nothing.
+    for act in [
+        slow,
+        Act::Says(409, "ConditionalRequestConflict"),
+        Act::Says(429, "x"),
+    ] {
+        assert_eq!(one(&[act], &create), (Ok(true), 2, true));
+        assert_eq!(one(&[act, act], &create), (away, 2, false));
+    }
+    for act in [Act::Lost, Act::Unheard, slow, broken] {
+        assert_eq!(one(&[act], &replace), (Ok(true), 2, true));
+        assert_eq!(one(&[act], &read), (Ok(false), 2, false));
+        assert_eq!(one(&[act, act, act], &read), (away, 2, false));
+    }
+    let denied = Act::Says(403, "AccessDenied");
+    assert_eq!(
+        one(&[denied], &replace),
+        (Err(io::ErrorKind::PermissionDenied), 1, false)
+    );
+    // One of many that is lost is asked for alone.
+    store.replace("many/a", b"a").unwrap();
+    let many = |_: &str| {
+        let paths = ["many/a", "many/b", "many/a", "many/a"].map(String::from);
+        let all = store.read_all(&paths, 4 << 20)?;
+        Ok(all
+            .iter()
+            .map(Option::is_some)
+            .eq([true, false, true, true]))
+    };
+    for act in [Act::Lost, slow] {
+        assert_eq!(one(&[Act::Good, act], &many), (Ok(true), 5, false));
+    }
+    // A name that leads to no bucket isn't an empty store.
+    let wrong = format!("{}-other", settings.bucket.as_ref().unwrap());
+    let other = Bucket::new(&wrong, &settings).unwrap();
+    let why = other.read("a", 4 << 20).unwrap_err().to_string();
+    assert!(why.ends_with("404 NoSuchBucket"), "{why}");
+    // Nobody listens there any more, so surely nothing was sent.
+    let gone = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let gone = Bucket::new(&format!("http://{gone}/a"), &settings).unwrap();
+    let why = gone.create("a", b"").unwrap_err();
+    assert_eq!(why.kind(), AWAY);
+    assert!(
+        why.to_string().contains("doesn't answer: curl: (7)"),
+        "{why}"
+    );
+}
+
+/// Neither in an argument that others can see, nor in what the program says.
+#[test]
+fn nobody_sees_the_secret() {
+    let (temp, fake) = (Temp::new("secret"), Fake::new());
+    let settings = settings(&fake, &temp, "secret");
+    let store = store(&settings);
+    let seen = Arc::new(Mutex::new(String::new()));
+    let sees = seen.clone();
+    *fake.plan.lock().unwrap() = Box::new(move |_, _| {
+        let all = std::process::Command::new("ps")
+            .args(["-axww", "-o", "args"])
+            .output();
+        *sees.lock().unwrap() += &String::from_utf8_lossy(&all.unwrap().stdout);
+        Act::Says(403, "SignatureDoesNotMatch")
+    });
+    let mut said = vec![
+        store.read("a", 4 << 20).unwrap_err().to_string(),
+        store.create("a", b"").unwrap_err().to_string(),
+        store
+            .read_all(&["a".into(), "b".into()], 100)
+            .unwrap_err()
+            .to_string(),
+        store.list("a").unwrap_err().to_string(),
+        Core::open(settings.storage().unwrap())
+            .err()
+            .unwrap()
+            .to_string(),
+        format!("{settings:?}"),
+    ];
+    let key = settings.home.join("bucket.key");
+    for text in [
+        SECRET.to_string(),
+        format!("a b:{SECRET}"),
+        format!("a:{SECRET}\"\nurl = \"x\""),
+    ] {
+        std::fs::write(&key, text).unwrap();
+        said.push(settings.storage().err().unwrap());
+    }
+    std::fs::write(&key, format!("a:{SECRET}")).unwrap();
+    assert!(settings.storage().is_ok());
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o640);
+    std::fs::set_permissions(&key, mode).unwrap();
+    said.push(settings.storage().err().unwrap());
+    assert!(
+        said.last()
+            .unwrap()
+            .contains("others on this computer can read it\n  Fix: ")
+    );
+    let seen = seen.lock().unwrap();
+    assert!(seen.contains("curl -q --config -"));
+    for it in said.iter().chain([&*seen]) {
+        assert!(!it.contains(SECRET));
+    }
+}
+
+#[test]
+fn one_change_wins_between_two_writers() {
+    let temp = Temp::new("writers");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "writers"),
+    ] {
+        let setups = [
+            Setup::new(settings.clone()).unwrap(),
+            Setup::new(settings.clone()).unwrap(),
+        ];
+        let logs = setups.each_ref().map(|setup| {
+            setup
+                .own("limits")
+                .unwrap()
+                .values("in.example", "main")
+                .unwrap()
+        });
+        assert_eq!(logs[0].latest().unwrap(), None);
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let both = logs.each_ref().map(|log| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    log.change(0, "Ann", "trial", "one\ntwo")
+                })
+            });
+            both.map(|it| it.join().unwrap())
+        });
+        assert_eq!(results.iter().filter(|it| it.is_ok()).count(), 1);
+        let failed = results.iter().find(|it| it.is_err()).unwrap();
+        assert_eq!(
+            failed.as_ref().unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let first = logs[1].latest().unwrap().unwrap();
+        assert_eq!(first.text, "one\ntwo");
+        assert_eq!(first.who, "Ann");
+        assert_eq!(first.reason, "trial");
+        assert!(first.when > 0);
+        let second = logs[0].change(first.seen, "Ben", "test", "second").unwrap();
+        assert_eq!(logs[1].latest().unwrap().unwrap(), second);
+    }
+}
+
+#[test]
+fn a_stale_change_is_refused() {
+    let temp = Temp::new("stale");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "stale"),
+    ] {
+        let setup = Setup::new(settings).unwrap();
+        let own = setup.own("limits").unwrap();
+        assert!(setup.own("../apps").is_err());
+        assert!(own.create("../logins", b"x").is_err());
+        assert!(own.values("bad app", "main").is_err());
+        assert!(own.values("in.example", "bad channel").is_err());
+        let log = own.values("in.example", "main").unwrap();
+        let first = log.change(0, "Ann", "trial", "one").unwrap();
+        assert_eq!(
+            log.change(0, "Ann", "stale", "x").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            log.change(first.seen, "", "stale", "x").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(log.latest().unwrap().unwrap(), first);
+    }
+}
+
+#[test]
+fn a_damaged_last_value_is_noticed_and_never_guessed() {
+    let temp = Temp::new("damaged");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "damaged"),
+    ] {
+        let setup = Setup::new(settings).unwrap();
+        let own = setup.own("limits").unwrap();
+        let log = own.values("in.example", "main").unwrap();
+        log.change(0, "Ann", "trial", "one").unwrap();
+        log.change(1, "Ann", "trial", "two").unwrap();
+        own.replace("values/in.example/main/2", b"cut").unwrap();
+        assert_eq!(log.read(2).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(log.latest().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            log.change(2, "Ann", "guess", "three").unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(log.read(3).unwrap(), None);
+        let hint = own.values("in.example", "beta").unwrap();
+        hint.change(0, "Ann", "trial", "one").unwrap();
+        own.replace("values/in.example/beta/latest", b"01").unwrap();
+        assert_eq!(
+            hint.latest().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        own.replace("values/in.example/beta/latest", b"3").unwrap();
+        assert_eq!(
+            hint.latest().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+}
+
+#[test]
+fn a_writer_that_died_before_updating_latest_is_found() {
+    let temp = Temp::new("crashed-writer");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "crashed-writer"),
+    ] {
+        let setup = Setup::new(settings).unwrap();
+        let own = setup.own("limits").unwrap();
+        let log = own.values("in.example", "main").unwrap();
+        let first = log.change(0, "Ann", "trial", "one").unwrap();
+        own.remove("values/in.example/main/latest").unwrap();
+        assert_eq!(log.latest().unwrap().unwrap(), first);
+        let second = log.change(first.seen, "Ben", "test", "second").unwrap();
+        own.replace("values/in.example/main/latest", b"1").unwrap();
+        assert_eq!(log.latest().unwrap().unwrap(), second);
+        let third = log.change(second.seen, "Cy", "test", "third").unwrap();
+        assert_eq!(log.latest().unwrap().unwrap(), third);
+    }
+}
+
+#[test]
+fn the_program_makes_a_folder_and_checks_it() {
+    let temp = Temp::new("program");
+    let home = temp.0.join("home");
+    let at = home.to_str().unwrap();
+    assert!(
+        crate::serve::dispatch(&["check", at], &[])
+            .unwrap_err()
+            .contains("isn't the folder of a server")
+    );
+    crate::serve::dispatch(&["new", at], &[]).unwrap();
+    assert!(
+        crate::serve::dispatch(&["new", at], &[])
+            .unwrap_err()
+            .contains("is there already")
+    );
+    crate::serve::dispatch(&["check", at], &[]).unwrap();
+    assert_eq!(Settings::read(&home).unwrap().listen.port(), 8087);
+}
+
+#[test]
+fn two_channels_never_share_a_folder() {
+    let temp = Temp::new("channel-folders");
+    let setup = Setup::new(Settings::new(&temp.0)).unwrap();
+    let own = setup.own("limits").unwrap();
+    let slash = own.values("in.example", "a/b").unwrap();
+    let dot = own.values("in.example", "a.b").unwrap();
+    slash.change(0, "Ann", "trial", "one").unwrap();
+    assert_eq!(dot.latest().unwrap(), None);
+    let main = own.values("in.example", "main").unwrap();
+    let preview = own.values("in.example", "preview/main").unwrap();
+    main.change(0, "Ann", "trial", "one").unwrap();
+    assert_eq!(preview.latest().unwrap(), None);
+}
+
+fn http(address: std::net::SocketAddr, request: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut all = String::new();
+    stream.read_to_string(&mut all).unwrap();
+    all
+}
+
+#[test]
+fn a_login_works_over_http_and_is_read_again_when_it_changes() {
+    let temp = Temp::new("logins-http");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let full = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let stop_only = crate::logins::make_login(&home, "ben", &["--may", "stop"]).unwrap();
+    let limited = crate::logins::make_login(
+        &home,
+        "cy",
+        &[
+            "--app",
+            "in.example",
+            "--channel",
+            "main",
+            "--may",
+            "state,share,stop",
+        ],
+    )
+    .unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::new(settings).unwrap();
+    let running = setup
+        .build(&[logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let ask = |token: &str| {
+        http(
+            address,
+            &format!(
+                "GET /v1/state HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+    };
+    assert!(ask(&full).starts_with("HTTP/1.1 200 "));
+    assert!(ask(&limited).starts_with("HTTP/1.1 200 "));
+    assert!(ask(&stop_only).starts_with("HTTP/1.1 403 "));
+    let wrong_name = ask("nobody:0000000000000000000000000000000000000000000000000000000000000000");
+    let wrong_secret = ask("ann:0000000000000000000000000000000000000000000000000000000000000000");
+    let empty = ask("ann:");
+    assert!(wrong_name.starts_with("HTTP/1.1 401 "));
+    assert_eq!(wrong_name, wrong_secret);
+    assert_eq!(wrong_name, empty);
+    // A login taken away while the server runs stops at the next request.
+    crate::logins::command_logout(&home, "ann").unwrap();
+    assert!(ask(&full).starts_with("HTTP/1.1 401 "));
+    assert!(ask(&limited).starts_with("HTTP/1.1 200 "));
+    // A half-written file keeps the last good logins.
+    let path = home.join("logins");
+    let was = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, "broken").unwrap();
+    assert!(ask(&limited).starts_with("HTTP/1.1 200 "));
+    std::fs::write(&path, &was).unwrap();
+    let new = crate::logins::make_login(&home, "dee", &["--app", "in.example", "--may", "state"])
+        .unwrap();
+    assert!(ask(&new).starts_with("HTTP/1.1 200 "));
+    // A limit is real over HTTP too: `dee` has only state, and only for `in.example`.
+    let body = r#"{"seen":1,"channel":"main","command":"stop"}"#;
+    let change = http(
+        address,
+        &format!(
+            "POST /v1/change/in.example HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {new}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(change.starts_with("HTTP/1.1 403 "), "{change}");
+    running.stop();
+}
+
+#[test]
+fn the_preview_page_is_plain_strict_and_forgets_ended_previews() {
+    use drip_engine::release::{File, Key, List, sha256};
+    use drip_release::{Keys, Listed, Slip, Went};
+    use drip_server_core::{Action, Core, Delivery, Folder, Part};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let temp = Temp::new("preview-page");
+    let keys = Keys::new(&temp.0.join("keys"));
+    keys.make_unprotected().unwrap();
+    let first = keys.first_public().unwrap();
+    let second = keys.second_public().unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let app = "in.example";
+    let key = Key {
+        turn: 0,
+        public: first,
+    };
+    let owner = core
+        .context(
+            "owner",
+            &["*"],
+            &["*"],
+            &[
+                Action::Register,
+                Action::Put,
+                Action::Release,
+                Action::Preview,
+                Action::State,
+                Action::Stop,
+                Action::Advance,
+            ],
+        )
+        .unwrap();
+    let seen = owner.register(app, key.clone(), second).unwrap().seen;
+    let module = drip_code::encode(&drip_code::Module {
+        ints: vec![1],
+        ..Default::default()
+    });
+    let file = File {
+        name: sha256(&module),
+        size: module.len() as u32,
+    };
+    let make_list = |number: u64, preview: Option<&str>| {
+        let mut list = List {
+            app: app.into(),
+            number,
+            made_at: 1_800_000_000,
+            key: key.clone(),
+            files: vec![file],
+            preview: preview.map(String::from),
+            ..Default::default()
+        };
+        list.made_for = list.short_name();
+        list
+    };
+    // Release 1 is the build in the store, so later over-the-air lists have a build to compare with.
+    let build = make_list(1, None);
+    let build_bytes = build.encode().unwrap();
+    let build_name = sha256(&build_bytes);
+    let engine = b"engine\n".to_vec();
+    let engine_name = sha256(&engine);
+    let build_slip = Slip {
+        app: app.into(),
+        number: 1,
+        version: "1.0".into(),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        lists: vec![Listed {
+            list: build_name,
+            went: Went::Inside,
+        }],
+        build: Some((1, build_name, engine_name)),
+        ..Slip::default()
+    };
+    let signed_build = keys.signed(None, build_slip.encode().as_bytes()).unwrap();
+    owner.put(app, Part::File(file.name), &module).unwrap();
+    owner
+        .put(app, Part::Paper(build_name), &build_bytes)
+        .unwrap();
+    owner.put(app, Part::Paper(engine_name), &engine).unwrap();
+    let first = owner
+        .release(app, seen, &signed_build, Delivery::Default)
+        .unwrap();
+    // Release 2 is a preview for the same build.
+    let list = make_list(2, Some("test"));
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = keys.signed(None, &list_bytes).unwrap();
+    let signed_list_name = sha256(&signed_list);
+    let slip = Slip {
+        app: app.into(),
+        number: 2,
+        version: "1.1".into(),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        after: Some(sha256(&signed_build)),
+        preview: Some("test".into()),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_list_name),
+        }],
+        ..Slip::default()
+    };
+    let signed_slip = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    owner
+        .put(app, Part::Paper(signed_list_name), &signed_list)
+        .unwrap();
+    let got = owner
+        .release(app, first.seen, &signed_slip, Delivery::Preview(3600))
+        .unwrap();
+    assert_eq!(got.seen, first.seen + 1);
+
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[previews])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let get = |path: &str| {
+        http(
+            address,
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+        )
+    };
+    let page = get("/ext/preview/in.example/test");
+    assert!(page.starts_with("HTTP/1.1 200 "), "{page}");
+    assert!(
+        page.contains("Content-Security-Policy: default-src 'none'"),
+        "{page}"
+    );
+    assert!(page.contains("Cache-Control: no-store"), "{page}");
+    assert!(!page.contains("<script"), "{page}");
+    assert!(page.contains("in.example://preview/test"), "{page}");
+    assert!(page.contains("Ends on "), "{page}");
+    let missing = get("/ext/preview/in.example/never-was");
+    assert!(missing.starts_with("HTTP/1.1 404 "), "{missing}");
+    let post = http(
+        address,
+        "POST /ext/preview/in.example/test HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    );
+    assert!(post.starts_with("HTTP/1.1 405 "), "{post}");
+    now.store(1_800_000_000 + 3601, Ordering::SeqCst);
+    core.repair(app).unwrap();
+    let ended = get("/ext/preview/in.example/test");
+    assert!(ended.starts_with("HTTP/1.1 404 "), "{ended}");
+    assert_eq!(
+        ended.split_once("\r\n\r\n").unwrap().1,
+        missing.split_once("\r\n\r\n").unwrap().1
+    );
+    running.stop();
+}
+
+const TEST_ACTIONS: [drip_server_core::Action; 16] = [
+    drip_server_core::Action::State,
+    drip_server_core::Action::Events,
+    drip_server_core::Action::Parts,
+    drip_server_core::Action::Put,
+    drip_server_core::Action::Register,
+    drip_server_core::Action::Release,
+    drip_server_core::Action::Override,
+    drip_server_core::Action::Create,
+    drip_server_core::Action::Give,
+    drip_server_core::Action::Share,
+    drip_server_core::Action::Defaults,
+    drip_server_core::Action::Cancel,
+    drip_server_core::Action::Stop,
+    drip_server_core::Action::Revert,
+    drip_server_core::Action::Preview,
+    drip_server_core::Action::Advance,
+];
+
+fn test_owner(core: &Core) -> drip_server_core::Context<'_> {
+    core.context("owner", &["*"], &["*"], &TEST_ACTIONS)
+        .unwrap()
+}
+
+fn test_keys(temp: &Temp) -> (drip_release::Keys, drip_server_core::Key) {
+    let keys = drip_release::Keys::new(&temp.0.join("keys"));
+    keys.make_unprotected().unwrap();
+    let key = drip_server_core::Key {
+        turn: 0,
+        public: keys.first_public().unwrap(),
+    };
+    (keys, key)
+}
+
+fn test_module(number: u64) -> Vec<u8> {
+    drip_code::encode(&drip_code::Module {
+        ints: vec![number as i64],
+        ..Default::default()
+    })
+}
+
+fn test_list(
+    app: &str,
+    key: &drip_server_core::Key,
+    number: u64,
+    module: &[u8],
+    preview: Option<&str>,
+) -> drip_engine::release::List {
+    let file = drip_engine::release::File {
+        name: drip_engine::release::sha256(module),
+        size: module.len() as u32,
+    };
+    let mut list = drip_engine::release::List {
+        app: app.into(),
+        number,
+        made_at: 1_800_000_000,
+        key: key.clone(),
+        files: vec![file],
+        preview: preview.map(String::from),
+        ..Default::default()
+    };
+    list.made_for = list.short_name();
+    list
+}
+
+/// Releases the first build in the store and returns (seen, signed slip digest).
+fn publish_build(
+    core: &Arc<Core>,
+    keys: &drip_release::Keys,
+    app: &str,
+    key: &drip_server_core::Key,
+    seen: u64,
+) -> (u64, drip_engine::release::Name) {
+    use drip_engine::release::sha256;
+    use drip_release::{Listed, Slip, Went};
+    use drip_server_core::Part;
+    let module = test_module(1);
+    let list = test_list(app, key, 1, &module, None);
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let engine = b"engine\n".to_vec();
+    let engine_name = sha256(&engine);
+    let slip = Slip {
+        app: app.into(),
+        number: 1,
+        version: "1.0".into(),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Inside,
+        }],
+        build: Some((1, list_name, engine_name)),
+        ..Slip::default()
+    };
+    let signed = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    let owner = test_owner(core);
+    owner
+        .put(
+            app,
+            Part::File(drip_engine::release::sha256(&module)),
+            &module,
+        )
+        .unwrap();
+    owner.put(app, Part::Paper(list_name), &list_bytes).unwrap();
+    owner.put(app, Part::Paper(engine_name), &engine).unwrap();
+    let done = owner
+        .release(app, seen, &signed, drip_server_core::Delivery::Default)
+        .unwrap();
+    (done.seen, sha256(&signed))
+}
+
+/// Sends an over-the-air release after `after`, with an optional preview and delivery.
+#[allow(clippy::too_many_arguments)]
+fn publish_air(
+    core: &Arc<Core>,
+    keys: &drip_release::Keys,
+    app: &str,
+    key: &drip_server_core::Key,
+    seen: u64,
+    number: u64,
+    after: drip_engine::release::Name,
+    preview: Option<&str>,
+    delivery: drip_server_core::Delivery,
+) -> (u64, drip_engine::release::Name) {
+    use drip_engine::release::sha256;
+    use drip_release::{Listed, Slip, Went};
+    use drip_server_core::Part;
+    let module = test_module(number);
+    let list = test_list(app, key, number, &module, preview);
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = keys.signed(None, &list_bytes).unwrap();
+    let signed_name = sha256(&signed_list);
+    let slip = Slip {
+        app: app.into(),
+        number,
+        version: format!("1.{}", number - 1),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        after: Some(after),
+        preview: preview.map(String::from),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_name),
+        }],
+        ..Slip::default()
+    };
+    let signed = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    let owner = test_owner(core);
+    owner
+        .put(app, Part::File(sha256(&module)), &module)
+        .unwrap();
+    owner
+        .put(app, Part::Paper(signed_name), &signed_list)
+        .unwrap();
+    let done = owner.release(app, seen, &signed, delivery).unwrap();
+    (done.seen, sha256(&signed))
+}
+
+fn test_channel(core: &Core, app: &str, channel: &str) -> drip_server_core::Channel {
+    let owner = test_owner(core);
+    match owner
+        .state(drip_server_core::Query::Channel(app, channel))
+        .unwrap()
+    {
+        drip_server_core::View::Channel { channel, .. } => *channel,
+        _ => unreachable!(),
+    }
+}
+
+fn test_seen(core: &Core, app: &str) -> u64 {
+    let owner = test_owner(core);
+    match owner.state(drip_server_core::Query::App(app)).unwrap() {
+        drip_server_core::View::App { seen, .. } => seen,
+        _ => unreachable!(),
+    }
+}
+
+fn run_plans(core: &Arc<Core>) {
+    let caller = core
+        .context(
+            "the plan",
+            &["*"],
+            &["*"],
+            &[
+                drip_server_core::Action::State,
+                drip_server_core::Action::Advance,
+            ],
+        )
+        .unwrap();
+    crate::plans::advance_due(&caller);
+}
+
+#[test]
+fn plans_advance_one_step_at_a_time_and_two_servers_do_each_step_once() {
+    use drip_engine::release::Rule;
+    use drip_server_core::{Delivery, Folder, Rollout, Shares};
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("plans-race");
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let store_path = temp.0.join("store");
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let rollout = Rollout {
+        shares: Shares::read("10, 50 after 1m, 80 after 1m, 100 after 1m").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    };
+    let (seen, _) = publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::With(rollout),
+    );
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+
+    // After the server was away for an hour, only one step runs, and the next waits from now.
+    now.store(1_800_003_600, Ordering::SeqCst);
+    run_plans(&core);
+    let channel = test_channel(&core, app, "main");
+    let going = channel.going.as_ref().unwrap();
+    assert_eq!(going.share, 50);
+    assert_eq!(going.since, 1_800_003_600);
+    assert_eq!(test_seen(&core, app), seen + 1);
+
+    // Two servers on one store do the next step once.
+    now.store(1_800_003_660, Ordering::SeqCst);
+    let store_path2 = store_path.clone();
+    let clock2 = now.clone();
+    let core2 = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path2).unwrap()), move || {
+            clock2.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for core in [&core, &core2] {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let caller = core
+                    .context(
+                        "the plan",
+                        &["*"],
+                        &["*"],
+                        &[
+                            drip_server_core::Action::State,
+                            drip_server_core::Action::Advance,
+                        ],
+                    )
+                    .unwrap();
+                barrier.wait();
+                crate::plans::advance_due(&caller);
+            });
+        }
+    });
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 80);
+    assert_eq!(test_seen(&core, app), seen + 2);
+
+    // The last step waits its minute after the one before, also after another pause.
+    now.store(1_800_003_720, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").at(), 2);
+    assert_eq!(test_seen(&core, app), seen + 3);
+}
+
+#[test]
+fn plan_steps_wait_for_the_hours_of_the_plan() {
+    use drip_engine::release::Rule;
+    use drip_server_core::{Delivery, Folder, Hours, Rollout, Shares};
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("plans-hours");
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let rollout = Rollout {
+        shares: Shares::read("10, 100 after 1m").unwrap(),
+        rule: Rule::all(),
+        hours: Hours::read("mon-fri 9-17 UTC", 0).unwrap(),
+        at: None,
+    };
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::With(rollout),
+    );
+    // Friday 08:02 UTC, before the working hours: the step is due but waits.
+    now.store(1_800_000_120, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+    // Saturday 10:00 UTC: still not allowed.
+    now.store(1_800_093_600, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+    // Monday 08:59 UTC: one minute early.
+    now.store(1_800_262_740, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+    // Monday 09:00 UTC: allowed, and the step waits from when it actually ran.
+    now.store(1_800_262_800, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").at(), 2);
+}
+
+fn api(
+    address: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    token: &str,
+    kind: &str,
+    body: &str,
+) -> String {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: x\r\n");
+    if !token.is_empty() {
+        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if !body.is_empty() {
+        head.push_str(&format!(
+            "Content-Type: {kind}\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    head.push_str(body);
+    http(address, &head)
+}
+
+#[test]
+fn a_limited_login_is_refused_by_every_other_operation() {
+    use drip_engine::release::sha256;
+    use drip_server_core::{Command, Folder};
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("limited-operations");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second.clone())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::Default,
+    );
+    test_owner(&core)
+        .change(app, test_seen(&core, app), "beta", Command::Create, "test")
+        .unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let hex = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let put_hash = sha256(b"limited put").to_string();
+    let register = format!(
+        r#"{{"turn":0,"first":"{}","second":"{}"}}"#,
+        hex(&key.public),
+        hex(&second)
+    );
+    let change = |command: &str| format!(r#"{{"seen":0,"channel":"main","command":"{command}"}}"#);
+    let operations: Vec<(&str, String, String, &str, String, &str)> = vec![
+        (
+            "state",
+            "GET".into(),
+            format!("/v1/state/{app}"),
+            "",
+            String::new(),
+            "state",
+        ),
+        (
+            "events",
+            "POST".into(),
+            format!("/v1/events/{app}"),
+            "application/json",
+            r#"{"limit":1}"#.into(),
+            "events",
+        ),
+        (
+            "parts",
+            "POST".into(),
+            format!("/v1/parts/{app}"),
+            "application/json",
+            r#"{"missing":[]}"#.into(),
+            "parts",
+        ),
+        (
+            "put",
+            "PUT".into(),
+            format!("/v1/put/{app}/paper/{put_hash}"),
+            "application/octet-stream",
+            "limited put".into(),
+            "put",
+        ),
+        (
+            "register",
+            "POST".into(),
+            format!("/v1/register/{app}"),
+            "application/json",
+            register,
+            "register",
+        ),
+        (
+            "release",
+            "POST".into(),
+            format!("/v1/release/{app}/0"),
+            "application/octet-stream",
+            "x".into(),
+            "release",
+        ),
+        (
+            "change stop",
+            "POST".into(),
+            format!("/v1/change/{app}"),
+            "application/json",
+            change("stop"),
+            "stop",
+        ),
+        (
+            "change share",
+            "POST".into(),
+            format!("/v1/change/{app}"),
+            "application/json",
+            r#"{"seen":0,"channel":"main","command":"share","rollout":"100"}"#.into(),
+            "share",
+        ),
+    ];
+    for (index, (name, method, path, kind, body, word)) in operations.into_iter().enumerate() {
+        let other_word = if word == "state" { "stop" } else { "state" };
+        let allowed = crate::logins::make_login(
+            &home,
+            &format!("allow{index}"),
+            &["--app", app, "--may", word],
+        )
+        .unwrap();
+        let denied = crate::logins::make_login(
+            &home,
+            &format!("deny{index}"),
+            &["--app", app, "--may", other_word],
+        )
+        .unwrap();
+        let refused = api(address, &method, &path, &denied, kind, &body);
+        assert!(
+            refused.starts_with("HTTP/1.1 403 "),
+            "{name} denied: {refused}"
+        );
+        let answer = api(address, &method, &path, &allowed, kind, &body);
+        assert!(
+            !answer.starts_with("HTTP/1.1 401 ") && !answer.starts_with("HTTP/1.1 403 "),
+            "{name} allowed: {answer}"
+        );
+        if name == "state"
+            || name == "events"
+            || name == "parts"
+            || name == "put"
+            || name == "register"
+        {
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{name}: {answer}");
+        }
+    }
+}
+
+#[test]
+fn a_limited_login_sees_only_its_own_app_and_channel() {
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("limited-scope");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::Default,
+    );
+    let beta = test_owner(&core)
+        .change(
+            app,
+            test_seen(&core, app),
+            "beta",
+            drip_server_core::Command::Create,
+            "test",
+        )
+        .unwrap();
+    assert_eq!(beta.seen, test_seen(&core, app));
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let limited = crate::logins::make_login(
+        &home,
+        "scoped",
+        &[
+            "--app",
+            app,
+            "--channel",
+            "main",
+            "--may",
+            "state,share,stop",
+        ],
+    )
+    .unwrap();
+    let get = |path: &str| api(address, "GET", path, &limited, "", "");
+    assert!(get("/v1/state").starts_with("HTTP/1.1 200 "));
+    assert!(get(&format!("/v1/state/{app}")).starts_with("HTTP/1.1 403 "));
+    assert!(get(&format!("/v1/state/{app}/main")).starts_with("HTTP/1.1 200 "));
+    assert!(get(&format!("/v1/state/{app}/beta")).starts_with("HTTP/1.1 403 "));
+    assert!(get("/v1/state/in.other/main").starts_with("HTTP/1.1 403 "));
+    let body = r#"{"seen":0,"channel":"beta","command":"stop"}"#;
+    let beta_stop = api(
+        address,
+        "POST",
+        &format!("/v1/change/{app}"),
+        &limited,
+        "application/json",
+        body,
+    );
+    assert!(beta_stop.starts_with("HTTP/1.1 403 "), "{beta_stop}");
+    let body = r#"{"seen":0,"channel":"main","command":"stop"}"#;
+    let main_stop = api(
+        address,
+        "POST",
+        &format!("/v1/change/{app}"),
+        &limited,
+        "application/json",
+        body,
+    );
+    assert!(main_stop.starts_with("HTTP/1.1 409 "), "{main_stop}");
+    // An app outside the login doesn't appear in its app list.
+    let other_keys = drip_release::Keys::new(&temp.0.join("other-keys"));
+    other_keys.make_unprotected().unwrap();
+    let other_seen = test_owner(&core)
+        .register(
+            "in.other",
+            drip_server_core::Key {
+                turn: 0,
+                public: other_keys.first_public().unwrap(),
+            },
+            other_keys.second_public().unwrap(),
+        )
+        .unwrap()
+        .seen;
+    assert_eq!(other_seen, 1);
+    let listed = get("/v1/state");
+    assert!(
+        listed.contains(app) && !listed.contains("in.other"),
+        "{listed}"
+    );
+    running.stop();
+}
+
+#[test]
+fn each_part_can_be_left_out_without_breaking_the_others() {
+    let temp = Temp::new("parts");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let login = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    for (name, parts) in [
+        ("none", vec![]),
+        ("logins", vec![logins as Part]),
+        ("previews", vec![previews as Part]),
+        ("plans", vec![plans as Part]),
+        ("all", vec![logins as Part, previews as Part, plans as Part]),
+    ] {
+        let setup = Setup::new(settings.clone()).unwrap();
+        let running = setup.build(&parts).unwrap().start("127.0.0.1:0").unwrap();
+        let address = running.address;
+        let page = http(
+            address,
+            "GET /ext/preview/in.example/never HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        );
+        assert!(page.starts_with("HTTP/1.1 404 "), "{name}: {page}");
+        let state = api(address, "GET", "/v1/state", &login, "", "");
+        let wants_login = matches!(name, "logins" | "all");
+        if wants_login {
+            assert!(state.starts_with("HTTP/1.1 200 "), "{name}: {state}");
+        } else {
+            assert!(state.starts_with("HTTP/1.1 401 "), "{name}: {state}");
+        }
+        running.stop();
+    }
+}
+
+#[test]
+fn check_reports_missing_and_damaged_files_without_changing_them() {
+    use drip_engine::release::sha256;
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("check-damage");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let settings = Settings::read(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&settings.store).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::Default,
+    );
+    let module = test_module(1);
+    let name = sha256(&module).to_string();
+    let plain = settings.store.join(format!("files/{name}"));
+    let packed = settings.store.join(format!("files/{name}.gz"));
+    let _ = std::fs::remove_file(&packed);
+    let was = std::fs::read(&plain).unwrap();
+    assert_eq!(was, module);
+    std::fs::remove_file(&plain).unwrap();
+    let why = crate::check::check(&home).unwrap_err();
+    assert!(why.contains(&format!("files/{name} is missing")), "{why}");
+    assert!(!plain.exists());
+    std::fs::write(&plain, b"not the module").unwrap();
+    let why = crate::check::check(&home).unwrap_err();
+    assert!(why.contains(&format!("{name} is damaged")), "{why}");
+    assert_eq!(std::fs::read(&plain).unwrap(), b"not the module");
+    std::fs::write(&plain, &module).unwrap();
+    crate::check::check(&home).unwrap();
+}

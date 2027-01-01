@@ -26,7 +26,7 @@ const REPAIR: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 /// Configure an HTTP server behind a trusted HTTPS proxy.
 pub struct Builder {
-    core: Core,
+    core: Arc<Core>,
     hooks: Hooks,
     jobs: Vec<(Duration, Actor, Job)>,
     invalid: bool,
@@ -106,9 +106,9 @@ struct Server {
 
 impl Builder {
     /// Serves the public files of an open core.
-    pub fn new(core: Core) -> Self {
+    pub fn new(core: impl Into<Arc<Core>>) -> Self {
         Self {
-            core,
+            core: core.into(),
             hooks: Hooks::default(),
             jobs: vec![],
             invalid: false,
@@ -214,7 +214,7 @@ impl Builder {
             jobs: vec![],
         };
         let server = Arc::new(Server {
-            core: Arc::new(self.core),
+            core: self.core,
             hooks: self.hooks,
             stopped: running.stopped.clone(),
             other: Places::default(),

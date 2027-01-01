@@ -1,0 +1,90 @@
+//! A release server built from parts on the public interface of `drip-server-core`.
+//!
+//! `main.rs` lists the parts. Each part adds one independent feature to a
+//! [`Builder`]: [`logins`] authenticates `Authorization: Bearer <name>:<secret>`
+//! and scopes rights, [`previews`] serves `/ext/preview/<app>/<slug>`, and
+//! [`plans`] advances due plan starts and steps from a clock job. Leaving a part
+//! out of the list leaves out that feature and nothing else. [`Setup`] gives a
+//! part the settings, a private [`Own`] store, and clock job actors, so a new
+//! part needs only the public interface described in `samples/server/README.md`.
+mod bucket;
+mod check;
+mod curl;
+mod logins;
+mod own;
+mod plans;
+mod previews;
+#[cfg(test)]
+mod s3;
+mod serve;
+mod settings;
+#[cfg(test)]
+mod tests;
+mod time;
+
+pub use logins::{Logins, logins};
+pub use own::{Own, Value, Values};
+pub use plans::plans;
+pub use previews::previews;
+pub use serve::serve;
+pub use settings::{Settings, new};
+
+use drip_server_core::{Action, Actor, Builder, Core, Store};
+use std::sync::Arc;
+
+fn random() -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = [0; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(drip_engine::release::Name(bytes).to_string())
+}
+
+/// Adds one independent feature to a server.
+pub type Part = fn(Builder, &Setup) -> Result<Builder, String>;
+
+/// The configuration and private storage shared by trusted parts.
+pub struct Setup {
+    pub settings: Settings,
+    store: Arc<dyn Store>,
+    core: Arc<Core>,
+}
+
+impl Setup {
+    /// Opens the server and its private storage on the configured folder or bucket.
+    pub fn new(settings: Settings) -> Result<Self, String> {
+        let core = Core::open(settings.storage()?).map_err(|e| e.to_string())?;
+        Self::with_core(settings, Arc::new(core))
+    }
+
+    /// Uses an already opened core, for instance one with a controlled clock.
+    pub fn with_core(settings: Settings, core: Arc<Core>) -> Result<Self, String> {
+        Ok(Self {
+            store: settings.storage()?.into(),
+            settings,
+            core,
+        })
+    }
+
+    /// Gives a part a private store below own/name.
+    pub fn own(&self, name: &str) -> Result<Own, String> {
+        Own::new(self.store.clone(), name)
+    }
+
+    pub(crate) fn core(&self) -> Arc<Core> {
+        self.core.clone()
+    }
+
+    /// Gives a clock job only the listed operations across apps and channels.
+    pub fn job(&self, name: &str, actions: &[Action]) -> Actor {
+        Actor::new(name, &["*"], &["*"], actions)
+    }
+
+    /// Installs the selected parts in order.
+    pub fn build(&self, parts: &[Part]) -> Result<Builder, String> {
+        parts
+            .iter()
+            .try_fold(Builder::new(self.core.clone()), |builder, part| {
+                part(builder, self)
+            })
+    }
+}
