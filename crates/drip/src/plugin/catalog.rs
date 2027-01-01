@@ -195,7 +195,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         name: "pictures",
-        about: "Cached remote images over HTTPS and base64 pictures (uses http_android)",
+        about: "Cached remote images and base64 pictures (uses http_android)",
         deps: &["http"],
         extras: &[],
         notes: &[],
