@@ -281,7 +281,8 @@ allowing only the number, date and data to change. A refresh takes no extra plac
 Commands that use the new core server (`drip release --send`, `rollback --send`, `preview`, `sync` and `channel`) use its seven operations under `/v1` (`docs/server-core.md`)
 and need the login for reading as well as for writing. A server built on the core may give each login its own rights; a refused command says which right is missing.
 `drip counts`, `drip switch` and the flags `--remind`, `--stop-bad` and `--revert-bad` stay on the old `/api/` server for now. Signing keys and passphrases stay off the server.
-Every server command named here takes `--json` for one JSON object on standard output, with everything else on standard error and no question. A change then needs `--yes`.
+The commands that moved (`release --send`, `rollback --send`, `preview`, `sync` and `channel`) also take `--json` for one JSON object on standard output,
+with everything else on standard error and no question. A change then needs `--yes`.
 
 ## Channels, shares and stopping
 
@@ -412,7 +413,7 @@ or `drip channel app.drip main --revert`, uses it. It needs a login and no key:
 
 ### Previews that end by themselves
 
-`drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--data release.json]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `<server>/ext/preview/<app>/<slug>` and a terminal QR code (when that address gives 404, it prints the channel `preview/<slug>` instead of the link) (up to 134 bytes; longer addresses print a sentence and the address only).
+`drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--data release.json]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `<server>/ext/preview/<app>/<slug>` and a terminal QR code (up to 134 bytes; longer addresses print a sentence and the address only). When that address gives 404, it prints the channel `preview/<slug>` instead of the link.
 
 - **Isolated from normal releases.** A preview's signed slip and `release/sent/<n>.about` carry `preview <slug>` (never together with `back to`). The server takes such a slip only into `preview/<slug>`, refuses to put it into any other channel, and refuses non-preview slips in a preview channel. `drip release`, `drip release --diff`, `drip release --inside`, `drip rollback`, `@` and `@-1` all leave previews out, and `--to` with a preview version is refused. Rollbacks are never placed into preview channels, because phones in a preview also check their own channel. Release numbers still count up over previews too, because a phone never takes a lower number.
 - **Saved values stay untouched.** `drip preview` stops if any `saved` value or type is new or different from non-preview releases, or if anything is `gone`. Pass `--allow-saved` to let it through: what testers save stays on their phones, and later releases are checked against it.

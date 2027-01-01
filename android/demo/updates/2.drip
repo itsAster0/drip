@@ -79,6 +79,16 @@ screen Home() {
           checked = channel_now()
         }
       }
+      row(gap: 10) {
+        button("Join with key") {
+          Updates.join("beta", data: "beta-key")
+          checked = channel_now()
+        }
+        button("Join wrong key") {
+          Updates.join("beta", data: "wrong-key")
+          checked = channel_now()
+        }
+      }
       button("Check") {
         let got = Updates.check()
         checked = match got {

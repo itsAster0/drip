@@ -1,6 +1,7 @@
 #!/bin/sh
-# Channels and shares from end to end on the emulator: `drip-server` runs on this machine, `drip release --send` and `drip channel` change what it
-# has, and the app is a process of its own. Run tools/apk before. Takes about four minutes.
+# Channels and shares from end to end on the emulator: the example server of `drip-server-core` runs on this machine,
+# `drip release --send` and `drip channel` change what it has, and the app is a process of its own. Run tools/apk before.
+# Takes about four minutes.
 set -eu
 cd "$(dirname "$0")/.."
 adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
@@ -9,7 +10,9 @@ address=http://127.0.0.1:$port
 work=$(mktemp -d)
 log=$work/log
 server=
-cargo build --quiet -p drip -p drip-server
+token=channels-token
+cargo build --quiet -p drip
+cargo build --quiet -p drip-server-core --example channels
 built=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
 app=$work/app/main.drip
 manifest=$PWD/out/native/AndroidManifest.xml
@@ -18,7 +21,7 @@ channel=main
 trap '[ -z "$server" ] || kill $server; $adb reverse --remove tcp:$port > /dev/null 2>&1 || true; rm -rf "$work" "$seen"' EXIT
 
 serves() {
-  "$built/drip-server" run "$work/home" >> "$log" 2>&1 &
+  "$built/examples/channels" "$work/home" "$token" "127.0.0.1:$port" >> "$log" 2>&1 &
   server=$!
   for _ in $(seq 50); do curl -s -o /dev/null "$address/" && return; sleep 0.1; done
   wrong "the server doesn't answer"
@@ -48,17 +51,17 @@ newer="an update is here for the next start"
 none="there is no update"
 # The next start of the app shows it.
 shows() { closes; opens; sees "$1 0"; }
-asked() { grep -c "GET /drip.demo/$1/" "$log" || true; }
 
-"$built/drip-server" new "$work/home" > /dev/null
-printf 'listen 127.0.0.1:%s\nlook 1s\nlog all\n' $port > "$work/home/settings"
+mkdir -p "$work/home"
+printf 'beta-key\n' > "$work/home/key"
 cp -r out/updates "$work/app"
-"$built/drip-server" login "$work/home" owner > "$work/app/.keys/login" 2> /dev/null
+printf '%s\n' "$token" > "$work/app/.keys/login"
 echo "server $address" > "$work/app/release/settings"
 serves
-# As root of the emulator, what the app keeps can be read.
+# As root of the emulator, what the app keeps can be read. Install this build first, so the app matches its keys.
 $adb root > /dev/null 2>&1 || true
 $adb wait-for-device
+$adb install -r out/demo.apk > /dev/null
 $adb reverse tcp:$port tcp:$port > /dev/null
 $adb shell pm clear drip.demo > /dev/null
 $adb logcat -c
@@ -102,7 +105,8 @@ changes main --new --share "0, 100 after 1m"
 sends Nine; again Rule "$none"
 # Open, it would get the release at that minute.
 closes
-next=$(grep -o "/drip.demo/main/.*next" "$log" | tail -1)
+next=$(find "$work/home/store/drip.demo/main" -name '*.next' | tail -1)
+next=/${next#"$work/home/store/"}
 for _ in $(seq 90); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$address$next")" = 404 ] && break; sleep 1; done
 again Rule "$newer"; shows Nine
 
@@ -116,9 +120,8 @@ echo "A channel that isn't there"
 changes main --new --share 100
 # It looked not long ago, so only the WebSocket makes it look now.
 opens; sees "Rule 0"; hears "$none"
-taps "Join beta"; sees "Session 0 on beta"; hears "$none"
-for _ in $(seq 40); do [ "$(asked beta)" -gt 0 ] && break; sleep 0.25; done
-[ "$(asked beta)" -gt 0 ] || wrong "nobody asked for beta"
+taps "Join wrong key"; sees "Session 0 on its own channel"
+taps "Join with key"; sees "Session 0 on beta"
 sends Ten; again Rule "$newer"; shows Ten
 
 echo "Beta has a newer one, and main doesn't"
@@ -131,14 +134,25 @@ again Eleven "$none"
 changes main --new
 sends Twelve; again Eleven "$newer"; shows Twelve
 
+echo "The look function fails and the phone keeps its choice and gets a repair on main"
+taps "Join with key"; sees "Session 0 on beta"
+touch "$work/home/fail"
+sends Thirteen; again Twelve "$newer"; shows Thirteen
+taps "Which"; sees "Session 0 on beta"
+rm "$work/home/fail"
+
+echo "The key is taken back on the server and the phone goes to main"
+rm "$work/home/key"
+again Thirteen "$none"
+taps "Which"; sees "Session 0 on its own channel"
+
 echo "The app is open and gets a release at once, long before the next timed check"
-hears "$none"
-stays=yes; sends Thirteen; stays=
-hears "$newer"; shows Thirteen
+stays=yes; sends Fourteen; stays=
+hears "$newer"; shows Fourteen
 
 echo "The server is away"
 kill $server; wait $server 2> /dev/null || true; server=
 closes
-again Thirteen "no update: "
-serves; again Thirteen "$none"
+again Fourteen "no update: "
+serves; again Fourteen "$none"
 echo "All of it worked"
