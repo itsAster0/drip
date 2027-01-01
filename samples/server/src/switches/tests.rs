@@ -2,6 +2,7 @@ use super::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use drip_code::exports::{Constant, Export};
 use drip_engine::release::{Name, decode_next, sha256};
@@ -11,6 +12,7 @@ use drip_release::{Keys, Listed, Slip, Went};
 use crate::switches::data::{LIMIT, MAX_FIELDS, Switches as SwitchState, valid_file};
 use crate::switches::decl::Declarations;
 use crate::switches::json::Json;
+use super::Part as SwitchesPart;
 
 const APP: &str = "in.example";
 const NOW: u64 = 1_800_000_000;
@@ -1239,4 +1241,231 @@ fn edit_reads_numbers_text_and_enums() {
     };
     assert_eq!(cases, ["Nearest", "Recent"]);
     running.stop();
+}
+
+
+fn controlled(
+    temp: &Temp,
+    start: u64,
+) -> (
+    crate::Setup,
+    Arc<Core>,
+    Arc<AtomicU64>,
+    Keys,
+    drip_server_core::Key,
+    u64,
+    Name,
+) {
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let mut settings = crate::Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let clock = Arc::new(AtomicU64::new(start));
+    let tick = clock.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&settings.store).unwrap()),
+            move || tick.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = keys(temp);
+    let second = keys.second_public().unwrap();
+    let registered = owner(&core)
+        .register(APP, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, slip) = publish_build(
+        &core,
+        &keys,
+        APP,
+        &key,
+        registered,
+        vec![
+            export("new_list", Constant::Bool(false)),
+            export("other", Constant::Bool(false)),
+        ],
+    );
+    let setup = crate::Setup::with_core(settings, core.clone()).unwrap();
+    (setup, core, clock, keys, key, seen, slip)
+}
+
+fn second_setup(
+    setup: &crate::Setup,
+    clock: &Arc<AtomicU64>,
+) -> (crate::Setup, Arc<Core>) {
+    let tick = clock.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&setup.settings.store).unwrap()),
+            move || tick.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let other = crate::Setup::with_core(setup.settings.clone(), core.clone()).unwrap();
+    (other, core)
+}
+
+fn job_tick(parts: &[(&SwitchesPart, &Core)], clock: &AtomicU64, time: u64) {
+    clock.store(time, Ordering::SeqCst);
+    let barrier = std::sync::Barrier::new(parts.len());
+    std::thread::scope(|scope| {
+        for (part, core) in parts {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let caller = core
+                    .context(
+                        "clock",
+                        &["*"],
+                        &["*"],
+                        &[CoreAction::State],
+                    )
+                    .unwrap();
+                barrier.wait();
+                part.advance_due(&caller);
+            });
+        }
+    });
+}
+
+#[test]
+fn switch_plans_follow_hours_after_downtime_and_two_servers_do_each_step_once() {
+    use crate::time::civil_to_unix;
+    let temp = Temp::new("clock-hours");
+    let friday = civil_to_unix(2027, 1, 15, 18, 0).unwrap();
+    let monday = civil_to_unix(2027, 1, 18, 9, 0).unwrap();
+    let (setup, core, clock, _keys, _key, _seen, _slip) = controlled(&temp, friday - 3600);
+    let (setup2, core2) = second_setup(&setup, &clock);
+    let part1 = SwitchesPart::new(&setup).unwrap();
+    let part2 = SwitchesPart::new(&setup2).unwrap();
+    let parts = [(&part1, &*core), (&part2, &*core2)];
+    let declarations = Declarations::load(&core, APP).unwrap();
+    let switches_log = super::log(&setup, APP).unwrap();
+    let plan = Rollout::decode(&format!(
+        "10, 50 after 1m, 100 after 1h | steps mon-fri 9-17 UTC | at {friday}"
+    ))
+    .unwrap();
+    clock.store(friday - 60, Ordering::SeqCst);
+    change(
+        &switches_log,
+        &declarations,
+        "new_list",
+        0,
+        Action::Set(Constant::Bool(true), plan),
+        "Ann",
+        "test",
+        friday - 60,
+    )
+    .unwrap();
+    let state = || read(&switches_log).unwrap();
+    assert_eq!(state().0, 1);
+    job_tick(&parts, &clock, friday - 60);
+    assert_eq!(state().0, 1);
+    job_tick(&parts, &clock, friday);
+    let (seen, switches) = state();
+    assert_eq!(seen, 2);
+    let live = switches.values["new_list"].live.as_ref().unwrap();
+    assert_eq!(live.plan.shares.now, 10);
+    assert_eq!(live.since, friday);
+    assert!(switches.values["new_list"].waiting.is_none());
+    // Saturday is outside the hours.
+    job_tick(&parts, &clock, friday + 86400);
+    assert_eq!(state().0, 2);
+    job_tick(&parts, &clock, monday);
+    let (seen, switches) = state();
+    assert_eq!(seen, 3);
+    let live = switches.values["new_list"].live.as_ref().unwrap();
+    assert_eq!(live.plan.shares.now, 50);
+    assert_eq!(live.since, monday);
+    job_tick(&parts, &clock, monday + 3599);
+    assert_eq!(state().0, 3);
+    job_tick(&parts, &clock, monday + 3600);
+    let (seen, switches) = state();
+    assert_eq!(seen, 4);
+    let live = switches.values["new_list"].live.as_ref().unwrap();
+    assert_eq!(live.plan.shares.now, 100);
+    assert!(live.plan.shares.then.is_empty());
+}
+
+#[test]
+fn a_server_back_after_an_outage_runs_one_step_and_waits_from_now() {
+    use crate::time::civil_to_unix;
+    let temp = Temp::new("clock-away");
+    let friday = civil_to_unix(2027, 1, 15, 18, 0).unwrap();
+    let (setup, core, clock, _keys, _key, _seen, _slip) = controlled(&temp, friday - 3600);
+    let part = SwitchesPart::new(&setup).unwrap();
+    let declarations = Declarations::load(&core, APP).unwrap();
+    let switches_log = super::log(&setup, APP).unwrap();
+    let plan = Rollout::decode(&format!(
+        "10, 50 after 1m | at {friday}"
+    ))
+    .unwrap();
+    clock.store(friday - 60, Ordering::SeqCst);
+    change(
+        &switches_log,
+        &declarations,
+        "new_list",
+        0,
+        Action::Set(Constant::Bool(true), plan),
+        "Ann",
+        "test",
+        friday - 60,
+    )
+    .unwrap();
+    let later = friday + 3 * 86400 + 7200;
+    job_tick(&[(&part, &*core)], &clock, later);
+    let (seen, switches) = read(&switches_log).unwrap();
+    assert_eq!(seen, 2);
+    let live = switches.values["new_list"].live.as_ref().unwrap();
+    assert_eq!(live.plan.shares.now, 10);
+    assert_eq!(live.since, later);
+    // The next step waits its full minute from when it began.
+    job_tick(&[(&part, &*core)], &clock, later);
+    assert_eq!(read(&switches_log).unwrap().0, 2);
+    job_tick(&[(&part, &*core)], &clock, later + 60);
+    assert_eq!(read(&switches_log).unwrap().0, 3);
+}
+
+#[test]
+fn two_servers_advance_two_due_switches_once_each() {
+    let base = NOW;
+    let temp = Temp::new("clock-two");
+    let (setup, core, clock, _keys, _key, _seen, _slip) = controlled(&temp, base);
+    let (setup2, core2) = second_setup(&setup, &clock);
+    let part1 = SwitchesPart::new(&setup).unwrap();
+    let part2 = SwitchesPart::new(&setup2).unwrap();
+    let declarations = Declarations::load(&core, APP).unwrap();
+    let switches_log = super::log(&setup, APP).unwrap();
+    clock.store(base, Ordering::SeqCst);
+    for (at, name) in [(0u64, "new_list"), (1u64, "other")] {
+        change(
+            &switches_log,
+            &declarations,
+            name,
+            at,
+            Action::Set(
+                Constant::Bool(true),
+                Rollout::decode("10, 50 after 1m").unwrap(),
+            ),
+            "Ann",
+            "test",
+            base,
+        )
+        .unwrap();
+    }
+    assert_eq!(read(&switches_log).unwrap().0, 2);
+    job_tick(&[(&part1, &*core), (&part2, &*core2)], &clock, base + 60);
+    let (seen, switches) = read(&switches_log).unwrap();
+    assert_eq!(seen, 4);
+    for name in ["new_list", "other"] {
+        assert_eq!(
+            switches.values[name].live.as_ref().unwrap().plan.shares.now,
+            50,
+            "{name}"
+        );
+    }
+    // Another turn at the same moment does nothing.
+    job_tick(&[(&part1, &*core), (&part2, &*core2)], &clock, base + 60);
+    assert_eq!(read(&switches_log).unwrap().0, 4);
 }

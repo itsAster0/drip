@@ -13,6 +13,7 @@ use drip_server_core::{
 
 use crate::{Own, Setup, Value as Stored, Values};
 
+mod clock;
 mod data;
 mod decl;
 mod edit;
@@ -248,5 +249,10 @@ pub fn switches(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     let builder = builder.route("/ext/switches", move |request, caller| {
         route.answer(request, caller)
     });
-    Ok(builder)
+    let clock = part;
+    let actor = setup.job("switches", &[CoreAction::State]);
+    Ok(builder.every(setup.settings.look, actor, move |caller| {
+        clock.advance_due(caller);
+        Ok(())
+    }))
 }

@@ -35,7 +35,8 @@ serve(&[logins, previews, plans])
   a login, from the one stored value of each app and the newest release lists.
   `/ext/switches/<app>/edit` lists names, types, defaults, releases, values and
   waits as JSON for a login with `State` on all channels, and takes `set`,
-  `stop` and `cancel` with `Share` on all channels.
+  `stop` and `cancel` with `Share` on all channels. A clock job runs due switch
+  starts and steps within their hours.
 
 ## Leave one out, or add one
 
