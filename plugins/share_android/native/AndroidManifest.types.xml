@@ -19,6 +19,8 @@
       </intent-filter>
       <meta-data android:name="drip.share.types" android:value="${types}" />
       <meta-data android:name="drip.share.bytes" android:value="${bytes}" />
+      <meta-data android:name="drip.share.cache" android:value="${cache}" />
+      <meta-data android:name="drip.share.reserve" android:value="${reserve}" />
     </activity>
   </application>
 </manifest>

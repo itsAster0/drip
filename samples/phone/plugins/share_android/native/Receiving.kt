@@ -15,7 +15,6 @@ import drip.plugin.Image
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.util.UUID
 import plugin.share.Received
 import plugin.share.ReceivedFile
 
@@ -24,6 +23,8 @@ private const val WAIT = 30_000L // fixed: how long a silent stream may wait for
 private const val SLICE = 200L // fixed: wake to check cancellation
 private const val MOST_FILES = 100 // fixed: a stranger can name thousands of empty files
 private const val LONGEST_URI = 4096 // fixed: longer than any address of another app
+internal const val DEFAULT_CACHE = 200L * 1024 * 1024 // fixed: default of share.cache when no metadata came
+internal const val DEFAULT_RESERVE = 2L * 1024 * 1024 // fixed: default of share.reserve when no metadata came
 
 internal class BadShare(val why: Error) : Exception()
 
@@ -71,9 +72,14 @@ private fun sizeOf(resolver: ContentResolver, uri: Uri): Long? = try {
 }
 
 /** Reads one share from a stranger. Every check is repeated here, because the manifest is only a filter. */
-internal class Receiving(private val context: Context, private val types: List<String>, private val bytes: Long) {
+internal class Receiving(
+    private val context: Context,
+    private val types: List<String>,
+    private val bytes: Long,
+    private val cache: Long = DEFAULT_CACHE,
+    private val reserve: Long = DEFAULT_RESERVE,
+) {
     private val resolver = context.contentResolver
-    private val incoming = File(context.cacheDir, "received")
 
     fun receive(intent: Intent): Received {
         val text = textOf(intent)
@@ -100,19 +106,20 @@ internal class Receiving(private val context: Context, private val types: List<S
         var left = bytes
         try {
             if (bytes <= 0) throw BadShare(Error.Failed("This file is too large to share"))
-            incoming.mkdirs()
+            val incoming = ReceivedShelf.prepare(context, reserve, cache)
             for (uri in uris) {
                 checkAddress(uri)
                 val actual = pattern(resolver.getType(uri) ?: declared.takeIf { it != "*/*" })
                 if (!allowedType(actual, types)) throw BadShare(Error.Failed("This type isn't taken"))
                 val size = sizeOf(resolver, uri)
                 if (size != null && size > left) throw BadShare(Error.Failed("This file is too large to share"))
-                val file = File(incoming, UUID.randomUUID().toString())
-                val count = copy(uri, file, left)
+                val file = ReceivedShelf.newFile(incoming)
+                val count = copy(uri, file, left, reserve)
                 left -= count
                 val name = displayName(namesOf(resolver, uri) ?: uri.lastPathSegment)
                 made.add(ReceivedFile(name, actual, count, Image(file.path)))
             }
+            ReceivedShelf.keep(made.map { File(it.image.path) }, cache)
         } catch (bad: BadShare) {
             for (one in made) File(one.image.path).delete()
             return Received(text, emptyList(), bad.why)
@@ -153,7 +160,7 @@ internal class Receiving(private val context: Context, private val types: List<S
         if (bad) throw BadShare(Error.Failed("This file address isn't allowed"))
     }
 
-    private fun copy(uri: Uri, file: File, left: Long): Long {
+    private fun copy(uri: Uri, file: File, left: Long, reserve: Long): Long {
         val descriptor = try {
             resolver.openFileDescriptor(uri, "r")
         } catch (_: Exception) {
@@ -190,6 +197,7 @@ internal class Receiving(private val context: Context, private val types: List<S
                         if (read == 0) throw IOException()
                         count += read
                         if (count > left) throw BadShare(Error.Failed("This file is too large to share"))
+                        if (file.usableSpace < reserve + read) throw BadShare(Error.Full)
                         output.write(buffer, 0, read)
                     }
                 }

@@ -25,7 +25,7 @@ screen Code() {
 }
 ```
 
-`Apps.browser("https://in.example")`, `Apps.mail("hi@in.example", "Hello", "Meet me")` and `Apps.dial("5550100")` also leave the next step to the user. `Share.send_file("report.txt", "text/plain", text)` shares a text as a file, and `Share.send_image(name, type, file)` shares a file a plugin made; set `settings share { bytes: 50 MB }` to change the file limit. With `settings share { types: "text/plain, image/*" }` in `app.drip`, `on Share.received { it => }` hears what another app shares; `it.files` items have the same shape as `pick.Chosen`.
+`Apps.browser("https://in.example")`, `Apps.mail("hi@in.example", "Hello", "Meet me")` and `Apps.dial("5550100")` also leave the next step to the user. `Share.send_file("report.txt", "text/plain", text)` shares a text as a file, and `Share.send_image(name, type, file)` shares a file a plugin made; set `settings share { bytes: 50 MB }` to change the file limit. With `settings share { types: "text/plain, image/*" }` in `app.drip`, `on Share.received { it => }` hears what another app shares; `it.files` items have the same shape as `pick.Chosen`. Received files stay in this run's cache, oldest leaving first, so upload or show one before the app ends.
 
 ## Network and battery
 

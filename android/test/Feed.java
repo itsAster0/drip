@@ -32,6 +32,7 @@ public class Feed extends ContentProvider {
         if ("image".equals(part)) return "photo.png";
         if ("good".equals(part)) return "feed.pdf";
         if ("big".equals(part)) return "big.pdf";
+        if ("three".equals(part)) return "three.pdf";
         if ("broken".equals(part)) return "broken.pdf";
         if ("endless".equals(part)) return "endless.pdf";
         return null;
@@ -46,7 +47,7 @@ public class Feed extends ContentProvider {
     public String getType(Uri uri) {
         String part = part(uri);
         if ("image".equals(part)) return "image/png";
-        if ("good".equals(part) || "big".equals(part) || "broken".equals(part) || "endless".equals(part)) return "application/pdf";
+        if ("good".equals(part) || "big".equals(part) || "three".equals(part) || "broken".equals(part) || "endless".equals(part)) return "application/pdf";
         return null;
     }
 
@@ -68,6 +69,7 @@ public class Feed extends ContentProvider {
             if ("image".equals(part)) return ParcelFileDescriptor.open(bytes(context, "feed-image", PNG), ParcelFileDescriptor.MODE_READ_ONLY);
             if ("good".equals(part)) return ParcelFileDescriptor.open(bytes(context, "feed-good", "hello file".getBytes("UTF-8")), ParcelFileDescriptor.MODE_READ_ONLY);
             if ("big".equals(part)) return ParcelFileDescriptor.open(bytes(context, "feed-big", new byte[2 * 1024 * 1024]), ParcelFileDescriptor.MODE_READ_ONLY);
+            if ("three".equals(part)) return ParcelFileDescriptor.open(bytes(context, "feed-three", new byte[3000]), ParcelFileDescriptor.MODE_READ_ONLY);
             if ("broken".equals(part)) {
                 final ParcelFileDescriptor[] pair = ParcelFileDescriptor.createReliablePipe();
                 final ParcelFileDescriptor write = pair[1];
@@ -117,6 +119,7 @@ public class Feed extends ContentProvider {
         if ("image".equals(part)) size = (long) PNG.length;
         else if ("good".equals(part)) size = 10L;
         else if ("big".equals(part)) size = 2L * 1024 * 1024;
+        else if ("three".equals(part)) size = 3000L;
         Object[] values = new Object[names.length];
         for (int at = 0; at < names.length; at++) {
             if (OpenableColumns.DISPLAY_NAME.equals(names[at])) values[at] = name;

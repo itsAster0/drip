@@ -69,6 +69,7 @@ import plugin.pick_android.displayName
 import plugin.pick_android.resolveMime
 import plugin.share_android.ShareAnswer
 import plugin.share_android.SharedFiles
+import plugin.share_android.ReceivedShelf
 import plugin.share_android.SharedShelf
 import plugin.place.PlaceKind
 import plugin.place_android.LocationAnswer
@@ -3100,6 +3101,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "sharing: what another app shares comes once, and strangers are refused" to {
         val folder = File(activity.cacheDir, "received").apply { deleteRecursively() }
+        ReceivedShelf.forgetForTest()
         shows("heard 0 none")
         val resolve = { type: String ->
             activity.packageManager.queryIntentActivities(
@@ -3185,11 +3187,38 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "sharing: more than 100 files in a share is refused" to {
         val folder = File(activity.cacheDir, "received").apply { deleteRecursively() }
+        ReceivedShelf.forgetForTest()
         val all = ArrayList<Uri>(101)
         for (at in 0 until 101) all.add(Uri.parse("content://drip.test.feed/good?n=$at"))
         shares(Intent(Intent.ACTION_SEND_MULTIPLE).setType("application/pdf").putParcelableArrayListExtra(Intent.EXTRA_STREAM, all))
         shows("heard 1 ||At most 100 files can be shared at once")
         check(folder.listFiles().orEmpty().isEmpty()) { "something was copied" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "sharing: received files leave with the cache and after a crash" to {
+        val folder = File(activity.cacheDir, "received").apply { deleteRecursively() }
+        ReceivedShelf.forgetForTest()
+        fun three(n: Int) = shares(
+            Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://drip.test.feed/three?n=$n")),
+        )
+        three(1)
+        shows("heard 1 |three.pdf:application/pdf:3000|ok")
+        val first = folder.listFiles()!!.single()
+        three(2)
+        shows("heard 2 |three.pdf:application/pdf:3000|ok")
+        check(first.exists() && folder.listFiles()!!.size == 2) { "two files should fit in the cache" }
+        three(3)
+        shows("heard 3 |three.pdf:application/pdf:3000|ok")
+        check(!first.exists() && folder.listFiles()!!.size == 2) { "the oldest file didn't leave the cache" }
+        val kept = folder.listFiles()!!.toList()
+        val partial = File(folder, "part-half").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        ReceivedShelf.forgetForTest()
+        three(4)
+        shows("heard 4 |three.pdf:application/pdf:3000|ok")
+        check(!partial.exists() && kept.none { it.exists() }) { "a new process didn't clear old and half files" }
+        check(folder.listFiles()!!.size == 1 && folder.listFiles()!!.single().length() == 3000L) { "the new file" }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

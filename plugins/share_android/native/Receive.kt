@@ -37,10 +37,12 @@ class Receive : Activity() {
         Inbox.watch(app)
         val types = setting("drip.share.types").orEmpty()
         val bytes = setting("drip.share.bytes")?.toLongOrNull() ?: DEFAULT_BYTES
+        val cache = setting("drip.share.cache")?.toLongOrNull() ?: DEFAULT_CACHE
+        val reserve = setting("drip.share.reserve")?.toLongOrNull() ?: DEFAULT_RESERVE
         val context = applicationContext
         val copy = Intent(intent)
         thread(name = "share") {
-            val received = Receiving(context, parseTypes(types), bytes).receive(copy)
+            val received = Receiving(context, parseTypes(types), bytes, cache, reserve).receive(copy)
             main.post {
                 Inbox.add(app, app, received)
                 leave()

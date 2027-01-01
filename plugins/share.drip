@@ -6,11 +6,15 @@ pub settings {
   most: int = 100000 from 1 to 400000
   /// The largest file that is shared, in bytes.
   bytes: size = 20 MB from 1 KB to 512 MB
+  /// Free disk space to leave in the cache.
+  reserve: size = 2 MB from 0 KB to 512 MB
+  /// Space for received files, oldest removed first.
+  cache: size = 200 MB from 4 KB to 2048 MB
   /// Types this app takes from Android's Share menu, comma separated, such as "text/plain, image/*". Empty takes none.
   types: text = "" from 0 to 4000
 }
 
-/// A file that another app shared with this app. Same shape as `pick.Chosen`.
+/// A file that another app shared with this app. Same shape as `pick.Chosen`, and a private copy in the app's cache until the cache makes room for newer files.
 pub type ReceivedFile {
   name: text
   mime: text
