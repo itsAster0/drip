@@ -18,6 +18,7 @@ mod previews;
 mod s3;
 mod serve;
 mod settings;
+mod switches;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -27,6 +28,7 @@ pub use own::{Own, Value, Values};
 pub use plans::plans;
 pub use previews::previews;
 pub use serve::serve;
+pub use switches::switches;
 pub use settings::{Settings, new};
 
 use drip_server_core::{Action, Actor, Builder, Core, Store};

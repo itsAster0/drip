@@ -10,9 +10,9 @@ unsafe_code = "forbid"
 
 [dependencies]
 drip-server-core = { path = "../../crates/drip-server-core" }
+drip-code = { path = "../../crates/drip-code" }
 drip-engine = { path = "../../crates/drip-engine" }
 drip-release = { path = "../../crates/drip-release" }
 
 [dev-dependencies]
-drip-code = { path = "../../crates/drip-code" }
 drip-fuzz = { path = "../../crates/drip-fuzz" }
