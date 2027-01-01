@@ -2917,6 +2917,113 @@ fn the_dashboard_shows_switches_confirms_edits_and_hides_buttons_without_rights(
     assert!(switch_state().values.is_empty());
 }
 
+#[test]
+fn the_readme_own_page_example_compiles_and_answers() {
+    use drip_server_core::{Builder, Response, is_app};
+    use std::collections::BTreeMap;
+    use std::sync::atomic::AtomicU64;
+    let temp = Temp::new("readme-page");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    publish_build(&core, &keys, app, &key, seen);
+    let login = crate::logins::make_login(&home, "ann", &["--app", app, "--may", "state"]).unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core).unwrap();
+
+    let runs: Arc<Mutex<BTreeMap<(String, String), u64>>> =
+    Arc::new(Mutex::new(BTreeMap::new()));
+    let seen = runs.clone();
+    let counts = counts_with(move |message| {
+        let mut runs = seen.lock().unwrap_or_else(|it| it.into_inner());
+        runs.entry((message.app.clone(), message.id.clone()))
+            .and_modify(|release| *release = (*release).max(message.release))
+            .or_insert(message.release);
+    });
+    let page = move |builder: Builder, _setup: &Setup| -> Result<Builder, String> {
+        let runs = runs.clone();
+        Ok(builder.route("/ext/runs", move |request, caller| {
+            let Some(caller) = caller else {
+                return Ok(Response::new(401, "text/plain; charset=utf-8", "This needs a login\n"));
+            };
+            let path: Vec<&str> = request.path.iter().map(String::as_str).collect();
+            let ["ext", "runs", app] = path.as_slice() else {
+                return Ok(Response::new(404, "text/plain; charset=utf-8", "Not found\n"));
+            };
+            if !is_app(app) {
+                return Ok(Response::new(404, "text/plain; charset=utf-8", "Not found\n"));
+            }
+            if !caller.may_app(app, drip_server_core::Action::State) {
+                return Ok(Response::new(403, "text/plain; charset=utf-8", "Permission denied\n"));
+            }
+            let runs = runs.lock().unwrap_or_else(|it| it.into_inner());
+            let mut body = String::new();
+            for ((_, id), release) in runs.iter().filter(|((at, _), _)| at == app) {
+                body.push_str(&format!("{id} is on release {release}\n"));
+            }
+            Ok(Response::new(200, "text/plain; charset=utf-8", body))
+        }))
+    };
+    let running = setup
+        .build(&[
+            &logins,
+            &previews,
+            &plans,
+            &counts,
+            &stop_bad,
+            &switches,
+            &dashboard,
+            &page,
+        ])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    assert!(
+        api(address, "GET", "/ext/runs/in.example", "", "", "").starts_with("HTTP/1.1 401 ")
+    );
+    let body = counts_body(app, "2027-01-15", 1, "shop-42", "own");
+    let answer = api(
+        address,
+        "POST",
+        &format!("/ext/counts/{app}"),
+        "",
+        "text/plain",
+        &body,
+    );
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    let mut shown = String::new();
+    for _ in 0..200 {
+        let reply = api(address, "GET", "/ext/runs/in.example", &login, "", "");
+        if reply.contains("shop-42 is on release 1") {
+            shown = reply;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(shown.contains("shop-42 is on release 1"), "{shown}");
+    assert!(shown.contains("Content-Type: text/plain"), "{shown}");
+    let other = api(address, "GET", "/ext/runs/in.other", &login, "", "");
+    assert!(other.starts_with("HTTP/1.1 403 "), "{other}");
+    running.stop();
+}
+
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [
     drip_server_core::Action::State,
     drip_server_core::Action::Events,
