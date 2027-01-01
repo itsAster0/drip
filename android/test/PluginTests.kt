@@ -3183,6 +3183,16 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "sharing: more than 100 files in a share is refused" to {
+        val folder = File(activity.cacheDir, "received").apply { deleteRecursively() }
+        val all = ArrayList<Uri>(101)
+        for (at in 0 until 101) all.add(Uri.parse("content://drip.test.feed/good?n=$at"))
+        shares(Intent(Intent.ACTION_SEND_MULTIPLE).setType("application/pdf").putParcelableArrayListExtra(Intent.EXTRA_STREAM, all))
+        shows("heard 1 ||At most 100 files can be shared at once")
+        check(folder.listFiles().orEmpty().isEmpty()) { "something was copied" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "sharing: a share opens a closed app" to {
         File(activity.cacheDir, "received").apply { deleteRecursively() }
         restartBy {

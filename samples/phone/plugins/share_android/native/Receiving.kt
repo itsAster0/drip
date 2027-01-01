@@ -22,6 +22,7 @@ import plugin.share.ReceivedFile
 private val MIME = Regex("[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*")
 private const val WAIT = 30_000L // fixed: how long a silent stream may wait for one read
 private const val SLICE = 200L // fixed: wake to check cancellation
+private const val MOST_FILES = 100 // fixed: a stranger can name thousands of empty files
 private const val LONGEST_URI = 4096 // fixed: longer than any address of another app
 
 internal class BadShare(val why: Error) : Exception()
@@ -93,6 +94,7 @@ internal class Receiving(private val context: Context, private val types: List<S
             if (text.isEmpty()) return Received("", emptyList(), Error.Failed("Nothing was shared"))
             return Received(text, emptyList(), null)
         }
+        if (uris.size > MOST_FILES) return Received("", emptyList(), Error.Failed("At most 100 files can be shared at once"))
         if (types.isEmpty()) return Received("", emptyList(), Error.Failed("This type isn't taken"))
         val made = ArrayList<ReceivedFile>()
         var left = bytes
