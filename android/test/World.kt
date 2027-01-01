@@ -205,13 +205,13 @@ class World(val runner: Runner, private val app: String?) {
         }
     }
 
-    /** Width, height and baseline (or `[word, 0, 0]` for width -2). */
+    /** Width, height, baseline and lines (or `[word, 0, 0, 0]` for width -2). */
     fun measure(vararg questions: Pair<Int, Words>): List<List<Int>> = onEngine {
         val block = Writer.questions(questions.size)
         for ((width, words) in questions) block.question(width, words)
         val answer = renderer.measure(block.take())
-        same(questions.size * 12, answer.remaining(), "bytes of the answer")
-        questions.map { List(3) { answer.getInt() } }
+        same(questions.size * 16, answer.remaining(), "bytes of the answer")
+        questions.map { List(4) { answer.getInt() } }
     }
 
     /** Waits until it is so. It says nothing about how fast the app is: on a busy emulator Android itself can need 9 seconds. */

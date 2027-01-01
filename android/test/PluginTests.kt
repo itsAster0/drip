@@ -599,8 +599,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             override fun measure(questions: java.nio.ByteBuffer): java.nio.ByteBuffer {
                 val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()
-                return java.nio.ByteBuffer.allocateDirect(12 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
-                    repeat(count) { putInt(10).putInt(10).putInt(10) }
+                return java.nio.ByteBuffer.allocateDirect(16 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                    repeat(count) { putInt(10).putInt(10).putInt(10).putInt(1) }
                     flip()
                 }
             }
@@ -3574,8 +3574,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 }
                 override fun measure(questions: java.nio.ByteBuffer): java.nio.ByteBuffer {
                     val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()
-                    val answers = java.nio.ByteBuffer.allocateDirect(12 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    repeat(count * 3) { answers.putInt(10) }
+                    val answers = java.nio.ByteBuffer.allocateDirect(16 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    repeat(count * 4) { answers.putInt(10) }
                     return answers.apply { flip() }
                 }
                 override fun ended() = Unit

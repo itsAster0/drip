@@ -450,7 +450,7 @@ internal class Measuring(private val texts: Texts) {
         while (read != count) {
             val space = reader.pixels(-2)
             val paragraph = reader.paragraph()
-            if (answer.remaining() < 12) {
+            if (answer.remaining() < 16) {
                 answer.flip()
                 answer = ByteBuffer.allocateDirect(answer.limit() * 2).order(ByteOrder.LITTLE_ENDIAN).put(answer)
             }
