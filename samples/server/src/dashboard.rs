@@ -527,7 +527,7 @@ impl Dashboard {
     }
 
     pub(crate) fn has_changes(&self) -> bool {
-        false
+        true
     }
 }
 

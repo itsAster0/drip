@@ -2423,6 +2423,80 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
     }
 }
 
+
+#[test]
+fn the_dashboard_shows_changes_newest_first_fifty_at_a_time_and_counts_a_double_yes_once() {
+    let mut real = DashServer::new("dash-changes");
+    let app = "in.example";
+    let cookie = real.login();
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("<h2>Changes</h2>");
+    // Make 52 channels to go past one page of 50 changes.
+    for at in 0..52 {
+        test_owner(&real.core)
+            .change(
+                app,
+                test_seen(&real.core, app),
+                &format!("c{at}"),
+                drip_server_core::Command::Create,
+                "for the list",
+            )
+            .unwrap();
+    }
+    let page = real.get(&format!("/{app}/changes"), &cookie);
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(page.body.matches("<li>").count(), 50, "{}", page.body);
+    page.has("Older ones");
+    page.has("for the list");
+    page.has("made the channel <code>c51</code>");
+    let marker = "href=\"/ext/dashboard/in.example/changes/";
+    let at = page.body.find(marker).unwrap() + "href=\"".len();
+    let link = &page.body[at..at + page.body[at..].find('"').unwrap()];
+    let older = real.get(link.strip_prefix("/ext/dashboard").unwrap(), &cookie);
+    assert_eq!(older.status, 200, "{}", older.body);
+    assert!(older.body.matches("<li>").count() < 50, "{}", older.body);
+    older.has("added the app");
+    older.lacks("Older ones");
+    // Pressing Yes twice by the same person counts once and still says Done.
+    real.publish(2);
+    let page = real.get(&format!("/{app}"), &cookie);
+    let ask = real.ask(&cookie, &page, &[("what", "stop"), ("channel", "main")]);
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let count = test_seen(&real.core, app);
+    let again = real.yes(&cookie, &ask);
+    assert_eq!(again.status, 200, "{}", again.body);
+    again.has("<h1>Done</h1>");
+    again.has("stopped release 2, version 1.1 in <code>main</code>");
+    assert_eq!(test_seen(&real.core, app), count);
+
+    // Another person who saw the old page hears that the app changed.
+    let mut other = DashServer::new("dash-changes-two");
+    other.publish(2);
+    let owner_cookie = other.login();
+    let login = crate::logins::make_login(&other.home, "ben", &[]).unwrap();
+    let ben_cookie = dash_web(
+        other.address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &login)]),
+    )
+    .cookie();
+    let stop = [("what", "stop"), ("channel", "main")];
+    let owner_page = other.get(&format!("/{app}"), &owner_cookie);
+    let ben_page = other.get(&format!("/{app}"), &ben_cookie);
+    let ben_ask = other.ask(&ben_cookie, &ben_page, &stop);
+    let owner_ask = other.ask(&owner_cookie, &owner_page, &stop);
+    let done = other.yes(&owner_cookie, &owner_ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let late = other.yes(&ben_cookie, &ben_ask);
+    assert_eq!(late.status, 409, "{}", late.body);
+    late.has("The app has changed. Look again");
+    let stale = other.ask(&ben_cookie, &ben_page, &stop);
+    assert_eq!(stale.status, 409, "{}", stale.body);
+}
+
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [
     drip_server_core::Action::State,
     drip_server_core::Action::Events,

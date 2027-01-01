@@ -3,8 +3,8 @@ use super::*;
 use drip_engine::release::{List, Rule, is_slug, preview_slug};
 use drip_release::{BackTo, Slip, Went, when};
 use drip_server_core::{
-    Batch, Channel, Command, Going, Hours, Item, MAIN, Rollout, Shares, State, Waiting, is_plain,
-    shown_span, span,
+    Batch, ChangeEntry, ChangeKind, Channel, Command, Going, Hours, Item, MAIN, Rollout, Shares,
+    State, Waiting, is_plain, shown_span, span,
 };
 
 pub(super) fn apps(
@@ -46,6 +46,16 @@ pub(super) fn apps(
                     if previews > 0 {
                         let end = if previews == 1 { "" } else { "s" };
                         put!(out; "<p class=\"soft small\">" (previews) " active preview" (end) "</p>\n");
+                    }
+                    if may_all(context, &app, drip_server_core::Action::Events)
+                        && let Ok(page) = context.changes(&app, None, 1)
+                        && let Some(last) = page.items.first()
+                    {
+                        put!(out; "<p class=\"soft small\">Last change: ");
+                        out.text(&last.by);
+                        out.html(" ");
+                        out.said(&change_text(last, &state));
+                        put!(out; ", " (words::ago(last.at, now)) "</p>\n");
                     }
                 }
                 Ok(_) => {}
@@ -129,6 +139,10 @@ fn bar(out: &mut Page, share: u8) {
 }
 
 fn whole_app(context: &Context<'_>, app: &str, action: drip_server_core::Action) -> bool {
+    context.may(app, "*", action)
+}
+
+fn may_all(context: &Context<'_>, app: &str, action: drip_server_core::Action) -> bool {
     context.may(app, "*", action)
 }
 
@@ -223,13 +237,11 @@ pub(super) fn app(
         if count > FEW {
             put!(out; "<p><a href=\"/ext/dashboard/" (app) "/releases\">All " (count) " releases</a></p>\n");
         }
-        if dash.has_changes() {
+        if dash.has_changes() && may_all(context, app, drip_server_core::Action::Events) {
             out.html("<h2>Changes</h2>\n");
-            changes_list(out, context, app, u64::MAX, FEW, now);
-            let total = context.events(app, None, 1).map(|page| page.next).ok();
-            if total.is_some() && count > 0 {
-                // A link to the full list; the count comes from the changes page itself.
-                put!(out; "<p><a href=\"/ext/dashboard/" (app) "/changes\">All changes</a></p>\n");
+            changes_list(out, context, app, None, FEW, now, &state);
+            if seen > FEW as u64 {
+                put!(out; "<p><a href=\"/ext/dashboard/" (app) "/changes\">All " (seen) " changes</a></p>\n");
             }
         }
     }))
@@ -531,59 +543,99 @@ pub(super) fn changes(
     here: &Here,
     context: &Context<'_>,
     app: &str,
-    last: u64,
+    before: u64,
 ) -> Result<String, (u16, String)> {
     let _ = dash;
-    let (_, now, _) = state_of(context, app)?;
-    let (items, left) = changes_page(context, app, last)?;
+    let (_, now, state) = state_of(context, app)?;
+    let page = if before == u64::MAX {
+        context.changes(app, None, MANY).map_err(trouble_pair)?
+    } else {
+        context
+            .changes(app, Some(before), MANY)
+            .map_err(trouble_pair)?
+    };
     Ok(whole(&format!("Changes of {app}"), Some(here), |out| {
         put!(out; "<h1>Changes of <a href=\"/ext/dashboard/" (app) "\">" (app) "</a></h1>\n");
         out.html("<ul class=\"changes\">\n");
-        for change in &items {
-            out.html("<li>");
-            out.said(&change.line);
+        for change in &page.items {
+            out.html("<li><bdi>");
+            out.text(&change.by);
+            out.html("</bdi> ");
+            out.said(&change_text(change, &state));
+            if !change.reason.is_empty() {
+                out.html(" <span class=\"soft small\">\u{2014} ");
+                out.text(&change.reason);
+                out.html("</span>");
+            }
             put!(out; "<br><span class=\"soft small\">" (words::day(change.at, now)) "</span></li>\n");
         }
         out.html("</ul>\n");
-        if left > 0 {
-            put!(out; "<p><a href=\"/ext/dashboard/" (app) "/changes/" (left) "\">Older ones</a></p>\n");
+        if let Some(next) = page.next {
+            put!(out; "<p><a href=\"/ext/dashboard/" (app) "/changes/" (next) "\">Older ones</a></p>\n");
         }
     }))
-}
-
-struct ChangeLine {
-    at: u64,
-    line: String,
-}
-
-fn changes_page(
-    context: &Context<'_>,
-    app: &str,
-    _last: u64,
-) -> Result<(Vec<ChangeLine>, u64), (u16, String)> {
-    // Until the core offers old changes, this page says so with no changes.
-    let _ = context.events(app, None, 1).map_err(trouble_pair)?;
-    Ok((vec![], 0))
 }
 
 fn changes_list(
     out: &mut Page,
     context: &Context<'_>,
     app: &str,
-    last: u64,
+    before: Option<u64>,
     most: usize,
     now: u64,
+    state: &State,
 ) {
-    let items = changes_page(context, app, last)
-        .map(|it| it.0)
-        .unwrap_or_default();
+    let page = context.changes(app, before, most).ok();
     out.html("<ul class=\"changes\">\n");
-    for change in items.into_iter().take(most) {
-        out.html("<li>");
-        out.said(&change.line);
+    for change in page.into_iter().flat_map(|page| page.items) {
+        out.html("<li><bdi>");
+        out.text(&change.by);
+        out.html("</bdi> ");
+        out.said(&change_text(&change, state));
+        if !change.reason.is_empty() {
+            out.html(" <span class=\"soft small\">\u{2014} ");
+            out.text(&change.reason);
+            out.html("</span>");
+        }
         put!(out; "<br><span class=\"soft small\">" (words::day(change.at, now)) "</span></li>\n");
     }
     out.html("</ul>\n");
+}
+
+fn change_text(change: &ChangeEntry, state: &State) -> String {
+    let channel = change.channel.as_deref().unwrap_or("");
+    let release = change.release.unwrap_or(0);
+    match change.kind {
+        ChangeKind::Added => "added the app".into(),
+        ChangeKind::Released => {
+            let extra = match state.slips.get(&release).map(|it| &it.1) {
+                Some(slip) => match (&slip.back_to, &slip.preview, slip.refresh_of) {
+                    (Some(BackTo::Release(to)), _, _) => format!(", back to release {to}"),
+                    (Some(BackTo::App), _, _) => ", back to the app".into(),
+                    (_, Some(slug), _) => format!(", for preview `preview/{slug}`"),
+                    (_, _, Some(of)) => format!(", refresh of release {of}"),
+                    (None, None, None) => String::new(),
+                },
+                None => String::new(),
+            };
+            format!("made {}{extra}", words::named(state, release))
+        }
+        ChangeKind::Created => format!("made the channel `{channel}`"),
+        ChangeKind::Gave => format!("gave {} to `{channel}`", words::named(state, release)),
+        ChangeKind::Shared => format!("let {} go to more of `{channel}`", words::named(state, release)),
+        ChangeKind::Defaults => format!("let new releases go to `{channel}`"),
+        ChangeKind::Stopped => format!("stopped {} in `{channel}`", words::named(state, release)),
+        ChangeKind::Reverted => format!(
+            "took back {} in `{channel}`, so phones that have it go back",
+            words::named(state, release)
+        ),
+        ChangeKind::Cancelled => format!("took back {} in `{channel}`", words::named(state, release)),
+        ChangeKind::Began => format!("began {} in `{channel}`", words::named(state, release)),
+        ChangeKind::Stepped => format!("let {} go to more of `{channel}`", words::named(state, release)),
+        ChangeKind::Previewed => format!("changed preview `{channel}`"),
+        ChangeKind::Expired => format!("ended preview `{channel}`"),
+        ChangeKind::Forgot => format!("let the way back from preview `{channel}` go"),
+    }
 }
 
 pub(super) fn counts(
@@ -1889,9 +1941,48 @@ fn change_inner(
             }
             Ok(response)
         }
-        Err(Trouble::Changed(_)) => Err((409, "The app has changed. Look again".into())),
+        Err(Trouble::Changed(why)) => {
+            let latest = context
+                .changes(app, None, 1)
+                .ok()
+                .and_then(|page| page.items.into_iter().next())
+                .filter(|entry| {
+                    entry.number == seen + 1
+                        && entry.by == actor.name
+                        && entry.reason == reason
+                        && entry.channel.as_deref() == Some(channel.as_str())
+                        && expected_kind(&wanted) == Some(entry.kind)
+                        && match &wanted {
+                            Wanted::Give { release, .. } | Wanted::Revert { release, .. } => {
+                                entry.release == Some(*release)
+                            }
+                            _ => true,
+                        }
+                });
+            if let Some(entry) = latest {
+                let after = state_of(&context, app).map(|it| it.2).unwrap_or(before);
+                Ok(done_page(here, app, &change_text(&entry, &after)))
+            } else {
+                Err((409, why))
+            }
+        }
         Err(why) => Err(trouble_pair(why)),
     }
+}
+
+fn expected_kind(wanted: &Wanted) -> Option<ChangeKind> {
+    Some(match wanted {
+        Wanted::Create { .. } => ChangeKind::Created,
+        Wanted::Give { .. } => ChangeKind::Gave,
+        Wanted::Share { .. } => ChangeKind::Shared,
+        Wanted::Defaults { .. } => ChangeKind::Defaults,
+        Wanted::Stop { .. } => ChangeKind::Stopped,
+        Wanted::Revert { .. } => ChangeKind::Reverted,
+        Wanted::Cancel { .. } => ChangeKind::Cancelled,
+        Wanted::Preview { .. } => ChangeKind::Previewed,
+        Wanted::Expire { .. } => ChangeKind::Expired,
+        Wanted::Rule { .. } => return None,
+    })
 }
 
 fn done_line(wanted: &Wanted, before: &State) -> String {
