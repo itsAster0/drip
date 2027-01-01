@@ -73,3 +73,7 @@ screen Level() {
 To move something with the phone, let it follow the number, without a script: `box(move_x: Sensors.roll.follow([-20: -12, 20: 12])) { text("Card") }`.
 
 Check hardware with `Sensors.has(.Tilt)`. How far its top is up is `pitch`. Also `light`, `near`, `pressure`, `shaken`, `heading`, `steps`, `Sensors.allow_steps()` and `Sensors.total_steps()`. Change gaps and thresholds in `app.drip` (`settings sensors { strength: 15  heading_gap: 100ms }`). See [sensors.md](../sensors.md).
+
+## Notices
+
+`Notices.show(notice)` shows a notice, and a job does it at a moment. Loudness is `.Quiet`, `.Silent`, `.Normal` or `.Urgent`. See [phone.md](../phone.md#notifications).

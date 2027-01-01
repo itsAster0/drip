@@ -255,8 +255,8 @@ private fun part(asked: Asked, file: ByteArray, tag: String = "\"one\"", cut: Bo
 }
 
 /** As a browser does it. Android would ask which app to take, because nobody has the server of this address. */
-private fun World.follows(link: String, wait: Boolean = true) {
-    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage("drip.demo")
+private fun World.follows(link: String, wait: Boolean = true, more: Intent.() -> Unit = {}) {
+    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage("drip.demo").apply(more)
     runner.targetContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     if (wait) runner.waitForIdleSync()
 }
@@ -2340,14 +2340,24 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Moved")
         until("the change") { notices.activeNotifications.any { it.tag == "lesson" && it.notification.says(TEXT) == "In room 12" } }
         check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it would make a sound again" }
-        // The user takes it away, and the app begins anew.
+        // Android loses it in a restart, without a delete intent, and the app begins anew.
         notices.cancel("lesson", 1)
         until("the end") { notices.activeNotifications.isEmpty() }
         restart()
         press("Lesson")
+        val back = notice("lesson")
+        same("Compilers", back.says(TITLE))
+        check(back.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it would make a sound again" }
+        // The user wipes it, and Android sends its delete intent.
+        val wipe = back.deleteIntent
+        check(wipe != null) { "a notice has a delete intent" }
+        notices.cancel("lesson", 1)
+        wipe!!.send()
+        shows("woke plugin.notices.wiped")
+        press("Lesson")
         press("What")
         shows("there ")
-        same(0, notices.activeNotifications.size, "it isn't told again")
+        same(0, notices.activeNotifications.size, "it isn't told again after a wipe")
         press("Next")
         same("Physics", notice("lesson").says(TITLE))
         check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE == 0) { "other news makes a sound" }
@@ -2355,6 +2365,80 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("there lesson: Physics, ")
         press("Take")
         until("the end") { notices.activeNotifications.isEmpty() }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: a notice has a bar, a timer, a word, an end, stays and a chip" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Full")
+        val full = notice("full", "Upload")
+        same(1000, full.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        same(500, full.extras.getInt(Notification.EXTRA_PROGRESS))
+        same(false, full.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        same("Room 1", full.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+        same(true, full.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        same(true, full.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        same("2m", full.extras.getString("android.shortCriticalText"))
+        same(true, full.extras.getBoolean("android.requestPromotedOngoing"))
+        check(full.flags and Notification.FLAG_ONGOING_EVENT != 0) { "it stays" }
+        check(full.`when` > System.currentTimeMillis()) { "it counts down to a moment that comes" }
+        val info = activity.packageManager.getPackageInfo("drip.demo", PackageManager.GET_PERMISSIONS)
+        check(info.requestedPermissions?.contains("android.permission.POST_PROMOTED_NOTIFICATIONS") == true) { "the permission is in the manifest" }
+        press("Endless")
+        val endless = notice("endless", "Waiting")
+        same(true, endless.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        same(true, endless.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        same(false, endless.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        check(endless.`when` < System.currentTimeMillis()) { "it counts up from a moment that was" }
+        // A notice with an end goes by itself, its delete intent isn't a wipe, and it comes back in silence.
+        press("Brief")
+        val brief = notice("brief")
+        until("its end", 10) { notices.activeNotifications.none { it.tag == "brief" } }
+        shows("woke plugin.notices.wiped")
+        SystemClock.sleep(300)
+        press("Brief")
+        val again = notice("brief")
+        check(again.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it comes back without a sound" }
+        notices.cancelAll()
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: silent is on the lock screen without sound or vibration" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Sound")
+        notice("sound")
+        val sound = notices.getNotificationChannel("silent")
+        same(NotificationManager.IMPORTANCE_DEFAULT, sound.importance)
+        check(sound.sound != null) { "a normal channel has a sound" }
+        press("Hushed")
+        val hushed = notice("hushed")
+        same("silent.silent", hushed.channelId)
+        val silent = notices.getNotificationChannel("silent.silent")
+        same("Hush", silent.name.toString())
+        same(NotificationManager.IMPORTANCE_DEFAULT, silent.importance)
+        same(null, silent.sound)
+        same(false, silent.shouldVibrate())
+        notices.cancelAll()
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: clear all wipes each notice" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Lesson")
+        press("Secret")
+        val lesson = notice("lesson", "Compilers")
+        val secret = notice("secret", "A message")
+        for ((name, it) in listOf("lesson" to lesson, "secret" to secret)) {
+            notices.cancel(name, 1)
+            it.deleteIntent.send()
+        }
+        until("clear all") { notices.activeNotifications.isEmpty() }
+        shows("wokes 2")
+        press("Lesson")
+        press("What")
+        shows("there ")
+        same(0, notices.activeNotifications.size, "a wiped notice stays away")
+        notices.cancelAll()
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
@@ -3037,6 +3121,35 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("about 7")
         main { renderer.back() }
         shows("start nobody")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "places: a button on a notice opens its page, and goes away" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("LinkButton")
+        val actions = notice("mark-button", "A new mark").actions
+        same(listOf("Open", "Plain"), actions.map { it.title.toString() })
+        actions[0].actionIntent.send()
+        shows("about 9")
+        until("the end of the notice") { notices.activeNotifications.none { it.tag == "mark-button" } }
+        main { renderer.back() }
+        shows("start nobody")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "places: a link of the web can't take a notice away or press its button" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("LinkButton")
+        notice("mark-button", "A new mark")
+        follows("https://marks.example.com/open/places.About?part=8") {
+            putExtra("wake", "plugin.notices.pressed").putExtra("takes", "mark-button").putExtra("notice", "mark-button").putExtra("button", "plain")
+        }
+        shows("about 8")
+        Thread.sleep(1000)
+        check(notices.activeNotifications.any { it.tag == "mark-button" }) { "the notice is gone" }
+        main { renderer.back() }
+        shows("start nobody")
+        notices.cancelAll()
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

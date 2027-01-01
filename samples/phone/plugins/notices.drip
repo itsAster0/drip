@@ -1,20 +1,34 @@
 // Notifications. `notices_android` shows them, and docs/phone.md says why they are like this.
 
-/// `Quiet` makes no sound, and `Urgent` also shows itself above what the user is doing.
-pub enum Loudness { Quiet, Normal, Urgent }
+/// `Quiet` has low importance and makes no sound. `Silent` has the default importance, on the lock screen, without sound or vibration.
+/// `Normal` makes a sound, and `Urgent` also shows itself above what the user is doing.
+pub enum Loudness { Quiet, Normal, Urgent, Silent }
 
 /// What the user can make quiet or turn off in Android's settings, under this `title`. The `id` never changes. Android takes the
-/// `loudness` only the first time, because after that it belongs to the user.
+/// `loudness` only the first time, because after that it belongs to the user. A `.Silent` channel gets the id `"{id}.silent"` in Android, so
+/// it has a channel of its own.
 pub type Channel { id: text, title: text, loudness: Loudness = .Normal }
 
 /// Android shows three at most.
-pub type Button { id: text, title: text }
+pub type Button {
+  id: text
+  title: text
+  /// The place in the app that pressing it opens, from the plugin `links`. Without one, the press wakes the app instead and
+  /// `Notices.pressed` comes.
+  link: text = ""
+}
+
+/// A bar under the body. `Share` fills from 0 to 1, and `Endless` has no end yet.
+pub enum Bar { Share(num), Endless }
+
+/// A time under the body. `Up` counts from a moment that was, and `Down` to one that comes.
+pub enum Timer { Up(time), Down(time) }
 
 pub type Notice {
   /// Another notice with this name takes its place.
   key name: text
-  /// Which news it tells, such as the id of a message or the day of a reminder. The same news makes a sound only once, and stays away when
-  /// the user has taken it away, also when the app was stopped before it could note that it had shown it.
+  /// Which news it tells, such as the id of a message or the day of a reminder. The same news makes a sound only once. It comes back, without
+  /// a sound, after a restart or an update, and stays away when the user wiped it away or pressed one of its buttons.
   news: text
   channel: Channel
   title: text
@@ -26,6 +40,18 @@ pub type Notice {
   buttons: [Button] = []
   /// The place in the app that a tap opens, from the plugin `links`. Without one, the app opens as from the home screen.
   link: text = ""
+  /// A bar that fills under the body, or one without an end. Nothing when it is left out.
+  bar: Bar? = nil
+  /// A time that counts under the body, up from a moment or down to one.
+  timer: Timer? = nil
+  /// A word beside the app's name.
+  subtitle: text = ""
+  /// The notice goes away by itself after this time. Nothing when it is left out.
+  ends_after: duration? = nil
+  /// The user can't wipe it away. Since Android 14 they can anyway, against it. Nothing when it is left out.
+  ongoing: bool = false
+  /// Very short text for the chip in the status bar on Android 16. Older Androids ignore it. Nothing when it is left out.
+  chip: text = ""
 }
 
 /// The one that is there now.
@@ -52,18 +78,28 @@ pub effect Notices {
 
 // What the phone would have, for tests. It outlives the app, so it's `saved`.
 saved on_phone: [Notice] = []
-saved told_news: [text: text] = [:]
+type Told { key name: text, news: text, wiped: bool = false }
+saved told: [Told] = []
 
 test answer Notices {
   show(notice: Notice, remember: int) -> nil! {
-    let there = on_phone.find(notice.name) != nil
-    if !there && told_news[notice.name] == notice.news { return }
-    told_news[notice.name] = notice.news
+    let last = told.find(notice.name)
+    let old = if let it = last { it.news == notice.news } else { false }
+    // The user wiped it away.
+    if old && (last?.wiped ?? false) { return }
+    if !old {
+      let others = told.filter(it => it.name != notice.name)
+      told = others.slice(max(others.len - remember + 1, 0), others.len)
+      told.push(Told { name: notice.name, news: notice.news })
+    }
     // The newest is the last one.
     take_away(notice.name)
     on_phone.push(notice)
   }
-  take(name: text) { take_away(name) }
+  take(name: text) {
+    take_away(name)
+    wipe(name)
+  }
   there() -> [Shown] {
     on_phone.map(it => Shown { name: it.name, title: it.title, body: it.body, link: it.link })
   }
@@ -71,11 +107,170 @@ test answer Notices {
 
 fn take_away(name: text) { on_phone = on_phone.filter(it => it.name != name) }
 
+fn wipe(name: text) {
+  told = told.map(
+    it => if it.name == name {
+      Told { name: it.name, news: it.news, wiped: true }
+    } else {
+      it
+    }
+  )
+}
+
 /// Only for tests: presses the button with this title, as the user does. `false` when there is no such notice or button.
 pub fn press(name: text, button: text) -> bool {
   let notice = on_phone.find(name) else { return false }
   let found = notice.buttons.filter(it => it.title == button).get(0) else { return false }
   take_away(name)
-  happen(Notices.pressed, Press { notice: name, button: found.id })
+  wipe(name)
+  // A button with a link opens the app, so the script doesn't hear a press for it.
+  if found.link == "" { happen(Notices.pressed, Press { notice: name, button: found.id }) }
   return true
+}
+
+/// Only for tests: the phone drops the notice without a wipe, as after a restart or an update. `false` when it isn't there.
+pub fn vanish(name: text) -> bool {
+  if on_phone.find(name) == nil { return false }
+  take_away(name)
+  return true
+}
+
+/// Only for tests: the user wipes the notice away, as with Android's delete intent. `false` when it isn't there.
+pub fn wipe_away(name: text) -> bool {
+  if on_phone.find(name) == nil { return false }
+  take_away(name)
+  wipe(name)
+  return true
+}
+
+test "the same news comes back after a restart, but not after a wipe" {
+  let channel = Channel { id: "news", title: "News" }
+  let one = Notice { name: "lesson", news: "one", channel, title: "Compilers" }
+  Notices.show(one) else fail
+  check(Notices.there().map(.title) == ["Compilers"])
+  check(vanish("lesson"))
+  Notices.show(one) else fail
+  check(Notices.there().map(.title) == ["Compilers"])
+  check(wipe_away("lesson"))
+  Notices.show(one) else fail
+  check(Notices.there().len == 0)
+  Notices.show(Notice { name: "lesson", news: "two", channel, title: "Physics" }) else fail
+  check(Notices.there().map(.title) == ["Physics"])
+}
+
+test "a notice takes a bar, a timer, a word, an end, staying, and a chip" {
+  let channel = Channel { id: "news", title: "News" }
+  let at = Clock.now() + 5m
+  let one = Notice {
+    name: "lesson"
+    news: "one"
+    channel
+    title: "Compilers"
+    bar: .Share(0.5)
+    timer: .Down(at)
+    subtitle: "Room 1"
+    ends_after: 2m
+    ongoing: true
+    chip: "5m"
+  }
+  Notices.show(one) else fail
+  let kept = on_phone.find("lesson") else { fail("no lesson") }
+  let share = if let bar = kept.bar {
+    match bar {
+      .Share(it) => it
+      _ => -1.0
+    }
+  } else {
+    -1.0
+  }
+  let down = if let timer = kept.timer {
+    match timer {
+      .Down(it) => it
+      _ => Clock.epoch()
+    }
+  } else {
+    Clock.epoch()
+  }
+  check(share == 0.5 && down == at)
+  check(kept.subtitle == "Room 1" && kept.ongoing && kept.chip == "5m")
+  if let after = kept.ends_after {
+    check(after == 2m)
+  } else {
+    fail("the notice has an end")
+  }
+  Notices.show(Notice {
+    name: "other"
+    news: "two"
+    channel
+    title: "Other"
+    bar: .Endless
+    timer: .Up(at)
+  }) else fail
+  let other = on_phone.find("other") else { fail("no other") }
+  let endless = if let bar = other.bar {
+    match bar {
+      .Endless => true
+      _ => false
+    }
+  } else {
+    false
+  }
+  let up = if let timer = other.timer {
+    match timer {
+      .Up(it) => it
+      _ => Clock.epoch()
+    }
+  } else {
+    Clock.epoch()
+  }
+  check(endless && up == at)
+}
+
+test "a button can open a place in the app, and one without a link wakes it" {
+  let channel = Channel { id: "news", title: "News" }
+  let one = Notice {
+    name: "lesson"
+    news: "one"
+    channel
+    title: "Compilers"
+    buttons: [
+      Button { id: "open", title: "Open", link: "main.About?part=9" }
+      Button { id: "come", title: "I'm coming" }
+    ]
+  }
+  Notices.show(one) else fail
+  let kept = on_phone.find("lesson") else { fail("no lesson") }
+  check(kept.buttons[0].link == "main.About?part=9" && kept.buttons[1].link == "")
+  check(press("lesson", "Open"))
+  check(Notices.there().len == 0)
+}
+
+test "a silent channel has a loudness of its own" {
+  let channel = Channel { id: "news", title: "News", loudness: .Silent }
+  Notices.show(Notice { name: "lesson", news: "one", channel, title: "Quiet news" }) else fail
+  let kept = on_phone.find("lesson") else { fail("no lesson") }
+  let silent = match kept.channel.loudness {
+    .Silent => true
+    _ => false
+  }
+  check(silent && Notices.there().map(.title) == ["Quiet news"])
+}
+
+test "a taken or pressed notice stays away for the same news" {
+  let channel = Channel { id: "news", title: "News" }
+  let one = Notice {
+    name: "lesson"
+    news: "one"
+    channel
+    title: "Compilers"
+    buttons: [Button { id: "come", title: "I'm coming" }]
+  }
+  Notices.show(one) else fail
+  Notices.take("lesson")
+  Notices.show(one) else fail
+  check(Notices.there().len == 0)
+  Notices.show(Notice { name: "next", news: "one", channel, title: "Next", buttons: one.buttons }) else fail
+  check(press("next", "I'm coming"))
+  Notices.show(Notice { name: "next", news: "one", channel, title: "Next" }) else fail
+  check(Notices.there().len == 0)
 }

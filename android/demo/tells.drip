@@ -1,12 +1,17 @@
 // Notifications, for the tests in android/test/PluginTests.kt.
 use notices
+use os
 
 let lessons = notices.Channel { id: "lessons", title: "Lessons" }
 let messages = notices.Channel { id: "messages", title: "Messages", loudness: .Quiet }
+let sounds = notices.Channel { id: "silent", title: "Sound", loudness: .Normal }
+let hushed = notices.Channel { id: "silent", title: "Hush", loudness: .Silent }
 
 saved pressed = ""
 state problem = ""
 state there = ""
+state woke = ""
+state wokes = 0
 
 fn show(notice: notices.Notice) {
   problem = ""
@@ -14,6 +19,11 @@ fn show(notice: notices.Notice) {
     problem = err.message
     return
   }
+}
+
+on Os.woken { it =>
+  woke = it.name
+  wokes += 1
 }
 
 on Notices.pressed { it =>
@@ -26,6 +36,8 @@ screen Home() {
   text("pressed{pressed}")
   text("problem {problem}")
   text("there {there}")
+  text("woke {woke}")
+  text("wokes {wokes}")
   button("Lesson") {
     show(notices.Notice {
       name: "lesson"
@@ -33,15 +45,70 @@ screen Home() {
       channel: lessons
       title: "Compilers"
       body: "In ten minutes"
-      buttons: [notices.Button { id: "come", title: "I'm coming" }, notices.Button { id: "a/b?c", title: "Not today" }]
+      buttons: [
+        notices.Button { id: "come", title: "I'm coming" },
+        notices.Button { id: "a/b?c", title: "Not today" }
+      ]
     })
   }
-  button("Moved") { show(notices.Notice { name: "lesson", news: "one", channel: lessons, title: "Compilers", body: "In room 12" }) }
-  button("Next") { show(notices.Notice { name: "lesson", news: "two", channel: lessons, title: "Physics" }) }
-  button("Secret") { show(notices.Notice { name: "secret", news: "1", channel: messages, title: "A message", secret: "from Zoë" }) }
-  button("Public") {
-    show(notices.Notice { name: "public", news: "1", channel: messages, title: "A message", secret: "from Zoë", on_lock_screen: true })
+  button("Moved") {
+    show(notices.Notice {
+      name: "lesson",
+      news: "one",
+      channel: lessons,
+      title: "Compilers",
+      body: "In room 12"
+    })
   }
+  button("Next") { show(notices.Notice { name: "lesson", news: "two", channel: lessons, title: "Physics" }) }
+  button("Secret") {
+    show(notices.Notice {
+      name: "secret",
+      news: "1",
+      channel: messages,
+      title: "A message",
+      secret: "from Zoë"
+    })
+  }
+  button("Public") {
+    show(notices.Notice {
+      name: "public",
+      news: "1",
+      channel: messages,
+      title: "A message",
+      secret: "from Zoë",
+      on_lock_screen: true
+    })
+  }
+  button("Full") {
+    show(notices.Notice {
+      name: "full"
+      news: "1"
+      channel: lessons
+      title: "Upload"
+      body: "In progress"
+      subtitle: "Room 1"
+      bar: .Share(0.5)
+      timer: .Down(Clock.now() + 5m)
+      ongoing: true
+      chip: "2m"
+    })
+  }
+  button("Endless") {
+    show(notices.Notice {
+      name: "endless"
+      news: "1"
+      channel: lessons
+      title: "Waiting"
+      bar: .Endless
+      timer: .Up(Clock.now() - 3m)
+    })
+  }
+  button("Brief") {
+    show(notices.Notice { name: "brief", news: "1", channel: lessons, title: "Brief", ends_after: 2s })
+  }
+  button("Sound") { show(notices.Notice { name: "sound", news: "1", channel: sounds, title: "Sound" }) }
+  button("Hushed") { show(notices.Notice { name: "hushed", news: "1", channel: hushed, title: "Hush" }) }
   button("Take") { Notices.take("lesson") }
   button("What") { there = Notices.there().map(it => "{it.name}: {it.title}, {it.body}").join("; ") }
 }

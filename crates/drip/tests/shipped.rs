@@ -61,6 +61,18 @@ fn a_table_keeps_records_and_reads_what_is_seen() {
     passes("tables", &["app.drip"], &plugins, 11);
 }
 
+#[test]
+fn a_notice_remembers_who_wiped_it() {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .current_dir(own)
+        .args(["test", "plugins/notices.drip"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(said.ends_with("5 tests: 5 passed\n"), "{said}");
+}
+
 /// What only the plugin itself sees, such as how much it keeps.
 #[test]
 fn a_table_forgets_lists_that_are_gone() {

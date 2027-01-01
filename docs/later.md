@@ -161,13 +161,6 @@ the language need the owner's yes.
 2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open. A small file on `450972ba` read the new time. The port should send one that still reads the old time.
 4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small file gave E100 on `450972ba`. The port should send one that panics.
 
-**Then notices, before Mate's next APK, because they are native code**
-
-7. A bar that fills, a time that counts down, a chip in the status bar, a word next to the app's name, an end by itself, and staying when it's wiped.
-8. A button that opens the app or one of its pages.
-9. A loudness for "on the lock screen, but without a sound".
-10. After an update or a restart of the phone they are gone, and the same `news` stays away as if the user had wiped it.
-
 **What is missing**
 
 11. Receiving a file or a text from Android's Share menu. Native too.

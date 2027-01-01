@@ -58,6 +58,11 @@ open class OwnLinks : Activity() {
     }
 
     private fun take(intent: Intent) {
+        // A notice button's activity tells the receiver that Android starts for buttons, such as that its notice was pressed.
+        // Any app can open a [WebLinks], so what such an intent asks for doesn't count: it could press the buttons of this app's notices.
+        if (javaClass == OwnLinks::class.java) intent.getStringExtra("wake")?.let { action ->
+            sendBroadcast(Intent(action).setClassName(packageName, "plugin.os.Waking").putExtras(intent))
+        }
         val link = intent.dataString.orEmpty().removePrefix("drip-app:/")
         val home = application as? Home
         if (home == null) Log.w("drip", "no link can work, because the `Application` of the app isn't a `Home`")

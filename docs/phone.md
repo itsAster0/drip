@@ -268,15 +268,37 @@ test "a reminder, and the button on it" {
 
 - **One at a moment is a [job](#jobs-at-a-moment) that shows it.** So what it says is worked out when it comes: a lesson that was moved or dropped meanwhile needs no other plan.
 - **`news` says what is new about it**, such as the id of a message, the day, or all that it lists. The same news under the same name makes a sound once. After that it only changes what is
-  still there, and stays away when the user has taken it away. The phone remembers the last 500 notices by default (`notices.remember`, changeable with `settings notices { remember: 1000 }` in `app.drip` or `remember:` on `Notices.show`).
+  still there, or comes back without a sound after a restart or an update of the app, and stays away when the user wiped it away or pressed one of its buttons. The phone remembers the last 500 notices by default (`notices.remember`, changeable with `settings notices { remember: 1000 }` in `app.drip` or `remember:` on `Notices.show`).
 - **So a job may show it each time**, without a note of its own about what it has told. It also holds when the phone stops the app right after it was shown: then the same one
-  takes its place without a sound.
+  comes back later without a sound.
 - **The question for Android's permission comes before the first `show`**, with the app's [own screen](design.md#asking-the-user) if it has one. `Permission.ask(Notices.show)` asks early. A job asks
   nobody, and gets `.Denied` until the user has said yes in the app.
 - **A job that shows something ends well without it:** `else { return }`. With `else fail` Android would try the whole job again.
 - **A tap opens the app, or the place that its `link` names**, from the plugin [`links`](#links): `link: mark_link.write(mark.course)`.
+- **A button with a `link` opens the app or a place in it directly**, as a tap does, and takes the notice away. Since Android 12 a
+  broadcast can't open a screen. A button without a `link` wakes the app instead, and the script hears `on Notices.pressed`.
 - A pressed button takes the notice away at once, before the script runs. Then the app has some minutes for each `on Notices.pressed`, such as to send something. Since Android 12 it
   gets at least one, and the press comes again when Android stopped the app before the end.
+
+### More about a notice
+
+| Field | Shows |
+|---|---|
+| `bar: .Share(0.5)` or `.Endless` | A bar under the body, filled from 0 to 1, or one without an end |
+| `timer: .Down(moment)` or `.Up(moment)` | A time that counts down to a moment, or up from it |
+| `subtitle` | A word beside the app's name |
+| `ends_after: 2m` | An end by itself after that time. It isn't a wipe: the same news can come back later |
+| `ongoing: true` | Stays when wiped. Since Android 14 the user can still wipe it, against it |
+| `chip: "5m"` | A short text in the status bar chip on Android 16, with the `POST_PROMOTED_NOTIFICATIONS` permission that the plugin adds. Older Androids ignore it |
+
+### Loudness
+
+| Loudness | Channel in Android |
+|---|---|
+| `.Quiet` | Low importance: no sound, and less prominent |
+| `.Silent` | Default importance, on the lock screen, without sound or vibration. Its channel has the id `{id}.silent`, because Android can't change a channel once it is there |
+| `.Normal` (default) | Default importance, with sound |
+| `.Urgent` | High importance: a sound, and it shows itself above what the user is doing |
 
 ### What the lock screen shows
 
@@ -292,13 +314,14 @@ test "a reminder, and the button on it" {
 | `news` has no default | Whoever leaves it out would find out from annoyed users: either each run of a job makes a sound, or the second reminder never comes. Only the app knows what is new |
 | Which news was told is kept by the plugin, and not by the script | What a script saves and what the phone shows are two steps, and the phone can stop the app between them |
 | The plugin is all in Drip, over [`os`](os.md) | What a notice looks like and does can change over the air. The APK only has what a press wakes |
-| It's noted after it was shown | The other way round a notice could be lost. Shown twice, the second takes the place of the first in silence |
+| It's noted before it was shown | A stop in between brings the same one back in silence. Noted after, it could sound twice |
+| Each told notice remembers whether the user wiped it | Android loses notices in a restart or an update without a word. The delete intent says the user wanted it gone; a button press or `Notices.take` does too. A notice that timed out isn't a wipe |
 | Channels are in the `Notice`, and made at the first one | Nothing has to be set up in `main`, and one that is never used isn't in Android's settings |
 | `.Denied` also when the user turned off only this channel | For the app it's the same: nobody will see it |
 | The buttons have an `id` and a `title` | The title is translated, and Android keeps the notice while the user changes the language |
 | A press waits for no job | The user does |
 | A press can come twice, when the phone stops the app in the middle | The other way round it could be lost. `single fn` and `saved` help, as for [every job](#jobs-at-a-moment) |
-| No text field, picture, progress bar or group in it | No app has asked for one. Each is one more field, and changes nothing here |
+| No text field, picture or group in it | No app has asked for one. Each is one more field, and changes nothing here |
 | The small icon is the first letter of the app, unless the manifest has `drip.notice_icon` | Android wants a shape in one colour there. Of the app's own icon it would show a white square |
 
 The icon is a line in the app's manifest: `<meta-data android:name="drip.notice_icon" android:resource="@drawable/notice" />`.
