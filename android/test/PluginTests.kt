@@ -69,6 +69,7 @@ import plugin.pick_android.displayName
 import plugin.pick_android.resolveMime
 import plugin.share_android.ShareAnswer
 import plugin.share_android.SharedFiles
+import plugin.share_android.SharedShelf
 import plugin.place.PlaceKind
 import plugin.place_android.LocationAnswer
 import plugin.http.Page
@@ -818,6 +819,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val token = uri.pathSegments.single()
             check(token.length >= 32 && token.all { it in '0'..'9' || it in 'a'..'f' } && "report" !in token) { "token $token" }
             check(sent.clipData?.getItemAt(0)?.uri == uri) { "no clip data for the grant" }
+            SharedShelf.forgetMemory()
             same(text, activity.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
             same("text/plain", activity.contentResolver.getType(uri))
             activity.contentResolver.query(uri, null, null, null, null)!!.use { cursor ->
@@ -831,6 +833,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(false, info.exported)
             val folder = File(activity.cacheDir, "shared")
             val firstFile = folder.listFiles()!!.single()
+            same(token, firstFile.name, "the token names the folder")
             val image = File(activity.cacheDir, "share-image.png").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
             same("", script.ask(Kinds.nil) { share.send_image(it, "shot.png", "image/png", drip.plugin.Image(image.path), "", 100) })
             val second = shared.poll(5, TimeUnit.SECONDS) ?: throw Wrong("nothing was shared as an image")
@@ -850,7 +853,9 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("failed 4 This file is too large to share", script.ask(Kinds.nil) { share.send_image(it, "a.png", "image/png", drip.plugin.Image(image.path), "", 3) })
             check(runCatching { activity.contentResolver.openInputStream(uri) }.isFailure) { "the old address still works" }
             // After a day the file is gone too.
-            folder.listFiles()!!.single().setLastModified(System.currentTimeMillis() - 2 * 24 * 60 * 60 * 1000L)
+            val old = System.currentTimeMillis() - 2 * 24 * 60 * 60 * 1000L
+            folder.listFiles()!!.single().let { it.setLastModified(old) }
+            File(folder, "${folder.listFiles()!!.single().name}/file").setLastModified(old)
             check(runCatching { activity.contentResolver.openInputStream(imageUri) }.isFailure) { "an old file still works" }
             same(0, folder.listFiles()!!.size, "old files")
             main { script.app.activity = null }

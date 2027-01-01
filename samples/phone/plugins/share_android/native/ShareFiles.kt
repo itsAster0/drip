@@ -11,69 +11,87 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
 
 /** A file that another app may read through [SharedFiles]. */
 internal class SharedFile(val file: File, val name: String, val type: String)
 
-/** The cache folder of shared files. Each file has a random name, and its outside name is only for showing. */
+/** The cache of shared files. Each share is a folder named by a random token, with its bytes and a small text of its name and type. */
 internal object SharedShelf {
     private val folder = "shared"
     private val DAY = 24L * 60 * 60 * 1000 // fixed: a day
-    private val entries = ConcurrentHashMap<String, SharedFile>()
+    private val TOKEN = Regex("[0-9a-f]{32}")
+    private val DATA = "file"
+    private val ABOUT = "about"
     private val lock = Any()
 
     fun root(context: Context) = File(context.applicationContext.cacheDir, folder).apply { mkdirs() }
 
+    private fun token() = UUID.randomUUID().toString().replace("-", "")
+
     /** Forgets and deletes everything in the folder, as a new share does. */
     fun clear(context: Context) {
         synchronized(lock) {
-            entries.clear()
             root(context).listFiles()?.forEach { it.deleteRecursively() }
         }
     }
 
-    /** Deletes files a day old or more, and entries whose file is gone. */
+    /** Deletes shares a day old or more, and anything that doesn't belong to a token. */
     fun sweep(context: Context) {
         val now = System.currentTimeMillis()
         synchronized(lock) {
-            val root = root(context)
-            root.listFiles()?.forEach { if (now - it.lastModified() >= DAY) it.deleteRecursively() }
-            entries.entries.removeIf { (_, one) -> !one.file.exists() || now - one.file.lastModified() >= DAY }
+            root(context).listFiles()?.forEach {
+                if (!TOKEN.matches(it.name) || now - it.lastModified() >= DAY) it.deleteRecursively()
+            }
         }
     }
 
-    /** Makes a new random file in the folder and publishes it for a read-only address. */
+    /** Makes a new random folder, writes the bytes and their about text, and publishes a read-only address. */
     fun publish(context: Context, name: String, type: String, write: (File) -> Unit): Uri {
         val dir = root(context)
-        val file = File(dir, UUID.randomUUID().toString())
+        val token = synchronized(lock) { token() }
+        val home = File(dir, token)
+        val file = File(home, DATA)
+        val about = File(home, ABOUT)
         try {
+            if (!home.mkdirs()) throw IllegalStateException()
             write(file)
+            about.writeText(JSONObject().put("name", displayName(name)).put("type", type).toString())
         } catch (error: Exception) {
-            file.delete()
+            home.deleteRecursively()
             throw error
         }
-        val token = UUID.randomUUID().toString().replace("-", "")
-        entries[token] = SharedFile(file, displayName(name), type)
         return Uri.Builder().scheme("content").authority("${context.packageName}.drip.share.files").appendPath(token).build()
     }
 
-    fun discard(uri: Uri) {
+    fun discard(context: Context, uri: Uri) {
         val token = uri.pathSegments.singleOrNull() ?: return
-        entries.remove(token)?.file?.delete()
+        if (!TOKEN.matches(token)) return
+        File(root(context), token).deleteRecursively()
     }
 
     fun find(context: Context, uri: Uri): SharedFile? {
         val token = uri.pathSegments.singleOrNull() ?: return null
-        val entry = entries[token] ?: return null
-        val now = System.currentTimeMillis()
-        if (!entry.file.exists() || now - entry.file.lastModified() >= DAY) {
-            entries.remove(token)
-            entry.file.delete()
-            return null
+        if (!TOKEN.matches(token)) return null
+        val home = File(root(context), token)
+        return synchronized(lock) {
+            if (!home.isDirectory) return@synchronized null
+            val now = System.currentTimeMillis()
+            if (now - home.lastModified() >= DAY) {
+                home.deleteRecursively()
+                return@synchronized null
+            }
+            val file = File(home, DATA)
+            if (!file.isFile) return@synchronized null
+            val about = runCatching { JSONObject(File(home, ABOUT).readText()) }.getOrNull() ?: return@synchronized null
+            val name = about.optString("name").takeIf { it.isNotEmpty() } ?: "file"
+            val type = about.optString("type").takeIf { it.isNotEmpty() } ?: return@synchronized null
+            SharedFile(file, name, type)
         }
-        return entry
     }
+
+    /** There is no memory to forget; this lets a test check that a new process finds everything on the disk. */
+    internal fun forgetMemory() = Unit
 }
 
 /** A filename to show. A path, a control character or a bidi mark never reaches it. */

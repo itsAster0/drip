@@ -94,7 +94,7 @@ class ShareAnswer(private val app: App) : Share {
     private fun sendFile(call: Tries<Unit>, uri: Uri, mime: String, name: String, title: String) {
         call.main {
             val activity = app.activity ?: run {
-                SharedShelf.discard(uri)
+                SharedShelf.discard(app.context.applicationContext, uri)
                 return@main call.fail(Error.Denied)
             }
             val send = Intent(Intent.ACTION_SEND).setType(mime)
@@ -106,7 +106,7 @@ class ShareAnswer(private val app: App) : Share {
                 activity.startActivity(chooser)
                 call.done(Unit)
             } catch (_: Exception) {
-                SharedShelf.discard(uri)
+                SharedShelf.discard(app.context.applicationContext, uri)
                 call.fail(Error.Failed("No app on this phone can take it"))
             }
         }
