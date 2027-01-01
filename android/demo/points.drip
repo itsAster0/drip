@@ -1,0 +1,25 @@
+// Small screens for the tests of the small language and screen points on a phone.
+
+state page = "home"
+state shown = false
+
+fn close() { shown = false }
+
+screen Distance() {
+  column(width: .fill, height: .fill, pad: 16, gap: 16) {
+    button("Place") { shown = true }
+    popover(shown, close, edge: 24, offset: 12) {
+      button("Inside") { close() }
+    }
+    button("To home") { page = "home" }
+  }
+}
+
+screen Home() {
+  column(pad: 16, gap: 12) {
+    if page == "distance" { Distance() }
+    if page == "home" { button("Distance") { page = "distance" } }
+  }
+}
+
+fn main() { open(Home()) }

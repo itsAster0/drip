@@ -2889,7 +2889,8 @@ pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Sli
 /// it changes, wherever the reader is.
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
 /// Lies over the whole screen, with a shade behind its body. A tap outside and back call `close`.
-pub view above(close: () -> nil, beside: bool = false, shade: num = 0.4, body: view) { }
+/// With `beside`, the body lies next to the part before it: `edge` units from the edges, the bars and the keyboard, and `offset` units from the part.
+pub view above(close: () -> nil, beside: bool = false, shade: num = 0.4, edge: num = 8, offset: num = 4, body: view) { }
 /// What is inside goes on behind the bars of the phone and the keyboard, and keeps clear of them by itself with `edges()`.
 pub view behind_bars(body: view) { }
 /// Keeps all of the part around this line above the keyboard while a field in it has the focus, and not only the field.
@@ -3265,9 +3266,10 @@ pub view menu(open: bool, close: () -> nil, body: view) {
   }
 }
 /// Lies next to the part before it, such as a button, while `open` says so: below it, or above it where there is more room.
-pub view popover(open: bool, close: () -> nil, body: view) {
+/// `edge` is how many units it stays from the edges, the bars and the keyboard, and `offset` how many units from the part.
+pub view popover(open: bool, close: () -> nil, edge: num = 8, offset: num = 4, body: view) {
   if open {
-    above(close, beside: true) {
+    above(close, beside: true, edge:, offset:) {
       card(.panel) {
         tap { }
         body()

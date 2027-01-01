@@ -178,7 +178,6 @@ the language need the owner's yes.
 17. A base64 picture as an `Image` without a plugin.
 18. A word for what stays above a `shared` flight, which lies on top about 0.2 s longer than it seems to move.
 19. `slip(..)` that stays where the finger leaves it.
-20. The distances of `popover` and `above(beside: true)`: always 8 from the edge and 4 from the part.
 21. A `Replay` record as a file to share. As text a phone copies less than 1 MB of its 2 MB.
 
 **What is awkward**

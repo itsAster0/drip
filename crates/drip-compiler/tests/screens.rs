@@ -2574,6 +2574,45 @@ fn a_popover_lies_next_to_the_part_before_it() {
     assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
 }
 
+/// `edge` and `offset` move the distances from the edges and from the part, for a popover and for `above(beside: true)`.
+#[test]
+fn a_popover_keeps_the_distances_it_is_told() {
+    for opener in [
+        "popover(shown, close, edge: 24, offset: 12) { text(\"Body\") }",
+        "if shown { above(close, beside: true, edge: 24, offset: 12) { box { tap { }  text(\"Body\") } } }",
+    ] {
+        let mut phone = Phone::new(&format!(
+            r#"
+            state shown = false
+            fn close() {{ shown = false }}
+            screen Home() {{
+              column(width: .fill, height: .fill) {{
+                button("Open") {{ shown = true }}
+                {opener}
+              }}
+            }}
+            fn main() {{ open(Home()) }}
+            "#
+        ));
+        phone.press("Open", "");
+        let place = |phone: &Phone, what: &str| {
+            let part = phone.window.parts().into_iter().rev();
+            let mut around = part.filter(|it| it.text.as_ref().is_some_and(|it| it.1 == what));
+            let [x, y, width, height] = around.next().expect(what).place;
+            [x, y, x + width, y + height]
+        };
+        let panel = |phone: &Phone| {
+            let screen = &phone.window.screen;
+            let over = *screen.nodes[&0].kids.last().unwrap();
+            let [x, y, width, height] = screen.nodes[&screen.nodes[&over].kids[0]].place;
+            [x, y, x + width, y + height]
+        };
+        let (own, button) = (panel(&phone), place(&phone, "Open"));
+        assert_eq!(own[1], button[3] + 12, "{opener}\n{}", phone.window.screen);
+        assert_eq!(own[0], 24, "{opener}\n{}", phone.window.screen);
+    }
+}
+
 /// The words go to what gets the finger.
 #[test]
 fn a_tooltip_belongs_to_the_button_inside() {

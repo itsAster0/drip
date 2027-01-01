@@ -116,6 +116,7 @@ things! {
     above "draw.above" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
         CLOSE 2, "close" Kept; BESIDE 3, "beside" Bool; SHADE 4, "shade" Num;
+        EDGE 5, "edge" Num; OFFSET 6, "offset" Num;
     }
     pages "draw.pages" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;

@@ -14,7 +14,7 @@ use crate::layout::{
     Size, Style, TextAlign, Values, Way, Ways, fits, hears,
 };
 use drip_code::told::{self, field};
-use drip_code::views::{Draws, named, number_of};
+use drip_code::views::{Draws, Told, named, number_of};
 use std::cell::RefCell;
 
 /// In `of` of a `slip`: it was away.
@@ -2293,8 +2293,16 @@ impl<I: Interpreter + Draws> Live<I> {
                 justify: Justify::Start,
                 ..Values::default()
             };
+            let distance = |at, default| match view.tale.input(line as usize, at) {
+                Told::Num(number) if number.is_finite() => (number as f32).max(0.0),
+                _ => default,
+            };
+            let (edge, next) = (
+                distance(told::above::EDGE, EDGE),
+                distance(told::above::OFFSET, NEXT),
+            );
             // As large as it wants to be, and at most as the window.
-            tree.set_values(node, of([[EDGE; 2]; 2]))
+            tree.set_values(node, of([[edge; 2]; 2]))
                 .expect("it holds others");
             self.layout(out, tree, measure)?;
             let unit = tree.unit();
@@ -2303,7 +2311,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let part = before.and_then(|it| Some((tree.in_window(it)?, tree.size(it)?)));
             let (part, size) = part.unwrap_or_default();
             let own = tree.size(panel).unwrap_or_default();
-            let (edge, next) = ((EDGE * unit) as i32, (NEXT * unit) as i32);
+            let (edge, next) = ((edge * unit) as i32, (next * unit) as i32);
             // From where reading begins.
             let start = if tree.right_to_left() {
                 window[0] - part[0] - size[0]
@@ -2339,7 +2347,7 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             let y = y.clamp(first, last);
             let far = |at: i32, side: i32| (at - side) as f32 / unit;
-            let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), EDGE]];
+            let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), edge as f32 / unit]];
             tree.set_values(node, of(pad)).expect("it holds others");
         }
         Ok(())
