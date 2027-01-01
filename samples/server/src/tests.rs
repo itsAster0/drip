@@ -444,7 +444,7 @@ fn a_login_works_over_http_and_is_read_again_when_it_changes() {
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::new(settings).unwrap();
     let running = setup
-        .build(&[logins])
+        .build(&[&logins])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -620,7 +620,7 @@ fn the_preview_page_is_plain_strict_and_forgets_ended_previews() {
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     let running = setup
-        .build(&[previews])
+        .build(&[&previews])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -709,7 +709,7 @@ fn the_report_shows_release_channel_and_day_but_only_what_the_login_may_see() {
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     // The counts part only needs the public interface and Setup.
     let running = setup
-        .build(&[logins, counts])
+        .build(&[&logins, &counts])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -857,7 +857,7 @@ fn counts_test_server(
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     let running = setup
-        .build(&[counts_with(move |message| handler(message))])
+        .build(&[&counts_with(move |message| handler(message))])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -1086,7 +1086,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     )
     .unwrap();
     let running = setup
-        .build(&[logins, counts, stop_bad])
+        .build(&[&logins, &counts, &stop_bad])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -1272,7 +1272,7 @@ fn a_stopping_rule_can_take_a_bad_release_back_when_somebody_may_revert() {
         crate::logins::make_login(&home, "boss", &["--app", app, "--may", "state,stop,revert"])
             .unwrap();
     let running = setup
-        .build(&[logins, counts, stop_bad])
+        .build(&[&logins, &counts, &stop_bad])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -1457,7 +1457,7 @@ fn stop_bad_needs_state_to_read_and_stop_to_change_and_revert_for_take_back() {
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     let running = setup
-        .build(&[logins, counts, stop_bad])
+        .build(&[&logins, &counts, &stop_bad])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -2034,7 +2034,7 @@ fn a_limited_login_is_refused_by_every_other_operation() {
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     let running = setup
-        .build(&[logins])
+        .build(&[&logins])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -2204,7 +2204,7 @@ fn a_limited_login_sees_only_its_own_app_and_channel() {
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     let running = setup
-        .build(&[logins])
+        .build(&[&logins])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
@@ -2279,24 +2279,19 @@ fn each_part_can_be_left_out_without_breaking_the_others() {
     let login = crate::logins::make_login(&home, "ann", &[]).unwrap();
     let mut settings = Settings::read(&home).unwrap();
     settings.listen = "127.0.0.1:0".parse().unwrap();
-    for (name, parts) in [
+    let cases: [(&str, Vec<Part<'_>>); 7] = [
         ("none", vec![]),
-        ("logins", vec![logins as Part]),
-        ("previews", vec![previews as Part]),
-        ("plans", vec![plans as Part]),
-        ("counts", vec![counts as Part]),
-        ("stop_bad", vec![stop_bad as Part]),
+        ("logins", vec![&logins]),
+        ("previews", vec![&previews]),
+        ("plans", vec![&plans]),
+        ("counts", vec![&counts]),
+        ("stop_bad", vec![&stop_bad]),
         (
             "all",
-            vec![
-                logins as Part,
-                previews as Part,
-                plans as Part,
-                counts as Part,
-                stop_bad as Part,
-            ],
+            vec![&logins, &previews, &plans, &counts, &stop_bad],
         ),
-    ] {
+    ];
+    for (name, parts) in cases {
         let setup = Setup::new(settings.clone()).unwrap();
         let running = setup.build(&parts).unwrap().start("127.0.0.1:0").unwrap();
         let address = running.address;

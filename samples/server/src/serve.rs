@@ -19,7 +19,7 @@ drip-server-sample prune <folder>           Removes old unreferenced modules (--
 drip-server-sample run <folder>             Runs until it's stopped. It speaks HTTP, so something that does HTTPS belongs in front";
 
 /// Runs the program with the arguments it was given.
-pub fn serve(parts: &[Part]) -> ExitCode {
+pub fn serve(parts: &[Part<'_>]) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match dispatch(&args, parts) {
@@ -35,7 +35,7 @@ pub fn serve(parts: &[Part]) -> ExitCode {
     }
 }
 
-pub(crate) fn dispatch(args: &[&str], parts: &[Part]) -> Result<(), String> {
+pub(crate) fn dispatch(args: &[&str], parts: &[Part<'_>]) -> Result<(), String> {
     match args {
         ["new", home] => new(Path::new(home)),
         ["login", home, name, rest @ ..] => {
@@ -60,7 +60,7 @@ fn new(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn run(home: &Path, parts: &[Part]) -> Result<(), String> {
+fn run(home: &Path, parts: &[Part<'_>]) -> Result<(), String> {
     let settings = Settings::read(home)?;
     if !settings.listen.ip().is_loopback() {
         eprintln!(

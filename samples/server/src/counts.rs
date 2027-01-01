@@ -7,7 +7,6 @@ mod tests;
 
 pub(crate) use report::Starts;
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, ErrorKind};
 use std::sync::{Arc, Mutex};
@@ -18,7 +17,7 @@ use drip_release::when;
 use drip_server_core::{Action, Builder, Context, Core, Query, Response, Store, View, is_app};
 use sketch::Sketch;
 
-use crate::{Own, Part, Setup};
+use crate::{Own, Setup};
 
 pub(crate) const FILE_LIMIT: usize = 8 << 20;
 const MESSAGE_LIMIT: usize = 4096;
@@ -673,25 +672,13 @@ pub fn counts(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     counts_with_handler(builder, setup, None)
 }
 
-thread_local! {
-    /// The handler waits here for the build that follows on the same thread.
-    static HANDLERS: RefCell<VecDeque<Handler>> = const { RefCell::new(VecDeque::new()) };
-}
-
 /// Like [`counts`], and hands each accepted message with an id of the app's own to `handler` after the answer.
-pub fn counts_with<F>(handler: F) -> Part
+pub fn counts_with<F>(handler: F) -> impl Fn(Builder, &Setup) -> Result<Builder, String>
 where
     F: Fn(&Message) + Send + Sync + 'static,
 {
-    HANDLERS.with(|waiting| waiting.borrow_mut().push_back(Arc::new(handler)));
-    counts_with_part
-}
-
-fn counts_with_part(builder: Builder, setup: &Setup) -> Result<Builder, String> {
-    let handler = HANDLERS
-        .with(|waiting| waiting.borrow_mut().pop_front())
-        .ok_or_else(|| "counts_with is built on the thread that made it".to_string())?;
-    counts_with_handler(builder, setup, Some(handler))
+    let handler: Handler = Arc::new(handler);
+    move |builder, setup| counts_with_handler(builder, setup, Some(handler.clone()))
 }
 
 fn counts_with_handler(

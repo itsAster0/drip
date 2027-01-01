@@ -21,7 +21,7 @@ old modules nothing needs any more (`--keep`, `--older-than`, `--try`, `--yes`).
 `src/main.rs` lists the parts and nothing else:
 
 ```rust
-serve(&[logins, previews, plans, counts, stop_bad])
+serve(&[&logins, &previews, &plans, &counts, &stop_bad])
 ```
 
 - `logins` adds `Authorization: Bearer <name>:<secret>`, reads the `logins`
@@ -50,10 +50,10 @@ serve(&[logins, previews, plans, counts, stop_bad])
 
   ```rust
   serve(&[
-      logins,
-      previews,
-      plans,
-      counts_with(|message| eprintln!("{} release {}: {} starts", message.app, message.release, message.starts)),
+      &logins,
+      &previews,
+      &plans,
+      &counts_with(|message| eprintln!("{} release {}: {} starts", message.app, message.release, message.starts)),
   ])
   ```
 
@@ -77,7 +77,7 @@ serve(&[logins, previews, plans, counts, stop_bad])
 ## Leave one out, or add one
 
 Remove a part from the list in `src/main.rs`: the rest keep working. A part is a
-function with the shape:
+reference to any function with the shape:
 
 ```rust
 fn mine(builder: Builder, setup: &Setup) -> Result<Builder, String> {
@@ -86,6 +86,8 @@ fn mine(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     let _ = (own, actor);
     Ok(builder.every(setup.settings.look, actor, |_caller| Ok(())))
 }
+
+serve(&[&logins, &mine])
 ```
 
 The builder configures auth, looks, routes and clock jobs. `Setup::own` gives a
