@@ -91,6 +91,15 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the sheet gone") { widget("Sheet text")?.isShown != true }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+    "points: 12 the first visible row key changes only when the row changes" to {
+        press("First row")
+        until("first row") { widget("top r0 calls 1")?.isShown == true }
+        press("Jump far")
+        until("far row") { widget("top r20 calls 2")?.isShown == true }
+        press("Jump back")
+        until("back at the top") { widget("top r0 calls 3")?.isShown == true }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
     "points: 17 a base64 picture becomes an Image and bad text is a plain error" to {
         press("Encoded")
         press("Bad base64")

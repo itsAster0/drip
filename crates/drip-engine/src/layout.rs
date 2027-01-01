@@ -1969,6 +1969,16 @@ impl Tree {
         Some(offset.max(0) as u32)
     }
 
+    /// How far a scroll shows from reading start now, or where it is about to jump.
+    pub fn shown_scroll(&self, id: Id) -> i32 {
+        if let Some(&(_, to, way)) = self.scroll_to.iter().rev().find(|it| it.0 == id)
+            && way == ScrollWay::Jump
+        {
+            return to[self.scroll_axis(id).unwrap_or(1)];
+        }
+        self.scroll_offset(id).map_or(0, |it| it as i32)
+    }
+
     /// Pixels from the start and the top of what is inside a scroll.
     pub fn scroll_to(&mut self, id: Id, to: [i32; 2], smooth: bool) -> Result<(), Refused> {
         let way = if smooth {

@@ -6,7 +6,7 @@ use super::*;
 use crate::layout::DragState;
 use drip_code::border::Interpreter;
 use drip_code::told::{
-    LOOKS, drag, on_change, on_drag, on_every, on_open, on_past, on_sent, on_turned, wears,
+    LOOKS, drag, on_change, on_drag, on_every, on_first, on_open, on_past, on_sent, on_turned, wears,
 };
 use drip_code::views::Draws;
 
@@ -30,6 +30,8 @@ pub(super) enum When {
     Past,
     /// When a scroll goes the other way for a while.
     Turned,
+    /// When the first part or row that is seen changes.
+    First,
     /// When the user presses the phone's back. `backs.rs` finds the one that hears it.
     Back,
 }
@@ -105,6 +107,8 @@ pub(super) struct On {
     pub past: bool,
     /// For `When::Sent`: the event name currently counted in `Views::sent_counts`.
     sent: Option<String>,
+    /// For `on scroll.first`: the scroll and the last key that was seen.
+    first: Option<(Id, String)>,
 }
 
 impl On {
@@ -156,6 +160,7 @@ impl Views {
                 times,
                 past: false,
                 sent,
+                first: None,
             };
             let of = put(&mut self.ons, &mut self.free_ons, on);
             self.view_mut(v).parts[at].of = of;
@@ -374,6 +379,84 @@ impl Views {
 }
 
 impl<I: Interpreter + Draws> Live<I> {
+    /// The key of the first part or row that is seen in this scroll, as `t:` for a text or `i:` for an int.
+    fn first_key(&self, tree: &Tree, node: Id) -> Option<String> {
+        if let Some(rows) = self.views.lists.iter().flatten().find(|it| it.node == node) {
+            let (row, _) = rows.list.as_ref()?.top(tree)?;
+            return self.vm.list_key(rows.told, rows.key_slot, row);
+        }
+        let axis = tree.scroll_axis(node)?;
+        let offset = i64::from(tree.shown_scroll(node));
+        let view = i64::from(tree.size(node)?[axis]);
+        let inside = tree.scroll_inside(node)?;
+        let mut best: Option<(i64, String)> = None;
+        let mut stack = vec![node];
+        while let Some(at) = stack.pop() {
+            for &kid in tree.kids(at) {
+                if let Some(key) = self.views.part_marks.get(&kid)
+                    && let Some((pos, size)) = tree.in_scroll(kid, node, &[])
+                {
+                    let start = if axis == 0 && tree.right_to_left() {
+                        i64::from(inside[0]) - i64::from(pos[0]) - i64::from(size[0])
+                    } else {
+                        i64::from(pos[axis])
+                    };
+                    let end = start + i64::from(size[axis]);
+                    if end > offset
+                        && start < offset + view
+                        && best.as_ref().is_none_or(|(was, _)| start < *was)
+                    {
+                        best = Some((start, key.clone()));
+                    }
+                }
+                stack.push(kid);
+            }
+        }
+        best.map(|(_, key)| key)
+    }
+
+    /// Gives each `on scroll.first` the key of the first part or row that is seen, when that changed.
+    pub(super) fn check_first(&mut self, tree: &Tree) {
+        for at in 0..self.views.ons.len() {
+            let Some(on) = &self.views.ons[at] else { continue };
+            if on.when != When::First || self.views.view(on.view).stale {
+                continue;
+            }
+            let tale = &self.views.view(on.view).tale;
+            let number = tale.int(on.line as usize, on_first::NUMBER);
+            let node = u32::try_from(number).ok().and_then(|number| self.views.scroll(on.view, number));
+            let key = node.and_then(|node| self.first_key(tree, node));
+            let current = key.clone().unwrap_or_default();
+            let changed = match &on.first {
+                None => key.is_some(),
+                Some((old_node, old_key)) => {
+                    Some(*old_node) != node || *old_key != current
+                }
+            };
+            if !changed {
+                continue;
+            }
+            let value = match key.as_deref() {
+                Some(key) if key.starts_with("t:") => Value::Record(vec![
+                    Value::Bool(true),
+                    Value::Text(key[2..].to_owned()),
+                    Value::Int(0),
+                ]),
+                Some(key) if key.starts_with("i:") => Value::Record(vec![
+                    Value::Bool(false),
+                    Value::Text(String::new()),
+                    Value::Int(key[2..].parse().unwrap_or(0)),
+                ]),
+                _ => Value::Nil,
+            };
+            let on = self.views.ons[at].as_mut().expect("it was there");
+            on.first = Some((node.unwrap_or(0), current));
+            if on.waits.len() < MOST_WAITING {
+                on.waits.push(vec![value]);
+            }
+        }
+    }
+
     /// Runs each `on` of a view that has to, and says whether there was one.
     pub(super) fn run_ons(&mut self, out: &mut impl Outside) -> bool {
         let mut any = false;
@@ -401,6 +484,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     When::Drag => "drag",
                     When::Past => "past",
                     When::Turned => "turned",
+                    When::First => "first",
                     When::Back => "back",
                 };
                 self.last_on = Some((kind, label));

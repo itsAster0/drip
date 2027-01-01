@@ -9,6 +9,14 @@ state sheet_open = false
 state picture_text = ""
 state base64_picture: Image? = nil
 
+type FirstRow { key id: text, title: text }
+fn first_rows() -> [FirstRow] {
+  var all: [FirstRow] = []
+  for i in 0..30 { all.push(FirstRow { id: "r{i}", title: "Row {i} title" }) }
+  return all
+}
+state first_rows_all = first_rows()
+
 fn close() {
   shown = false
   sheet_open = false
@@ -81,13 +89,32 @@ screen Encoded() {
   }
 }
 
+screen FirstRowScreen() {
+  state top = ""
+  state calls = 0
+  let where = scrolled()
+  on where.first { key =>
+    calls += 1
+    if let one = key { top = if one.is_text { one.text } else { "{one.number}" } }
+  }
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    button("Jump far") { where.show("r20", at: .Start) }
+    button("Jump back") { where.show("r0", at: .Start) }
+    text("top {top} calls {calls}")
+    list(first_rows_all, height: 240, scroll: where) { row => box(height: 80) { text(row.title) } }
+    button("To home") { page = "home" }
+  }
+}
+
 screen Home() {
   column(pad: 16, gap: 12) {
+    if page == "first_row" { FirstRowScreen() }
     if page == "distance" { Distance() }
     if page == "pages" { Pages() }
     if page == "shade" { Shade() }
     if page == "encoded" { Encoded() }
     if page == "home" {
+      button("First row") { page = "first_row" }
       button("Encoded") { page = "encoded" }
       button("Shade") { page = "shade" }
       button("Distance") { page = "distance" }

@@ -83,6 +83,10 @@ pub trait Draws {
     fn find_item(&self, _list: Held, _key_slot: i32, _key: &str) -> Option<usize> {
         None
     }
+    /// The key of a row of a list, as `t:` for a text or `i:` for an int.
+    fn list_key(&self, _list: Held, _key_slot: i32, _row: usize) -> Option<String> {
+        None
+    }
     /// A copy of a value with all its records, for native code. `reads` hears of each cell in it, as of one that the script reads.
     /// Nothing when it's too large or leads to itself.
     fn copied(&self, held: Held, reads: &mut dyn FnMut(Cell)) -> Option<Value>;

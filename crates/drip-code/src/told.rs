@@ -237,6 +237,7 @@ things! {
         NUMBER 4, "" Int; AT 5, "" Num;
     }
     on_turned "on.turned" { SITE 0, "site" Int; START 1, "" Start; RUN 2, "" Kept; PRIVATE 3, "" Text; NUMBER 4, "" Int; }
+    on_first "on.first" { SITE 0, "site" Int; START 1, "" Start; RUN 2, "" Kept; PRIVATE 3, "" Text; NUMBER 4, "" Int; }
     kept_begin "kept.begin" { NUMBER 0, "" Int; INPUTS 1, "" Bool; }
     kept_end "kept.end" {}
     kept_used "kept.used" { NUMBER 0, "" Int; }

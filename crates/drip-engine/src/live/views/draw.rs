@@ -1433,7 +1433,9 @@ impl<I: Interpreter + Draws> Live<I> {
         self.paint_canvases(out, tree);
         self.paint_clips(out, tree);
         self.place_beside(out, tree, measure)?;
-        self.lift_toast(out, tree, measure)
+        self.lift_toast(out, tree, measure)?;
+        self.check_first(tree);
+        Ok(())
     }
 
     /// Scrolls an enclosing upright scroll so the whole `in_sight()` part stays above the keyboard while a field in it has the focus.
@@ -1708,7 +1710,7 @@ impl<I: Interpreter + Draws> Live<I> {
             if let Some(logical) =
                 self.scroll_node_target(tree, scroll_node, target, req.at, &overrides)
             {
-                let way = if was_made {
+                let way = if smooth {
                     ScrollWay::Smooth
                 } else {
                     ScrollWay::Jump

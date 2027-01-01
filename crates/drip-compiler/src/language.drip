@@ -3423,6 +3423,15 @@ pub fn rested(self: Drag) -> Event<num> { }
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }
 // The compiler calls this one, with the number that the engine finds the drag by.
 fn finger(drag: int, way: int, points: [int: num]) -> Moving { track(way, drag, 0, false, points, 1) }
+/// The key of the first part or row that is seen in a `scroll` or `list`: `text` when `is_text`, otherwise `number`.
+pub type ScrollKey {
+  /// True when the key is a `text` or a `new` type of `text`.
+  is_text: bool
+  /// The key when `is_text`, else empty.
+  text: text
+  /// The key when not `is_text`, else 0.
+  number: int
+}
 /// How far a list is scrolled.
 pub enum Scrolled { At(at: int) }
 /// For the `scroll` of a `list` or a `scroll`.
@@ -3439,6 +3448,9 @@ pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(1, scroll_nu
 pub fn past(self: Scrolled, at: num) -> Event<bool> { }
 /// Fires once each time the user scrolls the other way for a little while: `true` when it goes up, `false` when it goes down. At the top it goes up.
 pub fn turned(self: Scrolled) -> Event<bool> { }
+/// Fires when the first part or row that is seen changes, with its key. Nothing when there is none. It doesn't draw the list again for
+/// each frame: it changes only when that row changes.
+pub fn first(self: Scrolled) -> Event<ScrollKey?> { }
 /// How far a bar has gone away with a scroll. `y` is that number, for a look such as `move_y: away.y`.
 pub type Slip { y: Moving, number: int }
 /// Lets a bar go away while the user reads on, and brings it back with the finger: `let away = slip(74)`. Each upright `scroll` and `list` in the

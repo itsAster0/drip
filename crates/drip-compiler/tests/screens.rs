@@ -6976,6 +6976,84 @@ fn scroll_show_private_key_and_type_checks() {
     assert!(phone.said.0.iter().any(|out| matches!(out, Out::Log { text } if text.contains("private key") && !text.contains("top-secret-42"))));
 }
 
+/// `on where.first` gives the key of the first row that is seen, only when that row changes.
+#[test]
+fn the_first_visible_row_of_a_list_keys_its_scroll() {
+    let mut phone = Phone::new(
+        r#"
+        type Slot { key id: text, title: text }
+
+        fn slots() -> [Slot] {
+          var all: [Slot] = []
+          for i in 0..40 { all.push(Slot { id: "s{i}", title: "Row {i}" }) }
+          return all
+        }
+        state all_slots = slots()
+        screen Home() {
+          state first = ""
+          state calls = 0
+          let where = scrolled()
+          on where.first { key =>
+            calls += 1
+            if let one = key {
+              first = if one.is_text { one.text } else { "{one.number}" }
+            } else {
+              first = ""
+            }
+          }
+          column(width: .fill, height: .fill) {
+            button("Jump") { where.show("s20", at: .Start) }
+            button("Top") { where.show("s0", at: .Start) }
+            text("first {first} calls {calls}")
+            list(all_slots, height: 300, scroll: where) { slot => box(height: 90) { text(slot.title) } }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(phone.has("first s0 calls 1"), "{}", phone.window.screen);
+    // A small scroll that stays in the first row changes no key.
+    for to in [10, 20, 30] {
+        phone.scroll(to);
+        assert!(phone.has("first s0 calls 1"), "to {to}\n{}", phone.window.screen);
+    }
+    // Once the row changes, it tells once.
+    phone.scroll(100);
+    assert!(phone.has("first s1 calls 2"), "{}", phone.window.screen);
+    phone.press("Jump", "");
+    assert!(phone.has("first s20 calls 3"), "{}", phone.window.screen);
+    phone.press("Top", "");
+    assert!(phone.has("first s0 calls 4"), "{}", phone.window.screen);
+}
+
+#[test]
+fn the_first_visible_part_of_a_scroll_gives_its_int_key() {
+    let mut phone = Phone::new(
+        r#"
+        screen Home() {
+          state first = 0
+          state calls = 0
+          let where = scrolled()
+          on where.first { key =>
+            calls += 1
+            if let one = key { first = one.number }
+          }
+          column(width: .fill, height: .fill) {
+            button("Jump") { where.show(2) }
+            text("first {first} calls {calls}")
+            scroll(height: 100, scroll: where) {
+              for i in 0..6 { box(height: 90, mark: i) { text("Row {i}") } }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(phone.has("first 0 calls 1"), "{}", phone.window.screen);
+    phone.press("Jump", "");
+    assert!(phone.has("first 2 calls 2"), "{}", phone.window.screen);
+}
+
 #[test]
 fn scroll_show_clears_list_seek_on_begin_again_and_resize() {
     let mut phone = Phone::new(
