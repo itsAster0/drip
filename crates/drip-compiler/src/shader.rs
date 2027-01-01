@@ -74,6 +74,7 @@ struct Helpers {
     atan2: bool,
     sin: bool,
     cos: bool,
+    ln: bool,
     rgba: bool,
     blend: bool,
     walpha: bool,
@@ -91,6 +92,7 @@ enum Builtin {
     Sin,
     Cos,
     Sqrt,
+    Ln,
     Clamp,
     Mix,
     Smoothstep,
@@ -109,7 +111,7 @@ enum Builtin {
 impl Builtin {
     fn steps(self) -> usize {
         match self {
-            Builtin::Sqrt | Builtin::Sin | Builtin::Cos | Builtin::Atan2 => 4,
+            Builtin::Sqrt | Builtin::Sin | Builtin::Cos | Builtin::Ln | Builtin::Atan2 => 4,
             Builtin::Smoothstep | Builtin::Blend => 2,
             _ => 1,
         }
@@ -221,6 +223,7 @@ impl<'a> Translator<'a> {
             "sin" => Builtin::Sin,
             "cos" => Builtin::Cos,
             "sqrt" => Builtin::Sqrt,
+            "ln" => Builtin::Ln,
             "clamp" => Builtin::Clamp,
             "mix" => Builtin::Mix,
             "smoothstep" => Builtin::Smoothstep,
@@ -459,6 +462,9 @@ impl<'a> Translator<'a> {
         }
         if h.sqrt {
             out.push_str("float _sqrt(float x) { return (x > 0.0) ? sqrt(x) : 0.0; }\n");
+        }
+        if h.ln {
+            out.push_str("float _ln(float x) { return (x > 0.0) ? log(x) : 0.0; }\n");
         }
         if h.clamp {
             out.push_str("float _clamp(float x, float lo, float hi) { float a = min(lo, hi); float b = max(lo, hi); return (x == x) ? clamp(x, a, b) : a; }\n");
@@ -1548,6 +1554,10 @@ impl<'a> FnCtx<'a, '_> {
             Builtin::Sqrt => {
                 self.tr.helpers.sqrt = true;
                 format!("_sqrt({})", args[0])
+            }
+            Builtin::Ln => {
+                self.tr.helpers.ln = true;
+                format!("_ln({})", args[0])
             }
             Builtin::Clamp => {
                 self.tr.helpers.clamp = true;

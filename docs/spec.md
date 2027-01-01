@@ -142,7 +142,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `/` always gives a `num`. `div(a, b)` gives an `int`. `%` takes the sign of the right side.
 - `div` rounds down, also below zero: `div(-7, 2)` is `-4`. So `div(a, b) * b + a % b` is always `a`. `ceil(a / b)` rounds up.
 - An `int` that gets too large, or `div` by zero, is a bug.
-- `min` `max` `abs` `round` `floor` `ceil` `div` `sin` `cos` and `n.is_whole` are built in. `sin` and `cos` take radians and give the same result on every phone.
+- `min` `max` `abs` `round` `floor` `ceil` `div` `sin` `cos` `ln` and `n.is_whole` are built in. `sin` and `cos` take radians, `ln` is the natural logarithm, and they give the same result on every phone.
 - `num` follows the usual rules of IEEE 754, so `1.0 / 0` is infinity.
 - `"12.5".num()` is a `num!` and `"12".int()` an `int!`, so a text that is none, or too large a number, is an error and no bug. The `num` is the
   closest one there is. `-3e8`, `+7`, `.5` and `5.` are numbers, and nothing with a space, a `,` or a word in it is one.

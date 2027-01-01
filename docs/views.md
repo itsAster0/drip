@@ -1045,16 +1045,16 @@ view Ring() {
 - **What the function may use:** `num`, `int`, `bool`, `Rgb`, `Color`, `let`, `var`, arithmetic and comparisons, `if`/`else`, `return`,
   calls to other pure functions (no recursion), fixed-count loops (`for i in a..b` where `a` and `b` are constant integers with
   `0 <= b - a <= 64`), and pure math and colour helpers (`min`, `max`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `clamp`, `mix`,
-  `smoothstep`, `fract`, `sin`, `cos`, `atan2`, `rgba`, `rgb`, `blend`, `with_alpha`, `red`, `green`, `blue`, `alpha`). The build
+  `smoothstep`, `fract`, `sin`, `cos`, `ln`, `atan2`, `rgba`, `rgb`, `blend`, `with_alpha`, `red`, `green`, `blue`, `alpha`). The build
   refuses anything else with a direct message: lists, maps, texts, records, enums, optionals, functions-as-values, `while` or
   non-constant loops, recursion, `state`/`saved`/`source`, effects, `private` values (both inside the function and passed to
   `shader(...)`), a missing `else:`, or going over the step limit.
 - **Step counting:** at build time the compiler sums worst-case per-pixel work: `1` for each operator, binding, assignment, branch
   check, `return`, or simple helper (`min`, `max`, `abs`, `floor`, `ceil`, `round`, `clamp`, `fract`, `mix`, `rgba`, `rgb`,
-  `with_alpha`, `red`, `green`, `blue`, `alpha`); `2` for `smoothstep` and `blend`; `4` for `sqrt`, `sin`, `cos` and `atan2`;
+  `with_alpha`, `red`, `green`, `blue`, `alpha`); `2` for `smoothstep` and `blend`; `4` for `sqrt`, `sin`, `cos`, `ln` and `atan2`;
   `max(then, else)` for `if`; `(b - a) * (1 + body)` for `for i in a..b`; and `1 + callee` for each helper call. The limit is
   **512 steps per pixel**, max helper depth 8, and max 16 KB of generated AGSL per shader.
-- **Odd numbers and accuracy:** integer division and modulo guard against `0` and overflow; `clamp`, `smoothstep`, `sqrt` and `atan2`
+- **Odd numbers and accuracy:** integer division and modulo guard against `0` and overflow; `clamp`, `smoothstep`, `sqrt`, `ln` and `atan2`
   guard out-of-domain inputs; and the final RGBA channels turn `NaN` to `0`, clamp to `[0, 1]`, and premultiply alpha for AGSL.
   Because graphics chips use 32-bit or 16-bit floats, rendered pixels may differ slightly from the interpreter (up to 2/255 per channel).
 - **"Remove animations" and visibility:** with "Remove animations" on, a repeating time track holds at its first point, a one-shot

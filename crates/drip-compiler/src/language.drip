@@ -399,6 +399,45 @@ pub fn sqrt(x: num) -> num {
   return g * scale
 }
 
+/// Natural logarithm of `x`. Returns `NaN` for negative numbers and `-inf` for `0`. Pure and identical on every phone.
+pub fn ln(x: num) -> num {
+  if x == 1.0 / 0 { return x }
+  if x - x != 0 || x < 0 { return 0.0 / 0 }
+  if x == 0 { return -1.0 / 0 }
+  var v = x
+  var shift = 0
+  while v >= 4.0 { v *= 0.25  shift += 2 }
+  if v >= 2.0 { v *= 0.5  shift += 1 }
+  while v < 0.25 { v *= 4.0  shift -= 2 }
+  if v < 0.5 { v *= 2.0  shift -= 1 }
+  if v > 1.4142135623730951 { v *= 0.5  shift += 1 }
+  if v < 0.7071067811865476 { v *= 2.0  shift -= 1 }
+  let z = (v - 1.0) / (v + 1.0)
+  let s = z * z
+  let p = 1.0 + s * (
+    0.3333333333333333 + s * (
+      0.2 + s * (
+        0.14285714285714285 + s * (
+          0.1111111111111111 + s * (
+            0.09090909090909091 + s * (
+              0.07692307692307693 + s * (
+                0.06666666666666667 + s * (
+                  0.058823529411764705 + s * (
+                    0.05263157894736842 + s * (
+                      0.047619047619047616 + s * 0.043478260869565216
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  return 2.0 * z * p + shift * 0.6931471805599453
+}
+
 /// Keeps `x` between `low` and `high`.
 pub fn clamp(x: num, low: num, high: num) -> num {
   let a = min(low, high)
