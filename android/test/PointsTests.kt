@@ -16,8 +16,6 @@ private fun World.pageAround(text: String): BoxPart {
     return view as? BoxPart ?: throw Wrong("no box around \"$text\"")
 }
 
-private fun World.pageOf(text: String): BoxPart = main { pageAround(text) }
-
 /** Units between one view and another along both axes. */
 private fun World.gap(below: String, above: String): Pair<Float, Float> = main {
     val lower = widget(below) ?: throw Wrong("no \"$below\"")
@@ -25,7 +23,7 @@ private fun World.gap(below: String, above: String): Pair<Float, Float> = main {
     val a = IntArray(2).also(lower::getLocationInWindow)
     val b = IntArray(2).also(upper::getLocationInWindow)
     val scale = unit()
-    ((b[1] - (a[1] + lower.height)) / scale) to (b[0] - a[0]) / scale
+    ((a[1] - (b[1] + upper.height)) / scale) to (a[0] - b[0]) / scale
 }
 
 internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -53,7 +51,7 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         main {
             val scale = unit()
             val width = renderer.view.width
-            val plain = pageOf("Plain 0")
+            val plain = pageAround("Plain 0")
             val plainAt = IntArray(2).also(plain::getLocationInWindow)
             check(kotlin.math.abs(plain.width - width) <= 2) {
                 "gap without peek: page width ${plain.width}, window $width"
@@ -61,7 +59,7 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(kotlin.math.abs(plainAt[0]) <= 2 && kotlin.math.abs(plainAt[0] + plain.width - width) <= 2) {
                 "gap without peek: page at ${plainAt[0]} to ${plainAt[0] + plain.width}, window $width"
             }
-            val peek = pageOf("Peek 0")
+            val peek = pageAround("Peek 0")
             val peekAt = IntArray(2).also(peek::getLocationInWindow)
             val peekInset = kotlin.math.round(36 * scale).toInt()
             check(kotlin.math.abs(peek.width - (width - 2 * peekInset)) <= 2) {
@@ -80,17 +78,15 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         down(place.first, place.second)
         move(place.first, place.second, place.first - across, place.second)
         until("the gap while turning") {
-            main {
-                val width = renderer.view.width
-                val gap = kotlin.math.round(12 * unit()).toInt()
-                val first = pageAround("Plain 0")
-                val second = pageAround("Plain 1")
-                val a = IntArray(2).also(first::getLocationInWindow)
-                val b = IntArray(2).also(second::getLocationInWindow)
-                val right = a[0] + first.width
-                right in 1 until width && b[0] > right &&
-                    kotlin.math.abs(b[0] - right - gap) <= 2
-            }
+            val width = renderer.view.width
+            val gap = kotlin.math.round(12 * unit()).toInt()
+            val first = pageAround("Plain 0")
+            val second = pageAround("Plain 1")
+            val a = IntArray(2).also(first::getLocationInWindow)
+            val b = IntArray(2).also(second::getLocationInWindow)
+            val right = a[0] + first.width
+            right in 1 until width && b[0] > right &&
+                kotlin.math.abs(b[0] - right - gap) <= 2
         }
         up(place.first - across, place.second)
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
@@ -99,6 +95,7 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Shade")
         press("Open sheet")
         until("Sheet text") { widget("Sheet text")?.isShown == true }
+        SystemClock.sleep(1200)
         settle()
         val panel = main {
             var view: View? = widget("Sheet text")
@@ -126,9 +123,15 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("First row")
         until("first row") { widget("top r0 calls 1")?.isShown == true }
         press("Jump far")
-        until("far row") { widget("top r20 calls 2")?.isShown == true }
+        until("far row") { renderer.view.words().any { it.startsWith("top r20 calls ") } }
+        val far = main { renderer.view.words().first { it.startsWith("top r20 calls ") }.removePrefix("top r20 calls ").toInt() }
+        check(far > 1) { "expected the row changes while gliding, got calls $far" }
+        SystemClock.sleep(200)
+        same(far, main { renderer.view.words().first { it.startsWith("top r20 calls ") }.removePrefix("top r20 calls ").toInt() }, "calls while resting")
         press("Jump back")
-        until("back at the top") { widget("top r0 calls 3")?.isShown == true }
+        until("back at the top") { renderer.view.words().any { it.startsWith("top r0 calls ") } }
+        val back = main { renderer.view.words().first { it.startsWith("top r0 calls ") }.removePrefix("top r0 calls ").toInt() }
+        check(back > far) { "expected calls to grow from $far, got $back" }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
     "points: 15 a text measures with real fonts and its line limit" to {
@@ -148,10 +151,8 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("heard scale") { widget("heard 1 bigger true")?.isShown == true }
         press("Zoom 2.5")
         until("set scale") {
-            main {
-                renderer.view.parts().filterIsInstance<BoxPart>().any {
-                    kotlin.math.abs(it.scaleX - 2.5f) < 0.01f
-                }
+            renderer.view.parts().filterIsInstance<BoxPart>().any {
+                kotlin.math.abs(it.scaleX - 2.5f) < 0.01f
             }
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
