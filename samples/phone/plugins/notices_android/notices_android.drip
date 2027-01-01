@@ -187,11 +187,13 @@ fn ends_at(notice: notices.Notice) -> time? {
 
 /// Marks the notice as wiped by the user. With no `news` it is the one that it tells now.
 fn wipe(name: text, news: text?) {
-  told = told.map(it => if it.name == name && (news == nil || it.news == news) {
-    Told { name: it.name, news: it.news, wiped: true, until: it.until }
-  } else {
-    it
-  })
+  told = told.map(
+    it => if it.name == name && (news == nil || it.news == news) {
+      Told { name: it.name, news: it.news, wiped: true, until: it.until }
+    } else {
+      it
+    }
+  )
 }
 
 fn all_in(it: os.Value) -> [os.Value] {

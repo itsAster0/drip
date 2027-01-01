@@ -108,11 +108,13 @@ test answer Notices {
 fn take_away(name: text) { on_phone = on_phone.filter(it => it.name != name) }
 
 fn wipe(name: text) {
-  told = told.map(it => if it.name == name {
-    Told { name: it.name, news: it.news, wiped: true }
-  } else {
-    it
-  })
+  told = told.map(
+    it => if it.name == name {
+      Told { name: it.name, news: it.news, wiped: true }
+    } else {
+      it
+    }
+  )
 }
 
 /// Only for tests: presses the button with this title, as the user does. `false` when there is no such notice or button.

@@ -51,7 +51,13 @@ screen Start() {
   button("Zoe") { sign_in("23BCE0002") }
   button("Write") { written = mark_link.write(account: "23BCE0001", MarkId("a/b ü"), tab: .Best) }
   button("Notice") {
-    Notices.show(notices.Notice { name: "mark", news: "1", channel: marks, title: "A new mark", link: about_link.write(part: 7) }) else { return }
+    Notices.show(notices.Notice {
+      name: "mark",
+      news: "1",
+      channel: marks,
+      title: "A new mark",
+      link: about_link.write(part: 7)
+    }) else { return }
   }
   button("LinkButton") {
     Notices.show(notices.Notice {

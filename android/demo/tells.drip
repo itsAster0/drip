@@ -45,14 +45,40 @@ screen Home() {
       channel: lessons
       title: "Compilers"
       body: "In ten minutes"
-      buttons: [notices.Button { id: "come", title: "I'm coming" }, notices.Button { id: "a/b?c", title: "Not today" }]
+      buttons: [
+        notices.Button { id: "come", title: "I'm coming" },
+        notices.Button { id: "a/b?c", title: "Not today" }
+      ]
     })
   }
-  button("Moved") { show(notices.Notice { name: "lesson", news: "one", channel: lessons, title: "Compilers", body: "In room 12" }) }
+  button("Moved") {
+    show(notices.Notice {
+      name: "lesson",
+      news: "one",
+      channel: lessons,
+      title: "Compilers",
+      body: "In room 12"
+    })
+  }
   button("Next") { show(notices.Notice { name: "lesson", news: "two", channel: lessons, title: "Physics" }) }
-  button("Secret") { show(notices.Notice { name: "secret", news: "1", channel: messages, title: "A message", secret: "from Zoë" }) }
+  button("Secret") {
+    show(notices.Notice {
+      name: "secret",
+      news: "1",
+      channel: messages,
+      title: "A message",
+      secret: "from Zoë"
+    })
+  }
   button("Public") {
-    show(notices.Notice { name: "public", news: "1", channel: messages, title: "A message", secret: "from Zoë", on_lock_screen: true })
+    show(notices.Notice {
+      name: "public",
+      news: "1",
+      channel: messages,
+      title: "A message",
+      secret: "from Zoë",
+      on_lock_screen: true
+    })
   }
   button("Full") {
     show(notices.Notice {
