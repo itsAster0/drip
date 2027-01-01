@@ -435,7 +435,7 @@ pub enum Command {
   drip channel main.drip main --stop
   drip channel main.drip main --stop-bad on
   drip channel main.drip main --stop-bad \"5% 3x from 1000\"
-  drip channel main.drip --remind 30d")]
+  drip channel main.drip main --revert-bad on")]
     Channel(Channel),
 
     /// Lists switches, or changes a value without making a release
@@ -947,9 +947,6 @@ pub struct Channel {
     /// End a preview channel (`preview/<slug>`) now
     #[arg(long, group = "way", requires = "channel", conflicts_with_all = ROLLOUT, conflicts_with = "ttl")]
     pub end: bool,
-    /// After how long there is a warning about phones outside of a rule, such as `30d`
-    #[arg(long, value_name = "time", group = "way", conflicts_with = "channel", conflicts_with_all = ROLLOUT)]
-    pub remind: Option<String>,
     /// Don't ask
     #[arg(long)]
     pub yes: bool,

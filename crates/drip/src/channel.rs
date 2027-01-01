@@ -14,7 +14,7 @@ use drip_server::words::{
 };
 use drip_server::{
     Book as OldBook, Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment,
-    preview_slug, read_guard, read_preview_ttl, read_remind, shown_span,
+    preview_slug, read_guard, read_preview_ttl,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -56,9 +56,6 @@ fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book, Kept
 }
 
 fn channel(asked: &cli::Channel) -> Result<Answer> {
-    if asked.remind.is_some() {
-        return old_flags(asked);
-    }
     let (server, book, kept) = connected(&asked.app.file, asked.sign.sign_cmd.clone())?;
     let state = &book.state;
     if asked.stop_bad.is_some() || asked.revert_bad.is_some() {
@@ -333,52 +330,6 @@ fn stop_bad_flags(
     })
 }
 
-/// The old server's part of `drip channel`: the flags that stay there until their parts are built.
-fn old_flags(asked: &cli::Channel) -> Result<Answer> {
-    let project = &folder_of(&asked.app.file);
-    let kept = Kept::read(&project.join("release"))?;
-    let (server, book) = online_old_with(project, &kept, asked.sign.sign_cmd.clone())?
-        .ok_or_else(|| {
-            one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
-        })?;
-    let state = &book.state;
-    let now_s = now();
-    let (zone, _) = LocalZone::system_or_utc();
-    let change = if let Some(remind) = &asked.remind {
-        Change::Remind(read_remind(remind).map_err(one)?)
-    } else if let Some(when) = &asked.stop_bad {
-        let name = asked.channel.as_deref().unwrap_or("");
-        Change::Guard(name.to_string(), read_guard(when).map_err(one)?)
-    } else {
-        let name = asked.channel.as_deref().unwrap_or("");
-        Change::RevertBad(name.to_string(), asked.revert_bad.as_deref() == Some("on"))
-    };
-    let name = asked.channel.as_deref().unwrap_or("");
-    let mut then = state.clone();
-    then.apply(&change, now_s).map_err(one)?;
-    paint::out(will_in(state, &then, name, &change, Some(&zone)).trim_end());
-    if !asked.yes {
-        ask("Do it?")?;
-    }
-    let late = server.change_old(book.count(), &change)?;
-    let command = match &change {
-        Change::Remind(_) => "remind",
-        Change::Guard(..) => "stop-bad",
-        Change::RevertBad(..) => "revert-bad",
-        _ => "change",
-    };
-    let json = good(&[
-        ("changed", "true".into()),
-        ("channel", text(name)),
-        ("command", text(command)),
-        ("notice", text(&late)),
-    ]);
-    Ok(Answer {
-        text: format!("{late}Done\n"),
-        json,
-    })
-}
-
 fn change_command(change: &Change) -> &'static str {
     match change {
         Change::Channel(_) => "create",
@@ -634,13 +585,8 @@ fn shown(
     }
     let releases = state.slips.len();
     let end = if releases == 1 { "" } else { "s" };
-    let remind = match state.remind {
-        Some(drip_server::DEFAULT_REMIND) => String::new(),
-        Some(secs) => format!("\nPhones outside a rule warn after {}", shown_span(secs)),
-        None => "\nPhones outside a rule never warn".into(),
-    };
     out += &format!(
-        "{}{remind}\n{releases} release{end}, {} of modules\nThe last changes:\n",
+        "{}\n{releases} release{end}, {} of modules\nThe last changes:\n",
         new_ones(state),
         room(state.room)
     );

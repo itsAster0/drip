@@ -280,7 +280,7 @@ allowing only the number, date and data to change. A refresh takes no extra plac
 
 Commands that use the new core server (`drip release --send`, `rollback --send`, `preview`, `sync` and `channel`) use its seven operations under `/v1` (`docs/server-core.md`)
 and need the login for reading as well as for writing. A server built on the core may give each login its own rights; a refused command says which right is missing.
-`drip counts`, `drip switch` and the flags `--remind`, `--stop-bad` and `--revert-bad` stay on the old `/api/` server for now. Signing keys and passphrases stay off the server.
+`drip switch` stays on the old `/api/` server for now. Signing keys and passphrases stay off the server.
 The commands that moved (`release --send`, `rollback --send`, `preview`, `sync` and `channel`) also take `--json` for one JSON object on standard output,
 with everything else on standard error and no question. A change then needs `--yes`.
 
@@ -337,7 +337,6 @@ Beside a share, a channel's release can have a **rule** (`--for`), a **moment to
 | `.. main --for all` / `.. main --steps any` | Removes the rule or the hour window from the release on its way |
 | `.. main --cancel` | Takes back a release or plan that is waiting for `--at`, before it begins |
 | `.. beta --new --share "10, 100 after 1d" --for "android 12.." --steps "mon-fri 9-17"` | Sets what new releases get at first (channel, share, rule and step hours) |
-| `.. --remind 30d` (or `off`) | Sets when `drip channel` and the dashboard warn that phones outside a rule have had nothing new |
 | `drip release app.drip AndroidManifest.xml --send --share 10 --for ".." --at ".." --steps ".."` | Sends a new release with those in one step, instead of the app's defaults |
 
 On a server built on the core, plans by time (`--at`), their starts and the steps of a plan wait until something runs `Advance` there. The core cannot know whether
@@ -365,7 +364,7 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
 - **A repair (`drip rollback`)** always goes to 100% of all phones of every affected channel at once, with no rule, no `--at` and no `--steps`, and clears any active `.next` or waiting release there. `drip rollback` refuses `--share`, `--for`, `--at` and `--steps`.
 - **`drip sync`** fetches every release of the server as before, whether it is for all phones, behind a rule or waiting for `--at`, because rules and times belong to channels and not to releases.
 - **Words on both pages**: `drip channel` and the dashboard use the same functions, such as ``all phones of `main` with Android 12 or later`` and ``10% of the phones of `main` with Android 12 or later, language hi or en, maker acme``.
-- **Nobody forgotten**: each channel tracks when a ruled release first left phones outside the rule behind on `.list`. Replacing one ruled release with another doesn't reset that timer; only an unrestricted release or stopping the ruled release does. Once that passes the reminder threshold (`30d` at first, configurable from `1d` to `365d` or `off`), both `drip channel` and the dashboard warn with the channel, the days and the release those phones are still on.
+- **Nobody forgotten**: each channel tracks when a ruled release first left phones outside the rule behind on `.list`. Replacing one ruled release with another doesn't reset that timer; only an unrestricted release or stopping the ruled release does. Once that passes 30 days, both `drip channel` and the dashboard warn with the channel, the days and the release those phones are still on. There is no setting for that time.
 
 **When: `--at` and `--steps`.**
 
@@ -497,7 +496,6 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 | Change the share, rule or hours | `10`, or `10, 50 after 6h, 100 after 1d`, plus optional rule, start time and step hours | `main --share ".." --for ".." --steps ".."` |
 | Give it another release | One that is newer than what all phones of the channel have, with optional share, rule, time and hours | `main 42.7 --share ".." --for ".." --at ".."` |
 | Let them go somewhere else | The channel, share, rule and step hours of new releases | `beta --new --share ".." --for ".." --steps ".."` |
-| Remind about phones outside a rule | After how many days to warn (`30d` or `off`) | `--remind 30d` |
 | Make a new channel | It begins with what `main` has | `beta --add` |
 
 Each one leads to a page that says what will happen, and to how many of 100 phones. Only its "Yes, do it" changes something. When somebody else changed the app meanwhile,
@@ -595,7 +593,6 @@ For an app, with `drip channel`:
 | Where new releases go, and to which share | All phones of `main`, at once |
 | Default rule (`--for`) for new releases | None (all phones) |
 | Default step hours (`--steps`) for new releases | None (any hour) |
-| Reminder for phones outside a rule (`--remind`) | `30d` (`1d` to `365d`, or `off`) |
 
 For a developer:
 

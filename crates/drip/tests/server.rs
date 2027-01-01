@@ -2579,13 +2579,16 @@ fn the_server_takes_back_a_release_that_was_sent_with_a_way_back() {
 }
 
 #[test]
-fn the_flags_that_stay_on_the_old_server_work_there() {
-    let place = OldPlace::new("old-flags");
+fn remind_is_gone_from_the_command_line() {
+    let place = Place::new("no-remind");
     let ann = place.with_login("Ann");
-    ann.good("release app.drip AndroidManifest.xml --yes");
-    place.start(&ann);
-    let (ok, text) = ann.drip(&["channel", "app.drip", "--remind", "14d", "--yes"]);
-    assert!(ok && text.ends_with("Done\n"), "{text}");
+    ann.good(SEND);
+    let text = ann.bad("channel app.drip --remind 14d --yes");
+    assert!(
+        text.contains("unexpected argument") || text.contains("Usage: drip"),
+        "{text}"
+    );
+    assert!(!text.contains("Done"), "{text}");
 }
 
 #[test]

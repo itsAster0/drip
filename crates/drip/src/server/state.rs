@@ -153,7 +153,7 @@ impl Book {
             new_rule: Rule::read(j.string("new_rule")?).ok()?,
             new_hours: j.maybe("new_hours", hours)?,
             switches: Default::default(),
-            remind: Some(drip_server::DEFAULT_REMIND),
+            remind: Some(30 * 86_400),
             slips: BTreeMap::new(),
             air: BTreeMap::new(),
             ways_back: BTreeMap::new(),
