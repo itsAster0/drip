@@ -1,0 +1,276 @@
+use super::*;
+use crate::bucket::{AWAY, Bucket};
+use crate::s3::{Act, Fake, SECRET, bucket};
+use drip_server_core::{Core, Folder, Store};
+use std::{
+    io,
+    net::TcpListener,
+    path::PathBuf,
+    sync::{Arc, Mutex, atomic::Ordering},
+};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new(name: &str) -> Self {
+        let home = std::env::temp_dir().join(format!("sample-{name}-{}", random().unwrap()));
+        std::fs::create_dir(&home).unwrap();
+        Self(home)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The settings of a server with a new bucket.
+fn settings(fake: &Fake, temp: &Temp, name: &str) -> Settings {
+    let home = temp.0.join(name);
+    let lines = bucket(fake, &home, name);
+    std::fs::write(
+        home.join("settings"),
+        lines + "listen 127.0.0.1:0\ncall 5s\n",
+    )
+    .unwrap();
+    Settings::read(&home).unwrap()
+}
+
+fn store(settings: &Settings) -> Bucket {
+    Bucket::new(settings.bucket.as_ref().unwrap(), settings).unwrap()
+}
+
+#[test]
+fn a_bucket_does_what_a_folder_does() {
+    let (temp, fake) = (Temp::new("like-a-folder"), Fake::new());
+    let folder = Folder::new(&temp.0.join("folder")).unwrap();
+    let bucket = store(&settings(&fake, &temp, "like"));
+    let both: [&dyn Store; 2] = [&folder, &bucket];
+    let [a, b] = both.map(|store| {
+        let mut said = vec![];
+        let long: Vec<u8> = (0..700_000u32).flat_map(u32::to_le_bytes).collect();
+        said.push(format!("{:?}", store.list("a")));
+        said.push(format!("{:?}", store.read("a/b/c", 4 << 20)));
+        said.push(format!("{:?}", store.create("a/b/c", b"one")));
+        said.push(format!("{:?}", store.create("a/b/c", b"two")));
+        said.push(format!("{:?}", store.read("a/b/c", 4 << 20)));
+        store.replace("a/b/c", &long).unwrap();
+        store.replace("a/none", b"").unwrap();
+        assert!(store.read("a/b/c", 4 << 20).unwrap().unwrap() == long);
+        for at in 0..12 {
+            store
+                .replace(&format!("a/x{at}"), &[at, b'\n', 0, 255])
+                .unwrap();
+        }
+        assert_eq!(
+            store.read("a/b/c", 4).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            store
+                .read_all(&["a/b/c".into(), "a/x1".into()], 4)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        store.replace("ab/c", b"elsewhere").unwrap();
+        let names = ["a/x3", "a/x99", "a/none", "a/b", "a/x0"].map(String::from);
+        said.push(format!("{:?}", store.list("a")));
+        said.push(format!("{:?}", store.list("a/b")));
+        said.push(format!("{:?}", store.read_all(&names[..3], 4 << 20)));
+        said.push(format!("{:?}", store.read_all(&[], 4 << 20)));
+        store.remove("a/b/c").unwrap();
+        store.remove("a/b/c").unwrap();
+        said.push(format!("{:?}", store.read("a/b/c", 4 << 20)));
+        for bad in ["../a", "", "a//b", "a?b", "a%2fb", "a\nurl = \"b\""] {
+            assert!(store.read(bad, 4 << 20).is_err() && store.create(bad, b"").is_err());
+            assert!(
+                store.read_all(&["a".into(), bad.into()], 100).is_err(),
+                "{bad}"
+            );
+        }
+        said
+    });
+    assert_eq!(a, b);
+}
+
+/// The promise is tried at each start.
+#[test]
+fn a_bucket_without_the_promise_is_refused() {
+    let (temp, fake) = (Temp::new("careless-bucket"), Fake::new());
+    let settings = settings(&fake, &temp, "careless");
+    fake.careless.store(true, Ordering::SeqCst);
+    assert!(Core::open(settings.storage().unwrap()).is_err());
+}
+
+/// What each call does when a request is lost, when only its answer is lost, and when the bucket says that it can't.
+#[test]
+fn a_second_try_only_where_it_does_no_harm() {
+    let (temp, fake) = (Temp::new("retries"), Fake::new());
+    let settings = settings(&fake, &temp, "retries");
+    let store = store(&settings);
+    let mut count = 0;
+    // Which acts come first, and whether the call works out then, and what is there in the end.
+    let mut one = |acts: &[Act], call: &dyn Fn(&str) -> io::Result<bool>| {
+        count += 1;
+        let path = format!("try/{count}");
+        let begin = fake.count.load(Ordering::SeqCst);
+        let acts = acts.to_vec();
+        *fake.plan.lock().unwrap() =
+            Box::new(move |at, _| acts.get(at - begin).copied().unwrap_or(Act::Good));
+        let said = call(&path);
+        let asked = fake.count.load(Ordering::SeqCst) - begin;
+        *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
+        (
+            said.map_err(|it| it.kind()),
+            asked,
+            store.read(&path, 4 << 20).unwrap().is_some(),
+        )
+    };
+    let create = |path: &str| store.create(path, b"new");
+    let replace = |path: &str| store.replace(path, b"new").map(|()| true);
+    let read = |path: &str| store.read(path, 4 << 20).map(|it| it.is_some());
+    let (away, slow) = (Err(AWAY), Act::Says(503, "SlowDown"));
+    // Nobody can know whether these are done, so they aren't asked for twice.
+    assert_eq!(one(&[Act::Lost], &create), (away, 1, false));
+    assert_eq!(one(&[Act::Unheard], &create), (away, 1, true));
+    let broken = Act::Says(500, "InternalError");
+    assert_eq!(one(&[broken], &create), (away, 1, false));
+    assert_eq!(one(&[Act::Says(503, "x")], &create), (away, 1, false));
+    // With these the bucket says that it did nothing.
+    for act in [
+        slow,
+        Act::Says(409, "ConditionalRequestConflict"),
+        Act::Says(429, "x"),
+    ] {
+        assert_eq!(one(&[act], &create), (Ok(true), 2, true));
+        assert_eq!(one(&[act, act], &create), (away, 2, false));
+    }
+    for act in [Act::Lost, Act::Unheard, slow, broken] {
+        assert_eq!(one(&[act], &replace), (Ok(true), 2, true));
+        assert_eq!(one(&[act], &read), (Ok(false), 2, false));
+        assert_eq!(one(&[act, act, act], &read), (away, 2, false));
+    }
+    let denied = Act::Says(403, "AccessDenied");
+    assert_eq!(
+        one(&[denied], &replace),
+        (Err(io::ErrorKind::PermissionDenied), 1, false)
+    );
+    // One of many that is lost is asked for alone.
+    store.replace("many/a", b"a").unwrap();
+    let many = |_: &str| {
+        let paths = ["many/a", "many/b", "many/a", "many/a"].map(String::from);
+        let all = store.read_all(&paths, 4 << 20)?;
+        Ok(all
+            .iter()
+            .map(Option::is_some)
+            .eq([true, false, true, true]))
+    };
+    for act in [Act::Lost, slow] {
+        assert_eq!(one(&[Act::Good, act], &many), (Ok(true), 5, false));
+    }
+    // A name that leads to no bucket isn't an empty store.
+    let wrong = format!("{}-other", settings.bucket.as_ref().unwrap());
+    let other = Bucket::new(&wrong, &settings).unwrap();
+    let why = other.read("a", 4 << 20).unwrap_err().to_string();
+    assert!(why.ends_with("404 NoSuchBucket"), "{why}");
+    // Nobody listens there any more, so surely nothing was sent.
+    let gone = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let gone = Bucket::new(&format!("http://{gone}/a"), &settings).unwrap();
+    let why = gone.create("a", b"").unwrap_err();
+    assert_eq!(why.kind(), AWAY);
+    assert!(
+        why.to_string().contains("doesn't answer: curl: (7)"),
+        "{why}"
+    );
+}
+
+/// Neither in an argument that others can see, nor in what the program says.
+#[test]
+fn nobody_sees_the_secret() {
+    let (temp, fake) = (Temp::new("secret"), Fake::new());
+    let settings = settings(&fake, &temp, "secret");
+    let store = store(&settings);
+    let seen = Arc::new(Mutex::new(String::new()));
+    let sees = seen.clone();
+    *fake.plan.lock().unwrap() = Box::new(move |_, _| {
+        let all = std::process::Command::new("ps")
+            .args(["-axww", "-o", "args"])
+            .output();
+        *sees.lock().unwrap() += &String::from_utf8_lossy(&all.unwrap().stdout);
+        Act::Says(403, "SignatureDoesNotMatch")
+    });
+    let mut said = vec![
+        store.read("a", 4 << 20).unwrap_err().to_string(),
+        store.create("a", b"").unwrap_err().to_string(),
+        store
+            .read_all(&["a".into(), "b".into()], 100)
+            .unwrap_err()
+            .to_string(),
+        store.list("a").unwrap_err().to_string(),
+        Core::open(settings.storage().unwrap())
+            .err()
+            .unwrap()
+            .to_string(),
+        format!("{settings:?}"),
+    ];
+    let key = settings.home.join("bucket.key");
+    for text in [
+        SECRET.to_string(),
+        format!("a b:{SECRET}"),
+        format!("a:{SECRET}\"\nurl = \"x\""),
+    ] {
+        std::fs::write(&key, text).unwrap();
+        said.push(settings.storage().err().unwrap());
+    }
+    std::fs::write(&key, format!("a:{SECRET}")).unwrap();
+    assert!(settings.storage().is_ok());
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o640);
+    std::fs::set_permissions(&key, mode).unwrap();
+    said.push(settings.storage().err().unwrap());
+    assert!(
+        said.last()
+            .unwrap()
+            .contains("others on this computer can read it\n  Fix: ")
+    );
+    let seen = seen.lock().unwrap();
+    assert!(seen.contains("curl -q --config -"));
+    for it in said.iter().chain([&*seen]) {
+        assert!(!it.contains(SECRET));
+    }
+}
+
+#[test]
+fn one_change_wins_and_a_damaged_last_value_stops_writers(){
+    let temp=Temp::new("changes");
+    let fake=Fake::new();
+    for settings in [Settings::new(&temp.0),settings(&fake,&temp,"values")]{
+        let setups=[Setup::new(settings.clone()).unwrap(),Setup::new(settings.clone()).unwrap()];
+        assert!(setups[0].own("../apps").is_err());
+        let own=setups[0].own("limits").unwrap();
+        assert!(own.create("../logins",b"x").is_err());
+        let logs=setups.each_ref().map(|setup|setup.own("limits").unwrap().values("in.example","main").unwrap());
+        assert_eq!(logs[0].latest().unwrap(),None);
+        let barrier=std::sync::Barrier::new(2);
+        let results=std::thread::scope(|scope|{
+            let both=logs.each_ref().map(|log|scope.spawn(||{barrier.wait();log.change(0,"Ann","trial","one\ntwo")}));
+            both.map(|it|it.join().unwrap())
+        });
+        assert_eq!(results.iter().filter(|it|it.is_ok()).count(),1);
+        let first=logs[1].latest().unwrap().unwrap();
+        assert_eq!(first.text,"one\ntwo");
+        assert_eq!(first.who,"Ann");
+        assert_eq!(first.reason,"trial");
+        assert!(first.when>0);
+        assert_eq!(logs[1].change(0,"Ann","stale","x").unwrap_err().kind(),io::ErrorKind::AlreadyExists);
+        let second=logs[0].change(first.seen,"Ben","test","second").unwrap();
+        own.replace("values/in.example/main/latest",b"1").unwrap();
+        assert_eq!(logs[1].latest().unwrap().unwrap(),second);
+        own.replace("values/in.example/main/2",b"cut").unwrap();
+        assert!(logs[0].latest().is_err());
+        assert!(logs[1].change(2,"Ann","guess","x").is_err());
+        assert_eq!(own.values("in.example","beta").unwrap().latest().unwrap(),None);
+    }
+}

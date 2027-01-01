@@ -97,10 +97,12 @@ pub use events::{Event, Kind, Page};
 pub use hooks::{Actor, Failed, Request, Response};
 pub use keeper::{Part, Trouble};
 pub use look::{Channels, Look};
-pub use prune::Candidate;
+pub use pack::gunzip;
+pub use prune::{Candidate, inspect};
 pub use prune::{PruneDone, PruneOptions, PrunePlan};
 pub use server::{Builder, Running};
 pub use state::{Channel, Going, MAIN, Rollout, Shares, State, Step, Waiting, is_app};
+pub use state::{shown_span, span};
 pub use store::{Dated, Folder, Meta, Store, is_plain, try_out};
 pub use time::Hours;
 
@@ -119,10 +121,18 @@ pub struct Core {
 impl Core {
     /// Checks exclusive creation, verifies histories and repairs files for phones.
     pub fn open(store: Box<dyn Store>) -> Result<Self, Trouble> {
+        Self::open_with_clock(store, clock)
+    }
+
+    /// Opens with a supplied Unix clock for plan, release and preview times.
+    pub fn open_with_clock(
+        store: Box<dyn Store>,
+        now: impl Fn() -> u64 + Send + Sync + 'static,
+    ) -> Result<Self, Trouble> {
         try_out(&*store)?;
         let keeper = keeper::Keeper {
             store,
-            now: Box::new(clock),
+            now: Box::new(now),
             seen: Default::default(),
         };
         keeper.begin()?;

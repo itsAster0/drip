@@ -98,3 +98,7 @@ get two seconds (five for routes). Late replies are discarded. A place stays tak
 still commit. The server wraps the process panic handler to silence panics inside hooks. Use only
 trusted code and storage in the process. The [example](../crates/drip-server-core/src/lib.rs)
 runs all four hooks. The existing server still runs independently.
+
+For a read-only check use `inspect(store, app)`, `State::live_papers` and `gunzip`.
+`Builder::new` accepts an `Arc<Core>` so a trusted route can borrow a separate, scoped context.
+`Core::open_with_clock` lets tests set Unix time. `span` and `shown_span` read and print durations.
