@@ -93,7 +93,7 @@ pub(crate) fn read_limit(path: &str) -> Option<usize> {
         Some(drip_engine::release::MAX_FILE as usize)
     } else if path.starts_with("counts/") {
         Some(crate::counts::FILE_LIMIT)
-    } else if path.ends_with("/switches") {
+    } else if path.strip_prefix("ext/switches/").is_some_and(crate::is_app) {
         Some(crate::switches::LIMIT)
     } else {
         None

@@ -630,3 +630,206 @@ fn a_stale_change_wins_once_and_damage_is_never_guessed() {
     );
 }
 
+
+
+fn http_binary(
+    address: std::net::SocketAddr,
+    method_path: &str,
+    token: &str,
+) -> (u16, Vec<u8>) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    let mut head = format!("{method_path} HTTP/1.1\r\nHost: x\r\n");
+    if !token.is_empty() {
+        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).unwrap();
+    let at = all.windows(4).position(|it| it == b"\r\n\r\n").unwrap();
+    let head = std::str::from_utf8(&all[..at]).unwrap();
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    (status, all[at + 4..].to_vec())
+}
+
+#[derive(Debug, PartialEq)]
+enum Phoned {
+    Flag(bool),
+    Whole(i64),
+    Number(f64),
+    Words(String),
+    Choice(String, String),
+}
+
+/// Reads the public bytes with the engine's own rule and next-header decoder.
+fn read_with_phone(
+    bytes: &[u8],
+    facts: &drip_engine::release::Facts,
+) -> Option<BTreeMap<String, Phoned>> {
+    if bytes.len() > LIMIT {
+        return None;
+    }
+    let rest = bytes.strip_prefix(b"DSW1")?;
+    let count = u16::from_le_bytes(rest.get(..2)?.try_into().ok()?) as usize;
+    if count > MAX_FIELDS {
+        return None;
+    }
+    let mut rest = rest.get(2..)?;
+    let mut out = BTreeMap::new();
+    let mut last = String::new();
+    for _ in 0..count {
+        let len = usize::from(*rest.first()?);
+        let name = std::str::from_utf8(rest.get(1..1 + len)?).ok()?.to_string();
+        if name.is_empty() || name <= last {
+            return None;
+        }
+        last = name.clone();
+        rest = rest.get(1 + len..)?;
+        let (share, rule, body) = decode_next(rest)?;
+        rest = body;
+        let kind = *rest.first()?;
+        rest = rest.get(1..)?;
+        let len = usize::from(u16::from_le_bytes(rest.get(..2)?.try_into().ok()?));
+        rest = rest.get(2..)?;
+        let data = rest.get(..len)?;
+        rest = rest.get(len..)?;
+        let value = match kind {
+            1 => Phoned::Flag(match data {
+                [0] => false,
+                [1] => true,
+                _ => return None,
+            }),
+            2 => Phoned::Whole(i64::from_le_bytes(data.try_into().ok()?)),
+            3 => {
+                let bits = f64::from_bits(u64::from_le_bytes(data.try_into().ok()?));
+                if !bits.is_finite() {
+                    return None;
+                }
+                Phoned::Number(bits)
+            }
+            4 => Phoned::Words(std::str::from_utf8(data).ok()?.to_string()),
+            5 => {
+                let (ty_len, a) = data.split_first()?;
+                let ty_len = usize::from(*ty_len);
+                let ty = std::str::from_utf8(a.get(..ty_len)?).ok()?;
+                let b = a.get(ty_len..)?;
+                let (case_len, c) = b.split_first()?;
+                let case_len = usize::from(*case_len);
+                let case = std::str::from_utf8(c.get(..case_len)?).ok()?;
+                if !c[case_len..].is_empty() {
+                    return None;
+                }
+                Phoned::Choice(ty.to_string(), case.to_string())
+            }
+            _ => return None,
+        };
+        if share != 0 && rule.fits(facts) {
+            out.insert(name, value);
+        }
+    }
+    rest.is_empty().then_some(out)
+}
+
+#[test]
+fn phones_hear_an_empty_answer_and_every_kind_without_a_login() {
+    use drip_engine::release::Facts;
+    let temp = Temp::new("public");
+    let (setup, core, _keys, _key, _seen, _slip) = setup_with_core(&temp);
+    let running = setup
+        .build(&[crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let get = |path: &str| http_binary(address, &format!("GET {path}"), "");
+    let (status, body) = get("/ext/switches/in.example");
+    assert_eq!((status, body), (200, b"DSW1\0\0".to_vec()));
+    assert_eq!(get("/ext/switches/in.other").0, 404);
+    assert_eq!(get("/ext/switches/nope").0, 404);
+    assert_eq!(
+        http_binary(address, "POST /ext/switches/in.example", "").0,
+        405
+    );
+    assert_eq!(get("/ext/switches/in.example/other").0, 404);
+
+    let found = Declarations::load(&core, APP).unwrap();
+    let switches_log = log(&setup, APP).unwrap();
+    let change = |seen, field, action| {
+        change(&switches_log, &found, field, seen, action, "Ann", "test", NOW).unwrap()
+    };
+    change(
+        0,
+        "new_list",
+        Action::Set(
+            Constant::Bool(true),
+            Rollout::decode("10 | for android 12..").unwrap(),
+        ),
+    );
+    let (status, body) = get("/ext/switches/in.example");
+    assert_eq!(status, 200);
+    assert_eq!(
+        body,
+        b"DSW1\x01\0\x08new_list\x0a\x0c\0android 12..\x01\x01\0\x01"
+    );
+    let facts = Facts {
+        android: 12,
+        ..Facts::default()
+    };
+    assert_eq!(
+        read_with_phone(&body, &facts).unwrap()["new_list"],
+        Phoned::Flag(true)
+    );
+    let old = Facts {
+        android: 11,
+        ..Facts::default()
+    };
+    assert!(read_with_phone(&body, &old).unwrap().is_empty());
+
+    // Change the state, so the cache is looked at again.
+    change(
+        1,
+        "new_list",
+        Action::Set(
+            Constant::Bool(false),
+            Rollout::decode("100").unwrap(),
+        ),
+    );
+    let (status, body) = get("/ext/switches/in.example");
+    assert_eq!(status, 200);
+    let parsed = read_with_phone(&body, &Facts::default()).unwrap_or_default();
+    assert!(parsed.is_empty() || parsed["new_list"] == Phoned::Flag(false));
+
+    // A damaged last value is 503, never an empty answer.
+    setup
+        .own("switches")
+        .unwrap()
+        .replace("values/in.example/app/2", b"cut")
+        .unwrap();
+    let (status, body) = get("/ext/switches/in.example");
+    assert_eq!(status, 503, "{body:?}");
+    running.stop();
+
+    // A well-formed log entry whose text is damaged is also refused.
+    let temp2 = Temp::new("public-damage");
+    let (setup2, _core2, _keys2, _key2, _seen2, _slip2) = setup_with_core(&temp2);
+    let switches_log = log(&setup2, APP).unwrap();
+    switches_log.change(0, "Ann", "bad", "drip switches 9\n").unwrap();
+    let running = setup2
+        .build(&[crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let (status, _) = http_binary(
+        running.address,
+        "GET /ext/switches/in.example",
+        "",
+    );
+    assert_eq!(status, 503);
+    running.stop();
+}

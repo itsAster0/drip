@@ -31,6 +31,8 @@ serve(&[logins, previews, plans])
   The core ends preview channels and answers `410 Gone` for their lists.
 - `plans` runs a clock job that advances due waits, starts and steps of plans,
   within the plan's hours.
+- `switches` serves the complete switch file at `/ext/switches/<app>` without
+  a login, from the one stored value of each app and the newest release lists.
 
 ## Leave one out, or add one
 
