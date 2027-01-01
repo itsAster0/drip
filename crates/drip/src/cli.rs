@@ -770,6 +770,9 @@ pub struct Counts {
     pub app: App,
     #[command(flatten)]
     pub sign: SignCmd,
+    /// One object, for other programs
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]

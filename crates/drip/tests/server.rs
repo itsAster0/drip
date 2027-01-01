@@ -99,6 +99,24 @@ impl Place {
         Self::custom(name, token, actor, true)
     }
 
+    fn sample(name: &str, parts: &[drip_server_sample::Part<'_>]) -> Self {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
+        let _ = std::fs::remove_dir_all(&folder);
+        let home = folder.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut settings = drip_server_sample::Settings::new(&home);
+        settings.listen = "127.0.0.1:0".parse().unwrap();
+        let logins = drip_server_sample::Logins::open(&home).unwrap();
+        let login = logins.add("owner").unwrap();
+        let setup = drip_server_sample::Setup::new(settings).unwrap();
+        let running = setup.build(parts).unwrap().start("127.0.0.1:0").unwrap();
+        Place {
+            folder,
+            running,
+            login,
+        }
+    }
+
     fn custom(name: &str, token: &str, actor: Actor, preview_page: bool) -> Self {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
         let _ = std::fs::remove_dir_all(&folder);
@@ -1074,18 +1092,105 @@ fn rules_on_channel_and_release_send() {
     assert!(ok && text.contains("also takes back release 7"), "{text}");
 }
 
+fn post_counts(place: &Place, body: &str) -> u16 {
+    use std::io::{Read, Write};
+    let address = place.address();
+    let address = address.strip_prefix("http://").unwrap();
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "POST /ext/counts/{APP} HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
 #[test]
-fn counts_uses_the_app_key_or_a_login() {
-    let place = OldPlace::new("counts");
+fn counts_reads_the_sample_counts_part_and_keeps_its_words() {
+    let place = Place::sample(
+        "counts",
+        &[&drip_server_sample::logins, &drip_server_sample::counts],
+    );
     let ann = place.with_login("Ann");
-    ann.good("release app.drip AndroidManifest.xml --yes");
-    place.start(&ann);
-    let read = "counts app.drip";
-    assert!(ann.good(read).contains("No counts yet"));
-    std::fs::remove_file(ann.0.join(".keys/release.pem")).unwrap();
-    assert!(ann.good(read).contains("No counts yet"));
+    ann.good(SEND);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let day = &drip_release::when(now)[..10];
+    let body = format!(
+        "drip counts 1\nmsg 0000000000000001\napp {APP}\nrelease 1\nchannel main\nday {day}\nid {:032x}\nid_source random\nstarts 4\nbad 1\nbug_starts 1\ncrashes 0\ncut 1\nmem_warn 1\nmem_over 1\nmem_lower 2\nmem_peak 32 2\nbug 1 Memory 3:7 0:2\n",
+        1
+    );
+    assert_eq!(post_counts(&place, &body), 200);
+    let text = ann.good("counts app.drip");
+    assert!(text.contains("Days (UTC)"), "{text}");
+    assert!(
+        text.contains(&format!("{day}: 1 phone, 4 starts")),
+        "{text}"
+    );
+    assert!(text.contains("Months (UTC)"), "{text}");
+    assert!(
+        text.contains("Release 1\n  1 phone on the last day (100%, 1 in all)"),
+        "{text}"
+    );
+    assert!(text.contains("  4 starts"), "{text}");
+    assert!(
+        text.contains("  1 bad, 1 with bugs, 0 crashes, 0 late crashes, 1 cut, 0 undone"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  1 of 4 starts over the warning, 1 stopped, 2 lowered"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Peak bands (MB) under 32 / 64 / 96 / 128 / higher — 2 / 0 / 0 / 0 / 0"),
+        "{text}"
+    );
+    assert!(text.contains("Id sources — 0 keystore, 1 random"), "{text}");
+    assert!(
+        text.contains("  1 starts — drip bug app.lines \"Memory 3:7 0:2\""),
+        "{text}"
+    );
+    assert!(text.contains("These are reporting phones"), "{text}");
+
+    let (ok, out, err) = ann.drip_split(&["counts", "app.drip", "--json"]);
+    assert!(ok, "{err}");
+    assert_eq!(err, "");
+    let value = json_object(&out);
+    assert_eq!(as_text(field(&value, "app")), APP);
+    assert_eq!(as_array(field(&value, "counts")).len(), 1);
+    assert_eq!(
+        as_number(field(&as_array(field(&value, "releases"))[0], "share")),
+        100
+    );
+    assert_eq!(
+        as_number(field(&as_array(field(&value, "days"))[0], "phones")),
+        1
+    );
+
     std::fs::remove_file(ann.0.join(".keys/login")).unwrap();
-    assert!(ann.bad(read).contains("nor a login"));
+    assert!(
+        ann.bad("counts app.drip").contains("This needs a login of"),
+        "{:?}",
+        ann.bad("counts app.drip")
+    );
+}
+
+#[test]
+fn counts_says_plainly_when_the_server_has_no_counts_part() {
+    let place = Place::sample("no-counts", &[&drip_server_sample::logins]);
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let text = ann.bad("counts app.drip");
+    assert!(text.contains("takes no counts"), "{text}");
+    let (ok, out, _) = ann.drip_split(&["counts", "app.drip", "--json"]);
+    assert!(!ok);
+    assert!(out.contains(r#""good":false"#), "{out}");
 }
 
 fn with_switches(place: &OldPlace) -> Project {

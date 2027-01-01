@@ -8,6 +8,7 @@ mod channel;
 mod cli;
 mod complete;
 mod costs;
+mod counts;
 mod diff;
 mod explain;
 mod guide;
@@ -154,7 +155,7 @@ fn run(command: Command) -> ExitCode {
         Command::Sync(it) => sync::command(it),
         Command::Channel(it) => channel::command(&it),
         Command::Switch(it) => switch::command(&it),
-        Command::Counts(it) => release::say(channel::counts(it)),
+        Command::Counts(it) => counts::command(it),
         Command::At { place, json } => question(&place, json),
         Command::Lsp => lsp::serve(),
     };

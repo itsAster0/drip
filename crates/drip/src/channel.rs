@@ -46,15 +46,6 @@ pub fn command(asked: &cli::Channel) -> bool {
     say(result.map(|it| it.text))
 }
 
-pub fn counts(asked: cli::Counts) -> Result<String> {
-    let project = &folder_of(&asked.app.file);
-    let kept = Kept::read(&project.join("release"))?;
-    let (server, _) = online_old_with(project, &kept, asked.sign.sign_cmd)?.ok_or_else(|| {
-        one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
-    })?;
-    server.counts()
-}
-
 fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book, Kept)> {
     let project = &folder_of(file);
     let kept = Kept::read(&project.join("release"))?;

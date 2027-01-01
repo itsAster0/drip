@@ -99,6 +99,51 @@ impl Report {
 
     /// JSON filtered to the channels this login may see.
     pub(crate) fn json(&self, app: &str, allowed: impl Fn(&str) -> bool) -> Vec<u8> {
+        struct Union {
+            people: Sketch,
+            starts: u64,
+        }
+        let mut days: BTreeMap<String, Union> = BTreeMap::new();
+        let mut months: BTreeMap<String, Union> = BTreeMap::new();
+        let mut recent_day: Option<String> = None;
+        for (date, _, _) in self.entries.keys() {
+            if recent_day
+                .as_deref()
+                .is_none_or(|last| date.as_str() > last)
+            {
+                recent_day = Some(date.clone());
+            }
+        }
+        let mut recent: BTreeMap<u64, Sketch> = BTreeMap::new();
+        let mut releases: BTreeMap<u64, Sketch> = BTreeMap::new();
+        for ((date, release, channel), entry) in &self.entries {
+            if !allowed(channel) {
+                continue;
+            }
+            let day = days.entry(date.clone()).or_insert_with(|| Union {
+                people: Sketch::default(),
+                starts: 0,
+            });
+            day.people.join(&entry.people);
+            day.starts = day.starts.saturating_add(entry.totals.n[STARTS]);
+            let month = months
+                .entry(date[..7].to_string())
+                .or_insert_with(|| Union {
+                    people: Sketch::default(),
+                    starts: 0,
+                });
+            month.people.join(&entry.people);
+            month.starts = month.starts.saturating_add(entry.totals.n[STARTS]);
+            let total = releases.entry(*release).or_default();
+            total.join(&entry.people);
+            if recent_day.as_deref() == Some(date.as_str()) {
+                recent.entry(*release).or_default().join(&entry.people);
+            }
+        }
+        let recent_total = recent_day
+            .as_ref()
+            .and_then(|day| days.get(day))
+            .map_or(0, |it| it.people.count());
         let mut out = String::new();
         out.push_str("{\"app\":");
         text(&mut out, app);
@@ -192,6 +237,56 @@ impl Report {
                 matches!(sketch, Sketch::Large(_))
             );
             out.push('}');
+        }
+        out.push_str("],\"days\":[");
+        for (at, (day, union)) in days.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"day\":");
+            text(&mut out, day);
+            let _ = write!(
+                out,
+                ",\"phones\":{},\"phones_estimated\":{},\"starts\":{}}}",
+                union.people.count(),
+                matches!(union.people, Sketch::Large(_)),
+                union.starts
+            );
+        }
+        out.push_str("],\"months\":[");
+        for (at, (month, union)) in months.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"month\":");
+            text(&mut out, month);
+            let _ = write!(
+                out,
+                ",\"phones\":{},\"phones_estimated\":{},\"starts\":{}}}",
+                union.people.count(),
+                matches!(union.people, Sketch::Large(_)),
+                union.starts
+            );
+        }
+        out.push_str("],\"releases\":[");
+        for (at, (release, sketch)) in releases.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            let total = sketch.count();
+            let recent_sketch = recent.get(release);
+            let recent_count = recent_sketch.map_or(0, Sketch::count);
+            let share = if recent_total > 0 && recent_count > 0 {
+                ((recent_count.saturating_mul(100) + recent_total / 2) / recent_total).min(100)
+            } else {
+                0
+            };
+            let _ = write!(
+                out,
+                "{{\"release\":{release},\"phones\":{total},\"phones_estimated\":{},\"recent_phones\":{recent_count},\"recent_phones_estimated\":{},\"share\":{share}}}",
+                matches!(sketch, Sketch::Large(_)),
+                recent_sketch.is_some_and(|it| matches!(it, Sketch::Large(_)))
+            );
         }
         out.push_str("]}");
         out.into_bytes()

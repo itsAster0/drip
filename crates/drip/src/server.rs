@@ -395,13 +395,51 @@ impl Server {
         body: Option<&[u8]>,
         right: Right,
     ) -> std::result::Result<Vec<u8>, No> {
+        self.ask_http(
+            &format!("v1/{path}"),
+            method,
+            content_type,
+            extra,
+            body,
+            right,
+        )
+    }
+
+    /// One request to a server part under `/ext`.
+    fn ask_ext(
+        &self,
+        method: &str,
+        path: &str,
+        content_type: Option<&str>,
+        body: Option<&[u8]>,
+        right: Right,
+    ) -> std::result::Result<Vec<u8>, No> {
+        self.ask_http(
+            &format!("ext/{path}"),
+            method,
+            content_type,
+            &[],
+            body,
+            right,
+        )
+    }
+
+    fn ask_http(
+        &self,
+        path: &str,
+        method: &str,
+        content_type: Option<&str>,
+        extra: &[(&str, &str)],
+        body: Option<&[u8]>,
+        right: Right,
+    ) -> std::result::Result<Vec<u8>, No> {
         let token = self.token()?;
         let unreached = |why: &str| No {
             status: None,
             why: format!("{} can't be reached: {why}", self.address),
         };
         let mut config = format!(
-            "{}url = \"{}/v1/{path}\"\nrequest = \"{method}\"\nmax-filesize = {MOST}\n",
+            "{}url = \"{}/{path}\"\nrequest = \"{method}\"\nmax-filesize = {MOST}\n",
             basics(&self.address, self.wait),
             self.address,
         );
@@ -563,17 +601,26 @@ impl Server {
         Ok(Some(book))
     }
 
-    pub fn counts(&self) -> Result<String> {
-        let bytes = self.ask_old(
-            "GET",
-            &format!("api/{}/counts", self.app),
-            Some(&self.as_developer()?),
-            None,
-        )?;
-        let text = String::from_utf8(bytes)
-            .ok()
-            .filter(|s| !s.chars().any(|c| c.is_control() && c != '\n'));
-        text.ok_or_else(|| one("The server sent an unreadable counts report".into()))
+    /// The counts part's JSON report, as the server sent it.
+    pub fn counts_json(&self) -> Result<String, No> {
+        let bytes = self
+            .ask_ext(
+                "GET",
+                &format!("counts/{}", self.app),
+                None,
+                None,
+                Right::new("see the counts", "State"),
+            )
+            .map_err(|mut no| {
+                if no.status == Some(404) {
+                    no.why = format!("{} takes no counts", self.address);
+                }
+                no
+            })?;
+        String::from_utf8(bytes).map_err(|_| No {
+            status: Some(200),
+            why: format!("{} sent an unreadable counts report", self.address),
+        })
     }
 
     /// The newest committed changes, oldest entry in the page first as the server sends them.

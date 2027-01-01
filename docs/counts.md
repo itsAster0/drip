@@ -128,7 +128,7 @@ the highest generation and unlisted parts, listing again if a file disappears. E
 The server removes days outside `counts_days` (90 by default). A kill can lose the last five
 minutes, longer during a store outage. A retry on another machine or after a restart can count twice.
 
-`drip counts app.drip` uses the key or login for `GET /api/<app>/counts`. The same report at
+`drip counts app.drip` uses a login for `GET /ext/counts/<app>` and prints the report in the words above; `--json` prints the part's JSON as it is. A server without the counts part says that it takes no counts. The same report at
 `/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server,
 reporting phone counts and last-day shares for each release, and a 14-day breakdown of reporting
 phones by release (a phone that updates during a day counts in both releases for that day).
