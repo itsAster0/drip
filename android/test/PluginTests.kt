@@ -2403,6 +2403,25 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "tells: silent is on the lock screen without sound or vibration" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Sound")
+        notice("sound")
+        val sound = notices.getNotificationChannel("silent")
+        same(NotificationManager.IMPORTANCE_DEFAULT, sound.importance)
+        check(sound.sound != null) { "a normal channel has a sound" }
+        press("Hushed")
+        val hushed = notice("hushed")
+        same("silent.silent", hushed.channelId)
+        val silent = notices.getNotificationChannel("silent.silent")
+        same("Hush", silent.name.toString())
+        same(NotificationManager.IMPORTANCE_DEFAULT, silent.importance)
+        same(null, silent.sound)
+        same(false, silent.shouldVibrate())
+        notices.cancelAll()
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "tells: clear all wipes each notice" to {
         if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
         press("Lesson")

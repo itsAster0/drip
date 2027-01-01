@@ -4,6 +4,8 @@ use os
 
 let lessons = notices.Channel { id: "lessons", title: "Lessons" }
 let messages = notices.Channel { id: "messages", title: "Messages", loudness: .Quiet }
+let sounds = notices.Channel { id: "silent", title: "Sound", loudness: .Normal }
+let hushed = notices.Channel { id: "silent", title: "Hush", loudness: .Silent }
 
 saved pressed = ""
 state problem = ""
@@ -79,6 +81,8 @@ screen Home() {
   button("Brief") {
     show(notices.Notice { name: "brief", news: "1", channel: lessons, title: "Brief", ends_after: 2s })
   }
+  button("Sound") { show(notices.Notice { name: "sound", news: "1", channel: sounds, title: "Sound" }) }
+  button("Hushed") { show(notices.Notice { name: "hushed", news: "1", channel: hushed, title: "Hush" }) }
   button("Take") { Notices.take("lesson") }
   button("What") { there = Notices.there().map(it => "{it.name}: {it.title}, {it.body}").join("; ") }
 }

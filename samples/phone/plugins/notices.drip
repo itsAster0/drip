@@ -1,10 +1,12 @@
 // Notifications. `notices_android` shows them, and docs/phone.md says why they are like this.
 
-/// `Quiet` makes no sound, and `Urgent` also shows itself above what the user is doing.
-pub enum Loudness { Quiet, Normal, Urgent }
+/// `Quiet` has low importance and makes no sound. `Silent` has the default importance, on the lock screen, without sound or vibration.
+/// `Normal` makes a sound, and `Urgent` also shows itself above what the user is doing.
+pub enum Loudness { Quiet, Normal, Urgent, Silent }
 
 /// What the user can make quiet or turn off in Android's settings, under this `title`. The `id` never changes. Android takes the
-/// `loudness` only the first time, because after that it belongs to the user.
+/// `loudness` only the first time, because after that it belongs to the user. A `.Silent` channel gets the id `"{id}.silent"` in Android, so
+/// it has a channel of its own.
 pub type Channel { id: text, title: text, loudness: Loudness = .Normal }
 
 /// Android shows three at most.
@@ -239,6 +241,17 @@ test "a button can open a place in the app, and one without a link wakes it" {
   check(kept.buttons[0].link == "main.About?part=9" && kept.buttons[1].link == "")
   check(press("lesson", "Open"))
   check(Notices.there().len == 0)
+}
+
+test "a silent channel has a loudness of its own" {
+  let channel = Channel { id: "news", title: "News", loudness: .Silent }
+  Notices.show(Notice { name: "lesson", news: "one", channel, title: "Quiet news" }) else fail
+  let kept = on_phone.find("lesson") else { fail("no lesson") }
+  let silent = match kept.channel.loudness {
+    .Silent => true
+    _ => false
+  }
+  check(silent && Notices.there().map(.title) == ["Quiet news"])
 }
 
 test "a taken or pressed notice stays away for the same news" {

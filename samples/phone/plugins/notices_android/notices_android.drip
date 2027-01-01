@@ -42,18 +42,37 @@ answer Notices {
     showing = true
     always { showing = false }
     draw_icon() else fail
+    let silent = notice.channel.loudness == .Silent
+    if silent {
+      Os.run(
+        [
+          os.renew("notices.channel", channel(notice.channel))
+          os.call(
+            os.kept("notices.channel"),
+            "android.app.NotificationChannel.setSound(android.net.Uri,android.media.AudioAttributes)",
+            [.Nothing, .Nothing]
+          )
+          os.call(
+            os.kept("notices.channel"),
+            "android.app.NotificationChannel.enableVibration(boolean)",
+            [.Yes(false)]
+          )
+        ],
+        apart: true
+      ) else fail
+    }
     let found = Os.run(
       [
         os.call(
           manager(),
           "android.app.NotificationManager.createNotificationChannel(android.app.NotificationChannel)",
-          [channel(notice.channel)]
+          [if silent { os.kept("notices.channel") } else { channel(notice.channel) }]
         )
         os.call(
           os.call(
             manager(),
             "android.app.NotificationManager.getNotificationChannel(java.lang.String)",
-            [.Words(notice.channel.id)]
+            [.Words(channel_id(notice.channel))]
           ),
           "android.app.NotificationChannel.getImportance()"
         )
@@ -87,6 +106,7 @@ answer Notices {
       )],
       apart: true
     ) else fail
+    if silent { Os.tell([os.drop("notices.channel")]) }
   }
   take(name: text) {
     Os.tell([os.call(
@@ -196,6 +216,11 @@ fn said(extras: os.Value, name: text) -> os.Value {
   )
 }
 
+/// A silent channel has an id of its own, because Android can't change a channel's sound once it is there.
+fn channel_id(it: notices.Channel) -> text {
+  return if it.loudness == .Silent { "{it.id}.silent" } else { it.id }
+}
+
 fn channel(it: notices.Channel) -> os.Value {
   let loudness = match it.loudness {
     .Quiet => 2
@@ -204,7 +229,7 @@ fn channel(it: notices.Channel) -> os.Value {
   }
   return os.make(
     "android.app.NotificationChannel.new(java.lang.String,java.lang.CharSequence,int)",
-    [.Words(it.id), .Words(it.title), .Whole(loudness)]
+    [.Words(channel_id(it)), .Words(it.title), .Whole(loudness)]
   )
 }
 
@@ -350,7 +375,7 @@ fn counting(it: os.Value, at: time, down: bool) -> os.Value {
 fn begun(notice: notices.Notice, words: private text) -> os.Value {
   let begun = os.make(
     "android.app.Notification$Builder.new(android.content.Context,java.lang.String)",
-    [.App, .Words(notice.channel.id)]
+    [.App, .Words(channel_id(notice.channel))]
   )
   let small = os.call(
     begun,

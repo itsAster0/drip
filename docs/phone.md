@@ -291,6 +291,15 @@ test "a reminder, and the button on it" {
 | `ongoing: true` | Stays when wiped. Since Android 14 the user can still wipe it, against it |
 | `chip: "5m"` | A short text in the status bar chip on Android 16, with the `POST_PROMOTED_NOTIFICATIONS` permission that the plugin adds. Older Androids ignore it |
 
+### Loudness
+
+| Loudness | Channel in Android |
+|---|---|
+| `.Quiet` | Low importance: no sound, and less prominent |
+| `.Silent` | Default importance, on the lock screen, without sound or vibration. Its channel has the id `{id}.silent`, because Android can't change a channel once it is there |
+| `.Normal` (default) | Default importance, with sound |
+| `.Urgent` | High importance: a sound, and it shows itself above what the user is doing |
+
 ### What the lock screen shows
 
 - `title` and `body` are ordinary texts, so **the build refuses a private value in them**.
