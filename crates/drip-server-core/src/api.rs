@@ -132,7 +132,7 @@ fn state(value: State) -> Json {
     let slips = value.slips.into_iter().map(|(n, (hash, slip))| {
         (
             n.to_string(),
-            object! { "signed" => text(hash), "text" => Text(slip.encode()) },
+            object! { "signed" => text(hash), "signature" => Text(hex(&value.signatures[&n])), "text" => Text(slip.encode()) },
         )
     });
     let lists = value

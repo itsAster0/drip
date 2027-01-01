@@ -95,6 +95,7 @@ pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receip
 pub use drip_engine::release::{Key, Name, Rule};
 pub use events::{Event, Kind, Page};
 pub use hooks::{Actor, Failed, Request, Response};
+pub use json::Json;
 pub use keeper::{Part, Trouble};
 pub use look::{Channels, Look};
 pub use pack::gunzip;

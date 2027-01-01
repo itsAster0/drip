@@ -45,7 +45,7 @@ fn run(a: &cli::Switch) -> Result<String> {
     };
     let project = &folder_of(&a.app.file);
     let kept = Kept::read(&project.join("release"))?;
-    let (server, book) = channel::online_with(project, &kept, a.sign.sign_cmd.clone())?
+    let (server, book) = channel::online_old_with(project, &kept, a.sign.sign_cmd.clone())?
         .ok_or_else(|| one("No server is named. Set `server` in release/settings".into()))?;
     let state = &book.state;
     let switches = &state.switches;
@@ -105,7 +105,7 @@ fn run(a: &cli::Switch) -> Result<String> {
             rollback::ask("Do it?")?;
         }
     }
-    let late = server.change(book.count(), &change)?;
+    let late = server.change_old(book.count(), &change)?;
     if a.json {
         return Ok(format!(
             "{{\"good\":true,\"switch\":{},\"notice\":{}}}",

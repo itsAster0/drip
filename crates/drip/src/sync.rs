@@ -1,7 +1,9 @@
 //! `drip sync`: gets the releases that are on the server and not here, checks them, and gives the server what it has lost.
 
 use crate::cli;
+use crate::json::{list, object, text};
 use crate::native::files_in;
+use crate::paint;
 use crate::release::{Kept, Result, at, back_in, folder_of, one, read, say, write};
 use crate::send::{described, differences, settle, two_made_it};
 use crate::server::Server;
@@ -13,12 +15,29 @@ use std::fs;
 use std::path::Path;
 
 pub fn command(it: cli::Sync) -> bool {
-    say(sync(
+    paint::json_mode(it.json);
+    let result = sync(
         &it.app.app.file,
         Path::new(&it.app.manifest),
         it.restore,
         it.sign.sign_cmd,
-    ))
+    );
+    if it.json {
+        return match result {
+            Ok((said, json)) => {
+                say(Ok(said));
+                println!("{json}");
+                true
+            }
+            Err(errors) => {
+                let messages = errors.clone();
+                say(Err(errors));
+                println!("{}", crate::json::failed(&messages));
+                false
+            }
+        };
+    }
+    say(result.map(|it| it.0))
 }
 
 fn sync(
@@ -26,7 +45,7 @@ fn sync(
     manifest_path: &Path,
     restore: bool,
     sign_cmd: Option<String>,
-) -> Result<String> {
+) -> Result<(String, String)> {
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
@@ -40,12 +59,6 @@ fn sync(
         })?
         .with_keys(keys)
         .with_known_first(kept.last_key().map(|it| it.public.clone()));
-    if !server.has_login() && server.keys().first_needs_prompt() {
-        return Err(one(
-            "Reading releases needs a login in `.keys/login` or a signing command (`--sign-cmd`)"
-                .into(),
-        ));
-    }
     let book = server.book(kept.last_key())?.ok_or_else(|| {
         one(format!(
             "{} doesn't know {} yet\n  Fix: `drip release .. --send` brings it there",
@@ -63,7 +76,7 @@ fn sync(
     let mut out = String::new();
     let mut skipped = BTreeSet::new();
     for slip in &missing {
-        println!("Gets {}", described(slip));
+        paint::out(format!("Gets {}", described(slip)));
         bring(&server, &release, &kept, slip, &live_papers, &mut skipped)?;
     }
     if !missing.is_empty() {
@@ -71,10 +84,10 @@ fn sync(
     }
     let kept = Kept::read(&release)?;
     let needed = live_files(state, &kept)?;
-    let modules = modules(&server, &release, &kept, &needed, &mut skipped)?;
-    if modules > 0 {
-        let end = if modules == 1 { "" } else { "s" };
-        out += &format!("Got {modules} more module{end}, for going back\n");
+    let got_modules = modules(&server, &release, &kept, &needed, &mut skipped)?;
+    if got_modules > 0 {
+        let end = if got_modules == 1 { "" } else { "s" };
+        out += &format!("Got {got_modules} more module{end}, for going back\n");
     }
     if !skipped.is_empty() {
         let end = if skipped.len() == 1 { "" } else { "s" };
@@ -88,23 +101,48 @@ fn sync(
             .iter()
             .map(|it| (it, kept.history.preview_of(it.number))),
     );
-    out += &give_back(&server, &release, state, &kept, &needed, restore)?;
+    let (given, lost, gave) = give_back(&server, &release, state, &kept, &needed, restore)?;
+    out += &gave;
     let sent: BTreeSet<u64> = kept.sent.iter().map(|it| it.number).collect();
-    let only: Vec<String> = sent
+    let only: Vec<u64> = sent
         .iter()
         .filter(|it| !state.slips.contains_key(it))
-        .map(u64::to_string)
+        .copied()
         .collect();
     if !only.is_empty() {
+        let names: Vec<String> = only.iter().map(u64::to_string).collect();
         out += &format!(
             "Release {} is only here. `drip release .. --send` sends it\n",
-            only.join(", ")
+            names.join(", ")
         );
     }
+    let got = list(missing.iter().map(|slip| {
+        object(&[
+            ("number", slip.number.to_string()),
+            ("version", text(&slip.version)),
+        ])
+    }));
+    let json = crate::json::good(&[
+        ("got_releases", got),
+        ("got_modules", got_modules.to_string()),
+        ("skipped_modules", skipped.len().to_string()),
+        ("gave_back_files", given.to_string()),
+        ("lost_files", lost.to_string()),
+        (
+            "only_here",
+            format!(
+                "[{}]",
+                only.iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        ),
+    ]);
     if out.is_empty() {
         out += "Everything is here and there\n";
     }
-    Ok(out)
+    Ok((out, json))
 }
 
 /// Writes one release. Its lists come last, so when this stops in between, it's missing as before.
@@ -339,7 +377,7 @@ fn give_back(
     kept: &Kept,
     needed: &BTreeSet<Name>,
     restore: bool,
-) -> Result<String> {
+) -> Result<(usize, usize, String)> {
     let mut parts: BTreeSet<Part> = BTreeSet::new();
     for (_, slip) in state.slips.values() {
         parts.extend(slip.papers().into_iter().map(Part::Paper));
@@ -356,7 +394,7 @@ fn give_back(
     }
     let lacks = server.lacks(&parts)?;
     if lacks.is_empty() {
-        return Ok(String::new());
+        return Ok((0, 0, String::new()));
     }
     let mut here: BTreeMap<Name, Vec<u8>> = BTreeMap::new();
     for path in files_in(release).map_err(one)? {
@@ -390,7 +428,7 @@ fn give_back(
             server.address
         );
     }
-    Ok(out)
+    Ok((given, lost, out))
 }
 
 /// Never half a file: a new one gets its name when all of it is written.

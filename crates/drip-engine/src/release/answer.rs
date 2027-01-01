@@ -89,6 +89,21 @@ impl<'a> Answer<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn an_unknown_pick_has_main_lists_and_no_channels() {
+        let unknown = format!(
+            "drip look 1\npick unknown\nchannel main\nsame {}\nlist 1\nnext 0\nown_list 0\nown_next 0\nx",
+            "a".repeat(64)
+        );
+        let answer = Answer::read(unknown.as_bytes()).unwrap();
+        assert_eq!(answer.pick, "unknown");
+        assert_eq!(answer.channels, "");
+        assert_eq!(answer.channel, "main");
+        assert_eq!(answer.files, [&b"x"[..], &b""[..], &b""[..], &b""[..]]);
+        let with_channels = unknown.replace("pick unknown\n", "pick unknown\nchannels main\n");
+        assert!(Answer::read(with_channels.as_bytes()).is_none());
+    }
+
+    #[test]
     fn a_look_has_exactly_the_four_files_it_promises() {
         let text = format!(
             "drip look 1\npick allowed\nchannels main beta\nchannel beta\nsame {}\nlist 1\nnext 2\nown_list 3\nown_next 4\nabcdefghij",

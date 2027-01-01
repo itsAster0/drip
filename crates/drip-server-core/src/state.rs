@@ -749,6 +749,7 @@ pub struct State {
     pub second: Vec<u8>,
     /// By number, with the SHA-256 of the signed slip.
     pub slips: BTreeMap<u64, (Name, Slip)>,
+    pub(crate) signatures: BTreeMap<u64, Vec<u8>>,
     pub air: BTreeMap<u64, Vec<Air>>,
     /// The lists that take phones back from each release.
     pub ways_back: BTreeMap<u64, Vec<AirBack>>,
@@ -782,6 +783,7 @@ impl State {
             key: key.clone(),
             second: second.into(),
             slips: BTreeMap::new(),
+            signatures: BTreeMap::new(),
             air: BTreeMap::new(),
             ways_back: BTreeMap::new(),
             taken_back: BTreeSet::new(),
@@ -1229,6 +1231,10 @@ impl State {
                 }
             }
         }
+        self.signatures.insert(
+            number,
+            rest[..u32::from_le_bytes(*length) as usize].to_vec(),
+        );
         self.slips.insert(number, (sha256(&it.signed), slip));
         self.air.insert(number, it.air.clone());
         self.ways_back.insert(number, it.ways_back.clone());

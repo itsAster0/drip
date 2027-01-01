@@ -126,6 +126,13 @@ impl Asked {
 }
 
 pub fn command(it: cli::Release) -> bool {
+    paint::json_mode(it.json);
+    if it.json && !it.doing.send {
+        let errors = one("`--json` works with `--send`".into());
+        say(Err(errors.clone()));
+        println!("{}", crate::json::failed(&errors));
+        return false;
+    }
     let (file, manifest) = (it.app.app.file, it.app.manifest);
     let standalone_diff = it.diff
         && !it.doing.send
@@ -156,6 +163,26 @@ pub fn command(it: cli::Release) -> bool {
             make(&file, Path::new(&manifest), second, &asked)
         }
     });
+    if it.json {
+        return match made {
+            Ok(text) => {
+                let unchanged = text.contains("Nothing has changed since the last release");
+                let answer = crate::json::good(&[
+                    ("sent", crate::json::sent_releases(&text)),
+                    ("unchanged", unchanged.to_string()),
+                ]);
+                say(Ok(text));
+                println!("{answer}");
+                true
+            }
+            Err(errors) => {
+                let messages = errors.clone();
+                say(Err(errors));
+                println!("{}", crate::json::failed(&messages));
+                false
+            }
+        };
+    }
     let good = say(made);
     if good && !it.doing.tries && !standalone_diff {
         if it.doing.send {
@@ -197,7 +224,19 @@ pub fn folder_of(file: &str) -> PathBuf {
     crate::app::home_of(Path::new(file), &Default::default()).0
 }
 
+/// Sending needs a login before anything is built or signed.
+pub fn require_login(file: &str, send: bool, tries: bool) -> Result<()> {
+    if send && !tries {
+        let project = folder_of(file);
+        if let Some(server) = Server::of(&project, "")? {
+            server.need_login().map_err(|no| one(no.why))?;
+        }
+    }
+    Ok(())
+}
+
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
+    require_login(file, asked.send, asked.tries)?;
     let tries = asked.tries;
     let standalone_diff =
         asked.diff && !asked.send && !asked.yes && !asked.inside && second.is_none();
@@ -642,6 +681,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
 /// `drip release --refresh`: re-signs the current release of each build group with the next
 /// release number and a fresh date, without recompiling scripts.
 fn make_refresh(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
+    require_login(file, asked.send, asked.tries)?;
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;

@@ -27,11 +27,60 @@ use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone, read_preview_ttl, shown_span};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-pub fn command(it: cli::Preview) -> bool {
-    say(preview(it))
+struct Done {
+    text: String,
+    json: String,
 }
 
-fn preview(it: cli::Preview) -> Result<String> {
+pub fn command(it: cli::Preview) -> bool {
+    paint::json_mode(it.json);
+    let json = it.json;
+    let result = preview(it);
+    if json {
+        return match result {
+            Ok(done) => {
+                say(Ok(done.text));
+                println!("{}", done.json);
+                true
+            }
+            Err(errors) => {
+                let messages = errors.clone();
+                say(Err(errors));
+                println!("{}", crate::json::failed(&messages));
+                false
+            }
+        };
+    }
+    say(result.map(|it| it.text))
+}
+
+fn preview_json(
+    channel: &str,
+    number: u64,
+    version: &str,
+    url: &str,
+    page: Option<u16>,
+    ends_at: u64,
+    sent: bool,
+) -> String {
+    crate::json::good(&[
+        ("channel", crate::json::text(channel)),
+        ("release", number.to_string()),
+        ("version", crate::json::text(version)),
+        (
+            "link",
+            if page == Some(404) {
+                "null".into()
+            } else {
+                crate::json::text(url)
+            },
+        ),
+        ("ends_at", ends_at.to_string()),
+        ("sent", sent.to_string()),
+    ])
+}
+
+fn preview(it: cli::Preview) -> Result<Done> {
     let slug = it.slug.as_str();
     if !is_slug(slug) {
         return Err(one(format!(
@@ -47,6 +96,7 @@ fn preview(it: cli::Preview) -> Result<String> {
         ..About::default()
     };
     let file = &it.app.app.file;
+    crate::release::require_login(file, !it.tries, it.tries)?;
     let manifest_path = Path::new(&it.app.manifest);
     let (apps, problems) = load(std::slice::from_ref(file));
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
@@ -80,12 +130,6 @@ fn preview(it: cli::Preview) -> Result<String> {
     let online = online.ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })?;
-    if !it.tries && !online.server.has_login() {
-        return Err(one(format!(
-            "Sending a preview needs a login of {}\n  Fix: put what `drip-server login` shows into the file `.keys/login`, or into `DRIP_LOGIN`",
-            online.server.address
-        )));
-    }
     if online.book.is_none() && !online.deferred() {
         return Err(one(format!(
             "{} doesn't know {} yet\n  Fix: send the first release with `drip release {command} --send` first",
@@ -174,12 +218,17 @@ fn preview(it: cli::Preview) -> Result<String> {
     }
 
     let channel_name = format!("preview/{slug}");
-    let url = format!("{}/{}/preview/{slug}", online.server.address, manifest.app);
+    let url = format!(
+        "{}/ext/preview/{}/{slug}",
+        online.server.address, manifest.app
+    );
     let (zone, zone_note) = LocalZone::system_or_utc();
     if let Some(msg) = zone_note {
         eprintln!("{msg}");
     }
     let end_at = now_s.saturating_add(ttl);
+    let number = planned.plan.number;
+    let version = planned.plan.version.clone();
 
     let mut said = planned.plan.to_string() + &warnings;
     said += &scripts.asset_warnings();
@@ -206,13 +255,15 @@ fn preview(it: cli::Preview) -> Result<String> {
     let ways = kept.ways_back(&planned.plan, revert, None, &online);
     let after = after_end(&channel_name, planned.plan.number, &ways, air.len());
     said += &after;
+    let page = online.server.preview_page(&manifest.app, slug);
     if it.tries {
-        said += &share_block(&url);
+        said += &share_block(&url, &channel_name, page);
         said += "This was only a try: nothing is signed or written\n";
         if !has_key {
             said += &no_key;
         }
-        return Ok(said);
+        let json = preview_json(&channel_name, number, &version, &url, page, end_at, false);
+        return Ok(Done { text: said, json });
     }
     if !has_key {
         return Err(one(no_key));
@@ -253,8 +304,9 @@ fn preview(it: cli::Preview) -> Result<String> {
         &kept,
         air.iter().map(|it| (&it.list, Some(slug))),
     );
-    done += &share_block(&url);
-    Ok(done)
+    done += &share_block(&url, &channel_name, page);
+    let json = preview_json(&channel_name, number, &version, &url, page, end_at, true);
+    Ok(Done { text: done, json })
 }
 
 /// What phones do when the preview is over. `all` is how many kinds of builds get it.
@@ -277,7 +329,10 @@ fn after_end(channel: &str, number: u64, ways: &WaysBack, all: usize) -> String 
     out
 }
 
-fn share_block(url: &str) -> String {
+fn share_block(url: &str, channel: &str, page: Option<u16>) -> String {
+    if page == Some(404) {
+        return format!("Channel: {channel}\n");
+    }
     match qr::render(url) {
         Ok(code) => format!("Link: {url}\n{code}"),
         Err(why) => format!("{why}\nLink: {url}\n"),

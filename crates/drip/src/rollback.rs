@@ -18,17 +18,36 @@ use std::io::{IsTerminal, stdin};
 use std::path::{Path, PathBuf};
 
 pub fn command(it: cli::Rollback) -> bool {
-    if it.rollout.is_given() {
-        return say(Err(one(
+    paint::json_mode(it.json);
+    let result = if it.rollout.is_given() {
+        Err(one(
             "Going back is a repair and always goes to all phones at once".into(),
-        )));
+        ))
+    } else {
+        let asked = Asked::new(&it.doing, it.about, it.rollout).map(|mut asked| {
+            asked.sign_cmd = it.sign.sign_cmd;
+            asked
+        });
+        let (file, manifest) = (&it.app.app.file, Path::new(&it.app.manifest));
+        asked.and_then(|asked| go_back(file, manifest, it.to.as_deref(), it.to_app, &asked))
+    };
+    if it.json {
+        return match result {
+            Ok(text) => {
+                let json = crate::json::good(&[("sent", crate::json::sent_releases(&text))]);
+                say(Ok(text));
+                println!("{json}");
+                true
+            }
+            Err(errors) => {
+                let messages = errors.clone();
+                say(Err(errors));
+                println!("{}", crate::json::failed(&messages));
+                false
+            }
+        };
     }
-    let asked = Asked::new(&it.doing, it.about, it.rollout).map(|mut asked| {
-        asked.sign_cmd = it.sign.sign_cmd;
-        asked
-    });
-    let (file, manifest) = (&it.app.app.file, Path::new(&it.app.manifest));
-    say(asked.and_then(|asked| go_back(file, manifest, it.to.as_deref(), it.to_app, &asked)))
+    say(result)
 }
 
 /// The scripts aren't read, because a mistake in them mustn't keep anybody from going back.
@@ -39,6 +58,7 @@ fn go_back(
     to_app: bool,
     asked: &Asked,
 ) -> Result<String> {
+    crate::release::require_login(file, asked.send, asked.tries)?;
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
@@ -254,7 +274,7 @@ pub fn ask(question: &str) -> Result<()> {
 
 /// The same on standard error, for a command whose output is for another program.
 pub fn ask_on(question: &str, on_errors: bool) -> Result<()> {
-    if !stdin().is_terminal() {
+    if paint::is_json() || !stdin().is_terminal() {
         return Err(one(
             "Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`".into(),
         ));
