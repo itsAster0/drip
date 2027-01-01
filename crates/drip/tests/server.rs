@@ -5,7 +5,6 @@ use drip_engine::release::{Feature, Kind, List, Look, decode_next};
 use drip_server_core::{
     Action, Actor, Builder, Core, Folder, Json, Query, Response, Running, Store,
 };
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
@@ -169,151 +168,6 @@ impl Place {
         let length = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
         Some(List::decode(&signed[4 + length..]).unwrap().number)
     }
-}
-
-struct OldPlace {
-    folder: PathBuf,
-    home: PathBuf,
-    port: u16,
-    running: RefCell<Option<drip_server::Running>>,
-    login: String,
-}
-
-impl OldPlace {
-    fn new(name: &str) -> Self {
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("old-server-{name}"));
-        let _ = std::fs::remove_dir_all(&folder);
-        let home = folder.join("home");
-        drip_server::new(&home).unwrap();
-        let login = drip_server::Logins::new(&home).add("owner").unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        OldPlace {
-            folder,
-            home,
-            port,
-            running: RefCell::new(None),
-            login,
-        }
-    }
-
-    fn address(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
-    }
-
-    fn project(&self, name: &str) -> Project {
-        let project = Project(self.folder.join(name));
-        project.write("app.drip", &script(1));
-        project.write("AndroidManifest.xml", MANIFEST);
-        assert!(project.drip(&["keys", "app.drip", "--no-passphrase"]).0);
-        project
-    }
-
-    fn with_login(&self, name: &str) -> Project {
-        let project = self.project(name);
-        project.write(".keys/login", &self.login);
-        project
-    }
-
-    /// Seeds the old server with release 1 of `project`, starts it, and points the project at it.
-    fn start(&self, project: &Project) {
-        let mut settings = drip_server::Settings::read(&self.home).unwrap();
-        settings.listen = format!("127.0.0.1:{}", self.port).parse().unwrap();
-        let keeper = drip_server::open(&settings).unwrap();
-        seed_old_release_1(&project.0, &keeper);
-        let running =
-            drip_server::start(keeper, drip_server::Logins::new(&self.home), settings).unwrap();
-        project.write("release/settings", &format!("server {}\n", self.address()));
-        *self.running.borrow_mut() = Some(running);
-    }
-}
-
-impl Drop for OldPlace {
-    fn drop(&mut self) {
-        if let Some(running) = self.running.borrow_mut().take() {
-            running.stop();
-        }
-    }
-}
-
-fn seed_old_release_1(project: &Path, keeper: &drip_server::Keeper) {
-    let release = project.join("release");
-    let build_bytes = std::fs::read(release.join("builds/1.list")).unwrap();
-    let build_list = List::decode(&build_bytes).unwrap();
-    let native = std::fs::read(release.join("builds/1.native")).unwrap();
-    let version = String::from_utf8(std::fs::read(release.join("app/version")).unwrap()).unwrap();
-    let keys = drip_release::Keys::new(project);
-    let public = keys.first_public().unwrap();
-    let second = keys.second_public().unwrap();
-    let slip = drip_release::Slip {
-        app: APP.into(),
-        number: 1,
-        version: version.trim().to_string(),
-        at: build_list.made_at,
-        by: "Ann".into(),
-        lists: vec![drip_release::Listed {
-            list: drip_engine::release::sha256(&build_bytes),
-            went: drip_release::Went::Inside,
-        }],
-        build: Some((
-            1,
-            drip_engine::release::sha256(&build_bytes),
-            drip_engine::release::sha256(&native),
-        )),
-        ..Default::default()
-    };
-    let signed = keys
-        .signed_for(
-            drip_release::SignKind::Slip,
-            APP,
-            drip_release::SignKey::First,
-            None,
-            &public,
-            slip.encode().as_bytes(),
-        )
-        .unwrap();
-    keeper
-        .add_app(
-            APP,
-            drip_engine::release::Key { turn: 0, public },
-            second,
-            "Ann",
-        )
-        .unwrap();
-    for bytes in [&build_bytes, &native] {
-        keeper
-            .put(
-                APP,
-                drip_server::Part::Paper(drip_engine::release::sha256(bytes)),
-                bytes,
-            )
-            .unwrap();
-    }
-    let module = |name: &str| {
-        ["server/files", "app/files", "app"]
-            .into_iter()
-            .find_map(|folder| std::fs::read(release.join(folder).join(name)).ok())
-            .unwrap_or_else(|| panic!("{name} isn't in release/"))
-    };
-    for file in &build_list.files {
-        keeper
-            .put(
-                APP,
-                drip_server::Part::File(file.name),
-                &module(&file.name.to_string()),
-            )
-            .unwrap();
-    }
-    for asset in build_list.air_assets.values() {
-        keeper
-            .put(
-                APP,
-                drip_server::Part::File(asset.name),
-                &module(&asset.name.to_string()),
-            )
-            .unwrap();
-    }
-    keeper.take(APP, &signed).unwrap();
 }
 
 struct Project(PathBuf);
@@ -1193,7 +1047,7 @@ fn counts_says_plainly_when_the_server_has_no_counts_part() {
     assert!(out.contains(r#""good":false"#), "{out}");
 }
 
-fn with_switches(place: &OldPlace) -> Project {
+fn with_switches(place: &Place) -> Project {
     let p = place.with_login("Ann");
     p.write(
         "plugins/switches.drip",
@@ -1219,14 +1073,16 @@ type Flags { new_list: bool = false, rows: int = 12, scale: num = 1.0, heading: 
 type Alerts { paused: bool = false }
 fn main() { if flags.new_list() { return } }
 "#);
-    p.good("release app.drip AndroidManifest.xml --yes");
-    place.start(&p);
+    p.good(SEND);
     p
 }
 
 #[test]
 fn switches_from_the_command_line() {
-    let place = OldPlace::new("switch-cli");
+    let place = Place::sample(
+        "switch-cli",
+        &[&drip_server_sample::logins, &drip_server_sample::switches],
+    );
     let ann = with_switches(&place);
     let list = ann.good("switch app.drip");
     for word in [
@@ -1303,10 +1159,23 @@ fn switches_from_the_command_line() {
 }
 
 #[test]
+fn switches_say_plainly_when_the_server_has_no_switches_part() {
+    let place = Place::sample("no-switches", &[&drip_server_sample::logins]);
+    let ann = with_switches(&place);
+    let text = ann.bad("switch app.drip");
+    assert!(text.contains("has no switches"), "{text}");
+    let (ok, out, _) = ann.drip_split(&["switch", "app.drip", "--json"]);
+    assert!(!ok && out.contains(r#""good":false"#), "{out}");
+}
+
+#[test]
 fn a_release_to_the_public_switch_file() {
     use drip_engine::release::Facts;
 
-    let place = OldPlace::new("switch-wire");
+    let place = Place::sample(
+        "switch-wire",
+        &[&drip_server_sample::logins, &drip_server_sample::switches],
+    );
     let ann = with_switches(&place);
     let get = || {
         let out = Command::new("curl")

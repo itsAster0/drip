@@ -670,6 +670,45 @@ impl Server {
         })
     }
 
+    /// The switch edit listing as JSON, or `None` when the server has no `switches` part.
+    pub fn switch_edit(&self) -> Result<Option<String>, No> {
+        let bytes = match self.ask_ext(
+            "GET",
+            &format!("switches/{}/edit", self.app),
+            None,
+            None,
+            Right::new("see the switches", "State"),
+        ) {
+            Err(No {
+                status: Some(404), ..
+            }) => return Ok(None),
+            other => other?,
+        };
+        let text = String::from_utf8(bytes).map_err(|_| No {
+            status: Some(200),
+            why: format!("{} sent an unreadable switch list", self.address),
+        })?;
+        Ok(Some(text))
+    }
+
+    /// Changes one switch through the `switches` part.
+    pub fn switch_change(&self, body: &str) -> Result<(), No> {
+        self.ask_ext(
+            "POST",
+            &format!("switches/{}/edit", self.app),
+            Some("application/json"),
+            Some(body.as_bytes()),
+            Right::new("change a switch", "Share"),
+        )
+        .map_err(|mut no| {
+            if no.status == Some(404) {
+                no.why = format!("{} has no switches", self.address);
+            }
+            no
+        })?;
+        Ok(())
+    }
+
     /// The stopping rule of a channel, or `None` when the server has no `stop_bad` part.
     pub fn stop_bad(&self, channel: &str) -> std::result::Result<Option<StopBad>, No> {
         let said = match self.ask_ext(

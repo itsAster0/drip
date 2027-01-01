@@ -278,10 +278,10 @@ channels that already have that code for everyone. A share, rule, scheduled star
 The server checks this again when it takes the slip. It checks each list against the latest regular list for that build group,
 allowing only the number, date and data to change. A refresh takes no extra place among the releases kept by `prune`.
 
-Commands that use the new core server (`drip release --send`, `rollback --send`, `preview`, `sync` and `channel`) use its seven operations under `/v1` (`docs/server-core.md`)
+Commands that use the new core server (`drip release --send`, `rollback --send`, `preview`, `sync`, `channel`, `counts` and `switch`) use its seven operations under `/v1` and the parts under `/ext` (`docs/server-core.md`)
 and need the login for reading as well as for writing. A server built on the core may give each login its own rights; a refused command says which right is missing.
-`drip switch` stays on the old `/api/` server for now. Signing keys and passphrases stay off the server.
-The commands that moved (`release --send`, `rollback --send`, `preview`, `sync` and `channel`) also take `--json` for one JSON object on standard output,
+`drip counts` reads and `drip switch` changes the parts under `/ext/counts` and `/ext/switches`; a server without a part says so plainly. Signing keys and passphrases stay off the server.
+The commands that moved (`release --send`, `rollback --send`, `preview`, `sync`, `channel`, `counts` and `switch`) also take `--json` for one JSON object on standard output,
 with everything else on standard error and no question. A change then needs `--yes`.
 
 ## Channels, shares and stopping
