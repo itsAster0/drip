@@ -1,0 +1,49 @@
+// Share text and files with another app, for tests of `plugins/share.drip`.
+
+use share
+
+state said = ""
+state problem = ""
+
+screen Home() {
+  column {
+    text("said {said}")
+    text("problem {problem}")
+    button("Text") {
+      Share.send("Hello") else err { problem = err.message  return }
+      said = "text"
+    }
+    button("File") {
+      Share.send_file("report.txt", "text/plain", "drip replay 1\n5 start\n") else err {
+        problem = err.message  return
+      }
+      said = "file"
+    }
+    button("Image") {
+      Share.send_image("photo.png", "image/png", picture("photo.png")) else err {
+        problem = err.message  return
+      }
+      said = "image"
+    }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "a text, a file and an image go to the phone" {
+  open(Home())
+  press("Text")
+  check(shows("said text"))
+  press("File")
+  check(shows("said file"))
+  press("Image")
+  check(shows("said image"))
+  check(shows("problem "))
+}
+
+test "a no from the phone shows its message" {
+  answer(Share.send_file, fail(.Denied))
+  open(Home())
+  press("File")
+  check(shows("problem It isn't allowed"))
+}

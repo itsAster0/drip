@@ -195,7 +195,7 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 |---|---|
 | [http_android](../plugins/http_android) | Slow work, cancelling, which failure is which, a [connection](#connections), and three effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
 | [html](../plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
-| [share](../plugins/share.drip) | A default answer written in Drip over the bridge [`os`](os.md), with `.Screen` for the open activity |
+| [clipboard](../plugins/clipboard.drip) | A default answer written in Drip over the bridge [`os`](os.md), with `.Screen` for the open activity |
 
 The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, `notices_android` sends an event to an app that is closed and is all in Drip, over [`os`](os.md), and `links_android` has an activity.
 

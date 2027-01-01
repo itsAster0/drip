@@ -720,6 +720,19 @@ fn main() { open(Home()) }
 }
 
 #[test]
+fn a_shared_file_with_a_random_name_replays_as_its_text() {
+    let mut runs = a_bug("shared-file");
+    let text = runs.ends();
+    // As `Share.send_file` keeps it in its cache: the name is random, and the text is whole.
+    let shared = runs.folder.join("0f5c7a91b2e43d68a0c4f17b9e256d84");
+    fs::write(&shared, &text).unwrap();
+    let named = shared.to_str().unwrap();
+    let (code, said) = drip(&runs.folder, &["replay", named, "app.drip"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("isn't the same") && said.contains("The bug at step"), "{said}");
+}
+
+#[test]
 fn a_file_that_someone_changed_never_ends_the_command() {
     let mut runs = a_bug("damaged");
     let text = runs.ends();

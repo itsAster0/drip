@@ -1,6 +1,6 @@
 # Plugins
 
-Drip comes with a set of plugins for common needs (web requests, JSON, tables, background jobs, notifications, links, downloads, forms, editing, switches, counts, and more). They live in one place in the repository ([`plugins/`](../plugins)) and are built into the `drip` binary so `drip plugin` works completely offline and always matches this `drip`.
+Drip comes with a set of plugins for common needs (web requests, JSON, tables, background jobs, notifications, links, downloads, sharing, forms, editing, switches, counts, and more). They live in one place in the repository ([`plugins/`](../plugins)) and are built into the `drip` binary so `drip plugin` works completely offline and always matches this `drip`.
 
 ## Commands
 

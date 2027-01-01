@@ -67,6 +67,8 @@ import plugin.pick_android.Shelf as PickShelf
 import plugin.pick_android.PickAnswer
 import plugin.pick_android.displayName
 import plugin.pick_android.resolveMime
+import plugin.share_android.ShareAnswer
+import plugin.share_android.SharedFiles
 import plugin.place.PlaceKind
 import plugin.place_android.LocationAnswer
 import plugin.http.Page
@@ -777,6 +779,78 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 main { app.activity = activity }
             }
         } finally {
+            runner.removeMonitor(monitor)
+        }
+    },
+
+    "small: share files through a read-only provider and forget old ones" to {
+        val script = Script(this)
+        script.app.activity = activity
+        val shared = LinkedBlockingQueue<Intent>()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): ActivityResult? {
+                if (intent.action != Intent.ACTION_CHOOSER) return null
+                shared += intent
+                return ActivityResult(Activity.RESULT_OK, null)
+            }
+        }
+        runner.addMonitor(monitor)
+        try {
+            val share = ShareAnswer(script.app)
+            val text = "drip replay 1\n" + "x".repeat(2 * 1024 * 1024)
+            same("", script.ask(Kinds.nil) { share.send_file(it, "report.txt", "text/plain", text, "", 4L * 1024 * 1024) })
+            val chooser = shared.poll(5, TimeUnit.SECONDS) ?: throw Wrong("nothing was shared")
+            @Suppress("DEPRECATION")
+            val sent = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            same(Intent.ACTION_SEND, sent.action)
+            same("text/plain", sent.type)
+            check(sent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0) { "no read grant" }
+            @Suppress("DEPRECATION")
+            val uri = sent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
+            same(listOf("content", "drip.demo.drip.share.files", 1), listOf(uri.scheme, uri.authority, uri.pathSegments.size))
+            val token = uri.pathSegments.single()
+            check(token.length >= 32 && token.all { it in '0'..'9' || it in 'a'..'f' } && "report" !in token) { "token $token" }
+            check(sent.clipData?.getItemAt(0)?.uri == uri) { "no clip data for the grant" }
+            same(text, activity.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
+            same("text/plain", activity.contentResolver.getType(uri))
+            activity.contentResolver.query(uri, null, null, null, null)!!.use { cursor ->
+                check(cursor.moveToFirst())
+                same("report.txt", cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)))
+                same(text.toByteArray().size.toLong(), cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)))
+            }
+            check(runCatching { activity.contentResolver.openOutputStream(uri, "w") }.isFailure) { "the provider can be written" }
+            check(runCatching { activity.contentResolver.openInputStream(uri.buildUpon().path("/../$token").build()) }.isFailure) { "a path reaches another file" }
+            val info = activity.packageManager.getProviderInfo(android.content.ComponentName(activity, SharedFiles::class.java), 0)
+            same(false, info.exported)
+            val folder = File(activity.cacheDir, "shared")
+            val firstFile = folder.listFiles()!!.single()
+            val image = File(activity.cacheDir, "share-image.png").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            same("", script.ask(Kinds.nil) { share.send_image(it, "shot.png", "image/png", drip.plugin.Image(image.path), "", 100) })
+            val second = shared.poll(5, TimeUnit.SECONDS) ?: throw Wrong("nothing was shared as an image")
+            @Suppress("DEPRECATION")
+            val sentImage = second.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            @Suppress("DEPRECATION")
+            val imageUri = sentImage.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
+            check(!firstFile.exists() && folder.listFiles()!!.size == 1) { "the old file stays" }
+            same("image/png", sentImage.type)
+            same("shot.png", activity.contentResolver.query(imageUri, null, null, null, null)!!.use {
+                it.moveToFirst()
+                it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+            })
+            check(activity.contentResolver.openInputStream(imageUri)!!.use { it.readBytes().contentEquals(byteArrayOf(1, 2, 3, 4)) })
+            same("failed 4 Give the type as `text/plain`", script.ask(Kinds.nil) { share.send_file(it, "a.txt", "bad", "x", "", 100) })
+            same("failed 4 This file is too large to share", script.ask(Kinds.nil) { share.send_file(it, "a.txt", "text/plain", "abcdef", "", 3) })
+            same("failed 4 This file is too large to share", script.ask(Kinds.nil) { share.send_image(it, "a.png", "image/png", drip.plugin.Image(image.path), "", 3) })
+            check(runCatching { activity.contentResolver.openInputStream(uri) }.isFailure) { "the old address still works" }
+            // After a day the file is gone too.
+            folder.listFiles()!!.single().setLastModified(System.currentTimeMillis() - 2 * 24 * 60 * 60 * 1000L)
+            check(runCatching { activity.contentResolver.openInputStream(imageUri) }.isFailure) { "an old file still works" }
+            same(0, folder.listFiles()!!.size, "old files")
+            main { script.app.activity = null }
+            same("failed 2", script.ask(Kinds.nil) { share.send_file(it, "a.txt", "text/plain", "a", "", 10) })
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            main { script.app.activity = activity }
             runner.removeMonitor(monitor)
         }
     },

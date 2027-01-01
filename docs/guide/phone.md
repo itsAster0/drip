@@ -8,6 +8,7 @@ Read only on a tap. Android 12 and later can tell the user. On Android 13 and la
 ```
 use apps
 use clipboard
+use share
 
 screen Code() {
   state note = ""
@@ -24,7 +25,7 @@ screen Code() {
 }
 ```
 
-`Apps.browser("https://in.example")`, `Apps.mail("hi@in.example", "Hello", "Meet me")` and `Apps.dial("5550100")` also leave the next step to the user.
+`Apps.browser("https://in.example")`, `Apps.mail("hi@in.example", "Hello", "Meet me")` and `Apps.dial("5550100")` also leave the next step to the user. `Share.send_file("report.txt", "text/plain", text)` shares a text as a file, and `Share.send_image(name, type, file)` shares a file a plugin made; set `settings share { bytes: 50 MB }` to change the file limit.
 
 ## Network and battery
 

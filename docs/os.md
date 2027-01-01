@@ -260,12 +260,12 @@ password or a token are refused, because they would stand in `drip.plugins`. The
 
 ## 7. A list for each plugin
 
-With one list for the whole app, each script could use every `Intent` as soon as `share` is on the bridge.
+With one list for the whole app, each script could use every `Intent` as soon as `clipboard` is on the bridge.
 
 - [x] A file says which parts of Android it uses, as it says which addresses: `needs Os("android.content.Intent")`. `drip check` finds a name that isn't in the
       `needs` of its file
 - [x] The list in the APK is what the app allows and what its files need. `drip plugin add` shows it before
-- [x] `share`, `clipboard`, `battery` and `apps` without Kotlin, with the same interface (without `on Battery.changed`) and the same tests on the emulator
+- [x] `clipboard`, `battery` and `apps` without Kotlin, with the same interface (without `on Battery.changed`) and the same tests on the emulator
 - [x] `network` and `unlock` without Kotlin. The bridge got `over`, `Os.in_front`, `on Os.reached` and a comparison of Android's things for them, and a plugin in
       Drip can bring a [manifest](native.md#what-android-has-to-know) with its permissions
 

@@ -84,11 +84,12 @@ or `battery.becomes(battery.Charge { percent: 10, charging: false, saving: true 
 `Apps.browser` takes an HTTPS address. `Apps.mail` writes a draft for one address, `Apps.dial` shows a number and `Apps.map` searches for a place.
 Android 8–16 leave sending and calling to the user. No call permission is needed. Even with package visibility limits from Android 11,
 Drip can ask directly without listing apps. If none can help, the call fails with “No app on this phone can do that”.
-Use `Share.send` for a choice of apps to receive text and `links` for links into your own app.
+Use `Share.send` for a choice of apps to receive text, `Share.send_file` for a text written as a file (such as a `Replay` record), `Share.send_image` for a file that a plugin made, and `links` for links into your own app. A shared file is copied into the cache folder of `share`, up to 20 MB by default (`share.bytes`), with a random name; another app gets a read-only `content://` address for that one file, granted to the chosen app only. Old files leave when a new one is shared or after a day. The name and type are only what another app shows.
 Texts passed to `Apps.browser`, `Apps.mail` and `Apps.map` allow up to 16,000 UTF-16 units by default (`apps.most`), and `Share.send` allows 100,000 (`share.most`). Both also take `most:` on a single call, or a block in `app.drip`:
 
 ```
 settings apps { most: 32000 }
+settings share { bytes: 50 MB }
 ```
 
 ## Clipboard

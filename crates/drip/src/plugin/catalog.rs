@@ -216,8 +216,8 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         name: "share",
-        about: "Hand text to another app through Android's share sheet",
-        deps: &["os"],
+        about: "Share text and files with other apps through Android's sheet",
+        deps: &[],
         extras: &[],
         notes: &[],
     },
