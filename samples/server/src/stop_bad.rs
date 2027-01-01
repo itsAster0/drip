@@ -5,6 +5,7 @@ mod json;
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use drip_engine::release::is_channel;
 use drip_server_core::{
@@ -22,6 +23,7 @@ const DAY: u64 = 86_400;
 /// Right after a release nearly nobody has said that all is well, so nothing can be worked out from less time.
 const SOONEST: u64 = 600;
 const BODY_LIMIT: usize = 64 << 10;
+const LOOK_EVERY: Duration = Duration::from_secs(300);
 
 /// From when on a release is bad.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -140,7 +142,7 @@ pub fn stop_bad(builder: Builder, setup: &Setup) -> Result<Builder, String> {
         .route("/ext/stop_bad", move |request, caller| {
             route(&route_own, &core, request, caller)
         })
-        .every(setup.settings.look, actor, move |caller| {
+        .every(LOOK_EVERY, actor, move |caller| {
             look(caller, &job_own, &counts);
             Ok(())
         }))
@@ -153,6 +155,18 @@ fn watched(channel: &drip_server_core::Channel, guard: Guard) -> Option<(Guard, 
         return None;
     }
     Some((guard, release, channel.at(), going.since))
+}
+
+struct Ready {
+    channel: String,
+    seen: u64,
+    now: u64,
+    guard: Guard,
+    release: u64,
+    before: u64,
+    since: u64,
+    take_back: bool,
+    back: Option<u64>,
 }
 
 /// Looks at each release that is on its way, channel by channel. An app or channel that has trouble doesn't keep the others back.
@@ -174,14 +188,8 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
                 continue;
             }
         };
-        let report = match counts.report(&app, now, oldest(now)) {
-            Ok(report) => report,
-            Err(why) => {
-                eprintln!("stop_bad: {app}: {why}");
-                continue;
-            }
-        };
         let channels: Vec<String> = state.channels.keys().cloned().collect();
+        let mut ready = vec![];
         for channel in channels {
             let Some(rule) = setting_for(own, &app, &channel) else {
                 continue;
@@ -189,7 +197,7 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
             let Some(guard) = rule.rule else {
                 continue;
             };
-            let (seen, now, channel_state, back) =
+            let (seen, channel_now, channel_state, back) =
                 match caller.state(Query::Channel(&app, &channel)) {
                     Ok(View::Channel {
                         seen,
@@ -207,13 +215,35 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
             let Some((guard, release, before, since)) = watched(&channel_state, guard) else {
                 continue;
             };
-            let (is, was) = (report.starts(release), report.starts(before));
-            if !guard.is_bad(&is, &was, now.saturating_sub(since)) {
+            ready.push(Ready {
+                channel,
+                seen,
+                now: channel_now,
+                guard,
+                release,
+                before,
+                since,
+                take_back: rule.take_back,
+                back,
+            });
+        }
+        if ready.is_empty() {
+            continue;
+        }
+        let report = match counts.report(&app, now, oldest(now)) {
+            Ok(report) => report,
+            Err(why) => {
+                eprintln!("stop_bad: {app}: {why}");
                 continue;
             }
-            let take_back = rule.take_back && back == Some(release);
-            let command = if take_back {
-                Command::Revert(release)
+        };
+        for item in ready {
+            let (is, was) = (report.starts(item.release), report.starts(item.before));
+            if !item.guard.is_bad(&is, &was, item.now.saturating_sub(item.since)) {
+                continue;
+            }
+            let command = if item.take_back && item.back == Some(item.release) {
+                Command::Revert(item.release)
             } else {
                 Command::Stop
             };
@@ -221,7 +251,8 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
                 "{} of {} starts were bad, and {} of {} with the one before",
                 is.bad, is.all, was.bad, was.all
             );
-            if let Err(Trouble::Changed(_)) = caller.change(&app, seen, &channel, command, &reason)
+            if let Err(Trouble::Changed(_)) =
+                caller.change(&app, item.seen, &item.channel, command, &reason)
             {
                 // Another server or a person was first. The next look sees what they did.
             }

@@ -11,6 +11,41 @@ use std::{
 
 const NOW: u64 = 1_800_000_000;
 
+/// A folder that counts the reads and listings of its files.
+struct Counting {
+    inner: Folder,
+    ops: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Store for Counting {
+    fn read(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        self.ops.fetch_add(1, Ordering::Relaxed);
+        self.inner.read(path, limit)
+    }
+    fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool> {
+        self.inner.create(path, bytes)
+    }
+    fn replace(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.replace(path, bytes)
+    }
+    fn remove(&self, path: &str) -> io::Result<()> {
+        self.inner.remove(path)
+    }
+    fn list(&self, folder: &str) -> io::Result<Vec<String>> {
+        self.ops.fetch_add(1, Ordering::Relaxed);
+        self.inner.list(folder)
+    }
+    fn meta(&self, path: &str) -> io::Result<Option<drip_server_core::Meta>> {
+        self.inner.meta(path)
+    }
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.touch(path, bytes)
+    }
+    fn is_public(&self, path: &str) -> io::Result<bool> {
+        self.inner.is_public(path)
+    }
+}
+
 struct Temp(PathBuf);
 impl Temp {
     fn new(name: &str) -> Self {
@@ -1036,9 +1071,8 @@ fn bad_counts(counts: &crate::counts::Counts, now: u64, app: &str) {
 
 #[test]
 fn a_stopping_rule_changes_while_running_and_a_person_wins() {
-    use drip_server_core::{Command, Folder, Kind, Rollout};
+    use drip_server_core::{Action, Command, Folder, Kind, Rollout};
     use std::sync::atomic::AtomicU64;
-    use std::time::Duration;
 
     let temp = Temp::new("stop-bad-running");
     let home = temp.0.join("home");
@@ -1074,9 +1108,17 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     let mut settings = Settings::read(&home).unwrap();
     settings.store = store_path;
     settings.listen = "127.0.0.1:0".parse().unwrap();
-    settings.look = Duration::from_millis(50);
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     let live_counts = setup.counts_with(None).unwrap();
+    let own = setup.own("stop_bad").unwrap();
+    let job = core
+        .context(
+            "the counts",
+            &["*"],
+            &["*"],
+            &[Action::State, Action::Stop, Action::Revert],
+        )
+        .unwrap();
     bad_counts(&live_counts, NOW, app);
     now.store(NOW + 86_400, Ordering::SeqCst);
     let ops = crate::logins::make_login(
@@ -1117,7 +1159,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     assert!(initial.contains("\"rule\":\"off\""), "{initial}");
     assert!(initial.contains("\"take_back\":false"), "{initial}");
     let start = test_owner(&core).events(app, None, 100).unwrap().next;
-    std::thread::sleep(Duration::from_millis(150));
+    crate::stop_bad::look(&job, &own, &live_counts);
     assert_eq!(
         test_channel(&core, app, "main")
             .going
@@ -1135,7 +1177,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     assert!(shown.contains("\"who\":\"ops\""), "{shown}");
     assert!(shown.contains("\"reason\":\"watch release 2\""), "{shown}");
     // The counts are not bad enough yet.
-    std::thread::sleep(Duration::from_millis(150));
+    crate::stop_bad::look(&job, &own, &live_counts);
     assert_eq!(
         test_channel(&core, app, "main")
             .going
@@ -1146,15 +1188,11 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
     );
     // Four more phones have trouble, and the running server stops it without a restart.
     take_counts(&live_counts, NOW, app, 2, 100..104, 4, 3);
-    let mut stopped = false;
-    for _ in 0..250 {
-        if test_channel(&core, app, "main").going.is_none() {
-            stopped = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(stopped, "the running server didn't stop the bad release");
+    crate::stop_bad::look(&job, &own, &live_counts);
+    assert!(
+        test_channel(&core, app, "main").going.is_none(),
+        "the running server didn't stop the bad release"
+    );
     let channel = test_channel(&core, app, "main");
     assert_eq!(channel.at(), 1);
     assert!(channel.stopped.contains(&2));
@@ -1192,7 +1230,7 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
         )
         .unwrap();
     take_counts(&live_counts, NOW, app, 2, 200..205, 4, 4);
-    std::thread::sleep(Duration::from_millis(200));
+    crate::stop_bad::look(&job, &own, &live_counts);
     assert_eq!(
         test_channel(&core, app, "main")
             .going
@@ -1218,9 +1256,8 @@ fn a_stopping_rule_changes_while_running_and_a_person_wins() {
 
 #[test]
 fn a_stopping_rule_can_take_a_bad_release_back_when_somebody_may_revert() {
-    use drip_server_core::{Folder, Kind, Rollout};
+    use drip_server_core::{Action, Folder, Kind, Rollout};
     use std::sync::atomic::AtomicU64;
-    use std::time::Duration;
 
     let temp = Temp::new("stop-bad-take-back");
     let home = temp.0.join("home");
@@ -1256,9 +1293,17 @@ fn a_stopping_rule_can_take_a_bad_release_back_when_somebody_may_revert() {
     let mut settings = Settings::read(&home).unwrap();
     settings.store = store_path;
     settings.listen = "127.0.0.1:0".parse().unwrap();
-    settings.look = Duration::from_millis(50);
     let setup = Setup::with_core(settings, core.clone()).unwrap();
     let live_counts = setup.counts_with(None).unwrap();
+    let own = setup.own("stop_bad").unwrap();
+    let job = core
+        .context(
+            "the counts",
+            &["*"],
+            &["*"],
+            &[Action::State, Action::Stop, Action::Revert],
+        )
+        .unwrap();
     bad_counts(&live_counts, NOW, app);
     take_counts(&live_counts, NOW, app, 2, 100..104, 4, 3);
     now.store(NOW + 86_400, Ordering::SeqCst);
@@ -1300,16 +1345,9 @@ fn a_stopping_rule_can_take_a_bad_release_back_when_somebody_may_revert() {
     );
     assert!(changed.starts_with("HTTP/1.1 200 "), "{changed}");
     assert!(changed.contains("\"take_back\":true"), "{changed}");
-    let mut reverted = false;
-    for _ in 0..250 {
-        if test_channel(&core, app, "main").back_from == Some(2) {
-            reverted = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(reverted, "the bad release wasn't taken back");
+    crate::stop_bad::look(&job, &own, &live_counts);
     let channel = test_channel(&core, app, "main");
+    assert_eq!(channel.back_from, Some(2), "the bad release wasn't taken back");
     assert_eq!(channel.at(), 1);
     assert_eq!(channel.back_from, Some(2));
     let page = test_owner(&core).events(app, Some(&start), 256).unwrap();
@@ -1556,6 +1594,103 @@ fn stop_bad_needs_state_to_read_and_stop_to_change_and_revert_for_take_back() {
     assert_eq!(latest.who, "boss");
     assert_eq!(latest.reason, "revert");
     running.stop();
+}
+
+#[test]
+fn the_stopping_rule_reads_no_counts_while_off_and_once_for_an_app() {
+    use drip_server_core::{Action, Command, Folder, Rollout};
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+
+    let temp = Temp::new("stop-bad-reads");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("core-store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let created = test_owner(&core)
+        .change(app, seen, "beta", Command::Create, "test")
+        .unwrap()
+        .seen;
+    let rollout = Rollout::decode("10").unwrap();
+    let (seen, _) = publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        created,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::With(rollout.clone()),
+    );
+    let _ = seen;
+    test_owner(&core)
+        .change(
+            app,
+            test_seen(&core, app),
+            "beta",
+            Command::Give {
+                release: 2,
+                rollout,
+            },
+            "test",
+        )
+        .unwrap();
+    let ops = Arc::new(AtomicUsize::new(0));
+    let counting = Arc::new(Counting {
+        inner: Folder::new(&temp.0.join("counts-store")).unwrap(),
+        ops: ops.clone(),
+    });
+    let counts =
+        crate::counts::Counts::open(Own::new(counting, "counts").unwrap(), None).unwrap();
+    let stop_own = Own::new(
+        Arc::new(Folder::new(&temp.0.join("stop-store")).unwrap()),
+        "stop_bad",
+    )
+    .unwrap();
+    let caller = core
+        .context(
+            "the counts",
+            &["*"],
+            &["*"],
+            &[Action::State, Action::Stop, Action::Revert],
+        )
+        .unwrap();
+    ops.store(0, Ordering::SeqCst);
+    crate::stop_bad::look(&caller, &stop_own, &counts);
+    assert_eq!(ops.load(Ordering::SeqCst), 0, "the counts were read while off");
+    stop_own
+        .values(app, "main")
+        .unwrap()
+        .change(0, "ann", "test", "rule on\ntake_back false")
+        .unwrap();
+    ops.store(0, Ordering::SeqCst);
+    crate::stop_bad::look(&caller, &stop_own, &counts);
+    let one = ops.load(Ordering::SeqCst);
+    assert!(one > 0, "the counts weren't read while on");
+    stop_own
+        .values(app, "beta")
+        .unwrap()
+        .change(0, "ann", "test", "rule on\ntake_back false")
+        .unwrap();
+    ops.store(0, Ordering::SeqCst);
+    crate::stop_bad::look(&caller, &stop_own, &counts);
+    assert_eq!(
+        ops.load(Ordering::SeqCst),
+        one,
+        "two channels read the report more than once"
+    );
 }
 
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [

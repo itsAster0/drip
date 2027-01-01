@@ -64,7 +64,7 @@ serve(&[&logins, &previews, &plans, &counts, &stop_bad])
   law says so.
 - `stop_bad` reads the counts and stops a release that is on its way when too many of its
   starts are bad, or takes it back when allowed. Its rule per app and channel lives in
-  `own/stop_bad`, is off at first, and is read at each look (every `look`), so it changes
+  `own/stop_bad`, is off at first, and is read every five minutes, so it changes
   while the server runs. `GET /ext/stop_bad/<app>/<channel>` needs `State` and returns
   `seen`, `rule`, `take_back`, `who`, `when` and `reason` as JSON;
   `POST` needs `Stop` and `Revert` when `take_back` is true, and takes
