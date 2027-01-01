@@ -4,6 +4,7 @@ mod check;
 mod curl;
 mod logins;
 mod own;
+mod previews;
 #[cfg(test)]
 mod s3;
 mod serve;
@@ -14,6 +15,7 @@ mod time;
 
 pub use logins::{Logins, logins};
 pub use own::{Own, Value, Values};
+pub use previews::previews;
 pub use serve::serve;
 pub use settings::{Settings, new};
 
@@ -56,6 +58,10 @@ impl Setup {
     /// Gives a part a private store below own/name.
     pub fn own(&self, name: &str) -> Result<Own, String> {
         Own::new(self.store.clone(), name)
+    }
+
+    pub(crate) fn core(&self) -> Arc<Core> {
+        self.core.clone()
     }
 
     /// Gives a clock job only the listed operations across apps and channels.

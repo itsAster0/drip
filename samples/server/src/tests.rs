@@ -489,3 +489,170 @@ fn a_login_works_over_http_and_is_read_again_when_it_changes() {
     assert!(change.starts_with("HTTP/1.1 403 "), "{change}");
     running.stop();
 }
+
+#[test]
+fn the_preview_page_is_plain_strict_and_forgets_ended_previews() {
+    use drip_engine::release::{File, Key, List, sha256};
+    use drip_release::{Keys, Listed, Slip, Went};
+    use drip_server_core::{Action, Core, Delivery, Folder, Part};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let temp = Temp::new("preview-page");
+    let keys = Keys::new(&temp.0.join("keys"));
+    keys.make_unprotected().unwrap();
+    let first = keys.first_public().unwrap();
+    let second = keys.second_public().unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let app = "in.example";
+    let key = Key {
+        turn: 0,
+        public: first,
+    };
+    let owner = core
+        .context(
+            "owner",
+            &["*"],
+            &["*"],
+            &[
+                Action::Register,
+                Action::Put,
+                Action::Release,
+                Action::Preview,
+                Action::State,
+                Action::Stop,
+                Action::Advance,
+            ],
+        )
+        .unwrap();
+    let seen = owner.register(app, key.clone(), second).unwrap().seen;
+    let module = drip_code::encode(&drip_code::Module {
+        ints: vec![1],
+        ..Default::default()
+    });
+    let file = File {
+        name: sha256(&module),
+        size: module.len() as u32,
+    };
+    let make_list = |number: u64, preview: Option<&str>| {
+        let mut list = List {
+            app: app.into(),
+            number,
+            made_at: 1_800_000_000,
+            key: key.clone(),
+            files: vec![file.clone()],
+            preview: preview.map(String::from),
+            ..Default::default()
+        };
+        list.made_for = list.short_name();
+        list
+    };
+    // Release 1 is the build in the store, so later over-the-air lists have a build to compare with.
+    let build = make_list(1, None);
+    let build_bytes = build.encode().unwrap();
+    let build_name = sha256(&build_bytes);
+    let engine = b"engine\n".to_vec();
+    let engine_name = sha256(&engine);
+    let build_slip = Slip {
+        app: app.into(),
+        number: 1,
+        version: "1.0".into(),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        lists: vec![Listed {
+            list: build_name,
+            went: Went::Inside,
+        }],
+        build: Some((1, build_name, engine_name)),
+        ..Slip::default()
+    };
+    let signed_build = keys.signed(None, build_slip.encode().as_bytes()).unwrap();
+    owner.put(app, Part::File(file.name), &module).unwrap();
+    owner
+        .put(app, Part::Paper(build_name), &build_bytes)
+        .unwrap();
+    owner.put(app, Part::Paper(engine_name), &engine).unwrap();
+    let first = owner
+        .release(app, seen, &signed_build, Delivery::Default)
+        .unwrap();
+    // Release 2 is a preview for the same build.
+    let list = make_list(2, Some("test"));
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = keys.signed(None, &list_bytes).unwrap();
+    let signed_list_name = sha256(&signed_list);
+    let slip = Slip {
+        app: app.into(),
+        number: 2,
+        version: "1.1".into(),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        after: Some(sha256(&signed_build)),
+        preview: Some("test".into()),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_list_name),
+        }],
+        ..Slip::default()
+    };
+    let signed_slip = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    owner
+        .put(app, Part::Paper(signed_list_name), &signed_list)
+        .unwrap();
+    let got = owner
+        .release(app, first.seen, &signed_slip, Delivery::Preview(3600))
+        .unwrap();
+    assert_eq!(got.seen, first.seen + 1);
+
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[previews])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let get = |path: &str| {
+        http(
+            address,
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+        )
+    };
+    let page = get("/ext/preview/in.example/test");
+    assert!(page.starts_with("HTTP/1.1 200 "), "{page}");
+    assert!(
+        page.contains("Content-Security-Policy: default-src 'none'"),
+        "{page}"
+    );
+    assert!(page.contains("Cache-Control: no-store"), "{page}");
+    assert!(!page.contains("<script"), "{page}");
+    assert!(page.contains("in.example://preview/test"), "{page}");
+    assert!(page.contains("Ends on "), "{page}");
+    let missing = get("/ext/preview/in.example/never-was");
+    assert!(missing.starts_with("HTTP/1.1 404 "), "{missing}");
+    let post = http(
+        address,
+        "POST /ext/preview/in.example/test HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    );
+    assert!(post.starts_with("HTTP/1.1 405 "), "{post}");
+    now.store(1_800_000_000 + 3601, Ordering::SeqCst);
+    core.repair(app).unwrap();
+    let ended = get("/ext/preview/in.example/test");
+    assert!(ended.starts_with("HTTP/1.1 404 "), "{ended}");
+    assert_eq!(
+        ended.split_once("\r\n\r\n").unwrap().1,
+        missing.split_once("\r\n\r\n").unwrap().1
+    );
+    running.stop();
+}
