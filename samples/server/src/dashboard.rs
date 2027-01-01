@@ -280,6 +280,9 @@ impl Dashboard {
         path: &[&str],
         up_to: impl Fn(&str) -> Result<u64, Trouble>,
     ) -> Result<String, (u16, String)> {
+        if path.first().is_some_and(|first| !is_app(first)) {
+            return Err((404, "There is nothing here".into()));
+        }
         let core = &*self.core;
         let apps: Vec<&str> = actor.apps.iter().map(String::as_str).collect();
         let channels: Vec<&str> = actor.channels.iter().map(String::as_str).collect();

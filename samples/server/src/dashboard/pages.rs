@@ -1874,9 +1874,10 @@ fn change_inner(
     } else {
         "changed from the dashboard"
     };
+    let (_, _, before) = state_of(&context, app)?;
     match context.change(app, seen, &channel, command, reason) {
         Ok(receipt) => {
-            let line = done_line(&wanted, app);
+            let line = done_line(&wanted, &before);
             let mut response = done_page(here, app, &line);
             if receipt.late {
                 let text = String::from_utf8(response.body.clone()).unwrap_or_default();
@@ -1893,8 +1894,7 @@ fn change_inner(
     }
 }
 
-fn done_line(wanted: &Wanted, app: &str) -> String {
-    let _ = app;
+fn done_line(wanted: &Wanted, before: &State) -> String {
     match wanted {
         Wanted::Create { channel } => format!("made the channel `{channel}`"),
         Wanted::Defaults { channel, rollout } => format!(
@@ -1906,23 +1906,53 @@ fn done_line(wanted: &Wanted, app: &str) -> String {
             release,
             rollout,
         } => format!(
-            "gave release {release} to {}",
+            "gave {} to {}",
+            words::named(before, *release),
             words::to_one(&rollout.shares, &rollout.rule, rollout.hours, channel)
         ),
         Wanted::Share {
             channel, rollout, ..
-        } => format!(
-            "let release {} go to {}",
-            channel,
-            words::to_one(&rollout.shares, &rollout.rule, rollout.hours, channel)
-        ),
-        Wanted::Stop { channel } => format!("stopped the release in `{channel}`"),
-        Wanted::Revert { channel, release } => {
-            format!("took back release {release} in `{channel}`, so phones that have it go back")
+        } => {
+            let release = before
+                .channels
+                .get(channel)
+                .map(channel_release)
+                .unwrap_or(0);
+            format!(
+                "let {} go to {}",
+                words::named(before, release),
+                words::to_one(&rollout.shares, &rollout.rule, rollout.hours, channel)
+            )
         }
-        Wanted::Cancel { channel } => format!("took back the waiting release in `{channel}`"),
+        Wanted::Stop { channel } => {
+            let channel_state = before.channels.get(channel);
+            let release = channel_state
+                .and_then(|it| it.going.as_ref().map(|g| g.release))
+                .or_else(|| channel_state.and_then(|it| it.had.last().copied()))
+                .unwrap_or(0);
+            format!(
+                "stopped {} in `{channel}`",
+                words::named(before, release)
+            )
+        }
+        Wanted::Revert { channel, release } => format!(
+            "took back {} in `{channel}`, so phones that have it go back",
+            words::named(before, *release)
+        ),
+        Wanted::Cancel { channel } => {
+            let release = before
+                .channels
+                .get(channel)
+                .and_then(|it| it.waiting.as_ref())
+                .map_or(0, |it| it.release);
+            format!("took back {} in `{channel}`", words::named(before, release))
+        }
         Wanted::Preview { channel, ttl } => {
-            format!("extended preview `{channel}` for {}", shown_span(*ttl))
+            if before.channels.contains_key(channel) {
+                format!("extended preview `{channel}` for {}", shown_span(*ttl))
+            } else {
+                format!("made preview `{channel}` for {}", shown_span(*ttl))
+            }
         }
         Wanted::Expire { channel } => format!("ended preview `{channel}`"),
         Wanted::Rule { channel, .. } => format!("changed the stopping rule of `{channel}`"),

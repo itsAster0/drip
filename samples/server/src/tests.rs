@@ -1989,6 +1989,440 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
     running.stop();
 }
 
+struct DashServer {
+    _temp: Temp,
+    home: PathBuf,
+    core: Arc<Core>,
+    address: std::net::SocketAddr,
+    _running: drip_server_core::Running,
+    token: String,
+    keys: drip_release::Keys,
+    key: drip_server_core::Key,
+    seen: u64,
+    slip: drip_engine::release::Name,
+    clock: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl DashServer {
+    fn new(name: &str) -> Self {
+        use std::sync::atomic::AtomicU64;
+        let temp = Temp::new(name);
+        let home = temp.0.join("home");
+        crate::new(&home).unwrap();
+        let token = crate::logins::make_login(&home, "owner", &[]).unwrap();
+        let clock = Arc::new(AtomicU64::new(NOW));
+        let now = clock.clone();
+        let core = Arc::new(
+            Core::open_with_clock(
+                Box::new(Folder::new(&temp.0.join("home/store")).unwrap()),
+                move || now.load(Ordering::SeqCst),
+            )
+            .unwrap(),
+        );
+        let (keys, key) = test_keys(&temp);
+        let app = "in.example";
+        let seen = test_owner(&core)
+            .register(app, key.clone(), keys.second_public().unwrap())
+            .unwrap()
+            .seen;
+        let (seen, slip) = publish_build(&core, &keys, app, &key, seen);
+        let mut settings = Settings::read(&home).unwrap();
+        settings.listen = "127.0.0.1:0".parse().unwrap();
+        let setup = Setup::with_core(settings, core.clone()).unwrap();
+        let running = setup
+            .build(&[
+                &logins,
+                &previews,
+                &plans,
+                &counts,
+                &stop_bad,
+                &dashboard,
+            ])
+            .unwrap()
+            .start("127.0.0.1:0")
+            .unwrap();
+        Self {
+            _temp: temp,
+            home,
+            core,
+            address: running.address,
+            _running: running,
+            token,
+            keys,
+            key,
+            seen,
+            slip,
+            clock,
+        }
+    }
+
+    fn publish(&mut self, number: u64) {
+        let app = "in.example";
+        let (seen, slip) = publish_air(
+            &self.core,
+            &self.keys,
+            app,
+            &self.key,
+            test_seen(&self.core, app),
+            number,
+            self.slip,
+            None,
+            drip_server_core::Delivery::Default,
+        );
+        self.seen = seen;
+        self.slip = slip;
+    }
+
+    fn publish_preview(&mut self, number: u64, slug: &str, ttl: u64) {
+        let app = "in.example";
+        let (seen, slip) = publish_air(
+            &self.core,
+            &self.keys,
+            app,
+            &self.key,
+            test_seen(&self.core, app),
+            number,
+            self.slip,
+            Some(slug),
+            drip_server_core::Delivery::Preview(ttl),
+        );
+        self.seen = seen;
+        self.slip = slip;
+    }
+
+    fn login(&self) -> String {
+        let got = dash_web(
+            self.address,
+            "POST /ext/dashboard/login",
+            DASH_OWN,
+            &dash_form(&[("to", ""), ("login", &self.token)]),
+        );
+        assert_eq!(got.status, 303, "{}", got.body);
+        got.cookie()
+    }
+
+    fn get(&self, path: &str, cookie: &str) -> DashGot {
+        dash_web(self.address, &format!("GET /ext/dashboard{path}"), cookie, "")
+    }
+
+    fn post(&self, path: &str, cookie: &str, fields: &[(&str, &str)]) -> DashGot {
+        let headers = format!("{DASH_OWN}{cookie}");
+        dash_web(
+            self.address,
+            &format!("POST /ext/dashboard{path}"),
+            &headers,
+            &dash_form(fields),
+        )
+    }
+
+    fn ask(&self, cookie: &str, page: &DashGot, fields: &[(&str, &str)]) -> DashGot {
+        let (token, seen) = (page.field("token"), page.field("seen"));
+        let mut all: Vec<(&str, &str)> = vec![("token", &token), ("seen", &seen)];
+        all.extend_from_slice(fields);
+        self.post("/in.example/ask", cookie, &all)
+    }
+
+    fn yes(&self, cookie: &str, page: &DashGot) -> DashGot {
+        let (token, seen, change) = (
+            page.field("token"),
+            page.field("seen"),
+            page.field("change"),
+        );
+        self.post(
+            "/in.example/do",
+            cookie,
+            &[("token", &token), ("seen", &seen), ("change", &change)],
+        )
+    }
+
+    fn does(&self, cookie: &str, fields: &[(&str, &str)]) -> DashGot {
+        let ask = self.ask(cookie, &self.get("/in.example", cookie), fields);
+        assert_eq!(ask.status, 200, "{}", ask.body);
+        let done = self.yes(cookie, &ask);
+        assert_eq!(done.status, 200, "{}", done.body);
+        assert!(done.body.contains("<h1>Done</h1>"), "{}", done.body);
+        done
+    }
+}
+
+#[test]
+fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_change_them() {
+    use drip_server_core::Query;
+    let mut real = DashServer::new("dash-pages");
+    let app = "in.example";
+    let cookie = real.login();
+    // An app with its first release.
+    let page = real.get(&format!("/{app}"), &cookie);
+    assert_eq!(page.status, 200, "{}", page.body);
+    page.has("<h1>in.example</h1>");
+    page.has("It has release 1, version 1.0 for all phones");
+    // Create a new channel.
+    let ask = real.ask(&cookie, &page, &[("what", "channel"), ("channel", " beta ")]);
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    ask.has("<code>beta</code> is a new channel");
+    ask.has("No phone gets anything else");
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("<bdi>owner</bdi> made the channel <code>beta</code>");
+    // Where new releases go.
+    let done = real.does(
+        &cookie,
+        &[("what", "new"), ("channel", "beta"), ("share", "25")],
+    );
+    done.has("<bdi>owner</bdi> let new releases go to 25% of the phones of <code>beta</code>");
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("New releases go to 25% of the phones of <code>beta</code>");
+    // A second release goes to beta as the new default says.
+    real.publish(2);
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("<option value=\"2\">release 2, version 1.1</option>");
+    // Give release 2 to main with a plan.
+    let ask = real.ask(
+        &cookie,
+        &page,
+        &[
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "2"),
+            ("share", "10, 40 after 6h, 100 after 1d"),
+        ],
+    );
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    ask.has("Of 100 phones of <code>main</code>, about 10 get release 2, version 1.1, and the others get release 1, version 1.0");
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("gave release 2, version 1.1");
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("Go on to 40% now");
+    // Next step now.
+    let done = real.does(&cookie, &[("what", "next"), ("channel", "main")]);
+    done.has("let release 2, version 1.1 go to 40%");
+    // Change the share down to 20.
+    let ask = real.ask(
+        &cookie,
+        &real.get(&format!("/{app}"), &cookie),
+        &[("what", "share"), ("channel", "main"), ("share", "20")],
+    );
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    ask.has("about 20 get release 2, version 1.1");
+    ask.has("About 40 of 100 may have release 2 already, and keep it");
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    // Stop it.
+    let ask = real.ask(
+        &cookie,
+        &real.get(&format!("/{app}"), &cookie),
+        &[("what", "stop"), ("channel", "main")],
+    );
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    ask.has("all 100 get release 1, version 1.0");
+    ask.has("About 20 of 100 may have release 2 already, and keep it");
+    ask.has("<code>drip rollback .. --send</code> repairs those");
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("<bdi>owner</bdi> stopped release 2, version 1.1 in <code>main</code>");
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("Stopped: release 2");
+    page.has("Go on with release 2");
+    // It goes on again with 50%, then to all phones.
+    let ask = real.ask(
+        &cookie,
+        &page,
+        &[
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "2"),
+            ("share", "50"),
+        ],
+    );
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    ask.has("Release 2 was stopped here before");
+    ask.has("about 50 get release 2, version 1.1");
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("Give it to all phones");
+    let done = real.does(
+        &cookie,
+        &[
+            ("what", "share"),
+            ("channel", "main"),
+            ("share", "100"),
+            ("rule", ""),
+            ("steps", ""),
+        ],
+    );
+    done.has("let release 2, version 1.1 go to all phones of <code>main</code>");
+    let (_, _, state) = match test_owner(&real.core).state(Query::App(app)).unwrap() {
+        drip_server_core::View::App { seen, now, state, .. } => (seen, now, *state),
+        _ => unreachable!(),
+    };
+    assert_eq!(state.channels["main"].at(), 2);
+    assert!(state.channels["main"].going.is_none());
+    // A preview is shown apart and can be extended and ended.
+    real.publish_preview(3, "login-fix", 7 * 86_400);
+    let page = real.get(&format!("/{app}"), &cookie);
+    assert_eq!(page.status, 200, "{}", page.body);
+    let channels_at = page.body.find("<h2>Channels</h2>").unwrap();
+    let previews_at = page.body.find("<h2>Previews</h2>").unwrap();
+    let releases_at = page.body.find("<h2>Releases</h2>").unwrap();
+    assert!(channels_at < previews_at && previews_at < releases_at);
+    let between = &page.body[channels_at..previews_at];
+    let previews = &page.body[previews_at..releases_at];
+    assert!(!between.contains("preview/login-fix"), "{between}");
+    assert!(previews.contains("preview/login-fix"), "{previews}");
+    assert!(previews.contains("Ends "), "{previews}");
+    assert!(previews.contains("End now"), "{previews}");
+    assert!(previews.contains("Give it more time"), "{previews}");
+    assert!(previews.contains("/ext/preview/in.example/login-fix"), "{previews}");
+    let ask = real.ask(
+        &cookie,
+        &page,
+        &[
+            ("what", "preview"),
+            ("channel", "preview/login-fix"),
+            ("ttl", "30d"),
+        ],
+    );
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("extended preview");
+    let ask = real.ask(
+        &cookie,
+        &real.get(&format!("/{app}"), &cookie),
+        &[("what", "expire"), ("channel", "preview/login-fix")],
+    );
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("ended preview");
+    // What can't be done says why and changes nothing.
+    let page = real.get(&format!("/{app}"), &cookie);
+    let before = test_seen(&real.core, app);
+    for (fields, status, why) in [
+        (
+            vec![
+                ("what", "give"),
+                ("channel", "main"),
+                ("release", "1"),
+                ("share", "100"),
+            ],
+            422,
+            "they take no older one",
+        ),
+        (
+            vec![("what", "share"), ("channel", "main"), ("share", "20")],
+            422,
+            "nothing to share out",
+        ),
+        (
+            vec![
+                ("what", "share"),
+                ("channel", "beta"),
+                ("share", "50, 20 after 1h"),
+            ],
+            422,
+            "higher than the one before",
+        ),
+        (
+            vec![
+                ("what", "share"),
+                ("channel", "beta"),
+                ("share", "<b>"),
+            ],
+            422,
+            "<code>&lt;b&gt;</code> isn&#39;t a share",
+        ),
+        (
+            vec![("what", "next"), ("channel", "beta")],
+            422,
+            "has no plan",
+        ),
+        (
+            vec![("what", "stop"), ("channel", "../x")],
+            422,
+            "There is no channel",
+        ),
+        (
+            vec![("what", "channel"), ("channel", "<b>")],
+            422,
+            "can&#39;t be a channel",
+        ),
+        (
+            vec![("what", "channel"), ("channel", "a\nstop main")],
+            422,
+            "can&#39;t be a channel",
+        ),
+        (
+            vec![("what", "release"), ("channel", "main")],
+            400,
+            "isn&#39;t a request",
+        ),
+        (vec![("what", "stop")], 400, "isn&#39;t a request"),
+    ] {
+        let got = real.ask(&cookie, &page, &fields);
+        assert_eq!(got.status, status, "{}", got.body);
+        got.has(why);
+        got.lacks("<script");
+    }
+    assert_eq!(test_seen(&real.core, app), before);
+    // Only the token holder can act; foreign pages and bad tokens can't.
+    let ask = real.ask(
+        &cookie,
+        &page,
+        &[("what", "stop"), ("channel", "main")],
+    );
+    let (token, seen, change) = (
+        page.field("token"),
+        page.field("seen"),
+        ask.field("change"),
+    );
+    assert_eq!(
+        real.post(
+            "/in.example/do",
+            &cookie,
+            &[("seen", &seen), ("change", &change)]
+        )
+        .status,
+        403
+    );
+    let foreign = dash_web(
+        real.address,
+        "POST /ext/dashboard/in.example/ask",
+        &format!("Sec-Fetch-Site: cross-site\r\n{cookie}"),
+        &dash_form(&[("token", &token), ("seen", &seen), ("what", "stop")]),
+    );
+    assert_eq!(foreign.status, 403);
+    for bad in ["", "step main", "release 00", "stop main\n"] {
+        let got = real.post(
+            "/in.example/do",
+            &cookie,
+            &[("token", &token), ("seen", &seen), ("change", bad)],
+        );
+        assert!(got.status == 400 || got.status == 422, "{bad}: {}", got.status);
+    }
+    // Every page keeps the same safety headers and escapes text.
+    for got in [
+        real.get("", &cookie),
+        real.get(&format!("/{app}"), &cookie),
+        real.get("/in.other", &cookie),
+        real.get("/x", &cookie),
+    ] {
+        assert!(matches!(got.status, 200 | 404));
+        assert_eq!(
+            got.header("Content-Security-Policy"),
+            Some("default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        );
+        assert_eq!(got.header("Cache-Control"), Some("no-store"));
+        assert_eq!(got.header("X-Frame-Options"), Some("DENY"));
+        got.lacks("<script");
+        for no in [" style=", " src=", "href=\"http", "url("] {
+            got.lacks(no);
+        }
+    }
+}
+
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [
     drip_server_core::Action::State,
     drip_server_core::Action::Events,
