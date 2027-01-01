@@ -484,12 +484,12 @@ impl Paper for JavaPaper {
     }
 }
 
-/// Each answer is three 32-bit numbers. Checked so a bogus count cannot wrap on 32-bit targets.
+/// Each answer is four 32-bit numbers. Checked so a bogus count cannot wrap on 32-bit targets.
 fn measure_bytes(questions: &[u8]) -> Option<usize> {
     let count = questions
         .first_chunk()
         .map_or(0, |count| u32::from_le_bytes(*count));
-    usize::try_from(count).ok()?.checked_mul(12)
+    usize::try_from(count).ok()?.checked_mul(16)
 }
 
 /// An object that any thread can use.
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn measure_count_overflow_is_refused() {
         assert_eq!(measure_bytes(&[]), Some(0));
-        assert_eq!(measure_bytes(&3u32.to_le_bytes()), Some(36));
+        assert_eq!(measure_bytes(&3u32.to_le_bytes()), Some(48));
         let max = measure_bytes(&u32::MAX.to_le_bytes());
         assert_eq!(max.is_none(), size_of::<usize>() == 4);
         let big = measure_bytes(&(0x2000_0000u32).to_le_bytes());
