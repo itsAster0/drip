@@ -5,6 +5,8 @@ mod sketch;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use report::Starts;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, ErrorKind};
@@ -388,7 +390,10 @@ impl Live {
         }
         let key = (app.to_string(), msg.day);
         let day = self.days.get(&key);
-        let fresh = day.is_none_or(|d| !d.rows.contains_key(&(msg.release, msg.build.clone(), msg.channel.clone())));
+        let fresh = day.is_none_or(|d| {
+            !d.rows
+                .contains_key(&(msg.release, msg.build.clone(), msg.channel.clone()))
+        });
         if fresh && (self.groups >= MAX_LIVE || day.is_some_and(|d| d.rows.len() >= GROUPS)) {
             return Err(429);
         }
@@ -443,9 +448,10 @@ impl Live {
                 .or_default()
                 .insert(id)
         }
-        if msg.phone && let Some(id) = phone {
-            let bad = (msg.totals.n[BAD] != 0 || msg.totals.n[LATE_CRASH] != 0)
-                .then_some(release);
+        if msg.phone
+            && let Some(id) = phone
+        {
+            let bad = (msg.totals.n[BAD] != 0 || msg.totals.n[LATE_CRASH] != 0).then_some(release);
             for r in bad.into_iter().chain(msg.undone.iter().copied()) {
                 day.bad_people
                     .entry((r, channel.clone()))
@@ -519,7 +525,7 @@ pub(crate) struct Counts {
     live: Mutex<Live>,
     seen: SeenDays,
     writes: Mutex<Flush>,
-    handler: Option<Handler>,
+    handler: Mutex<Option<Handler>>,
 }
 
 impl std::fmt::Debug for Counts {
@@ -535,7 +541,7 @@ impl Counts {
             live: Mutex::new(Live::default()),
             seen: SeenDays::default(),
             writes: Mutex::new(Flush::default()),
-            handler,
+            handler: Mutex::new(handler),
         })
     }
 
@@ -557,15 +563,19 @@ impl Counts {
     }
 
     pub(crate) fn hand(&self, message: Message) {
-        let Some(handler) = self.handler.clone() else {
+        let Some(handler) = self
+            .handler
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+        else {
             return;
         };
         let _ = std::thread::Builder::new()
             .name("counts-hand".into())
             .spawn(move || {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handler(&message)
-                }));
+                let _ =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(&message)));
             });
     }
 
@@ -587,12 +597,7 @@ impl Counts {
         let mut paths = vec![];
         for ((app, day), data) in days {
             state.seq += 1;
-            let path = format!(
-                "{app}/{}/part-{}-{}",
-                stamp(day),
-                state.node,
-                state.seq
-            );
+            let path = format!("{app}/{}/part-{}-{}", stamp(day), state.node, state.seq);
             paths.push((path, data));
         }
         state.pending.extend(paths);
@@ -824,7 +829,10 @@ fn report_route(
     let report = match counts.report(app, now, oldest(now)) {
         Ok(report) => report,
         Err(error) if error.kind() == ErrorKind::WouldBlock => {
-            return Ok(response(503, "The counts are being saved. Try again soon\n"));
+            return Ok(response(
+                503,
+                "The counts are being saved. Try again soon\n",
+            ));
         }
         Err(_) => return Ok(response(500, "The server can't read its files\n")),
     };
@@ -842,10 +850,13 @@ impl Setup {
             .counts
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if handler.is_none()
-            && let Some(weak) = slot.as_ref()
-            && let Some(counts) = weak.upgrade()
-        {
+        if let Some(counts) = slot.as_ref().and_then(std::sync::Weak::upgrade) {
+            if let Some(handler) = handler {
+                *counts
+                    .handler
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()) = Some(handler);
+            }
             return Ok(counts);
         }
         let counts = Arc::new(Counts::open(self.own("counts")?, handler)?);

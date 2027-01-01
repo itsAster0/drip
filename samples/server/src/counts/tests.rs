@@ -268,10 +268,7 @@ fn keep_only_retained_days() {
 fn an_own_id_is_kept_only_for_the_handler_and_never_in_the_day() {
     let day = date("2026-12-26").unwrap();
     let body = BODY
-        .replace(
-            "id 8f3a1c09e4b27d65a1c3e5f7092b4d68",
-            "id shop-42",
-        )
+        .replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", "id shop-42")
         .replace("id_source keystore", "id_source own");
     let msg = Incoming::parse("in.example", body.as_bytes(), day).unwrap();
     assert_eq!(msg.own_id.as_deref(), Some("shop-42"));
@@ -295,11 +292,11 @@ fn an_own_id_is_kept_only_for_the_handler_and_never_in_the_day() {
     assert_eq!(message.undone, [2]);
     let data = live.days.pop_first().unwrap().1;
     assert!(data.people.is_empty(), "own ids make no phone sketch");
-    assert!(data.bad_people.is_empty(), "own ids make no bad phone sketch");
-    assert_eq!(
-        data.rows.values().next().unwrap().n[STARTS],
-        4
+    assert!(
+        data.bad_people.is_empty(),
+        "own ids make no bad phone sketch"
     );
+    assert_eq!(data.rows.values().next().unwrap().n[STARTS], 4);
     let bytes = disk::encode(&data, &BTreeSet::new());
     assert!(!bytes.windows(b"shop-42".len()).any(|w| w == b"shop-42"));
     // Unicode is allowed, up to 64 characters, without control characters.
@@ -310,8 +307,11 @@ fn an_own_id_is_kept_only_for_the_handler_and_never_in_the_day() {
     for bad in [
         BODY.replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", "id ")
             .replace("id_source keystore", "id_source own"),
-        BODY.replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", &format!("id {}", "a".repeat(65)))
-            .replace("id_source keystore", "id_source own"),
+        BODY.replace(
+            "id 8f3a1c09e4b27d65a1c3e5f7092b4d68",
+            &format!("id {}", "a".repeat(65)),
+        )
+        .replace("id_source keystore", "id_source own"),
         BODY.replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", "id a\tb")
             .replace("id_source keystore", "id_source own"),
     ] {
@@ -322,8 +322,45 @@ fn an_own_id_is_kept_only_for_the_handler_and_never_in_the_day() {
     for i in 0..13 {
         let body = body.replace("9c4e1a2b3d5f7081", &format!("{i:016x}"));
         let msg = Incoming::parse("in.example", body.as_bytes(), day).unwrap();
-        assert_eq!(live.take("in.example", msg).map(|_| ()), if i == 12 { Err(429) } else { Ok(()) });
+        assert_eq!(
+            live.take("in.example", msg).map(|_| ()),
+            if i == 12 { Err(429) } else { Ok(()) }
+        );
     }
+}
+
+#[test]
+fn report_joins_days_and_leaves_out_a_damaged_day() {
+    let temp = Temp::new("report-damage");
+    let store = own(&temp);
+    let good = disk::encode(&sample(), &BTreeSet::new());
+    let put = |app: &str, day: &str, bytes: &[u8]| {
+        store
+            .create(&format!("{app}/{day}/part-0000000000000001-1"), bytes)
+            .unwrap();
+    };
+    put("in.a", "2026-12-24", b"DC4 damaged");
+    put("in.a", "2026-12-25", &good);
+    put("in.b", "2026-12-25", &good);
+    let counts = Counts::open(store.clone(), None).unwrap();
+    let now = date("2026-12-26").unwrap() * DAY;
+    let report = counts.report("in.a", now, now / DAY - 7).unwrap();
+    assert_eq!(report.damaged, ["2026-12-24"]);
+    let json = String::from_utf8(report.json("in.a", |_| true)).unwrap();
+    assert!(json.contains("\"day\":\"2026-12-25\""), "{json}");
+    assert!(json.contains("\"starts\":4"), "{json}");
+    assert!(json.contains("\"damaged_days\":[\"2026-12-24\"]"), "{json}");
+    assert!(!json.contains("2026-12-24\",\"release"), "{json}");
+    let limited = String::from_utf8(report.json("in.a", |channel| channel == "beta")).unwrap();
+    assert!(!limited.contains("\"channel\":\"main\""), "{limited}");
+    assert!(!limited.contains("\"starts\":4"), "{limited}");
+    let other = counts.report("in.b", now, now / DAY - 7).unwrap();
+    assert_eq!(other.damaged.len(), 0);
+    assert!(
+        String::from_utf8(other.json("in.b", |_| true))
+            .unwrap()
+            .contains("\"starts\":4")
+    );
 }
 
 #[test]
@@ -332,16 +369,24 @@ fn flush_writes_parts_and_drop_writes_the_last_days() {
     let store = own(&temp);
     let counts = Counts::open(store.clone(), None).unwrap();
     let day = date("2026-12-26").unwrap();
-    let body = BODY.replace("2026-12-26", "2026-12-26");
+    let body = BODY;
     counts
-        .take("in.example", body.as_bytes(), day * DAY, |release, _| release == 1)
+        .take("in.example", body.as_bytes(), day * DAY, |release, _| {
+            release == 1
+        })
         .unwrap();
     counts.flush().unwrap();
     let names = store.list("in.example/2026-12-26").unwrap();
     assert_eq!(names.len(), 1);
     assert!(names[0].starts_with("part-"));
     counts
-        .take("in.example", BODY.replace("9c4e1a2b3d5f7081", "9c4e1a2b3d5f7082").as_bytes(), day * DAY, |_, _| true)
+        .take(
+            "in.example",
+            BODY.replace("9c4e1a2b3d5f7081", "9c4e1a2b3d5f7082")
+                .as_bytes(),
+            day * DAY,
+            |_, _| true,
+        )
         .unwrap();
     drop(counts);
     let names = store.list("in.example/2026-12-26").unwrap();

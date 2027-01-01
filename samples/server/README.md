@@ -21,7 +21,7 @@ old modules nothing needs any more (`--keep`, `--older-than`, `--try`, `--yes`).
 `src/main.rs` lists the parts and nothing else:
 
 ```rust
-serve(&[logins, previews, plans])
+serve(&[logins, previews, plans, counts, stop_bad])
 ```
 
 - `logins` adds `Authorization: Bearer <name>:<secret>`, reads the `logins`
@@ -62,6 +62,17 @@ serve(&[logins, previews, plans])
   hold up or break the taking. Without it only totals are kept. The id isn't
   proven, so use it for showing, never for access; ask people first where the
   law says so.
+- `stop_bad` reads the counts and stops a release that is on its way when too many of its
+  starts are bad, or takes it back when allowed. Its rule per app and channel lives in
+  `own/stop_bad`, is off at first, and is read at each look (every `look`), so it changes
+  while the server runs. `GET /ext/stop_bad/<app>/<channel>` needs `State` and returns
+  `seen`, `rule`, `take_back`, `who`, `when` and `reason` as JSON;
+  `POST` needs `Stop` and `Revert` when `take_back` is true, and takes
+  `{"seen":0,"rule":"2% 2x from 200","take_back":false,"reason":".."}`.
+  `rule` is `off`, `on` or such as `2% 2x from 200`. It changes with an ordinary channel
+  stop or take back, by `the counts`, with the numbers in the reason. A person who lets
+  the release go on wins: it isn't stopped by itself again. Two servers on one store stop
+  it once.
 
 ## Leave one out, or add one
 
@@ -108,7 +119,7 @@ warning.
 ## Settings left out
 
 The core owns request places and timing, and the sample has no dashboard,
-counts or HTTPS pages of its own. So `settings` here omits the old server's
+switches or HTTPS pages of its own. So `settings` here omits the old server's
 `connections`, `checks`, `head`, `body`, `log`, `counts_days`, `dashboard`,
 `session` and `https`. Folder and S3-like bucket stores, `curl` signing, and
 the warnings for a bucket that does not keep its promise remain.

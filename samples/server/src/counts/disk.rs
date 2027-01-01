@@ -180,7 +180,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<(Day, BTreeSet<String>)> {
     }
     for _ in 0..undone {
         let (r, c, n) = (input.n()?, input.text(40)?, input.n()?);
-        if r == 0 || c.is_empty() || !is_channel(&c) || n == 0 || n > 1 << 52 {
+        if r == 0 || c.is_empty() || !is_channel(c) || n == 0 || n > 1 << 52 {
             return None;
         }
         if day.undone.insert((r, c.into()), n).is_some() {

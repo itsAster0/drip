@@ -30,7 +30,7 @@ lists grant nothing. Keep the core and its store private. Give callers only the 
 - `State` and `Events` respect channel scope. A whole app view, release events, `Parts`, `Put`, `Register`,
   `Release`, `Defaults` and `Revert` need all channels. Taking back a release affects other channels too.
 - Overriding the first share needs `Override` too. Setting a preview lifetime on release also needs `Preview`.
-- Grant `Create`, `Give`, `Share`, `Stop`, `Cancel`, `Preview` or `Advance` on chosen channels. Preview includes
+- Grant `Create`, `Give`, `Share`, `Stop`, `Cancel`, `Preview` or `Advance` on chosen channels. `Context::may` and `Context::may_app` ask what a context may do, and `Context::actor` gives its name. Preview includes
   ending one. A stop leaves updated phones alone. A revert uses a signed way back.
 - `Advance` runs one due start or step. Hours limit steps. A late step starts the next wait when it runs.
 

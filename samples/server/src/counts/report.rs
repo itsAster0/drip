@@ -10,7 +10,6 @@ pub(super) struct Entry {
     pub people: Sketch,
 }
 
-#[allow(dead_code)]
 #[derive(Default, Clone, Debug)]
 pub(crate) struct Starts {
     pub bad: u64,
@@ -54,10 +53,7 @@ impl Report {
                 .entry((date.into(), *release, channel.clone()))
                 .or_default();
             entry.totals.join(totals);
-            self.releases
-                .entry(*release)
-                .or_default()
-                .join(totals);
+            self.releases.entry(*release).or_default().join(totals);
         }
         for ((release, channel), sketch) in &day.people {
             let entry = self
@@ -83,7 +79,6 @@ impl Report {
     }
 
     /// Starts of a release in all channels, as far as phones have told.
-    #[allow(dead_code)]
     pub(crate) fn starts(&self, release: u64) -> Starts {
         let n = self.releases.get(&release).map(|it| &it.n);
         let (all, bad, ids) = n.map_or((0, 0, 0), |n| {
@@ -128,10 +123,7 @@ impl Report {
             let n = &entry.totals.n;
             out.push_str("{\"day\":");
             text(&mut out, date);
-            let _ = write!(
-                out,
-                ",\"release\":{release},\"channel\":"
-            );
+            let _ = write!(out, ",\"release\":{release},\"channel\":");
             text(&mut out, channel);
             let _ = write!(
                 out,
@@ -149,7 +141,7 @@ impl Report {
                 text(&mut out, place);
                 let _ = write!(out, ",\"starts\":{count}}}");
             }
-            out.push_str("},\"memory\":{");
+            out.push_str("],\"memory\":{");
             let _ = write!(
                 out,
                 "\"warnings\":{},\"stops\":{},\"lowered\":{},\"peaks\":{{",

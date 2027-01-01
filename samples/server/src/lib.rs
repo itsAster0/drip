@@ -19,6 +19,7 @@ mod previews;
 mod s3;
 mod serve;
 mod settings;
+mod stop_bad;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -30,6 +31,7 @@ pub use plans::plans;
 pub use previews::previews;
 pub use serve::serve;
 pub use settings::{Settings, new};
+pub use stop_bad::stop_bad;
 
 use drip_server_core::{Action, Actor, Builder, Core, Store};
 use std::sync::{Arc, Mutex, Weak};

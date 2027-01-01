@@ -195,6 +195,11 @@ impl Context<'_> {
         self.sees(None).then_some(()).ok_or(Trouble::Denied)
     }
 
+    /// The name of the caller this context was granted to.
+    pub fn actor(&self) -> &str {
+        self.actor
+    }
+
     /// Whether this caller may act with `action` on `app` and one of its channels.
     pub fn may(&self, app: &str, channel: &str, action: Action) -> bool {
         self.check(app, action).is_ok() && self.sees(Some(channel))

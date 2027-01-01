@@ -9,6 +9,8 @@ use std::{
     sync::{Arc, Mutex, atomic::Ordering},
 };
 
+const NOW: u64 = 1_800_000_000;
+
 struct Temp(PathBuf);
 impl Temp {
     fn new(name: &str) -> Self {
@@ -688,7 +690,7 @@ fn the_report_shows_release_channel_and_day_but_only_what_the_login_may_see() {
         &key,
         seen,
         2,
-        build_slip.clone(),
+        build_slip,
         None,
         drip_server_core::Delivery::Default,
     );
@@ -742,28 +744,14 @@ fn the_report_shows_release_channel_and_day_but_only_what_the_login_may_see() {
     assert!(
         api(address, "GET", &format!("/ext/counts/{app}"), "", "", "").starts_with("HTTP/1.1 401 ")
     );
-    let whole = api(
-        address,
-        "GET",
-        &format!("/ext/counts/{app}"),
-        &all,
-        "",
-        "",
-    );
+    let whole = api(address, "GET", &format!("/ext/counts/{app}"), &all, "", "");
     assert!(whole.starts_with("HTTP/1.1 200 "), "{whole}");
     assert!(whole.contains("\"channel\":\"main\""), "{whole}");
     assert!(whole.contains("\"channel\":\"beta\""), "{whole}");
     assert!(whole.contains("\"starts\":4"), "{whole}");
     assert!(whole.contains("\"bad_starts\":1"), "{whole}");
     assert!(whole.contains("\"Memory 3:7 0:2\""), "{whole}");
-    let limited = api(
-        address,
-        "GET",
-        &format!("/ext/counts/{app}"),
-        &one,
-        "",
-        "",
-    );
+    let limited = api(address, "GET", &format!("/ext/counts/{app}"), &one, "", "");
     assert!(limited.starts_with("HTTP/1.1 200 "), "{limited}");
     assert!(limited.contains("\"channel\":\"main\""), "{limited}");
     assert!(!limited.contains("beta"), "{limited}");
@@ -790,12 +778,9 @@ fn the_report_shows_release_channel_and_day_but_only_what_the_login_may_see() {
         )
         .starts_with("HTTP/1.1 403 ")
     );
-    let elsewhere = crate::logins::make_login(
-        &home,
-        "elsewhere",
-        &["--app", "in.other", "--may", "state"],
-    )
-    .unwrap();
+    let elsewhere =
+        crate::logins::make_login(&home, "elsewhere", &["--app", "in.other", "--may", "state"])
+            .unwrap();
     assert!(
         api(
             address,
@@ -886,10 +871,9 @@ fn counts_with_hands_an_own_id_message_to_the_function_after_the_answer() {
     let temp = Temp::new("counts-with");
     let (tx, rx) = mpsc::channel();
     let tx = Arc::new(Mutex::new(tx));
-    let (address, running, _) =
-        counts_test_server(&temp, "hand", move |message: &Message| {
-            let _ = tx.lock().unwrap().send(message.clone());
-        });
+    let (address, running, _) = counts_test_server(&temp, "hand", move |message: &Message| {
+        let _ = tx.lock().unwrap().send(message.clone());
+    });
     let app = "in.example";
     let day = "2027-01-15";
     let body = counts_body(app, day, 1, "shop-42", "own");
@@ -925,15 +909,12 @@ fn counts_with_hands_an_own_id_message_to_the_function_after_the_answer() {
         &body,
     );
     assert!(again.starts_with("HTTP/1.1 200 "), "{again}");
-    assert!(rx.recv_timeout(std::time::Duration::from_millis(150)).is_err());
-    // A random id is not handed on.
-    let random = counts_body(
-        app,
-        day,
-        2,
-        "8f3a1c09e4b27d65a1c3e5f7092b4d68",
-        "random",
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(150))
+            .is_err()
     );
+    // A random id is not handed on.
+    let random = counts_body(app, day, 2, "8f3a1c09e4b27d65a1c3e5f7092b4d68", "random");
     let answer = api(
         address,
         "POST",
@@ -943,7 +924,10 @@ fn counts_with_hands_an_own_id_message_to_the_function_after_the_answer() {
         &random,
     );
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
-    assert!(rx.recv_timeout(std::time::Duration::from_millis(150)).is_err());
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(150))
+            .is_err()
+    );
     running.stop();
 }
 
@@ -995,7 +979,10 @@ fn a_panicking_or_hanging_counts_function_neither_holds_up_nor_breaks_taking() {
     let before = Instant::now();
     let answer = post(2, "hang");
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
-    assert!(before.elapsed() < Duration::from_secs(2), "the answer waited");
+    assert!(
+        before.elapsed() < Duration::from_secs(2),
+        "the answer waited"
+    );
     for _ in 0..200 {
         if started.load(Ordering::SeqCst) {
             break;
@@ -1017,6 +1004,557 @@ fn a_panicking_or_hanging_counts_function_neither_holds_up_nor_breaks_taking() {
         *lock.lock().unwrap() = true;
         wait.notify_all();
     }
+    running.stop();
+}
+
+fn take_counts(
+    counts: &crate::counts::Counts,
+    now: u64,
+    app: &str,
+    release: u64,
+    phones: std::ops::Range<u64>,
+    starts: u64,
+    bad: u64,
+) {
+    let day = &drip_release::when(now)[..10];
+    for phone in phones {
+        let msg = (release << 32) | phone;
+        let body = format!(
+            "drip counts 1\nmsg {msg:016x}\napp {app}\nrelease {release}\nday {day}\nid {phone:032x}\nid_source random\nstarts {starts}\nbad {bad}\nbug_starts {bad}\ncrashes 0\n"
+        );
+        counts.take(app, body.as_bytes(), now, |_, _| true).unwrap();
+    }
+}
+
+fn bad_counts(counts: &crate::counts::Counts, now: u64, app: &str) {
+    // Release 1 had 10 bad starts in 1000; release 2 has 16 in 416 from 5 phones.
+    take_counts(counts, now, app, 1, 0..99, 10, 0);
+    take_counts(counts, now, app, 1, 99..100, 10, 10);
+    take_counts(counts, now, app, 2, 0..99, 4, 0);
+    take_counts(counts, now, app, 2, 99..100, 4, 4);
+}
+
+#[test]
+fn a_stopping_rule_changes_while_running_and_a_person_wins() {
+    use drip_server_core::{Command, Folder, Kind, Rollout};
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+
+    let temp = Temp::new("stop-bad-running");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let store_path = temp.0.join("store");
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let rollout = Rollout::decode("10").unwrap();
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::With(rollout),
+    );
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = store_path;
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    settings.look = Duration::from_millis(50);
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let live_counts = setup.counts_with(None).unwrap();
+    bad_counts(&live_counts, NOW, app);
+    now.store(NOW + 86_400, Ordering::SeqCst);
+    let ops = crate::logins::make_login(
+        &home,
+        "ops",
+        &["--app", app, "--channel", "main", "--may", "state,stop"],
+    )
+    .unwrap();
+    let running = setup
+        .build(&[logins, counts, stop_bad])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let get = |token: &str| {
+        api(
+            address,
+            "GET",
+            &format!("/ext/stop_bad/{app}/main"),
+            token,
+            "",
+            "",
+        )
+    };
+    let post = |token: &str, body: &str| {
+        api(
+            address,
+            "POST",
+            &format!("/ext/stop_bad/{app}/main"),
+            token,
+            "application/json",
+            body,
+        )
+    };
+    let initial = get(&ops);
+    assert!(initial.starts_with("HTTP/1.1 200 "), "{initial}");
+    assert!(initial.contains("\"seen\":0"), "{initial}");
+    assert!(initial.contains("\"rule\":\"off\""), "{initial}");
+    assert!(initial.contains("\"take_back\":false"), "{initial}");
+    let start = test_owner(&core).events(app, None, 100).unwrap().next;
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        test_channel(&core, app, "main")
+            .going
+            .as_ref()
+            .unwrap()
+            .release,
+        2
+    );
+    let body = r#"{"seen":0,"rule":"on","take_back":false,"reason":"watch release 2"}"#;
+    let changed = post(&ops, body);
+    assert!(changed.starts_with("HTTP/1.1 200 "), "{changed}");
+    assert!(changed.contains("\"seen\":1"), "{changed}");
+    assert!(changed.contains("\"rule\":\"2% 2x from 200\""), "{changed}");
+    let shown = get(&ops);
+    assert!(shown.contains("\"who\":\"ops\""), "{shown}");
+    assert!(shown.contains("\"reason\":\"watch release 2\""), "{shown}");
+    // The counts are not bad enough yet.
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        test_channel(&core, app, "main")
+            .going
+            .as_ref()
+            .unwrap()
+            .release,
+        2
+    );
+    // Four more phones have trouble, and the running server stops it without a restart.
+    take_counts(&live_counts, NOW, app, 2, 100..104, 4, 3);
+    let mut stopped = false;
+    for _ in 0..250 {
+        if test_channel(&core, app, "main").going.is_none() {
+            stopped = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(stopped, "the running server didn't stop the bad release");
+    let channel = test_channel(&core, app, "main");
+    assert_eq!(channel.at(), 1);
+    assert!(channel.stopped.contains(&2));
+    let page = test_owner(&core).events(app, Some(&start), 256).unwrap();
+    let stopped_events: Vec<_> = page
+        .items
+        .iter()
+        .filter(|event| {
+            event.by == "the counts"
+                && event.release == Some(2)
+                && matches!(event.kind, Kind::Stopped)
+        })
+        .collect();
+    assert_eq!(stopped_events.len(), 1, "{:?}", page.items);
+    assert_eq!(stopped_events[0].channel.as_deref(), Some("main"));
+    assert!(
+        stopped_events[0]
+            .reason
+            .contains("16 of 416 starts were bad"),
+        "{}",
+        stopped_events[0].reason
+    );
+    // A person who lets it go on wins: it isn't stopped by itself again.
+    let now_seen = test_seen(&core, app);
+    test_owner(&core)
+        .change(
+            app,
+            now_seen,
+            "main",
+            Command::Give {
+                release: 2,
+                rollout: Rollout::decode("50").unwrap(),
+            },
+            "let it go on",
+        )
+        .unwrap();
+    take_counts(&live_counts, NOW, app, 2, 200..205, 4, 4);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        test_channel(&core, app, "main")
+            .going
+            .as_ref()
+            .unwrap()
+            .release,
+        2
+    );
+    let page = test_owner(&core).events(app, Some(&start), 256).unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .filter(|event| {
+                event.by == "the counts"
+                    && event.release == Some(2)
+                    && matches!(event.kind, Kind::Stopped | Kind::Reverted)
+            })
+            .count(),
+        1
+    );
+    running.stop();
+}
+
+#[test]
+fn a_stopping_rule_can_take_a_bad_release_back_when_somebody_may_revert() {
+    use drip_server_core::{Folder, Kind, Rollout};
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+
+    let temp = Temp::new("stop-bad-take-back");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let store_path = temp.0.join("store");
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let rollout = Rollout::decode("10").unwrap();
+    publish_air_with_back(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        1,
+        drip_server_core::Delivery::With(rollout),
+    );
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = store_path;
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    settings.look = Duration::from_millis(50);
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let live_counts = setup.counts_with(None).unwrap();
+    bad_counts(&live_counts, NOW, app);
+    take_counts(&live_counts, NOW, app, 2, 100..104, 4, 3);
+    now.store(NOW + 86_400, Ordering::SeqCst);
+    let ops = crate::logins::make_login(
+        &home,
+        "ops",
+        &["--app", app, "--channel", "main", "--may", "state,stop"],
+    )
+    .unwrap();
+    let boss =
+        crate::logins::make_login(&home, "boss", &["--app", app, "--may", "state,stop,revert"])
+            .unwrap();
+    let running = setup
+        .build(&[logins, counts, stop_bad])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let post = |token: &str, body: &str| {
+        api(
+            address,
+            "POST",
+            &format!("/ext/stop_bad/{app}/main"),
+            token,
+            "application/json",
+            body,
+        )
+    };
+    let start = test_owner(&core).events(app, None, 100).unwrap().next;
+    // take_back needs Revert.
+    let refused = post(
+        &ops,
+        r#"{"seen":0,"rule":"on","take_back":true,"reason":"watch release 2"}"#,
+    );
+    assert!(refused.starts_with("HTTP/1.1 403 "), "{refused}");
+    let changed = post(
+        &boss,
+        r#"{"seen":0,"rule":"on","take_back":true,"reason":"watch release 2"}"#,
+    );
+    assert!(changed.starts_with("HTTP/1.1 200 "), "{changed}");
+    assert!(changed.contains("\"take_back\":true"), "{changed}");
+    let mut reverted = false;
+    for _ in 0..250 {
+        if test_channel(&core, app, "main").back_from == Some(2) {
+            reverted = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(reverted, "the bad release wasn't taken back");
+    let channel = test_channel(&core, app, "main");
+    assert_eq!(channel.at(), 1);
+    assert_eq!(channel.back_from, Some(2));
+    let page = test_owner(&core).events(app, Some(&start), 256).unwrap();
+    let reverted_events: Vec<_> = page
+        .items
+        .iter()
+        .filter(|event| {
+            event.by == "the counts"
+                && event.release == Some(2)
+                && matches!(event.kind, Kind::Reverted)
+        })
+        .collect();
+    assert_eq!(reverted_events.len(), 1, "{:?}", page.items);
+    assert!(reverted_events[0].reason.contains("starts were bad"));
+    running.stop();
+}
+
+#[test]
+fn two_servers_on_one_store_stop_a_bad_release_once() {
+    use drip_server_core::{Action, Folder, Kind, Rollout};
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+
+    let temp = Temp::new("stop-bad-two");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let store_path = temp.0.join("store");
+    let open = |clock: Arc<AtomicU64>| {
+        Arc::new(
+            Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+                clock.load(Ordering::SeqCst)
+            })
+            .unwrap(),
+        )
+    };
+    let core1 = open(now.clone());
+    let core2 = open(now.clone());
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core1)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core1, &keys, app, &key, seen);
+    let rollout = Rollout::decode("10").unwrap();
+    publish_air(
+        &core1,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::With(rollout),
+    );
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = store_path;
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    settings.look = Duration::from_secs(3600);
+    let setup1 = Setup::with_core(settings.clone(), core1.clone()).unwrap();
+    let setup2 = Setup::with_core(settings, core2.clone()).unwrap();
+    let counts1 = setup1.counts_with(None).unwrap();
+    let counts2 = setup2.counts_with(None).unwrap();
+    bad_counts(&counts1, NOW, app);
+    bad_counts(&counts2, NOW, app);
+    take_counts(&counts1, NOW, app, 2, 100..104, 4, 3);
+    take_counts(&counts2, NOW, app, 2, 100..104, 4, 3);
+    now.store(NOW + 86_400, Ordering::SeqCst);
+    let own1 = setup1.own("stop_bad").unwrap();
+    let own2 = setup2.own("stop_bad").unwrap();
+    setup1
+        .own("stop_bad")
+        .unwrap()
+        .values(app, "main")
+        .unwrap()
+        .change(0, "ann", "test", "rule on\ntake_back false")
+        .unwrap();
+    let start = test_owner(&core1).events(app, None, 100).unwrap().next;
+    let before = test_seen(&core1, app);
+    let actions = [Action::State, Action::Stop, Action::Revert];
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for (core, own, counts) in [
+            (core1.clone(), &own1, &counts1),
+            (core2.clone(), &own2, &counts2),
+        ] {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let caller = core
+                    .context("the counts", &["*"], &["*"], &actions)
+                    .unwrap();
+                barrier.wait();
+                crate::stop_bad::look(&caller, own, counts.as_ref());
+            });
+        }
+    });
+    let channel = test_channel(&core1, app, "main");
+    assert!(channel.going.is_none(), "the bad release was not stopped");
+    assert_eq!(test_seen(&core1, app), before + 1);
+    let page = test_owner(&core1).events(app, Some(&start), 256).unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .filter(|event| {
+                event.by == "the counts"
+                    && event.release == Some(2)
+                    && matches!(event.kind, Kind::Stopped)
+            })
+            .count(),
+        1,
+        "{:?}",
+        page.items
+    );
+    let _ = Duration::from_millis(0);
+}
+
+#[test]
+fn stop_bad_needs_state_to_read_and_stop_to_change_and_revert_for_take_back() {
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("stop-bad-rights");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let store_path = temp.0.join("store");
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let _ = publish_build(&core, &keys, app, &key, seen);
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = store_path;
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[logins, counts, stop_bad])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let state_only =
+        crate::logins::make_login(&home, "reader", &["--app", app, "--may", "state"]).unwrap();
+    let ops = crate::logins::make_login(
+        &home,
+        "ops",
+        &["--app", app, "--channel", "main", "--may", "state,stop"],
+    )
+    .unwrap();
+    let boss = crate::logins::make_login(
+        &home,
+        "boss",
+        &[
+            "--app",
+            app,
+            "--channel",
+            "main",
+            "--may",
+            "state,stop,revert",
+        ],
+    )
+    .unwrap();
+    let other_channel = crate::logins::make_login(
+        &home,
+        "beta",
+        &[
+            "--app",
+            app,
+            "--channel",
+            "beta",
+            "--may",
+            "state,stop,revert",
+        ],
+    )
+    .unwrap();
+    let other_app = crate::logins::make_login(
+        &home,
+        "other",
+        &["--app", "in.other", "--may", "state,stop,revert"],
+    )
+    .unwrap();
+    let path = format!("/ext/stop_bad/{app}/main");
+    let get = |token: &str| api(address, "GET", &path, token, "", "");
+    let post =
+        |token: &str, body: &str| api(address, "POST", &path, token, "application/json", body);
+    assert!(get("").starts_with("HTTP/1.1 401 "));
+    assert!(post("", "{}").starts_with("HTTP/1.1 401 "));
+    assert!(get(&state_only).starts_with("HTTP/1.1 200 "));
+    let denied = post(&state_only, r#"{"seen":0,"rule":"on","take_back":false}"#);
+    assert!(denied.starts_with("HTTP/1.1 403 "), "{denied}");
+    assert!(get(&other_channel).starts_with("HTTP/1.1 403 "));
+    assert!(get(&other_app).starts_with("HTTP/1.1 403 "));
+    assert!(
+        post(
+            &other_channel,
+            r#"{"seen":0,"rule":"on","take_back":false}"#
+        )
+        .starts_with("HTTP/1.1 403 ")
+    );
+    let bad_body = post(&ops, "not json");
+    assert!(bad_body.starts_with("HTTP/1.1 400 "), "{bad_body}");
+    let extra = post(
+        &ops,
+        r#"{"seen":0,"rule":"on","take_back":false,"reason":"x","more":1}"#,
+    );
+    assert!(extra.starts_with("HTTP/1.1 400 "), "{extra}");
+    let bad_rule = post(
+        &ops,
+        r#"{"seen":0,"rule":"2%","take_back":false,"reason":"x"}"#,
+    );
+    assert!(bad_rule.starts_with("HTTP/1.1 422 "), "{bad_rule}");
+    let ok = post(
+        &ops,
+        r#"{"seen":0,"rule":"2% 2x from 200","take_back":false,"reason":"watch"}"#,
+    );
+    assert!(ok.starts_with("HTTP/1.1 200 "), "{ok}");
+    let stale = post(
+        &ops,
+        r#"{"seen":0,"rule":"on","take_back":false,"reason":"again"}"#,
+    );
+    assert!(stale.starts_with("HTTP/1.1 409 "), "{stale}");
+    let allowed = post(
+        &boss,
+        r#"{"seen":1,"rule":"5% 3x from 1000","take_back":true,"reason":"revert"}"#,
+    );
+    assert!(allowed.starts_with("HTTP/1.1 200 "), "{allowed}");
+    let shown = get(&boss);
+    assert!(shown.contains("\"seen\":2"), "{shown}");
+    assert!(shown.contains("\"rule\":\"5% 3x from 1000\""), "{shown}");
+    assert!(shown.contains("\"take_back\":true"), "{shown}");
+    let values = setup.own("stop_bad").unwrap().values(app, "main").unwrap();
+    let latest = values.latest().unwrap().unwrap();
+    assert_eq!(latest.who, "boss");
+    assert_eq!(latest.reason, "revert");
     running.stop();
 }
 
@@ -1175,6 +1713,68 @@ fn publish_air(
         .unwrap();
     owner
         .put(app, Part::Paper(signed_name), &signed_list)
+        .unwrap();
+    let done = owner.release(app, seen, &signed, delivery).unwrap();
+    (done.seen, sha256(&signed))
+}
+
+/// Sends an over-the-air release with a signed way back to an earlier release.
+#[allow(clippy::too_many_arguments)]
+fn publish_air_with_back(
+    core: &Arc<Core>,
+    keys: &drip_release::Keys,
+    app: &str,
+    key: &drip_server_core::Key,
+    seen: u64,
+    number: u64,
+    after: drip_engine::release::Name,
+    to: u64,
+    delivery: drip_server_core::Delivery,
+) -> (u64, drip_engine::release::Name) {
+    use drip_engine::release::{File, WayBack, sha256};
+    use drip_release::{Listed, Slip, Went};
+    use drip_server_core::Part;
+    let module = test_module(number);
+    let list = test_list(app, key, number, &module, None);
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = keys.signed(None, &list_bytes).unwrap();
+    let signed_name = sha256(&signed_list);
+    let mut back = list.clone();
+    let previous = test_module(to);
+    back.files = vec![File {
+        name: sha256(&previous),
+        size: previous.len() as u32,
+    }];
+    back.way_back = Some(WayBack { from: number, to });
+    let back_bytes = back.encode().unwrap();
+    let back_name = sha256(&back_bytes);
+    let back_signed = keys.signed(None, &back_bytes).unwrap();
+    let back_signed_name = sha256(&back_signed);
+    let slip = Slip {
+        app: app.into(),
+        number,
+        version: format!("1.{}", number - 1),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        after: Some(after),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_name),
+        }],
+        ways_back: vec![(back_name, back_signed_name)],
+        ..Slip::default()
+    };
+    let signed = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    let owner = test_owner(core);
+    owner
+        .put(app, Part::File(sha256(&module)), &module)
+        .unwrap();
+    owner
+        .put(app, Part::Paper(signed_name), &signed_list)
+        .unwrap();
+    owner
+        .put(app, Part::Paper(back_signed_name), &back_signed)
         .unwrap();
     let done = owner.release(app, seen, &signed, delivery).unwrap();
     (done.seen, sha256(&signed))
@@ -1684,7 +2284,18 @@ fn each_part_can_be_left_out_without_breaking_the_others() {
         ("logins", vec![logins as Part]),
         ("previews", vec![previews as Part]),
         ("plans", vec![plans as Part]),
-        ("all", vec![logins as Part, previews as Part, plans as Part]),
+        ("counts", vec![counts as Part]),
+        ("stop_bad", vec![stop_bad as Part]),
+        (
+            "all",
+            vec![
+                logins as Part,
+                previews as Part,
+                plans as Part,
+                counts as Part,
+                stop_bad as Part,
+            ],
+        ),
     ] {
         let setup = Setup::new(settings.clone()).unwrap();
         let running = setup.build(&parts).unwrap().start("127.0.0.1:0").unwrap();
@@ -1700,6 +2311,26 @@ fn each_part_can_be_left_out_without_breaking_the_others() {
             assert!(state.starts_with("HTTP/1.1 200 "), "{name}: {state}");
         } else {
             assert!(state.starts_with("HTTP/1.1 401 "), "{name}: {state}");
+        }
+        let counts_page = api(address, "GET", "/ext/counts/in.example", "", "", "");
+        let has_counts = matches!(name, "counts" | "all");
+        if has_counts {
+            assert!(
+                counts_page.starts_with("HTTP/1.1 401 "),
+                "{name}: {counts_page}"
+            );
+        } else {
+            assert!(
+                counts_page.starts_with("HTTP/1.1 404 "),
+                "{name}: {counts_page}"
+            );
+        }
+        let stop = api(address, "GET", "/ext/stop_bad/in.example/main", "", "", "");
+        let has_stop = matches!(name, "stop_bad" | "all");
+        if has_stop {
+            assert!(stop.starts_with("HTTP/1.1 401 "), "{name}: {stop}");
+        } else {
+            assert!(stop.starts_with("HTTP/1.1 404 "), "{name}: {stop}");
         }
         running.stop();
     }

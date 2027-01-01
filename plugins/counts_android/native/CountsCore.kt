@@ -181,6 +181,7 @@ class CountsCore internal constructor(
 
     private fun validOwnId(id: String): Boolean {
         val characters = id.codePointCount(0, id.length)
+        // fixed: the counts wire format allows an own id of 1 to 64 characters
         if (characters !in 1..64) return false
         var at = 0
         while (at < id.length) {
