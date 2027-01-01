@@ -3056,12 +3056,14 @@ fn stays_rows<T>(items: [T], stays: (T) -> bool) -> [num] {
 }
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
-/// `gap` makes each page that much smaller on both sides and stands between pages while turning, also without `peek`.
-/// `peek` shows that much of each neighbour beyond the gap. Tap its edge to turn to it. With a `height`, only the pages
-/// near the one that is seen are made. Without one, all are, because the tallest says how tall it is.
+/// `gap` stands between pages, seen only while turning. Without `peek`, each page is as wide as the pager; `peek` shows that much
+/// of each neighbour beyond the gap and makes each page smaller on both sides by the peek and the gap. Tap its edge to turn to it.
+/// With a `height`, only the pages near the one that is seen are made. Without one, all are, because the tallest says how tall it is.
 pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, tick: bool = false, settle: Transition? = nil, scroll: Scrolled? = nil, body: (T) -> view) {
-  let edge = if items.len > 1 { max(peek, 0) + max(gap, 0) } else { 0 }
-  pages(at, set, tick, settle, scroll, pad_x: edge, gap: max(gap, 0)) {
+  let near = max(peek, 0)
+  let space = max(gap, 0)
+  let edge = if items.len > 1 && near > 0 { near + space } else { 0 }
+  pages(at, set, tick, settle, scroll, pad_x: edge, gap: space) {
     // As tall as the pager. A shorter page is in the middle of that.
     for one in items { box(width: .Part(1), height: .Fill, justify: .Center) { one_page { body(one) } } }
   }

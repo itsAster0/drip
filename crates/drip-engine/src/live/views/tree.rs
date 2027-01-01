@@ -1376,9 +1376,10 @@ impl Views {
         turn.goes_to(at);
         let page = tree.kids(node).first().and_then(|it| tree.size(*it));
         let page = page.map_or(0.0, |it| f64::from(it[0]));
-        let beside = if page > 0.0 {
-            // A finger moves it by its own width at most, and then so much can be seen. A pixel that is missing isn't another page.
-            let shows = tree.size(node).map_or(0.0, |it| f64::from(it[0])) / page;
+        let step = page + f64::from(values.gap.max(0.0));
+        let beside = if page > 0.0 && step > 0.0 {
+            // A finger moves it by one step at most, and then so much can be seen. A pixel that is missing isn't another page.
+            let shows = tree.size(node).map_or(0.0, |it| f64::from(it[0])) / step;
             ((shows * 2.0 - 0.02).ceil() - 1.0).clamp(1.0, 9.0) as usize
         } else if values.pad[0] == [0.0; 2] {
             1

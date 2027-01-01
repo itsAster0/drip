@@ -2227,16 +2227,13 @@ fn a_shared_part_flies_from_the_page_that_is_left() {
     }
 }
 
-/// `gap` makes every page smaller on both sides, also without `peek`; with `peek` it keeps the room for neighbours.
+/// `gap` stands between full-width pages without `peek`; with `peek` it keeps the room for neighbours as it was.
 #[test]
-fn a_pager_gap_makes_each_page_smaller_on_both_sides() {
+fn a_pager_gap_stands_between_pages_without_peek() {
     let source = MOVES.replace(
         "at, new => { at = new })",
         "at, new => { at = new }, gap: 12)",
     );
-    let phone = Phone::new(&source);
-    let pager = around(&phone, "Page 10");
-    assert_eq!(pager.rest, Some((vec![0.0, 388.0, 776.0], 0)));
     let place = |phone: &Phone, what: &str| {
         phone
             .window
@@ -2247,8 +2244,26 @@ fn a_pager_gap_makes_each_page_smaller_on_both_sides() {
             .unwrap()
             .place
     };
-    let page = place(&phone, "Page 10");
-    assert_eq!((page[0], page[2]), (12, 376));
+    let mut phone = Phone::new(&source);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 412.0, 824.0], 0)));
+    let first = place(&phone, "Page 10");
+    assert_eq!((first[0], first[2]), (0, 400));
+    let last = place(&phone, "Page 30");
+    assert_eq!((last[0], last[2]), (824, 400));
+    // From right to left the pages keep their places, with the last at the start.
+    let mut rtl = Window::begins();
+    rtl[39] = 1;
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 412.0, 824.0], 2)));
+    // A lone page is as wide as the pager and has one place.
+    let alone = Phone::new(&source.replace("[10, 20, 30]", "[10]"));
+    assert_eq!(around(&alone, "Page 10").rest, Some((vec![0.0], 0)));
+    let page = place(&alone, "Page 10");
+    assert_eq!((page[0], page[2]), (0, 400));
+    // With `peek`, the page width and places stay the same.
     let source = MOVES.replace(
         "at, new => { at = new })",
         "at, new => { at = new }, peek: 24, gap: 12)",
@@ -2258,6 +2273,19 @@ fn a_pager_gap_makes_each_page_smaller_on_both_sides() {
     assert_eq!(pager.rest, Some((vec![0.0, 340.0, 680.0], 0)));
     let page = place(&phone, "Page 10");
     assert_eq!((page[0], page[2]), (36, 328));
+}
+
+#[test]
+fn a_pager_with_a_height_makes_pages_near_a_gap() {
+    let source = TURNED.replace(", height: 300)", ", height: 300, gap: 12)");
+    let mut phone = Phone::new(&source);
+    assert_eq!(phone.days(), [0, 1]);
+    rests(&mut phone, "Below 0", 1);
+    assert_eq!(phone.days(), [0, 1, 2]);
+    rests(&mut phone, "Below 1", 2);
+    assert_eq!(phone.days(), [0, 1, 2, 3]);
+    phone.stands(None);
+    assert_eq!(phone.days(), [1, 2, 3]);
 }
 
 #[test]

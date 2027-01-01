@@ -2,11 +2,21 @@ package drip.test
 
 import android.os.SystemClock
 import android.view.View
+import drip.demo.DemoActivity
 import drip.renderer.BoxPart
 import drip.renderer.ImagePart
 
 /** The part that shows this text and takes taps, or null. */
 private fun World.widget(text: String): View? = showing(text)
+
+/** The page box around a text of a pager. */
+private fun World.pageAround(text: String): BoxPart {
+    var view: View? = widget(text)
+    while (view != null && view !is BoxPart) view = view.parent as? View
+    return view as? BoxPart ?: throw Wrong("no box around \"$text\"")
+}
+
+private fun World.pageOf(text: String): BoxPart = main { pageAround(text) }
 
 /** Units between one view and another along both axes. */
 private fun World.gap(below: String, above: String): Pair<Float, Float> = main {
@@ -36,25 +46,24 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("closed") { widget("Inside")?.isShown != true }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
-    "points: 30 a pager gap insets pages without peek and keeps peek" to {
+    "points: 30 a pager gap stands between full pages and is seen while turning" to {
         press("Pages")
         until("Plain 0") { widget("Plain 0")?.isShown == true }
         settle()
         main {
             val scale = unit()
             val width = renderer.view.width
-            val plain = widget("Plain 0") ?: throw Wrong("no Plain 0")
-            val peek = widget("Peek 0") ?: throw Wrong("no Peek 0")
+            val plain = pageOf("Plain 0")
             val plainAt = IntArray(2).also(plain::getLocationInWindow)
+            check(kotlin.math.abs(plain.width - width) <= 2) {
+                "gap without peek: page width ${plain.width}, window $width"
+            }
+            check(kotlin.math.abs(plainAt[0]) <= 2 && kotlin.math.abs(plainAt[0] + plain.width - width) <= 2) {
+                "gap without peek: page at ${plainAt[0]} to ${plainAt[0] + plain.width}, window $width"
+            }
+            val peek = pageOf("Peek 0")
             val peekAt = IntArray(2).also(peek::getLocationInWindow)
-            val inset = kotlin.math.round(12 * scale).toInt()
             val peekInset = kotlin.math.round(36 * scale).toInt()
-            check(kotlin.math.abs(plain.width - (width - 2 * inset)) <= 2) {
-                "gap without peek: page width ${plain.width}, window $width, inset $inset"
-            }
-            check(kotlin.math.abs(plainAt[0] - inset) <= 2) {
-                "gap without peek: page starts at ${plainAt[0]}, expected $inset"
-            }
             check(kotlin.math.abs(peek.width - (width - 2 * peekInset)) <= 2) {
                 "gap with peek: page width ${peek.width}, window $width, inset $peekInset"
             }
@@ -62,6 +71,28 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
                 "gap with peek: page starts at ${peekAt[0]}, expected $peekInset"
             }
         }
+        val place = main {
+            val view = widget("Plain 0") ?: throw Wrong("no Plain 0")
+            val at = IntArray(2).also(view::getLocationInWindow)
+            (at[0] + view.width / 2) to (at[1] + view.height / 2)
+        }
+        val across = main { renderer.view.width / 2 }
+        down(place.first, place.second)
+        move(place.first, place.second, place.first - across, place.second)
+        until("the gap while turning") {
+            main {
+                val width = renderer.view.width
+                val gap = kotlin.math.round(12 * unit()).toInt()
+                val first = pageAround("Plain 0")
+                val second = pageAround("Plain 1")
+                val a = IntArray(2).also(first::getLocationInWindow)
+                val b = IntArray(2).also(second::getLocationInWindow)
+                val right = a[0] + first.width
+                right in 1 until width && b[0] > right &&
+                    kotlin.math.abs(b[0] - right - gap) <= 2
+            }
+        }
+        up(place.first - across, place.second)
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
     "points: 29 the shade of above fades alone while the body slides" to {
