@@ -466,6 +466,7 @@ fn the_rule_in_the_phone_file_matches_the_shared_examples() {
     register(&context);
     send(&context, 1, Delivery::Default);
     assert_eq!(context.actor(), "Ann");
+    assert!(core.now() > 0);
     assert!(context.may(APP, MAIN, Action::State));
     assert!(context.may(APP, MAIN, Action::Events));
     let only_main = core

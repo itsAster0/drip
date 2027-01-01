@@ -156,6 +156,7 @@ impl Setting {
 
 /// Adds the stopping rule's clock job and its `/ext/stop_bad/<app>/<channel>` route.
 pub fn stop_bad(builder: Builder, setup: &Setup) -> Result<Builder, String> {
+    setup.mark("stop_bad");
     let own = setup.own("stop_bad")?;
     let counts = setup.counts_with(None)?;
     let core = setup.core();

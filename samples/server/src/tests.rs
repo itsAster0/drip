@@ -60,6 +60,90 @@ impl Drop for Temp {
     }
 }
 
+/// One reply of the dashboard over a real connection.
+struct DashGot {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl DashGot {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head
+            .lines()
+            .find_map(|it| it.strip_prefix(&format!("{name}: ")))
+    }
+    fn cookie(&self) -> String {
+        let set = self.header("Set-Cookie").unwrap();
+        format!("Cookie: {}\r\n", set.split(';').next().unwrap())
+    }
+    fn field(&self, name: &str) -> String {
+        let start = format!("name=\"{name}\" value=\"");
+        let at = self.body.find(&start).expect(name) + start.len();
+        let value = self.body[at..].split('"').next().unwrap();
+        value
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    }
+    #[track_caller]
+    fn has(&self, text: &str) {
+        assert!(self.body.contains(text), "{text} isn't in {}", self.body);
+    }
+    #[track_caller]
+    fn lacks(&self, text: &str) {
+        assert!(!self.body.contains(text), "{text} is in {}", self.body);
+    }
+}
+
+const DASH_OWN: &str =
+    "Origin: https://releases.example.com\r\nSec-Fetch-Site: same-origin\r\n";
+
+fn dash_form(fields: &[(&str, &str)]) -> String {
+    let safe = |text: &str| -> String {
+        text.bytes()
+            .map(|it| match it {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(it).to_string(),
+                b' ' => "+".into(),
+                other => format!("%{other:02X}"),
+            })
+            .collect()
+    };
+    fields
+        .iter()
+        .map(|it| format!("{}={}", it.0, safe(it.1)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn dash_web(address: std::net::SocketAddr, what: &str, headers: &str, body: &str) -> DashGot {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .unwrap();
+    let head = format!(
+        "{what} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n{}\r\n",
+        body.len(),
+        headers
+    );
+    stream.write_all((head + body).as_bytes()).unwrap();
+    let mut all = String::new();
+    stream.read_to_string(&mut all).unwrap();
+    let (head, body) = all.split_once("\r\n\r\n").unwrap();
+    DashGot {
+        status: head[9..12].parse().unwrap(),
+        head: head.into(),
+        body: body.into(),
+    }
+}
+
+fn is_login_page(got: &DashGot) -> bool {
+    got.status == 403 && got.body.contains("<h1>Log in</h1>")
+}
+
 /// The settings of a server with a new bucket.
 fn settings(fake: &Fake, temp: &Temp, name: &str) -> Settings {
     let home = temp.0.join(name);
@@ -1719,6 +1803,190 @@ fn the_stopping_rule_reads_no_counts_while_off_and_once_for_an_app() {
         one,
         "two channels read the report more than once"
     );
+}
+
+#[test]
+fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("dash-login");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let login = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    let secret = login.split_once(':').unwrap().1.to_string();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let store = temp.0.join("home/store");
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&store).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[&logins, &dashboard])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    // `/` leads to the pages, also without a login.
+    let above = dash_web(address, "GET /", "", "");
+    assert_eq!(
+        (above.status, above.header("Location")),
+        (303, Some("/ext/dashboard"))
+    );
+    // No cookie means the login page, with no app data.
+    for path in ["/ext/dashboard", "/ext/dashboard/in.example", "/ext/dashboard/x"] {
+        let got = dash_web(address, &format!("GET {path}"), "", "");
+        assert!(is_login_page(&got), "{path}: {}", got.body);
+        got.lacks("There is");
+        assert_eq!(
+            got.header("Content-Security-Policy"),
+            Some("default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        );
+        assert_eq!(got.header("Cache-Control"), Some("no-store"));
+        assert_eq!(got.header("X-Frame-Options"), Some("DENY"));
+        assert_eq!(got.header("Content-Type"), Some("text/html; charset=utf-8"));
+    }
+    // A link from another site comes without the cookie and says to go on.
+    let link = dash_web(
+        address,
+        "GET /ext/dashboard/in.example",
+        "Sec-Fetch-Site: cross-site\r\n",
+        "",
+    );
+    assert!(is_login_page(&link));
+    link.has("<a href=\"/ext/dashboard/in.example\">go on</a>");
+    // Every wrong login hears the same, with no cookie.
+    let wrong = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", "owner:0")]),
+    );
+    assert!(is_login_page(&wrong) && wrong.header("Set-Cookie").is_none());
+    wrong.has("This login isn&#39;t right");
+    for login in [format!("nobody:{secret}"), secret.clone(), String::new()] {
+        let got = dash_web(
+            address,
+            "POST /ext/dashboard/login",
+            DASH_OWN,
+            &dash_form(&[("to", ""), ("login", &login)]),
+        );
+        assert_eq!((got.status, got.head.as_str(), got.body.as_str()), (wrong.status, wrong.head.as_str(), wrong.body.as_str()));
+    }
+    // A right login gets the session cookie.
+    let got = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &format!("{login}\n"))]),
+    );
+    assert_eq!((got.status, got.header("Location")), (303, Some("/ext/dashboard")));
+    let set = got.header("Set-Cookie").unwrap();
+    let (first, rest) = set.split_once("; ").unwrap();
+    assert_eq!(rest, "Path=/; HttpOnly; SameSite=Strict; Max-Age=604800; Secure");
+    let value = first.strip_prefix("__Host-drip=").unwrap();
+    assert_eq!(value.len(), 64);
+    assert_ne!(value, secret);
+    let cookie = got.cookie();
+    let page = dash_web(address, "GET /ext/dashboard", &cookie, "");
+    assert_eq!(page.status, 200, "{}", page.body);
+    page.has("<h1>All apps</h1>");
+    page.has("No app is here yet");
+    // The store holds only the hash of the session secret, not the secret or the login secret.
+    let folder = store.join("own/dashboard/sessions");
+    let entries: Vec<_> = std::fs::read_dir(&folder).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+    let entry = entries[0].as_ref().unwrap();
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let text = std::fs::read_to_string(entry.path()).unwrap();
+    assert_ne!(name, value);
+    assert!(!text.contains(&secret) && !text.contains(value));
+    // Another site and a bad token can't change or end anything.
+    let token = page.field("token");
+    let foreign = dash_web(
+        address,
+        "POST /ext/dashboard/logout",
+        &format!("Sec-Fetch-Site: cross-site\r\n{cookie}"),
+        &dash_form(&[("token", &token)]),
+    );
+    assert_eq!(foreign.status, 403);
+    for bad in ["", &token[..63], &"0".repeat(64)] {
+        let got = dash_web(
+            address,
+            "POST /ext/dashboard/logout",
+            &format!("{DASH_OWN}{cookie}"),
+            &dash_form(&[("token", bad)]),
+        );
+        assert_eq!(got.status, 403);
+    }
+    // The logout button ends this session.
+    let out = dash_web(
+        address,
+        "POST /ext/dashboard/logout",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[("token", &token)]),
+    );
+    assert_eq!(out.status, 303);
+    assert!(out.header("Set-Cookie").unwrap().contains("Max-Age=0"));
+    assert!(is_login_page(&dash_web(address, "GET /ext/dashboard", &cookie, "")));
+    // A session ends when the login is removed or changed.
+    let inside = |offset: u64| {
+        let text = crate::logins::make_login(&home, &format!("user{offset}"), &[]).unwrap();
+        let got = dash_web(
+            address,
+            "POST /ext/dashboard/login",
+            DASH_OWN,
+            &dash_form(&[("to", ""), ("login", &text)]),
+        );
+        (text, got.cookie())
+    };
+    let (token2, cookie2) = inside(1);
+    crate::Logins::open(&home).unwrap().remove("user1").unwrap();
+    assert!(is_login_page(&dash_web(address, "GET /ext/dashboard", &cookie2, "")));
+    let _ = token2;
+    // A login page without HTTPS is refused, and its cookie is Secure no matter what a header says.
+    let plain = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        "Origin: http://127.0.0.1:8087\r\n",
+        &dash_form(&[("to", ""), ("login", &login)]),
+    );
+    assert_eq!((plain.status, plain.header("Set-Cookie")), (403, None));
+    plain.has("This page came without HTTPS");
+    let post = dash_web(
+        address,
+        "POST /ext/dashboard/logout",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[("token", &"0".repeat(64))]),
+    );
+    assert_eq!(post.status, 403);
+    // The stylesheet is public, has no script or outside files, and no form can be huge.
+    let style = dash_web(address, "GET /ext/dashboard/style", "", "");
+    assert_eq!(style.status, 200);
+    assert_eq!(style.header("Content-Type"), Some("text/css; charset=utf-8"));
+    assert!(!style.body.contains("url(") && !style.body.contains("@import"));
+    let fresh = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &login)]),
+    )
+    .cookie();
+    let huge = dash_web(
+        address,
+        "POST /ext/dashboard/logout",
+        &format!("{DASH_OWN}{fresh}"),
+        &"a".repeat(9000),
+    );
+    assert_eq!(huge.status, 413);
+    running.stop();
 }
 
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [

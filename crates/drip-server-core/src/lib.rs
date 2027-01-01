@@ -145,6 +145,11 @@ impl Core {
         self.keeper.repair(app)
     }
 
+    /// The current Unix time of this server's clock.
+    pub fn now(&self) -> u64 {
+        (self.keeper.now)()
+    }
+
     /// Lists unreferenced modules and patches old enough to remove.
     pub fn candidates(&self, options: PruneOptions) -> Result<PrunePlan, String> {
         prune::plan(&*self.keeper.store, options, clock())

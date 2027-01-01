@@ -728,6 +728,7 @@ fn counts_with_handler(
     setup: &Setup,
     handler: Option<Handler>,
 ) -> Result<Builder, String> {
+    setup.mark("counts");
     let counts = setup.counts_with(handler)?;
     let core = setup.core();
     let route = counts.clone();
