@@ -18,12 +18,12 @@ mod s3;
 mod tests;
 
 mod own;
+use drip_server_core::{Action, Actor, Builder, Core, Store};
 pub use own::{Own, Value, Values};
-use drip_server_core::{Action, Actor, Builder, Core,Store};
 use std::sync::Arc;
 
 /// Adds one independent feature to a server.
-pub type Part = fn(Builder, &Setup) -> Result<Builder,String>;
+pub type Part = fn(Builder, &Setup) -> Result<Builder, String>;
 
 /// The configuration and private storage shared by trusted parts.
 pub struct Setup {
@@ -34,26 +34,36 @@ pub struct Setup {
 
 impl Setup {
     /// Opens the server and its private storage on the configured folder or bucket.
-    pub fn new(settings: Settings)->Result<Self,String>{
-        let core=Core::open(settings.storage()?).map_err(|e|e.to_string())?;
+    pub fn new(settings: Settings) -> Result<Self, String> {
+        let core = Core::open(settings.storage()?).map_err(|e| e.to_string())?;
         Self::with_core(settings, Arc::new(core))
     }
 
     /// Uses an already opened core, for instance one with a controlled clock.
-    pub fn with_core(settings:Settings,core:Arc<Core>)->Result<Self,String>{
-        Ok(Self{store:settings.storage()?.into(),settings,core})
+    pub fn with_core(settings: Settings, core: Arc<Core>) -> Result<Self, String> {
+        Ok(Self {
+            store: settings.storage()?.into(),
+            settings,
+            core,
+        })
     }
 
     /// Gives a part a private store below own/name.
-    pub fn own(&self,name:&str)->Result<Own,String>{Own::new(self.store.clone(),name)}
+    pub fn own(&self, name: &str) -> Result<Own, String> {
+        Own::new(self.store.clone(), name)
+    }
 
     /// Gives a clock job only the listed operations across apps and channels.
-    pub fn job(&self,name:&str,actions:&[Action])->Actor{
-        Actor::new(name,&["*"],&["*"],actions)
+    pub fn job(&self, name: &str, actions: &[Action]) -> Actor {
+        Actor::new(name, &["*"], &["*"], actions)
     }
 
     /// Installs the selected parts in order.
-    pub fn build(&self,parts:&[Part])->Result<Builder,String>{
-        parts.iter().try_fold(Builder::new(self.core.clone()),|builder,part|part(builder,self))
+    pub fn build(&self, parts: &[Part]) -> Result<Builder, String> {
+        parts
+            .iter()
+            .try_fold(Builder::new(self.core.clone()), |builder, part| {
+                part(builder, self)
+            })
     }
 }

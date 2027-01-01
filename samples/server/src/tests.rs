@@ -243,34 +243,148 @@ fn nobody_sees_the_secret() {
 }
 
 #[test]
-fn one_change_wins_and_a_damaged_last_value_stops_writers(){
-    let temp=Temp::new("changes");
-    let fake=Fake::new();
-    for settings in [Settings::new(&temp.0),settings(&fake,&temp,"values")]{
-        let setups=[Setup::new(settings.clone()).unwrap(),Setup::new(settings.clone()).unwrap()];
-        assert!(setups[0].own("../apps").is_err());
-        let own=setups[0].own("limits").unwrap();
-        assert!(own.create("../logins",b"x").is_err());
-        let logs=setups.each_ref().map(|setup|setup.own("limits").unwrap().values("in.example","main").unwrap());
-        assert_eq!(logs[0].latest().unwrap(),None);
-        let barrier=std::sync::Barrier::new(2);
-        let results=std::thread::scope(|scope|{
-            let both=logs.each_ref().map(|log|scope.spawn(||{barrier.wait();log.change(0,"Ann","trial","one\ntwo")}));
-            both.map(|it|it.join().unwrap())
+fn one_change_wins_between_two_writers() {
+    let temp = Temp::new("writers");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "writers"),
+    ] {
+        let setups = [
+            Setup::new(settings.clone()).unwrap(),
+            Setup::new(settings.clone()).unwrap(),
+        ];
+        let logs = setups.each_ref().map(|setup| {
+            setup
+                .own("limits")
+                .unwrap()
+                .values("in.example", "main")
+                .unwrap()
         });
-        assert_eq!(results.iter().filter(|it|it.is_ok()).count(),1);
-        let first=logs[1].latest().unwrap().unwrap();
-        assert_eq!(first.text,"one\ntwo");
-        assert_eq!(first.who,"Ann");
-        assert_eq!(first.reason,"trial");
-        assert!(first.when>0);
-        assert_eq!(logs[1].change(0,"Ann","stale","x").unwrap_err().kind(),io::ErrorKind::AlreadyExists);
-        let second=logs[0].change(first.seen,"Ben","test","second").unwrap();
-        own.replace("values/in.example/main/latest",b"1").unwrap();
-        assert_eq!(logs[1].latest().unwrap().unwrap(),second);
-        own.replace("values/in.example/main/2",b"cut").unwrap();
-        assert!(logs[0].latest().is_err());
-        assert!(logs[1].change(2,"Ann","guess","x").is_err());
-        assert_eq!(own.values("in.example","beta").unwrap().latest().unwrap(),None);
+        assert_eq!(logs[0].latest().unwrap(), None);
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let both = logs.each_ref().map(|log| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    log.change(0, "Ann", "trial", "one\ntwo")
+                })
+            });
+            both.map(|it| it.join().unwrap())
+        });
+        assert_eq!(results.iter().filter(|it| it.is_ok()).count(), 1);
+        let failed = results.iter().find(|it| it.is_err()).unwrap();
+        assert_eq!(
+            failed.as_ref().unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let first = logs[1].latest().unwrap().unwrap();
+        assert_eq!(first.text, "one\ntwo");
+        assert_eq!(first.who, "Ann");
+        assert_eq!(first.reason, "trial");
+        assert!(first.when > 0);
+        let second = logs[0].change(first.seen, "Ben", "test", "second").unwrap();
+        assert_eq!(logs[1].latest().unwrap().unwrap(), second);
     }
+}
+
+#[test]
+fn a_stale_change_is_refused() {
+    let temp = Temp::new("stale");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "stale"),
+    ] {
+        let setup = Setup::new(settings).unwrap();
+        let own = setup.own("limits").unwrap();
+        assert!(setup.own("../apps").is_err());
+        assert!(own.create("../logins", b"x").is_err());
+        assert!(own.values("bad app", "main").is_err());
+        assert!(own.values("in.example", "bad channel").is_err());
+        let log = own.values("in.example", "main").unwrap();
+        let first = log.change(0, "Ann", "trial", "one").unwrap();
+        assert_eq!(
+            log.change(0, "Ann", "stale", "x").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            log.change(first.seen, "", "stale", "x").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(log.latest().unwrap().unwrap(), first);
+    }
+}
+
+#[test]
+fn a_damaged_last_value_is_noticed_and_never_guessed() {
+    let temp = Temp::new("damaged");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "damaged"),
+    ] {
+        let setup = Setup::new(settings).unwrap();
+        let own = setup.own("limits").unwrap();
+        let log = own.values("in.example", "main").unwrap();
+        log.change(0, "Ann", "trial", "one").unwrap();
+        log.change(1, "Ann", "trial", "two").unwrap();
+        own.replace("values/in.example/main/2", b"cut").unwrap();
+        assert_eq!(log.read(2).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(log.latest().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            log.change(2, "Ann", "guess", "three").unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(log.read(3).unwrap(), None);
+        let hint = own.values("in.example", "beta").unwrap();
+        hint.change(0, "Ann", "trial", "one").unwrap();
+        own.replace("values/in.example/beta/latest", b"01").unwrap();
+        assert_eq!(
+            hint.latest().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        own.replace("values/in.example/beta/latest", b"3").unwrap();
+        assert_eq!(
+            hint.latest().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+}
+
+#[test]
+fn a_writer_that_died_before_updating_latest_is_found() {
+    let temp = Temp::new("crashed-writer");
+    let fake = Fake::new();
+    for settings in [
+        Settings::new(&temp.0.join("folder")),
+        settings(&fake, &temp, "crashed-writer"),
+    ] {
+        let setup = Setup::new(settings).unwrap();
+        let own = setup.own("limits").unwrap();
+        let log = own.values("in.example", "main").unwrap();
+        let first = log.change(0, "Ann", "trial", "one").unwrap();
+        own.remove("values/in.example/main/latest").unwrap();
+        assert_eq!(log.latest().unwrap().unwrap(), first);
+        let second = log.change(first.seen, "Ben", "test", "second").unwrap();
+        own.replace("values/in.example/main/latest", b"1").unwrap();
+        assert_eq!(log.latest().unwrap().unwrap(), second);
+        let third = log.change(second.seen, "Cy", "test", "third").unwrap();
+        assert_eq!(log.latest().unwrap().unwrap(), third);
+    }
+}
+
+#[test]
+fn two_channels_never_share_a_folder() {
+    let temp = Temp::new("channel-folders");
+    let setup = Setup::new(Settings::new(&temp.0)).unwrap();
+    let own = setup.own("limits").unwrap();
+    let slash = own.values("in.example", "a/b").unwrap();
+    let dot = own.values("in.example", "a.b").unwrap();
+    slash.change(0, "Ann", "trial", "one").unwrap();
+    assert_eq!(dot.latest().unwrap(), None);
+    let main = own.values("in.example", "main").unwrap();
+    let preview = own.values("in.example", "preview/main").unwrap();
+    main.change(0, "Ann", "trial", "one").unwrap();
+    assert_eq!(preview.latest().unwrap(), None);
 }
