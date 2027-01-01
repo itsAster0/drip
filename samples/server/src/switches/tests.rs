@@ -1608,7 +1608,7 @@ fn leaving_out_switches_leaves_the_other_parts_working() {
     let home = temp.0.join("home");
     let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
     let running = setup
-        .build(&[crate::logins as crate::Part])
+        .build(&[&crate::logins])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
