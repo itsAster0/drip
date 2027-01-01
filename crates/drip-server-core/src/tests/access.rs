@@ -322,6 +322,112 @@ fn pages_resume_between_effects_without_repeating_old_changes() {
 }
 
 #[test]
+fn changes_page_newest_first_and_only_show_the_callers_channels() {
+    use crate::ChangeKind;
+    let temp = Temp::new("changes");
+    let core = open(&temp);
+    let context = owner(&core);
+    register(&context);
+    send(&context, 1, Delivery::Default);
+    let second = upload(&context, 2);
+    let second = developer("Ann").with_way(second, 0, 0);
+    for (part, bytes) in &second.parts {
+        context.put(APP, *part, bytes).unwrap()
+    }
+    context
+        .release(APP, 2, &second.signed, Delivery::With(rollout()))
+        .unwrap();
+    context
+        .change(APP, 3, "beta", Command::Create, "make beta")
+        .unwrap();
+    context
+        .change(
+            APP,
+            4,
+            MAIN,
+            Command::Share(Rollout::decode("100 | for android 12..").unwrap()),
+            "narrow",
+        )
+        .unwrap();
+    context.change(APP, 5, MAIN, Command::Stop, "slow").unwrap();
+    context
+        .change(APP, 6, MAIN, Command::Revert(2), "crashes")
+        .unwrap();
+    let first = context.changes(APP, None, 2).unwrap();
+    assert_eq!(
+        first
+            .items
+            .iter()
+            .map(|it| (it.number, it.kind))
+            .collect::<Vec<_>>(),
+        [(7, ChangeKind::Reverted), (6, ChangeKind::Stopped)]
+    );
+    assert_eq!(first.items[0].channel.as_deref(), Some(MAIN));
+    assert_eq!(first.items[0].release, Some(2));
+    assert_eq!(first.items[0].by, "Ann");
+    assert_eq!(first.items[0].reason, "crashes");
+    assert_eq!(first.items[1].release, Some(2));
+    assert_eq!(first.next, Some(6));
+    let second = context.changes(APP, first.next, 2).unwrap();
+    assert_eq!(
+        second
+            .items
+            .iter()
+            .map(|it| (it.number, it.kind))
+            .collect::<Vec<_>>(),
+        [(5, ChangeKind::Shared), (4, ChangeKind::Created)]
+    );
+    assert_eq!(second.items[0].release, Some(2));
+    assert_eq!(second.items[1].channel.as_deref(), Some("beta"));
+    assert_eq!(second.next, Some(4));
+    let third = context.changes(APP, second.next, 2).unwrap();
+    assert_eq!(
+        third
+            .items
+            .iter()
+            .map(|it| (it.number, it.kind))
+            .collect::<Vec<_>>(),
+        [(3, ChangeKind::Released), (2, ChangeKind::Released)]
+    );
+    assert_eq!(third.items[0].release, Some(2));
+    assert_eq!(third.items[1].release, Some(1));
+    assert_eq!(third.next, Some(2));
+    let fourth = context.changes(APP, third.next, 10).unwrap();
+    assert_eq!(
+        fourth
+            .items
+            .iter()
+            .map(|it| (it.number, it.kind))
+            .collect::<Vec<_>>(),
+        [(1, ChangeKind::Added)]
+    );
+    assert_eq!(fourth.items[0].channel, None);
+    assert_eq!(fourth.next, None);
+    // A caller of one channel sees no other channel and no whole-app releases.
+    let narrow = core
+        .context("Ben", &[APP], &["beta"], &[Action::Events])
+        .unwrap();
+    let page = narrow.changes(APP, None, 20).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].number, 4);
+    denied(
+        core.context("Ben", &[APP], &["beta"], &[Action::State])
+            .unwrap()
+            .changes(APP, None, 5),
+    );
+    denied(context.changes("in.other", None, 5));
+    assert!(context.changes(APP, None, 0).is_err());
+    assert!(context.changes(APP, None, 257).is_err());
+    for bad in [0, 9] {
+        assert!(
+            matches!(context.changes(APP, Some(bad), 5), Err(Trouble::Refused(_))),
+            "{bad}"
+        );
+    }
+    assert!(context.changes(APP, Some(1), 5).unwrap().items.is_empty());
+}
+
+#[test]
 fn a_committed_change_can_be_read_after_the_writer_dies_before_publication() {
     let temp = Temp::new("late");
     let folder = Arc::new(Folder::new(&temp.0).unwrap());

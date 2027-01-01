@@ -15,7 +15,7 @@ slip is already there, a retry at an old revision says which release landed. It 
 | Operation | Does | Refuses | After a crash | Safe twice? |
 |---|---|---|---|---|
 | `state` | Lists apps, reads an app or a channel | A wider view than granted | Rebuilds from the log | Yes, may advance |
-| `events` | Reads up to 256 effects after a position | Bad position or changed prefix | Resume at the saved position | Yes, same ids |
+| `events` | Reads up to 256 effects after a position, or committed changes before a number | Bad position or changed prefix | Resume at the saved position | Yes, same ids |
 | `parts` | Reads up to 64 parts or finds missing ones | Bad digest on read, over 16 MiB together | A date may be fresher | Yes |
 | `put` | Keeps or repairs a module or paper | Wrong digest, over 4 MiB | Whole file or absent | Yes |
 | `register` | Binds two public keys | Invalid or different keys | Entry 1 decides | Yes for the same keys |
@@ -46,6 +46,9 @@ and releases during pruning to avoid a race between checking a file's date and r
 Start with `events(app, None, limit)` and save `next` before admitting new changes. Pass that position
 to read what followed. Save the next position after processing a page. A crash may repeat an id.
 One release may move several channels. A configured share of 100 can still have a rule.
+`changes(app, before, limit)` reads committed entries newest first, up to 256, within the
+caller's channels. Pass the returned `next` as `before` for the older page. Release entries need
+all channels, as for `events`.
 
 ## HTTP
 
@@ -60,7 +63,7 @@ numbers. Duplicate and extra fields are errors. JSON limits are 64 KiB in, 16 Mi
 | Under `/v1/` | Send | Receive |
 |---|---|---|
 | `GET state`, `state/<app>` or `state/<app>/<channel>` | Nothing | `apps`, or `seen`, `now`, `published` and either `state` or `channel` with `back` |
-| `POST events/<app>` | `{"limit":20}`, then include `"after":"<next>"` | `items` and `next` |
+| `POST events/<app>` | `{"limit":20}`, then include `"after":"<next>"`; or `{"before":120,"limit":20}` or `{"before":null,"limit":20}` | `items` and `next`; changes also give `number`, `at`, `by`, `reason`, `channel`, `release` and `kind` |
 | `POST parts/<app>` | `{"missing":["file/<hash>","paper/<hash>"]}` or use `read` | `missing` booleans, or one JSON line of lengths (`null` if absent) then the bytes in order |
 | `PUT put/<app>/file/<hash>` or `paper/<hash>` | Bytes | `{}` |
 | `POST register/<app>` | `{"turn":0,"first":"<hex>","second":"<hex>"}` | `seen` and `late` |

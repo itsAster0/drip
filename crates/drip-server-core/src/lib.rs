@@ -93,7 +93,7 @@ mod watch;
 
 pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receipt, View};
 pub use drip_engine::release::{Key, Name, Rule};
-pub use events::{Event, Kind, Page};
+pub use events::{ChangeEntry, ChangeKind, ChangesPage, Event, Kind, Page};
 pub use hooks::{Actor, Failed, Request, Response};
 pub use json::Json;
 pub use keeper::{Part, Trouble};

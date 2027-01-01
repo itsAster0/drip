@@ -40,6 +40,18 @@ pub struct Receipt {
     pub late: bool,
 }
 
+/// One entry from the change log, as the new server gives it.
+#[derive(Clone, Debug)]
+pub struct ChangeItem {
+    pub number: u64,
+    pub at: u64,
+    pub by: String,
+    pub reason: String,
+    pub channel: Option<String>,
+    pub release: Option<u64>,
+    pub kind: String,
+}
+
 impl Receipt {
     pub fn late_text(&self) -> String {
         if self.late {
@@ -562,6 +574,66 @@ impl Server {
             .ok()
             .filter(|s| !s.chars().any(|c| c.is_control() && c != '\n'));
         text.ok_or_else(|| one("The server sent an unreadable counts report".into()))
+    }
+
+    /// The newest committed changes, oldest entry in the page first as the server sends them.
+    pub fn changes(&self, before: Option<u64>, limit: usize) -> Result<Vec<ChangeItem>, No> {
+        let mut fields = BTreeMap::new();
+        fields.insert("before".into(), before.map_or(Null, |it| Number(it)));
+        fields.insert("limit".into(), Number(limit as u64));
+        let body = Self::json_body(Object(fields));
+        let said = self.ask_v1(
+            "POST",
+            &format!("events/{}", self.app),
+            Some("application/json"),
+            &[],
+            Some(&body),
+            Right::new("see what changed", "Events"),
+        )?;
+        let wrong = || No {
+            status: Some(200),
+            why: format!(
+                "{} gave something that isn't a list of changes",
+                self.address
+            ),
+        };
+        let Some(Json::Object(mut answer)) = Json::response(&said) else {
+            return Err(wrong());
+        };
+        let Some(Json::Array(items)) = answer.remove("items") else {
+            return Err(wrong());
+        };
+        let mut all = Vec::with_capacity(items.len());
+        for item in items {
+            let number = item.number("number").ok_or_else(wrong)?;
+            let at = item.number("at").ok_or_else(wrong)?;
+            let by = item.string("by").ok_or_else(wrong)?.to_string();
+            let reason = item.string("reason").ok_or_else(wrong)?.to_string();
+            let kind = item.string("kind").ok_or_else(wrong)?.to_string();
+            let channel = match item.field("channel") {
+                Some(Null) => None,
+                Some(Text(text)) => Some(text.clone()),
+                _ => return Err(wrong()),
+            };
+            let release = match item.field("release") {
+                Some(Null) => None,
+                Some(Number(number)) => Some(*number),
+                _ => return Err(wrong()),
+            };
+            all.push(ChangeItem {
+                number,
+                at,
+                by,
+                reason,
+                channel,
+                release,
+                kind,
+            });
+        }
+        if !answer.contains_key("next") {
+            return Err(wrong());
+        }
+        Ok(all)
     }
 
     /// Adds this app with its public keys.

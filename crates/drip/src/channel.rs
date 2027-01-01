@@ -6,9 +6,9 @@ use crate::json::{good, object, text};
 use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
-use crate::server::{Book, Server};
+use crate::server::{Book, ChangeItem, Server};
 use drip_engine::release::Rule;
-use drip_release::{History, Keys, SignerConfig};
+use drip_release::{History, Keys, SignerConfig, when};
 use drip_server::words::{
     behind_warning, guarded, has_in, moment, new_ones, room, stopped, will_in,
 };
@@ -17,6 +17,8 @@ use drip_server::{
     preview_slug, read_guard, read_preview_ttl, read_remind, shown_span,
 };
 use std::path::Path;
+
+const SHOWN: usize = 5;
 
 struct Answer {
     text: String,
@@ -86,8 +88,9 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
     }
     let now_s = now();
     let Some(name) = &asked.channel else {
-        let text = shown(&book, &kept, now_s, &zone);
-        let json = shown_json(&book, &kept);
+        let changes = server.changes(None, SHOWN)?;
+        let text = shown(&book, &kept, now_s, &zone, &changes);
+        let json = shown_json(&book, &kept, &changes);
         return Ok(Answer { text, json });
     };
     let shares = |text: &Option<String>| match text {
@@ -358,7 +361,7 @@ fn channel_json(state: &State, name: &str, channel: &drip_server::Channel) -> St
     ])
 }
 
-fn shown_json(book: &Book, kept: &Kept) -> String {
+fn shown_json(book: &Book, kept: &Kept, changes: &[ChangeItem]) -> String {
     let state = &book.state;
     let channels: Vec<String> = state
         .channels
@@ -384,12 +387,14 @@ fn shown_json(book: &Book, kept: &Kept) -> String {
         ),
     ]);
     let _ = kept;
+    let changes = changes.iter().map(change_json);
     good(&[
         ("channels", crate::json::list(channels.into_iter())),
         ("previews", crate::json::list(previews.into_iter())),
         ("default", default),
         ("releases", state.slips.len().to_string()),
         ("module_bytes", state.room.to_string()),
+        ("changes", crate::json::list(changes)),
     ])
 }
 
@@ -482,7 +487,7 @@ pub fn find(name: &str, history: &History, state: Option<&State>) -> Result<u64>
 }
 
 /// Everything about an app.
-fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone) -> String {
+fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone, changes: &[ChangeItem]) -> String {
     let state = &book.state;
     let mut out = String::new();
     for (name, channel) in &state.channels {
@@ -538,9 +543,61 @@ fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone) -> String {
         None => "\nPhones outside a rule never warn".into(),
     };
     out += &format!(
-        "{}{remind}\n{releases} release{end}, {} of modules\n",
+        "{}{remind}\n{releases} release{end}, {} of modules\nThe last changes:\n",
         new_ones(state),
         room(state.room)
     );
+    for item in changes {
+        out += &format!(
+            "  {}: {} {}\n",
+            when(item.at),
+            item.by,
+            change_words(state, item)
+        );
+    }
     out
+}
+
+fn change_json(item: &ChangeItem) -> String {
+    object(&[
+        ("number", item.number.to_string()),
+        ("at", item.at.to_string()),
+        ("by", text(&item.by)),
+        ("reason", text(&item.reason)),
+        ("channel", crate::json::or_null(item.channel.as_deref())),
+        (
+            "release",
+            item.release
+                .map_or_else(|| "null".into(), |it| it.to_string()),
+        ),
+        ("kind", text(&item.kind)),
+    ])
+}
+
+fn change_words(state: &drip_server::State, item: &ChangeItem) -> String {
+    let named = |release: Option<u64>| match release {
+        Some(number) => drip_server::words::named(state, number),
+        None => "nothing".into(),
+    };
+    let channel = item.channel.as_deref().unwrap_or("");
+    match item.kind.as_str() {
+        "added" => "added the app".into(),
+        "released" => format!("made {}", named(item.release)),
+        "created" => format!("made the channel `{channel}`"),
+        "gave" => format!("gave {} to `{channel}`", named(item.release)),
+        "shared" => format!("let {} go to `{channel}`", named(item.release)),
+        "defaults" => format!("let new releases go to `{channel}`"),
+        "stopped" => format!("stopped {} in `{channel}`", named(item.release)),
+        "reverted" => format!(
+            "took back {} in `{channel}`, so phones that have it go back",
+            named(item.release)
+        ),
+        "cancelled" => format!("took back {} in `{channel}`", named(item.release)),
+        "began" => format!("began {} for `{channel}`", named(item.release)),
+        "stepped" => format!("let {} go to `{channel}`", named(item.release)),
+        "previewed" => format!("changed preview `{channel}`"),
+        "expired" => format!("ended preview `{channel}`"),
+        "forgot" => format!("let the way back from preview `{channel}` go"),
+        _ => format!("changed `{channel}`"),
+    }
 }
