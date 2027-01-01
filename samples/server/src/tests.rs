@@ -408,3 +408,84 @@ fn two_channels_never_share_a_folder() {
     main.change(0, "Ann", "trial", "one").unwrap();
     assert_eq!(preview.latest().unwrap(), None);
 }
+
+fn http(address: std::net::SocketAddr, request: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut all = String::new();
+    stream.read_to_string(&mut all).unwrap();
+    all
+}
+
+#[test]
+fn a_login_works_over_http_and_is_read_again_when_it_changes() {
+    let temp = Temp::new("logins-http");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let full = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let stop_only = crate::logins::make_login(&home, "ben", &["--may", "stop"]).unwrap();
+    let limited = crate::logins::make_login(
+        &home,
+        "cy",
+        &[
+            "--app",
+            "in.example",
+            "--channel",
+            "main",
+            "--may",
+            "state,share,stop",
+        ],
+    )
+    .unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::new(settings).unwrap();
+    let running = setup
+        .build(&[logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let ask = |token: &str| {
+        http(
+            address,
+            &format!(
+                "GET /v1/state HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+    };
+    assert!(ask(&full).starts_with("HTTP/1.1 200 "));
+    assert!(ask(&limited).starts_with("HTTP/1.1 200 "));
+    assert!(ask(&stop_only).starts_with("HTTP/1.1 403 "));
+    let wrong_name = ask("nobody:0000000000000000000000000000000000000000000000000000000000000000");
+    let wrong_secret = ask("ann:0000000000000000000000000000000000000000000000000000000000000000");
+    let empty = ask("ann:");
+    assert!(wrong_name.starts_with("HTTP/1.1 401 "));
+    assert_eq!(wrong_name, wrong_secret);
+    assert_eq!(wrong_name, empty);
+    // A login taken away while the server runs stops at the next request.
+    crate::logins::command_logout(&home, "ann").unwrap();
+    assert!(ask(&full).starts_with("HTTP/1.1 401 "));
+    assert!(ask(&limited).starts_with("HTTP/1.1 200 "));
+    // A half-written file keeps the last good logins.
+    let path = home.join("logins");
+    let was = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, "broken").unwrap();
+    assert!(ask(&limited).starts_with("HTTP/1.1 200 "));
+    std::fs::write(&path, &was).unwrap();
+    let new = crate::logins::make_login(&home, "dee", &["--app", "in.example", "--may", "state"])
+        .unwrap();
+    assert!(ask(&new).starts_with("HTTP/1.1 200 "));
+    // A limit is real over HTTP too: `dee` has only state, and only for `in.example`.
+    let body = r#"{"seen":1,"channel":"main","command":"stop"}"#;
+    let change = http(
+        address,
+        &format!(
+            "POST /v1/change/in.example HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {new}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(change.starts_with("HTTP/1.1 403 "), "{change}");
+    running.stop();
+}

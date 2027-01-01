@@ -2,6 +2,7 @@
 mod bucket;
 mod check;
 mod curl;
+mod logins;
 mod own;
 #[cfg(test)]
 mod s3;
@@ -11,6 +12,7 @@ mod settings;
 mod tests;
 mod time;
 
+pub use logins::{Logins, logins};
 pub use own::{Own, Value, Values};
 pub use serve::serve;
 pub use settings::{Settings, new};

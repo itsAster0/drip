@@ -1,5 +1,5 @@
 use drip_server_sample::*;
 
 fn main() -> std::process::ExitCode {
-    serve(&[])
+    serve(&[logins])
 }
