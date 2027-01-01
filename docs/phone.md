@@ -268,9 +268,9 @@ test "a reminder, and the button on it" {
 
 - **One at a moment is a [job](#jobs-at-a-moment) that shows it.** So what it says is worked out when it comes: a lesson that was moved or dropped meanwhile needs no other plan.
 - **`news` says what is new about it**, such as the id of a message, the day, or all that it lists. The same news under the same name makes a sound once. After that it only changes what is
-  still there, and stays away when the user has taken it away. The phone remembers the last 500 notices by default (`notices.remember`, changeable with `settings notices { remember: 1000 }` in `app.drip` or `remember:` on `Notices.show`).
+  still there, or comes back without a sound after a restart or an update of the app, and stays away when the user wiped it away or pressed one of its buttons. The phone remembers the last 500 notices by default (`notices.remember`, changeable with `settings notices { remember: 1000 }` in `app.drip` or `remember:` on `Notices.show`).
 - **So a job may show it each time**, without a note of its own about what it has told. It also holds when the phone stops the app right after it was shown: then the same one
-  takes its place without a sound.
+  comes back later without a sound.
 - **The question for Android's permission comes before the first `show`**, with the app's [own screen](design.md#asking-the-user) if it has one. `Permission.ask(Notices.show)` asks early. A job asks
   nobody, and gets `.Denied` until the user has said yes in the app.
 - **A job that shows something ends well without it:** `else { return }`. With `else fail` Android would try the whole job again.
@@ -292,7 +292,8 @@ test "a reminder, and the button on it" {
 | `news` has no default | Whoever leaves it out would find out from annoyed users: either each run of a job makes a sound, or the second reminder never comes. Only the app knows what is new |
 | Which news was told is kept by the plugin, and not by the script | What a script saves and what the phone shows are two steps, and the phone can stop the app between them |
 | The plugin is all in Drip, over [`os`](os.md) | What a notice looks like and does can change over the air. The APK only has what a press wakes |
-| It's noted after it was shown | The other way round a notice could be lost. Shown twice, the second takes the place of the first in silence |
+| It's noted before it was shown | A stop in between brings the same one back in silence. Noted after, it could sound twice |
+| Each told notice remembers whether the user wiped it | Android loses notices in a restart or an update without a word. The delete intent says the user wanted it gone; a button press or `Notices.take` does too. A notice that timed out isn't a wipe |
 | Channels are in the `Notice`, and made at the first one | Nothing has to be set up in `main`, and one that is never used isn't in Android's settings |
 | `.Denied` also when the user turned off only this channel | For the app it's the same: nobody will see it |
 | The buttons have an `id` and a `title` | The title is translated, and Android keeps the notice while the user changes the language |

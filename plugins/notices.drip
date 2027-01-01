@@ -13,8 +13,8 @@ pub type Button { id: text, title: text }
 pub type Notice {
   /// Another notice with this name takes its place.
   key name: text
-  /// Which news it tells, such as the id of a message or the day of a reminder. The same news makes a sound only once, and stays away when
-  /// the user has taken it away, also when the app was stopped before it could note that it had shown it.
+  /// Which news it tells, such as the id of a message or the day of a reminder. The same news makes a sound only once. It comes back, without
+  /// a sound, after a restart or an update, and stays away when the user wiped it away or pressed one of its buttons.
   news: text
   channel: Channel
   title: text
@@ -52,18 +52,28 @@ pub effect Notices {
 
 // What the phone would have, for tests. It outlives the app, so it's `saved`.
 saved on_phone: [Notice] = []
-saved told_news: [text: text] = [:]
+type Told { key name: text, news: text, wiped: bool = false }
+saved told: [Told] = []
 
 test answer Notices {
   show(notice: Notice, remember: int) -> nil! {
-    let there = on_phone.find(notice.name) != nil
-    if !there && told_news[notice.name] == notice.news { return }
-    told_news[notice.name] = notice.news
+    let last = told.find(notice.name)
+    let old = if let it = last { it.news == notice.news } else { false }
+    // The user wiped it away.
+    if old && (last?.wiped ?? false) { return }
+    if !old {
+      let others = told.filter(it => it.name != notice.name)
+      told = others.slice(max(others.len - remember + 1, 0), others.len)
+      told.push(Told { name: notice.name, news: notice.news })
+    }
     // The newest is the last one.
     take_away(notice.name)
     on_phone.push(notice)
   }
-  take(name: text) { take_away(name) }
+  take(name: text) {
+    take_away(name)
+    wipe(name)
+  }
   there() -> [Shown] {
     on_phone.map(it => Shown { name: it.name, title: it.title, body: it.body, link: it.link })
   }
@@ -71,11 +81,69 @@ test answer Notices {
 
 fn take_away(name: text) { on_phone = on_phone.filter(it => it.name != name) }
 
+fn wipe(name: text) {
+  told = told.map(it => if it.name == name {
+    Told { name: it.name, news: it.news, wiped: true }
+  } else {
+    it
+  })
+}
+
 /// Only for tests: presses the button with this title, as the user does. `false` when there is no such notice or button.
 pub fn press(name: text, button: text) -> bool {
   let notice = on_phone.find(name) else { return false }
   let found = notice.buttons.filter(it => it.title == button).get(0) else { return false }
   take_away(name)
+  wipe(name)
   happen(Notices.pressed, Press { notice: name, button: found.id })
   return true
+}
+
+/// Only for tests: the phone drops the notice without a wipe, as after a restart or an update. `false` when it isn't there.
+pub fn vanish(name: text) -> bool {
+  if on_phone.find(name) == nil { return false }
+  take_away(name)
+  return true
+}
+
+/// Only for tests: the user wipes the notice away, as with Android's delete intent. `false` when it isn't there.
+pub fn wipe_away(name: text) -> bool {
+  if on_phone.find(name) == nil { return false }
+  take_away(name)
+  wipe(name)
+  return true
+}
+
+test "the same news comes back after a restart, but not after a wipe" {
+  let channel = Channel { id: "news", title: "News" }
+  let one = Notice { name: "lesson", news: "one", channel, title: "Compilers" }
+  Notices.show(one) else fail
+  check(Notices.there().map(.title) == ["Compilers"])
+  check(vanish("lesson"))
+  Notices.show(one) else fail
+  check(Notices.there().map(.title) == ["Compilers"])
+  check(wipe_away("lesson"))
+  Notices.show(one) else fail
+  check(Notices.there().len == 0)
+  Notices.show(Notice { name: "lesson", news: "two", channel, title: "Physics" }) else fail
+  check(Notices.there().map(.title) == ["Physics"])
+}
+
+test "a taken or pressed notice stays away for the same news" {
+  let channel = Channel { id: "news", title: "News" }
+  let one = Notice {
+    name: "lesson"
+    news: "one"
+    channel
+    title: "Compilers"
+    buttons: [Button { id: "come", title: "I'm coming" }]
+  }
+  Notices.show(one) else fail
+  Notices.take("lesson")
+  Notices.show(one) else fail
+  check(Notices.there().len == 0)
+  Notices.show(Notice { name: "next", news: "one", channel, title: "Next", buttons: one.buttons }) else fail
+  check(press("next", "I'm coming"))
+  Notices.show(Notice { name: "next", news: "one", channel, title: "Next" }) else fail
+  check(Notices.there().len == 0)
 }

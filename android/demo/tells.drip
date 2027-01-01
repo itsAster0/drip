@@ -1,5 +1,6 @@
 // Notifications, for the tests in android/test/PluginTests.kt.
 use notices
+use os
 
 let lessons = notices.Channel { id: "lessons", title: "Lessons" }
 let messages = notices.Channel { id: "messages", title: "Messages", loudness: .Quiet }
@@ -7,6 +8,8 @@ let messages = notices.Channel { id: "messages", title: "Messages", loudness: .Q
 saved pressed = ""
 state problem = ""
 state there = ""
+state woke = ""
+state wokes = 0
 
 fn show(notice: notices.Notice) {
   problem = ""
@@ -14,6 +17,11 @@ fn show(notice: notices.Notice) {
     problem = err.message
     return
   }
+}
+
+on Os.woken { it =>
+  woke = it.name
+  wokes += 1
 }
 
 on Notices.pressed { it =>
@@ -26,6 +34,8 @@ screen Home() {
   text("pressed{pressed}")
   text("problem {problem}")
   text("there {there}")
+  text("woke {woke}")
+  text("wokes {wokes}")
   button("Lesson") {
     show(notices.Notice {
       name: "lesson"

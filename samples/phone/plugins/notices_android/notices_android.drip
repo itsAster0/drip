@@ -17,7 +17,9 @@ needs Os("android.graphics.drawable.Icon")
 needs Os("android.service.notification.StatusBarNotification")
 needs Os("android.util.DisplayMetrics")
 
-type Told { key name: text, news: text }
+/// What the phone remembers of a notice that it told. `wiped` says that the user took it away, and not that Android lost it in a restart or an
+/// update. `until` is the moment when it ended by itself, if it has one.
+type Told { key name: text, news: text, wiped: bool = false, until: time? = nil }
 
 // Which news each notice told last, the longest ago first. Not in a backup, because another phone hasn't shown them.
 saved(in: .device) told: [Told] = []
@@ -26,6 +28,8 @@ state has_icon = false
 
 // What a press on a button is called on its way through Android
 let PRESSED = "plugin.notices.pressed"
+// What a wipe is called on its way through Android
+let WIPED = "plugin.notices.wiped"
 // `FLAG_IMMUTABLE` and `FLAG_UPDATE_CURRENT`: no other app can change it on its way.
 let SEALED = 201326592
 // All have the same number, because their names keep them apart.
@@ -64,13 +68,16 @@ answer Notices {
       apart: true
     ) else fail
     if found[1] == .Whole(0) || found[2] != .Yes(true) { fail(.Denied) }
-    let old = is_old(notice)
-    // The user has seen it, and took it away.
-    if old && !all_in(found[3]).has(.Words(notice.name)) { return }
+    let last = told.find(notice.name)
+    let old = if let it = last { it.news == notice.news } else { false }
+    // The user wiped it away. A notice that came again after a restart, or one that ended by itself, isn't a wipe.
+    if old && (last?.wiped ?? false) { return }
     let links = notice.link != "" && found[4] != .Nothing
     if notice.link != "" && !links {
       log("the link of a notice can't work without an `on Links.opened` in the app")
     }
+    // Before it: if the app is stopped in between, the same one comes back later in silence.
+    keep_told(notice, remember, false)
     Os.run(
       [os.call(
         manager(),
@@ -79,12 +86,6 @@ answer Notices {
       )],
       apart: true
     ) else fail
-    // After it: if the app is stopped in between, the same one takes its place later, and none is lost.
-    if old { return }
-    let others = told.filter(it => it.name != notice.name)
-    // An app can make up a name for each message.
-    told = others.slice(max(others.len - remember + 1, 0), others.len)
-    told.push(Told { name: notice.name, news: notice.news })
   }
   take(name: text) {
     Os.tell([os.call(
@@ -92,6 +93,7 @@ answer Notices {
       "android.app.NotificationManager.cancel(java.lang.String,int)",
       [.Words(name), .Whole(ID)]
     )])
+    wipe(name, nil)
   }
   there() -> [notices.Shown] {
     let shown = os.call(.Input(0), "android.service.notification.StatusBarNotification.getNotification()")
@@ -126,19 +128,42 @@ answer Notices {
 // The notice went at once, with `takes` in the `Intent`.
 on Os.woken { it =>
   if it.name == PRESSED {
+    let notice = word(it.extras["notice"] ?? .Nothing)
+    wipe(notice, nil)
     happen(
       Notices.pressed,
       notices.Press {
-        notice: word(it.extras["notice"] ?? .Nothing),
+        notice,
         button: word(it.extras["button"] ?? .Nothing)
       }
     )
+  } else if it.name == WIPED {
+    // Android also sends this when a notice ends by itself after its time.
+    let notice = word(it.extras["notice"] ?? .Nothing)
+    let news = word(it.extras["news"] ?? .Nothing)
+    let last = told.find(notice)
+    if let one = last {
+      let over = if let until = one.until { Clock.now() >= until } else { false }
+      if one.news == news && !over { wipe(notice, news) }
+    }
   }
 }
 
-fn is_old(notice: notices.Notice) -> bool {
-  let last = told.find(notice.name) else { return false }
-  return last.news == notice.news
+/// Keeps the news that a notice told, with whether the user wiped it and when it ends by itself.
+fn keep_told(notice: notices.Notice, remember: int, wiped: bool) {
+  let others = told.filter(it => it.name != notice.name)
+  // An app can make up a name for each message.
+  told = others.slice(max(others.len - remember + 1, 0), others.len)
+  told.push(Told { name: notice.name, news: notice.news, wiped })
+}
+
+/// Marks the notice as wiped by the user. With no `news` it is the one that it tells now.
+fn wipe(name: text, news: text?) {
+  told = told.map(it => if it.name == name && (news == nil || it.news == news) {
+    Told { name: it.name, news: it.news, wiped: true, until: it.until }
+  } else {
+    it
+  })
 }
 
 fn all_in(it: os.Value) -> [os.Value] {
@@ -202,6 +227,11 @@ fn made(notice: notices.Notice, old: bool, links: bool) -> os.Value {
       "android.app.Notification$BigTextStyle.bigText(java.lang.CharSequence)",
       [.Secret(all)]
     )]
+  )
+  it = os.call(
+    it,
+    "android.app.Notification$Builder.setDeleteIntent(android.app.PendingIntent)",
+    [wipes(notice)]
   )
   var kept = os.make("android.content.Intent.new()")
   kept = with(kept, "drip.title", notice.title)
@@ -309,6 +339,29 @@ fn presses(notice: text, button: text) -> os.Value {
     )]
   )
   it = with(with(with(it, "takes", notice), "notice", notice), "button", button)
+  return os.make(
+    "android.app.PendingIntent.getBroadcast(android.content.Context,int,android.content.Intent,int)",
+    [.App, .Whole(0), it, .Whole(SEALED)]
+  )
+}
+
+fn wipes(notice: notices.Notice) -> os.Value {
+  var it = os.make("android.content.Intent.new(java.lang.String)", [.Words(WIPED)])
+  it = os.call(
+    it,
+    "android.content.Intent.setClassName(java.lang.String,java.lang.String)",
+    [package(), .Words("plugin.os.Waking")]
+  )
+  // Android keeps two of these apart by the address and not by what else is in them.
+  it = os.call(
+    it,
+    "android.content.Intent.setData(android.net.Uri)",
+    [os.make(
+      "android.net.Uri.fromParts(java.lang.String,java.lang.String,java.lang.String)",
+      [.Words("wiped"), .Words(notice.name), .Words("")]
+    )]
+  )
+  it = with(with(it, "notice", notice.name), "news", notice.news)
   return os.make(
     "android.app.PendingIntent.getBroadcast(android.content.Context,int,android.content.Intent,int)",
     [.App, .Whole(0), it, .Whole(SEALED)]
