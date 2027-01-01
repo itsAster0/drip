@@ -192,7 +192,7 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
             out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\n\r\n".toByteArray())
             return out.write(body)
         }
-        if (method == "POST" && path.startsWith("/ext/counts/")) {
+        if (method == "POST" && path.startsWith("ext/counts/")) {
             val length = said["content-length"]?.toIntOrNull() ?: 0
             val chars = CharArray(length)
             var read = 0
@@ -221,7 +221,7 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         same("drip ${if (packs) "gzip" else "identity"}", "${said["user-agent"]} ${said["accept-encoding"]}", "what the server hears of the phone")
         val out = one.getOutputStream()
         fun say(text: String) = out.write(text.toByteArray())
-        if (path == "drip.demo/switches") return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+        if (path == "ext/switches/drip.demo") return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
         if (path.startsWith("patches/")) {
             asked += "patch"
             if (!servesPatches) return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
@@ -437,7 +437,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("an update is here for the next start", looks(0))
             until("the switch look") { server.heads.size >= 4 }
             same(listOf("list", "patch", "file.gz"), server.asked.toList(), "paths: ${server.heads.map { it.substringBefore(' ') }}")
-            same("drip.demo/switches", server.heads[3].substringBefore(" "))
+            same("ext/switches/drip.demo", server.heads[3].substringBefore(" "))
             restart()
             good("Two 0", 2)
             for (way in 1..2) main {
@@ -764,7 +764,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                                 } else if (path != "/drip.demo/watch") {
                                     if (!looks) connections.incrementAndGet()
                                     looks = true
-                                    asked += if (path == "/drip.demo/switches") "switches" else path.substringAfterLast(".")
+                                    asked += if (path == "/ext/switches/drip.demo") "switches" else path.substringAfterLast(".")
                                 }
                                 val headers = generateSequence { lines.readLine()?.takeIf(String::isNotEmpty) }
                                 val length = headers.mapNotNull {

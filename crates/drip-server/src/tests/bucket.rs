@@ -769,11 +769,11 @@ fn a_broken_switch_file_does_not_hold_back_releases() {
         |_| {},
     );
     dev.send(&first, &one).unwrap();
-    let file = "in.example/switches";
+    let file = "ext/switches/in.example";
     let bytes = || first.store.read(file).unwrap().unwrap();
     assert_eq!(bytes(), b"DSW1\0\0");
     *fake.plan.lock().unwrap() = Box::new(|_, req| {
-        if req.starts_with("PUT ") && req.ends_with("/switches") {
+        if req.starts_with("PUT ") && req.ends_with("/ext/switches/in.example") {
             Act::Says(403, "AccessDenied")
         } else {
             Act::Good

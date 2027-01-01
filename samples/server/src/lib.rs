@@ -4,8 +4,9 @@
 //! function that adds one independent feature to a [`Builder`]: [`logins`]
 //! authenticates `Authorization: Bearer <name>:<secret>` and scopes rights,
 //! [`previews`] serves `/ext/preview/<app>/<slug>`, [`plans`] advances due plan
-//! starts and steps from a clock job, [`counts`] takes and reports counts, and
-//! [`stop_bad`] stops a bad release by itself. Leaving a part out of the list
+//! starts and steps from a clock job, [`counts`] takes and reports counts,
+//! [`stop_bad`] stops a bad release by itself, and [`switches`] serves
+//! `/ext/switches/<app>` and runs switch plans. Leaving a part out of the list
 //! leaves out that feature and nothing else. [`Setup`] gives a part the
 //! settings, a private [`Own`] store, and clock job actors, so a new part needs
 //! only the public interface described in `samples/server/README.md`.
@@ -23,6 +24,7 @@ mod s3;
 mod serve;
 mod settings;
 mod stop_bad;
+mod switches;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -36,6 +38,7 @@ pub use previews::previews;
 pub use serve::serve;
 pub use settings::{Settings, new};
 pub use stop_bad::stop_bad;
+pub use switches::switches;
 
 use drip_server_core::{Action, Actor, Builder, Core, Store};
 use std::collections::BTreeSet;

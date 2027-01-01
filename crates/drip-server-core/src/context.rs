@@ -161,6 +161,29 @@ fn includes(names: &[&str], name: &str) -> bool {
 }
 
 impl Context<'_> {
+    /// The name of whoever is acting.
+    pub fn actor(&self) -> &str {
+        self.actor
+    }
+
+    /// Whether the caller may do the action on the app for `channel`. A channel of `"*"`
+    /// asks for every channel.
+    pub fn may(&self, app: &str, channel: &str, action: Action) -> bool {
+        if self.check(app, action).is_err() {
+            return false;
+        }
+        if channel == "*" {
+            self.sees(None)
+        } else {
+            is_channel(channel) && self.sees(Some(channel))
+        }
+    }
+
+    /// Whether the caller may do the action on any channel of the app.
+    pub fn may_app(&self, app: &str, action: Action) -> bool {
+        self.check(app, action).is_ok()
+    }
+
     fn live(&self) -> Result<(), Trouble> {
         if self
             .stopped
@@ -193,21 +216,6 @@ impl Context<'_> {
     fn whole(&self, app: &str, action: Action) -> Result<(), Trouble> {
         self.check(app, action)?;
         self.sees(None).then_some(()).ok_or(Trouble::Denied)
-    }
-
-    /// The name of the caller this context was granted to.
-    pub fn actor(&self) -> &str {
-        self.actor
-    }
-
-    /// Whether this caller may act with `action` on `app` and one of its channels.
-    pub fn may(&self, app: &str, channel: &str, action: Action) -> bool {
-        self.check(app, action).is_ok() && self.sees(Some(channel))
-    }
-
-    /// Whether this caller may act with `action` on `app` in any channel it was granted.
-    pub fn may_app(&self, app: &str, action: Action) -> bool {
-        self.check(app, action).is_ok()
     }
 
     fn observed(&self, app: &str, seen: u64) -> Result<Book, Trouble> {

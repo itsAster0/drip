@@ -119,6 +119,35 @@ fn local_callers_need_the_right_app_channel_and_action() {
 }
 
 #[test]
+fn a_part_can_ask_who_acts_and_whether_a_right_covers_a_channel() {
+    let temp = Temp::new("may");
+    let core = open(&temp);
+    let wide = owner(&core);
+    assert_eq!(wide.actor(), "Ann");
+    assert!(wide.may(APP, "main", Action::State));
+    assert!(wide.may(APP, "*", Action::State));
+    assert!(wide.may(APP, "*", Action::Share));
+    assert!(wide.may_app(APP, Action::State));
+    assert!(!wide.may("in.other", "*", Action::State));
+    let narrow = core
+        .context("Ben", &[APP], &["main"], &[Action::State, Action::Share])
+        .unwrap();
+    assert_eq!(narrow.actor(), "Ben");
+    assert!(narrow.may(APP, "main", Action::State));
+    assert!(!narrow.may(APP, "beta", Action::State));
+    assert!(!narrow.may(APP, "*", Action::State));
+    assert!(narrow.may_app(APP, Action::State));
+    assert!(!narrow.may_app(APP, Action::Stop));
+    assert!(!narrow.may("in.other", "main", Action::State));
+    assert!(!narrow.may(APP, "../bad", Action::State));
+    let none = core.context("Cy", &[APP], &[], &[Action::State]).unwrap();
+    assert!(!none.may_app(APP, Action::State));
+    assert!(!none.may(APP, "*", Action::State));
+    let bad = core.context("Dee", &[APP], &["*"], ACTIONS).unwrap();
+    assert!(!bad.may("bad app", "*", Action::State));
+}
+
+#[test]
 fn calls_inside_the_program_have_the_same_limits() {
     let temp = Temp::new("bad-input");
     let core = open(&temp);

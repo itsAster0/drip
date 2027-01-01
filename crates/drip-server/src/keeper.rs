@@ -361,7 +361,7 @@ impl Keeper {
         for _ in 0..TRIES {
             let book = self.book(app)?;
             let shown = book.state.shown();
-            let path = format!("{app}/switches");
+            let path = format!("ext/switches/{app}");
             let bytes = book.state.switches.file();
             // The log is authoritative even if a damaged file exceeds the read limit.
             // A problem publishing switches must never block a release or repair.

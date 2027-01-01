@@ -17,7 +17,7 @@ fn release(k: &Keeper, n: u64, exports: Vec<Export>) {
 }
 
 fn public(k: &Keeper) -> Vec<u8> {
-    k.store.read("in.example/switches").unwrap().unwrap()
+    k.store.read("ext/switches/in.example").unwrap().unwrap()
 }
 
 fn set(plan: &str) -> String {
@@ -50,7 +50,7 @@ fn switches_follow_the_log_even_after_a_stop_or_lost_file() {
     for i in 0..bytes.len() {
         assert!(!crate::switches::valid_file(&bytes[..i]));
     }
-    k.store.remove("in.example/switches").unwrap();
+    k.store.remove("ext/switches/in.example").unwrap();
     k.store.remove("apps/in.example/state").unwrap();
     let mut other = keeper(&temp.0);
     other.begin().unwrap();
@@ -200,7 +200,7 @@ fn switches_need_login_and_only_one_concurrent_edit_wins() {
     assert_eq!(results, [200, 409]);
     assert_eq!(real.book().count(), 3);
     assert_eq!(
-        real.ask("GET /in.example/switches", "", b""),
+        real.ask("GET /ext/switches/in.example", "", b""),
         (200, real.state().switches.file())
     );
 }

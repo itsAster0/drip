@@ -150,6 +150,12 @@ impl Core {
         (self.keeper.now)()
     }
 
+    /// Tells watching phones that something of the app changed without adding to its log
+    /// or changing `seen`. Another server on the same store hears it on its next watch tick.
+    pub fn notify(&self, app: &str) -> Result<(), Trouble> {
+        self.keeper.notify(app)
+    }
+
     /// Lists unreferenced modules and patches old enough to remove.
     pub fn candidates(&self, options: PruneOptions) -> Result<PrunePlan, String> {
         prune::plan(&*self.keeper.store, options, clock())

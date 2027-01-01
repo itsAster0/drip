@@ -3195,8 +3195,8 @@ fn etag_and_if_none_match_return_304_for_a_list_only() {
     assert_eq!((status, next_body2), (200, next_body));
     assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");
 
-    // 5. `/<app>/switches` NEVER emits an ETag and NEVER returns 304.
-    let sw_path = format!("/{APP}/switches");
+    // 5. `/ext/switches/<app>` NEVER emits an ETag and NEVER returns 304.
+    let sw_path = format!("/ext/switches/{APP}");
     let (status, head, sw_body) = raw_get(&sw_path, "");
     assert_eq!(status, 200);
     assert!(!head.to_ascii_lowercase().contains("etag:"), "{head}");

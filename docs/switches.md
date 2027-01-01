@@ -64,7 +64,7 @@ The default must be among them. At most 128 entries and 64 KiB for the section, 
 The list signature covers it. The server, dashboard and release slips use `List::decode`. Kotlin forwards bytes unchanged to Rust.
 `List::for_phone` checks framing for bundled and downloaded lists and skips the contents. No defaults affect eligibility or the build's short name.
 
-**At a look** send `GET /<app>/switches` under the server base, with `Host`, `User-Agent: drip` and `Accept-Encoding: identity`.
+**At a look** send `GET /ext/switches/<app>` under the server base, with `Host`, `User-Agent: drip` and `Accept-Encoding: identity`.
 No query, body, cookies, credentials, validators or other app headers. HTTP framing, connection headers and TLS depend on the transport.
 HTTPS only (loopback HTTP for tests), no redirects, 10 s connect and read timeouts by default (`switches.wait`). Reuse the update connection when the host keeps it open.
 A complete 200 body is ASCII `DSW1`, a `u16` count (0–128), then these entries in strictly increasing name byte order, with nothing after them.

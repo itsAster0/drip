@@ -44,12 +44,12 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
         Web.answer = { request ->
             paths += request.path
-            if (request.path.endsWith("/switches")) Reply(200, fileOf(entry("paused", 1, byteArrayOf(1))))
+            if (request.path.startsWith("/ext/switches/")) Reply(200, fileOf(entry("paused", 1, byteArrayOf(1))))
             else Reply(404)
         }
         restart { drip.demo.DemoActivity.server = "https://in.example/" }
         until("switches after the update look") { "Orders paused" in activity.renderer.view.words() }
-        same("/drip.demo/switches", paths.last())
+        same("/ext/switches/drip.demo", paths.last())
         check(paths.first().endsWith(".list")) { "look order: $paths" }
         same(1L, activity.engine.release?.number)
     },
@@ -107,7 +107,7 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("Job Stops", "Orders paused")
         val only = requests.single()
         same("GET", only.method)
-        same("/root/in.example/switches", only.path)
+        same("/root/ext/switches/in.example", only.path)
         same("", only.body)
         same("", only.cookies)
         same("drip", only.headers["user-agent"])

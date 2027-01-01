@@ -181,7 +181,7 @@ resume working on cut downloads. An unchanged `.list` is answered with `304 Not 
 - `android/engine/Server.kt:364-419`: sends `Accept-Encoding: gzip` on `files/` when `from == 0`, sends no `If-None-Match`, and throws
   `IOException("the server said 304")` on HTTP 304 (`Server.kt:389`).
 - `crates/drip-server/src/http.rs:64-145, 268-302, 355-374`: `Head` has no `if_none_match`; `Answer` has no `etag`; `reason()` lacks `304`.
-- `crates/drip-server/src/lib.rs:365-374, 497-505`: `/<app>/switches` and `.list`/`.next` return no `ETag` and never return `304`.
+- `crates/drip-server/src/lib.rs:365-374, 497-505`: `/ext/switches/<app>` and `.list`/`.next` return no `ETag` and never return `304`.
 - `plugins/switches_android/native/SwitchesAnswer.kt:69-115`: sends no `If-None-Match` and ignores everything except `200`.
 
 ### Exact bytes, fields and commands
