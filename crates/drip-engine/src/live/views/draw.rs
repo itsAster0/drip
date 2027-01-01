@@ -668,6 +668,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     turn.stands(usize::from(place));
                 }
             }
+            Some(Event::Zoomed { node, scale }) => self.zoomed(out, node, scale),
             Some(Event::Link { node, link }) => {
                 let line = self.views.link(node, link);
                 self.call_only(out, node, line);
@@ -1080,6 +1081,22 @@ impl<I: Interpreter + Draws> Live<I> {
         {
             self.settle(out);
         }
+    }
+
+    /// A zoom came to rest at this scale and tells the script.
+    fn zoomed(&mut self, out: &mut impl Outside, node: Id, scale: f32) {
+        let found = self.views.hears.iter().find_map(|&(of, v, line)| {
+            let parts = &self.views.view(v).parts;
+            let means = parts.iter().find(|it| it.line == line)?.means;
+            (of == node && means == Means::Zoom).then_some((v, line))
+        });
+        let Some((v, line)) = found else {
+            return;
+        };
+        let scale = vec![Value::Num(f64::from(scale))];
+        let start = self.vm.name(SCALED);
+        self.call_at(out, (v, line), told::zooms::SET, start, scale, false);
+        self.settle(out);
     }
 
     /// A pager shows another page, or a sheet was pulled away.
@@ -2521,6 +2538,11 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 Means::Pages => {
                     // It hears nothing while it moves, only where it comes to rest.
+                    views.hears.push((part.node, v, part.line));
+                    continue;
+                }
+                Means::Zoom => {
+                    // It hears only where the fingers leave it.
                     views.hears.push((part.node, v, part.line));
                     continue;
                 }

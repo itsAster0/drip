@@ -975,8 +975,13 @@ impl Views {
                 Some(Got::Effects(at)) => Some(looks.effects(at).0.clone()),
                 _ => None,
             };
-            let zoom_most =
-                (part.means == Means::Zoom).then(|| tale.num(line, told::zooms::MOST) as f32);
+            let zoom =
+                (part.means == Means::Zoom).then(|| {
+                    (
+                        tale.num(line, told::zooms::MOST) as f32,
+                        tale.num(line, told::zooms::AT) as f32,
+                    )
+                });
             let shades = part.means == Means::Above && !tale.is_true(line, told::above::BESIDE);
             let above_shade = shades.then(|| match tale.num(line, told::above::SHADE) {
                 shade if shade.is_finite() => shade.clamp(0.0, 1.0),
@@ -1081,9 +1086,24 @@ impl Views {
             tree.set_effects(part.node, effects)
                 .expect("it holds others");
             look.shift[0] *= mirror;
-            if let Some(most) = zoom_most {
+            if let Some((most, at)) = zoom {
                 look.cut_off = true;
-                tree.set_zoom(part.node, most).expect("it's a box");
+                let at = if at.is_finite() { at } else { 1.0 };
+                let moved = self
+                    .zoomed
+                    .iter()
+                    .find(|it| it.0 == part.node)
+                    .is_none_or(|it| it.1 != at);
+                if moved {
+                    match self.zoomed.iter_mut().find(|it| it.0 == part.node) {
+                        Some(told) => told.1 = at,
+                        None => self.zoomed.push((part.node, at)),
+                    }
+                    tree.set_zoom_to(part.node, most, at)
+                        .expect("it's a box");
+                } else {
+                    tree.set_zoom(part.node, most).expect("it's a box");
+                }
             }
             // The page stays bright below what belongs to one part of it.
             if let Some(shade) = above_shade {
@@ -1593,7 +1613,7 @@ impl Views {
                 Means::Takes => hears::TAKES,
                 Means::Strokes => hears::STROKES,
                 // These say what happened without being asked.
-                Means::Pages | Means::Link | Means::Action | Means::Carry => 0,
+                Means::Pages | Means::Link | Means::Action | Means::Carry | Means::Zoom => 0,
                 _ => hears::TAP,
             }
         })
@@ -1912,6 +1932,7 @@ impl Views {
         });
         self.trails = trails;
         self.paged.retain(|it| tree.parent(it.0).is_some());
+        self.zoomed.retain(|it| tree.parent(it.0).is_some());
         self.turns.retain(|it| tree.parent(it.node).is_some());
         self.looks.forget_tracks();
     }

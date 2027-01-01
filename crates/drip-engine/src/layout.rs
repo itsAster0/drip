@@ -1653,6 +1653,13 @@ impl Tree {
     /// Lets two fingers make the only child of a box so much larger. It stays as large as they made it.
     pub fn set_zoom(&mut self, id: Id, most: f32) -> Result<(), Refused> {
         let n = self.known(id)?;
+        let now = self.paint[n].zoom.now[1];
+        self.set_zoom_to(id, most, now)
+    }
+
+    /// The same, and makes it this large now.
+    pub fn set_zoom_to(&mut self, id: Id, most: f32, now: f32) -> Result<(), Refused> {
+        let n = self.known(id)?;
         let holder = self.paint[n].content.now.is_some();
         if id == WINDOW || holder || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. }))
         {
@@ -1660,7 +1667,11 @@ impl Tree {
         }
         // Also what isn't a number becomes 1.
         let most = if most > 1.0 { most.min(100.0) } else { 1.0 };
-        let now = self.paint[n].zoom.now[1].min(most);
+        let now = if now.is_finite() {
+            now.clamp(1.0, most)
+        } else {
+            1.0
+        };
         if self.paint[n].zoom.set([most, now]) {
             self.shown_or_not(id);
         }

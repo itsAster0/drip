@@ -36,6 +36,8 @@ const CALL: &str = "call () -> nil";
 const TYPED: &str = "call (text) -> nil";
 /// The one for a function that takes the number of a page.
 const PAGED: &str = "call (int) -> nil";
+/// The one for the function that hears the scale of a zoom.
+const SCALED: &str = "call (num) -> nil";
 
 /// What the native view of a plugin may call.
 struct Native {
@@ -820,6 +822,8 @@ pub struct Views {
     scroll_marks: Vec<(Id, Vec<u32>)>,
     /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
+    /// The scale that each zoom was told last.
+    zoomed: Vec<(Id, f32)>,
     turns: Vec<Turn>,
     press: backs::Press,
     /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
@@ -970,6 +974,7 @@ impl Views {
             events: Vec::new(),
             scroll_marks: Vec::new(),
             paged: Vec::new(),
+            zoomed: Vec::new(),
             turns: Vec::new(),
             peeks: None,
             peeking_back: false,

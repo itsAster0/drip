@@ -614,8 +614,8 @@ away. The rows are one flat list, with the day above its classes, because then a
 - A screen reader takes the finger for itself, so it finds a button "Refresh" there. In a test, `press("Refresh")` does it.
 - `loading` comes from outside, as `open` of a `dialog` does. So it can't stay down when a fetch fails.
 
-**`zoom(most: 4) { image(map) }`** lets [two fingers](screen.md#zoom) make what is in it larger. It takes the room that is there, so it belongs into a `box` with a size when that is
-too much. No script hears of it.
+**`zoom(most: 4, at: scale, set: next => { scale = next }) { image(map) }`** lets [two fingers](screen.md#zoom) make what is in it larger. It takes the room that is there, so it belongs into a `box` with a size when that is
+too much. `set` hears how large it is when the fingers let go, and also after two quick taps or the wheel, never once for each frame. Another `at` makes it that large, clamped to `1..most`; without it, it stays where the user left it. The choices behave as a `pager`'s `at` and `set`.
 
 **`page(source) { .. }`** is a choice right where it stands, on what the source holds. It needs no instruction.
 

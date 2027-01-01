@@ -3061,14 +3061,16 @@ pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: nu
 view one_page(body: view) { body() }
 // Rests at each of its children.
 view pages(at: int, set: (int) -> nil, tick: bool, settle: Transition?, scroll: Scrolled? = nil, body: view) { }
-/// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. It takes the room that is there, so
-/// put it into a `box` with a size when that is too much.
-pub view zoom(most: num = 4, body: view) {
-  zooms(most, width: .fill, height: .fill) {
+/// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. `set` hears how large
+/// it is when the fingers let go, and another `at` makes it that large. It takes the room that is there, so put it into a `box` with a
+/// size when that is too much.
+pub view zoom(most: num = 4, at: num = 1, set: (num) -> nil = no_zoom, body: view) {
+  zooms(most, at, set, width: .fill, height: .fill) {
     box(width: .fill, height: .fill) { body() }
   }
 }
-view zooms(most: num, body: view) { }
+fn no_zoom(scale: num) { return }
+view zooms(most: num, at: num, set: (num) -> nil, body: view) { }
 // What a screen reader says for a button that shows a value.
 fn value_about(about: text, shown: text) -> text { if about == "" { "" } else { "{about}, {shown}" } }
 /// Shows the chosen option, or `hint` when there is none yet. A tap opens a screen with all of them. `about` says to a screen reader what

@@ -8778,3 +8778,46 @@ fn main() { go(Home()) }
     phone.drag_full(free, 2, [-30.0, 20.0], [-600.0, 300.0], [40.0, 25.0]);
     assert!(phone.has("e:160,25:600,300"), "{}", phone.window.screen);
 }
+
+#[test]
+fn a_zoom_hears_its_scale_when_it_rests_and_goes_to_another() {
+    let mut phone = Phone::new(
+        r#"
+screen Home() {
+  state at = 1.0
+  state heard = 0
+  column(pad: 16, gap: 12) {
+    text("at {at} heard {heard}")
+    box(width: 200, height: 200) {
+      zoom(most: 4, at: at, set: next => { at = next  heard += 1 }) {
+        box(width: 200, height: 200) { text("Map") }
+      }
+    }
+    button("Set") { at = 3 }
+    button("Too big") { at = 9 }
+  }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    let id = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, node)| (node.zoom[0] == 4.0).then_some(id))
+        .expect("a zoom");
+    assert_eq!(phone.window.screen.nodes[&id].zoom, [4.0, 1.0]);
+    assert!(phone.has("at 1 heard 0"));
+    let mut event = vec![16];
+    event.extend(id.to_le_bytes());
+    event.extend(2.5f32.to_bits().to_le_bytes());
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.draw();
+    assert!(phone.has("at 2.5 heard 1"), "{}", phone.window.screen);
+    phone.press("Set", "");
+    assert!(phone.has("at 3 heard 1"));
+    assert_eq!(phone.window.screen.nodes[&id].zoom, [4.0, 3.0]);
+    phone.press("Too big", "");
+    assert_eq!(phone.window.screen.nodes[&id].zoom, [4.0, 4.0]);
+}

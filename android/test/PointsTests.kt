@@ -105,6 +105,26 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("measured") { widget("measure true")?.isShown == true }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+    "points: 16 a zoom hears its scale when fingers let go and goes to another" to {
+        press("Zoom")
+        until("zoom screen") { widget("heard 0 bigger false")?.isShown == true }
+        val (x, y) = main {
+            val view = widget("Zoom map") ?: throw Wrong("no Zoom map")
+            val at = IntArray(2).also(view::getLocationInWindow)
+            (at[0] + view.width / 2) to (at[1] + view.height / 2)
+        }
+        pinch(x, y, 100, 300)
+        until("heard scale") { widget("heard 1 bigger true")?.isShown == true }
+        press("Zoom 2.5")
+        until("set scale") {
+            main {
+                renderer.view.parts().filterIsInstance<BoxPart>().any {
+                    kotlin.math.abs(it.scaleX - 2.5f) < 0.01f
+                }
+            }
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
     "points: 17 a base64 picture becomes an Image and bad text is a plain error" to {
         press("Encoded")
         press("Bad base64")

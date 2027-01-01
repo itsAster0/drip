@@ -126,7 +126,10 @@ things! {
         /// What something follows it by.
         NUMBER 10, "scroll" Int;
     }
-    zooms "draw.zooms" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; MOST 2, "most" Num; }
+    zooms "draw.zooms" dressed true {
+        SITE 0, "site" Int; NAMED 1, "look" Int; MOST 2, "most" Num;
+        AT 3, "at" Num; SET 4, "set" Kept;
+    }
     arranged "draw.arranged" dressed true {
         SITE 0, "site" Int; NAMED 1, "look" Int;
         ACROSS 2, "across" Kept; DOWN 3, "down" Kept; START 4, "" Start;

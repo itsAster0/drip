@@ -122,8 +122,24 @@ screen Measure() {
   }
 }
 
+screen ZoomScreen() {
+  state at = 1.0
+  state heard = 0
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    text("heard {heard} bigger {at > 1}")
+    box(width: 200, height: 200) {
+      zoom(most: 4, at: at, set: next => { at = next  heard += 1 }) {
+        box(width: 200, height: 200) { text("Zoom map") }
+      }
+    }
+    button("Zoom 2.5") { at = 2.5 }
+    button("To home") { page = "home" }
+  }
+}
+
 screen Home() {
   column(pad: 16, gap: 12) {
+    if page == "zoom" { ZoomScreen() }
     if page == "measure" { Measure() }
     if page == "first_row" { FirstRowScreen() }
     if page == "distance" { Distance() }
@@ -131,6 +147,7 @@ screen Home() {
     if page == "shade" { Shade() }
     if page == "encoded" { Encoded() }
     if page == "home" {
+      button("Zoom") { page = "zoom" }
       button("Measure") { page = "measure" }
       button("First row") { page = "first_row" }
       button("Encoded") { page = "encoded" }
