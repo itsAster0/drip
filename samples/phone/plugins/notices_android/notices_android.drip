@@ -154,7 +154,14 @@ fn keep_told(notice: notices.Notice, remember: int, wiped: bool) {
   let others = told.filter(it => it.name != notice.name)
   // An app can make up a name for each message.
   told = others.slice(max(others.len - remember + 1, 0), others.len)
-  told.push(Told { name: notice.name, news: notice.news, wiped })
+  told.push(Told { name: notice.name, news: notice.news, wiped, until: ends_at(notice) })
+}
+
+fn ends_at(notice: notices.Notice) -> time? {
+  if let after = notice.ends_after {
+    if after > 0s { return Clock.now() + after }
+  }
+  return nil
 }
 
 /// Marks the notice as wiped by the user. With no `news` it is the one that it tells now.
@@ -211,6 +218,52 @@ fn made(notice: notices.Notice, old: bool, links: bool) -> os.Value {
   var it = begun(notice, all)
   it = os.call(it, "android.app.Notification$Builder.setOnlyAlertOnce(boolean)", [.Yes(old)])
   it = os.call(it, "android.app.Notification$Builder.setAutoCancel(boolean)", [.Yes(true)])
+  if notice.subtitle != "" {
+    it = os.call(
+      it,
+      "android.app.Notification$Builder.setSubText(java.lang.CharSequence)",
+      [.Words(notice.subtitle)]
+    )
+  }
+  if let bar = notice.bar {
+    match bar {
+      .Share(share) => {
+        let clipped = min(1.0, max(0.0, share))
+        it = os.call(
+          it,
+          "android.app.Notification$Builder.setProgress(int,int,boolean)",
+          [.Whole(1000), .Whole(round(clipped * 1000)), .Yes(false)]
+        )
+      }
+      .Endless => {
+        it = os.call(
+          it,
+          "android.app.Notification$Builder.setProgress(int,int,boolean)",
+          [.Whole(0), .Whole(0), .Yes(true)]
+        )
+      }
+      _ => { }
+    }
+  }
+  if let timer = notice.timer {
+    match timer {
+      .Up(at) => { it = counting(it, at, false) }
+      .Down(at) => { it = counting(it, at, true) }
+      _ => { }
+    }
+  }
+  if let after = notice.ends_after {
+    if after > 0s {
+      it = os.call(
+        it,
+        "android.app.Notification$Builder.setTimeoutAfter(long)",
+        [.Whole(round(after / 1ms))]
+      )
+    }
+  }
+  if notice.ongoing {
+    it = os.call(it, "android.app.Notification$Builder.setOngoing(boolean)", [.Yes(true)])
+  }
   it = os.call(
     it,
     "android.app.Notification$Builder.setContentIntent(android.app.PendingIntent)",
@@ -237,6 +290,14 @@ fn made(notice: notices.Notice, old: bool, links: bool) -> os.Value {
   kept = with(kept, "drip.title", notice.title)
   kept = with(kept, "drip.body", notice.body)
   kept = with(kept, "drip.link", notice.link)
+  if notice.chip != "" {
+    kept = with(kept, "android.shortCriticalText", notice.chip)
+    kept = os.call(
+      kept,
+      "android.content.Intent.putExtra(java.lang.String,boolean)",
+      [.Words("android.requestPromotedOngoing"), .Yes(true)]
+    )
+  }
   it = os.call(
     it,
     "android.app.Notification$Builder.addExtras(android.os.Bundle)",
@@ -267,6 +328,22 @@ fn made(notice: notices.Notice, old: bool, links: bool) -> os.Value {
     )
   }
   return os.call(it, "android.app.Notification$Builder.build()")
+}
+
+/// A time that counts up from, or down to, a moment.
+fn counting(it: os.Value, at: time, down: bool) -> os.Value {
+  let ms = round((at - Clock.epoch()) / 1ms)
+  var one = os.call(it, "android.app.Notification$Builder.setWhen(long)", [.Whole(ms)])
+  one = os.call(one, "android.app.Notification$Builder.setShowWhen(boolean)", [.Yes(true)])
+  one = os.call(one, "android.app.Notification$Builder.setUsesChronometer(boolean)", [.Yes(true)])
+  if down {
+    one = os.call(
+      one,
+      "android.app.Notification$Builder.setChronometerCountDown(boolean)@24",
+      [.Yes(true)]
+    )
+  }
+  return one
 }
 
 fn begun(notice: notices.Notice, words: private text) -> os.Value {

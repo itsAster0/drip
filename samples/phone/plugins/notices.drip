@@ -10,6 +10,12 @@ pub type Channel { id: text, title: text, loudness: Loudness = .Normal }
 /// Android shows three at most.
 pub type Button { id: text, title: text }
 
+/// A bar under the body. `Share` fills from 0 to 1, and `Endless` has no end yet.
+pub enum Bar { Share(num), Endless }
+
+/// A time under the body. `Up` counts from a moment that was, and `Down` to one that comes.
+pub enum Timer { Up(time), Down(time) }
+
 pub type Notice {
   /// Another notice with this name takes its place.
   key name: text
@@ -26,6 +32,18 @@ pub type Notice {
   buttons: [Button] = []
   /// The place in the app that a tap opens, from the plugin `links`. Without one, the app opens as from the home screen.
   link: text = ""
+  /// A bar that fills under the body, or one without an end. Nothing when it is left out.
+  bar: Bar? = nil
+  /// A time that counts under the body, up from a moment or down to one.
+  timer: Timer? = nil
+  /// A word beside the app's name.
+  subtitle: text = ""
+  /// The notice goes away by itself after this time. Nothing when it is left out.
+  ends_after: duration? = nil
+  /// The user can't wipe it away. Since Android 14 they can anyway, against it. Nothing when it is left out.
+  ongoing: bool = false
+  /// Very short text for the chip in the status bar on Android 16. Older Androids ignore it. Nothing when it is left out.
+  chip: text = ""
 }
 
 /// The one that is there now.
@@ -127,6 +145,74 @@ test "the same news comes back after a restart, but not after a wipe" {
   check(Notices.there().len == 0)
   Notices.show(Notice { name: "lesson", news: "two", channel, title: "Physics" }) else fail
   check(Notices.there().map(.title) == ["Physics"])
+}
+
+test "a notice takes a bar, a timer, a word, an end, staying, and a chip" {
+  let channel = Channel { id: "news", title: "News" }
+  let at = Clock.now() + 5m
+  let one = Notice {
+    name: "lesson"
+    news: "one"
+    channel
+    title: "Compilers"
+    bar: .Share(0.5)
+    timer: .Down(at)
+    subtitle: "Room 1"
+    ends_after: 2m
+    ongoing: true
+    chip: "5m"
+  }
+  Notices.show(one) else fail
+  let kept = on_phone.find("lesson") else { fail("no lesson") }
+  let share = if let bar = kept.bar {
+    match bar {
+      .Share(it) => it
+      _ => -1.0
+    }
+  } else {
+    -1.0
+  }
+  let down = if let timer = kept.timer {
+    match timer {
+      .Down(it) => it
+      _ => Clock.epoch()
+    }
+  } else {
+    Clock.epoch()
+  }
+  check(share == 0.5 && down == at)
+  check(kept.subtitle == "Room 1" && kept.ongoing && kept.chip == "5m")
+  if let after = kept.ends_after {
+    check(after == 2m)
+  } else {
+    fail("the notice has an end")
+  }
+  Notices.show(Notice {
+    name: "other"
+    news: "two"
+    channel
+    title: "Other"
+    bar: .Endless
+    timer: .Up(at)
+  }) else fail
+  let other = on_phone.find("other") else { fail("no other") }
+  let endless = if let bar = other.bar {
+    match bar {
+      .Endless => true
+      _ => false
+    }
+  } else {
+    false
+  }
+  let up = if let timer = other.timer {
+    match timer {
+      .Up(it) => it
+      _ => Clock.epoch()
+    }
+  } else {
+    Clock.epoch()
+  }
+  check(endless && up == at)
 }
 
 test "a taken or pressed notice stays away for the same news" {

@@ -2368,6 +2368,41 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "tells: a notice has a bar, a timer, a word, an end, stays and a chip" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Full")
+        val full = notice("full", "Upload")
+        same(1000, full.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        same(500, full.extras.getInt(Notification.EXTRA_PROGRESS))
+        same(false, full.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        same("Room 1", full.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+        same(true, full.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        same(true, full.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        same("2m", full.extras.getString("android.shortCriticalText"))
+        same(true, full.extras.getBoolean("android.requestPromotedOngoing"))
+        check(full.flags and Notification.FLAG_ONGOING_EVENT != 0) { "it stays" }
+        check(full.`when` > System.currentTimeMillis()) { "it counts down to a moment that comes" }
+        val info = activity.packageManager.getPackageInfo("drip.demo", PackageManager.GET_PERMISSIONS)
+        check(info.requestedPermissions?.contains("android.permission.POST_PROMOTED_NOTIFICATIONS") == true) { "the permission is in the manifest" }
+        press("Endless")
+        val endless = notice("endless", "Waiting")
+        same(true, endless.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        same(true, endless.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        same(false, endless.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        check(endless.`when` < System.currentTimeMillis()) { "it counts up from a moment that was" }
+        // A notice with an end goes by itself, its delete intent isn't a wipe, and it comes back in silence.
+        press("Brief")
+        val brief = notice("brief")
+        until("its end", 10) { notices.activeNotifications.none { it.tag == "brief" } }
+        shows("woke plugin.notices.wiped")
+        SystemClock.sleep(300)
+        press("Brief")
+        val again = notice("brief")
+        check(again.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it comes back without a sound" }
+        notices.cancelAll()
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "tells: clear all wipes each notice" to {
         if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
         press("Lesson")

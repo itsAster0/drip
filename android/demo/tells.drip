@@ -52,6 +52,33 @@ screen Home() {
   button("Public") {
     show(notices.Notice { name: "public", news: "1", channel: messages, title: "A message", secret: "from Zoë", on_lock_screen: true })
   }
+  button("Full") {
+    show(notices.Notice {
+      name: "full"
+      news: "1"
+      channel: lessons
+      title: "Upload"
+      body: "In progress"
+      subtitle: "Room 1"
+      bar: .Share(0.5)
+      timer: .Down(Clock.now() + 5m)
+      ongoing: true
+      chip: "2m"
+    })
+  }
+  button("Endless") {
+    show(notices.Notice {
+      name: "endless"
+      news: "1"
+      channel: lessons
+      title: "Waiting"
+      bar: .Endless
+      timer: .Up(Clock.now() - 3m)
+    })
+  }
+  button("Brief") {
+    show(notices.Notice { name: "brief", news: "1", channel: lessons, title: "Brief", ends_after: 2s })
+  }
   button("Take") { Notices.take("lesson") }
   button("What") { there = Notices.there().map(it => "{it.name}: {it.title}, {it.body}").join("; ") }
 }

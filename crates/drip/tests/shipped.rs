@@ -70,7 +70,7 @@ fn a_notice_remembers_who_wiped_it() {
         .output()
         .unwrap();
     let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
-    assert!(said.ends_with("2 tests: 2 passed\n"), "{said}");
+    assert!(said.ends_with("3 tests: 3 passed\n"), "{said}");
 }
 
 /// What only the plugin itself sees, such as how much it keeps.

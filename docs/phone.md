@@ -278,6 +278,17 @@ test "a reminder, and the button on it" {
 - A pressed button takes the notice away at once, before the script runs. Then the app has some minutes for each `on Notices.pressed`, such as to send something. Since Android 12 it
   gets at least one, and the press comes again when Android stopped the app before the end.
 
+### More about a notice
+
+| Field | Shows |
+|---|---|
+| `bar: .Share(0.5)` or `.Endless` | A bar under the body, filled from 0 to 1, or one without an end |
+| `timer: .Down(moment)` or `.Up(moment)` | A time that counts down to a moment, or up from it |
+| `subtitle` | A word beside the app's name |
+| `ends_after: 2m` | An end by itself after that time. It isn't a wipe: the same news can come back later |
+| `ongoing: true` | Stays when wiped. Since Android 14 the user can still wipe it, against it |
+| `chip: "5m"` | A short text in the status bar chip on Android 16, with the `POST_PROMOTED_NOTIFICATIONS` permission that the plugin adds. Older Androids ignore it |
+
 ### What the lock screen shows
 
 - `title` and `body` are ordinary texts, so **the build refuses a private value in them**.
@@ -299,7 +310,7 @@ test "a reminder, and the button on it" {
 | The buttons have an `id` and a `title` | The title is translated, and Android keeps the notice while the user changes the language |
 | A press waits for no job | The user does |
 | A press can come twice, when the phone stops the app in the middle | The other way round it could be lost. `single fn` and `saved` help, as for [every job](#jobs-at-a-moment) |
-| No text field, picture, progress bar or group in it | No app has asked for one. Each is one more field, and changes nothing here |
+| No text field, picture or group in it | No app has asked for one. Each is one more field, and changes nothing here |
 | The small icon is the first letter of the app, unless the manifest has `drip.notice_icon` | Android wants a shape in one colour there. Of the app's own icon it would show a white square |
 
 The icon is a line in the app's manifest: `<meta-data android:name="drip.notice_icon" android:resource="@drawable/notice" />`.
