@@ -203,7 +203,7 @@ server {
   location ^~ /api/ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 5m; }
   location ^~ /dashboard { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location = / { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
-  location ~ ^/[^/]+\.[^/]+/counts$ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 4k; }
+  location ~ ^/ext/counts/[^/]+$ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 4k; }
   location ~ ^/patches/[0-9a-f]+/[0-9a-f]+(\.gz)?$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/files/[0-9a-f]+(\.gz)?$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/[^/]+\.[^/]+/(switches|[^/]+/[0-9a-f]+/[0-9]+\.(list|next))$ {
@@ -441,9 +441,9 @@ could be signed, or when a phone looks later than that, testers keep the preview
 
 ## Counts
 
-The optional [counts plugin](guide/counts.md) sends up to 4 KB to `POST /<app>/counts`.
+The optional [counts plugin](guide/counts.md) sends up to 4 KB to `POST /ext/counts/<app>`.
 Reports can be forged. A report never changes a rollout. Keep `counts/` private in the bucket.
-A channel called `counts` can still use `<app>/counts/` because reports live under `counts/<app>/`.
+Reports live under `counts/<app>/` in the store, away from every channel name.
 Only an app key or login can read `GET /api/<app>/counts`. The browser uses its usual session.
 The server keeps no address from a phone. Check whether the proxy logs addresses.
 

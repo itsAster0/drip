@@ -1,14 +1,17 @@
 //! A release server built from parts on the public interface of `drip-server-core`.
 //!
-//! `main.rs` lists the parts. Each part adds one independent feature to a
-//! [`Builder`]: [`logins`] authenticates `Authorization: Bearer <name>:<secret>`
-//! and scopes rights, [`previews`] serves `/ext/preview/<app>/<slug>`, and
-//! [`plans`] advances due plan starts and steps from a clock job. Leaving a part
-//! out of the list leaves out that feature and nothing else. [`Setup`] gives a
-//! part the settings, a private [`Own`] store, and clock job actors, so a new
-//! part needs only the public interface described in `samples/server/README.md`.
+//! `main.rs` lists the parts by reference. A [`Part`] is a reference to any
+//! function that adds one independent feature to a [`Builder`]: [`logins`]
+//! authenticates `Authorization: Bearer <name>:<secret>` and scopes rights,
+//! [`previews`] serves `/ext/preview/<app>/<slug>`, [`plans`] advances due plan
+//! starts and steps from a clock job, [`counts`] takes and reports counts, and
+//! [`stop_bad`] stops a bad release by itself. Leaving a part out of the list
+//! leaves out that feature and nothing else. [`Setup`] gives a part the
+//! settings, a private [`Own`] store, and clock job actors, so a new part needs
+//! only the public interface described in `samples/server/README.md`.
 mod bucket;
 mod check;
+mod counts;
 mod curl;
 mod logins;
 mod own;
@@ -18,19 +21,22 @@ mod previews;
 mod s3;
 mod serve;
 mod settings;
+mod stop_bad;
 #[cfg(test)]
 mod tests;
 mod time;
 
+pub use counts::{Message, counts, counts_with};
 pub use logins::{Logins, logins};
 pub use own::{Own, Value, Values};
 pub use plans::plans;
 pub use previews::previews;
 pub use serve::serve;
 pub use settings::{Settings, new};
+pub use stop_bad::stop_bad;
 
 use drip_server_core::{Action, Actor, Builder, Core, Store};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 fn random() -> std::io::Result<String> {
     use std::io::Read;
@@ -39,14 +45,15 @@ fn random() -> std::io::Result<String> {
     Ok(drip_engine::release::Name(bytes).to_string())
 }
 
-/// Adds one independent feature to a server.
-pub type Part = fn(Builder, &Setup) -> Result<Builder, String>;
+/// A part is a reference to any function that adds one independent feature to a server.
+pub type Part<'a> = &'a dyn Fn(Builder, &Setup) -> Result<Builder, String>;
 
 /// The configuration and private storage shared by trusted parts.
 pub struct Setup {
     pub settings: Settings,
     store: Arc<dyn Store>,
     core: Arc<Core>,
+    counts: Mutex<Option<Weak<counts::Counts>>>,
 }
 
 impl Setup {
@@ -62,6 +69,7 @@ impl Setup {
             store: settings.storage()?.into(),
             settings,
             core,
+            counts: Mutex::new(None),
         })
     }
 
@@ -80,7 +88,7 @@ impl Setup {
     }
 
     /// Installs the selected parts in order.
-    pub fn build(&self, parts: &[Part]) -> Result<Builder, String> {
+    pub fn build(&self, parts: &[Part<'_>]) -> Result<Builder, String> {
         parts
             .iter()
             .try_fold(Builder::new(self.core.clone()), |builder, part| {

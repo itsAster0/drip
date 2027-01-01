@@ -38,6 +38,7 @@ test "turning counts on and off" {
 - By default (`phones` is `.Month` and `ask` is `false`), the app sends a monthly id without asking first. In countries where you must ask first, set `ask` to `true` or `phones` to `.Off` — you decide what your app needs.
 - When `ask` is `true`, nothing is recorded, no id is made and nothing leaves the phone until `Counts.allow(true)`.
 - `Counts.allow(false)` stops recording, deletes the id and Keystore key, and clears queued counts.
+- `Counts.set_id("shop-42")` sends an id of your app's own (1 to 64 characters without control characters) instead of the phone's random one; `nil` goes back to the random one. It waits for `allow`, `allow(false)` deletes it, and it's never put in a backup, log or trace. The id isn't proven — anybody can send one — so use it for showing, never for access. If you use it, ask people first where the law says so.
 - To send to another server than your release server, declare `needs CountsServer("counts.example")` and call `CountsServer.to("https://counts.example")`.
 - Each message is plain text with starts, bad starts, bug starts, real crashes, late crashes, early `cut` exits, bug places for `drip bug`, undone release numbers, memory warnings, stops and peak bands, and the optional id. No script value, `private` value, error text or hardware id is ever sent.
 - In `drip test`, nothing is sent and `Counts.allowed()` follows the settings and `allow`.

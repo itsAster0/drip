@@ -19,4 +19,6 @@ class CountsAnswer(app: App) : Counts {
     override fun allow(yes: Boolean) = core.allowAsync(yes)
 
     override fun allowed(call: Call<Boolean>, ask: Boolean) = core.enqueue { call.done(core.isAllowed(ask)) }
+
+    override fun set_id(id: String?) = core.setIdAsync(id)
 }

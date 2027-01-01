@@ -195,6 +195,21 @@ impl Context<'_> {
         self.sees(None).then_some(()).ok_or(Trouble::Denied)
     }
 
+    /// The name of the caller this context was granted to.
+    pub fn actor(&self) -> &str {
+        self.actor
+    }
+
+    /// Whether this caller may act with `action` on `app` and one of its channels.
+    pub fn may(&self, app: &str, channel: &str, action: Action) -> bool {
+        self.check(app, action).is_ok() && self.sees(Some(channel))
+    }
+
+    /// Whether this caller may act with `action` on `app` in any channel it was granted.
+    pub fn may_app(&self, app: &str, action: Action) -> bool {
+        self.check(app, action).is_ok()
+    }
+
     fn observed(&self, app: &str, seen: u64) -> Result<Book, Trouble> {
         let book = self.keeper.book(app)?;
         if book.count() != seen {

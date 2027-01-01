@@ -18,6 +18,7 @@ fn main() {
 | `settings counts` | Sets phone id mode (`.Off`, `.Month`, `.Always`), whether to wait for `allow(true)`, and send timing (`interval`, `retry`, `backoff`, `timeout`) |
 | `Counts.allow(yes: bool)` | Persists user consent. `false` stops recording, deletes the id and clears queued counts |
 | `Counts.allowed() -> bool` | Whether sending is allowed (`true` when `ask` is `false` unless turned off; `false` until `allow(true)` when `ask` is `true`) |
+| `Counts.set_id(id: text?)` | Uses an id of the app's own of 1 to 64 characters without control characters instead of the phone's random one; `nil` goes back to the random one. Waits for `allow`, and `allow(false)` deletes it |
 | `CountsServer.to(url: text)` | Optional host-checked effect (`pub effect CountsServer(host: text)`) to send to another `https://` server than the release server; checked against `needs CountsServer("..")` by the build and engine |
 
 A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer these in headless `drip test` with no phone and no network.
@@ -37,7 +38,7 @@ The next start uses the refreshed number. A phone that was behind reports the ne
 
 An update request for `patches/<from>/<to>.gz` reveals both module hashes, which can single out someone in a small group or preview even without a phone id. The server neither logs nor counts these requests, but a proxy or bucket may log them.
 
-One plain-text `POST <server>/<app>/counts` per `(build, release, channel, day)` bucket. Headers: `Content-Type: text/plain; charset=utf-8`,
+One plain-text `POST <server>/ext/counts/<app>` per `(build, release, channel, day)` bucket. Headers: `Content-Type: text/plain; charset=utf-8`,
 `Content-Length`, and `User-Agent: drip` (never Android's default, which holds the phone model). HTTPS only (except `http://127.0.0.1` in tests),
 no redirects, 10 s connect and read timeouts by default (`counts.timeout`), at most 4 KB per message.
 
@@ -69,7 +70,7 @@ undone 8
 | `msg` | 16 random hex chars per frozen batch, for retry deduplication (not a phone id) |
 | `app`, `build`, `release`, `channel` | App id, 16-hex build short name (omitted if none), release number (`0` without updates), active channel (omitted if none) |
 | `day` | UTC `YYYY-MM-DD` when the counts were collected |
-| `id`, `id_source` | 32 hex chars (128 bits) and `keystore` or `random`; **both omitted when `phones` is `.Off`** |
+| `id`, `id_source` | 32 hex chars (128 bits) and `keystore` or `random`; with `Counts.set_id` the app's text and `own`. **Both omitted when `phones` is `.Off`** |
 | `starts`, `bad`, `bug_starts`, `crashes`, `late_crashes`, `cut` | Non-negative counts since last send (`bug_starts <= bad`, `crashes <= bad`, `bad <= starts`, `starts + late_crashes <= 50`; `late_crashes` and `cut` are omitted when 0; `cut` is never in `bad`) |
 | `bug <count> <place>` | Up to 16 lines; `<place>` matches `[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}`, max 256 bytes, readable by `drip bug` |
 | `undone <number>` | Up to 16 lines; release numbers tried and undone on this phone since last sent |
@@ -91,14 +92,21 @@ undone 8
   bucket's `day`** (not the send date) or `always`.
 - **Fallback:** the phone remembers its id source beside `salt`. If Keystore fails on a phone that never had a Keystore key, `id = HMAC(salt, app + "\n" + period)[0..16]` (`id_source random`). If Keystore fails later on a `keystore` phone, that batch is sent without an id (never switched to `random`). The server keeps only the counts of each source.
 - **Deletion:** `Counts.allow(false)` writes an empty `denied` marker before clearing files (so opt-out survives even a full disk), and both `allow(false)` and `phones: .Off` delete the Keystore key, `id_source` and `salt` immediately. Neither is ever backed up.
+- **An id of the app's own:** `Counts.set_id(id: text?)` sends 1 to 64 characters without control characters instead of the phone's id, with `id_source own`. `nil` goes back to the random one. It waits for `allow` like everything else, `allow(false)` deletes it, it's in no backup, log or trace, and is never mixed with the random one. The id isn't proven: anybody can send one. It's for showing, never for access. A developer who uses it has to ask people first where the law says so.
 
 ## On the server (Part B)
 
-`POST /<app>/counts` needs no login. The server checks the cached release log, including every undone number.
+`POST /ext/counts/<app>` needs no login. The server checks the cached release log, including every undone number.
 Release 0 means a known app without updates. A different server learns of a release on its next look.
 A day more than seven days behind or one ahead becomes today in UTC. Repeating one of the last 65,536
 message numbers for this app on this server does nothing. The ring is shared across apps.
 A batch over 50 starts or 16 bug occurrences gets HTTP 400 so the phone can drop it and move on.
+With `id_source own` the server counts the message as a phone and a bad phone like the other ids, under
+the source `own`, and the id itself is written nowhere. If the server was built with
+`counts_with(|message| ..)` beside plain `counts`, it hands each counted message with an id of its own to
+that function after the answer: the app, id, release, channel, day and numbers. The function can neither
+hold up nor break the taking; a bounded queue holds messages for it, and a full queue still counts them
+and logs one line. Without that function the totals and phone counts remain, as with other ids.
 
 Per day, release, build and channel it adds the counters, id sources and five peak bands.
 An undo counts against the release that failed. It keeps up to 64 bug places per group, dropping the
@@ -106,8 +114,9 @@ least frequent into a separate total. A place dropped and seen again can be unde
 `cut` never counts as a crash. A hard memory failure stops an event. The app can carry on.
 
 For each day and release, up to 256 different 64-bit hashes of ids stay in sorted order, and the same again for phones that had a bad start.
-Someone with a phone id and the files can check membership in a small set. Larger sets use
-HyperLogLog with 4,096 one-byte registers (typical error 1.6%). The server joins sets across
+Someone with a phone id and the files can check membership in a small set. An id of the app's own is
+hashed the same way, so somebody with the files and a guessed id can also check whether it is in a small set.
+Larger sets use HyperLogLog with 4,096 one-byte registers (typical error 1.6%). The server joins sets across
 releases and days to count each id once per day and calendar month. Partial months cover only retained days.
 No ids means no phone estimate. The server keeps no message or IP address. A proxy or host may log addresses.
 
@@ -140,7 +149,7 @@ A phone that [went back](server.md#taking-a-release-back) counts for the release
 
 ## False messages
 
-An app holds no secret, so any stranger can send forged `POST /<app>/counts` messages.
+An app holds no secret, so any stranger can send forged `POST /ext/counts/<app>` messages.
 
 | A stranger can | A stranger cannot | Mitigations |
 |---|---|---|

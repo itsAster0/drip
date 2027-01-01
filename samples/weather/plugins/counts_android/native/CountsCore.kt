@@ -47,6 +47,7 @@ class CountsCore internal constructor(
     private val queueFile = File(folder, "queue")
     private val metaFile = File(folder, "meta")
     private val deniedFile = File(folder, "denied")
+    private val ownIdFile = File(folder, "own_id")
 
     private var loaded: Boolean = false
     private var metaBroken: Boolean = false
@@ -54,6 +55,10 @@ class CountsCore internal constructor(
     private var ask: Boolean = false
     private var consent: Boolean? = null
     private var initialized: Boolean = false
+    private var ownId: String? = null
+    private var ownIdLoaded: Boolean = false
+    private var pendingOwnId: Boolean = false
+    private var pendingOwnValue: String? = null
     private var lastSent: Long = 0L
     private var lastTry: Long = 0L
     private var fails: Int = 0
@@ -163,11 +168,72 @@ class CountsCore internal constructor(
 
     fun allowAsync(yes: Boolean) = enqueue { allow(yes) }
 
+    fun setIdAsync(id: String?) = enqueue { setId(id) }
+
     internal fun awaitSettings() = lock.withLock {
         initialized = false
         settledCold = false
         current = null
         alive = null
+        pendingOwnId = false
+        pendingOwnValue = null
+    }
+
+    private fun validOwnId(id: String): Boolean {
+        val characters = id.codePointCount(0, id.length)
+        // fixed: the counts wire format allows an own id of 1 to 64 characters
+        if (characters !in 1..64) return false
+        var at = 0
+        while (at < id.length) {
+            val character = id.codePointAt(at)
+            if (Character.isISOControl(character)) return false
+            at += Character.charCount(character)
+        }
+        return true
+    }
+
+    private fun loadOwnIdLocked(): String? {
+        if (ownIdLoaded) return ownId
+        ownIdLoaded = true
+        ownId = try {
+            if (ownIdFile.isFile) ownIdFile.readText(Charsets.UTF_8).takeIf { validOwnId(it) } else null
+        } catch (_: Throwable) {
+            null
+        }
+        return ownId
+    }
+
+    private fun applyOwnIdLocked(id: String?) {
+        ownId = id
+        ownIdLoaded = true
+        if (id == null) {
+            ownIdFile.delete()
+            File(folder, "own_id.new").delete()
+        } else {
+            writeAtomic(ownIdFile, id.toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    private fun clearOwnIdLocked() {
+        pendingOwnId = false
+        pendingOwnValue = null
+        applyOwnIdLocked(null)
+    }
+
+    /** Uses an id of the app's own while allowed, or remembers it until consent. `nil` returns to the random id. */
+    internal fun setId(id: String?) {
+        if (id != null && !validOwnId(id)) return
+        lock.withLock {
+            ensureLoadedLocked()
+            if (!isAllowedLocked()) {
+                pendingOwnId = true
+                pendingOwnValue = id
+                return
+            }
+            pendingOwnId = false
+            pendingOwnValue = null
+            applyOwnIdLocked(id)
+        }
     }
 
     private var intervalMs = 0L
@@ -177,6 +243,7 @@ class CountsCore internal constructor(
 
     internal fun begin(phones: Phones, ask: Boolean, interval: Long, retry: Long, backoff: Long, timeout: Long) {
         var deleteId = false
+        var deleteOwnId = false
         lock.withLock {
             ensureLoadedLocked()
             intervalMs = interval.coerceAtLeast(1L)
@@ -197,12 +264,14 @@ class CountsCore internal constructor(
                 openFile.delete()
                 aliveFile.delete()
                 queueFile.delete()
+                deleteOwnId = true
             } else if (!settledCold && current != null) {
                 settledCold = true
                 finishLeftoverLocked(current!!.pid)
                 persistOpenLocked(current!!)
                 processUndoneLocked(lastInfo)
             }
+            if (deleteOwnId) clearOwnIdLocked()
             saveMetaLocked()
         }
         if (deleteId) phoneId.delete()
@@ -224,8 +293,15 @@ class CountsCore internal constructor(
                 openFile.delete()
                 aliveFile.delete()
                 queueFile.delete()
+                clearOwnIdLocked()
                 saveMetaLocked()
             } else {
+                if (pendingOwnId) {
+                    val id = pendingOwnValue
+                    pendingOwnId = false
+                    pendingOwnValue = null
+                    applyOwnIdLocked(id)
+                }
                 if (saveMetaLocked()) deniedFile.delete()
             }
         }
@@ -512,16 +588,23 @@ class CountsCore internal constructor(
                         next.msg = randomHex(8) // fixed: message id width for deduplication
                         trimAndSaveQueueLocked()
                     }
-                    next to phones
+                    val mode = phones
+                    val own = if (mode == Phones.Off) null else loadOwnIdLocked()
+                    Triple(next, mode, own)
                 } ?: break
-                val (bucket, mode) = batch
-                val idVal = phoneId.idFor(mode, bucket.app, bucket.day)
+                val (bucket, mode, own) = batch
+                val idVal = when {
+                    mode == Phones.Off -> null
+                    own != null -> IdValue(own, "own")
+                    else -> phoneId.idFor(mode, bucket.app, bucket.day)
+                }
                 if (!isAllowed()) {
+                    lock.withLock { clearOwnIdLocked() }
                     phoneId.delete()
                     break
                 }
                 val body = formatBatch(bucket, idVal)
-                val result = post("$base/${bucket.app}/counts", body)
+                val result = post("$base/ext/counts/${bucket.app}", body)
                 val keepGoing = lock.withLock {
                     val now = clock()
                     lastTry = now
