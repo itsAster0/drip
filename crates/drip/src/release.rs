@@ -126,6 +126,13 @@ impl Asked {
 }
 
 pub fn command(it: cli::Release) -> bool {
+    paint::json_mode(it.json);
+    if it.json && !it.doing.send {
+        let errors = one("`--json` works with `--send`".into());
+        say(Err(errors.clone()));
+        println!("{}", crate::json::failed(&errors));
+        return false;
+    }
     let (file, manifest) = (it.app.app.file, it.app.manifest);
     let standalone_diff = it.diff
         && !it.doing.send
@@ -156,6 +163,26 @@ pub fn command(it: cli::Release) -> bool {
             make(&file, Path::new(&manifest), second, &asked)
         }
     });
+    if it.json {
+        return match made {
+            Ok(text) => {
+                let unchanged = text.contains("Nothing has changed since the last release");
+                let answer = crate::json::good(&[
+                    ("sent", crate::json::sent_releases(&text)),
+                    ("unchanged", unchanged.to_string()),
+                ]);
+                say(Ok(text));
+                println!("{answer}");
+                true
+            }
+            Err(errors) => {
+                let messages = errors.clone();
+                say(Err(errors));
+                println!("{}", crate::json::failed(&messages));
+                false
+            }
+        };
+    }
     let good = say(made);
     if good && !it.doing.tries && !standalone_diff {
         if it.doing.send {

@@ -24,6 +24,47 @@ pub fn list(values: impl Iterator<Item = String>) -> String {
     format!("[{}]", values.collect::<Vec<_>>().join(","))
 }
 
+/// An object with the fields in their order, each value already as JSON.
+pub fn object(fields: &[(&str, String)]) -> String {
+    let body: Vec<String> = fields
+        .iter()
+        .map(|(key, value)| format!("{}:{value}", text(key)))
+        .collect();
+    format!("{{{}}}", body.join(","))
+}
+
+/// One successful answer of a server command.
+pub fn good(fields: &[(&str, String)]) -> String {
+    let mut all = vec![("good", "true".to_string())];
+    all.extend(fields.iter().map(|(k, v)| (*k, v.clone())));
+    object(&all)
+}
+
+/// The releases named by `Sent release N, version V` lines.
+pub fn sent_releases(said: &str) -> String {
+    let items = said.lines().filter_map(|line| {
+        let rest = line.trim().strip_prefix("Sent release ")?;
+        let (number, version) = rest.split_once(", version ")?;
+        let number = number.trim().parse::<u64>().ok()?;
+        Some(object(&[
+            ("number", number.to_string()),
+            ("version", text(version.trim())),
+        ]))
+    });
+    list(items)
+}
+
+/// One failed answer of a server command, with the same words as on standard error.
+pub fn failed(errors: &[String]) -> String {
+    object(&[
+        ("good", "false".to_string()),
+        (
+            "messages",
+            list(errors.iter().map(|it| text(it))),
+        ),
+    ])
+}
+
 /// Lines and columns are counted from 1. The end is the place after the last character.
 fn at(files: &[(&str, &str)], file: usize, span: Span) -> String {
     let Some((path, source)) = files.get(file) else {

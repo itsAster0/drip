@@ -226,7 +226,11 @@ bucket answers. A stop then also takes 10 seconds longer.
 5. The server asks [drip-release](../crates/drip-release/src/slip.rs) whether it's right, as each phone would. It has no rules of its own for that.
 6. Only now the release gets its place in `release/sent`.
 
-**The slip is the permission to send**, so a developer needs no login. It has the SHA-256 of the slip before it. That does three things: nobody can send without having seen
+**The slip says what a release is, and the login who may talk to the server.** Sending needs a login in `.keys/login` or `DRIP_LOGIN`; without one `drip` says how to get one
+before it builds or signs anything. The login goes to the server as `Authorization: Bearer <token>` through the input of `curl`, never as an argument, a log or an error.
+A token is up to 4,096 bytes without control characters, and may contain spaces and punctuation. A 401 says the login isn't right, a 403 names the right that is missing and a
+409 says the app changed or the release is already there, with what to do about it.
+The slip has the SHA-256 of the slip before it. That does three things: nobody can send without having seen
 the newest release, one signature proves the whole history, and of two people with the same number the second hears whose it is:
 
 ```text
@@ -238,7 +242,7 @@ Yours wasn't sent, and nothing in `release` has changed
 | Decision | Reason |
 |---|---|
 | A slip, and not only the signed lists | A release that only goes to the store takes a number too, and its list has no signature |
-| When the network ends before the answer, the next command finds out | Both are likely then. `release/waiting` has the release, with its lines for `drip bug` |
+| When the network ends before the answer, the next command finds out | Both are likely then. `release/waiting` stays until `state` says whether the release landed, and keeps its lines for `drip bug` |
 | Releases that are only here go first | An app with a past moves to the server this way, and so do repairs that were made while the server was away |
 | `drip release` without `--send` also looks at the server, when one is set | The number has to be right. When nobody can be reached it says so and goes on, because a repair can't wait |
 | The server is told nothing about sources and lines | They stay with the developer, in git |
@@ -274,9 +278,10 @@ channels that already have that code for everyone. A share, rule, scheduled star
 The server checks this again when it takes the slip. It checks each list against the latest regular list for that build group,
 allowing only the number, date and data to change. A refresh takes no extra place among the releases kept by `prune`.
 
-A login lets Drip check the history before asking to send, with no signing command or passphrase. Without a login,
-a protected key or signing command signs the permission to read only after confirmation. The server can still refuse the send.
-For `drip sync` with a protected key use a login or an external signer. Signing keys and passphrases stay off the server.
+Commands that use the new core server (`drip release --send`, `rollback --send`, `preview`, `sync` and `channel`) use its seven operations under `/v1` (`docs/server-core.md`)
+and need the login for reading as well as for writing. A server built on the core may give each login its own rights; a refused command says which right is missing.
+`drip counts`, `drip switch` and the flags `--remind`, `--stop-bad` and `--revert-bad` stay on the old `/api/` server for now. Signing keys and passphrases stay off the server.
+Every server command named here takes `--json` for one JSON object on standard output, with everything else on standard error and no question. A change then needs `--yes`.
 
 ## Channels, shares and stopping
 
@@ -333,6 +338,9 @@ Beside a share, a channel's release can have a **rule** (`--for`), a **moment to
 | `.. beta --new --share "10, 100 after 1d" --for "android 12.." --steps "mon-fri 9-17"` | Sets what new releases get at first (channel, share, rule and step hours) |
 | `.. --remind 30d` (or `off`) | Sets when `drip channel` and the dashboard warn that phones outside a rule have had nothing new |
 | `drip release app.drip AndroidManifest.xml --send --share 10 --for ".." --at ".." --steps ".."` | Sends a new release with those in one step, instead of the app's defaults |
+
+On a server built on the core, plans by time (`--at`), their starts and the steps of a plan wait until something runs `Advance` there. The core cannot know whether
+a server runs it, and there is no address to send them to; the command only stores the plan in the state. Until something runs `Advance`, the release or step simply waits.
 
 **The rule.** Clauses are separated by commas, and **all** of them have to fit. Several values after one word mean **one of** them. No `or`, `not`, parentheses or free expressions. Values with a space or comma use single quotes, such as `model 'pixel 8'`.
 
@@ -404,12 +412,12 @@ or `drip channel app.drip main --revert`, uses it. It needs a login and no key:
 
 ### Previews that end by themselves
 
-`drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--data release.json]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `https://<server>/<app>/preview/<slug>` and a terminal QR code (up to 134 bytes; longer addresses print a sentence and the address only).
+`drip preview app.drip AndroidManifest.xml <slug> [--ttl 14d] [--allow-saved] [--yes] [--try] [--data release.json]` sends a build straight to a self-expiring channel `preview/<slug>` (never `main`), prints its landing page address `<server>/ext/preview/<app>/<slug>` and a terminal QR code (when that address gives 404, it prints the channel `preview/<slug>` instead of the link) (up to 134 bytes; longer addresses print a sentence and the address only).
 
 - **Isolated from normal releases.** A preview's signed slip and `release/sent/<n>.about` carry `preview <slug>` (never together with `back to`). The server takes such a slip only into `preview/<slug>`, refuses to put it into any other channel, and refuses non-preview slips in a preview channel. `drip release`, `drip release --diff`, `drip release --inside`, `drip rollback`, `@` and `@-1` all leave previews out, and `--to` with a preview version is refused. Rollbacks are never placed into preview channels, because phones in a preview also check their own channel. Release numbers still count up over previews too, because a phone never takes a lower number.
 - **Saved values stay untouched.** `drip preview` stops if any `saved` value or type is new or different from non-preview releases, or if anything is `gone`. Pass `--allow-saved` to let it through: what testers save stays on their phones, and later releases are checked against it.
 - **Limits and expiry.** `--ttl` goes from `1h` to `90d` (default `14d`), and a server allows at most 50 active previews per app at once. Use `drip channel app.drip preview/<slug> --ttl 30d` to give a preview more time, or `--end` to end it early. The dashboard shows previews apart from regular channels with their end time, and has buttons to end or extend them (logged and confirmed like any other change).
-- **Landing page (`/<app>/preview/<slug>`).** Plain HTML with no scripts, a strict `Content-Security-Policy` and `Cache-Control: no-store`. It shows only the app id, slug and end time, and gives the same `404` whether a slug never existed or already ended. Its button opens `<app-id>://preview/<slug>` (or shows only the channel name to type when the app id cannot be a URI scheme, such as one with `_`).
+- **Landing page (`/ext/preview/<app>/<slug>`).** Plain HTML with no scripts, a strict `Content-Security-Policy` and `Cache-Control: no-store`. It shows only the app id, slug and end time, and gives the same `404` whether a slug never existed or already ended. Its button opens `<app-id>://preview/<slug>` (or shows only the channel name to type when the app id cannot be a URI scheme, such as one with `_`).
 - **After it ends.** `drip-server` removes `<app>/preview/<slug>/*` and answers `410 Gone` for its `.list`. On `410 Gone` (and never on `404`), a phone leaves the preview channel and deletes `releases.channel`. A static bucket cannot answer `410`, so phones there keep asking (one small request per look, while their own channel is still asked too). For 7 days, `.next` there still has the way back that was signed with the preview, so phones that look within that time go back to what they had before, and leave after that. With `drip preview --no-revert`, when no way back
 could be signed, or when a phone looks later than that, testers keep the preview's code until their own channel has a higher release number. Ended preview modules may be removed by `drip-server prune` like any other unreferenced files.
 

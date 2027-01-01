@@ -27,11 +27,60 @@ use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone, read_preview_ttl, shown_span};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-pub fn command(it: cli::Preview) -> bool {
-    say(preview(it))
+struct Done {
+    text: String,
+    json: String,
 }
 
-fn preview(it: cli::Preview) -> Result<String> {
+pub fn command(it: cli::Preview) -> bool {
+    paint::json_mode(it.json);
+    let json = it.json;
+    let result = preview(it);
+    if json {
+        return match result {
+            Ok(done) => {
+                say(Ok(done.text));
+                println!("{}", done.json);
+                true
+            }
+            Err(errors) => {
+                let messages = errors.clone();
+                say(Err(errors));
+                println!("{}", crate::json::failed(&messages));
+                false
+            }
+        };
+    }
+    say(result.map(|it| it.text))
+}
+
+fn preview_json(
+    channel: &str,
+    number: u64,
+    version: &str,
+    url: &str,
+    page: Option<u16>,
+    ends_at: u64,
+    sent: bool,
+) -> String {
+    crate::json::good(&[
+        ("channel", crate::json::text(channel)),
+        ("release", number.to_string()),
+        ("version", crate::json::text(version)),
+        (
+            "link",
+            if page == Some(404) {
+                "null".into()
+            } else {
+                crate::json::text(url)
+            },
+        ),
+        ("ends_at", ends_at.to_string()),
+        ("sent", sent.to_string()),
+    ])
+}
+
+fn preview(it: cli::Preview) -> Result<Done> {
     let slug = it.slug.as_str();
     if !is_slug(slug) {
         return Err(one(format!(
@@ -178,6 +227,8 @@ fn preview(it: cli::Preview) -> Result<String> {
         eprintln!("{msg}");
     }
     let end_at = now_s.saturating_add(ttl);
+    let number = planned.plan.number;
+    let version = planned.plan.version.clone();
 
     let mut said = planned.plan.to_string() + &warnings;
     said += &scripts.asset_warnings();
@@ -211,7 +262,10 @@ fn preview(it: cli::Preview) -> Result<String> {
         if !has_key {
             said += &no_key;
         }
-        return Ok(said);
+        let json = preview_json(
+            &channel_name, number, &version, &url, page, end_at, false,
+        );
+        return Ok(Done { text: said, json });
     }
     if !has_key {
         return Err(one(no_key));
@@ -253,7 +307,10 @@ fn preview(it: cli::Preview) -> Result<String> {
         air.iter().map(|it| (&it.list, Some(slug))),
     );
     done += &share_block(&url, &channel_name, page);
-    Ok(done)
+    let json = preview_json(
+        &channel_name, number, &version, &url, page, end_at, true,
+    );
+    Ok(Done { text: done, json })
 }
 
 /// What phones do when the preview is over. `all` is how many kinds of builds get it.

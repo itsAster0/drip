@@ -19,6 +19,17 @@ const PALE: Style = Style::new().dimmed();
 
 /// Whether the last thing that was said ended with an empty line, as mistakes do.
 static HAS_GAP: AtomicBool = AtomicBool::new(false);
+/// Whether the command's output is one JSON object on standard output.
+static JSON: AtomicBool = AtomicBool::new(false);
+
+/// Keeps the human words on standard error while one JSON object goes to standard output.
+pub fn json_mode(on: bool) {
+    JSON.store(on, Relaxed);
+}
+
+pub fn is_json() -> bool {
+    JSON.load(Relaxed)
+}
 
 pub fn paint(style: Style, text: impl Display) -> String {
     format!("{style}{text}{style:#}")
@@ -32,14 +43,22 @@ pub fn head(text: &str) -> String {
 pub fn out(text: impl Display) {
     let text = text.to_string();
     HAS_GAP.store(text.ends_with('\n'), Relaxed);
-    anstream::println!("{}", marked(&text));
+    if is_json() {
+        anstream::eprintln!("{}", marked(&text));
+    } else {
+        anstream::println!("{}", marked(&text));
+    }
 }
 
 /// The same without the end of a line.
 pub fn put(text: impl Display) {
     let text = text.to_string();
     HAS_GAP.store(text.ends_with("\n\n"), Relaxed);
-    anstream::print!("{}", marked(&text));
+    if is_json() {
+        anstream::eprint!("{}", marked(&text));
+    } else {
+        anstream::print!("{}", marked(&text));
+    }
 }
 
 /// The same for what went wrong.
@@ -76,7 +95,7 @@ pub fn took(began: Instant) -> String {
 
 /// What to do now, for a person.
 pub fn next(steps: &[(&str, &str)]) {
-    if !person() {
+    if !person() || is_json() {
         return;
     }
     anstream::println!("\n{}", head("Next"));

@@ -829,6 +829,9 @@ pub struct Release {
     pub about: About,
     #[command(flatten)]
     pub strict: Strict,
+    /// One object, for other programs
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]
@@ -852,6 +855,9 @@ pub struct Preview {
     /// Don't ask
     #[arg(long)]
     pub yes: bool,
+    /// One object, for other programs
+    #[arg(long)]
+    pub json: bool,
     /// A JSON file or an object starting with {, up to 4096 bytes without spaces between parts
     #[arg(long, value_name = "json")]
     pub data: Option<String>,
@@ -880,6 +886,9 @@ pub struct Rollback {
     /// Only there to say why it can't be. The help leaves these out.
     #[command(flatten)]
     pub rollout: Rollout,
+    /// One object, for other programs
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]
@@ -891,6 +900,9 @@ pub struct Sync {
     pub restore: bool,
     #[command(flatten)]
     pub sign: SignCmd,
+    /// One object, for other programs
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]
@@ -938,6 +950,9 @@ pub struct Channel {
     /// Don't ask
     #[arg(long)]
     pub yes: bool,
+    /// One object, for other programs
+    #[arg(long)]
+    pub json: bool,
     #[command(flatten)]
     pub sign: SignCmd,
 }

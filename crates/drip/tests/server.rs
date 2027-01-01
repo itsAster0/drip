@@ -2,7 +2,7 @@
 //! the login are made here.
 
 use drip_engine::release::{Feature, Kind, List, Look, decode_next};
-use drip_server_core::{Action, Actor, Builder, Core, Folder, Response, Running, Store};
+use drip_server_core::{Action, Actor, Builder, Core, Folder, Json, Response, Running, Store};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::TcpListener;
@@ -55,16 +55,19 @@ const ALL: &[Action] = &[
     Action::Advance,
 ];
 
-fn start_core(store: &Path, token: &str, actor: Actor) -> Running {
+fn start_core(store: &Path, token: &str, actor: Actor, preview_page: bool) -> Running {
     let core = Core::open(Box::new(Folder::new(store).unwrap())).unwrap();
     let token = token.to_string();
-    Builder::new(core)
-        .auth(move |given| Ok((given == token).then(|| actor.clone())))
-        .route("/ext/preview", |_, _| {
+    let builder = Builder::new(core)
+        .auth(move |given| Ok((given == token).then(|| actor.clone())));
+    let builder = if preview_page {
+        builder.route("/ext/preview", |_, _| {
             Ok(Response::new(200, "text/html", "preview page"))
         })
-        .start("127.0.0.1:0")
-        .unwrap()
+    } else {
+        builder
+    };
+    builder.start("127.0.0.1:0").unwrap()
 }
 
 struct Place {
@@ -79,23 +82,19 @@ impl Place {
     }
 
     fn with_token(name: &str, token: &str) -> Self {
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
-        let _ = std::fs::remove_dir_all(&folder);
-        let store = folder.join("home/store");
         let actor = Actor::new("owner", &["*"], &["*"], ALL);
-        let running = start_core(&store, token, actor);
-        Place {
-            folder,
-            running,
-            login: token.into(),
-        }
+        Self::custom(name, token, actor, true)
     }
 
     fn with_actor(name: &str, token: &str, actor: Actor) -> Self {
+        Self::custom(name, token, actor, true)
+    }
+
+    fn custom(name: &str, token: &str, actor: Actor, preview_page: bool) -> Self {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
         let _ = std::fs::remove_dir_all(&folder);
         let store = folder.join("home/store");
-        let running = start_core(&store, token, actor);
+        let running = start_core(&store, token, actor, preview_page);
         Place {
             folder,
             running,
@@ -318,6 +317,15 @@ impl Project {
         let out = self.command(args).output().unwrap();
         let text = [out.stdout, out.stderr].map(|it| String::from_utf8(it).unwrap());
         (out.status.success(), text.concat())
+    }
+
+    fn drip_split(&self, args: &[&str]) -> (bool, String, String) {
+        let out = self.command(args).output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
     }
 
     #[track_caller]
@@ -2470,4 +2478,348 @@ fn the_flags_that_stay_on_the_old_server_work_there() {
     assert!(!ok && text.contains("doesn't say when to stop"), "{text}");
     let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--revert-bad", "on", "--yes"]);
     assert!(ok && text.ends_with("Done\n"), "{text}");
+}
+
+fn json_object(text: &str) -> Json {
+    let trimmed = text.trim();
+    assert!(trimmed.starts_with('{') && trimmed.ends_with('}'), "{text}");
+    Json::response(trimmed.as_bytes()).unwrap_or_else(|| panic!("not one JSON object: {text}"))
+}
+
+fn field<'a>(value: &'a Json, key: &str) -> &'a Json {
+    let Json::Object(map) = value else {
+        panic!("not an object")
+    };
+    map.get(key).unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn as_text(value: &Json) -> &str {
+    let Json::Text(text) = value else {
+        panic!("not text: {value:?}")
+    };
+    text
+}
+
+fn as_number(value: &Json) -> u64 {
+    let Json::Number(number) = value else {
+        panic!("not a number: {value:?}")
+    };
+    *number
+}
+
+fn as_array(value: &Json) -> &[Json] {
+    let Json::Array(items) = value else {
+        panic!("not an array: {value:?}")
+    };
+    items
+}
+
+#[test]
+fn channel_json_has_named_fields_for_reading_and_changing() {
+    let place = Place::new("json-channel");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "--json"]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    assert!(matches!(field(&value, "good"), Json::Bool(true)));
+    assert_eq!(as_array(field(&value, "channels")).len(), 1);
+    assert_eq!(as_text(field(&as_array(field(&value, "channels"))[0], "channel")), "main");
+    assert_eq!(as_number(field(&field(&value, "default"), "share")), 100);
+    assert!(err.contains("main has release 1"), "{err}");
+
+    let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "main", "--json"]);
+    assert!(ok, "{err}");
+    let detail = json_object(&out);
+    assert_eq!(as_text(field(&detail, "channel")), "main");
+    assert_eq!(as_number(field(&detail, "release")), 1);
+    assert_eq!(as_text(field(&detail, "version")), "1.0");
+
+    let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "beta", "--add", "--json"]);
+    assert!(!ok);
+    let failed = json_object(&out);
+    assert!(matches!(field(&failed, "good"), Json::Bool(false)));
+    assert!(as_array(field(&failed, "messages")).len() == 1);
+    assert!(err.contains("--yes"), "{err}");
+
+    let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "beta", "--add", "--yes", "--json"]);
+    assert!(ok, "{err}");
+    let changed = json_object(&out);
+    assert!(matches!(field(&changed, "good"), Json::Bool(true)));
+    assert_eq!(as_text(field(&changed, "channel")), "beta");
+    assert_eq!(as_text(field(&changed, "command")), "create");
+    assert_eq!(as_text(field(&changed, "notice")), "");
+    assert!(err.contains("`beta` is a new channel"), "{err}");
+}
+
+#[test]
+fn release_and_rollback_json_name_the_sent_releases() {
+    let place = Place::new("json-release");
+    let ann = place.with_login("Ann");
+    let (ok, out, err) = ann.drip_split(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--json",
+    ]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    assert!(matches!(field(&value, "good"), Json::Bool(true)));
+    let sent = as_array(field(&value, "sent"));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(as_number(field(&sent[0], "number")), 1);
+    assert_eq!(as_text(field(&sent[0], "version")), "1.0");
+    assert!(matches!(field(&value, "unchanged"), Json::Bool(false)));
+    assert!(err.contains("Sent release 1"), "{err}");
+
+    ann.write("app.drip", &script(2));
+    let (ok, out, _) = ann.drip_split(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--json",
+    ]);
+    assert!(ok);
+    assert_eq!(as_array(field(&json_object(&out), "sent")).len(), 1);
+    let (ok, out, _) = ann.drip_split(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--json",
+    ]);
+    assert!(ok);
+    assert!(matches!(field(&json_object(&out), "unchanged"), Json::Bool(true)));
+
+    let (ok, out, err) = ann.drip_split(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--json",
+    ]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    let sent = as_array(field(&value, "sent"));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(as_number(field(&sent[0], "number")), 3);
+}
+
+#[test]
+fn preview_and_sync_json_describe_what_happened() {
+    let place = Place::new("json-preview");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let (ok, out, err) = ann.drip_split(&[
+        "preview",
+        "app.drip",
+        "AndroidManifest.xml",
+        "try-it",
+        "--ttl",
+        "7d",
+        "--yes",
+        "--json",
+    ]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    assert_eq!(as_text(field(&value, "channel")), "preview/try-it");
+    assert_eq!(as_number(field(&value, "release")), 2);
+    assert!(as_text(field(&value, "link")).ends_with("/ext/preview/in.example/try-it"));
+    assert!(matches!(field(&value, "sent"), Json::Bool(true)));
+    assert!(err.contains("Link: http://"), "{err}");
+
+    ann.write("app.drip", &script(2));
+    ann.good(SEND);
+    let ben = place.with_login("Ben");
+    for key in ["release.der", "release.pem", "second.der"] {
+        std::fs::copy(ann.0.join(".keys").join(key), ben.0.join(".keys").join(key)).unwrap();
+    }
+    let (ok, out, err) = ben.drip_split(&["sync", "app.drip", "AndroidManifest.xml", "--json"]);
+    assert!(ok, "{err}");
+    let synced = json_object(&out);
+    let got = as_array(field(&synced, "got_releases"));
+    assert!(!got.is_empty());
+    assert!(as_number(field(&got[0], "number")) >= 1);
+    assert!(!as_text(field(&got[0], "version")).is_empty());
+    assert!(matches!(field(&synced, "got_modules"), Json::Number(_)));
+    assert!(matches!(field(&synced, "only_here"), Json::Array(items) if items.is_empty()));
+    let (ok, out, err) = ben.drip_split(&["sync", "app.drip", "AndroidManifest.xml", "--json"]);
+    assert!(ok, "{err}");
+    let again = json_object(&out);
+    assert!(as_array(field(&again, "got_releases")).is_empty());
+    assert_eq!(as_number(field(&again, "got_modules")), 0);
+}
+
+#[test]
+fn preview_without_a_page_prints_the_channel_instead_of_the_link() {
+    let place = Place::custom(
+        "preview-404",
+        "owner",
+        Actor::new("owner", &["*"], &["*"], ALL),
+        false,
+    );
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let (ok, out, err) = ann.drip_split(&[
+        "preview", "app.drip", "AndroidManifest.xml", "gone-page", "--yes", "--json",
+    ]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    assert!(matches!(field(&value, "link"), Json::Null));
+    let (ok, out, err) = ann.drip_split(&[
+        "preview", "app.drip", "AndroidManifest.xml", "gone-page2", "--yes",
+    ]);
+    assert!(ok, "{err}");
+    assert!(out.contains("Channel: preview/gone-page2"), "{out}");
+    assert!(!out.contains("Link: http"), "{out}");
+}
+
+#[test]
+fn a_strange_token_works_and_stays_out_of_errors() {
+    let token = "a ! \"quoted\" \\ token";
+    let place = Place::with_token("strange-token", token);
+    let ann = place.with_login("Ann");
+    let text = ann.good(SEND);
+    assert!(text.contains("Sent release 1"), "{text}");
+    let text = ann.good("channel app.drip");
+    assert!(text.contains("main has release 1"), "{text}");
+    let ben = ann.copy("Ben");
+    assert!(ben.good(SYNC).contains("Everything is here and there"));
+    std::fs::write(ben.0.join(".keys/login"), "wrong token").unwrap();
+    let (good, text) = ben.drip(&["channel", "app.drip"]);
+    assert!(!good, "{text}");
+    assert!(text.contains("This login isn't right") && text.contains("Fix:"), "{text}");
+    assert!(!text.contains(token), "{text}");
+}
+
+#[test]
+fn a_login_with_too_few_rights_names_the_right_that_is_missing() {
+    let mut actions = ALL.to_vec();
+    actions.retain(|it| *it != Action::Stop);
+    let place = Place::with_actor(
+        "few-rights",
+        "limited",
+        Actor::new("limited", &["*"], &["*"], &actions),
+    );
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let text = ann.bad("channel app.drip main --stop --yes");
+    assert!(
+        text.contains("stop a release")
+            && text.contains("`Stop`")
+            && text.contains("right")
+            && text.contains("Fix:"),
+        "{text}"
+    );
+    assert!(ann.good("channel app.drip").contains("main has release 1"));
+}
+
+#[test]
+fn a_server_that_is_not_ours_is_refused_plainly() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let thread = std::thread::spawn(move || {
+        for stream in listener.incoming().take(1) {
+            let mut stream = stream.unwrap();
+            use std::io::{Read, Write};
+            let mut buf = [0; 4096];
+            let _ = stream.read(&mut buf);
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>",
+                )
+                .unwrap();
+        }
+    });
+    let place = Place::new("not-server");
+    let ann = place.project("Ann");
+    ann.good("release app.drip AndroidManifest.xml --yes");
+    ann.write(".keys/login", "owner");
+    ann.write("release/settings", &format!("server http://{address}\n"));
+    let text = ann.bad("channel app.drip");
+    assert!(
+        text.contains("isn't a list of releases") || text.contains("gave something"),
+        "{text}"
+    );
+    let _ = thread.join();
+}
+
+#[test]
+fn a_lost_answer_keeps_the_waiting_release_until_state_says_it_landed() {
+    let place = Place::new("lost-answer");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    ann.write("app.drip", &script(2));
+    let bin = place.folder.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = ["/usr/bin/curl", "/opt/homebrew/bin/curl"];
+    let real = real.iter().find(|it| Path::new(it).exists()).unwrap();
+    let curl = bin.join("curl");
+    let text = format!(
+        "#!/bin/sh\ninput=$(cat)\nprintf '%s\\n' \"$input\" | {real} \"$@\"\ncode=$?\ncase \"$input\" in *'/v1/release/'*) kill -9 $PPID; exit 1;; esac\nexit $code\n"
+    );
+    std::fs::write(&curl, text).unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let out = ann
+        .command(&["release", "app.drip", "AndroidManifest.xml", "--send", "--yes"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(ann.0.join("release/waiting/slip").exists());
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    let text = ann.good(SYNC);
+    assert!(text.contains("Release 2 had arrived"), "{text}");
+    assert!(!ann.0.join("release/waiting").exists());
+    assert_eq!(ann.good(SYNC), "Everything is here and there\n");
+}
+
+#[test]
+fn a_change_at_an_old_revision_says_to_look_again() {
+    let place = Place::new("stale-change");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    ann.write("app.drip", &script(2));
+    ann.good(SEND);
+    let bin = place.folder.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = ["/usr/bin/curl", "/opt/homebrew/bin/curl"];
+    let real = real.iter().find(|it| Path::new(it).exists()).unwrap();
+    let curl = bin.join("curl");
+    let text = format!(
+        "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in *'/v1/change/'*) [ -z \"$FIRST\" ] || sh -c \"$FIRST\" >/dev/null 2>&1;; esac\nprintf '%s\\n' \"$input\" | {real} \"$@\"\n"
+    );
+    std::fs::write(&curl, text).unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let ann_path = format!("{}:{}", place.folder.join("bin").display(), path);
+    let hers = format!(
+        "cd '{}' && FIRST= PATH='{}' DRIP_NAME=Ann '{}' channel app.drip beta --add --yes",
+        ann.0.display(),
+        ann_path,
+        env!("CARGO_BIN_EXE_drip")
+    );
+    let mut command = ann.command(&["channel", "app.drip", "main", "--stop", "--yes"]);
+    command
+        .env("PATH", &path)
+        .env("FIRST", hers)
+        .env_remove("DRIP_NAME");
+    let out = command.output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string()
+        + &String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("The app has changed. Look again")
+            && text.contains("Nothing was done")
+            && text.contains("Fix:"),
+        "{text}"
+    );
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
 }

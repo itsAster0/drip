@@ -704,7 +704,7 @@ impl Server {
             )
             .map_err(|mut no| {
                 if no.status == Some(409) {
-                    no.why += "\n  Nothing was done. Run the command again to see what changed";
+                    no.why += "\n  Nothing was done. Run the command again to see what changed\n  Fix: look again, then try the same command";
                 }
                 no
             })?;
