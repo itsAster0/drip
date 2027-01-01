@@ -600,11 +600,13 @@ saved source profile: Profile = fetch_profile() fresh for 6h
 | `courses.error` | Why the last fetch failed, or `nil` |
 | `courses.updated` | When the last good answer came, or `nil` |
 | `courses.is_old` | It is past its `fresh for` |
+| `courses.state` | The same as `loading` and `updated`, without showing the source when a view reads it |
 | `courses.refresh()` | Fetch again now. While one is running, this joins it |
 | `courses.expire()` | Count it as old from now on |
 | `courses.get()` | For code without a screen, such as a job: the value if it's fresh, or else a new one. Gives a `T!` |
 
 - The right side gives a `T!`. It runs when a screen first shows the source, not before.
+- **Looking without fetching:** `courses.state.loading` and `courses.state.updated` give the same values as `loading` and `updated`, and a view that reads only `state` still draws again when they change, but doesn't show the source, so no fetch begins.
 - A failure keeps the old value. `saved` also keeps it after the app closes.
 - A source with inputs has one value for each set of inputs: `marks(course.id).value`.
 - When no open screen shows it any more, its fetch is cancelled.

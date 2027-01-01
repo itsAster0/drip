@@ -635,6 +635,7 @@ It reads only what it needs for that. So a refresh in the background draws nothi
 each drawing it tells its [sources](sources.md#what-the-engine-does) which these are. A fetch that begins then is on the screen in the same
 frame.
 
+- **Reading `source.state` doesn't show the source.** Its `loading` and `updated` are for looking without asking: the view still draws again when they change, but no fetch begins. Reading `value`, `error`, `updated`, `is_old` or `loading` does show it.
 - **A screen under another one starts no automatic fetch**, even when it can be seen under a panel. One that runs already goes on,
   and what the screen has stays. When `back` shows it again, what got old by then is fetched.
 - A row that is far away doesn't count, also in a screen under another one. Each row can have a source of its own, such as `seats(bus.id)`,

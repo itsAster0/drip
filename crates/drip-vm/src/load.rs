@@ -477,6 +477,14 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         sources: (module.sources.iter())
             .map(|source| {
                 let first = |at: u32| states[at as usize].first;
+                let bare = module.starts[source.fetch as usize]
+                    .name
+                    .strip_prefix("fetch ");
+                let mirror = |suffix: &str| {
+                    let name = format!("{} {suffix}", bare?);
+                    let at = module.states.iter().position(|it| it.name == name)?;
+                    Some(states[at].first)
+                };
                 border::Source {
                     kind: states[source.value as usize].kind.into(),
                     fetch: starts[source.fetch as usize],
@@ -487,6 +495,8 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                     error: first(source.error),
                     fresh: source.fresh.map(first),
                     keep: source.keep.map(first),
+                    mirror_updated: mirror("state updated"),
+                    mirror_loading: mirror("state loading"),
                     changed: source
                         .changed
                         .iter()

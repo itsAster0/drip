@@ -8821,3 +8821,32 @@ fn main() { go(Home()) }
     phone.press("Too big", "");
     assert_eq!(phone.window.screen.nodes[&id].zoom, [4.0, 4.0]);
 }
+
+#[test]
+fn source_state_looks_without_fetching_and_follows_updates() {
+    let mut phone = Phone::new(
+        r#"
+state fetches = 0
+source news: text = load()
+fn load() -> text! {
+  wait(1s)
+  fetches += 1
+  return "one"
+}
+screen Home() {
+  column {
+    text("state {news.state.loading} {news.state.updated != nil} {fetches}")
+    button("Refresh") { news.refresh() }
+  }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    assert!(phone.has("state false false 0"), "{}", phone.window.screen);
+    assert!(phone.waits().is_empty(), "looking at its state must not fetch");
+    phone.press("Refresh", "");
+    assert!(phone.has("state true false 0"), "{}", phone.window.screen);
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    assert!(phone.has("state false true 1"), "{}", phone.window.screen);
+}

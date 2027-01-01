@@ -33,6 +33,7 @@ value of every type.
 | In the language | In the module |
 |---|---|
 | `x.value`, `.error`, `.updated`, `.is_old`, `.loading` | `GetS` |
+| `x.state` | `GetS` of copies of `updated` and `loading` that don't show the source |
 | `seats(bus)` | `Open` of its kind. It finds the place for these inputs or makes it, closes no other, and counts as no change. So code that draws may do it too |
 | `x.refresh()` | `loading = true`. When the event pauses or ends, the engine starts the fetch, or lets the one that runs go on |
 | `x.expire()` | `old = true` |
@@ -43,6 +44,8 @@ value of every type.
 
 **Why `refresh()` sets a state:** the screen shows that it's loading in the same moment, and `else undo` takes it back like
 anything else.
+
+**Looking at a source without fetching:** `x.state.loading` and `x.state.updated` give the state as it is. The engine keeps a quiet copy of `updated` and `loading` for this field, which isn't among the cells that show a source, so reading it in a view draws again when it changes but starts no fetch. `value`, `error`, `updated`, `is_old` and `loading` still show the source as before.
 
 ## What the engine does
 

@@ -153,6 +153,33 @@ impl Sources {
         !self.all.is_empty()
     }
 
+    /// The quiet copy of this cell, when it is a source's `updated` or `loading`.
+    pub(super) fn mirror_cell(&self, cell: Cell) -> Option<Cell> {
+        let Cell::State { scope, value } = cell else {
+            return None;
+        };
+        for source in &self.all {
+            if let Some(mirror) = source.mirror_updated
+                && value >= source.updated
+                && value - source.updated < 2
+            {
+                return Some(Cell::State {
+                    scope,
+                    value: mirror + (value - source.updated),
+                });
+            }
+            if let Some(mirror) = source.mirror_loading
+                && value == source.loading
+            {
+                return Some(Cell::State {
+                    scope,
+                    value: mirror,
+                });
+            }
+        }
+        None
+    }
+
     /// The scope and the fetch of the source that this cell belongs to.
     pub fn of_cell(&self, cell: Cell) -> Option<(u64, u32)> {
         let Cell::State { scope, value } = cell else {
@@ -578,14 +605,48 @@ impl<I: Interpreter + Draws> Live<I> {
     fn keep(&mut self, scope: u64, first: u32, values: &[u64]) {
         for (value, &new) in (first..).zip(values) {
             let cell = Cell::State { scope, value };
+            let mirror = self.sources.mirror_cell(cell);
             self.notes.forget(cell);
             self.vm.set(cell, new);
             self.views.change(cell);
+            if let Some(mirror) = mirror {
+                self.vm.set(mirror, new);
+                self.views.change(mirror);
+            }
             if let Some(store) = &mut self.store {
                 store.touch(cell, None);
             }
         }
         self.changed = true;
+    }
+
+    /// Copies the states of a source into the quiet copies that `source.state` reads.
+    pub(super) fn sync_mirrors(&mut self, scope: u64, kind: u32) {
+        let sources: Vec<_> = self.sources.of_kind(kind).map(|at| self.sources.all[at].clone()).collect();
+        for source in sources {
+            for (actual, mirror) in [
+                (source.updated, source.mirror_updated),
+                (source.loading, source.mirror_loading),
+            ] {
+                let Some(mirror) = mirror else { continue };
+                let Some(values) = self.vm.state_values(scope, actual) else {
+                    continue;
+                };
+                for (offset, value) in values.iter().enumerate() {
+                    let raw = match value {
+                        Value::Bool(is) => u64::from(*is),
+                        Value::Int(number) => number.cast_unsigned(),
+                        _ => continue,
+                    };
+                    let cell = Cell::State {
+                        scope,
+                        value: mirror + offset as u32,
+                    };
+                    self.vm.set(cell, raw);
+                    self.views.change(cell);
+                }
+            }
+        }
     }
 
     /// Lets go of what is older than `keep`, and says which is old.

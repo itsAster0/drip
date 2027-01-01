@@ -870,6 +870,9 @@ impl<I: Interpreter + Draws> Live<I> {
             out.say(Out::BadFirst);
         }
         let open: Vec<(u64, u32)> = self.scopes().collect();
+        for &(scope, kind) in &open {
+            self.sync_mirrors(scope, kind);
+        }
         for (scope, kind) in open {
             self.repeat(scope, kind);
         }
@@ -1861,6 +1864,9 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(out),
         );
         let good = self.vm.open(scope, parent, kind, key, engine);
+        if good {
+            self.sync_mirrors(scope, kind);
+        }
         if let Some(store) = &mut self.store {
             if good || scope == APP {
                 store.opened(scope, &self.vm);

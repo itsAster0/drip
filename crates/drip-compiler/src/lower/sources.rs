@@ -13,6 +13,10 @@ pub(crate) enum Own {
     Error,
     Fresh,
     Keep,
+    /// The copy of `updated` that `source.state` reads without showing the source.
+    SeenUpdated,
+    /// The copy of `loading` that `source.state` reads without showing the source.
+    SeenLoading,
 }
 
 /// A source of the module, by the places of its states and starts in the other tables.
@@ -25,13 +29,19 @@ pub(crate) struct Source {
     pub error: usize,
     pub fresh: Option<usize>,
     pub keep: Option<usize>,
+    pub seen_updated: Option<usize>,
+    pub seen_loading: Option<usize>,
     pub changed: Vec<usize>,
 }
 
 impl Source {
     pub fn states(&self) -> impl Iterator<Item = usize> {
         let all = [self.value, self.updated, self.old, self.loading, self.error];
-        all.into_iter().chain(self.fresh).chain(self.keep)
+        all.into_iter()
+            .chain(self.fresh)
+            .chain(self.keep)
+            .chain(self.seen_updated)
+            .chain(self.seen_loading)
     }
 }
 
@@ -106,6 +116,8 @@ impl<'t> Lower<'t> {
             error: 0,
             fresh: None,
             keep: None,
+            seen_updated: None,
+            seen_loading: None,
             changed: vec![],
         });
         let parts = self.source_parts(id);
@@ -113,6 +125,8 @@ impl<'t> Lower<'t> {
         let all = [Own::Value, Own::Updated, Own::Old, Own::Loading, Own::Error].map(&mut state);
         let fresh = parts.fresh.map(|_| state(Own::Fresh));
         let keep = parts.keep.map(|_| state(Own::Keep));
+        let seen_updated = state(Own::SeenUpdated);
+        let seen_loading = state(Own::SeenLoading);
         let listeners = self.listeners(id).into_iter();
         let changed = listeners.map(|on| self.changed_start(on).0).collect();
         let source = &mut self.tables.sources[at];
@@ -124,6 +138,8 @@ impl<'t> Lower<'t> {
             source.error,
         ] = all;
         (source.fresh, source.keep, source.changed) = (fresh, keep, changed);
+        source.seen_updated = Some(seen_updated);
+        source.seen_loading = Some(seen_loading);
         at
     }
 
@@ -143,6 +159,8 @@ impl<'t> Lower<'t> {
             Own::Error => (" error", Type::maybe(Type::named(self.types.error, &[]))),
             Own::Fresh => (" fresh", Type::Int),
             Own::Keep => (" keep", Type::Int),
+            Own::SeenUpdated => (" state updated", Type::maybe(Type::Int)),
+            Own::SeenLoading => (" state loading", Type::Bool),
         };
         let kept = matches!(own, Own::Value | Own::Updated | Own::Old);
         let name = format!("{}{name}", self.types.path(id));
@@ -158,7 +176,7 @@ impl<'t> Lower<'t> {
     pub(super) fn source_means(&self, id: Id, own: Own) -> String {
         let (ty, ..) = self.source_state(id, own);
         let means = self.types.means(&ty, &mut vec![]);
-        if own != Own::Updated {
+        if !matches!(own, Own::Updated | Own::SeenUpdated) {
             return means;
         }
         format!("{means} of {}", self.whole_type(&self.value_named(id)))
@@ -359,8 +377,35 @@ impl<'t> Lower<'t> {
     /// `courses.value` and the others, by the place of the field in `Source`.
     pub(super) fn source_field(&mut self, value: &'t Expr, field: usize) -> Option<Vec<Slot>> {
         let (id, scope) = self.source_place(value)?;
-        let own = [Own::Value, Own::Loading, Own::Error, Own::Updated, Own::Old][field];
+        if field == 5 {
+            let loading = self.state_in(&Hidden::Source(id, Own::SeenLoading), scope);
+            let updated = self.state_in(&Hidden::Source(id, Own::SeenUpdated), scope);
+            let state_id = self.names["SourceState"][0];
+            let of: Rc<[Type]> = [].into();
+            let row = self.types.row(state_id, &of);
+            self.report_type();
+            let raw = self.raw(Raw::Record(row.record));
+            let mut slots = loading;
+            slots.extend(updated);
+            let fields: Vec<u16> = (0..slots.len() as u16).collect();
+            return Some(vec![self.fresh(What::New(fields), raw, slots)]);
+        }
+        let own = [Own::Value, Own::Loading, Own::Error, Own::Updated, Own::Old].get(field).copied()?;
         Some(self.state_in(&Hidden::Source(id, own), scope))
+    }
+
+    /// Sets a state of a source, and the quiet copy that `source.state` reads when it is loading or updated.
+    fn write_source(&mut self, id: Id, scope: Option<Slot>, own: Own, slots: Vec<Slot>) {
+        let mirror = match own {
+            Own::Loading => Own::SeenLoading,
+            Own::Updated => Own::SeenUpdated,
+            _ => {
+                self.write_state(&Hidden::Source(id, own), scope, slots);
+                return;
+            }
+        };
+        self.write_state(&Hidden::Source(id, own), scope, slots.clone());
+        self.write_state(&Hidden::Source(id, mirror), scope, slots);
     }
 
     /// `courses.value` as something that can be set.
@@ -407,7 +452,7 @@ impl<'t> Lower<'t> {
             Own::Old
         };
         let yes = self.bool(true);
-        self.write_state(&Hidden::Source(source, own), scope, vec![yes]);
+        self.write_source(source, scope, own, vec![yes]);
         Some((vec![], Type::Nil))
     }
 
@@ -416,7 +461,7 @@ impl<'t> Lower<'t> {
         self.gives(&Type::Nil);
         let scope = self.f.code.scope.map(|it| it.1);
         let yes = self.bool(true);
-        self.write_state(&Hidden::Source(source, Own::Loading), scope, vec![yes]);
+        self.write_source(source, scope, Own::Loading, vec![yes]);
         self.give(vec![]);
     }
 
@@ -529,7 +574,7 @@ impl<'t> Lower<'t> {
         self.jump(done);
         self.begin(done);
         let (no, one) = (self.bool(false), self.int(1));
-        self.write_state(&Hidden::Source(id, Own::Updated), scope, vec![no, one]);
+        self.write_source(id, scope, Own::Updated, vec![no, one]);
         self.write_state(&Hidden::Source(id, Own::Old), scope, vec![no]);
     }
 
@@ -812,7 +857,7 @@ impl<'t> Lower<'t> {
         let scope = self.f.code.scope.map(|(_, slot)| slot);
         let (_, twice) = self.take_answer(decl, scope, &ty, new);
         let no = self.bool(false);
-        self.write_state(&Hidden::Source(decl, Own::Loading), scope, vec![no]);
+        self.write_source(decl, scope, Own::Loading, vec![no]);
         self.give(vec![]);
         if let Some((block, why)) = twice {
             self.begin(block);
