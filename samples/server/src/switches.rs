@@ -56,6 +56,7 @@ impl Problem {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn log(setup: &Setup, app: &str) -> Result<Values, String> {
     setup.own("switches")?.values(app, SLOT)
 }
@@ -165,6 +166,12 @@ impl Part {
 
     fn log(&self, app: &str) -> Result<Values, String> {
         self.own.values(app, SLOT)
+    }
+
+    fn notify(&self, app: &str) {
+        if let Err(why) = self.core.notify(app) {
+            eprintln!("switches, {app}: can't tell watches about the change: {why}");
+        }
     }
 
     fn public_route(&self, request: &Request, app: &str) -> Response {

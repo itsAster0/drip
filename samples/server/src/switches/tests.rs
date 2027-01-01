@@ -1469,3 +1469,134 @@ fn two_servers_advance_two_due_switches_once_each() {
     job_tick(&[(&part1, &*core), (&part2, &*core2)], &clock, base + 60);
     assert_eq!(read(&switches_log).unwrap().0, 4);
 }
+
+
+#[test]
+fn a_switch_change_tells_watching_phones_without_moving_the_app_seen() {
+    use drip_server_core::{Query, View};
+    use std::io::{BufRead, BufReader, Read, Write};
+    let temp = Temp::new("live");
+    let (setup, core, _keys, _key, _seen, _slip) = setup_with_core(&temp);
+    let home = temp.0.join("home");
+    let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let running = setup
+        .build(&[crate::logins as crate::Part, crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let mut socket = std::net::TcpStream::connect(running.address).unwrap();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    socket
+        .write_all(
+            b"GET /in.example/watch HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        )
+        .unwrap();
+    let mut reader = BufReader::new(socket);
+    let headers: Vec<_> = reader
+        .by_ref()
+        .lines()
+        .map(Result::unwrap)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    assert!(headers[0].starts_with("HTTP/1.1 101"));
+    let mut revision = || {
+        let mut frame = [0; 10];
+        reader.read_exact(&mut frame).unwrap();
+        assert_eq!(&frame[..2], &[0x82, 8]);
+        u64::from_be_bytes(frame[2..].try_into().unwrap())
+    };
+    let start = revision();
+    let reader_ctx = owner(&core);
+    let seen_before = match reader_ctx.state(Query::App(APP)).unwrap() {
+        View::App { seen, .. } => seen,
+        _ => unreachable!(),
+    };
+    let (status, _) = request(
+        running.address,
+        "POST",
+        &format!("/ext/switches/{APP}/edit"),
+        &ann,
+        r#"{"seen":0,"name":"new_list","action":"set","value":true}"#,
+    );
+    assert_eq!(status, 200);
+    assert!(revision() > start);
+    let seen_after = match reader_ctx.state(Query::App(APP)).unwrap() {
+        View::App { seen, .. } => seen,
+        _ => unreachable!(),
+    };
+    assert_eq!(seen_before, seen_after);
+    assert_eq!(log(&setup, APP).unwrap().latest().unwrap().unwrap().seen, 1);
+    running.stop();
+}
+
+
+#[test]
+fn leaving_out_switches_leaves_the_other_parts_working() {
+    let temp = Temp::new("leave-out");
+    let (setup, _core, _keys, _key, _seen, _slip) = setup_with_core(&temp);
+    let home = temp.0.join("home");
+    let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let running = setup
+        .build(&[crate::logins as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    assert_eq!(
+        request(
+            running.address,
+            "GET",
+            "/ext/switches/in.example",
+            "",
+            ""
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        request(
+            running.address,
+            "GET",
+            &format!("/ext/switches/{APP}/edit"),
+            &ann,
+            ""
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        request(running.address, "GET", "/v1/state", &ann, "").0,
+        200
+    );
+    running.stop();
+
+    let running = setup
+        .build(&[crate::logins as crate::Part, crate::switches as crate::Part])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    assert_eq!(
+        request(
+            running.address,
+            "GET",
+            "/ext/switches/in.example",
+            "",
+            ""
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        request(
+            running.address,
+            "GET",
+            &format!("/ext/switches/{APP}/edit"),
+            &ann,
+            ""
+        )
+        .0,
+        200
+    );
+    running.stop();
+}

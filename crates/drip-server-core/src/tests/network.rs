@@ -1078,3 +1078,53 @@ fn routes_cannot_frame_a_response_or_split_a_header() {
     assert_eq!(good.status, 200);
     assert!(good.head.contains("Cache-Control: no-store"));
 }
+
+
+#[test]
+fn a_part_says_something_changed_without_changing_seen_and_another_server_hears_it() {
+    let temp = Temp::new("live-notice");
+    drop(with_releases(&temp.0, 2));
+    let first = Core::open(Box::new(Folder::new(&temp.0).unwrap())).unwrap();
+    let server_core = Core::open(Box::new(Folder::new(&temp.0).unwrap())).unwrap();
+    let server = start(Builder::new(server_core));
+    let mut socket = TcpStream::connect(server.address).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket.write_all(b"GET /in.example/watch HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").unwrap();
+    let mut reader = BufReader::new(socket);
+    let headers: Vec<_> = reader
+        .by_ref()
+        .lines()
+        .map(Result::unwrap)
+        .take_while(|s| !s.is_empty())
+        .collect();
+    assert!(headers[0].starts_with("HTTP/1.1 101"));
+    let mut revision = || {
+        let mut frame = [0; 10];
+        reader.read_exact(&mut frame).unwrap();
+        assert_eq!(&frame[..2], &[0x82, 8]);
+        u64::from_be_bytes(frame[2..].try_into().unwrap())
+    };
+    let start = revision();
+    let read = first
+        .context("part", &[APP], &["*"], &[Action::State])
+        .unwrap();
+    let state = |read: &Context<'_>| match read.state(Query::App(APP)).unwrap() {
+        View::App {
+            seen, published, ..
+        } => (seen, published.unwrap_or(0)),
+        _ => unreachable!(),
+    };
+    let before = state(&read);
+    first.notify(APP).unwrap();
+    let after = state(&read);
+    assert_eq!(before.0, after.0);
+    assert_eq!(after.1, before.1 + 1);
+    let heard = revision();
+    assert!(heard > start);
+    assert_eq!(heard, after.1);
+    first.notify(APP).unwrap();
+    assert_eq!(revision(), after.1 + 1);
+    assert_eq!(state(&read).0, before.0);
+}

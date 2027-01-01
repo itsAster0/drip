@@ -54,6 +54,7 @@ pub(crate) fn name(s: &str) -> bool {
     s.len() <= 64 && identifier(s)
 }
 
+#[cfg(test)]
 fn short(bytes: &mut &[u8]) -> Option<String> {
     let (len, body) = bytes.split_first()?;
     let (s, rest) = body.split_at_checked(usize::from(*len))?;
@@ -62,6 +63,7 @@ fn short(bytes: &mut &[u8]) -> Option<String> {
 }
 
 /// Reads one wire value `V`, the same bytes that phones read.
+#[cfg(test)]
 pub(crate) fn read_value(bytes: &mut &[u8]) -> Option<Constant> {
     let [kind, lo, hi, body @ ..] = *bytes else {
         return None;
@@ -636,7 +638,8 @@ fn read_plan(suffix: Option<&str>, live: bool) -> Result<(Rollout, u64), String>
 }
 
 /// Whether these bytes are a complete public switch file.
-pub fn valid_file(bytes: &[u8]) -> bool {
+#[cfg(test)]
+pub(crate) fn valid_file(bytes: &[u8]) -> bool {
     fn check(mut bytes: &[u8]) -> Option<()> {
         let [lo, hi, rest @ ..] = bytes.strip_prefix(b"DSW1")? else {
             return None;

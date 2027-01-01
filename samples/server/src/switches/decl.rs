@@ -132,16 +132,8 @@ impl Declarations {
             .collect()
     }
 
-    /// Checks that some release declares the name.
-    pub fn check_name(&self, field: &str) -> Result<(), String> {
-        let all = self.names();
-        if all.contains(field) {
-            return Ok(());
-        }
-        Err(format!("No release declares switch {field:?}"))
-    }
-
     /// Releases that declare a name, oldest first.
+    #[cfg(test)]
     pub fn has(&self, field: &str) -> Vec<u64> {
         self.releases
             .iter()

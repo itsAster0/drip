@@ -126,6 +126,10 @@ fn log_path(app: &str, number: u64) -> String {
     format!("apps/{app}/log/{number}")
 }
 
+fn live_path(app: &str) -> String {
+    format!("apps/{app}/live")
+}
+
 impl Keeper {
     pub fn apps(&self) -> Result<Vec<String>> {
         let names = self.store.list("apps")?;
@@ -352,6 +356,49 @@ impl Keeper {
             .get(app)
             .map(|it| it.published)
             .filter(|n| *n != 0)
+    }
+
+    /// Writes a new live revision above the log and any earlier notice, and tells this server's watches.
+    pub(crate) fn notify(&self, app: &str) -> Result<()> {
+        let book = self.book(app)?;
+        let stored = self.live_revision(app)?;
+        let local = self.seen().get(app).map_or(0, |it| it.published);
+        let next = stored
+            .unwrap_or(0)
+            .max(book.count())
+            .max(local)
+            .checked_add(1)
+            .ok_or_else(|| Trouble::Damaged(format!("{} is too high", live_path(app))))?;
+        self.store
+            .replace(&live_path(app), next.to_string().as_bytes())?;
+        if let Some(seen) = self.seen().get_mut(app) {
+            seen.published = seen.published.max(next);
+        }
+        Ok(())
+    }
+
+    /// Reads another server's live revision, once for each watched app and tick.
+    pub(crate) fn sync_live(&self, app: &str) -> Result<()> {
+        let Some(live) = self.live_revision(app)? else {
+            return Ok(());
+        };
+        if let Some(seen) = self.seen().get_mut(app) {
+            seen.published = seen.published.max(live);
+        }
+        Ok(())
+    }
+
+    fn live_revision(&self, app: &str) -> Result<Option<u64>> {
+        let Some(bytes) = self.store.read(&live_path(app), 32)? else {
+            return Ok(None);
+        };
+        let path = live_path(app);
+        let text = str::from_utf8(&bytes).map_err(|_| damaged(&path))?;
+        let number = text.parse::<u64>().map_err(|_| damaged(&path))?;
+        if number == 0 || number.to_string() != text {
+            return Err(damaged(&path));
+        }
+        Ok(Some(number))
     }
 
     /// A preview can have no list for a build, or still offer a way back after expiry.

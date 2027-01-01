@@ -379,7 +379,10 @@ pub(super) fn post(
         &reason,
         now,
     ) {
-        Ok(value) => ok(object([("seen".into(), json::number(value.seen))])),
+        Ok(value) => {
+            part.notify(app);
+            ok(object([("seen".into(), json::number(value.seen))]))
+        }
         Err(problem) => problem_response(problem),
     }
 }

@@ -101,6 +101,10 @@ still commit. The server wraps the process panic handler to silence panics insid
 trusted code and storage in the process. The [example](../crates/drip-server-core/src/lib.rs)
 runs all four hooks. The existing server still runs independently.
 
+To tell watching phones that something of an app changed outside its log, a part calls
+`Core::notify(app)`. It changes neither the log nor `seen`. Watches on another server of the same store
+read the notice once for each watched app at each tick, not once for each phone.
+
 For a read-only check use `inspect(store, app)`, `State::live_papers` and `gunzip`.
 `Builder::new` accepts an `Arc<Core>` so a trusted route can borrow a separate, scoped context.
 `Core::open_with_clock` lets tests set Unix time. `span` and `shown_span` read and print durations.

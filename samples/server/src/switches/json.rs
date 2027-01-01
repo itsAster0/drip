@@ -46,10 +46,6 @@ impl Json {
     }
 }
 
-pub fn object(fields: impl IntoIterator<Item = (String, Json)>) -> Json {
-    Json::Object(fields.into_iter().collect())
-}
-
 pub fn text(value: impl Into<String>) -> Json {
     Json::Text(value.into())
 }

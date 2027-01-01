@@ -59,6 +59,7 @@ impl Part {
                 match outcome {
                     Ok(value) => {
                         seen = value.seen;
+                        self.notify(app);
                         // Keep the local copy ready for the other names.
                         let _ = switches.apply(&Declarations::default(), &name, &action, now);
                         break;

@@ -1,6 +1,7 @@
 //! One bounded set of nonblocking sockets, separate from ordinary HTTP slots.
 //! Send the published revision on connect, on change and as a heartbeat.
 use crate::keeper::Keeper;
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
@@ -48,6 +49,13 @@ impl Watches {
     }
 
     pub fn tick(&self, keeper: &Keeper) {
+        let apps: BTreeSet<String> = {
+            let phones = self.0.lock().unwrap();
+            phones.iter().map(|p| p.app.clone()).collect()
+        };
+        for app in apps {
+            let _ = keeper.sync_live(&app);
+        }
         let mut left = AT_ONCE;
         self.0
             .lock()
