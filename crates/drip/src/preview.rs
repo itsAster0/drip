@@ -255,8 +255,9 @@ fn preview(it: cli::Preview) -> Result<Done> {
     let ways = kept.ways_back(&planned.plan, revert, None, &online);
     let after = after_end(&channel_name, planned.plan.number, &ways, air.len());
     said += &after;
-    let page = online.server.preview_page(&manifest.app, slug);
     if it.tries {
+        // The page isn't there before the preview is, so nobody can ask for it yet.
+        let page = None;
         said += &share_block(&url, &channel_name, page);
         said += "This was only a try: nothing is signed or written\n";
         if !has_key {
@@ -304,6 +305,7 @@ fn preview(it: cli::Preview) -> Result<Done> {
         &kept,
         air.iter().map(|it| (&it.list, Some(slug))),
     );
+    let page = online.server.preview_page(&manifest.app, slug);
     done += &share_block(&url, &channel_name, page);
     let json = preview_json(&channel_name, number, &version, &url, page, end_at, true);
     Ok(Done { text: done, json })

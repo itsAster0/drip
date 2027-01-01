@@ -2,13 +2,16 @@
 //! the login are made here.
 
 use drip_engine::release::{Feature, Kind, List, Look, decode_next};
-use drip_server_core::{Action, Actor, Builder, Core, Folder, Json, Response, Running, Store};
+use drip_server_core::{
+    Action, Actor, Builder, Core, Folder, Json, Query, Response, Running, Store,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 const APP: &str = "in.example";
 const MANIFEST: &str = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"in.example\">\n  \
@@ -56,12 +59,19 @@ const ALL: &[Action] = &[
 ];
 
 fn start_core(store: &Path, token: &str, actor: Actor, preview_page: bool) -> Running {
-    let core = Core::open(Box::new(Folder::new(store).unwrap())).unwrap();
+    let core = Arc::new(Core::open(Box::new(Folder::new(store).unwrap())).unwrap());
     let token = token.to_string();
-    let builder = Builder::new(core).auth(move |given| Ok((given == token).then(|| actor.clone())));
+    let builder =
+        Builder::new(core.clone()).auth(move |given| Ok((given == token).then(|| actor.clone())));
     let builder = if preview_page {
-        builder.route("/ext/preview", |_, _| {
-            Ok(Response::new(200, "text/html", "preview page"))
+        // As on a real server, there is no page before the preview is there.
+        builder.route("/ext/preview", move |request, _| {
+            let reader = core.context("preview", &["*"], &["*"], &[Action::State]);
+            let channel = format!("preview/{}", request.path[3]);
+            let found =
+                reader.is_ok_and(|it| it.state(Query::Channel(&request.path[2], &channel)).is_ok());
+            let status = if found { 200 } else { 404 };
+            Ok(Response::new(status, "text/html", "preview page"))
         })
     } else {
         builder
