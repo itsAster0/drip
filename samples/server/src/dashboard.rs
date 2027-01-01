@@ -176,6 +176,7 @@ pub(crate) struct Dashboard {
     has_stop: bool,
     has_switches: bool,
     stop_own: Own,
+    switch_own: Own,
     counts: Option<Arc<Counts>>,
 }
 
@@ -472,16 +473,6 @@ impl Dashboard {
         self.error_page(here, app, 500, &format!("The server can't read its files: {}", message))
     }
 
-    pub(crate) fn trouble_response(
-        &self,
-        here: Option<&Here>,
-        app: Option<&str>,
-        why: Trouble,
-    ) -> Response {
-        let (status, text) = trouble_pair(why);
-        self.error_page(here, app, status, &text)
-    }
-
     pub(crate) fn error_page(
         &self,
         here: Option<&Here>,
@@ -676,6 +667,7 @@ pub fn dashboard(builder: Builder, setup: &Setup) -> Result<Builder, String> {
         has_stop,
         has_switches,
         stop_own: setup.own("stop_bad")?,
+        switch_own: setup.own("switches")?,
         counts,
     };
     let at_root = dashboard.clone();

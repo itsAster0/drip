@@ -2,7 +2,7 @@
 use drip_engine::release::Rule;
 use drip_release::when;
 use drip_server_core::{Channel, Query, State, View};
-use drip_server_core::{Hours, MAIN, Shares, shown_span};
+use drip_server_core::{Hours, Shares, shown_span};
 
 pub(crate) const REMIND: u64 = 30 * 86_400;
 
@@ -238,8 +238,4 @@ pub(crate) fn clock(caller: &drip_server_core::Context<'_>) -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-pub(crate) fn main_name() -> &'static str {
-    MAIN
 }

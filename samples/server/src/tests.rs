@@ -77,16 +77,21 @@ impl DashGot {
         let set = self.header("Set-Cookie").unwrap();
         format!("Cookie: {}\r\n", set.split(';').next().unwrap())
     }
-    fn field(&self, name: &str) -> String {
+    fn maybe_field(&self, name: &str) -> Option<String> {
         let start = format!("name=\"{name}\" value=\"");
-        let at = self.body.find(&start).expect(name) + start.len();
+        let at = self.body.find(&start)? + start.len();
         let value = self.body[at..].split('"').next().unwrap();
-        value
-            .replace("&#39;", "'")
-            .replace("&quot;", "\"")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&")
+        Some(
+            value
+                .replace("&#39;", "'")
+                .replace("&quot;", "\"")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&"),
+        )
+    }
+    fn field(&self, name: &str) -> String {
+        self.maybe_field(name).expect(name)
     }
     #[track_caller]
     fn has(&self, text: &str) {
@@ -2000,7 +2005,6 @@ struct DashServer {
     key: drip_server_core::Key,
     seen: u64,
     slip: drip_engine::release::Name,
-    clock: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl DashServer {
@@ -2036,6 +2040,7 @@ impl DashServer {
                 &plans,
                 &counts,
                 &stop_bad,
+                &switches,
                 &dashboard,
             ])
             .unwrap()
@@ -2052,7 +2057,6 @@ impl DashServer {
             key,
             seen,
             slip,
-            clock,
         }
     }
 
@@ -2071,6 +2075,53 @@ impl DashServer {
         );
         self.seen = seen;
         self.slip = slip;
+    }
+
+    fn publish_switch(&mut self, number: u64, mut exports: Vec<drip_code::exports::Export>) {
+        use drip_engine::release::sha256;
+        use drip_release::{Listed, Slip, Went};
+        use drip_server_core::Part;
+        let app = "in.example";
+        exports.sort_by(|a, b| (&a.plugin, &a.name).cmp(&(&b.plugin, &b.name)));
+        let module = test_module(number);
+        let mut list = test_list(app, &self.key, number, &module, None);
+        list.exports = exports;
+        list.made_for = list.short_name();
+        let list_bytes = list.encode().unwrap();
+        let list_name = sha256(&list_bytes);
+        let signed_list = self.keys.signed(None, &list_bytes).unwrap();
+        let signed_name = sha256(&signed_list);
+        let slip = Slip {
+            app: app.into(),
+            number,
+            version: format!("1.{}", number - 1),
+            at: 1_800_000_000,
+            by: "Ann".into(),
+            after: Some(self.slip),
+            lists: vec![Listed {
+                list: list_name,
+                went: Went::Air(signed_name),
+            }],
+            ..Slip::default()
+        };
+        let signed = self.keys.signed(None, slip.encode().as_bytes()).unwrap();
+        let owner = test_owner(&self.core);
+        owner
+            .put(app, Part::File(sha256(&module)), &module)
+            .unwrap();
+        owner
+            .put(app, Part::Paper(signed_name), &signed_list)
+            .unwrap();
+        let done = owner
+            .release(
+                app,
+                test_seen(&self.core, app),
+                &signed,
+                drip_server_core::Delivery::Default,
+            )
+            .unwrap();
+        self.seen = done.seen;
+        self.slip = sha256(&signed);
     }
 
     fn publish_preview(&mut self, number: u64, slug: &str, ttl: u64) {
@@ -2117,7 +2168,11 @@ impl DashServer {
 
     fn ask(&self, cookie: &str, page: &DashGot, fields: &[(&str, &str)]) -> DashGot {
         let (token, seen) = (page.field("token"), page.field("seen"));
+        let switch_seen = page.maybe_field("switch_seen");
         let mut all: Vec<(&str, &str)> = vec![("token", &token), ("seen", &seen)];
+        if let Some(switch_seen) = &switch_seen {
+            all.push(("switch_seen", switch_seen));
+        }
         all.extend_from_slice(fields);
         self.post("/in.example/ask", cookie, &all)
     }
@@ -2664,6 +2719,202 @@ fn without_the_counts_or_stop_bad_parts_their_pages_and_links_are_gone() {
         );
         assert_eq!(got.status, 404, "{}: {}", path, got.body);
     }
+}
+
+
+#[test]
+fn the_dashboard_shows_switches_confirms_edits_and_hides_buttons_without_rights() {
+    use drip_code::exports::{Constant, Export};
+    let mut real = DashServer::new("dash-switches");
+    let app = "in.example";
+    real.publish_switch(
+        2,
+        vec![Export {
+            plugin: "switches".into(),
+            name: "heading".into(),
+            maker: "live".into(),
+            value: Constant::Text("<script>default</script>".into()),
+        }],
+    );
+    let cookie = real.login();
+    let app_page = real.get(&format!("/{app}"), &cookie);
+    app_page.has("/ext/dashboard/in.example/switches");
+    let start = real.get(&format!("/{app}/switches"), &cookie);
+    assert_eq!(start.status, 200, "{}", start.body);
+    start.has("All channels share these settings");
+    start.has("&lt;script&gt;default");
+    start.lacks("<script>");
+    let fields = [
+        ("what", "switch-set"),
+        ("switch", "heading"),
+        ("value", "  <script>hello</script>  "),
+        ("share", "10, 50 after 1h"),
+        ("rule", "android 12.."),
+        ("steps", "mon-fri 9-17 UTC"),
+    ];
+    let ask = real.ask(&cookie, &start, &fields);
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    ask.has("After this");
+    ask.has("about 10 of 100");
+    ask.has("Yes, do it");
+    ask.lacks("<script>");
+    ask.has("  &lt;script&gt;hello&lt;/script&gt;  ");
+    let mut quoted = fields;
+    quoted[2] = ("value", "keep `this` verbatim");
+    let quoted_ask = real.ask(&cookie, &start, &quoted);
+    assert_eq!(quoted_ask.status, 200, "{}", quoted_ask.body);
+    quoted_ask.has("keep `this` verbatim");
+    let mut bad = fields;
+    bad[1] = ("switch", "<script>bad</script>");
+    bad[2] = ("value", "bad");
+    let refused = real.ask(&cookie, &start, &bad);
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    refused.lacks("<script>");
+    let forged = real.post("/in.example/ask", &cookie, &fields);
+    assert_eq!(forged.status, 403, "{}", forged.body);
+    let home = real.home.clone();
+    let core = real.core.clone();
+    let setup = move || Setup::with_core(Settings::read(&home).unwrap(), core.clone()).unwrap();
+    let switch_state = || {
+        let log = setup().own("switches").unwrap().values(app, "app").unwrap();
+        crate::switches::read(&log).unwrap().1
+    };
+    assert!(switch_state().values.is_empty());
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("<h1>Done</h1>");
+    done.has("set switch <code>heading</code>");
+    done.has("Back to switches");
+    // Pressing Yes twice counts once.
+    let again = real.yes(&cookie, &ask);
+    assert_eq!(again.status, 200, "{}", again.body);
+    again.has("<h1>Done</h1>");
+    let log = setup().own("switches").unwrap().values(app, "app").unwrap();
+    assert_eq!(log.latest().unwrap().unwrap().seen, 1);
+    let active = real.get(&format!("/{app}/switches"), &cookie);
+    assert_eq!(active.status, 200, "{}", active.body);
+    active.has("Go on to 50% now");
+    active.has("mon-fri");
+    active.has("at 10%");
+    active.has("Stop heading");
+    active.has("Review change");
+    // A stale page is refused.
+    let stale = real.ask(&cookie, &start, &fields);
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    stale.has("The switches have changed. Look again");
+    // A login with State but not Share reads values and sees no change buttons.
+    let ops = crate::logins::make_login(
+        &real.home,
+        "ops",
+        &["--app", app, "--may", "state"],
+    )
+    .unwrap();
+    let ops_cookie = dash_web(
+        real.address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &ops)]),
+    )
+    .cookie();
+    let ops_page = real.get(&format!("/{app}/switches"), &ops_cookie);
+    assert_eq!(ops_page.status, 200, "{}", ops_page.body);
+    ops_page.has("heading");
+    ops_page.lacks("Review change");
+    ops_page.lacks("Stop heading");
+    ops_page.lacks("Give it to all phones");
+    ops_page.lacks("Take back the waiting change");
+    let ops_token = ops_page.field("token");
+    let seen = test_seen(&real.core, app).to_string();
+    let denied = real.post(
+        "/in.example/ask",
+        &ops_cookie,
+        &[
+            ("token", &ops_token),
+            ("seen", &seen),
+            ("what", "switch-stop"),
+            ("switch", "heading"),
+        ],
+    );
+    assert_eq!(denied.status, 403, "{}", denied.body);
+    // The next step keeps the rule and hours.
+    let next = real.ask(
+        &cookie,
+        &active,
+        &[("what", "switch-next"), ("switch", "heading")],
+    );
+    assert_eq!(next.status, 200, "{}", next.body);
+    next.has("about 50 of 100");
+    let done = real.yes(&cookie, &next);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let active = real.get(&format!("/{app}/switches"), &cookie);
+    active.has("at 50%");
+    active.has("mon-fri");
+    // Give it to all phones ends the plan and removes the rule and hours.
+    let all = real.ask(
+        &cookie,
+        &active,
+        &[("what", "switch-all"), ("switch", "heading")],
+    );
+    assert_eq!(all.status, 200, "{}", all.body);
+    all.has("all 100 phones");
+    let done = real.yes(&cookie, &all);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let state = switch_state();
+    let live = state.values.get("heading").unwrap().live.as_ref().unwrap();
+    assert!(live.plan.rule.is_empty());
+    assert!(live.plan.hours.is_none());
+    assert_eq!(live.plan.shares, drip_server_core::Shares::all());
+    // A scheduled change waits and cancel removes only it.
+    let at = drip_release::when(NOW + 3600);
+    let active = real.get(&format!("/{app}/switches"), &cookie);
+    let waiting = real.ask(
+        &cookie,
+        &active,
+        &[
+            ("what", "switch-set"),
+            ("switch", "heading"),
+            ("value", "New"),
+            ("share", "100"),
+            ("at", &at),
+        ],
+    );
+    assert_eq!(waiting.status, 200, "{}", waiting.body);
+    waiting.has("waiting");
+    let done = real.yes(&cookie, &waiting);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let active = real.get(&format!("/{app}/switches"), &cookie);
+    active.has("Take back the waiting change");
+    let cancel = real.ask(
+        &cookie,
+        &active,
+        &[("what", "switch-cancel"), ("switch", "heading")],
+    );
+    assert_eq!(cancel.status, 200, "{}", cancel.body);
+    cancel.has("Only the waiting change is removed");
+    let done = real.yes(&cookie, &cancel);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let active = real.get(&format!("/{app}/switches"), &cookie);
+    active.lacks("Take back the waiting change");
+    // A newer release without the name keeps the old override clearable but not settable.
+    real.publish(3);
+    let old = real.get(&format!("/{app}/switches"), &cookie);
+    assert_eq!(old.status, 200, "{}", old.body);
+    old.has("The newest release has no switch");
+    old.has("You can still clear the old value.");
+    old.lacks("Review change");
+    old.lacks("switch-set");
+    let refused = real.ask(&cookie, &old, &fields);
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    let stop = real.ask(
+        &cookie,
+        &old,
+        &[("what", "switch-stop"), ("switch", "heading")],
+    );
+    assert_eq!(stop.status, 200, "{}", stop.body);
+    stop.has("own default");
+    let done = real.yes(&cookie, &stop);
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert!(switch_state().values.is_empty());
 }
 
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [

@@ -1,5 +1,6 @@
 //! The pages of the dashboard and what their buttons do.
 use super::*;
+use drip_code::exports::Constant;
 use drip_engine::release::{List, Rule, is_slug, preview_slug};
 use drip_release::{BackTo, Slip, Went, when};
 use drip_server_core::{
@@ -857,8 +858,169 @@ pub(super) fn switches(
     app: &str,
     skip: usize,
 ) -> Result<String, (u16, String)> {
-    let _ = (dash, here, context, app, skip);
-    Err((404, "There is nothing here".into()))
+    let (seen, _now, _state) = state_of(context, app)?;
+    let declarations = crate::switches::declarations(&dash.core, app).map_err(problem_pair)?;
+    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
+    let (switch_seen, switches) = crate::switches::read(&log).map_err(problem_pair)?;
+    let names = crate::switches::names(&declarations, &switches);
+    if skip > names.len() {
+        return Err((404, "There is nothing here".into()));
+    }
+    let asks = Asks { here, app, seen };
+    let can_change = whole_app(context, app, drip_server_core::Action::Share);
+    Ok(whole("Switches", Some(here), |out| {
+        put!(out; "<p><a href=\"/ext/dashboard/" (app) "\">" (app) "</a></p><h1>Switches</h1>\n");
+        if names.is_empty() {
+            out.html("<p>No release declares a switch.</p>");
+            return;
+        }
+        out.html("<p>All channels share these settings. Anyone can read the values. Outside the share or rule each release uses its own default.</p>\n");
+        for name in names.iter().skip(skip).take(MANY) {
+            switch_card(
+                out,
+                &asks,
+                &declarations,
+                &switches,
+                name,
+                switch_seen,
+                can_change,
+            );
+        }
+        if skip > 0 {
+            put!(out; "<a href=\"/ext/dashboard/" (app) "/switches/" (skip.saturating_sub(MANY)) "\">Previous switches</a> ");
+        }
+        if names.len() - skip > MANY {
+            put!(out; "<a href=\"/ext/dashboard/" (app) "/switches/" (skip + MANY) "\">More switches</a>");
+        }
+    }))
+}
+
+fn switch_hidden(out: &mut Page, name: &str, switch_seen: u64) {
+    put!(out; "<input type=\"hidden\" name=\"switch\" value=\"" (name) "\"><input type=\"hidden\" name=\"switch_seen\" value=\"" (switch_seen) "\">");
+}
+
+fn switch_value_field(out: &mut Page, default: &Constant, value: &Constant) {
+    out.html("<label>Value");
+    let choices: Vec<&str> = match default {
+        Constant::Bool(_) => vec!["on", "off"],
+        Constant::Choice { cases, .. } => cases.iter().map(String::as_str).collect(),
+        _ => vec![],
+    };
+    match value {
+        Constant::Text(s) => {
+            out.html("<textarea name=\"value\" rows=\"2\" maxlength=\"1024\">\n");
+            out.text(s);
+            out.html("</textarea>");
+        }
+        Constant::Int(_) | Constant::Num(_) => {
+            put!(out; "<input name=\"value\" value=\"" (crate::switches::shown(value)) "\" required>");
+        }
+        _ => {
+            out.html("<select name=\"value\">");
+            let selected = crate::switches::shown(value);
+            for case in choices {
+                if selected.trim_start_matches('.') == case {
+                    put!(out; "<option selected>" (case) "</option>");
+                } else {
+                    put!(out; "<option>" (case) "</option>");
+                }
+            }
+            out.html("</select>");
+        }
+    }
+    out.html("</label>\n");
+}
+
+fn switch_card(
+    out: &mut Page,
+    asks: &Asks,
+    declarations: &crate::switches::Declarations,
+    switches: &crate::switches::Switches,
+    name: &str,
+    switch_seen: u64,
+    can_change: bool,
+) {
+    let live = switches.values.get(name).and_then(|setting| setting.live.as_ref());
+    let status = crate::switches::status(switches, declarations, name);
+    let details = crate::switches::details(declarations, name);
+    out.html("<div class=\"card\"><h2>");
+    out.text(name);
+    out.html("</h2><p>");
+    out.text(&status);
+    out.html("</p>\n");
+    if let Some(value) = live {
+        bar(out, value.plan.shares.now);
+    }
+    out.html("<p class=\"lines soft\">");
+    out.text(&details);
+    out.html("</p>\n");
+    match declarations.latest(name) {
+        Err(_) if live.is_some() => {
+            out.html("<p class=\"bad\">You can still clear the old value.</p>")
+        }
+        Err(_) => {}
+        Ok(export) => {
+            let current = live.filter(|value| crate::switches::fits(&export.value, &value.value));
+            if can_change {
+                asks.form(out, "switch-set", |out| {
+                    switch_hidden(out, name, switch_seen);
+                    switch_value_field(
+                        out,
+                        &export.value,
+                        current.map_or(&export.value, |value| &value.value),
+                    );
+                    let shares = current.map_or_else(Shares::all, |value| value.plan.shares.clone());
+                    share_field(out, &shares.to_string());
+                    rule_field(
+                        out,
+                        &current
+                            .map(|value| value.plan.rule.to_string())
+                            .unwrap_or_default(),
+                    );
+                    at_field(out);
+                    steps_field(
+                        out,
+                        &current
+                            .and_then(|value| value.plan.hours)
+                            .map(|hours| hours.to_string())
+                            .unwrap_or_default(),
+                    );
+                    out.html("<button class=\"main\">Review change</button>");
+                });
+                if let Some(value) = current {
+                    if let Some(step) = value.plan.shares.then.first() {
+                        asks.form(out, "switch-next", |out| {
+                            switch_hidden(out, name, switch_seen);
+                            put!(out; "<button>Go on to " (step.share) "% now</button>");
+                        });
+                    }
+                    if value.plan.shares.now < 100 || !value.plan.rule.is_empty() {
+                        asks.form(out, "switch-all", |out| {
+                            switch_hidden(out, name, switch_seen);
+                            out.html("<button>Give it to all phones</button>");
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if let Some(setting) = switches.values.get(name)
+        && can_change
+    {
+        out.html("<div class=\"row\">");
+        if setting.waiting.is_some() {
+            asks.form(out, "switch-cancel", |out| {
+                switch_hidden(out, name, switch_seen);
+                out.html("<button>Take back the waiting change</button>");
+            });
+        }
+        asks.form(out, "switch-stop", |out| {
+            switch_hidden(out, name, switch_seen);
+            put!(out; "<button class=\"stop\">Stop " (name) "</button>");
+        });
+        out.html("</div>");
+    }
+    out.html("</div>\n");
 }
 
 fn show_cards(out: &mut Page, state: &State, cards: &[Card], now: u64) {
@@ -970,6 +1132,40 @@ enum Wanted {
         rule_seen: u64,
         reason: String,
     },
+    SwitchSet {
+        name: String,
+        switch_seen: u64,
+        value: Constant,
+        rollout: Rollout,
+    },
+    SwitchStop {
+        name: String,
+        switch_seen: u64,
+    },
+    SwitchCancel {
+        name: String,
+        switch_seen: u64,
+    },
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    let digit = |it: u8| char::from(it).to_digit(16);
+    text.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8))
+        .collect()
 }
 
 fn escape_value(text: &str) -> String {
@@ -1032,6 +1228,22 @@ impl Wanted {
                 guard.map_or(0, |guard| guard.from),
                 escape_value(reason)
             ),
+            Wanted::SwitchSet {
+                name,
+                switch_seen,
+                value,
+                rollout,
+            } => format!(
+                "switch-set {name} {switch_seen} {} {}",
+                hex(&crate::switches::wire(value)),
+                hex(rollout.encode().as_bytes())
+            ),
+            Wanted::SwitchStop { name, switch_seen } => {
+                format!("switch-stop {name} {switch_seen}")
+            }
+            Wanted::SwitchCancel { name, switch_seen } => {
+                format!("switch-cancel {name} {switch_seen}")
+            }
         }
     }
 
@@ -1125,6 +1337,49 @@ impl Wanted {
                     reason,
                 })
             }
+            "switch-set" => {
+                let mut parts = rest.split(' ');
+                let name = parts.next()?;
+                let switch_seen = parts.next()?.parse().ok()?;
+                let value_bytes = unhex(parts.next()?)?;
+                let mut rest_bytes = value_bytes.as_slice();
+                let value = crate::switches::read_value(&mut rest_bytes)?;
+                if !rest_bytes.is_empty() {
+                    return None;
+                }
+                let plan_bytes = unhex(parts.next()?)?;
+                let plan = String::from_utf8(plan_bytes).ok()?;
+                let rollout = Rollout::decode(&plan)?;
+                if parts.next().is_some() {
+                    return None;
+                }
+                Some(Wanted::SwitchSet {
+                    name: name.into(),
+                    switch_seen,
+                    value,
+                    rollout,
+                })
+            }
+            "switch-stop" => {
+                let (name, switch_seen) = rest.split_once(' ')?;
+                if switch_seen.contains(' ') {
+                    return None;
+                }
+                Some(Wanted::SwitchStop {
+                    name: name.into(),
+                    switch_seen: switch_seen.parse().ok()?,
+                })
+            }
+            "switch-cancel" => {
+                let (name, switch_seen) = rest.split_once(' ')?;
+                if switch_seen.contains(' ') {
+                    return None;
+                }
+                Some(Wanted::SwitchCancel {
+                    name: name.into(),
+                    switch_seen: switch_seen.parse().ok()?,
+                })
+            }
             _ => None,
         }
     }
@@ -1141,6 +1396,9 @@ impl Wanted {
             | Wanted::Preview { channel, .. }
             | Wanted::Expire { channel }
             | Wanted::Rule { channel, .. } => channel,
+            Wanted::SwitchSet { name, .. }
+            | Wanted::SwitchStop { name, .. }
+            | Wanted::SwitchCancel { name, .. } => name,
         }
     }
 }
@@ -1215,6 +1473,7 @@ fn field<'a>(form: &'a Form, name: &str) -> Result<&'a str, (u16, String)> {
 }
 
 fn wanted(
+    dash: &Dashboard,
     context: &Context<'_>,
     app: &str,
     state: &State,
@@ -1222,6 +1481,9 @@ fn wanted(
     form: &Form,
 ) -> Result<Wanted, (u16, String)> {
     let what = field(form, "what")?;
+    if what.starts_with("switch-") {
+        return wanted_switch(dash, context, app, what, form);
+    }
     if what == "rule" {
         let channel = field(form, "channel")?.to_string();
         if !state.channels.contains_key(&channel) {
@@ -1508,6 +1770,172 @@ fn wanted(
     Ok(item)
 }
 
+fn wanted_switch(
+    dash: &Dashboard,
+    context: &Context<'_>,
+    app: &str,
+    what: &str,
+    form: &Form,
+) -> Result<Wanted, (u16, String)> {
+    if !dash.has_switches {
+        return Err((404, "There is nothing here".into()));
+    }
+    if !whole_app(context, app, drip_server_core::Action::Share) {
+        return Err((403, "Permission denied".into()));
+    }
+    let name = field(form, "switch")?.to_string();
+    let switch_seen: u64 = field(form, "switch_seen")?
+        .parse()
+        .map_err(|_| (400, "This isn't a request that this server reads".into()))?;
+    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
+    let (current_seen, switches) = crate::switches::read(&log).map_err(problem_pair)?;
+    if current_seen != switch_seen {
+        return Err((409, "The switches have changed. Look again".into()));
+    }
+    let declarations = crate::switches::declarations(&dash.core, app).map_err(problem_pair)?;
+    use crate::switches::{Action, Edit};
+    let action = match what {
+        "switch-set" => {
+            let value = form
+                .get("value")
+                .ok_or((400, "This isn't a request that this server reads".to_string()))?
+                .replace("\r\n", "\n");
+            let share = field(form, "share")?;
+            let rule = form.get("rule").map(|it| it.trim());
+            let steps = form.get("steps").map(|it| it.trim());
+            let at = form
+                .get("at")
+                .map(|it| it.trim())
+                .filter(|it| !it.is_empty());
+            crate::switches::edit_action(
+                &declarations,
+                &switches,
+                &name,
+                Edit {
+                    value: Some(&value),
+                    share: Some(share),
+                    rule,
+                    steps,
+                    at,
+                },
+            )
+            .map_err(|why| (422, why))?
+        }
+        "switch-next" => {
+            let shares = &switches
+                .values
+                .get(&name)
+                .and_then(|setting| setting.live.as_ref())
+                .ok_or((422, format!("`{name}` has no plan to go on with")))?
+                .plan
+                .shares;
+            let (first, then) = shares
+                .then
+                .split_first()
+                .ok_or((422, format!("`{name}` has no plan to go on with")))?;
+            let next = Shares {
+                now: first.share,
+                then: then.to_vec(),
+            }
+            .to_string();
+            crate::switches::edit_action(
+                &declarations,
+                &switches,
+                &name,
+                Edit {
+                    share: Some(&next),
+                    ..Edit::default()
+                },
+            )
+            .map_err(|why| (422, why))?
+        }
+        "switch-all" => crate::switches::edit_action(
+            &declarations,
+            &switches,
+            &name,
+            Edit {
+                share: Some("100"),
+                rule: Some("all"),
+                steps: Some("any"),
+                ..Edit::default()
+            },
+        )
+        .map_err(|why| (422, why))?,
+        "switch-stop" => Action::Stop,
+        "switch-cancel" => Action::Cancel,
+        _ => return Err((400, "This isn't a request that this server reads".into())),
+    };
+    match action {
+        Action::Set(value, rollout) => Ok(Wanted::SwitchSet {
+            name,
+            switch_seen,
+            value,
+            rollout,
+        }),
+        Action::Stop => Ok(Wanted::SwitchStop { name, switch_seen }),
+        Action::Cancel => Ok(Wanted::SwitchCancel { name, switch_seen }),
+        _ => Err((400, "This isn't a request that this server reads".into())),
+    }
+}
+
+fn switch_action(
+    wanted: &Wanted,
+) -> Option<(String, u64, crate::switches::Action)> {
+    use crate::switches::Action;
+    match wanted {
+        Wanted::SwitchSet {
+            name,
+            switch_seen,
+            value,
+            rollout,
+        } => Some((
+            name.clone(),
+            *switch_seen,
+            Action::Set(value.clone(), rollout.clone()),
+        )),
+        Wanted::SwitchStop { name, switch_seen } => {
+            Some((name.clone(), *switch_seen, Action::Stop))
+        }
+        Wanted::SwitchCancel { name, switch_seen } => {
+            Some((name.clone(), *switch_seen, Action::Cancel))
+        }
+        _ => None,
+    }
+}
+
+fn switch_phones(action: &crate::switches::Action) -> (String, Option<u8>) {
+    use crate::switches::Action;
+    match action {
+        Action::Set(_, plan) => {
+            let who = words::audience(plan.shares.now, &plan.rule, None, true);
+            let start = if plan.at.is_some() {
+                "When it begins"
+            } else {
+                "At first"
+            };
+            (
+                format!(
+                    "{start}, {who} with a matching declaration use this value. Others use their own default."
+                ),
+                Some(plan.shares.now),
+            )
+        }
+        Action::Stop => (
+            "Every release returns to its own default after a good look. This also clears any plan and waiting change.".into(),
+            None,
+        ),
+        Action::Cancel => (
+            "Only the waiting change is removed. The current value and plan stay.".into(),
+            None,
+        ),
+        _ => (String::new(), None),
+    }
+}
+
+fn problem_pair(problem: crate::switches::Problem) -> (u16, String) {
+    (problem.status(), problem.message().to_string())
+}
+
 fn command(wanted: &Wanted) -> Result<Command, (u16, String)> {
     Ok(match wanted {
         Wanted::Create { .. } => Command::Create,
@@ -1524,7 +1952,12 @@ fn command(wanted: &Wanted) -> Result<Command, (u16, String)> {
         Wanted::Cancel { .. } => Command::Cancel,
         Wanted::Preview { ttl, .. } => Command::Preview(*ttl),
         Wanted::Expire { .. } => Command::Expire,
-        Wanted::Rule { .. } => return Err((400, "This is not a channel change".into())),
+        Wanted::Rule { .. }
+        | Wanted::SwitchSet { .. }
+        | Wanted::SwitchStop { .. }
+        | Wanted::SwitchCancel { .. } => {
+            return Err((400, "This is not a channel change".into()));
+        }
     })
 }
 
@@ -1627,7 +2060,11 @@ fn simulate(state: &State, wanted: &Wanted, now: u64) -> Option<Channel> {
             channel.expires_at = Some(now.saturating_add(*ttl));
             Some(channel)
         }
-        Wanted::Expire { .. } | Wanted::Rule { .. } => None,
+        Wanted::Expire { .. }
+        | Wanted::Rule { .. }
+        | Wanted::SwitchSet { .. }
+        | Wanted::SwitchStop { .. }
+        | Wanted::SwitchCancel { .. } => None,
     }
 }
 
@@ -2042,7 +2479,7 @@ fn before_inner(
     if current != seen {
         return Err((409, "The app has changed. Look again".into()));
     }
-    let wanted = wanted(&context, app, &state, now, form)?;
+    let wanted = wanted(dash, &context, app, &state, now, form)?;
     if let Wanted::Rule {
         channel,
         rule_seen,
@@ -2055,7 +2492,27 @@ fn before_inner(
             return Err((409, "The stopping rule has changed. Look again".into()));
         }
     }
-    let (preview, phones, share) = if let Wanted::Rule {
+    let is_switch = switch_action(&wanted).is_some();
+    let (preview, phones, share) = if let Some((name, switch_seen, action)) = switch_action(&wanted) {
+        let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
+        let (current_seen, switches) = crate::switches::read(&log).map_err(problem_pair)?;
+        if current_seen != switch_seen {
+            return Err((409, "The switches have changed. Look again".into()));
+        }
+        let declarations = crate::switches::declarations(&dash.core, app).map_err(problem_pair)?;
+        let mut after = switches.clone();
+        after
+            .apply(&declarations, &name, &action, now)
+            .map_err(|why| (422, why))?;
+        let preview = format!(
+            "Now `{name}` uses {}\nAfter this `{name}` uses {}\n{}",
+            crate::switches::status(&switches, &declarations, &name),
+            crate::switches::status(&after, &declarations, &name),
+            crate::switches::details(&declarations, &name),
+        );
+        let (phones, share) = switch_phones(&action);
+        (preview, phones, share)
+    } else if let Wanted::Rule {
         channel,
         guard,
         take_back,
@@ -2088,20 +2545,27 @@ fn before_inner(
     } else {
         preview_of(&state, now, &wanted)
     };
+    let back = if is_switch { "/switches" } else { "" };
     let text = whole("Do it?", Some(here), |out| {
         put!(out; "<h1>" (app) ": do it?</h1>\n<div class=\"card\">\n");
-        let mut open = false;
-        for line in preview.lines() {
-            match (line.starts_with(' '), open) {
-                (true, _) => out.html("\n"),
-                (false, true) => out.html("</p>\n<p class=\"lines\">"),
-                (false, false) => out.html("<p class=\"lines\">"),
+        if is_switch {
+            out.html("<pre>");
+            out.text(&preview);
+            out.html("</pre>\n");
+        } else {
+            let mut open = false;
+            for line in preview.lines() {
+                match (line.starts_with(' '), open) {
+                    (true, _) => out.html("\n"),
+                    (false, true) => out.html("</p>\n<p class=\"lines\">"),
+                    (false, false) => out.html("<p class=\"lines\">"),
+                }
+                open = true;
+                out.said(line);
             }
-            open = true;
-            out.said(line);
-        }
-        if open {
-            out.html("</p>\n");
+            if open {
+                out.html("</p>\n");
+            }
         }
         out.html("<p><strong>");
         out.said(&phones);
@@ -2112,7 +2576,7 @@ fn before_inner(
         put!(out; "<form class=\"ask\" method=\"post\" action=\"/ext/dashboard/" (app) "/do\">\n\
             <input type=\"hidden\" name=\"token\" value=\"" (here.token()) "\"><input type=\"hidden\" name=\"seen\" value=\"" (current) "\">\
             <input type=\"hidden\" name=\"change\" value=\"" (&wanted.encode()) "\">\n\
-            <button class=\"main\">Yes, do it</button> <a href=\"/ext/dashboard/" (app) "\">No, go back</a>\n</form>\n</div>\n");
+            <button class=\"main\">Yes, do it</button> <a href=\"/ext/dashboard/" (app) (back) "\">No, go back</a>\n</form>\n</div>\n");
     });
     Ok(page(200, text))
 }
@@ -2152,6 +2616,19 @@ fn change_inner(
     let context = core
         .context(&actor.name, &apps, &channels, &actor.actions)
         .map_err(trouble_pair)?;
+    if let Some((name, switch_seen, action)) = switch_action(&wanted) {
+        return change_switch(
+            dash,
+            here,
+            actor,
+            app,
+            seen,
+            &context,
+            &name,
+            switch_seen,
+            &action,
+        );
+    }
     if let Wanted::Rule {
         channel,
         guard,
@@ -2286,7 +2763,10 @@ fn expected_kind(wanted: &Wanted) -> Option<ChangeKind> {
         Wanted::Cancel { .. } => ChangeKind::Cancelled,
         Wanted::Preview { .. } => ChangeKind::Previewed,
         Wanted::Expire { .. } => ChangeKind::Expired,
-        Wanted::Rule { .. } => return None,
+        Wanted::Rule { .. }
+        | Wanted::SwitchSet { .. }
+        | Wanted::SwitchStop { .. }
+        | Wanted::SwitchCancel { .. } => return None,
     })
 }
 
@@ -2352,7 +2832,153 @@ fn done_line(wanted: &Wanted, before: &State) -> String {
         }
         Wanted::Expire { channel } => format!("ended preview `{channel}`"),
         Wanted::Rule { channel, .. } => format!("changed the stopping rule of `{channel}`"),
+        Wanted::SwitchSet {
+            name,
+            value,
+            rollout,
+            ..
+        } => format!(
+            "set switch `{name}` to {} ({})",
+            crate::switches::shown(value),
+            rollout.encode()
+        ),
+        Wanted::SwitchStop { name, .. } => format!("stopped switch `{name}`"),
+        Wanted::SwitchCancel { name, .. } => {
+            format!("took back the waiting change to switch `{name}`")
+        }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn change_switch(
+    dash: &Dashboard,
+    here: &Here,
+    actor: &Actor,
+    app: &str,
+    seen: u64,
+    context: &Context<'_>,
+    name: &str,
+    switch_seen: u64,
+    action: &crate::switches::Action,
+) -> Result<Response, (u16, String)> {
+    if !dash.has_switches {
+        return Err((404, "There is nothing here".into()));
+    }
+    if !whole_app(context, app, drip_server_core::Action::Share) {
+        return Err((403, "Permission denied".into()));
+    }
+    let (current, now, _) = state_of(context, app)?;
+    if current != seen {
+        return Err((409, "The app has changed. Look again".into()));
+    }
+    let declarations = if matches!(action, crate::switches::Action::Set(..)) {
+        crate::switches::declarations(&dash.core, app).map_err(problem_pair)?
+    } else {
+        crate::switches::Declarations::default()
+    };
+    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
+    let (current_seen, _) = crate::switches::read(&log).map_err(problem_pair)?;
+    let reason = "changed from the dashboard";
+    let line = match action {
+        crate::switches::Action::Set(value, rollout) => format!(
+            "set switch `{name}` to {} ({})",
+            crate::switches::shown(value),
+            rollout.encode()
+        ),
+        crate::switches::Action::Stop => format!("stopped switch `{name}`"),
+        crate::switches::Action::Cancel => {
+            format!("took back the waiting change to switch `{name}`")
+        }
+        _ => return Err((400, "This isn't a request that this server reads".into())),
+    };
+    if current_seen == switch_seen {
+        match crate::switches::change(
+            &log,
+            &declarations,
+            name,
+            switch_seen,
+            action.clone(),
+            &actor.name,
+            reason,
+            now,
+        ) {
+            Ok(_) => {
+                if let Err(why) = dash.core.notify(app) {
+                    eprintln!("dashboard, {app}: can't tell watches about the switch: {why}");
+                }
+                return Ok(done_switch_page(here, app, &line));
+            }
+            Err(crate::switches::Problem::Stale(_)) => {}
+            Err(problem) => return Err(problem_pair(problem)),
+        }
+    }
+    let latest = log.latest().map_err(|why| trouble_pair(io_trouble(why)))?;
+    let Some(latest) = latest else {
+        return Err((409, "The switches have changed. Look again".into()));
+    };
+    if latest.seen == switch_seen + 1
+        && latest.who == actor.name
+        && latest.reason == reason
+        && switch_change_matches(&log, switch_seen, name, action, &declarations, &latest)
+    {
+        return Ok(done_switch_page(here, app, &line));
+    }
+    Err((409, "The switches have changed. Look again".into()))
+}
+
+fn switch_change_matches(
+    log: &crate::Values,
+    switch_seen: u64,
+    name: &str,
+    action: &crate::switches::Action,
+    declarations: &crate::switches::Declarations,
+    latest: &crate::Value,
+) -> bool {
+    let mut expected = if switch_seen == 0 {
+        crate::switches::Switches::default()
+    } else {
+        let Some(entry) = log.read(switch_seen).ok().flatten() else {
+            return false;
+        };
+        let Ok(found) = crate::switches::Switches::decode(&entry.text) else {
+            return false;
+        };
+        found
+    };
+    let Ok(after) = crate::switches::Switches::decode(&latest.text) else {
+        return false;
+    };
+    let now = match action {
+        crate::switches::Action::Set(_, plan) => {
+            let Some(setting) = after.values.get(name) else {
+                return false;
+            };
+            let chosen = if plan.at.is_some() {
+                setting.waiting.as_ref()
+            } else {
+                setting.live.as_ref()
+            };
+            let Some(chosen) = chosen else {
+                return false;
+            };
+            chosen.since
+        }
+        _ => 0,
+    };
+    expected.apply(declarations, name, action, now).is_ok() && expected.encode() == latest.text
+}
+
+fn done_switch_page(here: &Here, app: &str, what: &str) -> Response {
+    let text = whole("Done", Some(here), |out| {
+        out.html("<h1>Done</h1>\n<div class=\"card\">\n<p><bdi>");
+        out.text(&here.name);
+        out.html("</bdi> ");
+        out.said(what);
+        out.html("</p>\n");
+        put!(out; "<p><a href=\"/ext/dashboard/" (app) "/switches\">Back to switches</a></p>\n");
+        put!(out; "<p><a href=\"/ext/dashboard/" (app) "\">Back to " (app) "</a></p>\n</div>\n");
+    });
+    page(200, text)
 }
 
 fn done_page(here: &Here, app: &str, what: &str) -> Response {

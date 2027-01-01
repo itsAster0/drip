@@ -21,7 +21,10 @@ mod json;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use data::{Action, Switches, kind, shown};
+pub(crate) use data::{
+    Action, Switches, details, fits, kind, names, read_value, shown, status, wire,
+};
+pub(crate) use edit::{Edit, declarations, edit_action};
 pub use decl::Declarations;
 
 /// The slot name of the one value of an app.
@@ -58,6 +61,11 @@ impl Problem {
 #[cfg(test)]
 pub(crate) fn log(setup: &Setup, app: &str) -> Result<Values, String> {
     setup.own("switches")?.values(app, SLOT)
+}
+
+/// The stored overrides of one app under a part's private folder.
+pub(crate) fn values(own: &Own, app: &str) -> Result<Values, String> {
+    own.values(app, SLOT)
 }
 
 pub(crate) fn read(log: &Values) -> Result<(u64, Switches), Problem> {
@@ -251,6 +259,7 @@ fn plain(status: u16, body: &str) -> Response {
 
 /// Adds switch routes and the clock job to a server.
 pub fn switches(builder: Builder, setup: &Setup) -> Result<Builder, String> {
+    setup.mark("switches");
     let part = Arc::new(Part::new(setup)?);
     let route = part.clone();
     let builder = builder.route("/ext/switches", move |request, caller| {
