@@ -2227,6 +2227,39 @@ fn a_shared_part_flies_from_the_page_that_is_left() {
     }
 }
 
+/// `gap` makes every page smaller on both sides, also without `peek`; with `peek` it keeps the room for neighbours.
+#[test]
+fn a_pager_gap_makes_each_page_smaller_on_both_sides() {
+    let source = MOVES.replace(
+        "at, new => { at = new })",
+        "at, new => { at = new }, gap: 12)",
+    );
+    let phone = Phone::new(&source);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 388.0, 776.0], 0)));
+    let place = |phone: &Phone, what: &str| {
+        phone
+            .window
+            .parts()
+            .into_iter()
+            .rev()
+            .find(|it| it.text.as_ref().is_some_and(|it| it.1 == what))
+            .unwrap()
+            .place
+    };
+    let page = place(&phone, "Page 10");
+    assert_eq!((page[0], page[2]), (12, 376));
+    let source = MOVES.replace(
+        "at, new => { at = new })",
+        "at, new => { at = new }, peek: 24, gap: 12)",
+    );
+    let phone = Phone::new(&source);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 340.0, 680.0], 0)));
+    let page = place(&phone, "Page 10");
+    assert_eq!((page[0], page[2]), (36, 328));
+}
+
 #[test]
 fn pages_that_peek_have_one_more_beside_them() {
     let source = TURNED.replace(", height: 300)", ", height: 300, peek: 24, gap: 12)");

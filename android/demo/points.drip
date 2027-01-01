@@ -2,6 +2,8 @@
 
 state page = "home"
 state shown = false
+state plain = 0
+state peeked = 0
 
 fn close() { shown = false }
 
@@ -15,10 +17,22 @@ screen Distance() {
   }
 }
 
+screen Pages() {
+  column(width: .fill, height: .fill, gap: 16) {
+    pager(["Plain 0", "Plain 1", "Plain 2"], plain, new => { plain = new }, gap: 12, height: 120) { name => text(name) }
+    pager(["Peek 0", "Peek 1", "Peek 2"], peeked, new => { peeked = new }, peek: 24, gap: 12, height: 120) { name => text(name) }
+    button("To home") { page = "home" }
+  }
+}
+
 screen Home() {
   column(pad: 16, gap: 12) {
     if page == "distance" { Distance() }
-    if page == "home" { button("Distance") { page = "distance" } }
+    if page == "pages" { Pages() }
+    if page == "home" {
+      button("Distance") { page = "distance" }
+      button("Pages") { page = "pages" }
+    }
   }
 }
 

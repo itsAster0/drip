@@ -3039,7 +3039,8 @@ fn stays_rows<T>(items: [T], stays: (T) -> bool) -> [num] {
 }
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
-/// `peek` shows that much of each neighbour beyond the `gap` between pages. Tap its edge to turn to it. With a `height`, only the pages
+/// `gap` makes each page that much smaller on both sides and stands between pages while turning, also without `peek`.
+/// `peek` shows that much of each neighbour beyond the gap. Tap its edge to turn to it. With a `height`, only the pages
 /// near the one that is seen are made. Without one, all are, because the tallest says how tall it is.
 pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, tick: bool = false, settle: Transition? = nil, scroll: Scrolled? = nil, body: (T) -> view) {
   let edge = if items.len > 1 { max(peek, 0) + max(gap, 0) } else { 0 }

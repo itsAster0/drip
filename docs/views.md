@@ -953,9 +953,10 @@ pub behavior Sheet(closed: () -> nil) {
   - The pager fills that height. A shorter page stands in the middle of it, as it does beside a taller one, so give the page `height: .fill` to begin at the top.
   - A jump over more than 7 pages begins 7 pages before its goal, so it never makes a hundred on the way.
   - The rule is about views: the block of the pager still runs for each item, so let it call a view (`day => Day(day)`) and work things out in there.
-- `peek` shows that much of each neighbour beyond the `gap` between pages. Both default to zero. Centre even the first and last
-  so the card stays the same size and in the same place. A lone page gets the whole width. Tap a visible edge to turn
-  the page safely, without pressing anything on it. A screen reader visits one page at a time.
+- `gap` makes each page that much smaller on both sides, also without `peek`, and stands between pages while turning. `peek` shows
+  that much of each neighbour beyond the gap. Both default to zero. Centre even the first and last so the card stays the same size
+  and in the same place. A lone page gets the whole width. Tap a visible edge to turn the page safely, without pressing anything on
+  it. A screen reader visits one page at a time.
 - **A finger pulls a `sheet` down and away**, which calls its `close`. A list in it goes first. When `close` doesn't close it, it comes back.
 
 - **A drag has a number like `scrolled()`.** What follows it takes the closest part around it that hears this drag, or itself. So one behaviour on ten cards

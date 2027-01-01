@@ -33,4 +33,32 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("closed") { widget("Inside")?.isShown != true }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+    "points: 30 a pager gap insets pages without peek and keeps peek" to {
+        press("Pages")
+        until("Plain 0") { widget("Plain 0")?.isShown == true }
+        settle()
+        main {
+            val scale = unit()
+            val width = renderer.view.width
+            val plain = widget("Plain 0") ?: throw Wrong("no Plain 0")
+            val peek = widget("Peek 0") ?: throw Wrong("no Peek 0")
+            val plainAt = IntArray(2).also(plain::getLocationInWindow)
+            val peekAt = IntArray(2).also(peek::getLocationInWindow)
+            val inset = kotlin.math.round(12 * scale).toInt()
+            val peekInset = kotlin.math.round(36 * scale).toInt()
+            check(kotlin.math.abs(plain.width - (width - 2 * inset)) <= 2) {
+                "gap without peek: page width ${plain.width}, window $width, inset $inset"
+            }
+            check(kotlin.math.abs(plainAt[0] - inset) <= 2) {
+                "gap without peek: page starts at ${plainAt[0]}, expected $inset"
+            }
+            check(kotlin.math.abs(peek.width - (width - 2 * peekInset)) <= 2) {
+                "gap with peek: page width ${peek.width}, window $width, inset $peekInset"
+            }
+            check(kotlin.math.abs(peekAt[0] - peekInset) <= 2) {
+                "gap with peek: page starts at ${peekAt[0]}, expected $peekInset"
+            }
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
 )
