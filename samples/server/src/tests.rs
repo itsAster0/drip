@@ -657,6 +657,180 @@ fn the_preview_page_is_plain_strict_and_forgets_ended_previews() {
     running.stop();
 }
 
+#[test]
+fn the_report_shows_release_channel_and_day_but_only_what_the_login_may_see() {
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("report");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let _ = publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip.clone(),
+        None,
+        drip_server_core::Delivery::Default,
+    );
+    test_owner(&core)
+        .change(
+            app,
+            test_seen(&core, app),
+            "beta",
+            drip_server_core::Command::Create,
+            "test",
+        )
+        .unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    // The counts part only needs the public interface and Setup.
+    let running = setup
+        .build(&[logins, counts])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let day = &drip_release::when(1_800_000_000)[..10];
+    let main = format!(
+        "drip counts 1\nmsg 0000000000000001\napp {app}\nrelease 1\nchannel main\nday {day}\nid {:032x}\nid_source random\nstarts 4\nbad 1\nbug_starts 1\ncrashes 0\ncut 1\nmem_warn 1\nmem_lower 2\nmem_peak 32 2\nbug 1 Memory 3:7 0:2\n",
+        1
+    );
+    let beta = format!(
+        "drip counts 1\nmsg 0000000000000002\napp {app}\nrelease 1\nchannel beta\nday {day}\nid {:032x}\nid_source random\nstarts 9\nbad 0\nbug_starts 0\ncrashes 0\n",
+        2
+    );
+    for body in [&main, &beta] {
+        let answer = api(
+            address,
+            "POST",
+            &format!("/ext/counts/{app}"),
+            "",
+            "text/plain",
+            body,
+        );
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    }
+    let all = crate::logins::make_login(&home, "all", &["--app", app, "--may", "state"]).unwrap();
+    let one = crate::logins::make_login(
+        &home,
+        "one",
+        &["--app", app, "--channel", "main", "--may", "state"],
+    )
+    .unwrap();
+    assert!(
+        api(address, "GET", &format!("/ext/counts/{app}"), "", "", "").starts_with("HTTP/1.1 401 ")
+    );
+    let whole = api(
+        address,
+        "GET",
+        &format!("/ext/counts/{app}"),
+        &all,
+        "",
+        "",
+    );
+    assert!(whole.starts_with("HTTP/1.1 200 "), "{whole}");
+    assert!(whole.contains("\"channel\":\"main\""), "{whole}");
+    assert!(whole.contains("\"channel\":\"beta\""), "{whole}");
+    assert!(whole.contains("\"starts\":4"), "{whole}");
+    assert!(whole.contains("\"bad_starts\":1"), "{whole}");
+    assert!(whole.contains("\"Memory 3:7 0:2\""), "{whole}");
+    let limited = api(
+        address,
+        "GET",
+        &format!("/ext/counts/{app}"),
+        &one,
+        "",
+        "",
+    );
+    assert!(limited.starts_with("HTTP/1.1 200 "), "{limited}");
+    assert!(limited.contains("\"channel\":\"main\""), "{limited}");
+    assert!(!limited.contains("beta"), "{limited}");
+    assert!(limited.contains("\"starts\":4"), "{limited}");
+    assert!(!limited.contains("\"starts\":13"), "{limited}");
+    assert!(!limited.contains("\"starts\":9"), "{limited}");
+    assert!(limited.contains("\"phones\":1"), "{limited}");
+    assert!(limited.contains("\"phones_by_day\":[{"), "{limited}");
+    // A login without State, or for another app, is refused.
+    let other = crate::logins::make_login(
+        &home,
+        "other",
+        &["--app", app, "--channel", "main", "--may", "stop"],
+    )
+    .unwrap();
+    assert!(
+        api(
+            address,
+            "GET",
+            &format!("/ext/counts/{app}"),
+            &other,
+            "",
+            ""
+        )
+        .starts_with("HTTP/1.1 403 ")
+    );
+    let elsewhere = crate::logins::make_login(
+        &home,
+        "elsewhere",
+        &["--app", "in.other", "--may", "state"],
+    )
+    .unwrap();
+    assert!(
+        api(
+            address,
+            "GET",
+            &format!("/ext/counts/{app}"),
+            &elsewhere,
+            "",
+            ""
+        )
+        .starts_with("HTTP/1.1 403 ")
+    );
+    // Unknown apps are 404 for a login that may see every app, and the route
+    // accepts no larger body than 4 KiB.
+    let everywhere = crate::logins::make_login(&home, "everywhere", &["--may", "state"]).unwrap();
+    let unknown = api(
+        address,
+        "GET",
+        "/ext/counts/in.unknown",
+        &everywhere,
+        "",
+        "",
+    );
+    assert!(unknown.starts_with("HTTP/1.1 404 "), "{unknown}");
+    let big = api(
+        address,
+        "POST",
+        &format!("/ext/counts/{app}"),
+        "",
+        "text/plain",
+        &"x".repeat(4097),
+    );
+    assert!(big.starts_with("HTTP/1.1 413 "), "{big}");
+    running.stop();
+}
+
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [
     drip_server_core::Action::State,
     drip_server_core::Action::Events,

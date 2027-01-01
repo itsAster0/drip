@@ -465,6 +465,15 @@ fn the_rule_in_the_phone_file_matches_the_shared_examples() {
     let context = owner(&core);
     register(&context);
     send(&context, 1, Delivery::Default);
+    assert!(context.may(APP, MAIN, Action::State));
+    assert!(context.may(APP, MAIN, Action::Events));
+    let only_main = core
+        .context("Ben", &[APP], &[MAIN], &[Action::State, Action::Stop])
+        .unwrap();
+    assert!(only_main.may(APP, MAIN, Action::State));
+    assert!(only_main.may_app(APP, Action::Stop));
+    assert!(!only_main.may(APP, "beta", Action::State));
+    assert!(!only_main.may_app("in.other", Action::State));
     send(&context, 2, Delivery::Default);
     let mut seen = send(&context, 3, Delivery::With(rollout())).seen;
     let short = can(&developer("Ann").key).short_name();

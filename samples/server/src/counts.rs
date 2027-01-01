@@ -1,5 +1,6 @@
 //! Counts sent by phones: taking them, keeping them in daily parts and snapshots, and handing them on.
 mod disk;
+mod report;
 mod sketch;
 #[cfg(test)]
 mod tests;
@@ -651,8 +652,8 @@ fn counts_with_handler(
     let maintain = counts.clone();
     let job = setup.job("the counts", &[Action::State]);
     let builder = builder
-        .route("/ext/counts", move |request, _caller| {
-            take_route(&route, &core, request)
+        .route("/ext/counts", move |request, caller| {
+            take_route(&route, &core, request, caller)
         })
         .every(
             Duration::from_secs(FLUSH_EVERY),
@@ -692,7 +693,12 @@ fn response(status: u16, body: impl Into<Vec<u8>>) -> Response {
     Response::new(status, "text/plain; charset=utf-8", body)
 }
 
-fn take_route(counts: &Arc<Counts>, core: &Arc<Core>, request: drip_server_core::Request) -> Result<Response, drip_server_core::Failed> {
+fn take_route(
+    counts: &Arc<Counts>,
+    core: &Arc<Core>,
+    request: drip_server_core::Request,
+    caller: Option<&Context<'_>>,
+) -> Result<Response, drip_server_core::Failed> {
     let path = request.path.as_slice();
     if path.len() != 3 {
         return Ok(response(404, "There is nothing here\n"));
@@ -701,8 +707,10 @@ fn take_route(counts: &Arc<Counts>, core: &Arc<Core>, request: drip_server_core:
     if !is_app(app) {
         return Ok(response(404, "There is nothing here\n"));
     }
-    if request.method != "POST" {
-        return Ok(response(405, "Method not allowed\n"));
+    match request.method.as_str() {
+        "POST" => {}
+        "GET" | "HEAD" => return report_route(counts, core, app, caller),
+        _ => return Ok(response(405, "Method not allowed\n")),
     }
     if request.body.len() > MESSAGE_LIMIT {
         return Ok(response(413, "It's too large\n"));
@@ -738,6 +746,41 @@ fn take_route(counts: &Arc<Counts>, core: &Arc<Core>, request: drip_server_core:
             },
         )),
     }
+}
+
+fn report_route(
+    counts: &Arc<Counts>,
+    core: &Arc<Core>,
+    app: &str,
+    caller: Option<&Context<'_>>,
+) -> Result<Response, drip_server_core::Failed> {
+    let Some(caller) = caller else {
+        return Ok(response(401, "This needs a login with State for the app\n"));
+    };
+    if !caller.may_app(app, Action::State) {
+        return Ok(response(403, "Permission denied\n"));
+    }
+    let reader = match core.context("the counts", &["*"], &["*"], &[Action::State]) {
+        Ok(reader) => reader,
+        Err(_) => return Ok(response(503, "Too many are here. Try again in a minute\n")),
+    };
+    let now = match reader.state(Query::App(app)) {
+        Ok(View::App { now, .. }) => now,
+        Ok(_) => return Ok(response(500, "The server can't read its files\n")),
+        Err(drip_server_core::Trouble::Missing(_)) => {
+            return Ok(response(404, "There is nothing here\n"));
+        }
+        Err(_) => return Ok(response(500, "The server can't read its files\n")),
+    };
+    let report = match counts.report(app, now, oldest(now)) {
+        Ok(report) => report,
+        Err(error) if error.kind() == ErrorKind::WouldBlock => {
+            return Ok(response(503, "The counts are being saved. Try again soon\n"));
+        }
+        Err(_) => return Ok(response(500, "The server can't read its files\n")),
+    };
+    let body = report.json(app, |channel| caller.may(app, channel, Action::State));
+    Ok(Response::new(200, "application/json", body))
 }
 
 fn bad_request() -> &'static str {

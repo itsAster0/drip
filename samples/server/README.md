@@ -31,6 +31,20 @@ serve(&[logins, previews, plans])
   The core ends preview channels and answers `410 Gone` for their lists.
 - `plans` runs a clock job that advances due waits, starts and steps of plans,
   within the plan's hours.
+- `counts` takes `POST /ext/counts/<app>` without a login (up to 4 KiB), keeps
+  the daily counts in `own/counts` (flushed every five minutes, joined hourly)
+  and gives `GET /ext/counts/<app>` as JSON to a login with `State` for the
+  app. A login limited to a channel sees only that channel. For example:
+
+  ```text
+  curl -H "Authorization: Bearer ann:secret" http://127.0.0.1:8087/ext/counts/in.example
+  ```
+
+  The JSON has `counts` rows with `day`, `release`, `channel`, `starts`,
+  `bad_starts`, `bug_starts`, `crashes`, `late_crashes`, `cut`, `undone`,
+  `bugs` (each `place` and `starts`), `memory` (`warnings`, `stops`,
+  `lowered`, `peaks`) and `phones`, plus `phones_by_day` rows with `day`,
+  `release` and `phones`. Damaged days are listed in `damaged_days`.
 
 ## Leave one out, or add one
 

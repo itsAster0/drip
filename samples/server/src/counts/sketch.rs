@@ -1,7 +1,7 @@
 //! Exact for small sets, then HyperLogLog with 12 index bits.
 //! Union is idempotent, so daily sketches also answer monthly questions.
 #[derive(Clone)]
-pub(super) enum Sketch {
+pub(crate) enum Sketch {
     Exact(Vec<u64>),
     Large(Box<[u8; 4096]>),
 }
