@@ -18,6 +18,7 @@ fn main() {
 | `settings counts` | Sets phone id mode (`.Off`, `.Month`, `.Always`), whether to wait for `allow(true)`, and send timing (`interval`, `retry`, `backoff`, `timeout`) |
 | `Counts.allow(yes: bool)` | Persists user consent. `false` stops recording, deletes the id and clears queued counts |
 | `Counts.allowed() -> bool` | Whether sending is allowed (`true` when `ask` is `false` unless turned off; `false` until `allow(true)` when `ask` is `true`) |
+| `Counts.set_id(id: text?)` | Uses an id of the app's own of 1 to 64 characters without control characters instead of the phone's random one; `nil` goes back to the random one. Waits for `allow`, and `allow(false)` deletes it |
 | `CountsServer.to(url: text)` | Optional host-checked effect (`pub effect CountsServer(host: text)`) to send to another `https://` server than the release server; checked against `needs CountsServer("..")` by the build and engine |
 
 A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer these in headless `drip test` with no phone and no network.
@@ -69,7 +70,7 @@ undone 8
 | `msg` | 16 random hex chars per frozen batch, for retry deduplication (not a phone id) |
 | `app`, `build`, `release`, `channel` | App id, 16-hex build short name (omitted if none), release number (`0` without updates), active channel (omitted if none) |
 | `day` | UTC `YYYY-MM-DD` when the counts were collected |
-| `id`, `id_source` | 32 hex chars (128 bits) and `keystore` or `random`; **both omitted when `phones` is `.Off`** |
+| `id`, `id_source` | 32 hex chars (128 bits) and `keystore` or `random`; with `Counts.set_id` the app's text and `own`. **Both omitted when `phones` is `.Off`** |
 | `starts`, `bad`, `bug_starts`, `crashes`, `late_crashes`, `cut` | Non-negative counts since last send (`bug_starts <= bad`, `crashes <= bad`, `bad <= starts`, `starts + late_crashes <= 50`; `late_crashes` and `cut` are omitted when 0; `cut` is never in `bad`) |
 | `bug <count> <place>` | Up to 16 lines; `<place>` matches `[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}`, max 256 bytes, readable by `drip bug` |
 | `undone <number>` | Up to 16 lines; release numbers tried and undone on this phone since last sent |
@@ -91,6 +92,7 @@ undone 8
   bucket's `day`** (not the send date) or `always`.
 - **Fallback:** the phone remembers its id source beside `salt`. If Keystore fails on a phone that never had a Keystore key, `id = HMAC(salt, app + "\n" + period)[0..16]` (`id_source random`). If Keystore fails later on a `keystore` phone, that batch is sent without an id (never switched to `random`). The server keeps only the counts of each source.
 - **Deletion:** `Counts.allow(false)` writes an empty `denied` marker before clearing files (so opt-out survives even a full disk), and both `allow(false)` and `phones: .Off` delete the Keystore key, `id_source` and `salt` immediately. Neither is ever backed up.
+- **An id of the app's own:** `Counts.set_id(id: text?)` sends 1 to 64 characters without control characters instead of the phone's id, with `id_source own`. `nil` goes back to the random one. It waits for `allow` like everything else, `allow(false)` deletes it, it's in no backup, log or trace, and is never mixed with the random one. The id isn't proven: anybody can send one. It's for showing, never for access. A developer who uses it has to ask people first where the law says so.
 
 ## On the server (Part B)
 
@@ -99,6 +101,10 @@ Release 0 means a known app without updates. A different server learns of a rele
 A day more than seven days behind or one ahead becomes today in UTC. Repeating one of the last 65,536
 message numbers for this app on this server does nothing. The ring is shared across apps.
 A batch over 50 starts or 16 bug occurrences gets HTTP 400 so the phone can drop it and move on.
+With `id_source own` the server keeps totals only, and the id is written nowhere. If the server was built
+with `counts_with(|message| ..)` beside plain `counts`, it hands each counted message with an id of its own
+to that function after the answer: the app, id, release, channel, day and numbers. The function can neither
+hold up nor break the taking, and without it only totals are kept.
 
 Per day, release, build and channel it adds the counters, id sources and five peak bands.
 An undo counts against the release that failed. It keeps up to 64 bug places per group, dropping the

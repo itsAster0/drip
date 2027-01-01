@@ -265,6 +265,68 @@ fn keep_only_retained_days() {
 }
 
 #[test]
+fn an_own_id_is_kept_only_for_the_handler_and_never_in_the_day() {
+    let day = date("2026-12-26").unwrap();
+    let body = BODY
+        .replace(
+            "id 8f3a1c09e4b27d65a1c3e5f7092b4d68",
+            "id shop-42",
+        )
+        .replace("id_source keystore", "id_source own");
+    let msg = Incoming::parse("in.example", body.as_bytes(), day).unwrap();
+    assert_eq!(msg.own_id.as_deref(), Some("shop-42"));
+    assert!(!msg.phone);
+    let mut live = Live::default();
+    let message = live.take("in.example", msg).unwrap().unwrap();
+    assert_eq!(message.app, "in.example");
+    assert_eq!(message.id, "shop-42");
+    assert_eq!(message.release, 1);
+    assert_eq!(message.channel, "main");
+    assert_eq!(message.day, "2026-12-26");
+    assert_eq!(message.starts, 4);
+    assert_eq!(message.bad, 1);
+    assert_eq!(message.bug_starts, 1);
+    assert_eq!(message.cut, 1);
+    assert_eq!(message.mem_warn, 1);
+    assert_eq!(message.mem_lower, 2);
+    assert_eq!(message.mem_peak_32, 2);
+    assert_eq!(message.mem_peak_more, 1);
+    assert_eq!(message.bugs[&"Memory 3:7 0:2".to_string()], 1);
+    assert_eq!(message.undone, [2]);
+    let data = live.days.pop_first().unwrap().1;
+    assert!(data.people.is_empty(), "own ids make no phone sketch");
+    assert!(data.bad_people.is_empty(), "own ids make no bad phone sketch");
+    assert_eq!(
+        data.rows.values().next().unwrap().n[STARTS],
+        4
+    );
+    let bytes = disk::encode(&data, &BTreeSet::new());
+    assert!(!bytes.windows(b"shop-42".len()).any(|w| w == b"shop-42"));
+    // Unicode is allowed, up to 64 characters, without control characters.
+    let good = BODY
+        .replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", "id caf\u{e9}-42")
+        .replace("id_source keystore", "id_source own");
+    assert!(Incoming::parse("in.example", good.as_bytes(), day).is_some());
+    for bad in [
+        BODY.replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", "id ")
+            .replace("id_source keystore", "id_source own"),
+        BODY.replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", &format!("id {}", "a".repeat(65)))
+            .replace("id_source keystore", "id_source own"),
+        BODY.replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", "id a\tb")
+            .replace("id_source keystore", "id_source own"),
+    ] {
+        assert!(Incoming::parse("in.example", bad.as_bytes(), day).is_none());
+    }
+    // One own id has the same daily limits as any other id.
+    let mut live = Live::default();
+    for i in 0..13 {
+        let body = body.replace("9c4e1a2b3d5f7081", &format!("{i:016x}"));
+        let msg = Incoming::parse("in.example", body.as_bytes(), day).unwrap();
+        assert_eq!(live.take("in.example", msg).map(|_| ()), if i == 12 { Err(429) } else { Ok(()) });
+    }
+}
+
+#[test]
 fn flush_writes_parts_and_drop_writes_the_last_days() {
     let temp = Temp::new("flush");
     let store = own(&temp);

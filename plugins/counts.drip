@@ -38,6 +38,9 @@ pub effect Counts {
   allow(yes: bool)
   /// Whether counts are currently allowed.
   allowed(ask: bool = settings.ask) -> bool
+  /// Uses an id of the app's own of 1 to 64 characters without control characters instead of
+  /// the phone's random one. `nil` goes back to the random one. It waits for `allow`.
+  set_id(id: text?)
 }
 
 /// Sends counts to another server than the app's release server, checked against `needs CountsServer("..")`.
@@ -49,6 +52,7 @@ on App.active { Counts.begin(settings.phones, settings.ask) }
 
 state consent: bool? = nil
 state custom_server = ""
+state own_id: text? = nil
 
 test answer Counts {
   begin(
@@ -61,6 +65,7 @@ test answer Counts {
   ) { }
   allow(yes: bool) { consent = yes }
   allowed(ask: bool) -> bool { consent ?? !ask }
+  set_id(id: text?) { own_id = id }
 }
 
 test answer CountsServer {

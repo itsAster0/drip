@@ -7,6 +7,7 @@
 - **Default sends without asking:** with the defaults (`phones: .Month`, `ask: false`), the app sends counts and a monthly app-scoped id without asking first. In countries or regions where you must ask before sending analytics or device identifiers, set `ask: true` (and ask before calling `Counts.allow(true)`) or set `phones: .Off`. You decide what fits your app.
 - **IP addresses and proxies:** `drip-server` keeps and logs no IP address, **but any proxy, CDN, load balancer or host in front of it sees each request's IP address and may log it** unless you disable or strip IP logging there. Say so honestly on your privacy page if your host logs IPs.
 - **Small user sets:** for up to 256 phones in a day/release or month, the server keeps 64-bit hashes of each `id` to count distinct phones accurately. Anyone who has both the server's files and a specific phone's `id` could check whether that phone was in a small set.
+- **An id of the app's own:** if the app calls `Counts.set_id`, the app chooses that id instead of the phone's random one. It isn't proven — anybody can send one — so use it for showing, never for access, and ask people first where the law says so. The server keeps only totals for it and writes the id nowhere.
 
 ## Privacy page text (copy and adapt)
 

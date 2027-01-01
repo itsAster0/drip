@@ -23,7 +23,7 @@ mod settings;
 mod tests;
 mod time;
 
-pub use counts::{Message, counts};
+pub use counts::{Message, counts, counts_with};
 pub use logins::{Logins, logins};
 pub use own::{Own, Value, Values};
 pub use plans::plans;

@@ -45,6 +45,23 @@ serve(&[logins, previews, plans])
   `bugs` (each `place` and `starts`), `memory` (`warnings`, `stops`,
   `lowered`, `peaks`) and `phones`, plus `phones_by_day` rows with `day`,
   `release` and `phones`. Damaged days are listed in `damaged_days`.
+  An id of the app's own (`id_source own`) adds only totals and is written
+  nowhere. To see those messages, use `counts_with` beside plain `counts`:
+
+  ```rust
+  serve(&[
+      logins,
+      previews,
+      plans,
+      counts_with(|message| eprintln!("{} release {}: {} starts", message.app, message.release, message.starts)),
+  ])
+  ```
+
+  `counts_with` hands each counted message with an id of its own to the
+  function after the answer. A slow, hanging or panicking function doesn't
+  hold up or break the taking. Without it only totals are kept. The id isn't
+  proven, so use it for showing, never for access; ask people first where the
+  law says so.
 
 ## Leave one out, or add one
 

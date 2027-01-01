@@ -822,4 +822,72 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         dir.deleteRecursively()
     },
+
+    "counts: own id waits for allow, is sent as id_source own, nil returns to random and allow(false) deletes it" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-own-id").apply { deleteRecursively() }
+        val alias = "drip-counts-test-own-id"
+        val phoneId = PhoneId(dir, alias, keystoreMac = { input ->
+            java.security.MessageDigest.getInstance("SHA-256").digest(input)
+        })
+        phoneId.delete()
+        val now = 1_767_222_000_000L
+        CountsServerStub().use { server ->
+            val info = AppInfo(id = "in.example", release = 3, server = server.baseUrl)
+            val core = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
+            core.begin(Phones.Month, true, 86_400_000, 60_000, 3_600_000, 10_000)
+            core.setId("shop-42")
+            same(false, File(dir, "own_id").exists(), "own id is not written before allow")
+            core.allow(true)
+            same(true, File(dir, "own_id").exists(), "own id saved after allow")
+            same(false, phoneId.hasSalt(), "own id is never mixed with the random salt")
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "own id batch sent")
+            val first = parseLines(server.received[0].body)
+            same(listOf("shop-42"), first["id"], "own id on the wire")
+            same(listOf("own"), first["id_source"], "id_source own")
+            same(false, phoneId.hasSalt(), "sending own id creates no random salt")
+
+            // Invalid ids are ignored: over 64 characters and control characters.
+            core.setId("x".repeat(65))
+            core.setId("bad\nid")
+            core.setId("")
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 2:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "still own id after invalid set_id")
+            same(listOf("shop-42"), parseLines(server.received[1].body)["id"], "invalid ids kept the old own id")
+
+            // The longest allowed own id is used unchanged.
+            val longest = "a".repeat(64)
+            core.setId(longest)
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 3:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "64 character own id sent")
+            same(listOf(longest), parseLines(server.received[2].body)["id"], "64 characters fit")
+
+            // nil goes back to the phone's random id.
+            core.setId(null)
+            same(false, File(dir, "own_id").exists(), "nil deletes the own id")
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 4:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "random id batch sent")
+            val back = parseLines(server.received[3].body)
+            check(Regex("[0-9a-f]{32}").matches(back["id"]?.single() ?: "")) { "expected random id, got ${back["id"]}" }
+            same(listOf("keystore"), back["id_source"], "back to random/keystore id")
+
+            // allow(false) deletes the own id, and re-enabling does not bring it back.
+            core.setId("shown-name")
+            same(true, File(dir, "own_id").exists(), "own id exists before opt-out")
+            core.allow(false)
+            same(false, File(dir, "own_id").exists(), "allow(false) deletes own id")
+            core.allow(true)
+            same(false, File(dir, "own_id").exists(), "allow(true) does not restore deleted own id")
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 5:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "random id after opt-out")
+            same(listOf("keystore"), parseLines(server.received[4].body)["id_source"], "random id after opt-out")
+            // No backup, log or queue file holds the own id.
+            for (name in listOf("meta", "queue", "open", "alive")) {
+                val file = File(dir, name)
+                if (file.isFile) check("shop-42" !in file.readText()) { "$name leaked the own id" }
+            }
+        }
+        phoneId.delete()
+        dir.deleteRecursively()
+    },
 )

@@ -831,6 +831,195 @@ fn the_report_shows_release_channel_and_day_but_only_what_the_login_may_see() {
     running.stop();
 }
 
+fn counts_body(app: &str, day: &str, msg: u64, id: &str, source: &str) -> String {
+    format!(
+        "drip counts 1\nmsg {msg:016x}\napp {app}\nbuild 1f0c2a9b4e8d7c6a\nrelease 1\nchannel main\nday {day}\nid {id}\nid_source {source}\nstarts 2\nbad 1\nbug_starts 1\ncrashes 0\ncut 1\nmem_warn 1\nmem_peak 32 1\nbug 1 Range 3:7 0:2\n"
+    )
+}
+
+fn counts_test_server(
+    temp: &Temp,
+    name: &str,
+    handler: impl Fn(&crate::Message) + Send + Sync + 'static,
+) -> (
+    std::net::SocketAddr,
+    drip_server_core::Running,
+    Arc<std::sync::atomic::AtomicU64>,
+) {
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+    let home = temp.0.join(format!("{name}-home"));
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join(format!("{name}-store"))).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let _ = publish_build(&core, &keys, app, &key, seen);
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join(format!("{name}-store"));
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[counts_with(move |message| handler(message))])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    (address, running, now)
+}
+
+#[test]
+fn counts_with_hands_an_own_id_message_to_the_function_after_the_answer() {
+    use std::sync::mpsc;
+    let temp = Temp::new("counts-with");
+    let (tx, rx) = mpsc::channel();
+    let tx = Arc::new(Mutex::new(tx));
+    let (address, running, _) =
+        counts_test_server(&temp, "hand", move |message: &Message| {
+            let _ = tx.lock().unwrap().send(message.clone());
+        });
+    let app = "in.example";
+    let day = "2027-01-15";
+    let body = counts_body(app, day, 1, "shop-42", "own");
+    let answer = api(
+        address,
+        "POST",
+        &format!("/ext/counts/{app}"),
+        "",
+        "text/plain",
+        &body,
+    );
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    let got = rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+    assert_eq!(got.app, app);
+    assert_eq!(got.id, "shop-42");
+    assert_eq!(got.release, 1);
+    assert_eq!(got.channel, "main");
+    assert_eq!(got.day, day);
+    assert_eq!(got.starts, 2);
+    assert_eq!(got.bad, 1);
+    assert_eq!(got.bug_starts, 1);
+    assert_eq!(got.cut, 1);
+    assert_eq!(got.mem_warn, 1);
+    assert_eq!(got.mem_peak_32, 1);
+    assert_eq!(got.bugs[&"Range 3:7 0:2".to_string()], 1);
+    // Repeating the same message counts once and does not call the function again.
+    let again = api(
+        address,
+        "POST",
+        &format!("/ext/counts/{app}"),
+        "",
+        "text/plain",
+        &body,
+    );
+    assert!(again.starts_with("HTTP/1.1 200 "), "{again}");
+    assert!(rx.recv_timeout(std::time::Duration::from_millis(150)).is_err());
+    // A random id is not handed on.
+    let random = counts_body(
+        app,
+        day,
+        2,
+        "8f3a1c09e4b27d65a1c3e5f7092b4d68",
+        "random",
+    );
+    let answer = api(
+        address,
+        "POST",
+        &format!("/ext/counts/{app}"),
+        "",
+        "text/plain",
+        &random,
+    );
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    assert!(rx.recv_timeout(std::time::Duration::from_millis(150)).is_err());
+    running.stop();
+}
+
+#[test]
+fn a_panicking_or_hanging_counts_function_neither_holds_up_nor_breaks_taking() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let temp = Temp::new("counts-bad-handler");
+    let started = Arc::new(AtomicBool::new(false));
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let started_in = started.clone();
+    let release_in = release.clone();
+    let seen_in = seen.clone();
+    let (address, running, _) = counts_test_server(&temp, "bad", move |message| {
+        seen_in.lock().unwrap().push(message.id.clone());
+        match message.id.as_str() {
+            "boom" => panic!("the developer's function failed"),
+            "hang" => {
+                started_in.store(true, Ordering::SeqCst);
+                let (lock, wait) = &*release_in;
+                let mut released = lock.lock().unwrap();
+                while !*released {
+                    released = wait.wait(released).unwrap();
+                }
+            }
+            _ => {}
+        }
+    });
+    let app = "in.example";
+    let day = "2027-01-15";
+    let post = |msg: u64, id: &str| {
+        let body = counts_body(app, day, msg, id, "own");
+        api(
+            address,
+            "POST",
+            &format!("/ext/counts/{app}"),
+            "",
+            "text/plain",
+            &body,
+        )
+    };
+    // A panic in the function doesn't disturb the answer or the server.
+    let before = Instant::now();
+    let answer = post(1, "boom");
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    assert!(before.elapsed() < Duration::from_secs(2));
+    // A hanging function doesn't hold up the answer or the next message's function.
+    let before = Instant::now();
+    let answer = post(2, "hang");
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    assert!(before.elapsed() < Duration::from_secs(2), "the answer waited");
+    for _ in 0..200 {
+        if started.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(started.load(Ordering::SeqCst), "the hanging function began");
+    let answer = post(3, "ok");
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    for _ in 0..200 {
+        if seen.lock().unwrap().contains(&"ok".to_string()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(seen.lock().unwrap().contains(&"ok".to_string()));
+    {
+        let (lock, wait) = &*release;
+        *lock.lock().unwrap() = true;
+        wait.notify_all();
+    }
+    running.stop();
+}
+
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [
     drip_server_core::Action::State,
     drip_server_core::Action::Events,

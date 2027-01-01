@@ -5,6 +5,7 @@ mod sketch;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, ErrorKind};
 use std::sync::{Arc, Mutex};
@@ -15,7 +16,7 @@ use drip_release::when;
 use drip_server_core::{Action, Builder, Context, Core, Query, Response, Store, View, is_app};
 use sketch::Sketch;
 
-use crate::{Own, Setup};
+use crate::{Own, Part, Setup};
 
 pub(crate) const FILE_LIMIT: usize = 8 << 20;
 const MESSAGE_LIMIT: usize = 4096;
@@ -200,9 +201,18 @@ struct Incoming {
     release: u64,
     build: String,
     channel: String,
+    /// Hash of the id, for the daily limits of one id.
     id: Option<u64>,
+    /// Set only for an id of the app's own.
+    own_id: Option<String>,
+    /// Whether the id is the phone's own random or Keystore id, which goes into the phone sketches.
+    phone: bool,
     totals: Totals,
     undone: BTreeSet<u64>,
+}
+
+fn valid_own_id(text: &str) -> bool {
+    (1..=64).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
 impl Incoming {
@@ -271,18 +281,32 @@ impl Incoming {
         } else {
             day
         };
-        let id = if let Some(id) = fields.remove("id") {
-            if !hex(id, 32) {
-                return None;
-            }
-            n[match fields.remove("id_source")? {
-                "keystore" => KEYSTORE,
-                "random" => RANDOM,
+        let (id, own_id, phone) = if let Some(id) = fields.remove("id") {
+            match fields.remove("id_source")? {
+                "keystore" => {
+                    if !hex(id, 32) {
+                        return None;
+                    }
+                    n[KEYSTORE] = 1;
+                    (Some(hash(id)), None, true)
+                }
+                "random" => {
+                    if !hex(id, 32) {
+                        return None;
+                    }
+                    n[RANDOM] = 1;
+                    (Some(hash(id)), None, true)
+                }
+                "own" => {
+                    if !valid_own_id(id) {
+                        return None;
+                    }
+                    (Some(hash(id)), Some(id.to_string()), false)
+                }
                 _ => return None,
-            }] = 1;
-            Some(hash(id))
+            }
         } else {
-            None
+            (None, None, false)
         };
         for (i, key) in FIELDS.iter().enumerate() {
             if let Some(value) = fields.remove(key) {
@@ -310,16 +334,18 @@ impl Incoming {
             build: build.unwrap_or("").into(),
             channel: channel.unwrap_or("").into(),
             id,
+            own_id,
+            phone,
             totals,
             undone,
         })
     }
 
-    fn public(&self, app: &str) -> Message {
+    fn public(&self, app: &str, id: &str) -> Message {
         let n = &self.totals.n;
         Message {
             app: app.into(),
-            id: String::new(),
+            id: id.into(),
             build: self.build.clone(),
             release: self.release,
             channel: self.channel.clone(),
@@ -406,8 +432,10 @@ impl Live {
         let channel = msg.channel.clone();
         let release = msg.release;
         let phone = msg.id;
+        let own = msg.own_id.clone();
         let day = self.days.entry(key).or_default();
-        if let Some(id) = phone
+        if msg.phone
+            && let Some(id) = phone
             && msg.totals.n[STARTS] != 0
         {
             day.people
@@ -415,7 +443,7 @@ impl Live {
                 .or_default()
                 .insert(id)
         }
-        if let Some(id) = phone {
+        if msg.phone && let Some(id) = phone {
             let bad = (msg.totals.n[BAD] != 0 || msg.totals.n[LATE_CRASH] != 0)
                 .then_some(release);
             for r in bad.into_iter().chain(msg.undone.iter().copied()) {
@@ -432,7 +460,7 @@ impl Live {
         for r in &msg.undone {
             *day.undone.entry((*r, channel.clone())).or_default() += 1
         }
-        let message = (phone.is_some()).then(|| msg.public(app));
+        let message = own.map(|id| msg.public(app, &id));
         Ok(message)
     }
 }
@@ -638,6 +666,27 @@ impl Flush {
 /// Adds counts taking at `/ext/counts/<app>`.
 pub fn counts(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     counts_with_handler(builder, setup, None)
+}
+
+thread_local! {
+    /// The handler waits here for the build that follows on the same thread.
+    static HANDLERS: RefCell<VecDeque<Handler>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Like [`counts`], and hands each accepted message with an id of the app's own to `handler` after the answer.
+pub fn counts_with<F>(handler: F) -> Part
+where
+    F: Fn(&Message) + Send + Sync + 'static,
+{
+    HANDLERS.with(|waiting| waiting.borrow_mut().push_back(Arc::new(handler)));
+    counts_with_part
+}
+
+fn counts_with_part(builder: Builder, setup: &Setup) -> Result<Builder, String> {
+    let handler = HANDLERS
+        .with(|waiting| waiting.borrow_mut().pop_front())
+        .ok_or_else(|| "counts_with is built on the thread that made it".to_string())?;
+    counts_with_handler(builder, setup, Some(handler))
 }
 
 fn counts_with_handler(
