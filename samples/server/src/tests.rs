@@ -2497,6 +2497,175 @@ fn the_dashboard_shows_changes_newest_first_fifty_at_a_time_and_counts_a_double_
     assert_eq!(stale.status, 409, "{}", stale.body);
 }
 
+
+#[test]
+fn the_dashboard_shows_counts_and_the_stopping_rule_and_their_buttons_keep_their_rights() {
+    let real = DashServer::new("dash-counts");
+    let app = "in.example";
+    let cookie = real.login();
+    // Counts from the same report as the endpoint, with bug places and sources.
+    let body = counts_body(app, "2027-01-15", 1, "shop-42", "own");
+    let answer = api(
+        real.address,
+        "POST",
+        &format!("/ext/counts/{app}"),
+        "",
+        "text/plain",
+        &body,
+    );
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("/ext/dashboard/in.example/counts");
+    let counts = real.get(&format!("/{app}/counts"), &cookie);
+    assert_eq!(counts.status, 200, "{}", counts.body);
+    for fragment in [
+        "<table",
+        "<svg",
+        "drip bug",
+        "Range 3:7 0:2",
+        "2 starts",
+        "1 bad",
+        "Id sources",
+        "0 keystore, 0 random, 1 own",
+        "1 phones",
+    ] {
+        counts.has(fragment);
+    }
+    counts.lacks("<script");
+    // The stopping rule is off at first and shows who changed it last.
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("Stop a bad release by itself");
+    page.has("Now no release of <code>main</code> stops by itself");
+    let old_page = real.get(&format!("/{app}"), &cookie);
+    let ask = real.ask(
+        &cookie,
+        &page,
+        &[
+            ("what", "rule"),
+            ("channel", "main"),
+            ("rule_seen", "0"),
+            ("rule", "on"),
+            ("take_back", "no"),
+            ("reason", "watch it"),
+        ],
+    );
+    assert_eq!(ask.status, 200, "{}", ask.body);
+    ask.has("Now no release of <code>main</code> stops by itself");
+    ask.has("After this a release of <code>main</code> stops by itself when 2 of 100 starts are bad, and 2 times as many as with the release before, from 200 starts on");
+    let done = real.yes(&cookie, &ask);
+    assert_eq!(done.status, 200, "{}", done.body);
+    done.has("changed the stopping rule of <code>main</code>");
+    let page = real.get(&format!("/{app}"), &cookie);
+    page.has("Now a release of <code>main</code> stops by itself when 2 of 100 starts are bad");
+    page.has("Last changed by <bdi>owner</bdi>");
+    page.has("watch it");
+    // Pressing Yes twice is the same change once.
+    let again = real.yes(&cookie, &ask);
+    assert_eq!(again.status, 200, "{}", again.body);
+    again.has("<h1>Done</h1>");
+    // A stale rule page is refused.
+    let stale = real.ask(
+        &cookie,
+        &old_page,
+        &[
+            ("what", "rule"),
+            ("channel", "main"),
+            ("rule_seen", "0"),
+            ("rule", "off"),
+            ("take_back", "no"),
+            ("reason", "later"),
+        ],
+    );
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    stale.has("The stopping rule has changed. Look again");
+    // A login without Stop or Revert can read the rule and sees no buttons for what it may not do.
+    let ops = crate::logins::make_login(
+        &real.home,
+        "ops",
+        &["--app", app, "--may", "state"],
+    )
+    .unwrap();
+    let ops_cookie = dash_web(
+        real.address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &ops)]),
+    )
+    .cookie();
+    let ops_page = real.get(&format!("/{app}"), &ops_cookie);
+    assert_eq!(ops_page.status, 200, "{}", ops_page.body);
+    ops_page.has("Now a release of <code>main</code> stops by itself");
+    ops_page.lacks("name=\"rule_seen\"");
+    ops_page.lacks("Stop release");
+    ops_page.lacks("Give it to all phones");
+    ops_page.lacks("Bring back phones");
+    let ops_token = ops_page.field("token");
+    let seen = test_seen(&real.core, app).to_string();
+    let denied = real.post(
+        "/in.example/ask",
+        &ops_cookie,
+        &[
+            ("token", &ops_token),
+            ("seen", &seen),
+            ("what", "stop"),
+            ("channel", "main"),
+        ],
+    );
+    assert_eq!(denied.status, 403, "{}", denied.body);
+}
+
+#[test]
+fn without_the_counts_or_stop_bad_parts_their_pages_and_links_are_gone() {
+    let temp = Temp::new("dash-without");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let token = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            || NOW,
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register("in.example", key.clone(), second)
+        .unwrap()
+        .seen;
+    publish_build(&core, &keys, "in.example", &key, seen);
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core).unwrap();
+    let running = setup
+        .build(&[&logins, &dashboard])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let cookie = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &token)]),
+    )
+    .cookie();
+    let page = dash_web(address, "GET /ext/dashboard/in.example", &cookie, "");
+    assert_eq!(page.status, 200, "{}", page.body);
+    page.lacks("Counts and memory");
+    page.lacks("Switches");
+    page.lacks("Stop a bad release by itself");
+    for path in ["/counts", "/switches"] {
+        let got = dash_web(
+            address,
+            &format!("GET /ext/dashboard/in.example{path}"),
+            &cookie,
+            "",
+        );
+        assert_eq!(got.status, 404, "{}: {}", path, got.body);
+    }
+}
+
 const TEST_ACTIONS: [drip_server_core::Action; 16] = [
     drip_server_core::Action::State,
     drip_server_core::Action::Events,

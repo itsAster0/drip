@@ -49,6 +49,64 @@ impl Logged {
     }
 }
 
+/// What one channel's stopping rule is now, and who changed it last.
+#[derive(Clone, Debug)]
+pub(crate) struct RuleView {
+    pub seen: u64,
+    pub guard: Option<Guard>,
+    pub take_back: bool,
+    pub who: String,
+    pub when: u64,
+    pub reason: String,
+}
+
+/// Reads a channel's stopping rule for a page.
+pub(crate) fn rule_view(own: &Own, app: &str, channel: &str) -> std::io::Result<RuleView> {
+    let values = own
+        .values(app, channel)
+        .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, why))?;
+    let latest = values.latest()?;
+    let Some(value) = latest else {
+        return Ok(RuleView {
+            seen: 0,
+            guard: None,
+            take_back: false,
+            who: String::new(),
+            when: 0,
+            reason: String::new(),
+        });
+    };
+    let setting = Setting::decode(&value.text)
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    Ok(RuleView {
+        seen: value.seen,
+        guard: setting.rule,
+        take_back: setting.take_back,
+        who: value.who,
+        when: value.when,
+        reason: value.reason,
+    })
+}
+
+/// Changes a channel's stopping rule from a page.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_rule(
+    own: &Own,
+    app: &str,
+    channel: &str,
+    seen: u64,
+    who: &str,
+    reason: &str,
+    guard: Option<Guard>,
+    take_back: bool,
+) -> std::io::Result<Value> {
+    let values = own
+        .values(app, channel)
+        .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, why))?;
+    let setting = Setting { rule: guard, take_back };
+    values.change(seen, who, reason, &setting.text())
+}
+
 /// From when on a release is bad.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Guard {
@@ -100,6 +158,18 @@ pub(crate) fn read_guard(text: &str) -> Result<Option<Guard>, String> {
 }
 
 impl Guard {
+    /// ``when 2 of 100 starts are bad, and 2 times as many as with the release before, from 200 starts on``
+    pub(crate) fn words(&self) -> String {
+        let times = match self.times {
+            1 => String::new(),
+            n => format!(", and {n} times as many as with the release before"),
+        };
+        format!(
+            "when {} of 100 starts are bad{times}, from {} starts on",
+            self.percent, self.from
+        )
+    }
+
     /// Whether a release that has had its share for `age` seconds is bad.
     ///
     /// A phone says at once that a start was bad, and only once a day that all is well. So on the first day each good start stands for those

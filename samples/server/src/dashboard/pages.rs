@@ -177,7 +177,7 @@ pub(super) fn app(
         put!(out; "<p class=\"soft\">" (count) " release" (end) ", " (words::room(state.room)) " of modules</p>\n<h2>Channels</h2>\n");
         for (name, channel) in &state.channels {
             if preview_slug(name).is_none() {
-                channel_card(out, &asks, context, &state, name, channel, now);
+                channel_card(out, &asks, dash, context, &state, name, channel, now);
             }
         }
         out.html("<section class=\"card\">\n<h3>New releases</h3>\n<p>");
@@ -248,9 +248,11 @@ pub(super) fn app(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn channel_card(
     out: &mut Page,
     asks: &Asks,
+    dash: &Dashboard,
     context: &Context<'_>,
     state: &State,
     name: &str,
@@ -379,8 +381,8 @@ fn channel_card(
         });
         out.html("</details>\n");
     }
-    if dash_has_stop(context, asks.app, name) {
-        // The stopping rule details are added by the counts and stop_bad page when installed.
+    if dash.has_stop {
+        channel_rule(out, asks, dash, context, name, now);
     }
     if can_give {
         let newer = state.slips.range(channel.at() + 1..).rev().take(MANY);
@@ -418,8 +420,85 @@ fn channel_card(
     out.html("</section>\n");
 }
 
-fn dash_has_stop(_context: &Context<'_>, _app: &str, _name: &str) -> bool {
-    false
+fn guard_words(guard: Option<crate::stop_bad::Guard>, name: &str, take_back: bool) -> String {
+    match guard {
+        None => format!("no release of `{name}` stops by itself"),
+        Some(guard) => {
+            let back = if take_back {
+                ". Phones that have it go back by themselves"
+            } else {
+                ""
+            };
+            format!("a release of `{name}` stops by itself {}{back}", guard.words())
+        }
+    }
+}
+
+fn channel_rule(
+    out: &mut Page,
+    asks: &Asks,
+    dash: &Dashboard,
+    context: &Context<'_>,
+    name: &str,
+    now: u64,
+) {
+    match crate::stop_bad::rule_view(&dash.stop_own, asks.app, name) {
+        Err(_) => {
+            out.html("<details><summary>Stop a bad release by itself</summary>\n<p class=\"bad\">The stopping rule is damaged</p>\n</details>\n");
+        }
+        Ok(view) => {
+            out.html("<details><summary>Stop a bad release by itself</summary>\n");
+            out.html("<p class=\"soft small\">Now ");
+            out.said(&guard_words(view.guard, name, view.take_back));
+            out.html("</p>\n");
+            if !view.who.is_empty() {
+                out.html("<p class=\"soft small\">Last changed by <bdi>");
+                out.text(&view.who);
+                out.html("</bdi>, ");
+                out.text(words::day(view.when, now));
+                if !view.reason.is_empty() {
+                    out.html(": ");
+                    out.text(&view.reason);
+                }
+                out.html("</p>\n");
+            }
+            let can_stop = may_channel(context, asks.app, name, drip_server_core::Action::Stop);
+            if can_stop {
+                let can_revert = may_channel(
+                    context,
+                    asks.app,
+                    name,
+                    drip_server_core::Action::Revert,
+                );
+                asks.form(out, "rule", |out| {
+                    in_channel(out, name);
+                    put!(out; "<input type=\"hidden\" name=\"rule_seen\" value=\"" (view.seen) "\">");
+                    let rule_value = view
+                        .guard
+                        .map(|guard| guard.to_string())
+                        .unwrap_or_else(|| "off".into());
+                    put!(out; "<label>When, such as 2% 2x from 200, or off<input name=\"rule\" value=\"" (&rule_value) "\" autocomplete=\"off\" spellcheck=\"false\" required></label>\n");
+                    if can_revert {
+                        out.html("<label>Also bring back phones that have it<select name=\"take_back\">");
+                        for (value, text, on) in [
+                            ("no", "Only stop it", !view.take_back),
+                            ("yes", "Also bring back phones that have it", view.take_back),
+                        ] {
+                            match on {
+                                true => put!(out; "<option value=\"" (value) "\" selected>" (text) "</option>"),
+                                false => put!(out; "<option value=\"" (value) "\">" (text) "</option>"),
+                            }
+                        }
+                        out.html("</select></label>\n");
+                    } else {
+                        out.html("<input type=\"hidden\" name=\"take_back\" value=\"no\">");
+                    }
+                    out.html("<label>Why (one short line)<input name=\"reason\" value=\"\" maxlength=\"200\" autocomplete=\"off\"></label>\n<button>Change it</button>");
+                });
+            }
+            out.html("</details>\n");
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -644,8 +723,131 @@ pub(super) fn counts(
     context: &Context<'_>,
     app: &str,
 ) -> Result<String, (u16, String)> {
-    let _ = (dash, here, context, app);
-    Err((404, "There is nothing here".into()))
+    let Some(counts) = &dash.counts else {
+        return Err((404, "There is nothing here".into()));
+    };
+    if !context.may_app(app, drip_server_core::Action::State) {
+        return Err((403, "Permission denied".into()));
+    }
+    match context.state(Query::App(app)) {
+        Ok(View::App { .. }) => {}
+        Ok(_) => {}
+        Err(Trouble::Denied) => {}
+        Err(why) => return Err(trouble_pair(why)),
+    }
+    let now = dash.core.now();
+    let report = counts
+        .report(app, now, crate::counts::oldest(now))
+        .map_err(|why| trouble_pair(io_trouble(why)))?;
+    let (mut rows, phones) = report.view(|channel| {
+        context.may(app, channel, drip_server_core::Action::State)
+    });
+    rows.sort_by(|a, b| {
+        (b.day.as_str(), b.release, b.channel.as_str())
+            .cmp(&(a.day.as_str(), a.release, a.channel.as_str()))
+    });
+    Ok(whole(&format!("Counts for {app}"), Some(here), |out| {
+        put!(out; "<h1>Counts for <a href=\"/ext/dashboard/" (app) "\">" (app) "</a></h1>\n");
+        if !report.damaged.is_empty() {
+            put!(out; "<p class=\"bad\"><strong>Days with a damaged file are left out: ");
+            for (at, day) in report.damaged.iter().enumerate() {
+                if at > 0 {
+                    out.html(", ");
+                }
+                out.text(day);
+            }
+            out.html(".</strong></p>\n");
+        }
+        if rows.is_empty() {
+            out.html("<p>No counts yet.</p>\n");
+        } else {
+            out.html("<h2>Releases</h2><div class=\"counts card\"><table><caption>Newest first, by channel</caption>\
+                <thead><tr><th scope=\"col\">Day</th><th scope=\"col\">Release</th><th scope=\"col\">Channel</th><th scope=\"col\">Phones</th><th scope=\"col\">Starts and outcomes</th><th scope=\"col\">Memory</th></tr></thead><tbody>");
+            for row in &rows {
+                out.html("<tr><th scope=\"row\">");
+                out.text(&row.day);
+                out.html("</th><td>");
+                out.text(row.release);
+                out.html("</td><td><code>");
+                out.text(&row.channel);
+                out.html("</code></td><td>");
+                if row.phones_estimated {
+                    out.html("about ");
+                }
+                out.text(row.phones);
+                out.html(" phones</td><td>");
+                out.text(format!(
+                    "{} starts, {} bad, {} with bugs, {} crashes, {} late crashes, {} cut, {} undone",
+                    row.starts, row.bad_starts, row.bug_starts, row.crashes, row.late_crashes,
+                    row.cut, row.undone
+                ));
+                out.html("<br><small>Id sources \u{2014} ");
+                out.text(format!(
+                    "{} keystore, {} random, {} own",
+                    row.id_sources[0], row.id_sources[1], row.id_sources[2]
+                ));
+                out.html("</small></td><td>");
+                out.text(format!(
+                    "{} of {} starts over the warning, {} stopped, {} lowered",
+                    row.memory_warnings, row.starts, row.memory_stops, row.memory_lowered
+                ));
+                out.html("<br><small>Peak bands (MB) under 32 / 64 / 96 / 128 / higher \u{2014} ");
+                out.text(format!(
+                    "{} / {} / {} / {} / {}",
+                    row.memory_peaks[0],
+                    row.memory_peaks[1],
+                    row.memory_peaks[2],
+                    row.memory_peaks[3],
+                    row.memory_peaks[4]
+                ));
+                out.html("</small></td></tr>");
+                if !row.bugs.is_empty() {
+                    out.html("<tr><td colspan=\"6\"><details><summary>Bug places in release ");
+                    out.text(row.release);
+                    out.html("</summary>");
+                    for (place, count) in &row.bugs {
+                        out.html("<p>");
+                        out.text(count);
+                        out.html(" starts</p><pre>drip bug app.lines \"");
+                        out.text(place);
+                        out.html("\"</pre>");
+                    }
+                    out.html("</details></td></tr>");
+                }
+            }
+            out.html("</tbody></table></div>");
+            if !phones.is_empty() {
+                out.html("<h2>Reporting phones by day</h2><section class=\"counts card\"><p>Reporting phones per release each UTC day, oldest first. A phone that updates during a day counts in both releases for that day.</p>");
+                let peak = phones
+                    .iter()
+                    .map(|it| it.phones)
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
+                let width = phones.len().max(1) * 10;
+                put!(out; "<svg class=\"bars\" aria-hidden=\"true\" viewBox=\"0 0 " (width) " 100\" preserveAspectRatio=\"none\">");
+                for (at, row) in phones.iter().enumerate() {
+                    let height = 100.0 * row.phones as f64 / peak as f64;
+                    put!(out; "<rect x=\"" (at*10+1) "\" y=\"" (100.0-height) "\" width=\"8\" height=\"" (height) "\"/>");
+                }
+                out.html("</svg><table><caption>Reported UTC days, newest first</caption><thead><tr><th scope=\"col\">Day</th><th scope=\"col\">Release</th><th scope=\"col\">Phones</th></tr></thead><tbody>");
+                for row in phones.iter().rev() {
+                    out.html("<tr><th scope=\"row\">");
+                    out.text(&row.day);
+                    out.html("</th><td>");
+                    out.text(row.release);
+                    out.html("</td><td>");
+                    if row.phones_estimated {
+                        out.html("about ");
+                    }
+                    out.text(row.phones);
+                    out.html("</td></tr>");
+                }
+                out.html("</tbody></table></section>");
+            }
+        }
+        out.html("<p class=\"soft\">These are reporting phones, not people. Some send no id. Ids can change, and larger counts are estimates (typical error 1.6%). Messages may arrive late, be lost, repeated or forged. A cut is an early exit of unknown cause. A memory stop ends an event. Bands cover sampled VM heap during startup, not total phone memory. Only the most frequent bug places fit.</p>\n");
+    }))
 }
 
 pub(super) fn switches(
@@ -770,6 +972,34 @@ enum Wanted {
     },
 }
 
+fn escape_value(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn unescape_value(text: &str) -> Option<String> {
+    let mut bytes = vec![];
+    let mut rest = text.bytes();
+    while let Some(byte) = rest.next() {
+        if byte == b'%' {
+            let high = char::from(rest.next()?).to_digit(16)?;
+            let low = char::from(rest.next()?).to_digit(16)?;
+            bytes.push((high * 16 + low) as u8);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
 impl Wanted {
     fn encode(&self) -> String {
         match self {
@@ -795,12 +1025,12 @@ impl Wanted {
                 rule_seen,
                 reason,
             } => format!(
-                "rule {channel} {} {rule_seen} {} {reason}",
+                "rule {channel} {} {rule_seen} {} {} {} {}",
                 if *take_back { "yes" } else { "no" },
-                match guard {
-                    None => "off".into(),
-                    Some(guard) => guard.to_string(),
-                }
+                guard.map_or(0, |guard| guard.percent),
+                guard.map_or(0, |guard| guard.times),
+                guard.map_or(0, |guard| guard.from),
+                escape_value(reason)
             ),
         }
     }
@@ -867,23 +1097,32 @@ impl Wanted {
                 channel: rest.into(),
             }),
             "rule" => {
-                let (channel, rest) = rest.split_once(' ')?;
-                let (take, rest) = rest.split_once(' ')?;
-                let take_back = match take {
+                let mut parts = rest.split(' ');
+                let channel = parts.next()?;
+                let take_back = match parts.next()? {
                     "yes" => true,
                     "no" => false,
                     _ => return None,
                 };
-                let (seen, rest) = rest.split_once(' ')?;
-                let rule_seen = seen.parse().ok()?;
-                let (guard_text, reason) = rest.split_once(' ')?;
-                let guard = crate::stop_bad::read_guard(guard_text).ok()?;
+                let rule_seen = parts.next()?.parse().ok()?;
+                let percent: u64 = parts.next()?.parse().ok()?;
+                let times: u64 = parts.next()?.parse().ok()?;
+                let from: u64 = parts.next()?.parse().ok()?;
+                let reason = unescape_value(parts.next()?)?;
+                if parts.next().is_some() {
+                    return None;
+                }
+                let guard = if percent == 0 && times == 0 && from == 0 {
+                    None
+                } else {
+                    crate::stop_bad::read_guard(&format!("{percent}% {times}x from {from}")).ok()?
+                };
                 Some(Wanted::Rule {
                     channel: channel.into(),
                     guard,
                     take_back,
                     rule_seen,
-                    reason: reason.into(),
+                    reason,
                 })
             }
             _ => None,
@@ -985,6 +1224,9 @@ fn wanted(
     let what = field(form, "what")?;
     if what == "rule" {
         let channel = field(form, "channel")?.to_string();
+        if !state.channels.contains_key(&channel) {
+            return Err((422, format!("There is no channel `{channel}`")));
+        }
         let guard = crate::stop_bad::read_guard(field(form, "rule")?)
             .map_err(|why| (422, why))?;
         let take_back = match form.get("take_back").map(String::as_str) {
@@ -1801,7 +2043,51 @@ fn before_inner(
         return Err((409, "The app has changed. Look again".into()));
     }
     let wanted = wanted(&context, app, &state, now, form)?;
-    let (preview, phones, share) = preview_of(&state, now, &wanted);
+    if let Wanted::Rule {
+        channel,
+        rule_seen,
+        ..
+    } = &wanted
+    {
+        let view = crate::stop_bad::rule_view(&dash.stop_own, app, channel)
+            .map_err(|why| trouble_pair(io_trouble(why)))?;
+        if view.seen != *rule_seen {
+            return Err((409, "The stopping rule has changed. Look again".into()));
+        }
+    }
+    let (preview, phones, share) = if let Wanted::Rule {
+        channel,
+        guard,
+        take_back,
+        ..
+    } = &wanted
+    {
+        let view = crate::stop_bad::rule_view(&dash.stop_own, app, channel)
+            .map_err(|why| trouble_pair(io_trouble(why)))?;
+        let mut preview = format!(
+            "Now {}\n",
+            guard_words(view.guard, channel, view.take_back)
+        );
+        if !view.who.is_empty() {
+            preview += &format!(
+                "Last changed by {} {}, because {}\n",
+                view.who,
+                words::day(view.when, now),
+                view.reason
+            );
+        }
+        preview += &format!(
+            "After this {}\n",
+            guard_words(*guard, channel, *take_back)
+        );
+        (
+            preview,
+            "It only stops what goes to a part of the phones. Whoever has the release keeps it until it's taken back here or with `drip rollback .. --send`".to_string(),
+            None,
+        )
+    } else {
+        preview_of(&state, now, &wanted)
+    };
     let text = whole("Do it?", Some(here), |out| {
         put!(out; "<h1>" (app) ": do it?</h1>\n<div class=\"card\">\n");
         let mut open = false;
@@ -1874,8 +2160,10 @@ fn change_inner(
         reason,
     } = &wanted
     {
-        let (_, now, state) = state_of(&context, app)?;
-        let _ = state;
+        let (_, _, state) = state_of(&context, app)?;
+        if !state.channels.contains_key(channel) {
+            return Err((422, format!("There is no channel `{channel}`")));
+        }
         if !may_channel(&context, app, channel, drip_server_core::Action::Stop) {
             return Err((403, "Permission denied".into()));
         }
@@ -1899,20 +2187,37 @@ fn change_inner(
         let latest = values.latest().map_err(|why| trouble_pair(io_trouble(why)))?;
         let current = latest.as_ref().map_or(0, |it| it.seen);
         if current != *rule_seen {
+            let same = latest.as_ref().is_some_and(|value| {
+                value.who == actor.name && value.reason == *reason && value.text == value_text
+            });
+            if same {
+                return Ok(done_page(
+                    here,
+                    app,
+                    &format!("changed the stopping rule of `{channel}`"),
+                ));
+            }
             return Err((409, "The stopping rule has changed. Look again".into()));
         }
-        values
-            .change(*rule_seen, &actor.name, reason, &value_text)
-            .map_err(|why| match why.kind() {
-                std::io::ErrorKind::AlreadyExists => {
-                    (409, "The stopping rule has changed. Look again".into())
-                }
-                std::io::ErrorKind::InvalidInput => {
-                    (422, "The stopping rule or its reason isn't valid".into())
-                }
-                _ => trouble_pair(io_trouble(why)),
-            })?;
-        let _ = now;
+        crate::stop_bad::save_rule(
+            &dash.stop_own,
+            app,
+            channel,
+            *rule_seen,
+            &actor.name,
+            reason,
+            *guard,
+            *take_back,
+        )
+        .map_err(|why| match why.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                (409, "The stopping rule has changed. Look again".into())
+            }
+            std::io::ErrorKind::InvalidInput => {
+                (422, "The stopping rule or its reason isn't valid".into())
+            }
+            _ => trouble_pair(io_trouble(why)),
+        })?;
         return Ok(done_page(
             here,
             app,

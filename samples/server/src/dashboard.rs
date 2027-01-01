@@ -16,6 +16,7 @@ use drip_server_core::{
     Actor, Builder, Context, Core, Query, Request, Response, Store, Trouble, View, is_app,
 };
 
+use crate::counts::Counts;
 use crate::logins::Logins;
 use crate::{Own, Setup};
 
@@ -175,6 +176,7 @@ pub(crate) struct Dashboard {
     has_stop: bool,
     has_switches: bool,
     stop_own: Own,
+    counts: Option<Arc<Counts>>,
 }
 
 impl Dashboard {
@@ -657,15 +659,24 @@ pub(crate) fn login_page(app: &str, link: bool, wrong: Option<&'static str>) -> 
 pub fn dashboard(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     setup.mark("dashboard");
     let logins = Logins::open(&setup.settings.home)?;
+    let has_counts = setup.marked("counts");
+    let has_stop = setup.marked("stop_bad");
+    let has_switches = setup.marked("switches");
+    let counts = if has_counts {
+        Some(setup.counts_with(None)?)
+    } else {
+        None
+    };
     let dashboard = Dashboard {
         logins,
         own: setup.own("dashboard")?,
         core: setup.core(),
         tries: Arc::new(Tries::default()),
-        has_counts: setup.marked("counts"),
-        has_stop: setup.marked("stop_bad"),
-        has_switches: setup.marked("switches"),
+        has_counts,
+        has_stop,
+        has_switches,
         stop_own: setup.own("stop_bad")?,
+        counts,
     };
     let at_root = dashboard.clone();
     let inner = dashboard;
