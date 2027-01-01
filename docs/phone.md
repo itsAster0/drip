@@ -116,7 +116,7 @@ on Share.received { it =>
 - `Share.received` comes once, also when the app was closed, and not again when the phone turns. An app that receives needs an `Application` with `Home` ([native.md](native.md#a-plugin-that-wakes-the-app)).
 - `it.text` is the shared text or link; `it.files` has the files, each with `name`, `mime`, `size` and a `private Image`, like `pick.Chosen`, so pictures and uploads take it. The internal name is random; the outside name is only for showing.
 - Each file is copied into the app's folder away from the screen's thread, up to `share.bytes` in all for one share. On Android 10 and later, a download in the phone's Downloads is copied through a read-only stream.
-- Everything comes from a stranger: a `file://` address, an address of this app's own provider, a type not in `settings.share.types`, a stream that breaks off, one that is too large or one that never ends gives `it.problem` (such as `.TimedOut` or `.Failed("This file is too large to share")`), and the script hears it. Partial files are removed.
+- Everything comes from a stranger: a `file://` address, an address with a user in front (`@`), an address of a provider of this app under any authority, a type not in `settings.share.types`, a stream that breaks off, one that is too large or one that never ends gives `it.problem` (such as `.TimedOut` or `.Failed("This file is too large to share")`), and the script hears it. Partial files are removed.
 - In a test, `happen(Share.received, share.Received { text: "hi" })` pretends a share came; `share.ReceivedFile { name, mime, size, image }` is one file.
 
 ## Clipboard

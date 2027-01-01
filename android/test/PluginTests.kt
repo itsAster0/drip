@@ -3165,6 +3165,24 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "sharing: addresses of our own app and with a user in front are refused" to {
+        File(activity.cacheDir, "received").apply { deleteRecursively() }
+        fun bad(uri: String) = shares(
+            Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse(uri)),
+        )
+        bad("content://0@drip.demo.drip.share.files/../x")
+        shows("heard 1 ||This file address isn't allowed")
+        bad("content://own.feed.example/x")
+        shows("heard 2 ||This file address isn't allowed")
+        bad("content://0@drip.test.feed/image")
+        shows("heard 3 ||This file address isn't allowed")
+        // An authority that isn't visible is not ours, so only opening it fails.
+        bad("content://unknown.example/x")
+        shows("heard 4 ||This file can't be read")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "sharing: a share opens a closed app" to {
         File(activity.cacheDir, "received").apply { deleteRecursively() }
         restartBy {

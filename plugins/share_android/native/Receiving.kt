@@ -138,8 +138,16 @@ internal class Receiving(private val context: Context, private val types: List<S
     private fun checkAddress(uri: Uri) {
         val own = context.packageName
         val authority = uri.authority.orEmpty()
+        val encoded = uri.encodedAuthority.orEmpty()
+        val at = '@' in authority || '@' in encoded
+        val provider = if (authority.isEmpty() || at) {
+            null
+        } else {
+            runCatching { context.packageManager.resolveContentProvider(authority, 0) }.getOrNull()
+        }
         val bad = uri.scheme?.lowercase() != "content" || authority.isEmpty() ||
-            authority == own || authority.startsWith("$own.") || uri.toString().length > LONGEST_URI
+            at || authority == own || authority.startsWith("$own.") ||
+            provider?.packageName == own || uri.toString().length > LONGEST_URI
         if (bad) throw BadShare(Error.Failed("This file address isn't allowed"))
     }
 
