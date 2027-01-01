@@ -101,10 +101,12 @@ Release 0 means a known app without updates. A different server learns of a rele
 A day more than seven days behind or one ahead becomes today in UTC. Repeating one of the last 65,536
 message numbers for this app on this server does nothing. The ring is shared across apps.
 A batch over 50 starts or 16 bug occurrences gets HTTP 400 so the phone can drop it and move on.
-With `id_source own` the server keeps totals only, and the id is written nowhere. If the server was built
-with `counts_with(|message| ..)` beside plain `counts`, it hands each counted message with an id of its own
-to that function after the answer: the app, id, release, channel, day and numbers. The function can neither
-hold up nor break the taking, and without it only totals are kept.
+With `id_source own` the server counts the message as a phone and a bad phone like the other ids, under
+the source `own`, and the id itself is written nowhere. If the server was built with
+`counts_with(|message| ..)` beside plain `counts`, it hands each counted message with an id of its own to
+that function after the answer: the app, id, release, channel, day and numbers. The function can neither
+hold up nor break the taking; a bounded queue holds messages for it, and a full queue still counts them
+and logs one line. Without that function the totals and phone counts remain, as with other ids.
 
 Per day, release, build and channel it adds the counters, id sources and five peak bands.
 An undo counts against the release that failed. It keeps up to 64 bug places per group, dropping the
@@ -112,8 +114,9 @@ least frequent into a separate total. A place dropped and seen again can be unde
 `cut` never counts as a crash. A hard memory failure stops an event. The app can carry on.
 
 For each day and release, up to 256 different 64-bit hashes of ids stay in sorted order, and the same again for phones that had a bad start.
-Someone with a phone id and the files can check membership in a small set. Larger sets use
-HyperLogLog with 4,096 one-byte registers (typical error 1.6%). The server joins sets across
+Someone with a phone id and the files can check membership in a small set. An id of the app's own is
+hashed the same way, so somebody with the files and a guessed id can also check whether it is in a small set.
+Larger sets use HyperLogLog with 4,096 one-byte registers (typical error 1.6%). The server joins sets across
 releases and days to count each id once per day and calendar month. Partial months cover only retained days.
 No ids means no phone estimate. The server keeps no message or IP address. A proxy or host may log addresses.
 

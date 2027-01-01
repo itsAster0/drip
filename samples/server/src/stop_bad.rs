@@ -26,7 +26,8 @@ const SOONEST: u64 = 600;
 const BODY_LIMIT: usize = 64 << 10;
 const LOOK_EVERY: Duration = Duration::from_secs(300);
 
-static LOGGED: Mutex<Option<HashMap<(u64, String, String), String>>> = Mutex::new(None);
+type LoggedLines = HashMap<(u64, String, String), String>;
+static LOGGED: Mutex<Option<LoggedLines>> = Mutex::new(None);
 
 /// Logs one line for this rule state, not the same line again at every look. Returns whether it was printed.
 fn log_once(counts: &Counts, app: &str, channel: &str, line: String) -> bool {
@@ -269,7 +270,10 @@ pub(crate) fn look(caller: &Context<'_>, own: &Own, counts: &Counts) {
         };
         for item in ready {
             let (is, was) = (report.starts(item.release), report.starts(item.before));
-            if !item.guard.is_bad(&is, &was, item.now.saturating_sub(item.since)) {
+            if !item
+                .guard
+                .is_bad(&is, &was, item.now.saturating_sub(item.since))
+            {
                 clear_logged(counts, &app, &item.channel);
                 continue;
             }

@@ -42,11 +42,12 @@ serve(&[&logins, &previews, &plans, &counts, &stop_bad])
 
   The JSON has `counts` rows with `day`, `release`, `channel`, `starts`,
   `bad_starts`, `bug_starts`, `crashes`, `late_crashes`, `cut`, `undone`,
-  `bugs` (each `place` and `starts`), `memory` (`warnings`, `stops`,
-  `lowered`, `peaks`) and `phones`, plus `phones_by_day` rows with `day`,
-  `release` and `phones`. Damaged days are listed in `damaged_days`.
-  An id of the app's own (`id_source own`) adds only totals and is written
-  nowhere. To see those messages, use `counts_with` beside plain `counts`:
+  `id_sources` (`keystore`, `random`, `own`), `bugs` (each `place` and
+  `starts`), `memory` (`warnings`, `stops`, `lowered`, `peaks`) and `phones`,
+  plus `phones_by_day` rows with `day`, `release` and `phones`. Damaged days
+  are listed in `damaged_days`. An id of the app's own (`id_source own`) counts
+  as a phone and is written nowhere; to see those messages, use `counts_with`
+  beside plain `counts`:
 
   ```rust
   serve(&[
@@ -58,10 +59,11 @@ serve(&[&logins, &previews, &plans, &counts, &stop_bad])
   ```
 
   `counts_with` hands each counted message with an id of its own to the
-  function after the answer. A slow, hanging or panicking function doesn't
-  hold up or break the taking. Without it only totals are kept. The id isn't
-  proven, so use it for showing, never for access; ask people first where the
-  law says so.
+  function after the answer, through one worker and a bounded queue. A slow,
+  hanging or panicking function doesn't hold up or break the taking; when the
+  queue is full the message is still counted and one line is logged. Without it
+  the totals and phone counts remain. The id isn't proven, so use it for
+  showing, never for access; ask people first where the law says so.
 - `stop_bad` reads the counts and stops a release that is on its way when too many of its
   starts are bad, or takes it back when allowed. Its rule per app and channel lives in
   `own/stop_bad`, is off at first, and is read every five minutes, so it changes

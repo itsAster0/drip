@@ -205,7 +205,7 @@ fn older_count_files_are_refused_and_late_crashes_round_trip() {
     let bytes = disk::encode(&data, &BTreeSet::new());
     let (copy, _) = disk::decode(&bytes).unwrap();
     assert_eq!(copy.rows.values().next().unwrap().n[LATE_CRASH], 3);
-    for old_tag in *b"123" {
+    for old_tag in *b"1234" {
         let mut stale = bytes.clone();
         stale.truncate(stale.len() - 32);
         stale[2] = old_tag;
@@ -272,7 +272,7 @@ fn an_own_id_is_kept_only_for_the_handler_and_never_in_the_day() {
         .replace("id_source keystore", "id_source own");
     let msg = Incoming::parse("in.example", body.as_bytes(), day).unwrap();
     assert_eq!(msg.own_id.as_deref(), Some("shop-42"));
-    assert!(!msg.phone);
+    assert_eq!(msg.totals.n[OWN], 1);
     let mut live = Live::default();
     let message = live.take("in.example", msg).unwrap().unwrap();
     assert_eq!(message.app, "in.example");
@@ -291,14 +291,28 @@ fn an_own_id_is_kept_only_for_the_handler_and_never_in_the_day() {
     assert_eq!(message.bugs[&"Memory 3:7 0:2".to_string()], 1);
     assert_eq!(message.undone, [2]);
     let data = live.days.pop_first().unwrap().1;
-    assert!(data.people.is_empty(), "own ids make no phone sketch");
-    assert!(
-        data.bad_people.is_empty(),
-        "own ids make no bad phone sketch"
+    assert_eq!(
+        data.people[&(1, "main".into())].count(),
+        1,
+        "own ids count as phones"
     );
+    assert_eq!(
+        data.bad_people[&(1, "main".into())].count(),
+        1,
+        "own ids with a bad start count as bad phones"
+    );
+    assert_eq!(data.bad_people[&(2, "main".into())].count(), 1);
     assert_eq!(data.rows.values().next().unwrap().n[STARTS], 4);
     let bytes = disk::encode(&data, &BTreeSet::new());
     assert!(!bytes.windows(b"shop-42".len()).any(|w| w == b"shop-42"));
+    let mut report = report::Report::default();
+    report.add("2026-12-26", &data);
+    let json = String::from_utf8(report.json("in.example", |_| true)).unwrap();
+    assert!(json.contains("\"own\":1"), "{json}");
+    assert!(json.contains("\"keystore\":0"), "{json}");
+    assert!(json.contains("\"random\":0"), "{json}");
+    assert!(json.contains("\"phones\":1"), "{json}");
+    assert!(!json.contains("shop-42"), "{json}");
     // Unicode is allowed, up to 64 characters, without control characters.
     let good = BODY
         .replace("id 8f3a1c09e4b27d65a1c3e5f7092b4d68", "id caf\u{e9}-42")
@@ -339,7 +353,7 @@ fn report_joins_days_and_leaves_out_a_damaged_day() {
             .create(&format!("{app}/{day}/part-0000000000000001-1"), bytes)
             .unwrap();
     };
-    put("in.a", "2026-12-24", b"DC4 damaged");
+    put("in.a", "2026-12-24", b"DC5 damaged");
     put("in.a", "2026-12-25", &good);
     put("in.b", "2026-12-25", &good);
     let counts = Counts::open(store.clone(), None).unwrap();
@@ -376,12 +390,8 @@ fn a_hanging_function_has_one_worker_and_a_bounded_queue() {
     let before = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|text| {
-            text.lines().find_map(|line| {
-                line.strip_prefix("Threads:")?
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-            })
+            text.lines()
+                .find_map(|line| line.strip_prefix("Threads:")?.trim().parse::<usize>().ok())
         });
     let counts = Counts::open(
         store,
@@ -408,7 +418,11 @@ fn a_hanging_function_has_one_worker_and_a_bounded_queue() {
             .unwrap();
         counts.hand(message);
     }
-    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
     for _ in 0..200 {
         if started.load(Ordering::SeqCst) {
             break;
@@ -421,12 +435,8 @@ fn a_hanging_function_has_one_worker_and_a_bounded_queue() {
         let after = std::fs::read_to_string("/proc/self/status")
             .ok()
             .and_then(|text| {
-                text.lines().find_map(|line| {
-                    line.strip_prefix("Threads:")?
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                })
+                text.lines()
+                    .find_map(|line| line.strip_prefix("Threads:")?.trim().parse::<usize>().ok())
             });
         if let Some(after) = after {
             assert!(after <= before + 50, "{before} threads became {after}");

@@ -85,7 +85,7 @@ impl Report {
             (
                 n[STARTS],
                 n[BAD].saturating_add(n[LATE_CRASH]),
-                n[KEYSTORE] + n[RANDOM],
+                n[KEYSTORE] + n[RANDOM] + n[OWN],
             )
         });
         let bad = bad.max(self.undone.get(&release).copied().unwrap_or(0));
@@ -129,6 +129,11 @@ impl Report {
                 out,
                 ",\"starts\":{},\"bad_starts\":{},\"bug_starts\":{},\"crashes\":{},\"late_crashes\":{},\"cut\":{},\"undone\":{}",
                 n[STARTS], n[BAD], n[BUGS], n[CRASH], n[LATE_CRASH], n[CUT], entry.undone
+            );
+            let _ = write!(
+                out,
+                ",\"id_sources\":{{\"keystore\":{},\"random\":{},\"own\":{}}}",
+                n[KEYSTORE], n[RANDOM], n[OWN]
             );
             out.push_str(",\"bugs\":[");
             let mut bugs: Vec<_> = entry.totals.bugs.iter().collect();

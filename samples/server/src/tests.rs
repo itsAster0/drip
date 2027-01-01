@@ -1005,12 +1005,24 @@ fn a_panicking_or_hanging_counts_function_neither_holds_up_nor_breaks_taking() {
             &body,
         )
     };
-    // A panic in the function doesn't disturb the answer or the server.
+    // A panic in the function doesn't disturb the answer, the server or the worker.
     let before = Instant::now();
     let answer = post(1, "boom");
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
     assert!(before.elapsed() < Duration::from_secs(2));
-    // A hanging function doesn't hold up the answer or the next message's function.
+    let answer = post(3, "ok");
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    for _ in 0..200 {
+        if seen.lock().unwrap().contains(&"ok".to_string()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        seen.lock().unwrap().contains(&"ok".to_string()),
+        "the worker stopped after a panic"
+    );
+    // A hanging function doesn't hold up the answer or the next message's taking.
     let before = Instant::now();
     let answer = post(2, "hang");
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
@@ -1025,20 +1037,29 @@ fn a_panicking_or_hanging_counts_function_neither_holds_up_nor_breaks_taking() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(started.load(Ordering::SeqCst), "the hanging function began");
-    let answer = post(3, "ok");
+    let before = Instant::now();
+    let answer = post(4, "later");
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
-    for _ in 0..200 {
-        if seen.lock().unwrap().contains(&"ok".to_string()) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(seen.lock().unwrap().contains(&"ok".to_string()));
+    assert!(
+        before.elapsed() < Duration::from_secs(2),
+        "taking waited for the hanging function"
+    );
+    assert!(!seen.lock().unwrap().contains(&"later".to_string()));
     {
         let (lock, wait) = &*release;
         *lock.lock().unwrap() = true;
         wait.notify_all();
     }
+    for _ in 0..200 {
+        if seen.lock().unwrap().contains(&"later".to_string()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        seen.lock().unwrap().contains(&"later".to_string()),
+        "the worker didn't go on after the function returned"
+    );
     running.stop();
 }
 
@@ -1347,7 +1368,11 @@ fn a_stopping_rule_can_take_a_bad_release_back_when_somebody_may_revert() {
     assert!(changed.contains("\"take_back\":true"), "{changed}");
     crate::stop_bad::look(&job, &own, &live_counts);
     let channel = test_channel(&core, app, "main");
-    assert_eq!(channel.back_from, Some(2), "the bad release wasn't taken back");
+    assert_eq!(
+        channel.back_from,
+        Some(2),
+        "the bad release wasn't taken back"
+    );
     assert_eq!(channel.at(), 1);
     assert_eq!(channel.back_from, Some(2));
     let page = test_owner(&core).events(app, Some(&start), 256).unwrap();
@@ -1652,8 +1677,7 @@ fn the_stopping_rule_reads_no_counts_while_off_and_once_for_an_app() {
         inner: Folder::new(&temp.0.join("counts-store")).unwrap(),
         ops: ops.clone(),
     });
-    let counts =
-        crate::counts::Counts::open(Own::new(counting, "counts").unwrap(), None).unwrap();
+    let counts = crate::counts::Counts::open(Own::new(counting, "counts").unwrap(), None).unwrap();
     let stop_own = Own::new(
         Arc::new(Folder::new(&temp.0.join("stop-store")).unwrap()),
         "stop_bad",
@@ -1669,7 +1693,11 @@ fn the_stopping_rule_reads_no_counts_while_off_and_once_for_an_app() {
         .unwrap();
     ops.store(0, Ordering::SeqCst);
     crate::stop_bad::look(&caller, &stop_own, &counts);
-    assert_eq!(ops.load(Ordering::SeqCst), 0, "the counts were read while off");
+    assert_eq!(
+        ops.load(Ordering::SeqCst),
+        0,
+        "the counts were read while off"
+    );
     stop_own
         .values(app, "main")
         .unwrap()
@@ -2421,10 +2449,7 @@ fn each_part_can_be_left_out_without_breaking_the_others() {
         ("plans", vec![&plans]),
         ("counts", vec![&counts]),
         ("stop_bad", vec![&stop_bad]),
-        (
-            "all",
-            vec![&logins, &previews, &plans, &counts, &stop_bad],
-        ),
+        ("all", vec![&logins, &previews, &plans, &counts, &stop_bad]),
     ];
     for (name, parts) in cases {
         let setup = Setup::new(settings.clone()).unwrap();

@@ -36,6 +36,7 @@ const KEYSTORE: usize = 13;
 const RANDOM: usize = 14;
 const OTHER: usize = 15;
 const LATE_CRASH: usize = 16;
+const OWN: usize = 17;
 const BANDS: [&str; 5] = ["32", "64", "96", "128", "more"];
 const FIELDS: [&str; 8] = [
     "starts",
@@ -105,7 +106,7 @@ fn place(s: &str) -> bool {
 
 #[derive(Default, Clone)]
 pub(super) struct Totals {
-    pub(super) n: [u64; 17],
+    pub(super) n: [u64; 18],
     pub(super) bugs: BTreeMap<String, u64>,
 }
 
@@ -210,8 +211,6 @@ struct Incoming {
     id: Option<u64>,
     /// Set only for an id of the app's own.
     own_id: Option<String>,
-    /// Whether the id is the phone's own random or Keystore id, which goes into the phone sketches.
-    phone: bool,
     totals: Totals,
     undone: BTreeSet<u64>,
 }
@@ -286,32 +285,33 @@ impl Incoming {
         } else {
             day
         };
-        let (id, own_id, phone) = if let Some(id) = fields.remove("id") {
+        let (id, own_id) = if let Some(id) = fields.remove("id") {
             match fields.remove("id_source")? {
                 "keystore" => {
                     if !hex(id, 32) {
                         return None;
                     }
                     n[KEYSTORE] = 1;
-                    (Some(hash(id)), None, true)
+                    (Some(hash(id)), None)
                 }
                 "random" => {
                     if !hex(id, 32) {
                         return None;
                     }
                     n[RANDOM] = 1;
-                    (Some(hash(id)), None, true)
+                    (Some(hash(id)), None)
                 }
                 "own" => {
                     if !valid_own_id(id) {
                         return None;
                     }
-                    (Some(hash(id)), Some(id.to_string()), false)
+                    n[OWN] = 1;
+                    (Some(hash(id)), Some(id.to_string()))
                 }
                 _ => return None,
             }
         } else {
-            (None, None, false)
+            (None, None)
         };
         for (i, key) in FIELDS.iter().enumerate() {
             if let Some(value) = fields.remove(key) {
@@ -340,7 +340,6 @@ impl Incoming {
             channel: channel.unwrap_or("").into(),
             id,
             own_id,
-            phone,
             totals,
             undone,
         })
@@ -442,8 +441,7 @@ impl Live {
         let phone = msg.id;
         let own = msg.own_id.clone();
         let day = self.days.entry(key).or_default();
-        if msg.phone
-            && let Some(id) = phone
+        if let Some(id) = phone
             && msg.totals.n[STARTS] != 0
         {
             day.people
@@ -451,9 +449,7 @@ impl Live {
                 .or_default()
                 .insert(id)
         }
-        if msg.phone
-            && let Some(id) = phone
-        {
+        if let Some(id) = phone {
             let bad = (msg.totals.n[BAD] != 0 || msg.totals.n[LATE_CRASH] != 0).then_some(release);
             for r in bad.into_iter().chain(msg.undone.iter().copied()) {
                 day.bad_people
@@ -614,10 +610,7 @@ impl Counts {
     }
 
     pub(crate) fn hand(&self, message: Message) {
-        let queue = self
-            .queue
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());
         let Some(sender) = queue.as_ref() else {
             return;
         };

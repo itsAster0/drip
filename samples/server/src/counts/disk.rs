@@ -12,7 +12,7 @@ fn string(out: &mut Vec<u8>, s: &str) {
 }
 
 pub(super) fn encode(day: &Day, parts: &BTreeSet<String>) -> Vec<u8> {
-    let mut out = b"DC4".to_vec();
+    let mut out = b"DC5".to_vec();
     for n in [
         parts.len(),
         day.rows.len(),
@@ -105,7 +105,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<(Day, BTreeSet<String>)> {
     if &sha256(data).0 != check {
         return None;
     }
-    let mut input = Input(data.strip_prefix(b"DC4")?);
+    let mut input = Input(data.strip_prefix(b"DC5")?);
     let mut day = Day::default();
     let mut parts = BTreeSet::new();
     let (files, rows, people, bad_people, undone) = (
