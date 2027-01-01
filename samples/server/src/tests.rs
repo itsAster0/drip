@@ -656,3 +656,348 @@ fn the_preview_page_is_plain_strict_and_forgets_ended_previews() {
     );
     running.stop();
 }
+
+const TEST_ACTIONS: [drip_server_core::Action; 16] = [
+    drip_server_core::Action::State,
+    drip_server_core::Action::Events,
+    drip_server_core::Action::Parts,
+    drip_server_core::Action::Put,
+    drip_server_core::Action::Register,
+    drip_server_core::Action::Release,
+    drip_server_core::Action::Override,
+    drip_server_core::Action::Create,
+    drip_server_core::Action::Give,
+    drip_server_core::Action::Share,
+    drip_server_core::Action::Defaults,
+    drip_server_core::Action::Cancel,
+    drip_server_core::Action::Stop,
+    drip_server_core::Action::Revert,
+    drip_server_core::Action::Preview,
+    drip_server_core::Action::Advance,
+];
+
+fn test_owner(core: &Core) -> drip_server_core::Context<'_> {
+    core.context("owner", &["*"], &["*"], &TEST_ACTIONS)
+        .unwrap()
+}
+
+fn test_keys(temp: &Temp) -> (drip_release::Keys, drip_server_core::Key) {
+    let keys = drip_release::Keys::new(&temp.0.join("keys"));
+    keys.make_unprotected().unwrap();
+    let key = drip_server_core::Key {
+        turn: 0,
+        public: keys.first_public().unwrap(),
+    };
+    (keys, key)
+}
+
+fn test_module(number: u64) -> Vec<u8> {
+    drip_code::encode(&drip_code::Module {
+        ints: vec![number as i64],
+        ..Default::default()
+    })
+}
+
+fn test_list(
+    app: &str,
+    key: &drip_server_core::Key,
+    number: u64,
+    module: &[u8],
+    preview: Option<&str>,
+) -> drip_engine::release::List {
+    let file = drip_engine::release::File {
+        name: drip_engine::release::sha256(module),
+        size: module.len() as u32,
+    };
+    let mut list = drip_engine::release::List {
+        app: app.into(),
+        number,
+        made_at: 1_800_000_000,
+        key: key.clone(),
+        files: vec![file],
+        preview: preview.map(String::from),
+        ..Default::default()
+    };
+    list.made_for = list.short_name();
+    list
+}
+
+/// Releases the first build in the store and returns (seen, signed slip digest).
+fn publish_build(
+    core: &Arc<Core>,
+    keys: &drip_release::Keys,
+    app: &str,
+    key: &drip_server_core::Key,
+    seen: u64,
+) -> (u64, drip_engine::release::Name) {
+    use drip_engine::release::sha256;
+    use drip_release::{Listed, Slip, Went};
+    use drip_server_core::Part;
+    let module = test_module(1);
+    let list = test_list(app, key, 1, &module, None);
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let engine = b"engine\n".to_vec();
+    let engine_name = sha256(&engine);
+    let slip = Slip {
+        app: app.into(),
+        number: 1,
+        version: "1.0".into(),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Inside,
+        }],
+        build: Some((1, list_name, engine_name)),
+        ..Slip::default()
+    };
+    let signed = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    let owner = test_owner(core);
+    owner
+        .put(
+            app,
+            Part::File(drip_engine::release::sha256(&module)),
+            &module,
+        )
+        .unwrap();
+    owner.put(app, Part::Paper(list_name), &list_bytes).unwrap();
+    owner.put(app, Part::Paper(engine_name), &engine).unwrap();
+    let done = owner
+        .release(app, seen, &signed, drip_server_core::Delivery::Default)
+        .unwrap();
+    (done.seen, sha256(&signed))
+}
+
+/// Sends an over-the-air release after `after`, with an optional preview and delivery.
+fn publish_air(
+    core: &Arc<Core>,
+    keys: &drip_release::Keys,
+    app: &str,
+    key: &drip_server_core::Key,
+    seen: u64,
+    number: u64,
+    after: drip_engine::release::Name,
+    preview: Option<&str>,
+    delivery: drip_server_core::Delivery,
+) -> (u64, drip_engine::release::Name) {
+    use drip_engine::release::sha256;
+    use drip_release::{Listed, Slip, Went};
+    use drip_server_core::Part;
+    let module = test_module(number);
+    let list = test_list(app, key, number, &module, preview);
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = keys.signed(None, &list_bytes).unwrap();
+    let signed_name = sha256(&signed_list);
+    let slip = Slip {
+        app: app.into(),
+        number,
+        version: format!("1.{}", number - 1),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        after: Some(after),
+        preview: preview.map(String::from),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_name),
+        }],
+        ..Slip::default()
+    };
+    let signed = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    let owner = test_owner(core);
+    owner
+        .put(app, Part::File(sha256(&module)), &module)
+        .unwrap();
+    owner
+        .put(app, Part::Paper(signed_name), &signed_list)
+        .unwrap();
+    let done = owner.release(app, seen, &signed, delivery).unwrap();
+    (done.seen, sha256(&signed))
+}
+
+fn test_channel(core: &Core, app: &str, channel: &str) -> drip_server_core::Channel {
+    let owner = test_owner(core);
+    match owner
+        .state(drip_server_core::Query::Channel(app, channel))
+        .unwrap()
+    {
+        drip_server_core::View::Channel { channel, .. } => *channel,
+        _ => unreachable!(),
+    }
+}
+
+fn test_seen(core: &Core, app: &str) -> u64 {
+    let owner = test_owner(core);
+    match owner.state(drip_server_core::Query::App(app)).unwrap() {
+        drip_server_core::View::App { seen, .. } => seen,
+        _ => unreachable!(),
+    }
+}
+
+fn run_plans(core: &Arc<Core>) {
+    let caller = core
+        .context(
+            "the plan",
+            &["*"],
+            &["*"],
+            &[
+                drip_server_core::Action::State,
+                drip_server_core::Action::Advance,
+            ],
+        )
+        .unwrap();
+    crate::plans::advance_due(&caller);
+}
+
+#[test]
+fn plans_advance_one_step_at_a_time_and_two_servers_do_each_step_once() {
+    use drip_engine::release::Rule;
+    use drip_server_core::{Delivery, Folder, Rollout, Shares};
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("plans-race");
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let store_path = temp.0.join("store");
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let rollout = Rollout {
+        shares: Shares::read("10, 50 after 1m, 80 after 1m, 100 after 1m").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    };
+    let (seen, _) = publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::With(rollout),
+    );
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+
+    // After the server was away for an hour, only one step runs, and the next waits from now.
+    now.store(1_800_003_600, Ordering::SeqCst);
+    run_plans(&core);
+    let channel = test_channel(&core, app, "main");
+    let going = channel.going.as_ref().unwrap();
+    assert_eq!(going.share, 50);
+    assert_eq!(going.since, 1_800_003_600);
+    assert_eq!(test_seen(&core, app), seen + 1);
+
+    // Two servers on one store do the next step once.
+    now.store(1_800_003_660, Ordering::SeqCst);
+    let store_path2 = store_path.clone();
+    let clock2 = now.clone();
+    let core2 = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path2).unwrap()), move || {
+            clock2.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for core in [&core, &core2] {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let caller = core
+                    .context(
+                        "the plan",
+                        &["*"],
+                        &["*"],
+                        &[
+                            drip_server_core::Action::State,
+                            drip_server_core::Action::Advance,
+                        ],
+                    )
+                    .unwrap();
+                barrier.wait();
+                crate::plans::advance_due(&caller);
+            });
+        }
+    });
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 80);
+    assert_eq!(test_seen(&core, app), seen + 2);
+
+    // The last step waits its minute after the one before, also after another pause.
+    now.store(1_800_003_720, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").at(), 2);
+    assert_eq!(test_seen(&core, app), seen + 3);
+}
+
+#[test]
+fn plan_steps_wait_for_the_hours_of_the_plan() {
+    use drip_engine::release::Rule;
+    use drip_server_core::{Delivery, Folder, Hours, Rollout, Shares};
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("plans-hours");
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let rollout = Rollout {
+        shares: Shares::read("10, 100 after 1m").unwrap(),
+        rule: Rule::all(),
+        hours: Hours::read("mon-fri 9-17 UTC", 0).unwrap(),
+        at: None,
+    };
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::With(rollout),
+    );
+    // Friday 08:02 UTC, before the working hours: the step is due but waits.
+    now.store(1_800_000_120, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+    // Saturday 10:00 UTC: still not allowed.
+    now.store(1_800_093_600, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+    // Monday 08:59 UTC: one minute early.
+    now.store(1_800_262_740, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").going.unwrap().share, 10);
+    // Monday 09:00 UTC: allowed, and the step waits from when it actually ran.
+    now.store(1_800_262_800, Ordering::SeqCst);
+    run_plans(&core);
+    assert_eq!(test_channel(&core, app, "main").at(), 2);
+}

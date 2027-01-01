@@ -4,6 +4,7 @@ mod check;
 mod curl;
 mod logins;
 mod own;
+mod plans;
 mod previews;
 #[cfg(test)]
 mod s3;
@@ -15,6 +16,7 @@ mod time;
 
 pub use logins::{Logins, logins};
 pub use own::{Own, Value, Values};
+pub use plans::plans;
 pub use previews::previews;
 pub use serve::serve;
 pub use settings::{Settings, new};
