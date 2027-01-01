@@ -185,6 +185,7 @@ deletes it afterwards. What a script keeps in `saved x: private` is sealed alrea
 - Another picture gets another file name, because the renderer keeps what it has read by that name. When the file is gone, nothing is shown.
 - A picture from the web is an effect like any other: `source photo: Image? = Pictures.load(url)`. So `needs`, waiting, failing, trying again and tests
   are those that every `source` has, and a row far down fetches nothing. Defaults in `plugins/pictures.drip` (64 MB `pictures.room`, 20 MB `pictures.each`, 24 h `pictures.fresh`, 15 s `pictures.connect`, 30 s `pictures.wait`, 5 `pictures.redirects`) change with `settings pictures { fresh: 7d  room: 128 MB }` in `app.drip` or per-call inputs on `Pictures.load` (all but `room`).
+- A picture from base64 text is `pictures.from_base64(text)`. It does the decoding off the screen's thread, limits the bytes by `each` and the picture to 16,384 units on a side and 16,000,000 pixels, and fails with a plain message when the text isn't a picture. It keeps the file as `Pictures.load` does.
 - A script can keep an `Image` in a state, but not in a `saved`, because Android may clear the folder.
 
 ## Examples

@@ -2054,6 +2054,35 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         folder.deleteRecursively()
     },
 
+    "http_android reads a base64 picture and refuses what isn't one" to {
+        val script = Script(this)
+        val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
+        val png = hills()
+        val text = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
+        fun decode(what: String, each: Long = 20L shl 20) = script.ask(Kinds.image) {
+            PicturesAnswer(script.app).from_base64(it, what, each, 64L shl 20)
+        }!!
+        val path = decode(text)
+        check(File(path).readBytes().contentEquals(png)) { path }
+        same("failed 4 This isn't a picture", decode("not a picture"))
+        same(
+            "failed 4 This isn't a picture",
+            decode(android.util.Base64.encodeToString(byteArrayOf(1, 2, 3, 4), android.util.Base64.NO_WRAP)),
+        )
+        same("failed 4 This picture is too large", decode(text, each = 10))
+        val giant = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+            0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x13, 0x88.toByte(), 0x00, 0x00, 0x13, 0x88.toByte(),
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        )
+        same(
+            "failed 4 This picture is too large",
+            decode(android.util.Base64.encodeToString(giant, android.util.Base64.NO_WRAP)),
+        )
+        folder.deleteRecursively()
+    },
+
     "http_android makes room for pictures, but keeps those that the app has got" to {
         val script = Script(this)
         val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }

@@ -1,10 +1,13 @@
 // Small screens for the tests of the small language and screen points on a phone.
+use pictures
 
 state page = "home"
 state shown = false
 state plain = 0
 state peeked = 0
 state sheet_open = false
+state picture_text = ""
+state base64_picture: Image? = nil
 
 fn close() {
   shown = false
@@ -54,12 +57,38 @@ screen Shade() {
   }
 }
 
+screen Encoded() {
+  column(width: .fill, height: .fill, pad: 16, gap: 12) {
+    button("Decode") {
+      let got = pictures.from_base64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==") else err {
+        picture_text = "error {err.message}"
+        return
+      }
+      base64_picture = got
+      picture_text = "picture ready"
+    }
+    button("Bad base64") {
+      let got = pictures.from_base64("not a picture") else err {
+        picture_text = "error {err.message}"
+        return
+      }
+      base64_picture = got
+      picture_text = "picture ready"
+    }
+    if let pic = base64_picture { image(pic, about: "Decoded", width: 32, height: 32) }
+    text(picture_text)
+    button("To home") { page = "home" }
+  }
+}
+
 screen Home() {
   column(pad: 16, gap: 12) {
     if page == "distance" { Distance() }
     if page == "pages" { Pages() }
     if page == "shade" { Shade() }
+    if page == "encoded" { Encoded() }
     if page == "home" {
+      button("Encoded") { page = "encoded" }
       button("Shade") { page = "shade" }
       button("Distance") { page = "distance" }
       button("Pages") { page = "pages" }

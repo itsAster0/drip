@@ -175,7 +175,6 @@ the language need the owner's yes.
 14. Reading `source.updated` or `.loading` while drawing without a fetch.
 15. How wide a text is, and how many lines it takes.
 16. `zoom`: hearing how large it is, and setting it.
-17. A base64 picture as an `Image` without a plugin.
 18. A word for what stays above a `shared` flight, which lies on top about 0.2 s longer than it seems to move.
 19. `slip(..)` that stays where the finger leaves it.
 21. A `Replay` record as a file to share. As text a phone copies less than 1 MB of its 2 MB.

@@ -3,6 +3,7 @@ package drip.test
 import android.os.SystemClock
 import android.view.View
 import drip.renderer.BoxPart
+import drip.renderer.ImagePart
 
 /** The part that shows this text and takes taps, or null. */
 private fun World.widget(text: String): View? = showing(text)
@@ -88,6 +89,17 @@ internal val pointsTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(now > before) { "the sheet did not slide down: $before to $now" }
         }
         until("the sheet gone") { widget("Sheet text")?.isShown != true }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "points: 17 a base64 picture becomes an Image and bad text is a plain error" to {
+        press("Encoded")
+        press("Bad base64")
+        until("plain error") { widget("error This isn't a picture")?.isShown == true }
+        press("Decode")
+        until("picture ready") { widget("picture ready")?.isShown == true }
+        until("the decoded picture") {
+            renderer.view.parts().filterIsInstance<ImagePart>().any { it.contentDescription == "Decoded" && it.isPictured }
+        }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )
