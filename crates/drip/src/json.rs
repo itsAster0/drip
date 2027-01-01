@@ -58,10 +58,7 @@ pub fn sent_releases(said: &str) -> String {
 pub fn failed(errors: &[String]) -> String {
     object(&[
         ("good", "false".to_string()),
-        (
-            "messages",
-            list(errors.iter().map(|it| text(it))),
-        ),
+        ("messages", list(errors.iter().map(|it| text(it)))),
     ])
 }
 

@@ -262,9 +262,7 @@ fn preview(it: cli::Preview) -> Result<Done> {
         if !has_key {
             said += &no_key;
         }
-        let json = preview_json(
-            &channel_name, number, &version, &url, page, end_at, false,
-        );
+        let json = preview_json(&channel_name, number, &version, &url, page, end_at, false);
         return Ok(Done { text: said, json });
     }
     if !has_key {
@@ -307,9 +305,7 @@ fn preview(it: cli::Preview) -> Result<Done> {
         air.iter().map(|it| (&it.list, Some(slug))),
     );
     done += &share_block(&url, &channel_name, page);
-    let json = preview_json(
-        &channel_name, number, &version, &url, page, end_at, true,
-    );
+    let json = preview_json(&channel_name, number, &version, &url, page, end_at, true);
     Ok(Done { text: done, json })
 }
 

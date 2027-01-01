@@ -101,8 +101,7 @@ fn sync(
             .iter()
             .map(|it| (it, kept.history.preview_of(it.number))),
     );
-    let (given, lost, gave) =
-        give_back(&server, &release, state, &kept, &needed, restore)?;
+    let (given, lost, gave) = give_back(&server, &release, state, &kept, &needed, restore)?;
     out += &gave;
     let sent: BTreeSet<u64> = kept.sent.iter().map(|it| it.number).collect();
     let only: Vec<u64> = sent
@@ -129,7 +128,16 @@ fn sync(
         ("skipped_modules", skipped.len().to_string()),
         ("gave_back_files", given.to_string()),
         ("lost_files", lost.to_string()),
-        ("only_here", format!("[{}]", only.iter().map(u64::to_string).collect::<Vec<_>>().join(","))),
+        (
+            "only_here",
+            format!(
+                "[{}]",
+                only.iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        ),
     ]);
     if out.is_empty() {
         out += "Everything is here and there\n";

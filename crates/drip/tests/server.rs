@@ -58,8 +58,7 @@ const ALL: &[Action] = &[
 fn start_core(store: &Path, token: &str, actor: Actor, preview_page: bool) -> Running {
     let core = Core::open(Box::new(Folder::new(store).unwrap())).unwrap();
     let token = token.to_string();
-    let builder = Builder::new(core)
-        .auth(move |given| Ok((given == token).then(|| actor.clone())));
+    let builder = Builder::new(core).auth(move |given| Ok((given == token).then(|| actor.clone())));
     let builder = if preview_page {
         builder.route("/ext/preview", |_, _| {
             Ok(Response::new(200, "text/html", "preview page"))
@@ -2524,8 +2523,11 @@ fn channel_json_has_named_fields_for_reading_and_changing() {
     let value = json_object(&out);
     assert!(matches!(field(&value, "good"), Json::Bool(true)));
     assert_eq!(as_array(field(&value, "channels")).len(), 1);
-    assert_eq!(as_text(field(&as_array(field(&value, "channels"))[0], "channel")), "main");
-    assert_eq!(as_number(field(&field(&value, "default"), "share")), 100);
+    assert_eq!(
+        as_text(field(&as_array(field(&value, "channels"))[0], "channel")),
+        "main"
+    );
+    assert_eq!(as_number(field(field(&value, "default"), "share")), 100);
     assert!(err.contains("main has release 1"), "{err}");
 
     let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "main", "--json"]);
@@ -2542,7 +2544,8 @@ fn channel_json_has_named_fields_for_reading_and_changing() {
     assert!(as_array(field(&failed, "messages")).len() == 1);
     assert!(err.contains("--yes"), "{err}");
 
-    let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "beta", "--add", "--yes", "--json"]);
+    let (ok, out, err) =
+        ann.drip_split(&["channel", "app.drip", "beta", "--add", "--yes", "--json"]);
     assert!(ok, "{err}");
     let changed = json_object(&out);
     assert!(matches!(field(&changed, "good"), Json::Bool(true)));
@@ -2594,7 +2597,10 @@ fn release_and_rollback_json_name_the_sent_releases() {
         "--json",
     ]);
     assert!(ok);
-    assert!(matches!(field(&json_object(&out), "unchanged"), Json::Bool(true)));
+    assert!(matches!(
+        field(&json_object(&out), "unchanged"),
+        Json::Bool(true)
+    ));
 
     let (ok, out, err) = ann.drip_split(&[
         "rollback",
@@ -2667,13 +2673,22 @@ fn preview_without_a_page_prints_the_channel_instead_of_the_link() {
     let ann = place.with_login("Ann");
     ann.good(SEND);
     let (ok, out, err) = ann.drip_split(&[
-        "preview", "app.drip", "AndroidManifest.xml", "gone-page", "--yes", "--json",
+        "preview",
+        "app.drip",
+        "AndroidManifest.xml",
+        "gone-page",
+        "--yes",
+        "--json",
     ]);
     assert!(ok, "{err}");
     let value = json_object(&out);
     assert!(matches!(field(&value, "link"), Json::Null));
     let (ok, out, err) = ann.drip_split(&[
-        "preview", "app.drip", "AndroidManifest.xml", "gone-page2", "--yes",
+        "preview",
+        "app.drip",
+        "AndroidManifest.xml",
+        "gone-page2",
+        "--yes",
     ]);
     assert!(ok, "{err}");
     assert!(out.contains("Channel: preview/gone-page2"), "{out}");
@@ -2694,7 +2709,10 @@ fn a_strange_token_works_and_stays_out_of_errors() {
     std::fs::write(ben.0.join(".keys/login"), "wrong token").unwrap();
     let (good, text) = ben.drip(&["channel", "app.drip"]);
     assert!(!good, "{text}");
-    assert!(text.contains("This login isn't right") && text.contains("Fix:"), "{text}");
+    assert!(
+        text.contains("This login isn't right") && text.contains("Fix:"),
+        "{text}"
+    );
     assert!(!text.contains(token), "{text}");
 }
 
@@ -2768,7 +2786,13 @@ fn a_lost_answer_keeps_the_waiting_release_until_state_says_it_landed() {
     std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let out = ann
-        .command(&["release", "app.drip", "AndroidManifest.xml", "--send", "--yes"])
+        .command(&[
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--send",
+            "--yes",
+        ])
         .env("PATH", path)
         .output()
         .unwrap();
@@ -2812,8 +2836,8 @@ fn a_change_at_an_old_revision_says_to_look_again() {
         .env("FIRST", hers)
         .env_remove("DRIP_NAME");
     let out = command.output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string()
-        + &String::from_utf8_lossy(&out.stderr);
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{text}");
     assert!(
         text.contains("The app has changed. Look again")
