@@ -1,9 +1,22 @@
 //! A release server built from parts on the public interface of drip-server-core.
 mod bucket;
+mod check;
 mod curl;
+mod own;
+#[cfg(test)]
+mod s3;
+mod serve;
 mod settings;
+#[cfg(test)]
+mod tests;
 mod time;
+
+pub use own::{Own, Value, Values};
+pub use serve::serve;
 pub use settings::{Settings, new};
+
+use drip_server_core::{Action, Actor, Builder, Core, Store};
+use std::sync::Arc;
 
 fn random() -> std::io::Result<String> {
     use std::io::Read;
@@ -11,16 +24,6 @@ fn random() -> std::io::Result<String> {
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(drip_engine::release::Name(bytes).to_string())
 }
-
-#[cfg(test)]
-mod s3;
-#[cfg(test)]
-mod tests;
-
-mod own;
-use drip_server_core::{Action, Actor, Builder, Core, Store};
-pub use own::{Own, Value, Values};
-use std::sync::Arc;
 
 /// Adds one independent feature to a server.
 pub type Part = fn(Builder, &Setup) -> Result<Builder, String>;

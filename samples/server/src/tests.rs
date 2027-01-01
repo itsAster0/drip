@@ -375,6 +375,26 @@ fn a_writer_that_died_before_updating_latest_is_found() {
 }
 
 #[test]
+fn the_program_makes_a_folder_and_checks_it() {
+    let temp = Temp::new("program");
+    let home = temp.0.join("home");
+    let at = home.to_str().unwrap();
+    assert!(
+        crate::serve::dispatch(&["check", at], &[])
+            .unwrap_err()
+            .contains("isn't the folder of a server")
+    );
+    crate::serve::dispatch(&["new", at], &[]).unwrap();
+    assert!(
+        crate::serve::dispatch(&["new", at], &[])
+            .unwrap_err()
+            .contains("is there already")
+    );
+    crate::serve::dispatch(&["check", at], &[]).unwrap();
+    assert_eq!(Settings::read(&home).unwrap().listen.port(), 8087);
+}
+
+#[test]
 fn two_channels_never_share_a_folder() {
     let temp = Temp::new("channel-folders");
     let setup = Setup::new(Settings::new(&temp.0)).unwrap();

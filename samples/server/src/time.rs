@@ -84,6 +84,7 @@ pub fn parse_iso_utc(text: &str) -> Option<u64> {
 }
 
 /// Formats Unix seconds as an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS.000Z`).
+#[cfg(test)]
 pub fn format_iso_utc(utc: u64) -> String {
     let (year, month, day, hour, minute, second) = unix_to_civil(utc);
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
@@ -161,6 +162,7 @@ pub fn format_http_date(utc: u64) -> String {
     format!("{weekday}, {day:02} {month_name} {year:04} {hour:02}:{minute:02}:{second:02} GMT")
 }
 
+#[cfg(test)]
 fn unix_to_civil(utc: u64) -> (i64, u64, u64, u64, u64, u64) {
     let days = (utc / 86_400) as i64 + 719_468;
     let era = days.div_euclid(146_097);
