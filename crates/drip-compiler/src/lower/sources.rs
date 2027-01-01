@@ -390,7 +390,9 @@ impl<'t> Lower<'t> {
             let fields: Vec<u16> = (0..slots.len() as u16).collect();
             return Some(vec![self.fresh(What::New(fields), raw, slots)]);
         }
-        let own = [Own::Value, Own::Loading, Own::Error, Own::Updated, Own::Old].get(field).copied()?;
+        let own = [Own::Value, Own::Loading, Own::Error, Own::Updated, Own::Old]
+            .get(field)
+            .copied()?;
         Some(self.state_in(&Hidden::Source(id, own), scope))
     }
 

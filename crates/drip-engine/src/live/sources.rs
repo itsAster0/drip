@@ -622,7 +622,11 @@ impl<I: Interpreter + Draws> Live<I> {
 
     /// Copies the states of a source into the quiet copies that `source.state` reads.
     pub(super) fn sync_mirrors(&mut self, scope: u64, kind: u32) {
-        let sources: Vec<_> = self.sources.of_kind(kind).map(|at| self.sources.all[at].clone()).collect();
+        let sources: Vec<_> = self
+            .sources
+            .of_kind(kind)
+            .map(|at| self.sources.all[at].clone())
+            .collect();
         for source in sources {
             for (actual, mirror) in [
                 (source.updated, source.mirror_updated),

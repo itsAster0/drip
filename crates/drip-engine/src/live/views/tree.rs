@@ -975,13 +975,12 @@ impl Views {
                 Some(Got::Effects(at)) => Some(looks.effects(at).0.clone()),
                 _ => None,
             };
-            let zoom =
-                (part.means == Means::Zoom).then(|| {
-                    (
-                        tale.num(line, told::zooms::MOST) as f32,
-                        tale.num(line, told::zooms::AT) as f32,
-                    )
-                });
+            let zoom = (part.means == Means::Zoom).then(|| {
+                (
+                    tale.num(line, told::zooms::MOST) as f32,
+                    tale.num(line, told::zooms::AT) as f32,
+                )
+            });
             let shades = part.means == Means::Above && !tale.is_true(line, told::above::BESIDE);
             let above_shade = shades.then(|| match tale.num(line, told::above::SHADE) {
                 shade if shade.is_finite() => shade.clamp(0.0, 1.0),
@@ -1099,8 +1098,7 @@ impl Views {
                         Some(told) => told.1 = at,
                         None => self.zoomed.push((part.node, at)),
                     }
-                    tree.set_zoom_to(part.node, most, at)
-                        .expect("it's a box");
+                    tree.set_zoom_to(part.node, most, at).expect("it's a box");
                 } else {
                     tree.set_zoom(part.node, most).expect("it's a box");
                 }
@@ -2369,7 +2367,10 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             let y = y.clamp(first, last);
             let far = |at: i32, side: i32| (at - side) as f32 / unit;
-            let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), edge as f32 / unit]];
+            let pad = [
+                [far(x, sides[0]), 0.0],
+                [far(y, covered[1]), edge as f32 / unit],
+            ];
             tree.set_values(node, of(pad)).expect("it holds others");
         }
         Ok(())

@@ -6,7 +6,8 @@ use super::*;
 use crate::layout::DragState;
 use drip_code::border::Interpreter;
 use drip_code::told::{
-    LOOKS, drag, on_change, on_drag, on_every, on_first, on_open, on_past, on_sent, on_turned, wears,
+    LOOKS, drag, on_change, on_drag, on_every, on_first, on_open, on_past, on_sent, on_turned,
+    wears,
 };
 use drip_code::views::Draws;
 
@@ -418,20 +419,22 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Gives each `on scroll.first` the key of the first part or row that is seen, when that changed.
     pub(super) fn check_first(&mut self, tree: &Tree) {
         for at in 0..self.views.ons.len() {
-            let Some(on) = &self.views.ons[at] else { continue };
+            let Some(on) = &self.views.ons[at] else {
+                continue;
+            };
             if on.when != When::First || self.views.view(on.view).stale {
                 continue;
             }
             let tale = &self.views.view(on.view).tale;
             let number = tale.int(on.line as usize, on_first::NUMBER);
-            let node = u32::try_from(number).ok().and_then(|number| self.views.scroll(on.view, number));
+            let node = u32::try_from(number)
+                .ok()
+                .and_then(|number| self.views.scroll(on.view, number));
             let key = node.and_then(|node| self.first_key(tree, node));
             let current = key.clone().unwrap_or_default();
             let changed = match &on.first {
                 None => key.is_some(),
-                Some((old_node, old_key)) => {
-                    Some(*old_node) != node || *old_key != current
-                }
+                Some((old_node, old_key)) => Some(*old_node) != node || *old_key != current,
             };
             if !changed {
                 continue;

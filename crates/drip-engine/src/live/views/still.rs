@@ -151,7 +151,8 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn draw_still(&mut self, out: &mut impl Outside, paper: Option<&mut dyn Paper>) -> bool {
         if !self.views.measures.is_empty() {
             let asked = self.views.measures.remove(0);
-            let waits = |t: &Task, call: u64| matches!(t.wait, Wait::Call(number) if number == call);
+            let waits =
+                |t: &Task, call: u64| matches!(t.wait, Wait::Call(number) if number == call);
             let is_waited_for = |call: &u64| self.tasks.iter().any(|t| waits(t, *call));
             let Some(call) = asked.call.filter(is_waited_for) else {
                 return true;

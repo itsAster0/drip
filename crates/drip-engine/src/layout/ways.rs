@@ -115,13 +115,7 @@ impl Tree {
                     Color::Is(argb) => Color::Is(argb & 0x00ff_ffff),
                     other => other,
                 };
-                (
-                    Some(Look {
-                        fill,
-                        ..current
-                    }),
-                    None,
-                )
+                (Some(Look { fill, ..current }), None)
             }
             Way::Grow if is_box => {
                 let mut look = Look {

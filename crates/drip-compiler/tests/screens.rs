@@ -7015,7 +7015,11 @@ fn the_first_visible_row_of_a_list_keys_its_scroll() {
     // A small scroll that stays in the first row changes no key.
     for to in [10, 20, 30] {
         phone.scroll(to);
-        assert!(phone.has("first s0 calls 1"), "to {to}\n{}", phone.window.screen);
+        assert!(
+            phone.has("first s0 calls 1"),
+            "to {to}\n{}",
+            phone.window.screen
+        );
     }
     // Once the row changes, it tells once.
     phone.scroll(100);
@@ -8843,7 +8847,10 @@ fn main() { go(Home()) }
 "#,
     );
     assert!(phone.has("state false false 0"), "{}", phone.window.screen);
-    assert!(phone.waits().is_empty(), "looking at its state must not fetch");
+    assert!(
+        phone.waits().is_empty(),
+        "looking at its state must not fetch"
+    );
     phone.press("Refresh", "");
     assert!(phone.has("state true false 0"), "{}", phone.window.screen);
     assert_eq!(phone.waits().len(), 1);
