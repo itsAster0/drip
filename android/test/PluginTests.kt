@@ -3105,6 +3105,19 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "places: a button on a notice opens its page, and goes away" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("LinkButton")
+        val actions = notice("mark-button", "A new mark").actions
+        same(listOf("Open", "Plain"), actions.map { it.title.toString() })
+        actions[0].actionIntent.send()
+        shows("about 9")
+        until("the end of the notice") { notices.activeNotifications.none { it.tag == "mark-button" } }
+        main { renderer.back() }
+        shows("start nobody")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "wakes: to the minute only when the user allows it" to {
         fun allow(how: String) = runner.uiAutomation.executeShellCommand("appops set drip.demo SCHEDULE_EXACT_ALARM $how").close()
         if (Build.VERSION.SDK_INT >= 31) {

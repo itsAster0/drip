@@ -275,6 +275,8 @@ test "a reminder, and the button on it" {
   nobody, and gets `.Denied` until the user has said yes in the app.
 - **A job that shows something ends well without it:** `else { return }`. With `else fail` Android would try the whole job again.
 - **A tap opens the app, or the place that its `link` names**, from the plugin [`links`](#links): `link: mark_link.write(mark.course)`.
+- **A button with a `link` opens the app or a place in it directly**, as a tap does, and takes the notice away. Since Android 12 a
+  broadcast can't open a screen. A button without a `link` wakes the app instead, and the script hears `on Notices.pressed`.
 - A pressed button takes the notice away at once, before the script runs. Then the app has some minutes for each `on Notices.pressed`, such as to send something. Since Android 12 it
   gets at least one, and the press comes again when Android stopped the app before the end.
 

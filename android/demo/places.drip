@@ -53,6 +53,18 @@ screen Start() {
   button("Notice") {
     Notices.show(notices.Notice { name: "mark", news: "1", channel: marks, title: "A new mark", link: about_link.write(part: 7) }) else { return }
   }
+  button("LinkButton") {
+    Notices.show(notices.Notice {
+      name: "mark-button"
+      news: "1"
+      channel: marks
+      title: "A new mark"
+      buttons: [
+        notices.Button { id: "open", title: "Open", link: about_link.write(part: 9) }
+        notices.Button { id: "plain", title: "Plain" }
+      ]
+    }) else { return }
+  }
 }
 
 screen Mark(id: MarkId, tab: Tab = .All) in Account { text("mark {id.raw} {tab == .Best} {number}") }

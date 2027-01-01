@@ -72,7 +72,8 @@ answer Notices {
     let old = if let it = last { it.news == notice.news } else { false }
     // The user wiped it away. A notice that came again after a restart, or one that ended by itself, isn't a wipe.
     if old && (last?.wiped ?? false) { return }
-    let links = notice.link != "" && found[4] != .Nothing
+    let has_links = found[4] != .Nothing
+    let links = notice.link != "" && has_links
     if notice.link != "" && !links {
       log("the link of a notice can't work without an `on Links.opened` in the app")
     }
@@ -82,7 +83,7 @@ answer Notices {
       [os.call(
         manager(),
         "android.app.NotificationManager.notify(java.lang.String,int,android.app.Notification)",
-        [.Words(notice.name), .Whole(ID), made(notice, old, links)]
+        [.Words(notice.name), .Whole(ID), made(notice, old, links, has_links)]
       )],
       apart: true
     ) else fail
@@ -207,7 +208,7 @@ fn channel(it: notices.Channel) -> os.Value {
   )
 }
 
-fn made(notice: notices.Notice, old: bool, links: bool) -> os.Value {
+fn made(notice: notices.Notice, old: bool, links: bool, has_links: bool) -> os.Value {
   let all: private text = if notice.secret == "" {
     notice.body
   } else if notice.body == "" {
@@ -319,7 +320,7 @@ fn made(notice: notices.Notice, old: bool, links: bool) -> os.Value {
   for button in notice.buttons {
     let action = os.make(
       "android.app.Notification$Action$Builder.new(android.graphics.drawable.Icon,java.lang.CharSequence,android.app.PendingIntent)",
-      [.Nothing, .Words(button.title), presses(notice.name, button.id)]
+      [.Nothing, .Words(button.title), does(notice.name, notice.news, button, has_links)]
     )
     it = os.call(
       it,
@@ -397,6 +398,27 @@ fn start() -> os.Value {
     [package()]
   )
   return os.pick(os.same(opens, .Nothing), os.make("android.content.Intent.new()"), opens)
+}
+
+/// What pressing a button does. One with a link opens that place in the app, as a tap on the notice does. Since Android 12 a broadcast
+/// can't open it, so its intent goes straight to the activity.
+fn does(notice: text, news: text, button: notices.Button, has_links: bool) -> os.Value {
+  if button.link != "" {
+    if !has_links {
+      log("the link of a button of a notice can't work without an `on Links.opened` in the app")
+      return presses(notice, button.id)
+    }
+    var opens = place(button.link)
+    // The activity that opens the place tells the receiver, so the notice goes away and knows that it was pressed.
+    opens = with(opens, "takes", notice)
+    opens = with(opens, "news", news)
+    opens = with(opens, "wake", WIPED)
+    return os.make(
+      "android.app.PendingIntent.getActivity(android.content.Context,int,android.content.Intent,int)",
+      [.App, .Whole(1), opens, .Whole(SEALED)]
+    )
+  }
+  return presses(notice, button.id)
 }
 
 fn presses(notice: text, button: text) -> os.Value {

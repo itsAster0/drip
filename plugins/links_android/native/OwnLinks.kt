@@ -58,6 +58,10 @@ open class OwnLinks : Activity() {
     }
 
     private fun take(intent: Intent) {
+        // A notice button's activity tells the receiver that Android starts for buttons, such as that its notice was pressed.
+        intent.getStringExtra("wake")?.let { action ->
+            sendBroadcast(Intent(action).setClassName(packageName, "plugin.os.Waking").putExtras(intent))
+        }
         val link = intent.dataString.orEmpty().removePrefix("drip-app:/")
         val home = application as? Home
         if (home == null) Log.w("drip", "no link can work, because the `Application` of the app isn't a `Home`")

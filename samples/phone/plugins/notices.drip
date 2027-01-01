@@ -8,7 +8,13 @@ pub enum Loudness { Quiet, Normal, Urgent }
 pub type Channel { id: text, title: text, loudness: Loudness = .Normal }
 
 /// Android shows three at most.
-pub type Button { id: text, title: text }
+pub type Button {
+  id: text
+  title: text
+  /// The place in the app that pressing it opens, from the plugin `links`. Without one, the press wakes the app instead and
+  /// `Notices.pressed` comes.
+  link: text = ""
+}
 
 /// A bar under the body. `Share` fills from 0 to 1, and `Endless` has no end yet.
 pub enum Bar { Share(num), Endless }
@@ -113,7 +119,8 @@ pub fn press(name: text, button: text) -> bool {
   let found = notice.buttons.filter(it => it.title == button).get(0) else { return false }
   take_away(name)
   wipe(name)
-  happen(Notices.pressed, Press { notice: name, button: found.id })
+  // A button with a link opens the app, so the script doesn't hear a press for it.
+  if found.link == "" { happen(Notices.pressed, Press { notice: name, button: found.id }) }
   return true
 }
 
@@ -213,6 +220,25 @@ test "a notice takes a bar, a timer, a word, an end, staying, and a chip" {
     Clock.epoch()
   }
   check(endless && up == at)
+}
+
+test "a button can open a place in the app, and one without a link wakes it" {
+  let channel = Channel { id: "news", title: "News" }
+  let one = Notice {
+    name: "lesson"
+    news: "one"
+    channel
+    title: "Compilers"
+    buttons: [
+      Button { id: "open", title: "Open", link: "main.About?part=9" }
+      Button { id: "come", title: "I'm coming" }
+    ]
+  }
+  Notices.show(one) else fail
+  let kept = on_phone.find("lesson") else { fail("no lesson") }
+  check(kept.buttons[0].link == "main.About?part=9" && kept.buttons[1].link == "")
+  check(press("lesson", "Open"))
+  check(Notices.there().len == 0)
 }
 
 test "a taken or pressed notice stays away for the same news" {
