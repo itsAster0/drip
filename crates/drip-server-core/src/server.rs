@@ -248,6 +248,24 @@ impl Builder {
         running.repeat(Duration::from_millis(250), move || {
             watch.watches.tick(&watch.core.keeper)
         })?;
+        let notices = server.clone();
+        let notice_stopped = running.stopped.clone();
+        let notice_thread = thread::Builder::new().spawn(move || {
+            loop {
+                if notice_stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::park_timeout(Duration::from_secs(5));
+                if notice_stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                notices.watches.sync_notices(&notices.core.keeper);
+            }
+        })?;
+        server
+            .watches
+            .set_counter_thread(notice_thread.thread().clone());
+        running.jobs.push(notice_thread.thread().clone());
         for (period, actor, job) in self.jobs {
             running.jobs.push(hooks::schedule(
                 server.core.clone(),

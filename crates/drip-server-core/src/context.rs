@@ -166,9 +166,22 @@ impl Context<'_> {
         self.actor
     }
 
-    /// Whether the caller holds the action for this app, and for every channel when `whole`.
-    pub fn allows(&self, app: &str, action: Action, whole: bool) -> bool {
-        self.check(app, action).is_ok() && (!whole || self.sees(None))
+    /// Whether the caller may do the action on the app for `channel`. A channel of `"*"`
+    /// asks for every channel.
+    pub fn may(&self, app: &str, channel: &str, action: Action) -> bool {
+        if self.check(app, action).is_err() {
+            return false;
+        }
+        if channel == "*" {
+            self.sees(None)
+        } else {
+            is_channel(channel) && self.sees(Some(channel))
+        }
+    }
+
+    /// Whether the caller may do the action on any channel of the app.
+    pub fn may_app(&self, app: &str, action: Action) -> bool {
+        self.check(app, action).is_ok()
     }
 
     fn live(&self) -> Result<(), Trouble> {

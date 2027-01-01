@@ -17,7 +17,7 @@ pub(super) fn get(part: &Part, caller: Option<&Context<'_>>, app: &str) -> Respo
     if !is_app(app) {
         return error(404, &format!("There is no app {app} here"));
     }
-    if !caller.allows(app, CoreAction::State, true) {
+    if !caller.may(app, "*", CoreAction::State) {
         return error(403, "This needs State for all channels of this app");
     }
     let declarations = match Declarations::load(&part.core, app) {
@@ -299,7 +299,7 @@ pub(super) fn post(part: &Part, caller: Option<&Context<'_>>, app: &str, body: &
     if !is_app(app) {
         return error(404, &format!("There is no app {app} here"));
     }
-    if !caller.allows(app, CoreAction::Share, true) {
+    if !caller.may(app, "*", CoreAction::Share) {
         return error(403, "This needs Share for all channels of this app");
     }
     let asked = match parse_asked(body) {

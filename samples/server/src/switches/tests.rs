@@ -1574,8 +1574,10 @@ fn a_switch_change_tells_watching_phones_without_moving_the_app_seen() {
     };
     let start = revision();
     let reader_ctx = owner(&core);
-    let seen_before = match reader_ctx.state(Query::App(APP)).unwrap() {
-        View::App { seen, .. } => seen,
+    let (seen_before, published_before) = match reader_ctx.state(Query::App(APP)).unwrap() {
+        View::App {
+            seen, published, ..
+        } => (seen, published),
         _ => unreachable!(),
     };
     let (status, _) = request(
@@ -1587,11 +1589,14 @@ fn a_switch_change_tells_watching_phones_without_moving_the_app_seen() {
     );
     assert_eq!(status, 200);
     assert!(revision() > start);
-    let seen_after = match reader_ctx.state(Query::App(APP)).unwrap() {
-        View::App { seen, .. } => seen,
+    let (seen_after, published_after) = match reader_ctx.state(Query::App(APP)).unwrap() {
+        View::App {
+            seen, published, ..
+        } => (seen, published),
         _ => unreachable!(),
     };
     assert_eq!(seen_before, seen_after);
+    assert_eq!(published_before, published_after);
     assert_eq!(log(&setup, APP).unwrap().latest().unwrap().unwrap().seen, 1);
     running.stop();
 }

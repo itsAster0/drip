@@ -44,7 +44,7 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
         Web.answer = { request ->
             paths += request.path
-            if (request.path.endsWith("/switches")) Reply(200, fileOf(entry("paused", 1, byteArrayOf(1))))
+            if (request.path.startsWith("/ext/switches/")) Reply(200, fileOf(entry("paused", 1, byteArrayOf(1))))
             else Reply(404)
         }
         restart { drip.demo.DemoActivity.server = "https://in.example/" }

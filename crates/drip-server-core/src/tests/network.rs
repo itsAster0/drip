@@ -1079,18 +1079,16 @@ fn routes_cannot_frame_a_response_or_split_a_header() {
     assert!(good.head.contains("Cache-Control: no-store"));
 }
 
-#[test]
-fn a_part_says_something_changed_without_changing_seen_and_another_server_hears_it() {
-    let temp = Temp::new("live-notice");
-    drop(with_releases(&temp.0, 2));
-    let first = Core::open(Box::new(Folder::new(&temp.0).unwrap())).unwrap();
-    let server_core = Core::open(Box::new(Folder::new(&temp.0).unwrap())).unwrap();
-    let server = start(Builder::new(server_core));
-    let mut socket = TcpStream::connect(server.address).unwrap();
+fn watch_open(address: SocketAddr) -> BufReader<TcpStream> {
+    let mut socket = TcpStream::connect(address).unwrap();
     socket
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
-    socket.write_all(b"GET /in.example/watch HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").unwrap();
+    socket
+        .write_all(
+            b"GET /in.example/watch HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        )
+        .unwrap();
     let mut reader = BufReader::new(socket);
     let headers: Vec<_> = reader
         .by_ref()
@@ -1099,31 +1097,207 @@ fn a_part_says_something_changed_without_changing_seen_and_another_server_hears_
         .take_while(|s| !s.is_empty())
         .collect();
     assert!(headers[0].starts_with("HTTP/1.1 101"));
-    let mut revision = || {
-        let mut frame = [0; 10];
-        reader.read_exact(&mut frame).unwrap();
-        assert_eq!(&frame[..2], &[0x82, 8]);
-        u64::from_be_bytes(frame[2..].try_into().unwrap())
-    };
-    let start = revision();
-    let read = first
+    reader
+}
+
+fn watch_next(reader: &mut BufReader<TcpStream>) -> u64 {
+    let mut frame = [0; 10];
+    reader.read_exact(&mut frame).unwrap();
+    assert_eq!(&frame[..2], &[0x82, 8]);
+    u64::from_be_bytes(frame[2..].try_into().unwrap())
+}
+
+fn published(core: &Core) -> (u64, u64) {
+    let read = core
         .context("part", &[APP], &["*"], &[Action::State])
         .unwrap();
-    let state = |read: &Context<'_>| match read.state(Query::App(APP)).unwrap() {
+    match read.state(Query::App(APP)).unwrap() {
         View::App {
             seen, published, ..
         } => (seen, published.unwrap_or(0)),
         _ => unreachable!(),
+    }
+}
+
+fn send_release(core: &Core, number: u64) {
+    let dev = developer("Ann");
+    let parcel = dev.release(&state(&core.keeper), number, number as i64);
+    let done = dev.send(&core.keeper, &parcel).unwrap();
+    assert_eq!(done.late, None);
+}
+
+#[test]
+fn notices_and_releases_each_change_the_watch_number_and_survive_a_reopen() {
+    let temp = Temp::new("live-notice");
+    let last = {
+        let core = Arc::new(Core {
+            keeper: with_releases(&temp.0, 0),
+        });
+        let server = start(Builder::new(core.clone()));
+        let mut watch = watch_open(server.address);
+        let mut last = watch_next(&mut watch);
+        assert_eq!(last, 1);
+        assert_eq!(published(&core), (1, 1));
+        let changed = |watch: &mut BufReader<TcpStream>, last: &mut u64, expect: u64| {
+            let next = watch_next(watch);
+            assert_eq!(next, expect);
+            assert_ne!(next, *last);
+            *last = next;
+        };
+        // Notify, then a release.
+        core.notify(APP).unwrap();
+        assert_eq!(published(&core), (1, 1));
+        changed(&mut watch, &mut last, 2);
+        send_release(&core, 1);
+        assert_eq!(published(&core), (2, 2));
+        changed(&mut watch, &mut last, 3);
+        // A release, then notify.
+        send_release(&core, 2);
+        assert_eq!(published(&core), (3, 3));
+        changed(&mut watch, &mut last, 4);
+        core.notify(APP).unwrap();
+        assert_eq!(published(&core), (3, 3));
+        changed(&mut watch, &mut last, 5);
+        // Several of each.
+        core.notify(APP).unwrap();
+        changed(&mut watch, &mut last, 6);
+        core.notify(APP).unwrap();
+        changed(&mut watch, &mut last, 7);
+        send_release(&core, 3);
+        assert_eq!(published(&core), (4, 4));
+        changed(&mut watch, &mut last, 8);
+        send_release(&core, 4);
+        assert_eq!(published(&core), (5, 5));
+        changed(&mut watch, &mut last, 9);
+        last
     };
-    let before = state(&read);
-    first.notify(APP).unwrap();
-    let after = state(&read);
-    assert_eq!(before.0, after.0);
-    assert_eq!(after.1, before.1 + 1);
-    let heard = revision();
-    assert!(heard > start);
-    assert_eq!(heard, after.1);
-    first.notify(APP).unwrap();
-    assert_eq!(revision(), after.1 + 1);
-    assert_eq!(state(&read).0, before.0);
+    // The core opens again on the same folder: the first number is not lower.
+    let reopened = Arc::new(Core::open(Box::new(Folder::new(&temp.0).unwrap())).unwrap());
+    let server = start(Builder::new(reopened.clone()));
+    let mut watch = watch_open(server.address);
+    let first = watch_next(&mut watch);
+    assert_eq!(first, last);
+    reopened.notify(APP).unwrap();
+    assert_eq!(published(&reopened), (5, 5));
+    let after = watch_next(&mut watch);
+    assert_eq!(after, last + 1);
+    send_release(&reopened, 5);
+    assert_eq!(published(&reopened), (6, 6));
+    assert_eq!(watch_next(&mut watch), last + 2);
+}
+
+#[test]
+fn another_server_hears_a_notice_within_five_seconds() {
+    let temp = Temp::new("live-other");
+    drop(with_releases(&temp.0, 0));
+    let writer = Core::open(Box::new(Folder::new(&temp.0).unwrap())).unwrap();
+    let reader_core = Core::open(Box::new(Folder::new(&temp.0).unwrap())).unwrap();
+    let server = start(Builder::new(reader_core));
+    let mut watch = watch_open(server.address);
+    let first = watch_next(&mut watch);
+    assert_eq!(first, 1);
+    writer.notify(APP).unwrap();
+    let began = std::time::Instant::now();
+    let next = watch_next(&mut watch);
+    assert_eq!(next, 2);
+    assert!(began.elapsed() < Duration::from_secs(7));
+    // The published view does not move through a notice.
+    assert_eq!(published(&writer), (1, 1));
+}
+
+struct ProbeStats {
+    reads: std::sync::atomic::AtomicUsize,
+    paths: Mutex<Vec<String>>,
+    delay: Mutex<Duration>,
+}
+
+struct Probe {
+    inner: Folder,
+    stats: Arc<ProbeStats>,
+}
+
+impl Probe {
+    fn new(folder: Folder, delay: Duration) -> (Self, Arc<ProbeStats>) {
+        let stats = Arc::new(ProbeStats {
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            paths: Mutex::new(vec![]),
+            delay: Mutex::new(delay),
+        });
+        (
+            Self {
+                inner: folder,
+                stats: stats.clone(),
+            },
+            stats,
+        )
+    }
+
+    fn is_live(path: &str) -> bool {
+        path.starts_with("apps/") && path.ends_with("/live")
+    }
+}
+
+impl Store for Probe {
+    fn read(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        if Self::is_live(path) {
+            self.stats.reads.fetch_add(1, Ordering::SeqCst);
+            self.stats.paths.lock().unwrap().push(path.into());
+            let delay = *self.stats.delay.lock().unwrap();
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+        }
+        self.inner.read(path, limit)
+    }
+    fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool> {
+        self.inner.create(path, bytes)
+    }
+    fn replace(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.replace(path, bytes)
+    }
+    fn remove(&self, path: &str) -> io::Result<()> {
+        self.inner.remove(path)
+    }
+    fn list(&self, folder: &str) -> io::Result<Vec<String>> {
+        self.inner.list(folder)
+    }
+    fn meta(&self, path: &str) -> io::Result<Option<Meta>> {
+        self.inner.meta(path)
+    }
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.touch(path, bytes)
+    }
+}
+
+#[test]
+fn notices_are_read_every_five_seconds_once_per_watched_app_and_never_hold_watches() {
+    let temp = Temp::new("live-count");
+    drop(with_releases(&temp.0, 0));
+    let (probe, stats) = Probe::new(Folder::new(&temp.0).unwrap(), Duration::ZERO);
+    let core = Arc::new(Core::open(Box::new(probe)).unwrap());
+    let server = start(Builder::new(core.clone()));
+    let mut one = watch_open(server.address);
+    let mut two = watch_open(server.address);
+    assert_eq!(watch_next(&mut one), 1);
+    assert_eq!(watch_next(&mut two), 1);
+    std::thread::sleep(Duration::from_millis(200));
+    *stats.delay.lock().unwrap() = Duration::from_millis(1500);
+    stats.reads.store(0, Ordering::SeqCst);
+    stats.paths.lock().unwrap().clear();
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(stats.reads.load(Ordering::SeqCst), 0);
+    // The next periodic turn sleeps 1.5 seconds in the store.
+    std::thread::sleep(Duration::from_millis(4500));
+    assert_eq!(stats.reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        stats.paths.lock().unwrap().as_slice(),
+        ["apps/in.example/live"]
+    );
+    // While that slow read is going on, a new watch and its first number are not held up.
+    let began = std::time::Instant::now();
+    let mut three = watch_open(server.address);
+    assert!(began.elapsed() < Duration::from_millis(500));
+    let number = watch_next(&mut three);
+    assert_eq!(number, 1);
+    assert!(began.elapsed() < Duration::from_millis(900));
 }

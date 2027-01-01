@@ -119,30 +119,32 @@ fn local_callers_need_the_right_app_channel_and_action() {
 }
 
 #[test]
-fn a_part_can_ask_who_acts_and_whether_a_right_covers_all_channels() {
-    let temp = Temp::new("allows");
+fn a_part_can_ask_who_acts_and_whether_a_right_covers_a_channel() {
+    let temp = Temp::new("may");
     let core = open(&temp);
     let wide = owner(&core);
     assert_eq!(wide.actor(), "Ann");
-    assert!(wide.allows(APP, Action::State, true));
-    assert!(wide.allows(APP, Action::Share, true));
-    assert!(!wide.allows("in.other", Action::State, true));
+    assert!(wide.may(APP, "main", Action::State));
+    assert!(wide.may(APP, "*", Action::State));
+    assert!(wide.may(APP, "*", Action::Share));
+    assert!(wide.may_app(APP, Action::State));
+    assert!(!wide.may("in.other", "*", Action::State));
     let narrow = core
         .context("Ben", &[APP], &["main"], &[Action::State, Action::Share])
         .unwrap();
     assert_eq!(narrow.actor(), "Ben");
-    assert!(narrow.allows(APP, Action::State, false));
-    assert!(!narrow.allows(APP, Action::State, true));
-    assert!(!narrow.allows(APP, Action::Stop, false));
-    assert!(!narrow.allows("in.other", Action::State, false));
+    assert!(narrow.may(APP, "main", Action::State));
+    assert!(!narrow.may(APP, "beta", Action::State));
+    assert!(!narrow.may(APP, "*", Action::State));
+    assert!(narrow.may_app(APP, Action::State));
+    assert!(!narrow.may_app(APP, Action::Stop));
+    assert!(!narrow.may("in.other", "main", Action::State));
+    assert!(!narrow.may(APP, "../bad", Action::State));
     let none = core.context("Cy", &[APP], &[], &[Action::State]).unwrap();
-    assert!(!none.allows(APP, Action::State, false));
-    assert!(
-        !core
-            .context("bad app", &[APP], &["*"], ACTIONS)
-            .unwrap()
-            .allows("bad app", Action::State, true)
-    );
+    assert!(!none.may_app(APP, Action::State));
+    assert!(!none.may(APP, "*", Action::State));
+    let bad = core.context("Dee", &[APP], &["*"], ACTIONS).unwrap();
+    assert!(!bad.may("bad app", "*", Action::State));
 }
 
 #[test]

@@ -116,6 +116,10 @@ pub struct Seen {
     /// `state` was right when it had this many changes.
     state: u64,
     published: u64,
+    /// Notices written by parts, added to `published` for watches only.
+    notices: u64,
+    /// Whether this server has read the notice count from the store yet.
+    notices_loaded: bool,
 }
 
 fn state_path(app: &str) -> String {
@@ -198,12 +202,16 @@ impl Keeper {
         let state = seen.get(&app).map_or(0, |it| it.state);
         let now = book.clone();
         let published = seen.get(&app).map_or(0, |it| it.published);
+        let notices = seen.get(&app).map_or(0, |it| it.notices);
+        let notices_loaded = seen.get(&app).is_some_and(|it| it.notices_loaded);
         seen.insert(
             app,
             Seen {
                 book: now,
                 state,
                 published,
+                notices,
+                notices_loaded,
             },
         );
         Ok(Some(book))
@@ -358,47 +366,52 @@ impl Keeper {
             .filter(|n| *n != 0)
     }
 
-    /// Writes a new live revision above the log and any earlier notice, and tells this server's watches.
+    /// The number a watch gets: the published log count plus notices from parts.
+    pub(crate) fn watch_revision(&self, app: &str) -> Option<u64> {
+        let seen = self.seen();
+        let it = seen.get(app)?;
+        (it.published != 0 && it.notices_loaded).then_some(it.published + it.notices)
+    }
+
+    /// Counts a notice for the app and tells this server's watches at once.
     pub(crate) fn notify(&self, app: &str) -> Result<()> {
-        let book = self.book(app)?;
-        let stored = self.live_revision(app)?;
-        let local = self.seen().get(app).map_or(0, |it| it.published);
+        self.book(app)?;
+        let stored = self.notices(app)?.unwrap_or(0);
+        let local = self.seen().get(app).map_or(0, |it| it.notices);
         let next = stored
-            .unwrap_or(0)
-            .max(book.count())
             .max(local)
             .checked_add(1)
             .ok_or_else(|| Trouble::Damaged(format!("{} is too high", live_path(app))))?;
         self.store
             .replace(&live_path(app), next.to_string().as_bytes())?;
         if let Some(seen) = self.seen().get_mut(app) {
-            seen.published = seen.published.max(next);
+            seen.notices = seen.notices.max(next);
+            seen.notices_loaded = true;
         }
         Ok(())
     }
 
-    /// Reads another server's live revision, once for each watched app and tick.
-    pub(crate) fn sync_live(&self, app: &str) -> Result<()> {
-        let Some(live) = self.live_revision(app)? else {
-            return Ok(());
-        };
+    /// Reads another server's notice count for a watched app.
+    pub(crate) fn sync_notices(&self, app: &str) -> Result<()> {
+        let count = self.notices(app)?.unwrap_or(0);
         if let Some(seen) = self.seen().get_mut(app) {
-            seen.published = seen.published.max(live);
+            seen.notices = seen.notices.max(count);
+            seen.notices_loaded = true;
         }
         Ok(())
     }
 
-    fn live_revision(&self, app: &str) -> Result<Option<u64>> {
-        let Some(bytes) = self.store.read(&live_path(app), 32)? else {
+    fn notices(&self, app: &str) -> Result<Option<u64>> {
+        let path = live_path(app);
+        let Some(bytes) = self.store.read(&path, 32)? else {
             return Ok(None);
         };
-        let path = live_path(app);
         let text = str::from_utf8(&bytes).map_err(|_| damaged(&path))?;
-        let number = text.parse::<u64>().map_err(|_| damaged(&path))?;
-        if number == 0 || number.to_string() != text {
+        let count = text.parse::<u64>().map_err(|_| damaged(&path))?;
+        if count == 0 || count.to_string() != text {
             return Err(damaged(&path));
         }
-        Ok(Some(number))
+        Ok(Some(count))
     }
 
     /// A preview can have no list for a build, or still offer a way back after expiry.
