@@ -9,6 +9,8 @@ pub(crate) use report::Starts;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, ErrorKind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -52,6 +54,7 @@ const MAX_LIVE: usize = 1024;
 const DAYS: u64 = 90;
 const FLUSH_EVERY: u64 = 300;
 const MAINTAIN_EVERY: u64 = 3_600;
+const HAND_QUEUE: usize = 1024;
 type Handler = Arc<dyn Fn(&Message) + Send + Sync>;
 
 fn stamp(day: u64) -> String {
@@ -524,7 +527,9 @@ pub(crate) struct Counts {
     live: Mutex<Live>,
     seen: SeenDays,
     writes: Mutex<Flush>,
-    handler: Mutex<Option<Handler>>,
+    handler: Arc<Mutex<Option<Handler>>>,
+    queue: Mutex<Option<SyncSender<Message>>>,
+    queue_full: AtomicBool,
 }
 
 impl std::fmt::Debug for Counts {
@@ -535,13 +540,53 @@ impl std::fmt::Debug for Counts {
 
 impl Counts {
     pub(crate) fn open(own: Own, handler: Option<Handler>) -> Result<Self, String> {
-        Ok(Self {
+        let handler = Arc::new(Mutex::new(handler));
+        let counts = Self {
             own,
             live: Mutex::new(Live::default()),
             seen: SeenDays::default(),
             writes: Mutex::new(Flush::default()),
-            handler: Mutex::new(handler),
-        })
+            handler,
+            queue: Mutex::new(None),
+            queue_full: AtomicBool::new(false),
+        };
+        if counts
+            .handler
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_some()
+        {
+            counts
+                .start_worker()
+                .map_err(|error| format!("counts worker: {error}"))?;
+        }
+        Ok(counts)
+    }
+
+    fn start_worker(&self) -> io::Result<()> {
+        let mut queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());
+        if queue.is_some() {
+            return Ok(());
+        }
+        let (sender, receiver) = mpsc::sync_channel::<Message>(HAND_QUEUE);
+        let handler = self.handler.clone();
+        std::thread::Builder::new()
+            .name("counts-hand".into())
+            .spawn(move || {
+                while let Ok(message) = receiver.recv() {
+                    let handler = handler
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clone();
+                    if let Some(handler) = handler {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            handler(&message)
+                        }));
+                    }
+                }
+            })?;
+        *queue = Some(sender);
+        Ok(())
     }
 
     pub(crate) fn take(
@@ -562,20 +607,24 @@ impl Counts {
     }
 
     pub(crate) fn hand(&self, message: Message) {
-        let Some(handler) = self
-            .handler
+        let queue = self
+            .queue
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
-        else {
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(sender) = queue.as_ref() else {
             return;
         };
-        let _ = std::thread::Builder::new()
-            .name("counts-hand".into())
-            .spawn(move || {
-                let _ =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(&message)));
-            });
+        match sender.try_send(message) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                if !self.queue_full.swap(true, Ordering::Relaxed) {
+                    eprintln!(
+                        "counts: the developer's function queue is full; some messages are counted but not handed on"
+                    );
+                }
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
     }
 
     /// Writes the days in memory as parts and retries parts that a stopped write left pending.
@@ -843,6 +892,9 @@ impl Setup {
                     .handler
                     .lock()
                     .unwrap_or_else(|error| error.into_inner()) = Some(handler);
+                counts
+                    .start_worker()
+                    .map_err(|error| format!("counts worker: {error}"))?;
             }
             return Ok(counts);
         }

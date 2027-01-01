@@ -364,6 +364,82 @@ fn report_joins_days_and_leaves_out_a_damaged_day() {
 }
 
 #[test]
+fn a_hanging_function_has_one_worker_and_a_bounded_queue() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    let temp = Temp::new("hand-queue");
+    let store = own(&temp);
+    let started = Arc::new(AtomicBool::new(false));
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let started_in = started.clone();
+    let release_in = release.clone();
+    let before = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                line.strip_prefix("Threads:")?
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+            })
+        });
+    let counts = Counts::open(
+        store,
+        Some(Arc::new(move |_: &Message| {
+            started_in.store(true, Ordering::SeqCst);
+            let (lock, wait) = &*release_in;
+            let mut done = lock.lock().unwrap();
+            while !*done {
+                done = wait.wait(done).unwrap();
+            }
+        })),
+    )
+    .unwrap();
+    let day = date("2026-12-26").unwrap();
+    let now = day * DAY;
+    let began = Instant::now();
+    for at in 0..2_000u64 {
+        let body = format!(
+            "drip counts 1\nmsg {at:016x}\napp in.example\nrelease 1\nday 2026-12-26\nid own-{at}\nid_source own\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n"
+        );
+        let message = counts
+            .take("in.example", body.as_bytes(), now, |_, _| true)
+            .unwrap()
+            .unwrap();
+        counts.hand(message);
+    }
+    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    for _ in 0..200 {
+        if started.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.load(Ordering::SeqCst));
+    assert!(counts.queue_full.load(Ordering::Relaxed));
+    if let Some(before) = before {
+        let after = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|text| {
+                text.lines().find_map(|line| {
+                    line.strip_prefix("Threads:")?
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                })
+            });
+        if let Some(after) = after {
+            assert!(after <= before + 50, "{before} threads became {after}");
+        }
+    }
+    {
+        let (lock, wait) = &*release;
+        *lock.lock().unwrap() = true;
+        wait.notify_all();
+    }
+}
+
+#[test]
 fn flush_writes_parts_and_drop_writes_the_last_days() {
     let temp = Temp::new("flush");
     let store = own(&temp);
