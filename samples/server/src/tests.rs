@@ -547,7 +547,7 @@ fn the_preview_page_is_plain_strict_and_forgets_ended_previews() {
             number,
             made_at: 1_800_000_000,
             key: key.clone(),
-            files: vec![file.clone()],
+            files: vec![file],
             preview: preview.map(String::from),
             ..Default::default()
         };
@@ -770,6 +770,7 @@ fn publish_build(
 }
 
 /// Sends an over-the-air release after `after`, with an optional preview and delivery.
+#[allow(clippy::too_many_arguments)]
 fn publish_air(
     core: &Arc<Core>,
     keys: &drip_release::Keys,
@@ -1000,4 +1001,399 @@ fn plan_steps_wait_for_the_hours_of_the_plan() {
     now.store(1_800_262_800, Ordering::SeqCst);
     run_plans(&core);
     assert_eq!(test_channel(&core, app, "main").at(), 2);
+}
+
+fn api(
+    address: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    token: &str,
+    kind: &str,
+    body: &str,
+) -> String {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: x\r\n");
+    if !token.is_empty() {
+        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if !body.is_empty() {
+        head.push_str(&format!(
+            "Content-Type: {kind}\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    head.push_str(body);
+    http(address, &head)
+}
+
+#[test]
+fn a_limited_login_is_refused_by_every_other_operation() {
+    use drip_engine::release::sha256;
+    use drip_server_core::{Command, Folder};
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("limited-operations");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second.clone())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::Default,
+    );
+    test_owner(&core)
+        .change(app, test_seen(&core, app), "beta", Command::Create, "test")
+        .unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let hex = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let put_hash = sha256(b"limited put").to_string();
+    let register = format!(
+        r#"{{"turn":0,"first":"{}","second":"{}"}}"#,
+        hex(&key.public),
+        hex(&second)
+    );
+    let change = |command: &str| format!(r#"{{"seen":0,"channel":"main","command":"{command}"}}"#);
+    let operations: Vec<(&str, String, String, &str, String, &str)> = vec![
+        (
+            "state",
+            "GET".into(),
+            format!("/v1/state/{app}"),
+            "",
+            String::new(),
+            "state",
+        ),
+        (
+            "events",
+            "POST".into(),
+            format!("/v1/events/{app}"),
+            "application/json",
+            r#"{"limit":1}"#.into(),
+            "events",
+        ),
+        (
+            "parts",
+            "POST".into(),
+            format!("/v1/parts/{app}"),
+            "application/json",
+            r#"{"missing":[]}"#.into(),
+            "parts",
+        ),
+        (
+            "put",
+            "PUT".into(),
+            format!("/v1/put/{app}/paper/{put_hash}"),
+            "application/octet-stream",
+            "limited put".into(),
+            "put",
+        ),
+        (
+            "register",
+            "POST".into(),
+            format!("/v1/register/{app}"),
+            "application/json",
+            register,
+            "register",
+        ),
+        (
+            "release",
+            "POST".into(),
+            format!("/v1/release/{app}/0"),
+            "application/octet-stream",
+            "x".into(),
+            "release",
+        ),
+        (
+            "change stop",
+            "POST".into(),
+            format!("/v1/change/{app}"),
+            "application/json",
+            change("stop"),
+            "stop",
+        ),
+        (
+            "change share",
+            "POST".into(),
+            format!("/v1/change/{app}"),
+            "application/json",
+            r#"{"seen":0,"channel":"main","command":"share","rollout":"100"}"#.into(),
+            "share",
+        ),
+    ];
+    for (index, (name, method, path, kind, body, word)) in operations.into_iter().enumerate() {
+        let other_word = if word == "state" { "stop" } else { "state" };
+        let allowed = crate::logins::make_login(
+            &home,
+            &format!("allow{index}"),
+            &["--app", app, "--may", word],
+        )
+        .unwrap();
+        let denied = crate::logins::make_login(
+            &home,
+            &format!("deny{index}"),
+            &["--app", app, "--may", other_word],
+        )
+        .unwrap();
+        let refused = api(address, &method, &path, &denied, kind, &body);
+        assert!(
+            refused.starts_with("HTTP/1.1 403 "),
+            "{name} denied: {refused}"
+        );
+        let answer = api(address, &method, &path, &allowed, kind, &body);
+        assert!(
+            !answer.starts_with("HTTP/1.1 401 ") && !answer.starts_with("HTTP/1.1 403 "),
+            "{name} allowed: {answer}"
+        );
+        if name == "state"
+            || name == "events"
+            || name == "parts"
+            || name == "put"
+            || name == "register"
+        {
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{name}: {answer}");
+        }
+    }
+}
+
+#[test]
+fn a_limited_login_sees_only_its_own_app_and_channel() {
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("limited-scope");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::Default,
+    );
+    let beta = test_owner(&core)
+        .change(
+            app,
+            test_seen(&core, app),
+            "beta",
+            drip_server_core::Command::Create,
+            "test",
+        )
+        .unwrap();
+    assert_eq!(beta.seen, test_seen(&core, app));
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = temp.0.join("store");
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let running = setup
+        .build(&[logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let limited = crate::logins::make_login(
+        &home,
+        "scoped",
+        &[
+            "--app",
+            app,
+            "--channel",
+            "main",
+            "--may",
+            "state,share,stop",
+        ],
+    )
+    .unwrap();
+    let get = |path: &str| api(address, "GET", path, &limited, "", "");
+    assert!(get("/v1/state").starts_with("HTTP/1.1 200 "));
+    assert!(get(&format!("/v1/state/{app}")).starts_with("HTTP/1.1 403 "));
+    assert!(get(&format!("/v1/state/{app}/main")).starts_with("HTTP/1.1 200 "));
+    assert!(get(&format!("/v1/state/{app}/beta")).starts_with("HTTP/1.1 403 "));
+    assert!(get("/v1/state/in.other/main").starts_with("HTTP/1.1 403 "));
+    let body = r#"{"seen":0,"channel":"beta","command":"stop"}"#;
+    let beta_stop = api(
+        address,
+        "POST",
+        &format!("/v1/change/{app}"),
+        &limited,
+        "application/json",
+        body,
+    );
+    assert!(beta_stop.starts_with("HTTP/1.1 403 "), "{beta_stop}");
+    let body = r#"{"seen":0,"channel":"main","command":"stop"}"#;
+    let main_stop = api(
+        address,
+        "POST",
+        &format!("/v1/change/{app}"),
+        &limited,
+        "application/json",
+        body,
+    );
+    assert!(main_stop.starts_with("HTTP/1.1 409 "), "{main_stop}");
+    // An app outside the login doesn't appear in its app list.
+    let other_keys = drip_release::Keys::new(&temp.0.join("other-keys"));
+    other_keys.make_unprotected().unwrap();
+    let other_seen = test_owner(&core)
+        .register(
+            "in.other",
+            drip_server_core::Key {
+                turn: 0,
+                public: other_keys.first_public().unwrap(),
+            },
+            other_keys.second_public().unwrap(),
+        )
+        .unwrap()
+        .seen;
+    assert_eq!(other_seen, 1);
+    let listed = get("/v1/state");
+    assert!(
+        listed.contains(app) && !listed.contains("in.other"),
+        "{listed}"
+    );
+    running.stop();
+}
+
+#[test]
+fn each_part_can_be_left_out_without_breaking_the_others() {
+    let temp = Temp::new("parts");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let login = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    for (name, parts) in [
+        ("none", vec![]),
+        ("logins", vec![logins as Part]),
+        ("previews", vec![previews as Part]),
+        ("plans", vec![plans as Part]),
+        ("all", vec![logins as Part, previews as Part, plans as Part]),
+    ] {
+        let setup = Setup::new(settings.clone()).unwrap();
+        let running = setup.build(&parts).unwrap().start("127.0.0.1:0").unwrap();
+        let address = running.address;
+        let page = http(
+            address,
+            "GET /ext/preview/in.example/never HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        );
+        assert!(page.starts_with("HTTP/1.1 404 "), "{name}: {page}");
+        let state = api(address, "GET", "/v1/state", &login, "", "");
+        let wants_login = matches!(name, "logins" | "all");
+        if wants_login {
+            assert!(state.starts_with("HTTP/1.1 200 "), "{name}: {state}");
+        } else {
+            assert!(state.starts_with("HTTP/1.1 401 "), "{name}: {state}");
+        }
+        running.stop();
+    }
+}
+
+#[test]
+fn check_reports_missing_and_damaged_files_without_changing_them() {
+    use drip_engine::release::sha256;
+    use drip_server_core::Folder;
+    use std::sync::atomic::AtomicU64;
+
+    let temp = Temp::new("check-damage");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let settings = Settings::read(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(1_800_000_000));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&settings.store).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let second = keys.second_public().unwrap();
+    let seen = test_owner(&core)
+        .register(app, key.clone(), second)
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        drip_server_core::Delivery::Default,
+    );
+    let module = test_module(1);
+    let name = sha256(&module).to_string();
+    let plain = settings.store.join(format!("files/{name}"));
+    let packed = settings.store.join(format!("files/{name}.gz"));
+    let _ = std::fs::remove_file(&packed);
+    let was = std::fs::read(&plain).unwrap();
+    assert_eq!(was, module);
+    std::fs::remove_file(&plain).unwrap();
+    let why = crate::check::check(&home).unwrap_err();
+    assert!(why.contains(&format!("files/{name} is missing")), "{why}");
+    assert!(!plain.exists());
+    std::fs::write(&plain, b"not the module").unwrap();
+    let why = crate::check::check(&home).unwrap_err();
+    assert!(why.contains(&format!("{name} is damaged")), "{why}");
+    assert_eq!(std::fs::read(&plain).unwrap(), b"not the module");
+    std::fs::write(&plain, &module).unwrap();
+    crate::check::check(&home).unwrap();
 }

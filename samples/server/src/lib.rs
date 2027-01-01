@@ -1,4 +1,12 @@
-//! A release server built from parts on the public interface of drip-server-core.
+//! A release server built from parts on the public interface of `drip-server-core`.
+//!
+//! `main.rs` lists the parts. Each part adds one independent feature to a
+//! [`Builder`]: [`logins`] authenticates `Authorization: Bearer <name>:<secret>`
+//! and scopes rights, [`previews`] serves `/ext/preview/<app>/<slug>`, and
+//! [`plans`] advances due plan starts and steps from a clock job. Leaving a part
+//! out of the list leaves out that feature and nothing else. [`Setup`] gives a
+//! part the settings, a private [`Own`] store, and clock job actors, so a new
+//! part needs only the public interface described in `samples/server/README.md`.
 mod bucket;
 mod check;
 mod curl;

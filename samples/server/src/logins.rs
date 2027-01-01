@@ -470,11 +470,11 @@ pub fn logins(builder: Builder, setup: &Setup) -> Result<Builder, String> {
 pub(crate) fn make_login(home: &Path, name: &str, args: &[&str]) -> Result<String, String> {
     let settings = Settings::read(home)?;
     let all = Logins::open(&settings.home)?;
-    let (apps, channels, actions) = parse_options(args)?;
-    if apps.is_empty() && channels.is_empty() && actions == ALL {
+    let limits = parse_options(args)?;
+    if limits.apps.is_empty() && limits.channels.is_empty() && limits.actions == ALL {
         all.add(name)
     } else {
-        all.add_limited(name, &apps, &channels, &actions)
+        all.add_limited(name, &limits.apps, &limits.channels, &limits.actions)
     }
 }
 
@@ -492,7 +492,13 @@ pub(crate) fn command_logout(home: &Path, name: &str) -> Result<(), String> {
     Logins::open(&settings.home)?.remove(name)
 }
 
-fn parse_options(args: &[&str]) -> Result<(Vec<String>, Vec<String>, Vec<Action>), String> {
+struct Limits {
+    apps: Vec<String>,
+    channels: Vec<String>,
+    actions: Vec<Action>,
+}
+
+fn parse_options(args: &[&str]) -> Result<Limits, String> {
     let mut apps = vec![];
     let mut channels = vec![];
     let mut actions: Option<Vec<Action>> = None;
@@ -546,7 +552,11 @@ fn parse_options(args: &[&str]) -> Result<(Vec<String>, Vec<String>, Vec<Action>
         }
         None => ALL.to_vec(),
     };
-    Ok((normalize_names(apps), normalize_names(channels), actions))
+    Ok(Limits {
+        apps: normalize_names(apps),
+        channels: normalize_names(channels),
+        actions,
+    })
 }
 
 #[cfg(test)]
@@ -607,7 +617,7 @@ mod tests {
     fn a_limited_login_has_only_its_app_channel_and_actions() {
         let temp = Temp::new("limited");
         crate::new(&temp.0).unwrap();
-        let (apps, channels, actions) = parse_options(&[
+        let limits = parse_options(&[
             "--app",
             "in.example",
             "--channel",
@@ -616,9 +626,9 @@ mod tests {
             "state,share,stop",
         ])
         .unwrap();
-        assert_eq!(apps, ["in.example"]);
-        assert_eq!(channels, ["main"]);
-        assert_eq!(actions, [Action::State, Action::Share, Action::Stop]);
+        assert_eq!(limits.apps, ["in.example"]);
+        assert_eq!(limits.channels, ["main"]);
+        assert_eq!(limits.actions, [Action::State, Action::Share, Action::Stop]);
         let token = crate::logins::make_login(
             &temp.0,
             "ann",
@@ -663,7 +673,7 @@ mod tests {
         let good = format!("ann {hash}\n");
         for bad in [
             format!("ann {hash} may dance\n"),
-            format!("ann {hash} sky {}\n", "blue"),
+            format!("ann {hash} sky topsecretvalue\n"),
             format!("ann  {hash}\n"),
             format!("ann {hash} app\n"),
             format!("ann {hash} app in.example extra\n"),
@@ -675,7 +685,10 @@ mod tests {
             "ann notahash\n".to_string(),
         ] {
             std::fs::write(temp.0.join("logins"), &bad).unwrap();
-            assert!(Logins::open(&temp.0).is_err(), "should refuse: {bad:?}");
+            let why = Logins::open(&temp.0).err().unwrap();
+            assert!(!why.contains(&hash.to_string()), "{why}");
+            assert!(!why.contains("topsecretvalue"), "{why}");
+            assert!(!why.contains("secret"), "{why}");
         }
         std::fs::write(temp.0.join("logins"), &good).unwrap();
         let logins = Logins::open(&temp.0).unwrap();
