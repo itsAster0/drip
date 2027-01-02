@@ -152,25 +152,18 @@ What it does and we don't want:
 
 Sent by the port on 2026-12-31, checked against `754d769e`. (r) was seen again that day, the others are from earlier versions, so each begins with a small
 file that shows it. The owner's order: the [updates](updates.md) are finished first, then every point is checked and planned, and only then built. New words in
-the language need the owner's yes.
+the language need the owner's yes. Done since: 4, 11, 21 and 37.
 
 **First, mistakes of ours**
 
 1. A `list` with high rows jumps when it's drawn again while somebody scrolls up in it.
    On `450972ba` we saw no clear jump in six drags with rows of 490 units or eight with rows of 420 and 650. Please send a small file that shows it.
 2. `Clock.now()` goes on from the old time when the phone's clock is set while the app is open. A small file on `450972ba` read the new time. The port should send one that still reads the old time.
-4. `drip build` and `drip test` of the whole app panicked for a look with an `if` around `drag.y` ("no entry found for key"). A small file gave E100 on `450972ba`. The port should send one that panics.
 
 **What is missing**
 
-11. Receiving a file or a text from Android's Share menu. Native too.
 18. A word for what stays above a `shared` flight, which lies on top about 0.2 s longer than it seems to move.
 19. `slip(..)` that stays where the finger leaves it.
-21. A `Replay` record as a file to share. As text a phone copies less than 1 MB of its 2 MB.
-
-**What is awkward**
-
-37. A plugin that reads what `downloads` has loaded needs the inner classes of `downloads_android`.
 
 **Sent on 31 December, seen on `450972ba`**
 

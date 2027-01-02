@@ -175,7 +175,7 @@ saving leaves either all of an event's changes or none.
 - [x] `page`, and fetching what the open screens show
 - [x] `ask`
 - [x] `saved` in a [screen or a view](views.md#saved-in-a-view), and `state` in a view with a type to fill in
-- [ ] [What else is missing](views.md#what-is-still-missing)
+- [x] What else was missing: `saved` in a view with a type to fill in, and `saved .. for`
 - [x] Layout, and rows made only near what can be seen
 - [x] Looks and themes as tables, so that another theme runs no script
 - [x] [Behaviours](views.md#behaviours), and `on` in a view
