@@ -56,5 +56,14 @@ internal class News(private val context: Context, private val load: Load) {
             gone()
             all.cancel(DONE, id)
         }
+
+        /** Minimal notification when a foreground service starts just as its last download finishes. */
+        fun fallback(context: Context): Notification {
+            val all = context.getSystemService(NotificationManager::class.java)
+            val app = context.applicationInfo.loadLabel(context.packageManager)
+            all.createNotificationChannel(NotificationChannel(CHANNEL, app, NotificationManager.IMPORTANCE_LOW))
+            return Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.stat_sys_download).setContentTitle(app)
+                .setOngoing(true).setCategory(Notification.CATEGORY_PROGRESS).build()
+        }
     }
 }

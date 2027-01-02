@@ -16,15 +16,59 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import plugin.downloads.State
 import plugin.downloads.Why
 
+/** Upper bound for `Retry-After` delays so a hostile server cannot stall a download forever. */
+internal const val MAX_RETRY_AFTER_MS = 3_600_000L // fixed: 1 hour cap
+
+/** Longest `Retry-After` delay waited inside the running job before handing back to `JobScheduler`. */
+private const val MAX_QUICK_RETRY_AFTER_MS = 60_000L // fixed: 1 minute in-process wait cap
+
+/** Result of one run of a download job. */
+internal enum class Outcome { Done, Reschedule, Delay }
+
+/** Parses an RFC 9110 `Retry-After` header (delta-seconds or HTTP-date) into milliseconds, clamped to `0..MAX_RETRY_AFTER_MS`. */
+internal fun parseRetryAfterMs(header: String?, nowMs: Long = System.currentTimeMillis()): Long? {
+    val value = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (value.all { it in '0'..'9' }) { // fixed: RFC 9110 delta-seconds ASCII digits
+        val seconds = value.toLongOrNull() ?: return MAX_RETRY_AFTER_MS
+        val maxSeconds = MAX_RETRY_AFTER_MS / 1000L
+        return if (seconds >= maxSeconds) MAX_RETRY_AFTER_MS else seconds * 1000L
+    }
+    val gmt = TimeZone.getTimeZone("GMT")
+    for (pattern in HTTP_DATE_FORMATS) {
+        val format = SimpleDateFormat(pattern, Locale.US).apply {
+            isLenient = false
+            timeZone = gmt
+        }
+        val pos = ParsePosition(0)
+        val parsed = format.parse(value, pos)
+        if (parsed != null && pos.index == value.length) {
+            return (parsed.time - nowMs).coerceIn(0L, MAX_RETRY_AFTER_MS)
+        }
+    }
+    return null
+}
+
+private val HTTP_DATE_FORMATS = arrayOf(
+    "EEE, dd MMM yyyy HH:mm:ss zzz", // RFC 9110 IMF-fixdate
+    "EEEE, dd-MMM-yy HH:mm:ss zzz", // obsolete RFC 850
+    "EEE MMM d HH:mm:ss yyyy", // ANSI C asctime()
+)
+
+private fun isHeaderValue(text: String) = text.all { it == '\t' || it in ' '..'~' }
+
 /** Trying again would change nothing. */
 private class Refused(val why: Why = Why.Other) : Exception()
-private class Retry(val status: Int) : IOException()
+private class Retry(val status: Int, val retryAfterMs: Long? = null) : IOException()
 
 private fun Throwable.noSpace() = generateSequence(this) { it.cause }.any {
     it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC
@@ -48,18 +92,19 @@ internal class Run(private val context: Context, private val loads: Loads, val l
     /** Before another one takes its file. */
     fun await() = over.await(1, TimeUnit.MINUTES) // fixed: guard against a stuck worker during job handover
 
-    /** Gives `true` when it has to come again later. */
-    fun load(): Boolean {
+    /** Runs the download and reports whether it finished, needs normal backoff, or needs a `Retry-After` delay. */
+    fun load(): Outcome {
         try {
-            if (!loads.begins(this)) return false
+            if (!loads.begins(this)) return Outcome.Done
             // The phone ended the app after the form was sent.
             if (load.sent) return fail()
+            if (load.retryAt > 0L) loads.change(load) { retryAt = 0L }
             while (!stopped) {
                 val before = load.loaded
                 try {
                     if (canGo()) {
                         ask()
-                        return false
+                        return Outcome.Done
                     }
                     break
                 } catch (refused: Refused) {
@@ -67,11 +112,23 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                 } catch (error: IOException) {
                     if (error.noSpace()) return fail(Why.NoSpace)
                     val why = if (error is Retry) Why.Status(error.status.toLong()) else Why.Other
+                    val retryAfter = (error as? Retry)?.retryAfterMs
                     if (stopped) break
                     // The server has the form. Nobody knows what a second one would do.
                     if (load.sent) return fail(why)
                     loads.change(load) { tries = if (loaded > before) 0 else tries + 1 }
                     if (load.tries >= load.limits.tries) return fail(why)
+                    if (retryAfter != null) {
+                        if (load.tries <= load.limits.quick && retryAfter <= MAX_QUICK_RETRY_AFTER_MS) {
+                            if (retryAfter > 0L) stopSignal.await(retryAfter, TimeUnit.MILLISECONDS)
+                            continue
+                        }
+                        val delay = retryAfter.coerceIn(0L, MAX_RETRY_AFTER_MS)
+                        return if (loads.change(load) {
+                            state = State.Waiting
+                            retryAt = System.currentTimeMillis() + delay
+                        }) Outcome.Delay else Outcome.Done
+                    }
                     if (load.tries > load.limits.quick) break
                     stopSignal.await(load.limits.retry, TimeUnit.MILLISECONDS)
                 } catch (_: Exception) {
@@ -80,21 +137,22 @@ internal class Run(private val context: Context, private val loads: Loads, val l
             }
             if (load.sent) return fail()
             // Nobody wants it any more when this is false.
-            return loads.change(load) { state = State.Waiting }
+            return if (loads.change(load) { state = State.Waiting }) Outcome.Reschedule else Outcome.Done
         } finally {
             loads.ends(this)
             over.countDown()
         }
     }
 
-    private fun fail(reason: Why = Why.Other): Boolean {
+    private fun fail(reason: Why = Why.Other): Outcome {
         loads.change(load) {
             loads.places.delete(this)
             loaded = 0
+            retryAt = 0L
             why = reason
             state = State.Failed
         }
-        return false
+        return Outcome.Done
     }
 
     /** The job waits for the right network, and the phone can change to another one while it runs. */
@@ -109,7 +167,8 @@ internal class Run(private val context: Context, private val loads: Loads, val l
     private fun ask() {
         val secrets = loads.secrets(load)
         // Only then the server can say whether the rest belongs to what is here. And somebody can have deleted that while it waited.
-        val goesOn = load.loaded > 0 && load.tag != null && !load.isPost && !loads.places.isGone(load)
+        val validator = load.tag ?: load.lastModified
+        val goesOn = load.loaded > 0 && validator != null && !load.isPost && !loads.places.isGone(load)
         val from = if (goesOn) load.loaded else 0
         var at = URL(load.url)
         var form = secrets.form
@@ -135,7 +194,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                 asks.setRequestProperty("Accept-Encoding", "identity")
                 if (from > 0) {
                     asks.setRequestProperty("Range", "bytes=$from-")
-                    asks.setRequestProperty("If-Range", load.tag)
+                    asks.setRequestProperty("If-Range", validator)
                 }
                 // fixed: forms use UTF-8
                 val body = form?.entries?.joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }?.toByteArray()
@@ -195,7 +254,8 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                     shown = 0
                     this.size = size
                     // A weak one, `W/".."`, only says that the two look the same.
-                    tag = if (encoded) null else asks.getHeaderField("ETag")?.takeIf { it.startsWith("\"") }
+                    tag = if (encoded) null else asks.getHeaderField("ETag")?.trim()?.takeIf { it.startsWith("\"") && isHeaderValue(it) }
+                    lastModified = if (encoded) null else asks.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() && isHeaderValue(it) }
                 }
                 if (!there) throw IOException()
                 receive(asks, 0)
@@ -205,11 +265,14 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                 loads.change(load) {
                     loaded = 0
                     tag = null
+                    lastModified = null
                 }
                 if (from == 0L) throw Refused(Why.Status(status.toLong()))
                 throw Retry(status)
             }
-            status == 408 || status == 425 || status == 429 || status >= 500 -> throw Retry(status)
+            status == 408 || status == 425 || status == 429 || status >= 500 -> {
+                throw Retry(status, parseRetryAfterMs(asks.getHeaderField("Retry-After")))
+            }
             else -> throw Refused(Why.Status(status.toLong()))
         }
     }
@@ -223,7 +286,11 @@ internal class Run(private val context: Context, private val loads: Loads, val l
         val total = if (totalText == "*") null else totalText.toLongOrNull() ?: return false
         if (start != from || end < start) return false
         if (total != null && (end + 1 != total || load.size != null && total != load.size)) return false
-        if (asks.getHeaderField("ETag").let { it != null && it != load.tag }) return false
+        if (load.tag != null) {
+            if (asks.getHeaderField("ETag")?.trim().let { it != null && it != load.tag }) return false
+        } else if (load.lastModified != null) {
+            if (asks.getHeaderField("Last-Modified")?.trim().let { it != null && it != load.lastModified }) return false
+        }
         if (total != null && load.size == null) loads.change(load) { size = total }
         return true
     }

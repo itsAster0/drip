@@ -23,6 +23,8 @@ pub settings {
   poll: duration = 500ms from 1ms to 1m
   /// Use Android's Chrome-based HTTP stack when the phone has it.
   http_engine: bool = false
+  /// Keep active downloads in a foreground service on phones that kill background jobs.
+  foreground: bool = false
 }
 
 pub enum State {
@@ -68,6 +70,7 @@ pub type Limits {
   progress: duration = settings.progress
   notice: duration = settings.notice
   http_engine: bool = settings.http_engine
+  foreground: bool = settings.foreground
 }
 
 pub effect Downloads(host: text) {

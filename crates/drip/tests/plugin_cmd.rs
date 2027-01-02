@@ -1460,6 +1460,197 @@ test "http and downloads run with http_engine enabled" {
         downloads_kt.contains("val http_engine: Boolean"),
         "{downloads_kt}"
     );
+    assert!(
+        downloads_kt.contains("val foreground: Boolean"),
+        "{downloads_kt}"
+    );
+}
+
+#[test]
+fn downloads_foreground_setting_merges_manifest_only_when_opted_in() {
+    let dir = temp_dir("downloads-foreground");
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&dir, &["plugin", "add", "downloads"]);
+    fs::write(
+        dir.join("AndroidManifest.xml"),
+        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example.dl\">\n\
+           <uses-sdk android:minSdkVersion=\"26\" />\n\
+           <uses-permission android:name=\"android.permission.INTERNET\" />\n\
+           <application>\n\
+             <activity android:name=\".Main\" android:exported=\"true\" />\n\
+           </application>\n\
+         </manifest>\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.drip"),
+        r#"use downloads
+needs Downloads("files.example.com")
+
+fn fetch() -> nil! {
+  Downloads.start("/notes.pdf", "notes", "Notes") else fail
+}
+
+fn main() { }
+
+test "default foreground setting works" {
+  fetch() else fail
+  check(downloads.becomes("notes", .Done))
+}
+"#,
+    )
+    .unwrap();
+
+    good(&dir, &["check", "main.drip"]);
+    good(&dir, &["test", "main.drip"]);
+    good(
+        &dir,
+        &["native", "main.drip", "out_default", "AndroidManifest.xml"],
+    );
+    let default_manifest = fs::read_to_string(dir.join("out_default/AndroidManifest.xml")).unwrap();
+    assert!(
+        !default_manifest.contains("FOREGROUND_SERVICE_DATA_SYNC")
+            && !default_manifest.contains("LoadsForegroundService"),
+        "{default_manifest}"
+    );
+    good(
+        &dir,
+        &[
+            "release",
+            "main.drip",
+            "out_default/AndroidManifest.xml",
+            "--try",
+        ],
+    );
+
+    // Enabling `foreground: true` merges the foreground service and permissions, and `drip release` enforces them.
+    fs::write(
+        dir.join("app.drip"),
+        "settings downloads { foreground: true }\n",
+    )
+    .unwrap();
+    good(&dir, &["check", "main.drip"]);
+    good(
+        &dir,
+        &["native", "main.drip", "out_fg", "AndroidManifest.xml"],
+    );
+    let fg_manifest = fs::read_to_string(dir.join("out_fg/AndroidManifest.xml")).unwrap();
+    assert!(
+        fg_manifest.contains("android.permission.FOREGROUND_SERVICE")
+            && fg_manifest.contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC")
+            && fg_manifest.contains("plugin.downloads_android.LoadsForegroundService")
+            && fg_manifest.contains("android:foregroundServiceType=\"dataSync\""),
+        "{fg_manifest}"
+    );
+    good(
+        &dir,
+        &[
+            "release",
+            "main.drip",
+            "out_fg/AndroidManifest.xml",
+            "--try",
+        ],
+    );
+    let (code, out, err) = run(
+        &dir,
+        &[
+            "release",
+            "main.drip",
+            "out_default/AndroidManifest.xml",
+            "--try",
+        ],
+    );
+    let said = format!("{out}{err}");
+    assert!(
+        code != 0
+            && said.contains("LoadsForegroundService")
+            && said.contains("FOREGROUND_SERVICE_DATA_SYNC"),
+        "{said}"
+    );
+}
+
+#[test]
+fn sockets_deflate_and_binary_frames_work_in_test_and_codegen() {
+    let dir = temp_dir("sockets-binary-deflate");
+    fs::write(
+        dir.join("app.drip"),
+        "settings sockets { deflate: false }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&dir, &["plugin", "add", "sockets"]);
+    fs::write(
+        dir.join("main.drip"),
+        r#"use sockets
+needs Sockets("chat.example.com")
+
+saved source log: [text] = connected { to => run(to) }
+
+fn run(to: Connected<[text]>) -> nil! {
+  return Sockets.open("/bin", deflate: true) { socket =>
+    Sockets.send(socket, "hi") else fail
+    Sockets.send_binary(socket, "AQID") else fail
+    to.give(log.value)
+    while true {
+      let events = Sockets.next_event(socket) else fail
+      var all = log.value
+      for ev in events {
+        match ev {
+          .Message(t) => all.push("T:{t}")
+          .Binary(b) => all.push("B:{b}")
+          _ => { }
+        }
+      }
+      to.give(all)
+    }
+  }
+}
+
+fn try_bad() -> text {
+  Sockets.open("/check") { s =>
+    Sockets.send_binary(s, "not!b64") else fail
+  } else err {
+    return err.message
+  }
+  return ""
+}
+
+screen Feed() {
+  for it in log.value { text(it) }
+}
+
+fn main() { open(Feed()) }
+
+test "sockets exchanges text and binary events and rejects bad base64" {
+  open(Feed())
+  check(sockets.sent() == ["hi"])
+  check(sockets.sent_binary() == ["AQID"])
+  check(sockets.sent_events() == [sockets.Event.Message("hi"), sockets.Event.Binary("AQID")])
+  sockets.receive("hello")
+  sockets.receive_binary("BAUG")
+  check(shows("T:hello") && shows("B:BAUG"))
+  check(try_bad() == "Invalid base64 data")
+}
+"#,
+    )
+    .unwrap();
+
+    good(&dir, &["check", "main.drip"]);
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+    good(&dir, &["native", "main.drip", "out"]);
+    let sockets_kt = fs::read_to_string(dir.join("out/kotlin/sockets.kt")).unwrap();
+    assert!(sockets_kt.contains("deflate: Boolean"), "{sockets_kt}");
+    assert!(
+        sockets_kt.contains("fun send_binary(") && sockets_kt.contains("fun next_event("),
+        "{sockets_kt}"
+    );
+    assert!(
+        sockets_kt.contains("sealed interface Event")
+            && sockets_kt.contains("data class Message(")
+            && sockets_kt.contains("data class Binary("),
+        "{sockets_kt}"
+    );
 }
 
 #[test]

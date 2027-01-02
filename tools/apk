@@ -100,6 +100,7 @@ if [ "$kind" != release ]; then
   # What its files need is on the list by itself. This is for what only a test or another app of the demo names.
   echo 'settings os { allow: "drip.demo.DemoApp, android.no, android.location.LocationListener, android.app, android.content.Intent, android.content.ComponentName, android.content.Context, android.R, android.os.BaseBundle, android.os.PersistableBundle" }' >> out/updates/app.drip
   echo 'settings share { types: "text/plain, image/*, application/pdf"  bytes: 1 MB  cache: 8 KB  reserve: 0 KB }' >> out/updates/app.drip
+  echo 'settings downloads { foreground: true }' >> out/updates/app.drip
   # Its widget has to be in the manifest.
   echo "use homes" >> out/updates/app.drip
   # And what it fills in needs a class in the APK.
@@ -132,7 +133,7 @@ wait $library
 cat out/library.txt
 
 # The plugins that bring something into the manifest, and what: nothing of it may be in an app that doesn't use them. The APK of the tests uses all.
-brings="plugin.os.Rooms plugin.camera drip.camera.files plugin.sockets_android permission.USE_BIOMETRIC plugin.audio_android.MediaButtonReceiver plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.place_android permission.ACCESS_COARSE_LOCATION plugin.switches_android plugin.background_android plugin.notices_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM permission.POST_NOTIFICATIONS permission.POST_PROMOTED_NOTIFICATIONS plugin.widgets_android plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE plugin.counts_android plugin.share_android"
+brings="plugin.os.Rooms plugin.camera drip.camera.files plugin.sockets_android permission.USE_BIOMETRIC plugin.audio_android.MediaButtonReceiver plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.place_android permission.ACCESS_COARSE_LOCATION plugin.switches_android plugin.background_android plugin.notices_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM permission.POST_NOTIFICATIONS permission.POST_PROMOTED_NOTIFICATIONS plugin.widgets_android plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.FOREGROUND_SERVICE_DATA_SYNC permission.WRITE_EXTERNAL_STORAGE plugin.counts_android plugin.share_android"
 traces() { # apk: which of these are in it. The classes are looked up before R8 gives them other names
   { "$tools/aapt2" dump xmltree --file AndroidManifest.xml "out/$1.apk"; unzip -l out/demo.jar | tr / .; } > out/traces
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done

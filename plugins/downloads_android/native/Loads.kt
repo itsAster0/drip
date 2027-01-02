@@ -18,7 +18,7 @@ import plugin.downloads.Why
 
 /** Those of a download that began before each had its own. */
 // fixed: the app that began it had these
-private val first = Limits(connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000, http_engine = false)
+private val first = Limits(connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000, http_engine = false, foreground = false)
 
 /** One download, as it's on the disk. What it needs from a script is in there only until it's over. */
 internal class Load(
@@ -50,7 +50,12 @@ internal class Load(
 
     /** The version of the file at the server, when parts of it can be put together. */
     var tag: String? = null
+    /** Fallback `If-Range` validator when the server sends `Last-Modified` without a strong `ETag`. */
+    var lastModified: String? = null
     var type: String? = null
+
+    /** Earliest epoch millisecond for the next try when a server sent `Retry-After`. */
+    var retryAt = 0L
 
     /** The address of one in the phone's Downloads, or its path up to Android 9. */
     var public: String? = null
@@ -215,6 +220,12 @@ internal class Loads private constructor(private val context: Context) {
         for (load in waiting) if (FIRST + load.number !in there) schedule(load)
     }
 
+    /** Schedules (or replaces) the job for one waiting download, e.g. with a `Retry-After` minimum latency. */
+    @Synchronized
+    fun reschedule(load: Load) {
+        if (load in all && (load.isOpen || !load.told) && load.number !in runs) schedule(load)
+    }
+
     private fun schedule(load: Load) {
         fun job() = JobInfo.Builder(FIRST + load.number, ComponentName(context, LoadsService::class.java)).setPersisted(true)
             .setExtras(PersistableBundle().apply { putInt("load", load.number) })
@@ -226,13 +237,16 @@ internal class Loads private constructor(private val context: Context) {
                     else -> JobInfo.NETWORK_TYPE_NOT_ROAMING
                 },
             )
-        // Android takes one that the user began only while the app is open, and it may not wait for the charger. It also has only so many places
-        // for each app. What finds none waits for the next `plan`.
-        if (Build.VERSION.SDK_INT >= 34 && load.isOpen && !load.charging) {
+        val wait = if (load.isOpen && load.retryAt > 0L) (load.retryAt - System.currentTimeMillis()).coerceIn(0L, MAX_RETRY_AFTER_MS) else 0L
+        // Android takes one that the user began only while the app is open, and it may not wait for the charger or a minimum latency.
+        // It also has only so many places for each app. What finds none waits for the next `plan`.
+        if (Build.VERSION.SDK_INT >= 34 && load.isOpen && !load.charging && wait == 0L) {
             val began = runCatching { jobs.schedule(job().setUserInitiated(true).build()) == JobScheduler.RESULT_SUCCESS }
             if (began.getOrDefault(false)) return
         }
-        runCatching { jobs.schedule(job().setRequiresCharging(load.charging && load.isOpen).build()) }
+        val planned = job().setRequiresCharging(load.charging && load.isOpen)
+        if (wait > 0L) planned.setMinimumLatency(wait)
+        runCatching { jobs.schedule(planned.build()) }
     }
 
     // The list on the disk.
@@ -244,8 +258,8 @@ internal class Loads private constructor(private val context: Context) {
         val list = saved.optJSONArray("all") ?: return
         for (at in 0 until list.length()) runCatching {
             all += list.getJSONObject(at).run {
-                fun number(key: String) = if (has(key)) getLong(key) else null
-                fun text(key: String) = if (has(key)) getString(key) else null
+                fun number(key: String) = if (has(key) && !isNull(key)) getLong(key) else null
+                fun text(key: String) = if (has(key) && !isNull(key)) getString(key) else null
                 Load(
                     getInt("number"), getString("name"), getString("title"), getString("to"), getString("file"), optString("url"),
                     optString("hosts").split(' '), optJSONObject("headers")?.texts() ?: emptyMap(), getBoolean("post"), getBoolean("mobile"),
@@ -253,7 +267,7 @@ internal class Loads private constructor(private val context: Context) {
                     optJSONObject("limits")?.run {
                         Limits(
                             getLong("connect"), getLong("wait"), getLong("redirects"), getLong("tries"), getLong("quick"), getLong("retry"),
-                            getLong("save"), getLong("progress"), getLong("notice"), optBoolean("http_engine", false),
+                            getLong("save"), getLong("progress"), getLong("notice"), optBoolean("http_engine", false), optBoolean("foreground", false),
                         )
                     } ?: first,
                     optJSONArray("types")?.let { types -> List(types.length()) { types.getString(it) } }.orEmpty(),
@@ -272,11 +286,13 @@ internal class Loads private constructor(private val context: Context) {
                     it.loaded = getLong("loaded")
                     it.size = number("size")
                     it.tag = text("tag")
+                    it.lastModified = optString("last_modified", "").ifEmpty { null }
                     it.type = text("type")
                     it.public = text("public")
                     it.sent = getBoolean("sent")
                     it.tries = getInt("tries")
                     it.told = getBoolean("told")
+                    it.retryAt = optLong("retry_at", 0L)
                 }
             }
         }
@@ -290,10 +306,11 @@ internal class Loads private constructor(private val context: Context) {
             one.put("limits", with(it.limits) {
                 JSONObject().put("connect", connect).put("wait", wait).put("redirects", redirects).put("tries", tries)
                     .put("quick", quick).put("retry", retry).put("save", save)
-                    .put("progress", progress).put("notice", notice).put("http_engine", http_engine)
+                    .put("progress", progress).put("notice", notice).put("http_engine", http_engine).put("foreground", foreground)
             })
             one.put("post", it.isPost).put("mobile", it.onMobile).put("roaming", it.roaming).put("charging", it.charging).put("notice", it.noticeDone)
-            one.put("state", if (it.isOpen) "Waiting" else it.state.toString()).put("loaded", it.loaded).put("size", it.size).put("tag", it.tag)
+            one.put("state", if (it.isOpen) "Waiting" else it.state.toString()).put("loaded", it.loaded).put("size", it.size)
+                .put("tag", it.tag).put("last_modified", it.lastModified)
             when (val why = it.why) {
                 is Why.Status -> one.put("why", "status").put("status", why.value)
                 Why.WrongType -> one.put("why", "type")
@@ -301,6 +318,7 @@ internal class Loads private constructor(private val context: Context) {
                 Why.Other, null -> Unit
             }
             one.put("type", it.type).put("public", it.public).put("sent", it.sent).put("tries", it.tries).put("told", it.told)
+            if (it.isOpen && it.retryAt > 0L) one.put("retry_at", it.retryAt)
             // An address can be a secret too, such as one that is good for an hour.
             if (it.isOpen && it.types.isNotEmpty()) one.put("types", org.json.JSONArray(it.types))
             if (it.isOpen) one.put("url", it.url).put("hosts", it.hosts.joinToString(" ")).put("headers", JSONObject(it.headers))
