@@ -836,3 +836,125 @@ fn a_phone_report_distinguishes_a_short_text_from_a_short_list() {
     let shown = explained(text, "Range", drip_code::Op::CutT);
     assert!(shown.contains("The text is shorter"), "{shown}");
 }
+
+#[test]
+fn private_text_slice_runs_and_keeps_errors_silent() {
+    // Gmail OTP extraction pattern: `find` on `private text` gives `private int?`, whose
+    // unwrapped offsets slice the `private text` and keep the extracted code private.
+    let otp = r#"
+fn extract_otp(body: private text) -> private text? {
+  let label = "OTP is "
+  let at = body.find(label) else { return nil }
+  let start = at + label.len
+  let end = min(start + 6, body.len)
+  return body.slice(start, end)
+}
+fn digit_at(d: private int) -> private text {
+  return "0123456789".slice(d, d + 1)
+}
+fn plain_part(s: text) -> text {
+  return s.slice(1, 4)
+}
+fn main() -> text {
+  let email: private text = "Hello! Your OTP is 482910. Valid for 5m."
+  let code = extract_otp(email) ?? ""
+  let ok_otp = if code == "482910" { "otp" } else { "bad" }
+  let unicode: private text = "कखग:987654!"
+  let u_at = unicode.find(":") ?? 0
+  let u_part = unicode.slice(u_at + 1, unicode.len - 1)
+  let ok_u = if u_part == "987654" { "uni" } else { "bad" }
+  let idx: private int = 7
+  let ok_pub = if digit_at(idx) == "7" { "pub" } else { "bad" }
+  return "{ok_otp}|{ok_u}|{ok_pub}|{plain_part("abcde")}"
+}
+"#;
+    assert_eq!(run(otp), "\"otp|uni|pub|bcd\"");
+
+    // Out-of-range slice with private text and private offsets must never leak the secret
+    // string or runtime offset values into the wire failure string or decoded bug report.
+    let oob = r#"
+fn bad(secret: private text) -> private text {
+  let from = secret.len * 100 + 37
+  let to = from + 6
+  return secret.slice(from, to)
+}
+fn main() -> int {
+  let body: private text = "OTP-482910-SECRET"
+  let part = bad(body)
+  return if part == "" { 0 } else { 1 }
+}
+"#;
+    let sources = [Source {
+        name: "main",
+        text: oob,
+        plugin: false,
+    }];
+    let checked = check(&sources);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    let app = checked.app.unwrap();
+    let main = app
+        .decls
+        .iter()
+        .position(|decl| decl.name == "main" && matches!(decl.kind, DeclKind::Fn(_)))
+        .unwrap();
+    let built = build_to_run(&app, &[main]).unwrap();
+    let mut time = live::MadeUp { left: 1000 };
+    let Outcome::Bug(failure) = live::run(
+        built.module.clone(),
+        &built.runs[0].start,
+        LIMITS,
+        &mut time,
+    ) else {
+        panic!("expected out-of-range bug");
+    };
+    assert_eq!(failure.bug, drip_code::Bug::Range);
+    let wire = failure.to_string();
+    let report = built
+        .lines(&[("main.drip", oob)])
+        .explain(&wire)
+        .expect("explainable bug report");
+    for leaked in ["OTP-482910-SECRET", "482910", "1737", "1743"] {
+        assert!(!wire.contains(leaked), "wire leaked {leaked}: {wire}");
+        assert!(!report.contains(leaked), "report leaked {leaked}: {report}");
+    }
+
+    // A failing `check` on a public text sliced with a private offset hides both sides.
+    let check_prog = r#"
+test "private slice check hides values" {
+  let idx: private int = 4
+  let got = "0123456789".slice(idx, idx + 3)
+  check(got == "999")
+}
+"#;
+    let checked = check(&[Source {
+        name: "main",
+        text: check_prog,
+        plugin: false,
+    }]);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    let app = checked.app.unwrap();
+    let test_id = app
+        .decls
+        .iter()
+        .position(|decl| matches!(decl.kind, DeclKind::Test(_)))
+        .unwrap();
+    let mut built = build_to_run(&app, &[test_id]).unwrap();
+    let mut time = live::MadeUp { left: 1000 };
+    let Outcome::Gave(results) = live::run(
+        built.module.clone(),
+        &built.runs[0].start,
+        LIMITS,
+        &mut time,
+    ) else {
+        panic!("expected test failure report");
+    };
+    let (_, why) = built.failed(test_id, &results).expect("check should fail");
+    let drip_compiler::Why::Check(halves) = why else {
+        panic!("expected check failure");
+    };
+    assert_eq!(halves.len(), 1);
+    let drip_compiler::Looked::Sides(left, right) = &halves[0].looked else {
+        panic!("expected comparison sides");
+    };
+    assert_eq!((left.as_str(), right.as_str()), ("private", "private"));
+}

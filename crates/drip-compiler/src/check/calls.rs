@@ -1782,6 +1782,13 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        // `text.slice(from, to)` accepts private offsets, keeping the result private.
+        let text_slice = matches!(
+            sig.of,
+            Of::Decl(id)
+                if self.decls[id].file == self.language && self.decls[id].name == "slice"
+        ) && matches!(types.first(), Some(Type::Text));
+        let mut slice_private = false;
         // Small functions and names with a dot come last, because the others may say what they are about.
         let before = self.errors.len();
         for late in [false, true] {
@@ -1814,6 +1821,16 @@ impl<'a> Checker<'a> {
                     }
                     (Arg::Tree(tree), Type::View) => {
                         self.view_given(tree, Role::Input(&input.name, shown))
+                    }
+                    (Arg::Tree(tree), _) if text_slice => {
+                        let mut value = self.infer(tree, None);
+                        let ty = self.known(&value.ty);
+                        let (inner, is_private) = ty.open();
+                        if is_private {
+                            slice_private = true;
+                            value.ty = inner.clone();
+                        }
+                        self.fit(value, &want, Role::Input(&input.name, shown))
                     }
                     (Arg::Tree(tree), _) => {
                         self.value(tree, &want, Role::Input(&input.name, shown))
@@ -1858,7 +1875,7 @@ impl<'a> Checker<'a> {
         }
         if result.has_open() {
             result = Type::Wrong;
-        } else if self.compared_inside(sig, &opens) {
+        } else if slice_private || self.compared_inside(sig, &opens) {
             result = private_result(result);
         }
         if good && before == self.errors.len() {

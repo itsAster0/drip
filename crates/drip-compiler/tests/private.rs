@@ -264,3 +264,62 @@ fn a_private_list_of_a_source_is_never_nil() {
     let wrong = each_with(types, "", &["for it in codes.value { let same = it }"], &[]);
     assert!(wrong.is_empty(), "{wrong}");
 }
+
+#[test]
+fn text_slice_with_private_offsets() {
+    let types = "fn hide(what: private text) { }";
+    let inputs = "secret: private text, plain: text, n: private int, ok: private bool, plain_ok: bool, maybe: text?, part_num: private num";
+    each_is_refused(
+        types,
+        inputs,
+        &[
+            "show(secret.slice(n, n + 1))",
+            "show(secret.slice(0, n))",
+            "show(secret.slice(n, 1))",
+            "show(secret.slice(0, secret.len))",
+            "show(plain.slice(n, n + 1))",
+            "show(plain.slice(n, 5))",
+            "show(plain.slice(0, n))",
+            "show(plain.slice(to: n, from: 0))",
+            "show(plain.slice(if ok { n } else { 0 }, 5))",
+            "log(plain.slice(n, n + 1))",
+            "span(plain.slice(n, n + 1)) { }",
+            "let at = secret.find(\"x\") else { return }\nshow(secret.slice(at, secret.len))",
+            "if let part = maybe?.slice(n, n + 1) { show(part) }",
+        ],
+    );
+    each_builds(
+        types,
+        inputs,
+        &[
+            "hide(secret.slice(n, n + 1))",
+            "hide(secret.slice(0, n))",
+            "hide(secret.slice(n, 1))",
+            "hide(secret.slice(0, secret.len))",
+            "hide(plain.slice(n, n + 1))",
+            "hide(plain.slice(n, 5))",
+            "hide(plain.slice(0, n))",
+            "hide(plain.slice(to: n, from: 0))",
+            "hide(plain.slice(if ok { n } else { 0 }, 5))",
+            "show(plain.slice(0, 5))",
+            "show(plain.slice(if plain_ok { 0 } else { 1 }, 5))",
+            "log(plain.slice(0, 5))",
+            "let at = secret.find(\"x\") else { return }\nhide(secret.slice(at + 1, min(at + 7, secret.len)))",
+        ],
+    );
+    // A `private int?` or `private num` reports its missing value or wrong type, not E090.
+    let nil_wrong = each_with(
+        types,
+        inputs,
+        &["hide(secret.slice(secret.find(\"x\"), 5))"],
+        &["E013"],
+    );
+    assert!(nil_wrong.is_empty(), "{nil_wrong}");
+    let num_wrong = each_with(
+        types,
+        inputs,
+        &["hide(secret.slice(part_num, 5))"],
+        &["E010"],
+    );
+    assert!(num_wrong.is_empty(), "{num_wrong}");
+}

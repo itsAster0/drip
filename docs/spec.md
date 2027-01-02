@@ -1332,6 +1332,7 @@ type Login { user: text, password: private text }
 - A `T` fits where a `private T` is asked for, never the other way.
 - **What is made from a private value is private too:** a text, a list, a map or the answer of a comparison. So a form with
   a password in it is private as a whole.
+- `text.slice` also takes `private int` places, and gives a `private text` when the text or either place is private.
 - A record isn't private because one field is. Only that field is.
 - **A list, a map and an `enum` are compared by what is in them.** So `==`, `has` and looking for a private key give something private when a private value is
   in there. Records are only compared by which one it is, except those of a `value type`, and `way == .No` only says which case it is, so these stay plain.
