@@ -16,6 +16,7 @@ import java.io.OutputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
@@ -93,8 +94,9 @@ internal fun ask(
     headers: Map<String, String> = emptyMap(),
     query: Map<String, String> = emptyMap(),
     httpEngine: Boolean = false,
+    method: String = "GET",
 ): Answered =
-    fetch(context, call, url, body, cookies, connect, wait, redirects, headers, query, httpEngine) { connection, jar, status, at ->
+    fetch(context, call, url, body, cookies, connect, wait, redirects, headers, query, httpEngine, method) { connection, jar, status, at ->
         val bytes = ByteArrayOutputStream()
         if (!connection.copyBody(status, most, bytes)) throw Broken(Error.Failed("The answer is too long"))
         Answered(status, connection.contentType ?: "", bytes.toByteArray(), jar.text, "$at")
@@ -146,6 +148,7 @@ private fun <T> fetch(
     headers: Map<String, String> = emptyMap(),
     query: Map<String, String> = emptyMap(),
     httpEngine: Boolean = false,
+    method: String = "GET",
     read: (HttpURLConnection, Cookies, Int, URL) -> T,
 ): T {
     if (!headers.all { (name, value) -> isHeader(name, value) }) throw Broken(Error.Failed("The question has a header that can't be sent"))
@@ -161,6 +164,7 @@ private fun <T> fetch(
         throw Broken(Error.Failed("This address can't be used"))
     }
     var body = initialBody
+    var verb = method
     var reached = false
     val jar = Cookies(cookies)
     repeat(redirects + 1) {
@@ -169,7 +173,10 @@ private fun <T> fetch(
         } catch (wrong: IllegalArgumentException) {
             throw Broken(Error.Failed(wrong.message!!))
         }
-        val connection = openHttp(context, request, httpEngine)
+        val current = body
+        val activeMethod = current?.method ?: verb
+        // `HttpEngine`'s `HttpURLConnection` only accepts the standard JDK methods; fall back for methods such as `PATCH`.
+        val connection = openHttp(context, request, httpEngine && activeMethod in ENGINE_METHODS)
         open.set(connection)
         // Nobody hears this any more.
         if (gone.get()) throw Broken(Error.Offline)
@@ -180,13 +187,19 @@ private fun <T> fetch(
         connection.instanceFollowRedirects = false
         headers.forEach(connection::setRequestProperty)
         jar.of(at)?.let { connection.setRequestProperty("Cookie", it) }
-        val current = body
-        if (current != null) {
-            connection.requestMethod = current.method
-            connection.doOutput = true
-            // With a known length, Android streams directly and doesn't send it a second time by itself.
-            connection.setFixedLengthStreamingMode(current.length)
-            connection.setRequestProperty("Content-Type", current.type)
+        try {
+            if (current != null) {
+                connection.requestMethod = current.method
+                connection.doOutput = true
+                // With a known length, Android streams directly and doesn't send it a second time by itself.
+                connection.setFixedLengthStreamingMode(current.length)
+                connection.setRequestProperty("Content-Type", current.type)
+            } else if (verb != "GET") {
+                connection.requestMethod = verb
+            }
+        } catch (_: ProtocolException) {
+            connection.disconnect()
+            throw Broken(Error.Failed("The request method isn't valid"))
         }
         try {
             connection.connect()
@@ -293,10 +306,16 @@ private fun <T> fetch(
         connection.disconnect()
         at = next
         // As a browser does: only these two send the body again.
-        if (status != 307 && status != 308) body = null
+        if (status != 307 && status != 308) {
+            body = null
+            if (verb != "HEAD") verb = "GET"
+        }
     }
     throw Broken(Error.Failed("The server sends this from one address to the next"))
 }
+
+// Methods accepted by `HttpEngine`'s `HttpURLConnection` (inherited from `java.net.HttpURLConnection`).
+private val ENGINE_METHODS = setOf("GET", "POST", "HEAD", "OPTIONS", "PUT", "DELETE", "TRACE")
 
 // What the connection says by itself, or what has an input of its own.
 private val TAKEN = setOf("host", "cookie", "content-type", "content-length", "transfer-encoding", "connection", "accept-encoding")

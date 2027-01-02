@@ -35,6 +35,7 @@ import drip.renderer.Renderer
 import java.io.File
 import java.nio.ByteBuffer
 import plugin.http.PageKind
+import plugin.http.PrivatePageKind
 import plugin.http.Send
 import plugin.http_android.HttpAnswer
 import plugin.stand_in.Vtop
@@ -288,6 +289,34 @@ private class NewsPlugins(app: App, private val base: Plugins) : drip.plugin.Plu
         "http.Http.post" -> {
             tries(call, effect, false, PageKind) {
                 http.post(it, inputs.get(Kinds.text), inputs.get(Kinds.map(Kinds.text, Kinds.text)), inputs.get(Kinds.text), 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Plain, emptyMap(), false)
+            }
+            true
+        }
+        "http.Http.post_json" -> {
+            tries(call, effect, false, PageKind) {
+                http.post_json(it, inputs.get(Kinds.text), inputs.get(Kinds.text), inputs.get(Kinds.text), 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false)
+            }
+            true
+        }
+        "http.Http.request" -> {
+            tries(call, effect, false, PrivatePageKind) {
+                http.request(
+                    it,
+                    inputs.get(Kinds.text),
+                    inputs.get(Kinds.text),
+                    inputs.get(Kinds.text),
+                    inputs.get(Kinds.text),
+                    inputs.get(Kinds.text),
+                    inputs.get(Kinds.int),
+                    inputs.get(Kinds.int),
+                    inputs.get(Kinds.int),
+                    inputs.get(Kinds.int),
+                    inputs.get(Kinds.map(Kinds.text, Kinds.text)),
+                    inputs.get(Kinds.map(Kinds.text, Kinds.text)),
+                    inputs.get(Kinds.bool),
+                    inputs.get(Kinds.list(Kinds.text)),
+                    inputs.get(Kinds.bool),
+                )
             }
             true
         }

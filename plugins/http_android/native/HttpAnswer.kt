@@ -11,9 +11,12 @@ import java.io.OutputStream
 import java.net.URLEncoder
 import java.nio.charset.Charset
 import java.security.SecureRandom
+import org.json.JSONObject
+import org.json.JSONTokener
 import plugin.http.Http
 import plugin.http.Page
 import plugin.http.Part
+import plugin.http.PrivatePage
 import plugin.http.Send
 
 class HttpAnswer(private val app: App) : Http {
@@ -23,6 +26,11 @@ class HttpAnswer(private val app: App) : Http {
     override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send, query: Map<String, String>, http_engine: Boolean) =
         fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query, http_engine) {
             if (send == Send.Parts) form.inParts() else form.plain()
+        }
+
+    override fun post_json(call: Tries<Page>, url: String, body: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, query: Map<String, String>, http_engine: Boolean) =
+        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query, http_engine) {
+            BytesBody("application/json", body.toByteArray(Charsets.UTF_8))
         }
 
     override fun upload(
@@ -60,6 +68,56 @@ class HttpAnswer(private val app: App) : Http {
         http_engine: Boolean,
     ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query, http_engine) {
         preparePut(file, mime, limit)
+    }
+
+    override fun request(
+        call: Tries<PrivatePage>,
+        url: String,
+        method: String,
+        body: String,
+        content_type: String,
+        cookies: String,
+        connect: Long,
+        wait: Long,
+        redirects: Long,
+        answer: Long,
+        headers: Map<String, String>,
+        query: Map<String, String>,
+        private_body: Boolean,
+        extract_private: List<String>,
+        http_engine: Boolean,
+    ) = call.work {
+        val verb = method.trim().uppercase()
+        if (verb.isEmpty() || !verb.all { it in 'A'..'Z' }) {
+            call.fail(Error.Failed("The request method isn't valid"))
+            return@work
+        }
+        val trimmedType = content_type.trim()
+        if (trimmedType.isNotEmpty() && !trimmedType.all { it in ' '..'~' }) {
+            call.fail(Error.Failed("The content type isn't valid"))
+            return@work
+        }
+        val requestBody: Body? = if (verb == "GET" || verb == "HEAD" || (verb == "DELETE" || verb == "OPTIONS") && body.isEmpty() && trimmedType.isEmpty()) {
+            null
+        } else {
+            val type = trimmedType.ifEmpty { "application/octet-stream" }
+            BytesBody(type, body.toByteArray(Charsets.UTF_8), verb)
+        }
+        try {
+            val answered = ask(app.context, call, url, requestBody, answer.toInt(), cookies, connect.toInt(), wait.toInt(), redirects.toInt(), headers, query, http_engine, verb)
+            val text = answered.text()
+            if (private_body) {
+                val secrets = if (extract_private.isNotEmpty()) extractJsonSecrets(text, extract_private).second else emptyMap()
+                call.done(PrivatePage(answered.status.toLong(), "", text, secrets, answered.cookies, answered.url))
+            } else if (extract_private.isNotEmpty()) {
+                val (redacted, secrets) = extractJsonSecrets(text, extract_private)
+                call.done(PrivatePage(answered.status.toLong(), redacted, "", secrets, answered.cookies, answered.url))
+            } else {
+                call.done(PrivatePage(answered.status.toLong(), text, "", emptyMap(), answered.cookies, answered.url))
+            }
+        } catch (error: Broken) {
+            call.fail(error.why)
+        }
     }
 
     private fun fetchPage(
@@ -193,10 +251,42 @@ class HttpAnswer(private val app: App) : Http {
     private fun String.encoded() = URLEncoder.encode(this, "UTF-8")
 
     /** The server says how it wrote the text. One that this phone doesn't know is read as UTF-8. */
-    private fun Answered.page(): Page {
+    private fun Answered.text(): String {
         val name = CHARSET.find(type)?.groupValues?.get(1) ?: ""
         val charset = runCatching { Charset.forName(name) }.getOrDefault(Charsets.UTF_8)
-        return Page(String(body, charset), status.toLong(), cookies, url)
+        return String(body, charset)
+    }
+
+    private fun Answered.page(): Page = Page(text(), status.toLong(), cookies, url)
+
+    private fun extractJsonSecrets(raw: String, paths: List<String>): Pair<String, Map<String, String>> {
+        val root = try {
+            val tokener = JSONTokener(raw)
+            val parsed = tokener.nextValue() as? JSONObject ?: return "" to emptyMap()
+            while (tokener.more()) {
+                val ch = tokener.next()
+                if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') return "" to emptyMap()
+            }
+            parsed
+        } catch (_: Exception) {
+            return "" to emptyMap()
+        }
+        val secrets = LinkedHashMap<String, String>()
+        for (path in paths) {
+            val parts = path.split('.').filter { it.isNotEmpty() }
+            if (parts.isEmpty()) continue
+            var current: JSONObject? = root
+            for (index in 0 until parts.size - 1) {
+                current = current?.optJSONObject(parts[index])
+                if (current == null) break
+            }
+            val leaf = parts.last()
+            val removed = current?.remove(leaf)
+            if (removed != null && removed !== JSONObject.NULL) {
+                secrets[path] = removed.toString()
+            }
+        }
+        return root.toString() to secrets
     }
 
     private class PreparedFile(

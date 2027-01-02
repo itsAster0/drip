@@ -1425,3 +1425,136 @@ fn an_active_handler_in_a_file_named_language_runs_only_on_activation() {
     let screen = runs.replay(&["3"]);
     assert!(screen.contains("\"1\""), "{screen}");
 }
+
+#[test]
+fn http_request_keeps_private_body_and_secrets_out_of_replay() {
+    let http = include_str!("../../../plugins/http.drip");
+    let app = r#"use http
+needs Http("api.example.com")
+
+state shown = ""
+state token: private text = ""
+state mail: private text = ""
+
+screen Home() {
+  text("Shown {shown}")
+  button("OAuth") {
+    let res = Http.request(
+      "/oauth",
+      method: "POST",
+      body: "\{\"code\":\"123\"}",
+      content_type: "application/json",
+      extract_private: ["access_token", "nested.key"]
+    ) else { return }
+    shown = "{res.status}:{res.body}"
+    token = res.secrets["access_token"] ?? ""
+  }
+  button("Mail") {
+    let res = Http.request("/mail/1", private_body: true) else { return }
+    shown = "mail:{res.status}:{res.body}"
+    mail = res.secret_body
+  }
+  button("PostJson") {
+    let p = Http.post_json("/sync", token) else { return }
+    shown = "json:{p.status}:{p.body}"
+  }
+}
+
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::with_files(
+        "http-private",
+        app,
+        CAMPUS,
+        &[
+            ("plugins/http.drip", http),
+            ("plugins/http_impl.drip", "use http\nanswer Http\n"),
+        ],
+    );
+    runs.press("OAuth");
+    // PrivatePage fields: status, body, secret_body (private), secrets (private), cookies (private), url
+    let oauth_page = Value::Record(vec![
+        Value::Int(200),
+        Value::Text(r#"{"user":"ada"}"#.into()),
+        Value::Text(String::new()),
+        Value::Map(vec![
+            (
+                Value::Text("access_token".into()),
+                Value::Text("tok-xyz-secret".into()),
+            ),
+            (
+                Value::Text("nested.key".into()),
+                Value::Text("nested-key-secret".into()),
+            ),
+        ]),
+        Value::Text("cookie-secret-42".into()),
+        Value::Text("https://api.example.com/oauth".into()),
+    ]);
+    runs.answers(vec![
+        Value::Bool(false),
+        Value::Int(0),
+        Value::Nil,
+        Value::Text(String::new()),
+        oauth_page,
+    ]);
+    runs.press("Mail");
+    let mail_page = Value::Record(vec![
+        Value::Int(200),
+        Value::Text(String::new()),
+        Value::Text("oauth-secret-body-999".into()),
+        Value::Map(vec![]),
+        Value::Text("mail-cookie-secret".into()),
+        Value::Text("https://api.example.com/mail/1".into()),
+    ]);
+    runs.answers(vec![
+        Value::Bool(false),
+        Value::Int(0),
+        Value::Nil,
+        Value::Text(String::new()),
+        mail_page,
+    ]);
+    runs.press("PostJson");
+    let json_page = Value::Record(vec![
+        Value::Text("synced".into()),
+        Value::Int(200),
+        Value::Text("post-cookie-secret".into()),
+        Value::Text("https://api.example.com/sync".into()),
+    ]);
+    runs.answers(vec![
+        Value::Bool(false),
+        Value::Int(0),
+        Value::Nil,
+        Value::Text(String::new()),
+        json_page,
+    ]);
+
+    let recorded = runs.ends();
+    for leak in [
+        "tok-xyz-secret",
+        "nested-key-secret",
+        "cookie-secret-42",
+        "oauth-secret-body-999",
+        "mail-cookie-secret",
+        "post-cookie-secret",
+    ] {
+        assert!(
+            !recorded.contains(leak),
+            "leaked `{leak}` into replay:\n{recorded}"
+        );
+    }
+    // Public redacted body and status are recorded while private fields are `hidden`.
+    assert!(
+        recorded.contains(
+            "answer http.Http.request 1 false 0 nil \"\" (200, \"{\\\"user\\\":\\\"ada\\\"}\", hidden, hidden, hidden, \"https://api.example.com/oauth\")"
+        ),
+        "{recorded}"
+    );
+    assert!(
+        recorded.contains(
+            "answer http.Http.request 2 false 0 nil \"\" (200, \"\", hidden, hidden, hidden, \"https://api.example.com/mail/1\")"
+        ),
+        "{recorded}"
+    );
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}\n{recorded}");
+}

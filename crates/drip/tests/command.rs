@@ -954,6 +954,17 @@ Its names have the file before them, such as `http.Page`, but not `Http`.
 /// `url` is where the answer came from in the end, after the server sent the question on.
 type Page { body: text, status: int, cookies: private text = "", url: text = "" }
 
+/// Answer of `Http.request`: when `private_body` is true the body arrives in `secret_body` and stays out of recordings.
+/// When `extract_private` names dot-separated JSON paths, those fields are removed from `body` and returned in `secrets`.
+type PrivatePage {
+  status: int
+  body: text = ""
+  secret_body: private text = ""
+  secrets: private [text: text] = [:]
+  cookies: private text = ""
+  url: text = ""
+}
+
 /// How a form is sent: as most forms are, or in parts, as one that could have files in it (`multipart/form-data`).
 enum Send { Plain, Parts }
 
@@ -990,6 +1001,19 @@ effect Http(host: text) {
     query: private [text: text] = [:],
     http_engine: bool = settings.http_engine
   ) -> Page!
+  /// Sends already encoded JSON as UTF-8.
+  post_json(
+    url: text,
+    body: private text,
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    query: private [text: text] = [:],
+    http_engine: bool = settings.http_engine
+  ) -> Page!
   /// Sends 1 to 10 files by default with optional text fields as `multipart/form-data`.
   upload(
     url: text,
@@ -1021,6 +1045,23 @@ effect Http(host: text) {
     query: private [text: text] = [:],
     http_engine: bool = settings.http_engine
   ) -> Page!
+  /// Generic HTTP request supporting private responses and JSON field redaction so secrets never enter Replay.
+  request(
+    url: text,
+    method: text = "GET",
+    body: private text = "",
+    content_type: text = "",
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    query: private [text: text] = [:],
+    private_body: bool = false,
+    extract_private: [text] = [],
+    http_engine: bool = settings.http_engine
+  ) -> PrivatePage!
 }  // each call may pause
 "#;
     assert_eq!(drip("docs", &files, &["docs", "http"]).2, want);

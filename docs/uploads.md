@@ -77,7 +77,7 @@ In `drip test`, `answer(Http.upload, (url, files, form) => ...)` and `answer(Htt
 | Decision | Reason |
 |---|---|
 | `Http.upload` (multipart `POST`) and `Http.put` (raw `PUT`) instead of overloading `Http.post` | Separate longer default timeout (`send_wait`), clean 2–3 parameter `answer(...)` inspection in tests, and zero breakage to existing `Http.post` callers |
-| `POST` for multipart and `PUT` for raw single-file body; no raw `POST` or `PATCH` | Covers standard form APIs, S3 presigned POSTs (`upload`) and S3/R2/GCS presigned PUTs (`put`) with ~20 lines of shared streaming code |
+| `POST` for multipart and `PUT` for raw single-file body; no raw file `POST` or `PATCH` | Covers standard form APIs, S3 presigned POSTs (`upload`) and S3/R2/GCS presigned PUTs (`put`) with ~20 lines of shared streaming code (`Http.post_json` and `Http.request` handle JSON and text bodies) |
 | Reuse `Image` as the common file type between `pick`, `camera` and `http` | Keeps `http` and `pick` independent, needs no new built-in type, and keeps module version 17 unchanged |
 | `upload` limit in `settings http` not capped at `app.memory` | Uploads stream from disk in 64 KB chunks, so a 32 MB VM can safely stream a 20 MB+ file |
 | No upload progress API on `Http` yet | Neither events nor handle blocks read cleanly for a one-shot call; waits for effect callbacks or a background `uploads` plugin |

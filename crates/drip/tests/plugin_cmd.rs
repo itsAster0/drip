@@ -1455,3 +1455,102 @@ test "http and downloads run with http_engine enabled" {
         "{downloads_kt}"
     );
 }
+
+#[test]
+fn http_post_json_and_request_enforce_privacy_and_generate_kotlin_bindings() {
+    let dir = temp_dir("http-post-json-request");
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&dir, &["plugin", "add", "http", "json"]);
+
+    fs::write(
+        dir.join("main.drip"),
+        r#"use http
+use json
+needs Http("api.example.com")
+
+type Payload { token: private text, count: int }
+
+fn send(secret: private text) -> http.Page! {
+  let raw = json.encode(Payload { token: secret, count: 1 })
+  return Http.post_json("/items", raw, http_engine: true)
+}
+
+fn exchange(code: private text) -> private text! {
+  let res = Http.request(
+    "/oauth/token",
+    method: "POST",
+    body: code,
+    content_type: "application/json",
+    extract_private: ["access_token"],
+    http_engine: true
+  ) else fail
+  return res.secrets["access_token"] ?? ""
+}
+
+fn read_mail() -> private text! {
+  let res = Http.request("/mail/1", private_body: true) else fail
+  return res.secret_body
+}
+
+fn main() { }
+
+test "post_json and request work with answer stand-ins" {
+  answer(Http.post_json, (url, body) => http.Page { body: "{url}:ok", status: 201 })
+  answer(Http.request, (url, method) => http.PrivatePage {
+    status: 200,
+    body: "\{\"ok\":true}",
+    secret_body: "private-mail",
+    secrets: ["access_token": "tok-1"]
+  })
+  let p = send("s3cr3t") else fail
+  check(p.status == 201 && p.body == "/items:ok")
+  let tok = exchange("code-1") else fail
+  check(tok == "tok-1")
+  let mail = read_mail() else fail
+  check(mail == "private-mail")
+}
+"#,
+    )
+    .unwrap();
+
+    good(&dir, &["check", "main.drip"]);
+    good(&dir, &["test", "main.drip"]);
+
+    good(&dir, &["native", "main.drip", "out"]);
+    let http_kt = fs::read_to_string(dir.join("out/kotlin/http.kt")).unwrap();
+    assert!(http_kt.contains("data class PrivatePage("), "{http_kt}");
+    assert!(http_kt.contains("fun post_json("), "{http_kt}");
+    assert!(http_kt.contains("fun request("), "{http_kt}");
+    assert!(
+        http_kt.contains("extract_private: List<String>"),
+        "{http_kt}"
+    );
+    assert!(http_kt.contains("private_body: Boolean"), "{http_kt}");
+
+    // Trying to log `secret_body` or `secrets` from `PrivatePage` must be rejected by the compiler.
+    let leak_body = temp_dir("http-private-body-leak");
+    fs::write(leak_body.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&leak_body, &["plugin", "add", "http"]);
+    fs::write(
+        leak_body.join("main.drip"),
+        "use http\nneeds Http(\"api.example.com\")\nfn bad() -> nil! {\n  let res = Http.request(\"/mail\", private_body: true) else fail\n  log(res.secret_body)\n}\nfn main() { }\n",
+    )
+    .unwrap();
+    let (code, out, err) = run(&leak_body, &["check", "main.drip"]);
+    let said = format!("{out}{err}");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("private"), "{said}");
+
+    let leak_secrets = temp_dir("http-secrets-leak");
+    fs::write(leak_secrets.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&leak_secrets, &["plugin", "add", "http"]);
+    fs::write(
+        leak_secrets.join("main.drip"),
+        "use http\nneeds Http(\"api.example.com\")\nfn bad() -> nil! {\n  let res = Http.request(\"/tok\", extract_private: [\"access_token\"]) else fail\n  log(res.secrets[\"access_token\"] ?? \"\")\n}\nfn main() { }\n",
+    )
+    .unwrap();
+    let (code, out, err) = run(&leak_secrets, &["check", "main.drip"]);
+    let said = format!("{out}{err}");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("private"), "{said}");
+}
