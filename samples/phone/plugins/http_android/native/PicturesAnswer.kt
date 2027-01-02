@@ -163,7 +163,7 @@ open class PicturesAnswer(protected val app: App) : Pictures {
 
 /** Answers the hostless effect behind `pictures.from_base64`, in its own folder so the two effects never evict each other's files. */
 class PicturesBase64Answer(app: App) : PicturesAnswer(app), PicturesBase64 {
-    override val folder get() = File(app.context.cacheDir, "pictures/base64")
+    override val folder get() = File(app.context.cacheDir, "pictures_base64")
 
     override fun from_base64(call: Tries<Image>, text: String, each: Long, room: Long) = decode_base64(call, text, each, room)
 }
