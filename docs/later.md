@@ -21,9 +21,9 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 
 ### C. Android compatibility and toolchain
 
-- [ ] Fix pre-existing Android 8 (API 26) emulator failures: `site:` (×3), `loads:` (×2), `nets:` (×3), `browse:` (×2) ([table](#older-androids))
-- [ ] Fix pre-existing Android 11 (API 30) emulator failures: `display_size`, `audio` notification, `place_android`, and the 6 full-run flakes ([table](#older-androids))
-- [ ] Fix shared Android 8/11 failures: `fills:` and `slips: the end of a page` ([table](#older-androids))
+- [x] Fix pre-existing Android 8 (API 26) emulator failures: `site:` (×3), `loads:` (×2), `nets:` (×3), `browse:` (×2) ([table](#older-androids))
+- [x] Fix pre-existing Android 11 (API 30) emulator failures: `display_size`, `audio` notification, `place_android`, and the 6 full-run flakes ([table](#older-androids))
+- [x] Fix shared Android 8/11 failures: `fills:` and `slips: the end of a page` ([table](#older-androids))
 - [x] Fix the 86 unused-result warnings in `tools/apk` under Kotlin 2.5 (`-Werror`; last clean on Kotlin 2.2)
 - [ ] Verify `android-arm32` on a real 32-bit ARM phone before relying on it
 
