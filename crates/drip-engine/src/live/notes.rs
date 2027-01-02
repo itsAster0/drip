@@ -196,6 +196,23 @@ impl Notes {
         true
     }
 
+    /// Whether the task already has the newest note for this cell in this part, so [`Self::add`] won't keep `old`.
+    #[inline]
+    pub fn is_noted(&self, last: Last, task: u64, part: u32, cell: Cell) -> bool {
+        let key = Key::of(cell);
+        if last.0 != NONE {
+            let note = &self.all[last.0 as usize];
+            if note.key() == key && note.part == part && note.newer == NONE && !note.gone {
+                debug_assert_eq!(note.task, task);
+                return true;
+            }
+        }
+        self.newest.get(&key).is_some_and(|&at| {
+            let note = &self.all[at as usize];
+            note.task == task && note.part == part
+        })
+    }
+
     /// Whether the task changed something in this part, which is its newest.
     pub fn has(&self, last: Last, part: u32) -> bool {
         !last.is_none() && self.all[last.0 as usize].part == part

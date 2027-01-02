@@ -28,8 +28,24 @@ def Val.sortKey : Val → SortKey
   | .plain x => x.sortKey
   | _ => .other
 
+/-- Who owns a list or map in memory. -/
+inductive Owner where
+  /-- Owned by at most one register of the running task (never in a field, state, note, list, map, opt or func). -/
+  | reg
+  /-- Owned solely by field `k` of record `row` (and in no register, state, note, list, map, opt, func or other field). -/
+  | field (row k : Nat)
+  /-- Owned solely by state `(scope, slot)` (and in no register, field, note, list, map, opt, func or other state). -/
+  | state (scope slot : Nat)
+  /-- Shared: may be in any number of places; copied before any change. -/
+  | shared
+  deriving DecidableEq, Inhabited
+
+instance : LawfulBEq Owner where
+  eq_of_beq {a b} h := by cases a <;> cases b <;> simp_all [BEq.beq]
+  rfl {a} := by cases a <;> simp [BEq.beq]
+
 structure Cell where
-  marked : Bool
+  owner : Owner
   /-- Of a map, in the order of its values. A list has none. -/
   keys : Option (Array Key) := none
   items : Array Val
@@ -75,9 +91,9 @@ def sum (old more : Val) (less : Bool) : Run Val :=
   | .plain x, .plain y => do .ok (.plain (← lift (Drip.sum x y less)))
   | _, _ => .error .wrong
 
-/-- Sets the mark on a list or map. What is in an optional value has it already. -/
+/-- Sets the shared mark on a list or map. What is in an optional value has it already. -/
 def share (cells : Cells) : Val → Cells
-  | .ref p => cells.modify p fun c => { c with marked := true }
+  | .ref p => cells.modify p fun c => { c with owner := .shared }
   | _ => cells
 
 namespace State
@@ -134,22 +150,132 @@ def set (s : State) (r : Nat) (x : Value) : Run State := s.put r (.plain x)
 def useSteps (s : State) (count : Nat) : Run State :=
   if count ≤ s.steps then .ok { s with steps := s.steps - count } else .error (.bug .Time)
 
-/-- The list or map at `p`, which register `r` holds, gets these items: in place, or in a copy when it has the mark. -/
+/-- The list or map at `p`, which register `r` holds, gets these items: in place when only a register owns it, or in a copy. -/
 def change (s : State) (r : Nat) (p : Nat) (items : Array Val) (keys : Option (Array Key) := none) : Run State :=
   match s.cells[p]? with
   | none => .error .wrong
   | some c =>
-    if c.marked then
-      { s with cells := (c.items.foldl share s.cells).push { marked := false, keys, items } }.put r (.ref s.cells.size)
-    else { s with cells := s.cells.setIfInBounds p { c with keys, items } }.put r (.ref p)
+    if c.owner == .reg then
+      { s with cells := s.cells.setIfInBounds p { c with keys, items } }.put r (.ref p)
+    else
+      { s with cells := (c.items.foldl share s.cells).push { owner := .reg, keys, items } }.put r (.ref s.cells.size)
 
-/-- The zero of a type. An empty list or map is one that everybody has, so it has the mark. -/
+/-- Changes a list or map in field `k` of record `row` (0-indexed in `s.rows`), in place when only that field owns it and no
+undo note keeps the old one (`kept = false`). Otherwise marks the old one shared and puts a fresh cell owned by this field in
+its place. -/
+def changeField (s : State) (row k : Nat) (kept : Bool) (items : Array Val) (keys : Option (Array Key) := none) : Run State :=
+  match s.rows[row]?.bind (·[k]?) with
+  | some (.ref p) =>
+    match s.cells[p]? with
+    | none => .error .wrong
+    | some c =>
+      if !kept && c.owner == .field row k then
+        .ok { s with cells := s.cells.setIfInBounds p { c with keys, items } }
+      else
+        let cells := (c.items.foldl share (share s.cells (.ref p))).push { owner := .field row k, keys, items }
+        .ok { s with cells, rows := s.rows.modify row (·.setIfInBounds k (.ref s.cells.size)) }
+  | _ => .error .wrong
+
+/-- The zero of a type. An empty list or map is one that everybody has, so it is shared. -/
 def zero (s : State) : Value → State × Val
-  | .list _ => ({ s with cells := s.cells.push { marked := true, items := #[] } }, .ref s.cells.size)
-  | .map _ => ({ s with cells := s.cells.push { marked := true, keys := some #[], items := #[] } }, .ref s.cells.size)
+  | .list _ => ({ s with cells := s.cells.push { owner := .shared, items := #[] } }, .ref s.cells.size)
+  | .map _ => ({ s with cells := s.cells.push { owner := .shared, keys := some #[], items := #[] } }, .ref s.cells.size)
   | x => (s, .plain x)
 
 end State
+
+/-- Changes a list or map in state `(scope, slot)` holding `old`, in place when only that state owns it and no undo note keeps
+`old` (`kept = false`). Otherwise marks `old` shared and puts a fresh cell owned by that state in its place. -/
+def changeState (cells : Cells) (scope slot : Nat) (old : Val) (kept : Bool) (items : Array Val)
+    (keys : Option (Array Key) := none) : Option (Cells × Val) :=
+  match old with
+  | .ref p =>
+    match cells[p]? with
+    | none => none
+    | some c =>
+      if !kept && c.owner == .state scope slot then
+        some (cells.setIfInBounds p { c with keys, items }, .ref p)
+      else
+        let cells' := (c.items.foldl share (share cells (.ref p))).push { owner := .state scope slot, keys, items }
+        some (cells', .ref cells.size)
+  | _ => none
+
+/-- One of the seven list or map mutations that can run atomically on a record field or state. -/
+inductive CellOp where
+  | setL (idx val : Nat)
+  | push (val : Nat)
+  | insert (idx val : Nat)
+  | append (other : Nat)
+  | removeL (idx : Nat)
+  | setM (key val : Nat)
+  | removeM (key : Nat)
+
+/-- The list at field `k` of record `row` (0-indexed in `s.rows`). -/
+def State.fieldList (s : State) (row k : Nat) : Run (Nat × Cell) :=
+  match s.rows[row]?.bind (·[k]?) with
+  | some (.ref p) => match s.cells[p]? with | some c => .ok (p, c) | none => .error .wrong
+  | _ => .error .wrong
+
+/-- The map at field `k` of record `row` (0-indexed in `s.rows`). -/
+def State.fieldMap (s : State) (row k : Nat) : Run (Nat × Cell × Array Key) := do
+  let (p, c) ← s.fieldList row k
+  match c.keys with | some keys => .ok (p, c, keys) | none => .error .wrong
+
+/-- Runs a list or map mutation atomically on field `k` of record `rec`, without touching any register. -/
+def State.mutField (s : State) (rec k : Nat) (kept : Bool) (op : CellOp) : Run State := do
+  match ← s.record rec with
+  | 0 => .error (.bug .NoRecord)
+  | row + 1 =>
+    match op with
+    | .setL idx val =>
+      let n ← s.int idx
+      let v ← s.get val
+      let (_, c) ← s.fieldList row k
+      match inside n c.items.size with
+      | some n => ({ s with cells := share s.cells v } : State).changeField row k kept (c.items.setIfInBounds n v)
+      | none => .error (.bug .Range)
+    | .push val =>
+      let v ← s.get val
+      let (_, c) ← s.fieldList row k
+      ({ s with cells := share s.cells v } : State).changeField row k kept (c.items.push v)
+    | .insert idx val =>
+      let n ← s.int idx
+      let v ← s.get val
+      let (_, c) ← s.fieldList row k
+      let s ← s.useSteps (c.items.size / 64)
+      match inside n (c.items.size + 1) with
+      | some n => ({ s with cells := share s.cells v } : State).changeField row k kept (c.items.insertIdxIfInBounds n v)
+      | none => .error (.bug .Range)
+    | .append other =>
+      let (_, d) ← s.list other
+      let (p, c) ← s.fieldList row k
+      let s ← s.useSteps (d.items.size / 64)
+      if d.items.isEmpty then
+        .ok (if kept then { s with cells := share s.cells (.ref p) } else s)
+      else
+        s.changeField row k kept (c.items ++ d.items)
+    | .removeL idx =>
+      let n ← s.int idx
+      let (_, c) ← s.fieldList row k
+      let s ← s.useSteps (c.items.size / 64)
+      match inside n c.items.size with
+      | some n => s.changeField row k kept (c.items.eraseIdxIfInBounds n)
+      | none => .error (.bug .Range)
+    | .setM key val =>
+      let key ← s.key key
+      let v ← s.get val
+      let (_, c, keys) ← s.fieldMap row k
+      let s := { s with cells := share s.cells v }
+      match keys.findIdx? (· = key) with
+      | some n => s.changeField row k kept (c.items.setIfInBounds n v) keys
+      | none => s.changeField row k kept (c.items.push v) (keys.push key)
+    | .removeM key =>
+      let key ← s.key key
+      let (p, c, keys) ← s.fieldMap row k
+      let s ← s.useSteps (c.items.size / 64)
+      match keys.findIdx? (· = key) with
+      | some n => s.changeField row k kept (c.items.eraseIdxIfInBounds n) (keys.eraseIdxIfInBounds n)
+      | none => .ok (if kept then { s with cells := share s.cells (.ref p) } else s)
 
 def fill (values : Array Val) (size : Nat) : Array Val := values ++ Array.replicate (size - values.size) .junk
 
@@ -166,10 +292,12 @@ def State.leave (s : State) (results : Array Val) : Run State :=
       func := f.func, pc := f.pc + 1, stack := rest, depth := s.depth - 1
       regs := fill (f.regs ++ results) f.func.regs.size }
 
-/-- Field `k` of a record. Its value has the mark already. -/
+/-- Field `k` of a record. Reading it into a register marks it shared if that field owned it alone. -/
 def State.field (s : State) (m : Module) (types : Array UInt16) (k : Nat) : Val → Run (State × Val)
   | .plain (.record 0) => do .ok (s.zero (m.zero (← lift (need types[k]?))))
-  | .plain (.record (n + 1)) => do .ok (s, ← lift (need (s.rows[n]?.bind (·[k]?))))
+  | .plain (.record (n + 1)) => do
+    let v ← lift (need (s.rows[n]?.bind (·[k]?)))
+    .ok ({ s with cells := share s.cells v }, v)
   | _ => .error .wrong
 
 def textsIn (items : Array Val) : Run (List String) :=
@@ -264,7 +392,7 @@ def step (m : Module) (s : State) : Run State :=
     | .NewF => do
       let (_, types) ← lift (need (m.caseOf (m.reg s.func i.a.toNat) i.at))
       let along ← s.span i.row types.size
-      { s with cells := (along.foldl share s.cells).push { marked := true, items := along } }.put i.a.toNat (.func i.at s.cells.size)
+      { s with cells := (along.foldl share s.cells).push { owner := .shared, items := along } }.put i.a.toNat (.func i.at s.cells.size)
     | .CallF => do
       let of ← lift (need m.values[i.at]?)
       (match s.regs[i.row + of.beforeInputs]? with
@@ -301,8 +429,8 @@ def step (m : Module) (s : State) : Run State :=
       | n + 1 =>
         match s.rows[n]?.bind (·[i.at]?) with
         | none => .error .wrong
-        | some _ => State.next
-          { s with cells := share s.cells v, rows := s.rows.modify n (·.setIfInBounds i.at v) })
+        | some old => State.next
+          { s with cells := share (share s.cells old) v, rows := s.rows.modify n (·.setIfInBounds i.at v) })
     | .AddF => do
       let v ← s.get i.b.toNat
       (match ← s.record i.a.toNat with
@@ -314,7 +442,7 @@ def step (m : Module) (s : State) : Run State :=
           let new ← sum old v (i.c == 1)
           State.next { s with rows := s.rows.modify n (·.setIfInBounds i.at new) })
 
-    | .NewL => { s with cells := s.cells.push { marked := false, items := #[] } }.put i.a.toNat (.ref s.cells.size)
+    | .NewL => { s with cells := s.cells.push { owner := .reg, items := #[] } }.put i.a.toNat (.ref s.cells.size)
     | .GetL => do
       let (_, c) ← s.list i.b.toNat
       (match inside (← s.int i.c.toNat) c.items.size with
@@ -363,7 +491,7 @@ def step (m : Module) (s : State) : Run State :=
     | .SortL => do
       let keys := (← s.list i.b.toNat).2.items.map Val.sortKey
       let s ← s.useSteps (sortSteps keys)
-      { s with cells := s.cells.push { marked := false, items := (inOrder keys).map fun n => .plain (.int (Int64.ofNat n)) } }.put
+      { s with cells := s.cells.push { owner := .reg, items := (inOrder keys).map fun n => .plain (.int (Int64.ofNat n)) } }.put
         i.a.toNat (.ref s.cells.size)
     | .SetL => do
       let n ← s.int i.b.toNat
@@ -398,7 +526,7 @@ def step (m : Module) (s : State) : Run State :=
       | some n => s.change i.a.toNat p (c.items.eraseIdxIfInBounds n)
       | none => .error (.bug .Range))
 
-    | .NewM => { s with cells := s.cells.push { marked := false, keys := some #[], items := #[] } }.put i.a.toNat (.ref s.cells.size)
+    | .NewM => { s with cells := s.cells.push { owner := .reg, keys := some #[], items := #[] } }.put i.a.toNat (.ref s.cells.size)
     | .LenM => do s.set i.a.toNat (.int (← lift (whole (← s.map i.b.toNat).2.1.items.size)))
     | .TryM => do
       let k ← s.key i.c.toNat
@@ -453,7 +581,7 @@ def step (m : Module) (s : State) : Run State :=
       let text ← s.text i.b.toNat
       let part ← s.text i.c.toNat
       let s ← s.useSteps (text.utf8ByteSize / 512)
-      { s with cells := s.cells.push { marked := false, items := (splitText text part).map (.plain ∘ .text) } }.put i.a.toNat
+      { s with cells := s.cells.push { owner := .reg, items := (splitText text part).map (.plain ∘ .text) } }.put i.a.toNat
         (.ref s.cells.size)
     | .CharT => do
       (match charText (← s.int i.b.toNat) with
@@ -462,7 +590,7 @@ def step (m : Module) (s : State) : Run State :=
     | .CodesT => do
       let text ← s.text i.b.toNat
       let s ← s.useSteps (text.utf8ByteSize / 512)
-      { s with cells := s.cells.push { marked := false, items := (codesOf text).map (.plain ∘ .int) } }.put i.a.toNat
+      { s with cells := s.cells.push { owner := .reg, items := (codesOf text).map (.plain ∘ .int) } }.put i.a.toNat
         (.ref s.cells.size)
     | .ReadN => do
       let text ← s.text i.b.toNat

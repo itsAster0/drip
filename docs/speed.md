@@ -331,6 +331,30 @@ The library is built to be small, but since then its interpreter to be fast (`op
 `drip-code`, which reads and checks the module at each start, is built to be fast too. The library for ARM has 2,566 kB with it instead of 2,544, or 11 kB more of
 the download. An app of 75,563 lines needs about 11 ms before its first screen can begin, and 31 before: [what was done](updates.md#b-a-start-that-hardly-grows-with-the-app).
 
+### Changing a list or map in a state or record field in place
+
+Pushing to a list or setting keys in a map stored in a `state` or record field used to copy the whole list or map on every
+change, because reading it out marked it shared. Now each list and map tracks whether one register, one state slot, or one
+record field owns it (`Owner` in `drip-vm`), and the interpreter joins `GetS`/`GetF`, the change (`Push`, `SetL`, `Insert`,
+`Append`, `RemoveL`, `SetM`, `RemoveM`), and `SetS`/`SetF` into one step when the temporary register isn't read again.
+
+- The first change after a pause copies and notes the old value for undo, marking the old value shared and the new lasting
+  copy owned by that state or field. Further changes in the same part of the event, or on a record made since the last pause,
+  change it in place.
+- Reading the state or field (`GetS`, `GetF`, `GetLF`) or overwriting it marks the value shared, so any later change copies.
+- The module format and check stay as they are, and the [model](../model/README.md#proved-about-who-owns-a-list-or-map)
+  proves that nothing observable changes (`mutField_same`, `mutField_others`, `changeState_safe`).
+
+Measured with `drip profile` on the same cloud machine (4,000 changes in one loop):
+
+| 4,000 changes | Before | After |
+|---|---|---|
+| `items.push(i)` in a `state` list | 2.357 ms | 0.056 ms |
+| `box.items.push(i)` in a record field | 1.949 ms | 0.068 ms |
+| `counts[i] = i` in a `state` map | 11.454 ms | 0.213 ms |
+| `box.counts[i] = i` in a record field | 11.467 ms | 0.224 ms |
+| `xs.push(i)` in a local `var` (reference) | 0.017 ms | 0.018 ms |
+
 ## What isn't built, and why
 
 The [design](design.md#from-source-to-instructions) names three more improvements. Before building one, a copy of the interpreter counted what each could save at most, in

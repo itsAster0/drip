@@ -29,15 +29,15 @@ def Val.list? : Val → Option Nat
   | .func _ p => Option.some p
   | _ => none
 
-/-- Not a list or map, or one that is there and has the mark. -/
-def Marked (cells : Cells) (v : Val) : Prop := ∀ p, v.list? = some p → ∃ c, cells[p]? = some c ∧ c.marked = true
+/-- Not a list or map, or one that is there and is shared. -/
+def Marked (cells : Cells) (v : Val) : Prop := ∀ p, v.list? = some p → ∃ c, cells[p]? = some c ∧ c.owner = .shared
 
 inductive Shows (cells : Cells) : Val → Value → Prop where
   | plain : x.isPlain = true → Shows cells (.plain x) x
   | opt : Marked cells v → Shows cells v x → Shows cells (.some v) (.some x)
   | ref : cells[p]? = some c → x.parts = some (c.keys, xs) → c.items.size = xs.size →
       (∀ (j : Nat) v y, c.items[j]? = some v → xs[j]? = some y → Shows cells v y) → Shows cells (.ref p) x
-  | func : cells[p]? = some c → c.marked = true → c.items.size = xs.size →
+  | func : cells[p]? = some c → c.owner = .shared → c.items.size = xs.size →
       (∀ (j : Nat) v y, c.items[j]? = some v → xs[j]? = some y → Shows cells v y) → Shows cells (.func k p) (.func k xs)
 
 def ShowsAll (cells : Cells) (vs : Array Val) (xs : Array Value) : Prop :=
@@ -56,8 +56,15 @@ theorem same_keys (h : ShowsAll cells vs xs) : vs.map Val.sortKey = xs.map Value
   simp only [Array.getElem_map]
   exact (h.2 j _ _ (Array.getElem?_eq_getElem h1) (Array.getElem?_eq_getElem h2)).sortKey
 
-/-- A list without the mark, so it's changed in place. -/
-def Bare (cells : Cells) (p : Nat) : Prop := ∃ c, cells[p]? = some c ∧ c.marked = false
+/-- A list owned by a register, so register instructions change it in place. -/
+def Bare (cells : Cells) (p : Nat) : Prop := ∃ c, cells[p]? = some c ∧ c.owner = .reg
+
+/-- A list or map owned solely by field `k` of record `row`. -/
+def FieldOwned (cells : Cells) (row k p : Nat) : Prop := ∃ c, cells[p]? = some c ∧ c.owner = .field row k
+
+/-- A value in field `k` of record `row` is either shared or owned solely by that field. -/
+def FieldVal (cells : Cells) (row k : Nat) (v : Val) : Prop :=
+  Marked cells v ∨ ∃ p, v = .ref p ∧ FieldOwned cells row k p
 
 /-- The registers of one function: what the check knows, the bits, and the plain values in `Run`. -/
 structure Frm where
@@ -93,22 +100,32 @@ structure Inv (cells : Cells) (fs : List Frm) : Prop where
   same : ∀ f ∈ fs, f.Same cells
   alone : ∀ f ∈ fs, f.Alone cells
   apart : fs.Pairwise (Apart cells)
+  regOwn : ∀ f ∈ fs, ∀ r p c, f.Reads r p → cells[p]? = some c → c.owner = .reg ∨ c.owner = .shared
 
-/-- What is in the fields of records shows the same, and has the mark. -/
+/-- What is in the fields of records shows the same, and is either shared or owned solely by its field. -/
 def Fields (cells : Cells) (rows : Array (Array Val)) (plain : Array Row) : Prop :=
   rows.size = plain.size ∧ ∀ (n : Nat) vs row, rows[n]? = some vs → plain[n]? = some row →
-    ShowsAll cells vs row.fields ∧ ∀ v ∈ vs, Marked cells v
+    ShowsAll cells vs row.fields ∧ ∀ (k : Nat) v, vs[k]? = some v → FieldVal cells n k v
 
 /-! ## Memory that changes -/
 
-/-- Lists may get the mark, and there may be more of them. -/
+/-- Lists may become shared, and there may be more of them. -/
 def Keeps (cells cells' : Cells) : Prop :=
-  ∀ (q : Nat) c, cells[q]? = some c → ∃ c', cells'[q]? = some c' ∧ (c'.keys, c'.items) = (c.keys, c.items) ∧ (c.marked = true → c'.marked = true)
+  ∀ (q : Nat) c, cells[q]? = some c → ∃ c', cells'[q]? = some c' ∧ (c'.keys, c'.items) = (c.keys, c.items) ∧
+    (c'.owner = c.owner ∨ c'.owner = .shared)
 
 theorem Marked.keep (k : Keeps cells cells') (h : Marked cells v) : Marked cells' v := fun p e => by
   obtain ⟨c, hc, hm⟩ := h p e
   obtain ⟨c', hc', _, hm'⟩ := k _ _ hc
-  exact ⟨c', hc', hm' hm⟩
+  exact ⟨c', hc', hm'.elim (·.trans hm) id⟩
+
+theorem FieldVal.keep (k : Keeps cells cells') (h : FieldVal cells row col v) : FieldVal cells' row col v := by
+  rcases h with h | ⟨p, rfl, c, hc, ho⟩
+  · exact .inl (h.keep k)
+  · obtain ⟨c', hc', _, hm'⟩ := k _ _ hc
+    rcases hm' with hm' | hm'
+    · exact .inr ⟨p, rfl, c', hc', hm'.trans ho⟩
+    · exact .inl fun q e => by cases e; exact ⟨c', hc', hm'⟩
 
 theorem Shows.keep (k : Keeps cells cells') (h : Shows cells v x) : Shows cells' v x := by
   induction h with
@@ -121,11 +138,11 @@ theorem Shows.keep (k : Keeps cells cells') (h : Shows cells v x) : Shows cells'
   | func hc hm hs _ ih =>
     obtain ⟨c', hc', hi, hm'⟩ := k _ _ hc
     obtain ⟨_, h2⟩ := Prod.mk.inj hi
-    exact .func hc' (hm' hm) (h2 ▸ hs) (h2 ▸ ih)
+    exact .func hc' (hm'.elim (·.trans hm) id) (h2 ▸ hs) (h2 ▸ ih)
 
 theorem Fields.keep (k : Keeps cells cells') (h : Fields cells rows plain) : Fields cells' rows plain :=
   ⟨h.1, fun n vs row hv hr => have ⟨h1, h2⟩ := h.2 n vs row hv hr
-    ⟨⟨h1.1, fun j v x hv hx => (h1.2 j v x hv hx).keep k⟩, fun v hv => (h2 v hv).keep k⟩⟩
+    ⟨⟨h1.1, fun j v x hv hx => (h1.2 j v x hv hx).keep k⟩, fun col v hv => (h2 col v hv).keep k⟩⟩
 
 theorem Shows.there (h : Shows cells (.ref p) x) : ∃ c, cells[p]? = some c := by
   cases h; exact ⟨_, by assumption⟩
@@ -136,9 +153,9 @@ theorem Bare.back (k : Keeps cells cells') (h : Bare cells' p) (hc : ∃ c, cell
   obtain ⟨d, hd, hn⟩ := h
   rw [hc'] at hd; cases hd
   refine ⟨c, hc, ?_⟩
-  cases e : c.marked with
-  | false => rfl
-  | true => rw [hm e] at hn; cases hn
+  rcases hm with hm | hm
+  · exact hm.symm.trans hn
+  · rw [hm] at hn; cases hn
 
 theorem Frm.Same.there {f : Frm} (h : f.Same cells) (hr : f.Reads r p) : ∃ c, cells[p]? = some c := by
   obtain ⟨v, x, hv, _, hs⟩ := h.2 r hr.1
@@ -147,7 +164,7 @@ theorem Frm.Same.there {f : Frm} (h : f.Same cells) (hr : f.Reads r p) : ∃ c, 
 
 theorem Inv.keep (h : Inv cells fs) (k : Keeps cells cells')
     (hi : ∀ (q : Nat) c, cells'[q]? = some c → ∀ v ∈ c.items, Marked cells' v) : Inv cells' fs := by
-  refine ⟨hi, fun f hf => ?_, fun f hf x y p hb hne hx hy => ?_, ?_⟩
+  refine ⟨hi, fun f hf => ?_, fun f hf x y p hb hne hx hy => ?_, ?_, fun f hf r p c hr hc => ?_⟩
   · refine ⟨(h.same f hf).1, fun r hr => ?_⟩
     obtain ⟨v, x, hv, hx, hs⟩ := (h.same f hf).2 r hr
     exact ⟨v, x, hv, hx, hs.keep k⟩
@@ -155,6 +172,12 @@ theorem Inv.keep (h : Inv cells fs) (k : Keeps cells cells')
   · refine h.apart.imp_of_mem fun {f g} hf hg ha x y p hb => ⟨fun hx hy => ?_, fun hx hy => ?_⟩
     · exact (ha x y p (hb.back k ((h.same f hf).there hy))).1 hx hy
     · exact (ha x y p (hb.back k ((h.same g hg).there hy))).2 hx hy
+  · obtain ⟨d, hd⟩ := (h.same f hf).there hr
+    obtain ⟨d', hd', _, hm⟩ := k _ _ hd
+    rw [hd'] at hc; cases hc
+    rcases hm with hm | hm
+    · exact hm ▸ h.regOwn f hf r p d hr hd
+    · exact .inr hm
 
 theorem keeps_share : Keeps cells (share cells v) := by
   intro q c hc
@@ -162,9 +185,9 @@ theorem keeps_share : Keeps cells (share cells v) := by
   split
   · next p =>
     by_cases e : p = q
-    · exact ⟨{ c with marked := true }, by simp [Array.getElem?_modify, e, hc], rfl, fun _ => rfl⟩
-    · exact ⟨c, by simp [Array.getElem?_modify, e, hc], rfl, id⟩
-  · exact ⟨c, hc, rfl, id⟩
+    · exact ⟨{ c with owner := .shared }, by simp [Array.getElem?_modify, e, hc], rfl, .inr rfl⟩
+    · exact ⟨c, by simp [Array.getElem?_modify, e, hc], rfl, .inl rfl⟩
+  · exact ⟨c, hc, rfl, .inl rfl⟩
 
 theorem share_marks (h : Shows cells v x) : Marked (share cells v) v := by
   intro p e
@@ -174,7 +197,7 @@ theorem share_marks (h : Shows cells v x) : Marked (share cells v) v := by
   | func hc hm => cases e; exact ⟨_, hc, hm⟩
   | @ref q c _ _ hc =>
   cases e
-  exact ⟨{ c with marked := true }, by simp [share, Array.getElem?_modify, hc], rfl⟩
+  exact ⟨{ c with owner := .shared }, by simp [share, Array.getElem?_modify, hc], rfl⟩
 
 theorem Inv.share (h : Inv cells fs) : Inv (share cells v) fs := by
   refine h.keep keeps_share fun q c hc => ?_
@@ -252,7 +275,8 @@ theorem Inv.forget (h : Inv cells (⟨st, regs, vals⟩ :: fs))
     fun hr => ⟨(hst _ hr.reads.1).1 ▸ hr.1, hr.2⟩
   have hs := h.same _ (.head _)
   have hp := List.pairwise_cons.mp h.apart
-  refine ⟨h.inside, fun f hf => ?_, fun f hf => ?_, List.pairwise_cons.mpr ⟨fun g hg x y p hb => ⟨fun hx hy => ?_, ?_⟩, hp.2⟩⟩
+  refine ⟨h.inside, fun f hf => ?_, fun f hf => ?_, List.pairwise_cons.mpr ⟨fun g hg x y p hb => ⟨fun hx hy => ?_, ?_⟩, hp.2⟩,
+    fun f hf r p c hr hc => ?_⟩
   · rcases List.mem_cons.mp hf with e | hf
     · subst e
       refine ⟨hs.1.trans hsize.symm, fun r hr => ?_⟩
@@ -267,10 +291,14 @@ theorem Inv.forget (h : Inv cells (⟨st, regs, vals⟩ :: fs))
     · exact h.alone f (.tail _ hf)
   · exact (hst y hy.1).1.trans ((hp.1 g hg x y p hb).1 hx (reads hy))
   · exact fun hx => (hp.1 g hg x y p hb).2 (owns hx)
+  · rcases List.mem_cons.mp hf with e | hf
+    · subst e; exact h.regOwn _ (.head _) r p c (reads hr) hc
+    · exact h.regOwn f (.tail _ hf) r p c hr hc
 
 /-- A register is set. When it gets a list without the mark, the others have to fit its new state. -/
 theorem Inv.put (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hb : Becomes st r new st') (hx : Shows cells v x)
     (hr : r < regs.size)
+    (hown : ∀ p c, v = .ref p → cells[p]? = some c → c.owner = .reg ∨ c.owner = .shared)
     (hv : ∀ p, v = .ref p → Bare cells p →
       (∀ y, r ≠ y → Frm.Owns ⟨st', regs, vals⟩ y p → new = .lent y) ∧
       (new = .owned → ∀ y, r ≠ y → ¬ Frm.Reads ⟨st', regs, vals⟩ y p) ∧
@@ -288,7 +316,7 @@ theorem Inv.put (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hb : Becomes st r 
     have := hy.2
     simpa [Array.getElem?_setIfInBounds, hr] using this
   refine ⟨h.inside, fun f hf => ?_, fun f hf => ?_, List.pairwise_cons.mpr ⟨fun g hg y z p hbare => ⟨fun hy hz => ?_,
-    fun hy hz => ?_⟩, hp.2⟩⟩
+    fun hy hz => ?_⟩, hp.2⟩, fun f hf j p c hj hc => ?_⟩
   · rcases List.mem_cons.mp hf with e | hf
     · subst e
       refine ⟨by simpa using hs.1, fun j hj => ?_⟩
@@ -321,39 +349,48 @@ theorem Inv.put (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hb : Becomes st r 
     · subst ey
       exact ((hv p (this hy.reads) hbare).2.2 g hg).2 ((hb.this hy.reads.1).symm.trans hy.1) z hz
     · exact (hp.1 g hg y z p hbare).2 ⟨hb.others y ey hy.reads.1 ▸ hy.1, (other ey hy.reads).2⟩ hz
+  · rcases List.mem_cons.mp hf with e | hf
+    · subst e
+      by_cases ej : r = j
+      · subst ej; exact hown p c (this hj) hc
+      · exact h.regOwn _ (.head _) j p c (before ej (other ej hj)) hc
+    · exact h.regOwn f (.tail _ hf) j p c hj hc
 
 /-- A register gets a number, or a list with the mark. -/
 theorem Inv.putMarked (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hx : Shows cells v x) (hr : r < regs.size)
     (hv : Marked cells v) :
     Inv cells (⟨setState st r new, regs.setIfInBounds r v, vals.setIfInBounds r x⟩ :: fs) :=
-  h.put setState_becomes hx hr fun p e ⟨c, hc, hn⟩ => by
+  h.put setState_becomes hx hr (fun p c e hc => by
+    obtain ⟨d, hd, hm⟩ := hv p (e ▸ rfl)
+    rw [hc] at hd; cases hd; exact .inr hm) fun p e ⟨c, hc, hn⟩ => by
     obtain ⟨d, hd, hm⟩ := hv p (e ▸ rfl)
     rw [hc] at hd; cases hd; rw [hn] at hm; cases hm
 
 theorem keeps_push : Keeps cells (cells.push c') := fun q c hc =>
   ⟨c, by rw [Array.getElem?_push_lt (Array.getElem?_eq_some_iff.mp hc).1]
-         exact congrArg some (Array.getElem?_eq_some_iff.mp hc).2, rfl, id⟩
+         exact congrArg some (Array.getElem?_eq_some_iff.mp hc).2, rfl, .inl rfl⟩
 
 /-- A register gets a number, and what the check knows of it stays. -/
 theorem Inv.putPlain (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hx : x.isPlain = true) (hr : r < regs.size) :
     Inv cells (⟨st, regs.setIfInBounds r (.plain x), vals.setIfInBounds r x⟩ :: fs) :=
-  h.put (new := stateOf st r) ⟨fun _ => rfl, fun _ _ _ => rfl⟩ (.plain hx) hr fun _ e => by cases e
+  h.put (new := stateOf st r) ⟨fun _ => rfl, fun _ _ _ => rfl⟩ (.plain hx) hr (fun _ _ e => by cases e) fun _ e => by cases e
 
 /-- A register gets a new list or map: an empty one, or a copy. -/
 theorem Inv.fresh (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hi : ∀ v ∈ ys, Marked cells v) (hp : x.parts = some (keys, xs))
     (hx : ShowsAll cells ys xs) (hr : r < regs.size) :
-    Inv (cells.push ⟨false, keys, ys⟩) (⟨setState st r .owned, regs.setIfInBounds r (.ref cells.size),
+    Inv (cells.push ⟨.reg, keys, ys⟩) (⟨setState st r .owned, regs.setIfInBounds r (.ref cells.size),
       vals.setIfInBounds r x⟩ :: fs) := by
-  have k : Keeps cells (cells.push ⟨false, keys, ys⟩) := keeps_push
+  have k : Keeps cells (cells.push ⟨.reg, keys, ys⟩) := keeps_push
   have nobody : ∀ f ∈ Frm.mk st regs vals :: fs, ∀ y, ¬ f.Reads y cells.size := fun f hf y hy => by
     obtain ⟨c, hc⟩ := (h.same f hf).there hy
     simp at hc
-  refine (h.keep k fun q c hc v hv => ?_).put setState_becomes ?_ hr fun p e _ => ?_
+  refine (h.keep k fun q c hc v hv => ?_).put setState_becomes ?_ hr (fun p c e hc => by
+    cases e; simp at hc; subst hc; exact .inl rfl) fun p e _ => ?_
   · rw [Array.getElem?_push] at hc
     split at hc
     · cases hc; exact (hi v hv).keep k
     · exact (h.inside q c hc v hv).keep k
-  · exact .ref (c := ⟨false, keys, ys⟩) (by simp) hp hx.1 fun j v x hv hx' => (hx.2 j v x hv hx').keep k
+  · exact .ref (c := ⟨.reg, keys, ys⟩) (by simp) hp hx.1 fun j v x hv hx' => (hx.2 j v x hv hx').keep k
   · cases e
     have before : ∀ y, r ≠ y → ¬ Frm.Reads ⟨setState st r .owned, regs, vals⟩ y cells.size := fun y hne hy =>
       nobody _ (.head _) y ⟨setState_becomes.others y hne hy.1 ▸ hy.1, hy.2⟩
@@ -362,12 +399,12 @@ theorem Inv.fresh (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hi : ∀ v ∈ y
 
 theorem keeps_shares {vs : List Val} : ∀ {cells : Cells}, Keeps cells (vs.foldl share cells) := by
   induction vs with
-  | nil => exact fun q c hc => ⟨c, hc, rfl, id⟩
+  | nil => exact fun q c hc => ⟨c, hc, rfl, .inl rfl⟩
   | cons v vs ih =>
     intro cells q c hc
     obtain ⟨d, hd, e, hm⟩ := keeps_share (v := v) q c hc
     obtain ⟨d', hd', e', hm'⟩ := ih q d hd
-    exact ⟨d', hd', e'.trans e, hm' ∘ hm⟩
+    exact ⟨d', hd', e'.trans e, hm'.elim (fun h1 => hm.elim (fun h2 => .inl (h1.trans h2)) (fun h2 => .inr (h1.trans h2))) .inr⟩
 
 theorem size_shares {vs : List Val} : ∀ {cells : Cells}, (vs.foldl share cells).size = cells.size := by
   induction vs with
@@ -377,7 +414,7 @@ theorem size_shares {vs : List Val} : ∀ {cells : Cells}, (vs.foldl share cells
 theorem Keeps.trans (k : Keeps a b) (k' : Keeps b c) : Keeps a c := fun q c hc => by
   obtain ⟨d, hd, e, hm⟩ := k q c hc
   obtain ⟨d', hd', e', hm'⟩ := k' q d hd
-  exact ⟨d', hd', e'.trans e, hm' ∘ hm⟩
+  exact ⟨d', hd', e'.trans e, hm'.elim (fun h1 => hm.elim (fun h2 => .inl (h1.trans h2)) (fun h2 => .inr (h1.trans h2))) .inr⟩
 
 theorem Inv.shares {vs : List Val} : ∀ {cells : Cells}, Inv cells fs → Inv (vs.foldl Share.share cells) fs := by
   induction vs with
@@ -396,41 +433,73 @@ theorem shares_mark {vs : List Val} : ∀ {cells : Cells}, (∀ v ∈ vs, ∃ x,
       exact (share_marks hx).keep keeps_shares
     · exact ih (fun v hv => have ⟨x, hx⟩ := h v (.tail _ hv); ⟨x, hx.keep keeps_share⟩) v hv
 
-theorem marked_other (hb : Bare cells p) (h : Marked cells v) : v.list? ≠ some p := fun e => by
+/-- A cell that is not shared cannot be held by any `Marked` value. -/
+theorem not_shared_other (hb : ∃ c, cells[p]? = some c ∧ c.owner ≠ .shared) (h : Marked cells v) : v.list? ≠ some p := fun e => by
   obtain ⟨d, hd, hm⟩ := h p e
   obtain ⟨d', hd', hn⟩ := hb
-  rw [hd] at hd'; cases hd'; rw [hm] at hn; cases hn
+  rw [hd] at hd'; cases hd'; exact hn hm
+
+theorem marked_other (hb : Bare cells p) (h : Marked cells v) : v.list? ≠ some p :=
+  not_shared_other (let ⟨c, hc, ho⟩ := hb; ⟨c, hc, ho ▸ by decide⟩) h
 
 theorem marked_ne (hb : Bare cells p) (h : Marked cells v) : v ≠ .ref p := fun e => marked_other hb h (e ▸ rfl)
 
-theorem Marked.other (hb : Bare cells p) (h : Marked cells v) : Marked (cells.setIfInBounds p new) v := fun q e => by
-  have hne : p ≠ q := fun e' => marked_other hb h (e' ▸ e)
+theorem not_shared_ne (hb : ∃ c, cells[p]? = some c ∧ c.owner ≠ .shared) (h : Marked cells v) : v ≠ .ref p :=
+  fun e => not_shared_other hb h (e ▸ rfl)
+
+theorem Marked.other_unshared (hb : ∃ c, cells[p]? = some c ∧ c.owner ≠ .shared) (h : Marked cells v) :
+    Marked (cells.setIfInBounds p new) v := fun q e => by
+  have hne : p ≠ q := fun e' => not_shared_other hb h (e' ▸ e)
   simpa only [Array.getElem?_setIfInBounds, hne, ite_false] using h q e
 
-/-- Of a list that changes in place, nothing else that holds only marked lists can tell. -/
-theorem Shows.other (hi : ∀ (q : Nat) c, cells[q]? = some c → ∀ v ∈ c.items, Marked cells v) (hb : Bare cells p)
-    (h : Shows cells v x) (hne : v ≠ .ref p) : Shows (cells.setIfInBounds p new) v x := by
+theorem Marked.other (hb : Bare cells p) (h : Marked cells v) : Marked (cells.setIfInBounds p new) v :=
+  h.other_unshared (let ⟨c, hc, ho⟩ := hb; ⟨c, hc, ho ▸ by decide⟩)
+
+/-- Of a non-shared cell that changes in place, nothing else that holds only marked lists can tell. -/
+theorem Shows.other_unshared (hi : ∀ (q : Nat) c, cells[q]? = some c → ∀ v ∈ c.items, Marked cells v)
+    (hb : ∃ c, cells[p]? = some c ∧ c.owner ≠ .shared) (h : Shows cells v x) (hne : v ≠ .ref p) :
+    Shows (cells.setIfInBounds p new) v x := by
   induction h with
   | plain h => exact .plain h
-  | opt hm _ ih => exact .opt (hm.other hb) (ih (marked_ne hb hm))
+  | opt hm _ ih => exact .opt (hm.other_unshared hb) (ih (not_shared_ne hb hm))
   | @ref q c x xs hc hp hs _ ih =>
     have e : p ≠ q := fun e => hne (e ▸ rfl)
     exact .ref (c := c) (by simpa only [Array.getElem?_setIfInBounds, e, ite_false] using hc) hp hs
-      fun j v x hv hx => ih j v x hv hx (marked_ne hb (hi q c hc v (Array.mem_of_getElem? hv)))
+      fun j v x hv hx => ih j v x hv hx (not_shared_ne hb (hi q c hc v (Array.mem_of_getElem? hv)))
   | @func q c xs k hc hm hs _ ih =>
-    have e : p ≠ q := fun e => marked_other hb (v := .func k q) (fun _ e' => by cases e'; exact ⟨c, hc, hm⟩) (e ▸ rfl)
+    have e : p ≠ q := fun e => not_shared_other hb (v := .func k q) (fun _ e' => by cases e'; exact ⟨c, hc, hm⟩) (e ▸ rfl)
     exact .func (c := c) (by simpa only [Array.getElem?_setIfInBounds, e, ite_false] using hc) hm hs
-      fun j v x hv hx => ih j v x hv hx (marked_ne hb (hi q c hc v (Array.mem_of_getElem? hv)))
+      fun j v x hv hx => ih j v x hv hx (not_shared_ne hb (hi q c hc v (Array.mem_of_getElem? hv)))
+
+theorem Shows.other (hi : ∀ (q : Nat) c, cells[q]? = some c → ∀ v ∈ c.items, Marked cells v) (hb : Bare cells p)
+    (h : Shows cells v x) (hne : v ≠ .ref p) : Shows (cells.setIfInBounds p new) v x :=
+  h.other_unshared hi (let ⟨c, hc, ho⟩ := hb; ⟨c, hc, ho ▸ by decide⟩) hne
+
+theorem fieldVal_ne_bare (hb : Bare cells p) (h : FieldVal cells row col v) : v ≠ .ref p := fun e => by
+  subst e
+  rcases h with hm | ⟨q, hq, c, hc, ho⟩
+  · exact marked_ne hb hm rfl
+  · cases hq
+    obtain ⟨d, hd, hreg⟩ := hb
+    rw [hc] at hd; cases hd; rw [ho] at hreg; cases hreg
+
+theorem FieldVal.other (hb : Bare cells p) (h : FieldVal cells row col v) :
+    FieldVal (cells.setIfInBounds p new) row col v := by
+  rcases h with hm | ⟨q, rfl, c, hc, ho⟩
+  · exact .inl (hm.other hb)
+  · have hne : p ≠ q := fun e => by
+      subst e; obtain ⟨d, hd, hreg⟩ := hb; rw [hc] at hd; cases hd; rw [ho] at hreg; cases hreg
+    exact .inr ⟨q, rfl, c, by simpa only [Array.getElem?_setIfInBounds, hne, ite_false] using hc, ho⟩
 
 theorem Fields.other (hi : ∀ (q : Nat) c, cells[q]? = some c → ∀ v ∈ c.items, Marked cells v) (hb : Bare cells p)
     (h : Fields cells rows plain) : Fields (cells.setIfInBounds p new) rows plain :=
   ⟨h.1, fun n vs row hv hr => have ⟨h1, h2⟩ := h.2 n vs row hv hr
-    ⟨⟨h1.1, fun j v x hv hx => (h1.2 j v x hv hx).other hi hb (marked_ne hb (h2 v (Array.mem_of_getElem? hv)))⟩,
-      fun v hv => (h2 v hv).other hb⟩⟩
+    ⟨⟨h1.1, fun j v x hv hx => (h1.2 j v x hv hx).other hi hb (fieldVal_ne_bare hb (h2 j v hv))⟩,
+      fun col v hv => (h2 col v hv).other hb⟩⟩
 
 /-- The owner changes its list in place. -/
 theorem Inv.change (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (ho : Frm.Owns ⟨st, regs, vals⟩ r p)
-    (hc : cells[p]? = some c) (hn : c.marked = false) (hi : ∀ v ∈ ys, Marked cells v) (he : x.parts = some (keys, xs))
+    (hc : cells[p]? = some c) (hn : c.owner = .reg) (hi : ∀ v ∈ ys, Marked cells v) (he : x.parts = some (keys, xs))
     (hx : ShowsAll cells ys xs) :
     Inv (cells.setIfInBounds p { c with keys, items := ys }) (⟨setState st r .owned, regs.setIfInBounds r (.ref p),
       vals.setIfInBounds r x⟩ :: fs) := by
@@ -465,14 +534,20 @@ theorem Inv.change (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (ho : Frm.Owns �
           exact setState_lent e (e'.trans (h.alone _ (.head _) r y p hb e ho ⟨e' ▸ hy.1, hy.2⟩))
       · exact below f hf y hy
     refine ⟨fun q d hd v hv => ?_, fun f hf => ⟨(h0.same f hf).1, fun j hj => ?_⟩,
-      fun f hf x y q hq => h0.alone f hf x y q (bare hq), h0.apart.imp fun ha x y q hq => ha x y q (bare hq)⟩
+      fun f hf x y q hq => h0.alone f hf x y q (bare hq), h0.apart.imp fun ha x y q hq => ha x y q (bare hq),
+      fun f hf j q d hj hd => ?_⟩
     · rw [Array.getElem?_setIfInBounds] at hd
       split at hd
       · cases hd; exact (hi v hv).other hb
       · exact (h.inside q d hd v hv).other hb
     · obtain ⟨v, x, hv, hx, hs⟩ := (h0.same f hf).2 j hj
       exact ⟨v, x, hv, hx, hs.other h.inside hb fun e => nobody f hf j ⟨hj, e ▸ hv⟩⟩
-  refine h1.put (new := .owned) ⟨hbec.this, fun j hne hj => ?_⟩ ?_ hr fun q e _ => ?_
+    · by_cases e : p = q
+      · subst e; exact absurd hj (nobody f hf j)
+      · rw [Array.getElem?_setIfInBounds, ite_eq_right e] at hd
+        exact h0.regOwn f hf j q d hj hd
+  refine h1.put (new := .owned) ⟨hbec.this, fun j hne hj => ?_⟩ ?_ hr (fun q d e hd => by
+    cases e; simp [hlt] at hd; subst hd; exact .inl hn) fun q e _ => ?_
   · have hu := setState_becomes (st := st) (r := r) (new := .unset)
     have e := hbec.others j hne hj
     simp only [stateOf, setState, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds, hne, ite_false]
@@ -579,7 +654,7 @@ theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hb : a
     | true => rw [e, hl]; rfl
     | false => rw [hl] at hg; exact absurd (give_owned hg) hn
   refine ⟨h.inside, fun f hf => ?_, fun f hf => ?_, List.pairwise_cons.mpr ⟨fun k hk x y p hb => ?_,
-    List.pairwise_cons.mpr ⟨fun k hk x y p hb => ?_, hp.2⟩⟩⟩
+    List.pairwise_cons.mpr ⟨fun k hk x y p hb => ?_, hp.2⟩⟩, fun f hf r p c hr hc => ?_⟩
   · rcases List.mem_cons.mp hf with e | hf
     · subst e
       have hv' : (vals.extract b (b + count)).size = count := by
@@ -655,6 +730,24 @@ theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hb : a
       exact e1.trans ((hp.1 k hk x y p hb).1 hx h1)
     · obtain ⟨_, h1, e1, _⟩ := kept hx.reads
       exact (hp.1 k hk x y p hb).2 ⟨e1.symm.trans hx.1, h1.2⟩ hy
+  · rcases List.mem_cons.mp hf with e | hf
+    · subst e
+      obtain ⟨hlt, _⟩ := entry_input hr.1
+      have hv' := fill_get hr.2
+      rw [Array.getElem?_append] at hv'
+      split at hv'
+      · obtain ⟨d, hd, hsh⟩ := hm _ (Array.mem_of_getElem? hv') p rfl
+        rw [hc] at hd; cases hd; exact .inr hsh
+      · next h1 =>
+        obtain ⟨j, rfl⟩ : ∃ j, r = along.size + j := ⟨r - along.size, by omega⟩
+        rw [Nat.add_sub_cancel_left] at hv'
+        have hg := hgive j (by omega)
+        exact h.regOwn _ (.head _) (b + j) p c ⟨(fun e => by dsimp only at e; rw [e] at hg; cases hg), get_extract hv'⟩ hc
+    · rcases List.mem_cons.mp hf with e | hf
+      · subst e
+        obtain ⟨_, h1, _, _⟩ := kept hr
+        exact h.regOwn _ (.head _) r p c h1 hc
+      · exact h.regOwn f (.tail _ hf) r p c hr hc
 
 /-- What `Ret` does: the caller gets the results from `a` on, and goes on with what it kept. -/
 theorem Inv.ret {count : Nat} (h : Inv cells (⟨st, regs, vals⟩ :: ⟨callState below a 0, kept, keptVals⟩ :: fs))
@@ -688,7 +781,7 @@ theorem Inv.ret {count : Nat} (h : Inv cells (⟨st, regs, vals⟩ :: ⟨callSta
       have := (call_result hlt hr'.1).1
       exact .inr ⟨by omega, ho _ (by omega), get_extract hv⟩
   refine ⟨h.inside, fun f hf => ?_, fun f hf => ?_, List.pairwise_cons.mpr ⟨fun k hk' x y p hb => ⟨fun hx hy => ?_,
-    fun hx hy => ?_⟩, hq.2⟩⟩
+    fun hx hy => ?_⟩, hq.2⟩, fun f hf r p c hr hc => ?_⟩
   · rcases List.mem_cons.mp hf with e | hf
     · subst e
       refine ⟨by simp only [fill, Drip.fill, Array.size_append, Array.size_replicate, hk, hsize, hsize'], fun r hr' => ?_⟩
@@ -734,6 +827,12 @@ theorem Inv.ret {count : Nat} (h : Inv cells (⟨st, regs, vals⟩ :: ⟨callSta
   · rcases was hx.reads with ⟨_, h1, e1⟩ | ⟨_, h1⟩
     · exact (hq.1 k hk' x y p hb).2 ⟨e1.symm.trans hx.1, h1.2⟩ hy
     · exact (hp.1 k (.tail _ hk') _ y p hb).2 h1 hy
+  · rcases List.mem_cons.mp hf with e | hf
+    · subst e
+      rcases was hr with ⟨_, h1, _⟩ | ⟨_, h1⟩
+      · exact h.regOwn _ (.tail _ (.head _)) r p c h1 hc
+      · exact h.regOwn _ (.head _) _ p c h1.reads hc
+    · exact h.regOwn f (.tail _ (.tail _ hf)) r p c hr hc
 
 /-! ## Both interpreters together -/
 
@@ -1061,14 +1160,14 @@ theorem same_change {func : Func} {a : Nat} (hf : m.checkFunc func = true)
   have hsize := (h.same _ (.head _)).1
   simp only [State.change, hc]
   split
+  · next hn =>
+    have hn : c.owner = .reg := by simpa using hn
+    exact same_put hf hk hw (hr.other h.inside ⟨c, hc, hn⟩) hsize fun _ => h.change ho hc hn hi he hx
   · have e : c.items.foldl share cells = cells := by
       rw [← Array.foldl_toList]
       exact share_all fun v hv => h.inside p c hc v (Array.mem_toList_iff.mp hv)
     rw [e]
     exact same_put hf hk hw (hr.keep keeps_push) hsize fun hlt => h.fresh hi he hx hlt
-  · next hn =>
-    have hn : c.marked = false := by simpa using hn
-    exact same_put hf hk hw (hr.other h.inside ⟨c, hc, hn⟩) hsize fun _ => h.change ho hc hn hi he hx
 
 theorem same_steps {f : State → Run α} {g : Drip.State → Drip.Run β} (e : o.steps = s.steps)
     (h : ∀ steps, Both P (f { o with steps }) (g { s with steps })) : Both P (o.useSteps n >>= f) (s.useSteps n >>= g) := by
@@ -1187,10 +1286,10 @@ theorem Fields.push (h : Fields cells rows plain) (hx : ShowsAll cells vs row.fi
   rw [Array.getElem?_push] at hw hr
   rw [h.1] at hw
   split at hw
-  · next e => simp only [e, ite_true] at hr; cases hw; cases hr; exact ⟨hx, hm⟩
+  · next e => simp only [e, ite_true] at hr; cases hw; cases hr; exact ⟨hx, fun _ v hv => .inl (hm v (Array.mem_of_getElem? hv))⟩
   · next e => simp only [e, ite_false] at hr; exact h.2 n ws r hw hr
 
-theorem Fields.set (h : Fields cells rows plain) (hx : Shows cells v x) (hm : Marked cells v) :
+theorem Fields.set (h : Fields cells rows plain) (hx : Shows cells v x) (hm : FieldVal cells n k v) :
     Fields cells (rows.modify n (·.setIfInBounds k v))
       (plain.modify n fun row => { row with fields := row.fields.setIfInBounds k x }) := by
   refine ⟨by simp [h.1], fun j ws r hw hr => ?_⟩
@@ -1202,13 +1301,18 @@ theorem Fields.set (h : Fields cells rows plain) (hx : Shows cells v x) (hm : Ma
     obtain ⟨r', hr', e2⟩ := Option.map_eq_some_iff.mp hr
     obtain ⟨h1, h2⟩ := h.2 j ws' r' hw' hr'
     subst e1 e2
-    refine ⟨h1.set hx, fun w hw => ?_⟩
-    rcases mem_set hw with hw | hw
-    · exact h2 w hw
-    · exact hw ▸ hm
+    refine ⟨h1.set hx, fun col w hw => ?_⟩
+    rw [Array.getElem?_setIfInBounds] at hw
+    split at hw
+    · next ec =>
+      subst ec
+      split at hw
+      · cases hw; exact e ▸ hm
+      · cases hw
+    · exact h2 col w hw
   · next e => simp only [e, ite_false] at hr; exact h.2 j ws r hw hr
 
-theorem Inv.empty (h : Inv cells fs) : Inv (cells.push ⟨true, keys, #[]⟩) fs :=
+theorem Inv.empty (h : Inv cells fs) : Inv (cells.push ⟨.shared, keys, #[]⟩) fs :=
   h.keep keeps_push fun q c hc v hv => by
     rw [Array.getElem?_push] at hc
     split at hc
@@ -1221,11 +1325,11 @@ def Given (o : State) (fs : List Frm) (r : State × Val) (x : Value) : Prop :=
 
 theorem same_zero (h : Inv o.cells fs) (t : UInt16) : Given o fs (o.zero (m.zero t)) (m.zero t) := by
   have same : ∀ {x : Value}, x.isPlain = true → Given o fs (o, .plain x) x := fun hx =>
-    ⟨o.cells, rfl, fun q c hc => ⟨c, hc, rfl, id⟩, h, .plain hx, fun _ e => by cases e⟩
+    ⟨o.cells, rfl, fun q c hc => ⟨c, hc, rfl, .inl rfl⟩, h, .plain hx, fun _ e => by cases e⟩
   have new : ∀ {x : Value} {keys}, x.parts = some (keys, #[]) →
-      Given o fs ({ o with cells := o.cells.push ⟨true, keys, #[]⟩ }, .ref o.cells.size) x := fun {x keys} hx =>
-    ⟨_, rfl, keeps_push, h.empty, .ref (c := ⟨true, keys, #[]⟩) (by simp) hx rfl (by simp),
-      fun p e => by cases e; exact ⟨⟨true, keys, #[]⟩, by simp, rfl⟩⟩
+      Given o fs ({ o with cells := o.cells.push ⟨.shared, keys, #[]⟩ }, .ref o.cells.size) x := fun {x keys} hx =>
+    ⟨_, rfl, keeps_push, h.empty, .ref (c := ⟨.shared, keys, #[]⟩) (by simp) hx rfl (by simp),
+      fun p e => by cases e; exact ⟨⟨.shared, keys, #[]⟩, by simp, rfl⟩⟩
   unfold Module.zero
   cases m.ty t with
   | none => exact same rfl
@@ -1250,15 +1354,15 @@ theorem same_field (h : Inv o.cells fs) (hr : Fields o.cells o.rows s.world.rows
         | none => simp only [Module.field, hw]; exact .wrong
         | some row =>
           have hlt : n < o.rows.size := hr.1 ▸ (Array.getElem?_eq_some_iff.mp hw).1
-          obtain ⟨h1, h2⟩ := hr.2 n _ row (Array.getElem?_eq_getElem hlt) hw
+          obtain ⟨h1, _⟩ := hr.2 n _ row (Array.getElem?_eq_getElem hlt) hw
           cases hf : row.fields[k]? with
           | none => simp only [Module.field, hw, Option.bind_some, hf]; exact .wrong
           | some y =>
             have hlt' : k < o.rows[n].size := h1.1 ▸ (Array.getElem?_eq_some_iff.mp hf).1
+            have hsh := h1.2 k _ y (Array.getElem?_eq_getElem hlt') hf
             simp only [State.field, Module.field, hw, Array.getElem?_eq_getElem hlt, Option.bind_some, hf,
-              Array.getElem?_eq_getElem hlt']
-            exact ⟨o.cells, rfl, fun q c hc => ⟨c, hc, rfl, id⟩, h, h1.2 k _ y (Array.getElem?_eq_getElem hlt') hf,
-              h2 _ (Array.getElem_mem _)⟩
+              Array.getElem?_eq_getElem hlt', Drip.need, lift, ok_bind]
+            exact ⟨share o.cells o.rows[n][k], rfl, keeps_share, h.share, hsh.keep keeps_share, share_marks hsh⟩
     | _ => exact .wrong
 
 theorem same_leave (ho : o.func = s.func) (hd : o.depth = s.depth) (hst : o.steps = s.steps) (hq : s.quiet = false)
@@ -1291,7 +1395,8 @@ theorem Inv.take (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (ho : stateOf st b
       by_cases e : b = r
       · subst e; exact absurd (hb.this hr) hr
       · exact ⟨hb.others r e hr, by simp [e]⟩) (by simp)
-  refine h1.put setState_becomes hx hlt fun p e hbare => ?_
+  refine h1.put setState_becomes hx hlt (fun p c e hc =>
+    h.regOwn _ (.head _) b p c ⟨by rw [ho]; simp, e ▸ hv⟩ hc) fun p e hbare => ?_
   subst e
   have owns : Frm.Owns ⟨st, regs, vals⟩ b p := ⟨ho, hv⟩
   have hb' := setState_becomes (st := setState st b .unset) (r := a) (new := .owned)
@@ -1311,7 +1416,8 @@ theorem Inv.take (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (ho : stateOf st b
 theorem Inv.lend (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hset : stateOf st b ≠ .unset) (hv : regs[b]? = some v)
     (hx : Shows cells v x) (hlt : a < regs.size) :
     Inv cells (⟨setState st a (lendState st b), regs.setIfInBounds a v, vals.setIfInBounds a x⟩ :: fs) := by
-  refine h.put setState_becomes hx hlt fun p e hbare => ?_
+  refine h.put setState_becomes hx hlt (fun p c e hc =>
+    h.regOwn _ (.head _) b p c ⟨hset, e ▸ hv⟩ hc) fun p e hbare => ?_
   subst e
   have reads : Frm.Reads ⟨st, regs, vals⟩ b p := ⟨hset, hv⟩
   have hb := setState_becomes (st := st) (r := a) (new := lendState st b)
@@ -1500,17 +1606,17 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
         exact ⟨_, hx.2 j v _ (by rw [Array.getElem?_eq_getElem hj, e]) (Array.getElem?_eq_getElem (hx.1 ▸ hj))⟩
       rw [← Array.foldl_toList]
       generalize hc' : vs.toList.foldl share cells = cells' at hm
-      have k : Keeps cells (cells'.push ⟨true, none, vs⟩) := hc' ▸ keeps_shares.trans keeps_push
+      have k : Keeps cells (cells'.push ⟨.shared, none, vs⟩) := hc' ▸ keeps_shares.trans keeps_push
       have hsz : cells.size = cells'.size := hc' ▸ size_shares.symm
       rw [hsz]
-      refine same_put hf hl.2 hw (hr.keep k) hsize fun hlt => Inv.putMarked ?_ (.func (c := ⟨true, none, vs⟩) (by simp) rfl hx.1
+      refine same_put hf hl.2 hw (hr.keep k) hsize fun hlt => Inv.putMarked ?_ (.func (c := ⟨.shared, none, vs⟩) (by simp) rfl hx.1
         fun j v x hv hy => (hx.2 j v x hv hy).keep k) hlt fun p e => ?_
       · refine (hc' ▸ h.shares (vs := vs.toList)).keep keeps_push fun q c hc v hv => ?_
         rw [Array.getElem?_push] at hc
         split at hc
         · cases hc; exact (hm v (Array.mem_toList_iff.mpr hv)).keep keeps_push
         · exact ((hc' ▸ h.shares (vs := vs.toList)).inside q c hc v hv).keep keeps_push
-      · cases e; exact ⟨⟨true, none, vs⟩, by simp, rfl⟩
+      · cases e; exact ⟨⟨.shared, none, vs⟩, by simp, rfl⟩
   case CallF =>
     cases hof : m.values[i.at]? with
     | none => exact .wrong
@@ -1607,7 +1713,8 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
         have hlt' : i.at < rows[n].size :=
           (hr.2 n _ row (Array.getElem?_eq_getElem hlt) h1).1.1 ▸ (Array.getElem?_eq_some_iff.mp h2).1
         simp only [Array.getElem?_eq_getElem hlt, Option.bind_some, Array.getElem?_eq_getElem hlt']
-        exact goOn hf hl.2 h.share hw ((hr.keep keeps_share).set (hx.keep keeps_share) (share_marks hx))
+        have k := (keeps_share (cells := cells) (v := rows[n][i.at])).trans (keeps_share (v := v))
+        exact goOn hf hl.2 h.share.share hw ((hr.keep k).set (hx.keep k) (.inl (share_marks (hx.keep keeps_share))))
   case AddF =>
     refine (same_get hs hl.1.2).bind fun v x ⟨_, _, hx⟩ => (same_record hs hl.1.1).bind fun n _ e => ?_
     subst e
@@ -1624,7 +1731,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
         have hlt' : i.at < rows[n].size := both.1 ▸ (Array.getElem?_eq_some_iff.mp h2).1
         simp only [Array.getElem?_eq_getElem hlt, Option.bind_some, Array.getElem?_eq_getElem hlt']
         exact (same_sum (both.2 _ _ _ (Array.getElem?_eq_getElem hlt') h2) hx).bind fun _ _ hnew =>
-          goOn hf hl.2 h hw (hr.set hnew.1 hnew.2)
+          goOn hf hl.2 h hw (hr.set hnew.1 (.inl hnew.2))
   case NewL => exact same_put hf hl hw (hr.keep keeps_push) hsize fun hlt => h.fresh (by simp) rfl ⟨rfl, by simp⟩ hlt
   case LenL =>
     refine (same_list hs hl.1).bind fun ⟨p, c⟩ xs ⟨_, _, _, hx⟩ => ?_
@@ -1957,7 +2064,9 @@ theorem start_together (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f
       cases List.mem_singleton.mp hg
       exact ⟨by simp [fill, Drip.fill], fun r hr => absurd (unset r) hr⟩, fun g hg => by
       cases List.mem_singleton.mp hg
-      exact fun x y p _ _ _ hy => absurd (unset y) hy.1, by simp⟩ trivial ⟨by simp [load_rows], fun n vs _ h => by simp at h⟩
+      exact fun x y p _ _ _ hy => absurd (unset y) hy.1, by simp, fun g hg r _ _ hy _ => by
+      cases List.mem_singleton.mp hg
+      exact absurd (unset r) hy.1⟩ trivial ⟨by simp [load_rows], fun n vs _ h => by simp at h⟩
 
 theorem after_together (hm : m.check = true) (g : Good m last s) (h : Together m o s) (n : Nat) :
     Both (Together m) (after m o n) (m.after s n) := by
@@ -2127,5 +2236,497 @@ private def fromField := count .LenL 4 (#[{ op := .NewL, a := 3 }, { op := .New,
 private def optional := count .LenL 4 (#[{ op := .NewL, a := 4 }, { op := .NewL, a := 3 }, { op := .Some, a := 6, b := 3 }] ++
   add 3 ++ #[{ op := .JumpNil, a := 4, b := 6, k := 6 }])
 #guard optional.check && both optional == (some 0, some 0)
+
+/-! ## In-place mutation of a list or map owned by a record field -/
+
+theorem Inv.changeFieldInPlace (h : Inv cells fs) (hc : cells[p]? = some c) (ho : c.owner = .field row k)
+    (hi : ∀ v ∈ ys, Marked cells v) :
+    Inv (cells.setIfInBounds p { c with keys, items := ys }) fs := by
+  have hb : ∃ c, cells[p]? = some c ∧ c.owner ≠ .shared := ⟨c, hc, by rw [ho]; intro e; cases e⟩
+  have bare : ∀ {q}, Bare (cells.setIfInBounds p { c with keys, items := ys }) q → Bare cells q := fun {q} hq => by
+    by_cases e : p = q
+    · subst e
+      obtain ⟨d, hd, hreg⟩ := hq
+      have hlt := (Array.getElem?_eq_some_iff.mp hc).1
+      simp only [Array.getElem?_setIfInBounds, ite_true, hlt] at hd
+      cases hd; rw [ho] at hreg; cases hreg
+    · simpa only [Bare, Array.getElem?_setIfInBounds, e, ite_false] using hq
+  have noReg : ∀ f ∈ fs, ∀ r, ¬ f.Reads r p := fun f hf r hr => by
+    rcases h.regOwn f hf r p c hr hc with h1 | h1 <;> rw [ho] at h1 <;> cases h1
+  refine ⟨fun q d hd v hv => ?_, fun f hf => ⟨(h.same f hf).1, fun r hr => ?_⟩,
+    fun f hf x y q hq => h.alone f hf x y q (bare hq), h.apart.imp fun ha x y q hq => ha x y q (bare hq),
+    fun f hf r q d hr hd => ?_⟩
+  · rw [Array.getElem?_setIfInBounds] at hd
+    split at hd
+    · split at hd
+      · cases hd; exact (hi v hv).other_unshared hb
+      · cases hd
+    · exact (h.inside q d hd v hv).other_unshared hb
+  · obtain ⟨v, x, hv, hx, hs⟩ := (h.same f hf).2 r hr
+    exact ⟨v, x, hv, hx, hs.other_unshared h.inside hb fun e => noReg f hf r ⟨hr, e ▸ hv⟩⟩
+  · by_cases e : p = q
+    · subst e; exact absurd hr (noReg f hf r)
+    · rw [Array.getElem?_setIfInBounds, ite_eq_right e] at hd
+      exact h.regOwn f hf r q d hr hd
+
+theorem Fields.changeFieldInPlace (hr : Fields cells rows plain)
+    (hi : ∀ (q : Nat) c, cells[q]? = some c → ∀ v ∈ c.items, Marked cells v)
+    (hrow : rows[row]?.bind (·[k]?) = some (.ref p)) (hc : cells[p]? = some c) (ho : c.owner = .field row k)
+    (hitems : ∀ v ∈ ys, Marked cells v) (hp : x.parts = some (keys, xs)) (hx : ShowsAll cells ys xs) :
+    Fields (cells.setIfInBounds p { c with keys, items := ys }) rows
+      (plain.modify row fun r => { r with fields := r.fields.setIfInBounds k x }) := by
+  have hb : ∃ c, cells[p]? = some c ∧ c.owner ≠ .shared := ⟨c, hc, by rw [ho]; intro e; cases e⟩
+  have hlt := (Array.getElem?_eq_some_iff.mp hc).1
+  obtain ⟨vs0, hvs0, hvk0⟩ := Option.bind_eq_some_iff.mp hrow
+  have otherField : ∀ {n j v}, (n ≠ row ∨ j ≠ k) → FieldVal cells n j v →
+      v ≠ .ref p ∧ FieldVal (cells.setIfInBounds p { c with keys, items := ys }) n j v := by
+    intro n j v hne hfv
+    rcases hfv with hm | ⟨q, rfl, d, hd, hdo⟩
+    · exact ⟨not_shared_ne hb hm, .inl (hm.other_unshared hb)⟩
+    · have hpq : p ≠ q := fun e => by
+        subst e; rw [hc] at hd; cases hd; rw [ho] at hdo
+        cases hdo
+        rcases hne with h1 | h2 <;> exact absurd rfl (by assumption)
+      exact ⟨fun e => hpq (by cases e; rfl),
+        .inr ⟨q, rfl, d, by simpa only [Array.getElem?_setIfInBounds, hpq, ite_false] using hd, hdo⟩⟩
+  refine ⟨by simp [hr.1], fun n vs r hvs hpl => ?_⟩
+  rw [Array.getElem?_modify] at hpl
+  split at hpl
+  · next en =>
+    subst en
+    obtain ⟨r0, hr0, rfl⟩ := Option.map_eq_some_iff.mp hpl
+    obtain ⟨h1, h2⟩ := hr.2 row vs r0 hvs hr0
+    rw [hvs0] at hvs; cases hvs
+    refine ⟨⟨by simpa using h1.1, fun j v y hv hy => ?_⟩, fun j v hv => ?_⟩
+    · rw [Array.getElem?_setIfInBounds] at hy
+      by_cases ej : k = j
+      · subst ej
+        simp only [ite_true] at hy
+        split at hy
+        · cases hy
+          rw [hvk0] at hv; cases hv
+          refine .ref (c := { c with keys, items := ys }) (by simp [hlt]) hp hx.1 fun idx w z hw hz => ?_
+          exact (hx.2 idx w z hw hz).other_unshared hi hb (not_shared_ne hb (hitems w (Array.mem_of_getElem? hw)))
+        · cases hy
+      · rw [ite_eq_right ej] at hy
+        exact (h1.2 j v y hv hy).other_unshared hi hb (otherField (.inr (Ne.symm ej)) (h2 j v hv)).1
+    · by_cases ej : k = j
+      · subst ej
+        rw [hvk0] at hv; cases hv
+        exact .inr ⟨p, rfl, { c with keys, items := ys }, by simp [hlt], ho⟩
+      · exact (otherField (.inr (Ne.symm ej)) (h2 j v hv)).2
+  · next en =>
+    obtain ⟨h1, h2⟩ := hr.2 n vs r hvs hpl
+    refine ⟨⟨h1.1, fun j v y hv hy => ?_⟩, fun j v hv => (otherField (.inl (Ne.symm en)) (h2 j v hv)).2⟩
+    exact (h1.2 j v y hv hy).other_unshared hi hb (otherField (.inl (Ne.symm en)) (h2 j v hv)).1
+
+theorem Inv.freshField (h : Inv cells fs) (hi : ∀ v ∈ ys, Marked cells v) :
+    Inv (cells.push ⟨.field row k, keys, ys⟩) fs :=
+  h.keep keeps_push fun q c hc v hv => by
+    rw [Array.getElem?_push] at hc
+    split at hc
+    · cases hc; exact (hi v hv).keep keeps_push
+    · exact (h.inside q c hc v hv).keep keeps_push
+
+/-- Plain-value counterpart of `State.mutField`, running the same mutation on `s.world.rows` in `Run`. -/
+def _root_.Drip.State.mutField (s : Drip.State) (rec k : Nat) (op : CellOp) : Drip.Run Drip.State := do
+  match ← s.record rec with
+  | 0 => .error (.bug .NoRecord)
+  | row + 1 =>
+    let old ← Drip.need (s.world.rows[row]?.bind (·.fields[k]?))
+    match op with
+    | .setL idx val =>
+      let n ← s.int idx
+      let v ← s.get val
+      match old with
+      | .list xs =>
+        match inside n xs.size with
+        | some n => .ok { s with world := s.world.setField row k old (.list (xs.setIfInBounds n v)) }
+        | none => .error (.bug .Range)
+      | _ => .error .wrong
+    | .push val =>
+      let v ← s.get val
+      match old with
+      | .list xs => .ok { s with world := s.world.setField row k old (.list (xs.push v)) }
+      | _ => .error .wrong
+    | .insert idx val =>
+      let n ← s.int idx
+      let v ← s.get val
+      match old with
+      | .list xs =>
+        let s ← s.useSteps (xs.size / 64)
+        match inside n (xs.size + 1) with
+        | some n => .ok { s with world := s.world.setField row k old (.list (xs.insertIdxIfInBounds n v)) }
+        | none => .error (.bug .Range)
+      | _ => .error .wrong
+    | .append other =>
+      let ys ← s.list other
+      match old with
+      | .list xs =>
+        let s ← s.useSteps (ys.size / 64)
+        .ok { s with world := s.world.setField row k old (.list (xs ++ ys)) }
+      | _ => .error .wrong
+    | .removeL idx =>
+      let n ← s.int idx
+      match old with
+      | .list xs =>
+        let s ← s.useSteps (xs.size / 64)
+        match inside n xs.size with
+        | some n => .ok { s with world := s.world.setField row k old (.list (xs.eraseIdxIfInBounds n)) }
+        | none => .error (.bug .Range)
+      | _ => .error .wrong
+    | .setM key val =>
+      let key ← s.key key
+      let v ← s.get val
+      match old with
+      | .map xs =>
+        let new := match findKey xs key with
+          | some n => xs.setIfInBounds n (key, v)
+          | none => xs.push (key, v)
+        .ok { s with world := s.world.setField row k old (.map new) }
+      | _ => .error .wrong
+    | .removeM key =>
+      let key ← s.key key
+      match old with
+      | .map xs =>
+        let s ← s.useSteps (xs.size / 64)
+        let new := match findKey xs key with
+          | some n => xs.eraseIdxIfInBounds n
+          | none => xs
+        .ok { s with world := s.world.setField row k old (.map new) }
+      | _ => .error .wrong
+
+/-- Whether the registers read by a `CellOp` are set in `st`. -/
+def CellOp.ready (st : States) : CellOp → Bool
+  | .setL idx val | .insert idx val | .setM idx val => isSet st idx && isSet st val
+  | .push val | .append val | .removeL val | .removeM val => isSet st val
+
+theorem same_changeField {w : World} {x old : Value} (hf : m.checkFunc func = true)
+    (hknown : (m.known func)[pc]? = some (some st))
+    (hw : Waits m func.results stack stack' fs) (hr : Fields cells rows w.rows) (h : Inv cells (⟨st, regs, vals⟩ :: fs))
+    (hrow : rows[row]?.bind (·[k]?) = some (.ref p)) (hc : cells[p]? = some c)
+    (hi : ∀ v ∈ ys, Marked cells v) (he : x.parts = some (keys, xs)) (hx : ShowsAll cells ys xs) :
+    Both (Together m)
+      (State.changeField ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ row k kept ys keys)
+      (.ok ⟨func, pc, vals, stack', depth, steps, w.setField row k old x, places, false⟩) := by
+  simp only [State.changeField, hrow, hc]
+  split
+  · next hcond =>
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hcond
+    exact ⟨rfl, rfl, rfl, rfl, rfl, hf, st, fs, hknown, h.changeFieldInPlace hc hcond.2 hi, hw,
+      hr.changeFieldInPlace h.inside hrow hc hcond.2 hi he hx⟩
+  · have hsh : Keeps cells (share cells (.ref p)) := keeps_share
+    have e : c.items.foldl share (share cells (.ref p)) = share cells (.ref p) := by
+      rw [← Array.foldl_toList]
+      exact share_all fun v hv => (h.inside p c hc v (Array.mem_toList_iff.mp hv)).keep hsh
+    rw [e]
+    have hsz : (share cells (.ref p)).size = cells.size := by unfold share; simp
+    have hhi : ∀ v ∈ ys, Marked (share cells (.ref p)) v := fun v hv => (hi v hv).keep hsh
+    have hk : Keeps cells ((share cells (.ref p)).push ⟨.field row k, keys, ys⟩) := hsh.trans keeps_push
+    have hnewCell : ((share cells (.ref p)).push ⟨.field row k, keys, ys⟩)[cells.size]? = some ⟨.field row k, keys, ys⟩ := by
+      rw [← hsz]; simp
+    have hnew : Shows ((share cells (.ref p)).push ⟨.field row k, keys, ys⟩) (.ref cells.size) x :=
+      .ref hnewCell he hx.1 fun j v y hv hy => (hx.2 j v y hv hy).keep hk
+    have hfv : FieldVal ((share cells (.ref p)).push ⟨.field row k, keys, ys⟩) row k (.ref cells.size) :=
+      .inr ⟨cells.size, rfl, ⟨.field row k, keys, ys⟩, hnewCell, rfl⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, hf, st, fs, hknown, h.share.freshField hhi, hw, (hr.keep hk).set hnew hfv⟩
+
+theorem same_fieldList {cells : Cells} {rows : Array (Array Val)} {plain : Array Row} {row k : Nat} {old : Value} {xs : Array Value}
+    (hr : Fields cells rows plain) (hrow : plain[row]?.bind (·.fields[k]?) = some old)
+    (hlist : old = .list xs) :
+    ∃ (p : Nat) (c : Cell), rows[row]?.bind (·[k]?) = some (.ref p) ∧ cells[p]? = some c ∧ c.keys = none ∧
+      ShowsAll cells c.items xs := by
+  obtain ⟨r, h1, h2⟩ := Option.bind_eq_some_iff.mp hrow
+  have hlt : row < rows.size := hr.1 ▸ (Array.getElem?_eq_some_iff.mp h1).1
+  obtain ⟨hall, _⟩ := hr.2 row _ r (Array.getElem?_eq_getElem hlt) h1
+  have hlt' : k < rows[row].size := hall.1 ▸ (Array.getElem?_eq_some_iff.mp h2).1
+  have hsh := hall.2 k _ old (Array.getElem?_eq_getElem hlt') h2
+  rw [hlist] at hsh
+  generalize hv : rows[row][k] = v at hsh
+  cases hsh with
+  | plain h => cases h
+  | ref hc hp hsz hi =>
+    obtain ⟨e1, e2⟩ := Prod.mk.inj (Option.some.inj hp)
+    subst e2
+    exact ⟨_, _, by simp [Array.getElem?_eq_getElem hlt, Array.getElem?_eq_getElem hlt', hv], hc, e1.symm, hsz, hi⟩
+
+theorem same_fieldMap {cells : Cells} {rows : Array (Array Val)} {plain : Array Row} {row k : Nat} {old : Value} {xs : Array (Key × Value)}
+    (hr : Fields cells rows plain) (hrow : plain[row]?.bind (·.fields[k]?) = some old)
+    (hmap : old = .map xs) :
+    ∃ (p : Nat) (c : Cell), rows[row]?.bind (·[k]?) = some (.ref p) ∧ cells[p]? = some c ∧ c.keys = some (xs.map (·.1)) ∧
+      ShowsAll cells c.items (xs.map (·.2)) := by
+  obtain ⟨r, h1, h2⟩ := Option.bind_eq_some_iff.mp hrow
+  have hlt : row < rows.size := hr.1 ▸ (Array.getElem?_eq_some_iff.mp h1).1
+  obtain ⟨hall, _⟩ := hr.2 row _ r (Array.getElem?_eq_getElem hlt) h1
+  have hlt' : k < rows[row].size := hall.1 ▸ (Array.getElem?_eq_some_iff.mp h2).1
+  have hsh := hall.2 k _ old (Array.getElem?_eq_getElem hlt') h2
+  rw [hmap] at hsh
+  generalize hv : rows[row][k] = v at hsh
+  cases hsh with
+  | plain h => cases h
+  | ref hc hp hsz hi =>
+    obtain ⟨e1, e2⟩ := Prod.mk.inj (Option.some.inj hp)
+    subst e2
+    exact ⟨_, _, by simp [Array.getElem?_eq_getElem hlt, Array.getElem?_eq_getElem hlt', hv], hc, e1.symm, hsz, hi⟩
+
+/-- **Mutating a list or map in a record field in place when only that field owns it and no note keeps the old value (`kept = false`)
+gives the exact same result as plain immutable values, for all seven list and map mutations.** -/
+theorem mutField_same (h : Together m o s) (hrec : ∀ st, (m.known o.func)[o.pc]? = some (some st) → isSet st rec = true)
+    (hop : ∀ st, (m.known o.func)[o.pc]? = some (some st) → op.ready st = true) (kept : Bool) :
+    Both (Together m) (o.mutField rec k kept op) (s.mutField rec k op) := by
+  obtain ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ := o
+  obtain ⟨func', pc', vals, stack', depth', steps', w, places, quiet⟩ := s
+  obtain ⟨e1, e2, e3, e4, e5, hf, st, fs, hknown, h, hw, hr⟩ := h
+  dsimp only at e1 e2 e3 e4 e5 hf hknown h hw hr hrec hop
+  subst e1 e2 e3 e4 e5
+  have hrec := hrec st hknown
+  have hop := hop st hknown
+  have hs := h.same _ (.head _)
+  unfold State.mutField Drip.State.mutField
+  refine (same_record hs hrec).bind fun n _ e => ?_
+  subst e
+  cases n with
+  | zero => exact .bug
+  | succ row =>
+    dsimp only
+    cases hold : w.rows[row]?.bind (·.fields[k]?) with
+    | none => simp only [Drip.need]; exact .wrong
+    | some old =>
+      simp only [Drip.need, ok_bind]
+      cases op with
+      | setL idx val =>
+        simp only [CellOp.ready, Bool.and_eq_true] at hop
+        refine (same_int hs hop.1).bind fun n _ e => (same_get hs hop.2).bind fun v x ⟨_, _, hv⟩ => ?_
+        subst e
+        cases old with
+        | list xs =>
+          obtain ⟨p, c, hrow, hc, _, hx⟩ := same_fieldList hr hold rfl
+          simp only [State.fieldList, hrow, hc, ok_bind, show c.items.size = xs.size from hx.1]
+          cases inside n xs.size with
+          | none => exact rfl
+          | some idx =>
+            obtain ⟨c', hc', _⟩ := keeps_share (v := v) p c hc
+            refine same_changeField hf hknown hw (hr.keep keeps_share) h.share hrow hc' (fun w hw' => ?_) rfl
+              ((hx.keep keeps_share).set (hv.keep keeps_share))
+            rcases mem_set hw' with hw' | hw'
+            · exact (h.inside p c hc w hw').keep keeps_share
+            · subst hw'; exact share_marks hv
+        | _ => exact .wrong
+      | push val =>
+        refine (same_get hs hop).bind fun v x ⟨_, _, hv⟩ => ?_
+        cases old with
+        | list xs =>
+          obtain ⟨p, c, hrow, hc, _, hx⟩ := same_fieldList hr hold rfl
+          simp only [State.fieldList, hrow, hc, ok_bind]
+          obtain ⟨c', hc', _⟩ := keeps_share (v := v) p c hc
+          refine same_changeField hf hknown hw (hr.keep keeps_share) h.share hrow hc' (fun w hw' => ?_) rfl
+            ((hx.keep keeps_share).push (hv.keep keeps_share))
+          rcases Array.mem_push.mp hw' with hw' | hw'
+          · exact (h.inside p c hc w hw').keep keeps_share
+          · subst hw'; exact share_marks hv
+        | _ => exact .wrong
+      | insert idx val =>
+        simp only [CellOp.ready, Bool.and_eq_true] at hop
+        refine (same_int hs hop.1).bind fun n _ e => (same_get hs hop.2).bind fun v x ⟨_, _, hv⟩ => ?_
+        subst e
+        cases old with
+        | list xs =>
+          obtain ⟨p, c, hrow, hc, _, hx⟩ := same_fieldList hr hold rfl
+          simp only [State.fieldList, hrow, hc, ok_bind, show c.items.size = xs.size from hx.1]
+          refine same_steps rfl fun _ => ?_
+          cases inside n (xs.size + 1) with
+          | none => exact rfl
+          | some idx =>
+            obtain ⟨c', hc', _⟩ := keeps_share (v := v) p c hc
+            refine same_changeField hf hknown hw (hr.keep keeps_share) h.share hrow hc' (fun w hw' => ?_) rfl
+              ((hx.keep keeps_share).insert (hv.keep keeps_share))
+            rcases mem_insert hw' with hw' | hw'
+            · exact (h.inside p c hc w hw').keep keeps_share
+            · subst hw'; exact share_marks hv
+        | _ => exact .wrong
+      | append other =>
+        refine (same_list hs hop).bind fun ⟨q, d⟩ ys ⟨_, hd, _, hy⟩ => ?_
+        dsimp only at hd hy
+        cases old with
+        | list xs =>
+          obtain ⟨p, c, hrow, hc, _, hx⟩ := same_fieldList hr hold rfl
+          simp only [State.fieldList, hrow, hc, ok_bind, show d.items.size = ys.size from hy.1]
+          refine same_steps rfl fun _ => ?_
+          by_cases hemp : d.items.isEmpty
+          · have hy0 : ys = #[] := Array.eq_empty_of_size_eq_zero (by have := hy.1; simp_all)
+            simp only [hemp, ite_true, hy0, Array.append_empty]
+            obtain ⟨r0, h1, h2⟩ := Option.bind_eq_some_iff.mp hold
+            have hsame : (w.setField row k (.list xs) (.list xs)).rows = w.rows := by
+              apply Array.ext_getElem?
+              intro j
+              simp only [World.setField, Array.getElem?_modify]
+              split
+              · next ej =>
+                subst ej; rw [h1, Option.map_some]
+                congr 1
+                cases r0
+                simp only [Row.mk.injEq, true_and, and_true]
+                apply Array.ext_getElem?
+                intro col
+                rw [Array.getElem?_setIfInBounds]
+                split
+                · next ec => subst ec; rw [ite_eq_left (Array.getElem?_eq_some_iff.mp h2).1, h2]
+                · rfl
+              · rfl
+            cases kept with
+            | false =>
+              simp only [Bool.false_eq_true, ite_false]
+              exact ⟨rfl, rfl, rfl, rfl, rfl, hf, st, fs, hknown, h, hw, hsame ▸ hr⟩
+            | true =>
+              simp only [ite_true]
+              exact ⟨rfl, rfl, rfl, rfl, rfl, hf, st, fs, hknown, h.share (v := .ref p), hw, hsame ▸ hr.keep (keeps_share (v := .ref p))⟩
+          · simp only [hemp, Bool.false_eq_true, ite_false]
+            refine same_changeField hf hknown hw hr h hrow hc (fun w hw' => ?_) rfl (hx.append hy)
+            rcases Array.mem_append.mp hw' with hw' | hw'
+            · exact h.inside p c hc w hw'
+            · exact h.inside q d hd w hw'
+        | _ => exact .wrong
+      | removeL idx =>
+        refine (same_int hs hop).bind fun n _ e => ?_
+        subst e
+        cases old with
+        | list xs =>
+          obtain ⟨p, c, hrow, hc, _, hx⟩ := same_fieldList hr hold rfl
+          simp only [State.fieldList, hrow, hc, ok_bind, show c.items.size = xs.size from hx.1]
+          refine same_steps rfl fun _ => ?_
+          cases inside n xs.size with
+          | none => exact rfl
+          | some idx =>
+            exact same_changeField hf hknown hw hr h hrow hc (fun w hw' => h.inside p c hc w (mem_erase hw')) rfl hx.erase
+        | _ => exact .wrong
+      | setM key val =>
+        simp only [CellOp.ready, Bool.and_eq_true] at hop
+        refine (same_key hs hop.1).bind fun key _ e => (same_get hs hop.2).bind fun v x ⟨_, _, hv⟩ => ?_
+        subst e
+        cases old with
+        | map xs =>
+          obtain ⟨p, c, hrow, hc, hkeys, hx⟩ := same_fieldMap hr hold rfl
+          simp only [State.fieldMap, State.fieldList, hrow, hc, hkeys, ok_bind, find_key]
+          obtain ⟨c', hc', _⟩ := keeps_share (v := v) p c hc
+          cases hn : findKey xs key with
+          | none =>
+            refine same_changeField hf hknown hw (hr.keep keeps_share) h.share hrow hc' (fun w hw' => ?_)
+              (by simp [Value.parts]) ((hx.keep keeps_share).push (hv.keep keeps_share))
+            rcases Array.mem_push.mp hw' with hw' | hw'
+            · exact (h.inside p c hc w hw').keep keeps_share
+            · subst hw'; exact share_marks hv
+          | some idx =>
+            obtain ⟨_, h1, _⟩ := find_there hn
+            refine same_changeField hf hknown hw (hr.keep keeps_share) h.share hrow hc' (fun w hw' => ?_)
+              (by simp only [Value.parts, keys_set h1, Array.map_setIfInBounds]) ((hx.keep keeps_share).set (hv.keep keeps_share))
+            rcases mem_set hw' with hw' | hw'
+            · exact (h.inside p c hc w hw').keep keeps_share
+            · subst hw'; exact share_marks hv
+        | _ => exact .wrong
+      | removeM key =>
+        refine (same_key hs hop).bind fun key _ e => ?_
+        subst e
+        cases old with
+        | map xs =>
+          obtain ⟨p, c, hrow, hc, hkeys, hx⟩ := same_fieldMap hr hold rfl
+          simp only [State.fieldMap, State.fieldList, hrow, hc, hkeys, ok_bind, find_key,
+            show c.items.size = xs.size by simpa using hx.1]
+          refine same_steps rfl fun _ => ?_
+          cases hn : findKey xs key with
+          | none =>
+            obtain ⟨r0, h1, h2⟩ := Option.bind_eq_some_iff.mp hold
+            have hsame : (w.setField row k (.map xs) (.map xs)).rows = w.rows := by
+              apply Array.ext_getElem?
+              intro j
+              simp only [World.setField, Array.getElem?_modify]
+              split
+              · next ej =>
+                subst ej; rw [h1, Option.map_some]
+                congr 1
+                cases r0
+                simp only [Row.mk.injEq, true_and, and_true]
+                apply Array.ext_getElem?
+                intro col
+                rw [Array.getElem?_setIfInBounds]
+                split
+                · next ec => subst ec; rw [ite_eq_left (Array.getElem?_eq_some_iff.mp h2).1, h2]
+                · rfl
+              · rfl
+            cases kept with
+            | false =>
+              simp only [Bool.false_eq_true, ite_false]
+              exact ⟨rfl, rfl, rfl, rfl, rfl, hf, st, fs, hknown, h, hw, hsame ▸ hr⟩
+            | true =>
+              simp only [ite_true]
+              exact ⟨rfl, rfl, rfl, rfl, rfl, hf, st, fs, hknown, h.share (v := .ref p), hw, hsame ▸ hr.keep (keeps_share (v := .ref p))⟩
+          | some idx =>
+            exact same_changeField hf hknown hw hr h hrow hc (fun w hw' => h.inside p c hc w (mem_erase hw'))
+              (by simp only [Value.parts, map_erase]) hx.erase
+        | _ => exact .wrong
+
+/-- When `kept = true` (the engine records an undo note holding `old`), `changeField` always marks `old` shared and never
+mutates it in place, so the note continues to show the exact pre-change value. -/
+theorem changeField_note (hrow : o.rows[row]?.bind (·[k]?) = some old) (hsh : Shows o.cells old x)
+    (h : o.changeField row k true ys keys = .ok o') :
+    Keeps o.cells o'.cells ∧ Marked o'.cells old ∧ Shows o'.cells old x := by
+  unfold State.changeField at h
+  rw [hrow] at h
+  cases old with
+  | ref p =>
+    dsimp only at h
+    cases hc : o.cells[p]? with
+    | none => rw [hc] at h; cases h
+    | some c =>
+      rw [hc] at h
+      simp only [Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false, Except.ok.injEq] at h
+      subst h
+      have hk : Keeps o.cells ((c.items.foldl share (share o.cells (.ref p))).push ⟨.field row k, keys, ys⟩) := by
+        rw [← Array.foldl_toList]
+        exact keeps_share.trans (keeps_shares.trans keeps_push)
+      have hm : Marked ((c.items.foldl share (share o.cells (.ref p))).push ⟨.field row k, keys, ys⟩) (.ref p) := by
+        rw [← Array.foldl_toList]
+        exact (share_marks hsh).keep (keeps_shares.trans keeps_push)
+      exact ⟨hk, hm, hsh.keep hk⟩
+  | _ => cases h
+
+/-! Without each rule for in-place field mutation, someone sees a change that isn't theirs:
+1. If `GetF` doesn't mark a field-owned list shared, mutating the field in place changes what the register holds.
+2. If `changeField` mutates in place when `kept = true`, an undo note holding the old list sees the new item.
+3. If `changeField` ignores which field owns the list, mutating field 1 changes field 0. -/
+
+/-- A state with one record (row 0) whose two fields both start at list 0 (owned by field `(0, 0)`), and register 0 holds
+record 1, register 1 holds int 7. -/
+private def fieldState (cells : Cells) (rows : Array (Array Val)) : State :=
+  { func := { regs := #[0, 1] }, regs := #[.plain (.record 1), .plain (.int 7)], steps := 10, cells, rows }
+
+-- Rule 1: `GetF` marks shared, so a subsequent `mutField` copies instead of mutating what was read.
+private def readThenMut (markOnRead : Bool) : Option Nat :=
+  let s0 := fieldState #[{ owner := .field 0 0, items := #[] }] #[#[.ref 0]]
+  let s1 := if markOnRead then { s0 with cells := share s0.cells (.ref 0) } else s0
+  match s1.mutField 0 0 false (.push 1) with
+  | .ok s2 => s2.cells[0]?.map (·.items.size)
+  | .error _ => none
+
+#guard readThenMut false == some 1
+#guard readThenMut true == some 0
+
+-- Rule 2: `kept = true` forces a copy so the undo note (at cell 0) stays empty; `kept = false` mutates cell 0 in place.
+private def noteThenMut (kept : Bool) : Option Nat :=
+  let s0 := fieldState #[{ owner := .field 0 0, items := #[] }] #[#[.ref 0]]
+  match s0.mutField 0 0 kept (.push 1) with
+  | .ok s1 => s1.cells[0]?.map (·.items.size)
+  | .error _ => none
+
+#guard noteThenMut false == some 1
+#guard noteThenMut true == some 0
+
+-- Rule 3: a list owned by field `(0, 0)` is NOT mutated in place when changed through field `(0, 1)`.
+private def wrongFieldMut : Option Nat :=
+  let s0 := fieldState #[{ owner := .field 0 0, items := #[] }] #[#[.ref 0, .ref 0]]
+  match s0.mutField 0 1 false (.push 1) with
+  | .ok s1 => s1.cells[0]?.map (·.items.size)
+  | .error _ => none
+
+#guard wrongFieldMut == some 0
 
 end Drip.Share

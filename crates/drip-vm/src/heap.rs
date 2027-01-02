@@ -23,10 +23,12 @@ mod trusted;
 
 use crate::Arena;
 use crate::bytes::{byte_of, count_chars, find};
+use crate::load::Do;
 use crate::many::{LEAST, Scratch};
 use crate::place;
 use crate::space::{Block, Pool, Space, block_size};
 use crate::workers::Shared;
+use drip_code::border::Cell;
 use drip_code::fits;
 use drip_code::{Bug, Type};
 use std::alloc::Allocator;
@@ -54,8 +56,8 @@ pub enum Kind {
 
 pub const ROW: u8 = 1;
 // An event can make those that follow. They can't go into something that lasts as they are.
-const LIST: u8 = 2;
-const MAP: u8 = 3;
+pub const LIST: u8 = 2;
+pub const MAP: u8 = 3;
 const TEXT: u8 = 4;
 
 impl Kind {
@@ -85,16 +87,25 @@ pub fn func_parts(value: u64) -> Option<(usize, u64)> {
     Some((fits!(case, usize), value & u64::from(u32::MAX)))
 }
 
+/// Who owns a list or map. Only `Reg` (one register) or `Cell(cell)` (one state or record field,
+/// when nobody wants the old value back) may change it in place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Owner {
+    Reg,
+    Cell(Cell),
+    Shared,
+}
+
 pub struct List {
     pub items: Block<u64>,
     ty: u16,
     /// Of the items.
     kind: Kind,
-    /// `Kind::code` of the items. The interpreter looks at it and `shared` before each store, and both are one read.
+    /// `Kind::code` of the items. The interpreter looks at it and `owner` before each store.
     pub code: u8,
-    /// It may be in a second place, so it has to be copied before a change. Everything inside a list, map or record is
-    /// marked when it's put there, so taking it out or copying what is around it needs no mark.
-    pub shared: bool,
+    /// Who owns this list. Everything inside a list, map or record is marked `Shared` when it's
+    /// put there, so taking it out or copying what is around it needs no mark.
+    pub owner: Owner,
 }
 
 pub struct Map {
@@ -109,7 +120,7 @@ pub struct Map {
     key_kind: Kind,
     /// Of the values.
     kind: Kind,
-    pub shared: bool,
+    pub owner: Owner,
 }
 
 const GONE: u32 = u32::MAX;
@@ -884,10 +895,10 @@ impl Heap {
         texts.resize_with(marks.texts.first, || Vec::new_in(budget.lasts.clone()));
         let mut lists = Vec::with_capacity(marks.lists.first);
         lists.resize_with(marks.lists.first, || List::new(&budget));
-        lists[0].shared = true;
+        lists[0].owner = Owner::Shared;
         let mut maps = Vec::with_capacity(marks.maps.first);
         maps.resize_with(marks.maps.first, || Map::new(&budget));
-        maps[0].shared = true;
+        maps[0].owner = Owner::Shared;
         budget.plan_next();
         let mut heap = Self {
             bounded: false,
@@ -1235,7 +1246,7 @@ impl Heap {
         block.extend_from_slice(items);
         self.lists[to].items = block;
         self.set_type(to, ty);
-        self.lists[to].shared = shared;
+        self.lists[to].owner = if shared { Owner::Shared } else { Owner::Reg };
         Ok(to as u64)
     }
 
@@ -1265,7 +1276,7 @@ impl Heap {
         vblock.extend_from_slice(values);
         self.maps[to].keys = kblock;
         self.maps[to].values = vblock;
-        self.maps[to].shared = shared;
+        self.maps[to].owner = if shared { Owner::Shared } else { Owner::Reg };
         if len > FEW {
             if len >= GONE as usize - 1 {
                 return Err(Bug::Memory);
@@ -1314,8 +1325,27 @@ impl Heap {
     /// Marks a list or map that gets a second place. `code` is `Kind::code` of its type.
     #[inline]
     pub fn share(&mut self, code: u8, value: u64) {
-        if code != 0 {
+        if code == LIST || code == MAP {
             self.mark_shared(code, value);
+        }
+    }
+
+    /// Marks a list or map read from or overwritten in a record column.
+    #[inline]
+    pub fn share_field(&mut self, column: usize, value: u64) {
+        self.share(self.fields[column].code(), value);
+    }
+
+    /// Whether this list or map belongs exclusively to `cell` (never place 0).
+    #[inline]
+    pub fn is_owned_by(&self, is_map: bool, handle: u64, cell: Cell) -> bool {
+        if handle == 0 {
+            return false;
+        }
+        if is_map {
+            self.maps[place(handle)].owner == Owner::Cell(cell)
+        } else {
+            self.lists[place(handle)].owner == Owner::Cell(cell)
         }
     }
 
@@ -1327,12 +1357,12 @@ impl Heap {
         match code {
             LIST => {
                 if let Some(list) = self.lists.get_mut(at) {
-                    list.shared = true;
+                    list.owner = Owner::Shared;
                 }
             }
             MAP => {
                 if let Some(map) = self.maps.get_mut(at) {
-                    map.shared = true;
+                    map.owner = Owner::Shared;
                 }
             }
             _ => {}
@@ -1401,13 +1431,13 @@ impl Heap {
             }
             Kind::List => {
                 let to = self.list_like(from, false)?;
-                self.lists[to].shared = self.lists[from].shared;
+                self.lists[to].owner = self.lists[from].owner;
                 self.marks.lists.copied[at] = fits!(to, u32);
                 to
             }
             _ => {
                 let to = self.map_like(from, false)?;
-                self.maps[to].shared = self.maps[from].shared;
+                self.maps[to].owner = self.maps[from].owner;
                 self.marks.maps.copied[at] = fits!(to, u32);
                 to
             }
@@ -1763,7 +1793,7 @@ impl Heap {
             ty,
             kind,
             code: kind.code(),
-            shared: false,
+            owner: Owner::Reg,
         };
         if !event && kind.code() > ROW {
             self.marks.copies.push((Kind::List, to));
@@ -1803,7 +1833,7 @@ impl Heap {
     /// Gives back the list to use from now on.
     #[inline(never)]
     pub fn push(&mut self, mut list: u64, item: u64, ty: u16) -> Result<u64, Bug> {
-        if self.lists[place(list)].shared {
+        if self.lists[place(list)].owner != Owner::Reg {
             list = self.copy_list(list, Some(ty))?;
         }
         let lasts = !self.marks.lists.is_event(list);
@@ -1818,7 +1848,7 @@ impl Heap {
     pub fn room(&self, list: u64) -> Option<usize> {
         let list = &self.lists[place(list)];
         let free = list.code == 0 || list.code == ROW && self.phase != Phase::Mark;
-        (free && !list.shared).then(|| list.items.capacity() - list.items.len())
+        (free && list.owner == Owner::Reg).then(|| list.items.capacity() - list.items.len())
     }
 
     /// Gives back the list to use from now on.
@@ -1827,7 +1857,7 @@ impl Heap {
         if at >= self.lists[place(list)].items.len() {
             return Err(Bug::Range);
         }
-        if self.lists[place(list)].shared {
+        if self.lists[place(list)].owner != Owner::Reg {
             list = self.copy_list(list, None)?;
         }
         let lasts = !self.marks.lists.is_event(list);
@@ -1842,7 +1872,7 @@ impl Heap {
         if at > self.lists[place(list)].items.len() {
             return Err(Bug::Range);
         }
-        if self.lists[place(list)].shared {
+        if self.lists[place(list)].owner != Owner::Reg {
             list = self.copy_list(list, Some(ty))?;
         }
         let lasts = !self.marks.lists.is_event(list);
@@ -1867,7 +1897,7 @@ impl Heap {
         if more == 0 {
             return Ok(list);
         }
-        if self.lists[place(list)].shared {
+        if self.lists[place(list)].owner != Owner::Reg {
             list = self.copy_list(list, Some(ty))?;
         }
         let lasts = !self.marks.lists.is_event(list);
@@ -1918,7 +1948,7 @@ impl Heap {
         if at >= from.items.len() {
             return Err(Bug::Range);
         }
-        if from.shared {
+        if from.owner != Owner::Reg {
             list = self.copy_list(list, None)?;
         }
         self.lists[place(list)].items.remove(at);
@@ -1996,7 +2026,7 @@ impl Heap {
         new.ty = old.ty;
         new.key_kind = old.key_kind;
         new.kind = old.kind;
-        new.shared = false;
+        new.owner = Owner::Reg;
         if !event && old.key_kind.code().max(old.kind.code()) > ROW {
             self.marks.copies.push((Kind::Map, to));
         }
@@ -2026,7 +2056,7 @@ impl Heap {
     #[inline(never)]
     pub fn set_key(&mut self, mut map: u64, key: u64, value: u64, ty: u16) -> Result<u64, Bug> {
         let found = self.find(map, key);
-        if self.maps[place(map)].shared {
+        if self.maps[place(map)].owner != Owner::Reg {
             map = self.copy_map(map, Some(ty))?;
         }
         let lasts = !self.marks.maps.is_event(map);
@@ -2091,7 +2121,7 @@ impl Heap {
             return Ok(map);
         };
         let from = &self.maps[place(map)];
-        if from.shared {
+        if from.owner != Owner::Reg {
             map = self.copy_map(map, None)?;
         }
         let to = &mut self.maps[place(map)];
@@ -2106,6 +2136,226 @@ impl Heap {
             }
         }
         Ok(map)
+    }
+
+    // In-place changes of a list or map owned by a state or record field.
+
+    /// A lasting copy of `list` owned exclusively by `cell`.
+    #[inline(never)]
+    fn copy_list_for_cell(&mut self, list: u64, ty: Option<u16>, cell: Cell) -> Result<u64, Bug> {
+        self.count_copies(self.lists[place(list)].items.len())?;
+        let to = self.list_like(place(list), false);
+        let settled = self.settle();
+        let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
+        if let Some(ty) = ty {
+            self.set_type(to, ty);
+        }
+        self.lists[to].owner = Owner::Cell(cell);
+        Ok(to as u64)
+    }
+
+    /// A lasting copy of `map` owned exclusively by `cell`.
+    #[inline(never)]
+    fn copy_map_for_cell(&mut self, map: u64, ty: Option<u16>, cell: Cell) -> Result<u64, Bug> {
+        self.count_copies(self.maps[place(map)].keys.len())?;
+        let to = self.map_like(place(map), false);
+        let settled = self.settle();
+        let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
+        if let Some(ty) = ty {
+            self.set_map_type(to, ty);
+        }
+        self.maps[to].owner = Owner::Cell(cell);
+        Ok(to as u64)
+    }
+
+    /// Applies a list or map mutation to the value held in `cell`.
+    /// When `in_place` is true, `old` is owned exclusively by `cell` and nobody wants its previous
+    /// value back, so it is modified directly. Otherwise `old` is copied into a fresh lasting
+    /// value owned by `cell` and `old` is marked `Owner::Shared` on success.
+    /// Returns `(new_handle, mutated)`. On any error, `old` is untouched so memory retries stay exact.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn mutate_cell(
+        &mut self,
+        op: Do,
+        old: u64,
+        cell: Cell,
+        in_place: bool,
+        b: u64,
+        c: u64,
+        ty: u16,
+    ) -> Result<(u64, bool), Bug> {
+        match op {
+            Do::Push => {
+                let target = if in_place {
+                    old
+                } else {
+                    self.copy_list_for_cell(old, Some(ty), cell)?
+                };
+                let item = self.put_in(true, self.lists[place(target)].kind, b)?;
+                let to = &mut self.lists[place(target)];
+                self.budget.grow_block(&mut to.items, 1)?;
+                to.items.push(item);
+                if !in_place {
+                    self.mark_shared(LIST, old);
+                }
+                Ok((target, true))
+            }
+            Do::SetL => {
+                let at = usize::try_from(b).map_err(|_| Bug::Range)?;
+                if at >= self.lists[place(old)].items.len() {
+                    return Err(Bug::Range);
+                }
+                let target = if in_place {
+                    old
+                } else {
+                    self.copy_list_for_cell(old, None, cell)?
+                };
+                let item = self.put_in(true, self.lists[place(target)].kind, c)?;
+                self.lists[place(target)].items[at] = item;
+                if !in_place {
+                    self.mark_shared(LIST, old);
+                }
+                Ok((target, true))
+            }
+            Do::Insert => {
+                let at = usize::try_from(b).map_err(|_| Bug::Range)?;
+                if at > self.lists[place(old)].items.len() {
+                    return Err(Bug::Range);
+                }
+                let target = if in_place {
+                    old
+                } else {
+                    self.copy_list_for_cell(old, Some(ty), cell)?
+                };
+                let item = self.put_in(true, self.lists[place(target)].kind, c)?;
+                let to = &mut self.lists[place(target)];
+                self.budget.grow_block(&mut to.items, 1)?;
+                to.items.insert(at, item);
+                if let Some((Kind::List, of, left)) = &mut self.marks.rest
+                    && *of == place(target)
+                    && at < *left
+                {
+                    *left += 1;
+                }
+                if !in_place {
+                    self.mark_shared(LIST, old);
+                }
+                Ok((target, true))
+            }
+            Do::Append => {
+                let more = self.lists[place(b)].items.len();
+                if more == 0 {
+                    if !in_place {
+                        self.mark_shared(LIST, old);
+                    }
+                    return Ok((old, false));
+                }
+                let target = if in_place {
+                    old
+                } else {
+                    self.copy_list_for_cell(old, Some(ty), cell)?
+                };
+                let [to, from] = self
+                    .lists
+                    .get_disjoint_mut([place(target), place(b)])
+                    .expect("a cell-owned list cannot alias a register");
+                self.budget.grow_block(&mut to.items, more)?;
+                let (len, kind) = (to.items.len(), to.kind);
+                to.items.extend_from_slice(&from.items);
+                if kind.code() > ROW || kind.code() == ROW && self.is_marking() {
+                    for at in len..len + more {
+                        match self.store(kind, self.lists[place(target)].items[at]) {
+                            Ok(item) => self.lists[place(target)].items[at] = item,
+                            Err(bug) => {
+                                self.lists[place(target)].items.truncate(len);
+                                return Err(bug);
+                            }
+                        }
+                    }
+                }
+                if !in_place {
+                    self.mark_shared(LIST, old);
+                }
+                Ok((target, true))
+            }
+            Do::RemoveL => {
+                let at = usize::try_from(b).map_err(|_| Bug::Range)?;
+                if at >= self.lists[place(old)].items.len() {
+                    return Err(Bug::Range);
+                }
+                let target = if in_place {
+                    old
+                } else {
+                    self.copy_list_for_cell(old, None, cell)?
+                };
+                self.lists[place(target)].items.remove(at);
+                if !in_place {
+                    self.mark_shared(LIST, old);
+                }
+                Ok((target, true))
+            }
+            Do::SetM => {
+                let found = self.find(old, b);
+                let target = if in_place {
+                    old
+                } else {
+                    self.copy_map_for_cell(old, Some(ty), cell)?
+                };
+                let value = self.put_in(true, self.maps[place(target)].kind, c)?;
+                if let Some(at) = found {
+                    self.maps[place(target)].values[at] = value;
+                    if !in_place {
+                        self.mark_shared(MAP, old);
+                    }
+                    return Ok((target, true));
+                }
+                let key = self.put_in(true, self.maps[place(target)].key_kind, b)?;
+                let to = &mut self.maps[place(target)];
+                self.budget.grow_block(&mut to.keys, 1)?;
+                self.budget.grow_block(&mut to.values, 1)?;
+                self.index_room(target)?;
+                let to = &mut self.maps[place(target)];
+                to.keys.push(key);
+                to.values.push(value);
+                if !to.index.is_empty() {
+                    self.index_key(target, self.maps[place(target)].keys.len() - 1);
+                }
+                if !in_place {
+                    self.mark_shared(MAP, old);
+                }
+                Ok((target, true))
+            }
+            Do::RemoveM => {
+                let Some(at) = self.find(old, b) else {
+                    if !in_place {
+                        self.mark_shared(MAP, old);
+                    }
+                    return Ok((old, false));
+                };
+                let target = if in_place {
+                    old
+                } else {
+                    self.copy_map_for_cell(old, None, cell)?
+                };
+                let to = &mut self.maps[place(target)];
+                to.keys.remove(at);
+                to.values.remove(at);
+                let gone = fits!(at, u32) + 1;
+                for place in &mut to.index {
+                    if *place == gone {
+                        *place = GONE;
+                    } else if *place > gone && *place != GONE {
+                        *place -= 1;
+                    }
+                }
+                if !in_place {
+                    self.mark_shared(MAP, old);
+                }
+                Ok((target, true))
+            }
+            _ => unreachable!("not a cell mutation"),
+        }
     }
 
     // Cleanup
@@ -2568,7 +2818,7 @@ impl List {
             ty: 0,
             kind: Kind::Plain,
             code: 0,
-            shared: false,
+            owner: Owner::Reg,
         }
     }
 }
@@ -2583,7 +2833,7 @@ impl Map {
             ty: 0,
             key_kind: Kind::Plain,
             kind: Kind::Plain,
-            shared: false,
+            owner: Owner::Reg,
         }
     }
 }

@@ -87,6 +87,10 @@ impl Engine for Drawing<'_> {
         }
     }
 
+    fn noted(&self, cell: Cell) -> bool {
+        self.0.noted(cell)
+    }
+
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         self.0.current(parent, kind)
     }

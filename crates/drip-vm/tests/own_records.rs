@@ -11,6 +11,9 @@ struct Counts(usize);
 impl drip_code::views::Hears for Counts {}
 
 impl Engine for Counts {
+    fn noted(&self, _: Cell) -> bool {
+        false
+    }
     fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {
         self.0 += 1;
     }

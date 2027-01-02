@@ -492,6 +492,16 @@ impl Engine for Here<'_> {
         self.note(cell, old, did, more);
     }
 
+    #[inline(always)]
+    fn noted(&self, cell: Cell) -> bool {
+        match &self.task {
+            Some(task) => self
+                .notes
+                .is_noted(task.notes, task.number, task.part, cell),
+            None => true,
+        }
+    }
+
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         self.scopes.current(parent, kind).map(|s| s.number)
     }

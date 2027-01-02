@@ -10,6 +10,9 @@ struct Notes(Vec<(Cell, u64, Option<More>)>);
 impl drip_code::views::Hears for Notes {}
 
 impl Engine for Notes {
+    fn noted(&self, _: Cell) -> bool {
+        false
+    }
     fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
         self.0.push((cell, old, more));
     }

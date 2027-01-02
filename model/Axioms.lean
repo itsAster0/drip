@@ -25,8 +25,15 @@ import Drip
 #print axioms Drip.Share.step_same
 #print axioms Drip.Share.unseen
 #print axioms Drip.Share.one_owner
+#print axioms Drip.Share.mutField_same
+#print axioms Drip.Share.changeField_note
 #print axioms Drip.Share.together_inside
 #print axioms Drip.Share.others_same
+#print axioms Drip.Share.mutField_rel
+#print axioms Drip.Share.mutField_others
+#print axioms Drip.Share.getState_safe
+#print axioms Drip.Share.setState_safe
+#print axioms Drip.Share.changeState_safe
 #print axioms Drip.Share.turn
 #print axioms Drip.Share.pass_safe
 #print axioms Drip.Share.take_safe

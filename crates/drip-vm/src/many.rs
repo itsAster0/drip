@@ -175,8 +175,8 @@ fn read(step: &Step) -> Vec<u8> {
 
 fn part(step: &Step, at: usize, len: usize) -> Part {
     match step.op {
-        // Marks a list that gets a second place.
-        Do::Move if step.c != 0 => Part::Stop,
+        // Marks a list or map that gets a second place.
+        Do::Move | Do::GetF if step.c != 0 => Part::Stop,
         Do::Int | Do::IntK | Do::Num | Do::Bool | Do::Text | Do::Move | Do::Take | Do::Lend => {
             Part::Value
         }
