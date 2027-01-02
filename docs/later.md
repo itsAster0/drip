@@ -48,7 +48,7 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 - [ ] `downloads`: `If-Range` + `Last-Modified`, `Retry-After` delays, and a foreground-service fallback for aggressive OEM battery killers
 - [ ] `audio`: restarting playback from a media-button receiver after process death, artwork in `MediaMetadata`, and an optional ducking mode
 - [x] `background` and `notices`: Direct Boot (`LOCKED_BOOT_COMPLETED`) support and an OEM battery-exemption settings helper
-- [ ] `camera`: zoom, exposure and video recording
+- [x] `camera`: zoom, exposure and video recording
 - [ ] `http` and `sockets`: dedicated HTTP/2 transport plugin, WebSocket `permessage-deflate` and binary frames
 
 ### F. Platforms, editors and tooling
