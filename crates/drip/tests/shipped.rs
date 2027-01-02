@@ -147,3 +147,8 @@ fn sharing_sends_text_and_files() {
 fn a_widget_shows_its_scenes() {
     passes("widgets", &["app.drip"], &["widgets"], 4);
 }
+
+#[test]
+fn a_picture_becomes_a_pdf_document() {
+    passes("pdf", &["app.drip"], &["pdf"], 3);
+}

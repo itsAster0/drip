@@ -29,6 +29,7 @@ Drip comes with a set of plugins for common needs (web requests, JSON, tables, b
 | `notices` | Notifications with channels, buttons and lock-screen privacy |
 | `os` | Android itself from Drip, as far as the app allows it |
 | `outbox` | Reliable calls queued in saved state and sent by a job |
+| [`pdf`](pdf.md) | Write multi-page PDF documents from pictures |
 | `pick` | Choose photos or a file with the system picker |
 | `pictures` | Cached remote images over HTTPS (uses http_android) |
 | `place` | Coarse phone location and town name |

@@ -54,7 +54,7 @@ if [ "$kind" != release ]; then
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
   cp samples/phone/notes.drip out/apps
-  cp -r plugins/html.drip plugins/pictures.drip plugins/share.drip plugins/share_android plugins/lines.drip \
+  cp -r plugins/html.drip plugins/pictures.drip plugins/pdf.drip plugins/pdf_android plugins/share.drip plugins/share_android plugins/lines.drip \
     plugins/background.drip plugins/background_android plugins/outbox.drip \
     plugins/notices.drip plugins/notices_android \
     plugins/widgets.drip plugins/widgets_android \

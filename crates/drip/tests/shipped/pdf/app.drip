@@ -1,0 +1,63 @@
+// Pictures as a PDF document, for tests of `plugins/pdf.drip`.
+
+use pdf
+
+view Card(it: text) {
+  box(width: 120, height: 60, fill: #2040D0, pad: 8) {
+    text(it, ink: #FFFFFF)
+  }
+}
+
+fn main() { }
+
+test "pictures make a PDF" {
+  let one = still(Card("One"), width: 120, height: 60) else { return check(false) }
+  let two = still(Card("Two"), width: 120, height: 60) else { return check(false) }
+  let doc = Pdf.from_images([one.image, two.image], name: "notes.pdf") else { return check(false) }
+  check(doc.name == "notes.pdf")
+  check(doc.mime == "application/pdf")
+  check(doc.size > 0)
+  let a4 = Pdf.from_images([one.image], name: "page.pdf", page_size: pdf.A4) else { return check(false) }
+  check(a4.name == "page.pdf")
+  check(pdf.A4.width == 595 && pdf.A4.height == 842)
+  check(pdf.Letter.width == 612 && pdf.Letter.height == 792)
+  let custom = Pdf.from_images([one.image], page_size: pdf.PageSize { width: 300, height: 200 }) else {
+    return check(false)
+  }
+  check(custom.name == "document.pdf" && custom.size > 0)
+}
+
+test "empty pages and bad names are refused" {
+  let one = still(Card("One"), width: 120, height: 60) else { return check(false) }
+  Pdf.from_images([], name: "empty.pdf") else why {
+    check(why.message == "There are no pages")
+    Pdf.from_images([one.image], name: "../bad.pdf") else bad {
+      check(bad.message == "The file name isn't valid")
+      Pdf.from_images([one.image], name: "a/b.pdf") else slash {
+        check(slash.message == "The file name isn't valid")
+        return
+      }
+      return check(false)
+    }
+    return
+  }
+  check(false)
+}
+
+test "page count and page size limits are checked" {
+  let one = still(Card("One"), width: 120, height: 60) else { return check(false) }
+  let two = still(Card("Two"), width: 120, height: 60) else { return check(false) }
+  Pdf.from_images([one.image, two.image], name: "many.pdf", limits: pdf.Limits { max_pages: 1 }) else why {
+    check(why.message == "At most 1 pages")
+    Pdf.from_images([one.image], page_size: pdf.PageSize { width: 5000, height: 100 }) else too {
+      check(too.message == "The page size is too large")
+      Pdf.from_images([one.image], page_size: pdf.PageSize { width: 0, height: 100 }) else empty {
+        check(empty.message == "The page size must be positive")
+        return
+      }
+      return check(false)
+    }
+    return
+  }
+  check(false)
+}
