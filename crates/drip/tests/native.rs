@@ -383,7 +383,7 @@ fn with_door(test: &str, main: &str) -> App {
             ),
             (
                 "plugins/door/native/BellAnswer.kt",
-                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell\n",
+                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell {\n  override fun ring(times: Long) {}\n}\n",
             ),
             (
                 "plugins/bulb/bulb.drip",
@@ -391,7 +391,7 @@ fn with_door(test: &str, main: &str) -> App {
             ),
             (
                 "plugins/bulb/native/LampAnswer.kt",
-                "package plugin.bulb\nclass LampAnswer(app: App) : plugin.lamp.Lamp\n",
+                "package plugin.bulb\nclass LampAnswer(app: App) : plugin.lamp.Lamp {\n  override fun light() {}\n}\n",
             ),
         ],
     );
@@ -932,7 +932,7 @@ fn outside_plugin_gets_listening_hook_in_kotlin_and_rust() {
             ("plugins/door/door.drip", "use bell\nanswer Bell\n"),
             (
                 "plugins/door/native/BellAnswer.kt",
-                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell\n",
+                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell {\n  override fun ring(times: Long) {}\n}\n",
             ),
         ],
     );
@@ -959,7 +959,7 @@ fn outside_plugin_gets_listening_hook_in_kotlin_and_rust() {
             ("plugins/door/door.drip", DOOR),
             (
                 "plugins/door/native/BellAnswer.kt",
-                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell\n",
+                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell {\n  override fun ring(times: Long) {}\n}\n",
             ),
         ],
     );
@@ -1184,6 +1184,129 @@ fn a_plugin_has_files_for_each_word() {
     let said = app.mistakes();
     assert!(
         said.contains("`main.Small` needs a `title` that is written out"),
+        "{said}"
+    );
+}
+
+/// `drip check` compares the Kotlin class of an answer with the interface that `drip native` writes.
+#[test]
+fn kotlin_answer_must_match_its_effect() {
+    let bell = "pub type Part { name: text }\n\
+                pub effect Bell {\n  \
+                  ring(times: int)\n  \
+                  call(name: text) -> text\n  \
+                  put(parts: [Part], labels: [text: text]) -> nil!\n  \
+                  on rang: text\n\
+                }\n";
+    let main = "use bell\n\nscreen Home() { button(\"Ring\") { Bell.ring(2) } }\n\nfn main() { open(Home()) }\n";
+    let valid = "package plugin.door\n\n\
+        import drip.plugin.Call\n\
+        import drip.plugin.Tries\n\
+        import plugin.bell.Bell\n\
+        import plugin.bell.Part\n\n\
+        abstract class BaseBell(app: App) : Bell {\n\
+            // A comment with } and override fun wrong( must not confuse the check.\n\
+            @Suppress(\"UNUSED_PARAMETER\")\n\
+            override fun ring(times: Long = 0): Unit {\n\
+                val text = \"} override fun nope(\"\n\
+            }\n\
+        }\n\n\
+        @Suppress(\"UNUSED_PARAMETER\")\n\
+        class BellAnswer(private val app: App) : BaseBell(app) {\n\
+            override fun call_(call: Call<String>, name: String) = call.done(name)\n\n\
+            override fun put(\n\
+                call: Tries<Unit>,\n\
+                parts: List<Part>,\n\
+                labels: Map<String, String>,\n\
+            ) {\n\
+                call.done(Unit)\n\
+            }\n\
+        }\n";
+    let app = App::new(
+        "bindings",
+        &[
+            ("app.drip", "answer Bell with door\n"),
+            ("main.drip", main),
+            ("plugins/bell.drip", bell),
+            ("plugins/door/door.drip", "use bell\nanswer Bell\n"),
+            ("plugins/door/native/BellAnswer.kt", valid),
+        ],
+    );
+    let check = || {
+        let out = drip(&app.0, &["check", "main.drip"]);
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        (out.status.success(), said)
+    };
+    let (good, said) = check();
+    assert!(good && said.contains("no mistakes"), "{said}");
+
+    // `call` is `call_` in Kotlin, and the check names it.
+    app.write(
+        "plugins/door/native/BellAnswer.kt",
+        &valid.replace("override fun call_(", "override fun call("),
+    );
+    let (good, said) = check();
+    assert!(
+        !good
+            && said.contains("Kotlin renames `call` to `call_`")
+            && said.contains("`override fun call_(call: Call<String>, name: String)`"),
+        "{said}"
+    );
+
+    // A missing override.
+    let missing = valid
+        .replace(
+            "override fun call_(call: Call<String>, name: String) = call.done(name)\n",
+            "",
+        )
+        .replace("override fun put(", "override fun put_renamed(");
+    app.write("plugins/door/native/BellAnswer.kt", &missing);
+    let (good, said) = check();
+    assert!(
+        !good
+            && said.contains("doesn't override `override fun call_(call: Call<String>, name: String)` for `Bell.call`")
+            && said.contains("override fun put(call: Tries<Unit>, parts: List<Part>, labels: Map<String, String>)"),
+        "{said}"
+    );
+
+    // `override` is missing from a method that has the right signature.
+    app.write(
+        "plugins/door/native/BellAnswer.kt",
+        &valid.replace("override fun call_(", "fun call_("),
+    );
+    let (good, said) = check();
+    assert!(
+        !good
+            && said.contains("but it needs `override`")
+            && said.contains("override fun call_(call: Call<String>, name: String)"),
+        "{said}"
+    );
+
+    // A new input in Drip without the same parameter in Kotlin.
+    app.write("plugins/door/native/BellAnswer.kt", valid);
+    app.write(
+        "plugins/bell.drip",
+        &bell.replace("ring(times: int)", "ring(times: int, again: bool = false)"),
+    );
+    let (good, said) = check();
+    assert!(
+        !good
+            && said.contains("wrong number of parameters")
+            && said.contains("override fun ring(times: Long, again: Boolean)"),
+        "{said}"
+    );
+    app.write("plugins/bell.drip", bell);
+
+    // The same number of parameters, but another type.
+    app.write(
+        "plugins/door/native/BellAnswer.kt",
+        &valid.replace("call: Call<String>", "call: Call<Long>"),
+    );
+    let (good, said) = check();
+    assert!(
+        !good
+            && said.contains("different parameter types")
+            && said.contains("override fun call_(call: Call<String>, name: String)"),
         "{said}"
     );
 }

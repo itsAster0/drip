@@ -103,7 +103,11 @@ class HttpAnswer(private val app: App) : Http {
 | An `enum` | A `sealed interface`, with an object or a class for each case | An `enum` |
 | A `type` without fields, which is a handle | A class with its `number` | A `struct` with its `number` |
 
-- A name that means something else in the other language gets `_`: an input `for` is `for_`, and a function `use` is `use_`.
+- A name that means something else in the other language gets `_`: an input `for` is `for_`, and a function `use` is `use_`. The names of the
+  interface get one too, such as `call` becoming `call_`.
+- **`drip check` compares the class with the generated interface.** Every function of the effect needs an `override fun` with the Kotlin name
+  (so `call` is `override fun call_(..)`) and the same parameters. A missing override, or one with another number or type of parameters, stops
+  `drip check` and names the function it expects. A plugin checked alone still needs no Kotlin.
 - `private` is only a rule for scripts: the plugin gets the value, and must not log it.
 - **`drip check` refuses what native code can't get**: functions, views, scopes, a `type` with `<T>`, what the language keeps open, such as a
   `Theme`, and an `enum` that can be an error. Its messages take room in the value, and the list of a release doesn't have them. So an
