@@ -218,23 +218,28 @@ impl Dashboard {
             };
             return self.log_in(request, &form);
         }
-        let here = match self.here(request) {
-            Ok(here) => here,
+        let (here, actor) = match self.session(request) {
+            Ok(Some((here, actor))) => (here, actor),
+            Ok(None) => {
+                let app = path.first().filter(|it| is_app(it));
+                let link = matches!(
+                    request.header("Sec-Fetch-Site"),
+                    Some("cross-site" | "same-site")
+                );
+                return login_page(app.copied().unwrap_or(""), link, None);
+            }
             Err(why) => return self.storage_error(None, None, why),
         };
-        let Some(here) = here else {
-            let app = path.first().filter(|it| is_app(it));
-            let link = matches!(
-                request.header("Sec-Fetch-Site"),
-                Some("cross-site" | "same-site")
-            );
-            return login_page(app.copied().unwrap_or(""), link, None);
-        };
         let app = app_of(&path);
-        let actor = match self.session_actor(&here.secret) {
-            Ok(Some(actor)) => actor,
-            Ok(None) => return login_page(app.unwrap_or(""), false, None),
-            Err(why) => return self.storage_error(Some(&here), app, why),
+        let core = &*self.core;
+        let apps: Vec<&str> = actor.apps.iter().map(String::as_str).collect();
+        let channels: Vec<&str> = actor.channels.iter().map(String::as_str).collect();
+        let context = match core.context(&actor.name, &apps, &channels, &actor.actions) {
+            Ok(context) => context,
+            Err(why) => {
+                let (status, why) = trouble_pair(why);
+                return self.error_page(Some(&here), app, status, &why);
+            }
         };
         if !gets {
             if request.body.len() > MAX_FORM {
@@ -266,9 +271,9 @@ impl Dashboard {
                     let gone = cookie_for("", 0);
                     return go("/ext/dashboard", Some(&gone));
                 }
-                [app, "ask"] => return self.before(&here, &actor, app, &form),
-                [app, "do"] => return self.change(&here, &actor, app, &form),
-                [app, "rule"] => return self.rule_change(&here, &actor, app, &form),
+                [app, "ask"] => return self.before(&here, &context, app, &form),
+                [app, "do"] => return self.change(&here, &context, app, &form),
+                [app, "rule"] => return self.rule_change(&here, &context, app, &form),
                 _ => {
                     return self.error_page(
                         Some(&here),
@@ -283,7 +288,7 @@ impl Dashboard {
             text.parse::<u64>()
                 .map_err(|_| Trouble::Missing("There is nothing here".into()))
         };
-        let result = self.page(&here, &actor, &path, up_to);
+        let result = self.page(&here, &context, &path, up_to);
         match result {
             Ok(body) => page(200, body),
             Err((status, why)) => self.error_page(Some(&here), app, status, &why),
@@ -293,35 +298,29 @@ impl Dashboard {
     fn page(
         &self,
         here: &Here,
-        actor: &Actor,
+        context: &Context<'_>,
         path: &[&str],
         up_to: impl Fn(&str) -> Result<u64, Trouble>,
     ) -> Result<String, (u16, String)> {
         if path.first().is_some_and(|first| !is_app(first)) {
             return Err((404, "There is nothing here".into()));
         }
-        let core = &*self.core;
-        let apps: Vec<&str> = actor.apps.iter().map(String::as_str).collect();
-        let channels: Vec<&str> = actor.channels.iter().map(String::as_str).collect();
-        let context = core
-            .context(&actor.name, &apps, &channels, &actor.actions)
-            .map_err(trouble_pair)?;
         match path {
-            [] => pages::apps(self, here, &context),
-            [app] => pages::app(self, here, &context, app),
-            [app, "releases"] => pages::releases(self, here, &context, app, u64::MAX),
+            [] => pages::apps(self, here, context),
+            [app] => pages::app(self, here, context, app),
+            [app, "releases"] => pages::releases(self, here, context, app, u64::MAX),
             [app, "releases", last] => pages::releases(
                 self,
                 here,
-                &context,
+                context,
                 app,
                 up_to(last).map_err(trouble_pair)?,
             ),
-            [app, "changes"] => pages::changes(self, here, &context, app, u64::MAX),
+            [app, "changes"] => pages::changes(self, here, context, app, u64::MAX),
             [app, "changes", last] => pages::changes(
                 self,
                 here,
-                &context,
+                context,
                 app,
                 up_to(last).map_err(trouble_pair)?,
             ),
@@ -329,13 +328,13 @@ impl Dashboard {
                 if !self.setup.marked("counts") {
                     return Err((404, "There is nothing here".into()));
                 }
-                pages::counts(self, here, &context, app)
+                pages::counts(self, here, context, app)
             }
             [app, "switches"] => {
                 if !self.setup.marked("switches") {
                     return Err((404, "There is nothing here".into()));
                 }
-                pages::switches(self, here, &context, app, 0)
+                pages::switches(self, here, context, app, 0)
             }
             [app, "switches", skip] => {
                 if !self.setup.marked("switches") {
@@ -344,31 +343,20 @@ impl Dashboard {
                 let skip = skip
                     .parse()
                     .map_err(|_| (404, "There is nothing here".into()))?;
-                pages::switches(self, here, &context, app, skip)
+                pages::switches(self, here, context, app, skip)
             }
             _ => Err((404, "There is nothing here".into())),
         }
     }
 
-    fn here(&self, request: &Request) -> Result<Option<Here>, io::Error> {
+    fn session(&self, request: &Request) -> Result<Option<(Here, Actor)>, io::Error> {
         let Some(secret) = cookie_value(request) else {
             return Ok(None);
         };
-        let Some(_) = self.session_actor(&secret)? else {
-            return Ok(None);
-        };
-        Ok(Some(Here {
-            name: self.session_name(&secret)?.unwrap_or_default(),
-            secret,
-        }))
-    }
-
-    fn session_actor(&self, secret: &str) -> Result<Option<Actor>, io::Error> {
-        if Name::read(secret).is_none() {
+        if Name::read(&secret).is_none() {
             return Ok(None);
         }
-        let path = session_path(secret);
-        let Some(bytes) = self.own.read(&path, 512)? else {
+        let Some(bytes) = self.own.read(&session_path(&secret), 512)? else {
             return Ok(None);
         };
         let Some((name, hash, until)) = read_session(&bytes) else {
@@ -377,18 +365,10 @@ impl Dashboard {
         if self.core.now() >= until {
             return Ok(None);
         }
-        Ok(self.logins.actor_by_hash(&name, &hash))
-    }
-
-    fn session_name(&self, secret: &str) -> Result<Option<String>, io::Error> {
-        if Name::read(secret).is_none() {
-            return Ok(None);
-        }
-        let path = session_path(secret);
-        let Some(bytes) = self.own.read(&path, 512)? else {
+        let Some(actor) = self.logins.actor_by_hash(&name, &hash) else {
             return Ok(None);
         };
-        Ok(read_session(&bytes).map(|it| it.0))
+        Ok(Some((Here { name, secret }, actor)))
     }
 
     fn end_session(&self, secret: &str) -> io::Result<()> {
@@ -525,22 +505,34 @@ impl Dashboard {
         page(status, text)
     }
 
-    pub(crate) fn before(&self, here: &Here, actor: &Actor, app: &str, form: &Form) -> Response {
-        pages::before(self, here, actor, app, form)
+    pub(crate) fn before(
+        &self,
+        here: &Here,
+        context: &Context<'_>,
+        app: &str,
+        form: &Form,
+    ) -> Response {
+        pages::before(self, here, context, app, form)
     }
 
-    pub(crate) fn change(&self, here: &Here, actor: &Actor, app: &str, form: &Form) -> Response {
-        pages::change(self, here, actor, app, form)
+    pub(crate) fn change(
+        &self,
+        here: &Here,
+        context: &Context<'_>,
+        app: &str,
+        form: &Form,
+    ) -> Response {
+        pages::change(self, here, context, app, form)
     }
 
     pub(crate) fn rule_change(
         &self,
         here: &Here,
-        actor: &Actor,
+        context: &Context<'_>,
         app: &str,
         form: &Form,
     ) -> Response {
-        pages::rule_change(self, here, actor, app, form)
+        pages::rule_change(self, here, context, app, form)
     }
 
     pub(crate) fn has_changes(&self) -> bool {

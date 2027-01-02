@@ -2006,11 +2006,11 @@ fn channel_release(channel: &Channel) -> u64 {
 pub(super) fn before(
     dash: &Dashboard,
     here: &Here,
-    actor: &Actor,
+    context: &Context<'_>,
     app: &str,
     form: &Form,
 ) -> Response {
-    match before_inner(dash, here, actor, app, form) {
+    match before_inner(dash, here, context, app, form) {
         Ok(response) => response,
         Err((status, why)) => dash.error_page(Some(here), Some(app), status, &why),
     }
@@ -2019,7 +2019,7 @@ pub(super) fn before(
 fn before_inner(
     dash: &Dashboard,
     here: &Here,
-    actor: &Actor,
+    context: &Context<'_>,
     app: &str,
     form: &Form,
 ) -> Result<Response, (u16, String)> {
@@ -2027,13 +2027,7 @@ fn before_inner(
         400,
         "This isn't a request that this server reads".to_string(),
     ))?;
-    let core = &*dash.core;
-    let apps: Vec<&str> = actor.apps.iter().map(String::as_str).collect();
-    let channels: Vec<&str> = actor.channels.iter().map(String::as_str).collect();
-    let context = core
-        .context(&actor.name, &apps, &channels, &actor.actions)
-        .map_err(trouble_pair)?;
-    let (current, now, state) = state_of(&context, app)?;
+    let (current, now, state) = state_of(context, app)?;
     if current != seen {
         return Err((409, "The app has changed. Look again".into()));
     }
@@ -2139,11 +2133,11 @@ fn before_inner(
 pub(super) fn change(
     dash: &Dashboard,
     here: &Here,
-    actor: &Actor,
+    context: &Context<'_>,
     app: &str,
     form: &Form,
 ) -> Response {
-    match change_inner(dash, here, actor, app, form) {
+    match change_inner(dash, here, context, app, form) {
         Ok(response) => response,
         Err((status, why)) => dash.error_page(Some(here), Some(app), status, &why),
     }
@@ -2152,7 +2146,7 @@ pub(super) fn change(
 fn change_inner(
     dash: &Dashboard,
     here: &Here,
-    actor: &Actor,
+    context: &Context<'_>,
     app: &str,
     form: &Form,
 ) -> Result<Response, (u16, String)> {
@@ -2160,25 +2154,11 @@ fn change_inner(
         400,
         "This isn't a request that this server reads".to_string(),
     ))?;
-    let core = &*dash.core;
-    let apps: Vec<&str> = actor.apps.iter().map(String::as_str).collect();
-    let channels: Vec<&str> = actor.channels.iter().map(String::as_str).collect();
-    let context = core
-        .context(&actor.name, &apps, &channels, &actor.actions)
-        .map_err(trouble_pair)?;
-    let (_, _, state) = state_of(&context, app)?;
+    let (_, _, state) = state_of(context, app)?;
     let wanted = wanted(dash, &context, app, &state, form)?;
     if let Some((name, switch_seen, action)) = switch_action(&wanted) {
         return change_switch(
-            dash,
-            here,
-            actor,
-            app,
-            seen,
-            &context,
-            &name,
-            switch_seen,
-            &action,
+            dash, here, context, app, seen, &name, switch_seen, &action,
         );
     }
     if let Wanted::Rule {
@@ -2216,7 +2196,7 @@ fn change_inner(
         let current = latest.as_ref().map_or(0, |it| it.seen);
         if current != *rule_seen {
             let same = latest.as_ref().is_some_and(|value| {
-                value.who == actor.name && value.reason == *reason && value.text == value_text
+                value.who == context.actor() && value.reason == *reason && value.text == value_text
             });
             if same {
                 return Ok(done_page(
@@ -2232,7 +2212,7 @@ fn change_inner(
             app,
             channel,
             *rule_seen,
-            &actor.name,
+            context.actor(),
             reason,
             *guard,
             *take_back,
@@ -2281,7 +2261,7 @@ fn change_inner(
                 .and_then(|page| page.items.into_iter().next())
                 .filter(|entry| {
                     entry.number == seen + 1
-                        && entry.by == actor.name
+                        && entry.by == context.actor()
                         && entry.reason == reason
                         && entry.channel.as_deref() == Some(channel.as_str())
                         && expected_kind(&wanted) == Some(entry.kind)
@@ -2397,14 +2377,12 @@ fn done_line(wanted: &Wanted, before: &State) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn change_switch(
     dash: &Dashboard,
     here: &Here,
-    actor: &Actor,
+    context: &Context<'_>,
     app: &str,
     seen: u64,
-    context: &Context<'_>,
     name: &str,
     switch_seen: u64,
     action: &crate::switches::Action,
@@ -2446,7 +2424,7 @@ fn change_switch(
             name,
             switch_seen,
             action.clone(),
-            &actor.name,
+            context.actor(),
             reason,
             now,
         ) {
@@ -2465,7 +2443,7 @@ fn change_switch(
         return Err((409, "The switches have changed. Look again".into()));
     };
     if latest.seen == switch_seen + 1
-        && latest.who == actor.name
+        && latest.who == context.actor()
         && latest.reason == reason
         && switch_change_matches(&log, switch_seen, name, action, &declarations, &latest)
     {
@@ -2544,11 +2522,11 @@ fn done_page(here: &Here, app: &str, what: &str) -> Response {
 pub(super) fn rule_change(
     dash: &Dashboard,
     here: &Here,
-    actor: &Actor,
+    context: &Context<'_>,
     app: &str,
     form: &Form,
 ) -> Response {
-    match before_inner(dash, here, actor, app, form) {
+    match before_inner(dash, here, context, app, form) {
         Ok(response) => response,
         Err((status, why)) => dash.error_page(Some(here), Some(app), status, &why),
     }
