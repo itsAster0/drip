@@ -1005,6 +1005,60 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(S_BLUE.toInt(), after.getPixel(300, 550), "bar renders normally after flight finishes")
     },
 
+    "shared: spring flight lands crisply without a long sub-pixel tail" to {
+        // Motion 1: spring(300, damping: 0.9) -> wire damping = 2 * 0.9 * sqrt(300) = 31.1769
+        // Motion 2: spring(300, damping: 0.8) -> wire damping = 2 * 0.8 * sqrt(300) = 27.7128
+        show {
+            motions(2).spring(300f, 31.1769f).spring(300f, 27.7128f)
+            sBox(0, 1, 0, 0, 0, 1000, 1800, sFilled(S_WHITE))
+            sBox(1, 10, 0, 100, 100, 300, 200, sFilled(S_RED))
+        }
+
+        // 1. 300px move with spring(300, 0.9): old tight epsilons lingered ~484ms; crisp landing settles ~348ms.
+        var lastTop = -1f
+        val watcher = android.view.ViewTreeObserver.OnPreDrawListener {
+            flightOf(11)?.let { lastTop = it.curTop }
+            true
+        }
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watcher) }
+        val start1 = SystemClock.uptimeMillis()
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 11, 0, 100, 400, 300, 200, sFilled(S_BLUE))
+                    .share(11, 10, 1, 0)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("first spring flight active") { flightOf(11) != null }
+        until("first spring flight settled") { flightOf(11) == null }
+        val elapsed1 = SystemClock.uptimeMillis() - start1
+        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watcher) }
+        check(elapsed1 in 200L..440L) { "spring(300, 0.9) flight should land crisply without ~0.2s tail, took ${elapsed1}ms" }
+        check(abs(lastTop - 400f) <= 6f) { "no visible jump at handoff: lastTop=$lastTop goal=400" }
+        settle()
+        same(S_BLUE.toInt(), rawPixels().getPixel(250, 500), "destination rendered cleanly after handoff")
+
+        // 2. 100px move with default spring(300, 0.8): old mix=0.001 held flight until ~518ms; crisp landing settles ~367ms.
+        val start2 = SystemClock.uptimeMillis()
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 12, 0, 100, 500, 300, 200, sFilled(S_RED))
+                    .share(12, 11, 2, 0)
+                    .drop(11)
+                    .take(),
+            )
+        }
+        until("second spring flight active") { flightOf(12) != null }
+        until("second spring flight settled") { flightOf(12) == null }
+        val elapsed2 = SystemClock.uptimeMillis() - start2
+        check(elapsed2 in 200L..450L) { "spring(300, 0.8) flight should not linger past visual landing, took ${elapsed2}ms" }
+        settle()
+        same(S_RED.toInt(), rawPixels().getPixel(250, 600), "second destination rendered cleanly after handoff")
+    },
+
     "week: day to week, rapid reversals, next class, row open and tap in week" to {
         shows("Operating Systems")
         shows("Data Structures")

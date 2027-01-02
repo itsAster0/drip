@@ -378,8 +378,18 @@ internal class MotionRun(
     private val to: FloatArray,
     private val speed: FloatArray,
     private val eps: FloatArray,
+    private val velScale: Float = 1f,
     private val apply: (now: FloatArray, done: Boolean) -> Unit,
 ) : Mover {
+    constructor(
+        movers: Movers,
+        motion: Motion,
+        from: FloatArray,
+        to: FloatArray,
+        speed: FloatArray,
+        eps: FloatArray,
+        apply: (now: FloatArray, done: Boolean) -> Unit,
+    ) : this(movers, motion, from, to, speed, eps, 1f, apply)
     val now = from.copyOf()
     val vel = speed.copyOf()
     private val x0 = FloatArray(from.size) { from[it] - to[it] }
@@ -414,7 +424,7 @@ internal class MotionRun(
 
     private fun atRest(): Boolean = when (motion) {
         is Motion.Timed -> motion.time <= 0L || from.indices.all { from[it] == to[it] }
-        is Motion.Spring -> from.indices.all { abs(x0[it]) < eps[it] && abs(speed[it]) < eps[it] * motion.pull }
+        is Motion.Spring -> from.indices.all { abs(x0[it]) < eps[it] && abs(speed[it]) < eps[it] * motion.pull * velScale }
     }
 
     private fun evaluate(elapsedMs: Long): Boolean = when (motion) {
@@ -442,7 +452,7 @@ internal class MotionRun(
                 val dv = ap * x0[i] + bp * speed[i]
                 now[i] = to[i] + dx
                 vel[i] = dv
-                if (abs(dx) >= eps[i] || abs(dv) >= eps[i] * motion.pull) settled = false
+                if (abs(dx) >= eps[i] || abs(dv) >= eps[i] * motion.pull * velScale) settled = false
             }
             t >= MAX_SECONDS || settled
         }

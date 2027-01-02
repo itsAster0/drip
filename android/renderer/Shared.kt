@@ -311,7 +311,7 @@ internal class SharedFlight(
         goal[MIX] = 1f
         speed[MIX] = 0f
         start.copyInto(raw)
-        val run = MotionRun(screen.movers, motion, start, goal, speed, FLIGHT_EPS, ::apply)
+        val run = MotionRun(screen.movers, motion, start, goal, speed, FLIGHT_EPS, FLIGHT_VEL_SCALE, ::apply)
         moving = run
         run.start()
     }
@@ -611,12 +611,20 @@ internal class SharedFlight(
 
     companion object {
         const val MIX = 4 + Look.COUNT
+        private const val FLIGHT_VEL_SCALE = 1.5f
 
+        /**
+         * Flights draw in the window overlay until settled, so hand back to the normal parent as soon as bounds are
+         * within 1 px, opacity/crossfade within ~1.5-2%, and velocity is near rest, avoiding a long sub-pixel tail.
+         */
         private val FLIGHT_EPS = FloatArray(MIX + 1) {
-            when {
-                it < 4 -> 0.5f
-                it < MIX -> BoxPart.LOOK_EPS[it - 4]
-                else -> 0.001f
+            when (it) {
+                0, 1, 2, 3 -> 1.0f
+                4 + Look.ANGLE, 4 + Look.TURN -> 0.25f
+                4 + Look.OPACITY -> 0.015f
+                4 + Look.SCALE -> 0.005f
+                MIX -> 0.02f
+                else -> 1.0f
             }
         }
     }
