@@ -85,6 +85,7 @@ internal class Screen(
         pendingStrokes -= strokes
     }
     val flights = ArrayList<SharedFlight>()
+    val aboveFlights = ArrayList<BoxPart>(0)
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
     val keyboardMoves = KeyboardMoves(this)
@@ -371,6 +372,7 @@ internal class Screen(
             }
             TIP -> (view as BoxPart).tip = change.value as String
             CARRIES -> (view as BoxPart).carries = change.value as String
+            ABOVE_FLIGHTS -> (view as BoxPart).aboveFlights = change.flag
             SHARE -> {
                 val to = view as BoxPart
                 val from = change.other!!.view as BoxPart
@@ -781,7 +783,8 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     /** Lets a screen reader announce a new dialog or move focus to a new page. */
     fun named() {
         val now = (childCount - 1 downTo 0).map(::getChildAt).firstOrNull { (it as Part).access.over }
-        if (now !== over) {
+        val overChanged = now !== over
+        if (overChanged) {
             over = now
             (now as Part?)?.access?.announce()
         }
@@ -789,12 +792,17 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
             val access = (it as Part).access
             !access.over && !access.exiting && it.importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        if (active !== page) {
+        val pageChanged = active !== page
+        if (pageChanged) {
             val had = page != null
             page = active
             if (had && over == null && active != null && screen.spoken) {
                 active.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
             }
+        }
+        if ((overChanged || pageChanged) && screen.flights.isNotEmpty() && screen.aboveFlights.isNotEmpty()) {
+            for (i in screen.aboveFlights.indices) screen.aboveFlights[i].invalidate()
+            invalidate()
         }
     }
 
@@ -832,16 +840,154 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         if (touchFlight === flight) touchFlight = null
     }
 
+    private val abovePath = HashSet<View>()
+    private val aboveChain = ArrayList<View>()
+
+    internal fun shouldPromoteAboveFlights(box: BoxPart): Boolean {
+        if (!box.aboveFlights || box.flight != null || box.visibility != VISIBLE) return false
+        var step: View = box
+        while (step !== this) {
+            if (step.visibility != VISIBLE) return false
+            if ((step as? Part)?.access?.exiting == true) return false
+            if (step !== box && step is BoxPart && step.flight != null) return false
+            val next = step.parent as? View ?: return false
+            step = next
+        }
+        val modal = over?.let(::indexOfChild) ?: -1
+        if (modal >= 0 && behind(box, modal)) return false
+        val top = page?.takeIf { screen.back.shared > 0 }?.let(::indexOfChild) ?: -1
+        if (top >= 0 && behind(box, top)) return false
+        return true
+    }
+
+    private fun drawAboveFlights(canvas: Canvas) {
+        abovePath.clear()
+        val list = screen.aboveFlights
+        for (i in list.indices) {
+            val box = list[i]
+            if (!shouldPromoteAboveFlights(box)) continue
+            var step: View = box
+            while (step !== this) {
+                if (!abovePath.add(step)) break
+                step = step.parent as View
+            }
+        }
+        if (abovePath.isEmpty()) return
+        drawAboveSubtree(this, canvas)
+    }
+
+    private fun drawAboveSubtree(group: ViewGroup, canvas: Canvas) {
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            if (child !in abovePath) continue
+            if (child.visibility != VISIBLE) continue
+            if ((child as? Part)?.access?.exiting == true) continue
+            if (child is BoxPart && child.flight != null) continue
+            val alpha = child.alpha
+            if (alpha <= 0.002f) continue
+            val saved = canvas.save()
+            canvas.translate(child.left + child.translationX, child.top + child.translationY)
+            val sx = child.scaleX
+            val sy = child.scaleY
+            if (sx != 1f || sy != 1f) canvas.scale(sx, sy, child.pivotX, child.pivotY)
+            val rot = child.rotation
+            if (rot != 0f) canvas.rotate(rot, child.pivotX, child.pivotY)
+            child.clipBounds?.let(canvas::clipRect)
+            if (alpha < 0.999f) {
+                @Suppress("DEPRECATION")
+                canvas.saveLayerAlpha(0f, 0f, child.width.toFloat(), child.height.toFloat(), (alpha * 255f + 0.5f).toInt().coerceIn(0, 255))
+            }
+            if (child is BoxPart && child.aboveFlights) {
+                child.drawSelfForSnapshot(canvas)
+                drawChildrenSnapshot(child, canvas)
+            } else {
+                when (child) {
+                    is BoxPart -> child.clipChildrenForSnapshot(canvas)
+                    is ScrollPart -> {
+                        canvas.clipRect(0, 0, child.width, child.height)
+                        canvas.translate(-child.scrollX.toFloat(), -child.scrollY.toFloat())
+                    }
+                }
+                if (child is ViewGroup) drawAboveSubtree(child, canvas)
+            }
+            canvas.restoreToCount(saved)
+        }
+    }
+
+    private fun hitsAboveFlight(x: Float, y: Float): Boolean {
+        val list = screen.aboveFlights
+        for (i in list.indices) {
+            val box = list[i]
+            if (!shouldPromoteAboveFlights(box)) continue
+            if (pointInBox(box, x, y)) return true
+        }
+        return false
+    }
+
+    private fun pointInBox(box: BoxPart, x: Float, y: Float): Boolean {
+        aboveChain.clear()
+        var step: View = box
+        while (step !== this) {
+            if (step.alpha <= 0.002f) return false
+            aboveChain += step
+            step = step.parent as? View ?: return false
+        }
+        var px = x
+        var py = y
+        for (i in aboveChain.lastIndex downTo 0) {
+            val child = aboveChain[i]
+            val parent = child.parent
+            if (parent is ScrollPart) {
+                if (px < 0f || px >= parent.width || py < 0f || py >= parent.height) return false
+                px += parent.scrollX
+                py += parent.scrollY
+            } else if (parent is BoxPart && parent !== this) {
+                val cb = parent.clipBounds
+                if (cb != null && (px < cb.left || px >= cb.right || py < cb.top || py >= cb.bottom)) return false
+                if (parent.cutsOff && (px < 0f || px >= parent.width || py < 0f || py >= parent.height)) return false
+                if (parent.hasOutlineClip && !parent.outlineContains(px, py)) return false
+            }
+            px -= child.left + child.translationX
+            py -= child.top + child.translationY
+            val rot = child.rotation
+            if (rot != 0f) {
+                val rad = Math.toRadians((-rot).toDouble())
+                val c = kotlin.math.cos(rad).toFloat()
+                val s = kotlin.math.sin(rad).toFloat()
+                val dx = px - child.pivotX
+                val dy = py - child.pivotY
+                px = child.pivotX + dx * c - dy * s
+                py = child.pivotY + dx * s + dy * c
+            }
+            val sx = child.scaleX
+            val sy = child.scaleY
+            if (sx != 1f || sy != 1f) {
+                if (abs(sx) < 1e-4f || abs(sy) < 1e-4f) return false
+                px = child.pivotX + (px - child.pivotX) / sx
+                py = child.pivotY + (py - child.pivotY) / sy
+            }
+        }
+        if (px < 0f || px >= box.width || py < 0f || py >= box.height) return false
+        val cb = box.clipBounds
+        if (cb != null && (px < cb.left || px >= cb.right || py < cb.top || py >= cb.bottom)) return false
+        if (box.hasOutlineClip && !box.outlineContains(px, py)) return false
+        return true
+    }
+
     // The overlay samples both trees, including changes that only invalidate a child's display list.
     override fun onDescendantInvalidated(child: View, target: View) {
         super.onDescendantInvalidated(child, target)
-        if (screen.back.shared > 0) invalidate()
+        if (screen.back.shared > 0 || (screen.flights.isNotEmpty() && screen.aboveFlights.isNotEmpty())) {
+            invalidate()
+        }
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         val flights = screen.flights
+        if (flights.isEmpty()) return
         for (i in flights.indices) flights[i].draw(canvas)
+        if (screen.aboveFlights.isNotEmpty()) drawAboveFlights(canvas)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -851,23 +997,25 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
             if (screen.back.shared > 0) return true
             val flights = screen.flights
             val modal = over?.takeIf { it.isClickable }?.let(::indexOfChild) ?: -1
-            for (i in flights.indices.reversed()) {
-                val flight = flights[i]
-                if (modal >= 0 && behind(flight.target, modal)) continue
-                if (!flight.hit(event.x, event.y)) continue
-                val localX = if (flight.curWidth > 0f) (event.x - flight.curLeft) * flight.target.width / flight.curWidth else 0f
-                val localY = if (flight.curHeight > 0f) (event.y - flight.curTop) * flight.target.height / flight.curHeight else 0f
-                val mapped = MotionEvent.obtain(event)
-                mapped.offsetLocation(localX - event.x, localY - event.y)
-                val handled = flight.target.dispatchFlightTouch(mapped)
-                mapped.recycle()
-                if (handled) {
-                    touchFlight = flight
-                    touchDownX = event.x
-                    touchDownY = event.y
-                    touchLocalX = localX
-                    touchLocalY = localY
-                    return true
+            if (flights.isNotEmpty() && (screen.aboveFlights.isEmpty() || !hitsAboveFlight(event.x, event.y))) {
+                for (i in flights.indices.reversed()) {
+                    val flight = flights[i]
+                    if (modal >= 0 && behind(flight.target, modal)) continue
+                    if (!flight.hit(event.x, event.y)) continue
+                    val localX = if (flight.curWidth > 0f) (event.x - flight.curLeft) * flight.target.width / flight.curWidth else 0f
+                    val localY = if (flight.curHeight > 0f) (event.y - flight.curTop) * flight.target.height / flight.curHeight else 0f
+                    val mapped = MotionEvent.obtain(event)
+                    mapped.offsetLocation(localX - event.x, localY - event.y)
+                    val handled = flight.target.dispatchFlightTouch(mapped)
+                    mapped.recycle()
+                    if (handled) {
+                        touchFlight = flight
+                        touchDownX = event.x
+                        touchDownY = event.y
+                        touchLocalX = localX
+                        touchLocalY = localY
+                        return true
+                    }
                 }
             }
         } else {

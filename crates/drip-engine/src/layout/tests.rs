@@ -3543,6 +3543,81 @@ fn share_change_pairs_and_validates() {
 }
 
 #[test]
+fn above_flights_emits_only_when_set_or_changed_and_refuses_bad_bytes() {
+    let mut tree = Tree::new();
+    tree.set_window(300, 400, 1.0, false);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+
+    // A default box emits zero ABOVE_FLIGHTS wire bytes.
+    let plain = put(
+        &mut tree,
+        WINDOW,
+        Kind::Box,
+        sized(Size::Fixed(100.0), Size::Fixed(40.0)),
+    );
+    let bar = put(
+        &mut tree,
+        WINDOW,
+        Kind::Row,
+        sized(Size::Fixed(300.0), Size::Fixed(56.0)),
+    );
+    let label = put(
+        &mut tree,
+        bar,
+        Kind::Space,
+        sized(Size::Fixed(10.0), Size::Fixed(10.0)),
+    );
+    let mut screen = Screen::new();
+    let first = tree.present(ruler).unwrap();
+    screen.apply(&first).unwrap();
+    assert!(!screen.nodes[&plain].above_flights);
+    assert!(!screen.nodes.contains_key(&bar));
+
+    // Setting above_flights on a plain Row materializes it and emits ABOVE_FLIGHTS = true.
+    tree.set_above_flights(bar, true).unwrap();
+    let second = tree.present(ruler).unwrap();
+    screen.apply(&second).unwrap();
+    assert!(screen.nodes[&bar].above_flights);
+    // Unchanged redraw emits nothing.
+    assert!(tree.present(ruler).unwrap().is_empty());
+
+    // Toggling off emits ABOVE_FLIGHTS = false.
+    tree.set_above_flights(bar, false).unwrap();
+    let third = tree.present(ruler).unwrap();
+    assert!(!third.is_empty());
+    screen.apply(&third).unwrap();
+    assert!(!screen.nodes[&bar].above_flights);
+
+    // Non-box nodes and window are refused on Tree and on the wire.
+    assert_eq!(
+        tree.set_above_flights(WINDOW, true),
+        Err(Refused::OtherPart)
+    );
+    let leaf = tree.add_leaf(Content::Text(Paragraph::default()));
+    tree.insert(WINDOW, usize::MAX, leaf).unwrap();
+    let scroll = put(
+        &mut tree,
+        WINDOW,
+        Kind::Scroll { across: false },
+        Values::default(),
+    );
+    assert_eq!(tree.set_above_flights(leaf, true), Err(Refused::OtherPart));
+    assert_eq!(
+        tree.set_above_flights(scroll, true),
+        Err(Refused::OtherPart)
+    );
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    let _ = label;
+
+    for (node, val) in [(WINDOW, 1u8), (leaf, 1u8), (scroll, 1u8), (bar, 2u8)] {
+        let mut bad = vec![1, change::ABOVE_FLIGHTS];
+        node.put(&mut bad);
+        val.put(&mut bad);
+        assert!(screen.apply(&bad).is_err(), "node={node} val={val}");
+    }
+}
+
+#[test]
 fn a_bar_that_goes_along_is_where_the_renderer_left_it() {
     let mut tree = Tree::new();
     tree.set_window(300, 400, 1.0, false);

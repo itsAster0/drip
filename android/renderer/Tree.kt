@@ -83,6 +83,7 @@ internal const val CARRIES = 36
 internal const val OUTLINE = 37
 internal const val EFFECTS = 38
 internal const val CAPTURE = 39
+internal const val ABOVE_FLIGHTS = 40
 
 internal const val KEYBOARD_MOTION = 65535
 
@@ -303,6 +304,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 if (token == 0) fail("a capture token can't be 0", tokenAt)
                 val node = child()
                 changes += Change(kind, node, a = token)
+            }
+            ABOVE_FLIGHTS -> {
+                val node = child()
+                if (!node.isBox) fail("a part ${node.part} can't stay above flights", start + 1)
+                changes += Change(kind, node, flag = bool())
             }
             OFFERS -> {
                 val node = child()

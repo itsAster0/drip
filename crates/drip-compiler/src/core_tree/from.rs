@@ -683,6 +683,7 @@ impl Maker {
             look: self.maybe(&call.look),
             shared: self.maybe(&call.shared),
             mark: self.maybe(&call.mark),
+            above_flights: self.maybe(&call.above_flights),
             does: call.does,
         }
     }

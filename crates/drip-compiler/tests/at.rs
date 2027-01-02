@@ -441,8 +441,10 @@ fn it_offers_shared_at_box_calls() {
     assert!(partial.iter().any(|it| it == "shared*"), "{partial:?}");
     let empty = offered("view V() { box(@) { text(\"x\") } }");
     assert!(empty.iter().any(|it| it == "shared*"), "{empty:?}");
+    assert!(empty.iter().any(|it| it == "above_flights*"), "{empty:?}");
     let on_text = ask("view V() { text(\"x\", sh@ared: \"a\") }").unwrap();
     assert!(!on_text.names.iter().any(|it| it.name == "shared"));
+    assert!(!on_text.names.iter().any(|it| it.name == "above_flights"));
     let on_text_partial = offered("view V() { text(\"x\", sh@) }");
     assert!(
         !on_text_partial

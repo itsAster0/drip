@@ -6087,6 +6087,107 @@ fn shared_duplicates_less_motion_and_type_checks() {
 }
 
 #[test]
+fn above_flights_works_on_boxes_and_views_and_guards_with_shared_above() {
+    let mut phone = Phone::new(
+        r#"
+        state pin = true
+        view Header() { text("Header") }
+        screen Home() {
+          column {
+            if has shared.above {
+              Header(above_flights: true)
+              row(above_flights: pin) { text("Dynamic") }
+              box(above_flights: false) { text("Off") }
+              button("Toggle") { pin = !pin }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let above_count = |p: &Phone| {
+        p.window
+            .screen
+            .nodes
+            .values()
+            .filter(|n| n.above_flights)
+            .count()
+    };
+    // Both Header (user view wrapper box) and Dynamic row have above_flights: true; Off has false.
+    assert_eq!(above_count(&phone), 2);
+    // Toggling dynamic bool turns off `above_flights` on the Dynamic row.
+    phone.press("Toggle", "");
+    assert_eq!(above_count(&phone), 1);
+    phone.press("Toggle", "");
+    assert_eq!(above_count(&phone), 2);
+
+    // Invalid on non-box part `text`: clear error suggesting `box(above_flights: true)`.
+    let bad_part = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen Home() { text(\"hi\", above_flights: true) }",
+        plugin: false,
+    }]);
+    assert!(
+        bad_part.errors.iter().any(|e| {
+            e.message.contains("above_flights")
+                && e.fix
+                    .as_deref()
+                    .is_some_and(|f| f.contains("box(above_flights: true)"))
+        }),
+        "{:?}",
+        bad_part.errors
+    );
+    // Invalid non-bool value.
+    let bad_type = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen Home() { box(above_flights: \"yes\") { text(\"hi\") } }",
+        plugin: false,
+    }]);
+    assert!(!bad_type.errors.is_empty());
+    // Invalid on `key`.
+    let bad_key = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen Home() { key(1, above_flights: true) { text(\"hi\") } }",
+        plugin: false,
+    }]);
+    assert!(!bad_key.errors.is_empty());
+    // Not a `Look` field: `has look.above_flights` is refused.
+    let bad_look_cap = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "fn main() -> bool { has look.above_flights }",
+        plugin: false,
+    }]);
+    assert!(!bad_look_cap.errors.is_empty());
+
+    // Capability tracking: static `false` needs no `look above_flights`, while `true` and dynamic do.
+    let used_of = |src: &str| {
+        let checked = drip_compiler::check(&[drip_compiler::Source {
+            name: "app",
+            text: src,
+            plugin: false,
+        }]);
+        let app = checked
+            .app
+            .unwrap_or_else(|| panic!("{:?}", checked.errors));
+        let main = app.decls.iter().position(|d| d.name == "main").unwrap();
+        let built = drip_compiler::build_to_run(&app, &[main]).unwrap();
+        drip_code::can::Can::used(&built.module)
+    };
+    let cap = drip_code::can::Can::Look(drip_code::told::field::ABOVE_FLIGHTS, 0, None);
+    assert!(
+        !used_of(
+            "screen H() { box(above_flights: false) { text(\"a\") } }\nfn main() { open(H()) }"
+        )
+        .contains(&cap)
+    );
+    assert!(
+        used_of("screen H() { box(above_flights: true) { text(\"a\") } }\nfn main() { open(H()) }")
+            .contains(&cap)
+    );
+    assert!(used_of("state on = false\nscreen H() { box(above_flights: on) { text(\"a\") } }\nfn main() { open(H()) }").contains(&cap));
+}
+
+#[test]
 fn on_scroll_past_fires_once_and_handles_threshold_shrink_and_return() {
     let mut phone = Phone::new(
         r#"

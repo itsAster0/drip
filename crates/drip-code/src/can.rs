@@ -259,6 +259,7 @@ impl fmt::Display for Can {
                 let name = FIELDS.get(usize::from(*id)).map_or("", |it| it.name);
                 match (*id, *slot, case) {
                     _ if name.is_empty() => write!(f, "a newer look"),
+                    (field::ABOVE_FLIGHTS, 0, None) => write!(f, "`{name}`"),
                     (_, 0, None) => write!(f, "the look `{name}`"),
                     (field::FILL, 1, None) => write!(f, "a shader for the look `{name}`"),
                     _ => write!(f, "a newer form of the look `{name}`"),

@@ -113,6 +113,7 @@ internal fun drawChildrenSnapshot(group: ViewGroup, canvas: Canvas) {
         if (sx != 1f || sy != 1f) canvas.scale(sx, sy, child.pivotX, child.pivotY)
         val rot = child.rotation
         if (rot != 0f) canvas.rotate(rot, child.pivotX, child.pivotY)
+        child.clipBounds?.let(canvas::clipRect)
         if (alpha < 0.999f) {
             @Suppress("DEPRECATION")
             canvas.saveLayerAlpha(0f, 0f, child.width.toFloat(), child.height.toFloat(), (alpha * 255f + 0.5f).toInt().coerceIn(0, 255))
@@ -278,6 +279,9 @@ internal class SharedFlight(
         target.snapshotLook(toNumbers, toColours)
         target.flight = this
         screen.flights += this
+        if (screen.flights.size == 1 && screen.aboveFlights.isNotEmpty()) {
+            for (i in screen.aboveFlights.indices) screen.aboveFlights[i].invalidate()
+        }
         target.invalidate()
         screen.root.invalidate()
         if (source != null) {
@@ -330,6 +334,9 @@ internal class SharedFlight(
 
     private fun cleanup() {
         screen.flights -= this
+        if (screen.flights.isEmpty() && screen.aboveFlights.isNotEmpty()) {
+            for (i in screen.aboveFlights.indices) screen.aboveFlights[i].invalidate()
+        }
         if (target.flight === this) target.flight = null
         if (source != null) {
             screen.back.shared--

@@ -60,7 +60,7 @@ pub fn in_expr<'t>(value: &'t Expr, f: &mut dyn FnMut(Part<'t>)) {
             let inputs = call.inputs.iter().flatten();
             let looks = call.looks.iter().map(|it| &it.1);
             inputs.chain(looks).for_each(|it| f(Part::Expr(it)));
-            let rest = [&call.look, &call.shared, &call.mark];
+            let rest = [&call.look, &call.shared, &call.mark, &call.above_flights];
             rest.into_iter().flatten().for_each(|it| f(Part::Expr(it)));
         }
         ExprKind::Check(test) => in_test(test, f),

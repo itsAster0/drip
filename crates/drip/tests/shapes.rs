@@ -370,6 +370,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
             "draw.sized",
             "draw.clipped",
             "draw.outline",
+            "look above_flights",
         ],
     );
     s.write_build_list(1, &old_list);
@@ -498,6 +499,11 @@ screen Home() {
       }
     } else {
       text(\"fallback clipped\")
+    }
+    if has shared.above {
+      box(above_flights: true) { text(\"above\") }
+    } else {
+      box { text(\"fallback above\") }
     }
   }
 }

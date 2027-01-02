@@ -406,7 +406,8 @@ impl Views {
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
         let mut own = Set::NOTHING;
-        let (shared_key, mark_key) = looks.read(tale.inputs(line, told::LOOKS), &mut own);
+        let (shared_key, mark_key, above_flights) =
+            looks.read(tale.inputs(line, told::LOOKS), &mut own);
         if let Some(mark_key) = mark_key {
             self.part_marks.insert(part.node, mark_key);
         } else {
@@ -1143,6 +1144,7 @@ impl Views {
                 (screen, key, shared_motion)
             });
             let _ = tree.set_shared_in(part.node, shared);
+            let _ = tree.set_above_flights(part.node, above_flights);
         } else if matches!(
             part.means,
             Means::Text | Means::Counting | Means::Paragraph | Means::Link | Means::Canvas

@@ -47,6 +47,7 @@ pub(super) mod change {
     pub const OUTLINE: u8 = 37;
     pub const EFFECTS: u8 = 38;
     pub const CAPTURE: u8 = 39;
+    pub const ABOVE_FLIGHTS: u8 = 40;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -476,6 +477,10 @@ impl Tree {
                 Some(outline) => outline.put(out),
                 None => Outline::default().put(out),
             }
+        }
+        if paint.above_flights.take_changed() && !fresh || fresh && paint.above_flights.now {
+            start(out, change::ABOVE_FLIGHTS, id);
+            paint.above_flights.now.put(out);
         }
         let node = &self.nodes[n];
         if let Some(Kind::Scroll { across }) = node.kind {

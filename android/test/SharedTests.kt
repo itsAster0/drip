@@ -919,6 +919,90 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         at(6, "can't be shared") { share(1, 3, 1, 0) }
         at(10, "table of motions has no 5") { share(1, 2, 5, 0) }
         at(12, "a shared way") { share(1, 2, 1, 2) }
+        at(2, "the window can't") { aboveFlights(0, true) }
+        at(2, "can't stay above flights") { aboveFlights(3, true) }
+        at(6, "a bool can't be 2") { u8(40).i32(1).u8(2) }
+    },
+
+    "shared: above_flights keeps a bar drawn and tappable on top of a crossing flight" to {
+        // 1. Without above_flights, a red shared card crossing a blue bar draws ON TOP of the bar.
+        show {
+            motions(1).timed(1200f, 0f, 0f, 1f, 1f)
+            sBox(0, 1, 0, 0, 0, 1000, 1800, sFilled(S_WHITE))
+            sBox(1, 10, 0, 100, 100, 400, 200, sFilled(S_RED))
+            sBox(1, 20, 1, 0, 500, 1000, 200, sFilled(S_BLUE))
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 11, 0, 100, 900, 400, 200, sFilled(S_RED))
+                    .share(11, 10, 1, 0)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("red card crossing over bar without above_flights") {
+            val f = flightOf(11)
+            f != null && f.curTop in 450f..650f
+        }
+        val without = rawPixels()
+        same(S_RED.toInt(), without.getPixel(300, 600), "without above_flights, flight covers bar")
+        until("first flight done") { flightOf(11) == null }
+
+        // 2. With above_flights: true on the bar (plus a nested above_flights translucent child),
+        // the bar draws ON TOP of the crossing flight without double-drawing, and taps on the overlap reach the bar.
+        show {
+            aboveFlights(20, true)
+            hears(20, 1)
+            // Nested above_flights box on the right side (x=600..900) with 50% green over blue bar:
+            // single draw yields ~0xFF00807F, double draw would yield ~0xFF00C040.
+            sBox(20, 21, 0, 600, 0, 300, 200, sFilled(0x8000FF00))
+            aboveFlights(21, true)
+            hears(11, 1)
+        }
+        events.clear()
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 12, 0, 100, 100, 400, 200, sFilled(S_RED))
+                    .hears(12, 1)
+                    .share(12, 11, 1, 0)
+                    .drop(11)
+                    .take(),
+            )
+        }
+        until("red card crossing behind above_flights bar") {
+            val f = flightOf(12)
+            f != null && f.curTop in 420f..480f
+        }
+        val during = rawPixels()
+        savePng("shared-above-flights", during)
+        // Inside the bar (y=550) where the red card (curTop=420..480, height=200 -> y=420..680) crosses behind it: BLUE bar wins!
+        same(S_BLUE.toInt(), during.getPixel(300, 550), "above_flights bar stays on top of crossing flight")
+        // Just above the bar (y=485) where the same red card sticks out: RED flight is visible!
+        same(S_RED.toInt(), during.getPixel(300, 485), "crossing flight stays visible outside bar")
+        // Nested above_flights translucent child drawn once (green channel ~128, not ~192 from double-draw).
+        val nestedGreen = (during.getPixel(750, 600) ushr 8) and 0xFF
+        check(nestedGreen in 115..142) { "nested above_flights child should draw once, got green=$nestedGreen" }
+        // Tap inside the overlap region -> bar (node 20) gets the tap, NOT the flying card (node 12)!
+        down(300, 550)
+        SystemClock.sleep(25)
+        up(300, 550)
+        heard("tap 20")
+        same(emptyList<String>(), events.filter { it.startsWith("tap 12") }, "flying card must not steal tap from above_flights bar")
+        // Tap the exposed portion of the flying card above the bar -> flying card (node 12) gets the tap!
+        val cardTapY = main { (flightOf(12)?.curTop?.toInt() ?: 380) + 20 }
+        if (cardTapY < 485) {
+            down(300, cardTapY)
+            SystemClock.sleep(25)
+            up(300, cardTapY)
+            heard("tap 12")
+        }
+        until("second flight done") { flightOf(12) == null }
+        settle()
+        // After flight ends, bar must still render cleanly in its normal parent!
+        val after = rawPixels()
+        same(S_BLUE.toInt(), after.getPixel(300, 550), "bar renders normally after flight finishes")
     },
 
     "week: day to week, rapid reversals, next class, row open and tap in week" to {
