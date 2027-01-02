@@ -101,7 +101,10 @@ serve(&[
   and send a token in each form. Counts, stopping rules and switches appear
   only when their own parts are installed. Remove `&dashboard` from the list
   in `src/main.rs` to leave it out: no page, cookie or style is served and `/`
-  is not redirected.
+  is not redirected. For trying it on the same computer, login allows plain
+  HTTP origins `http://localhost`, `http://127.0.0.1` and `http://[::1]` with
+  any port. The cookie is still `Secure`: browsers treat localhost as secure
+  for it, but not every browser does, and another address needs HTTPS.
 
 ## Leave one out, or add one
 

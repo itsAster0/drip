@@ -439,7 +439,7 @@ impl Dashboard {
         let app = app.map_or("", String::as_str);
         if request
             .header("Origin")
-            .is_some_and(|it| it.starts_with("http://"))
+            .is_some_and(|it| it.starts_with("http://") && !local_origin(it))
         {
             return self.error_page(
                 None,
@@ -601,6 +601,31 @@ pub(crate) fn cookie_value(request: &Request) -> Option<String> {
 
 fn cookie_for(secret: &str, lasts: u64) -> String {
     format!("{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lasts}; Secure")
+}
+
+/// Whether an origin is a plain HTTP address of this computer, for trying the pages locally.
+fn local_origin(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    let tail = if let Some(tail) = rest.strip_prefix("localhost") {
+        tail
+    } else if let Some(tail) = rest.strip_prefix("127.0.0.1") {
+        tail
+    } else if let Some(tail) = rest.strip_prefix("[::1]") {
+        tail
+    } else {
+        return false;
+    };
+    if tail.is_empty() {
+        return true;
+    }
+    let Some(port) = tail.strip_prefix(':') else {
+        return false;
+    };
+    !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port.parse::<u16>().is_ok()
 }
 
 fn session_path(secret: &str) -> String {

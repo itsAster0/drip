@@ -1980,14 +1980,44 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
     )));
     let _ = token2;
     // A login page without HTTPS is refused, and its cookie is Secure no matter what a header says.
-    let plain = dash_web(
-        address,
-        "POST /ext/dashboard/login",
-        "Origin: http://127.0.0.1:8087\r\n",
-        &dash_form(&[("to", ""), ("login", &login)]),
-    );
-    assert_eq!((plain.status, plain.header("Set-Cookie")), (403, None));
-    plain.has("This page came without HTTPS");
+    for origin in [
+        "http://releases.example.com",
+        "http://localhost.example.com",
+        "http://127.0.0.1.example.com",
+        "http://localhost:80/path",
+        "http://localhost:abc",
+    ] {
+        let plain = dash_web(
+            address,
+            "POST /ext/dashboard/login",
+            &format!("Origin: {origin}\r\n"),
+            &dash_form(&[("to", ""), ("login", &login)]),
+        );
+        assert_eq!(
+            (plain.status, plain.header("Set-Cookie")),
+            (403, None),
+            "{origin}"
+        );
+        plain.has("This page came without HTTPS");
+    }
+    // Plain HTTP to this computer is allowed for trying it locally, with any port.
+    for origin in [
+        "http://localhost",
+        "http://localhost:8087",
+        "http://127.0.0.1",
+        "http://127.0.0.1:8087",
+        "http://[::1]",
+        "http://[::1]:8087",
+    ] {
+        let local = dash_web(
+            address,
+            "POST /ext/dashboard/login",
+            &format!("Origin: {origin}\r\n"),
+            &dash_form(&[("to", ""), ("login", &login)]),
+        );
+        assert_eq!(local.status, 303, "{origin}: {}", local.body);
+        assert!(local.header("Set-Cookie").is_some(), "{origin}");
+    }
     let post = dash_web(
         address,
         "POST /ext/dashboard/logout",
