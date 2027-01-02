@@ -10,6 +10,7 @@ saved tries = 0
 saved left = 0
 saved right = 0
 state problem = ""
+state battery = ""
 
 fn did(what: text) {
   done = "{done} {what}"
@@ -41,6 +42,7 @@ job Long() {
 // Nobody sends a picture there. The computer sees whether it's asked, so whether a job has the network while the phone sleeps.
 job Asks() { ask("8443") }
 job AsksWeb(network: true) { ask("8444") }
+job BootAlarm(direct_boot: true) { did("boot") }
 
 fn ask(port: text) {
   Pictures.load("https://10.0.2.2:{port}/") else { return did("asked") }
@@ -52,6 +54,7 @@ screen Home() {
   text("done{done}")
   text("problem {problem}")
   text("both {left} {right}")
+  text("battery {battery}")
   button("Later") { soon(Later.name, 2s) }
   button("In 30 seconds") { soon(Later.name, 30s) }
   button("Never") { Jobs.plan(Later.name, at: nil) }
@@ -65,6 +68,11 @@ screen Home() {
     soon(AsksWeb.name, 30s)
   }
   button("Long in 10 seconds") { soon(Long.name, 10s) }
+  row(gap: 8) {
+    button("Battery") { battery = if Jobs.ignoring_battery() { "free" } else { "limited" } }
+    button("Battery settings") { Jobs.open_battery_settings() }
+    button("Boot alarm") { soon(BootAlarm.name, 1h) }
+  }
 }
 
 fn exactly(time: duration) {

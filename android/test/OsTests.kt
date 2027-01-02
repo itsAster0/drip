@@ -1,13 +1,24 @@
 package drip.test
 
+import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.SharedPreferences
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import drip.demo.DemoActivity
+import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
+import plugin.notices_android.NoticesBoot
 import plugin.os.Do
 import plugin.os.Keep
 import plugin.os.Listener
@@ -582,6 +593,104 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("wants https://drip.test/ true true")
         shows("says NotAllowedError")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: direct boot notices restore without secrets" to {
+        if (Build.VERSION.SDK_INT >= 33) {
+            runner.uiAutomation.grantRuntimePermission("drip.demo", "android.permission.POST_NOTIFICATIONS")
+        }
+        val base = activity.applicationContext
+        val de = base.createDeviceProtectedStorageContext()
+        val dePrefs = de.getSharedPreferences(NoticesBoot.PREFS, Context.MODE_PRIVATE)
+        val wipedPrefs = de.getSharedPreferences(NoticesBoot.WIPED_PREFS, Context.MODE_PRIVATE)
+        dePrefs.edit().clear().commit()
+        wipedPrefs.edit().clear().commit()
+        try {
+            // Manifest declares NoticesBoot as directBootAware.
+            val receiverInfo = base.packageManager.getReceiverInfo(ComponentName(base, NoticesBoot::class.java), 0)
+            check(receiverInfo.directBootAware) { "NoticesBoot must be directBootAware" }
+
+            press("Direct")
+            notice("direct", "Morning alarm")
+            press("Direct secret")
+            notice("direct-secret", "Private note")
+            press("Direct public")
+            notice("direct-public", "Public header")
+
+            // Wait for apart: true Os.tell writes to commit to DE SharedPreferences.
+            until("DE direct-boot notices saved") {
+                dePrefs.contains("direct") && dePrefs.contains("direct-public")
+            }
+            // Secret-only notice (on_lock_screen = false) is NEVER stored in DE storage.
+            same(false, dePrefs.contains("direct-secret"), "secret-only notice must not be in DE storage")
+            // Public + secret notice stores only public fields and NEVER stores the secret text.
+            val rawAll = dePrefs.all.values.joinToString("\n")
+            check("top-secret-pin" !in rawAll) { "secret leaked to DE storage: $rawAll" }
+            check("never-in-de" !in rawAll) { "secret leaked to DE storage: $rawAll" }
+
+            // Also seed an expired entry to verify expiration pruning on Direct Boot.
+            dePrefs.edit().putString(
+                "expired",
+                JSONObject().put("v", 1).put("name", "expired").put("news", "1").put("channel_id", "lessons")
+                    .put("channel_title", "Lessons").put("loudness", 1).put("title", "Old")
+                    .put("ends_at", System.currentTimeMillis() - 60_000L).toString(),
+            ).commit()
+
+            // Simulate reboot clearing active notifications, then LOCKED_BOOT_COMPLETED with CE storage locked.
+            notices.cancelAll()
+            until("cleared") { notices.activeNotifications.isEmpty() }
+
+            var unlocked = false
+            val ceHits = AtomicInteger()
+            val lockedContext = object : ContextWrapper(base) {
+                override fun getFilesDir(): File { ceHits.incrementAndGet(); throw IllegalStateException("CE locked") }
+                override fun getNoBackupFilesDir(): File { ceHits.incrementAndGet(); throw IllegalStateException("CE locked") }
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    ceHits.incrementAndGet()
+                    throw IllegalStateException("CE locked")
+                }
+            }
+
+            NoticesBoot.handle(lockedContext, Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED), unlocked = { unlocked })
+            same(0, ceHits.get(), "NoticesBoot must never touch CE storage while locked")
+            same(false, dePrefs.contains("expired"), "expired direct-boot notice must be pruned")
+
+            val restoredDirect = notice("direct", "Morning alarm")
+            same("Time to rise", restoredDirect.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(), "restored body")
+            check(restoredDirect.flags and Notification.FLAG_ONGOING_EVENT != 0) { "ongoing preserved" }
+            val restoredPublic = notice("direct-public", "Public header")
+            same("Public body", restoredPublic.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(), "restored public body without secret")
+            check(notices.activeNotifications.none { it.tag == "direct-secret" || it.tag == "expired" }) {
+                "secret-only or expired notice must not be restored"
+            }
+
+            // Simulate user swiping away `direct-public` while still locked: queues wipe in DE storage, never touches CE.
+            notices.cancel("direct-public", 1)
+            NoticesBoot.handle(
+                lockedContext,
+                Intent(NoticesBoot.ACTION_DIRECT_WIPED).putExtra("notice", "direct-public").putExtra("news", "1"),
+                unlocked = { unlocked },
+            )
+            same(0, ceHits.get(), "wipe while locked must not touch CE storage")
+            same(false, dePrefs.contains("direct-public"), "wiped notice removed from DE storage")
+            same("1", wipedPrefs.getString("direct-public", null), "wipe queued for unlock")
+
+            // A second LOCKED_BOOT_COMPLETED must NOT bring back the wiped notice.
+            NoticesBoot.handle(lockedContext, Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED), unlocked = { unlocked })
+            check(notices.activeNotifications.none { it.tag == "direct-public" }) { "wiped notice must stay gone" }
+
+            // Now unlock: USER_UNLOCKED flushes pending wipes and resumes seamlessly.
+            unlocked = true
+            NoticesBoot.handle(base, Intent(Intent.ACTION_USER_UNLOCKED), unlocked = { unlocked })
+            same(false, wipedPrefs.contains("direct-public"), "pending wipe flushed after unlock")
+            press("What")
+            shows("there direct: Morning alarm, Time to rise")
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            notices.cancelAll()
+            dePrefs.edit().clear().commit()
+            wipedPrefs.edit().clear().commit()
+        }
     },
 )
 

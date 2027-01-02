@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
+import android.os.UserManager
 import android.util.AtomicFile
 import drip.plugin.Word
 import org.json.JSONObject
@@ -23,8 +24,14 @@ import java.time.ZoneId
  * When each job runs. It's on the disk, because Android forgets its alarms at a restart, and none of the app's code runs then but this. A job
  * with `every` belongs to Android's `JobScheduler`. A moment is an alarm, which hands the job to the `JobScheduler` when it comes, so that
  * waiting for the network, trying again and going on after a restart are Android's work in both cases.
+ *
+ * Jobs opted into `direct_boot: true` mirror only their non-private schedule metadata into device-protected storage so `LOCKED_BOOT_COMPLETED`
+ * can restore upcoming alarms before first unlock without touching credential-encrypted storage.
  */
-internal class Plans private constructor(private val context: Context) {
+internal class Plans private constructor(
+    private val context: Context,
+    private val unlocked: () -> Boolean,
+) {
     private class Plan(
         /** Its place among the numbers of Android's jobs. */
         val id: Int,
@@ -38,21 +45,39 @@ internal class Plans private constructor(private val context: Context) {
         var ran: Long = 0,
         var moment: Long? = null,
         var exact: Boolean = false,
+        var directBoot: Boolean = false,
     )
 
-    private val file = AtomicFile(File(context.noBackupFilesDir, "background"))
-    private val all = read()
+    private val deviceContext = context.createDeviceProtectedStorageContext()
+    private val directFile = AtomicFile(File(deviceContext.noBackupFilesDir, DIRECT_FILE))
+    private var file: AtomicFile? = null
+    private var loaded = false
+    private val all = LinkedHashMap<String, Plan>()
     private val jobs = context.getSystemService(JobScheduler::class.java)
     private val alarms = context.getSystemService(AlarmManager::class.java)
 
-    val canBeExact get() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+    val canBeExact get() = Build.VERSION.SDK_INT < 31 || runCatching { alarms.canScheduleExactAlarms() }.getOrDefault(false)
+
+    /** Loads credential-encrypted plans lazily once the user is unlocked; never touches CE storage while locked. */
+    private fun ensureLoaded(): Boolean {
+        if (!unlocked()) return false
+        if (!loaded) {
+            val ce = AtomicFile(File(context.noBackupFilesDir, FILE))
+            file = ce
+            all.clear()
+            all.putAll(read(ce))
+            loaded = true
+        }
+        return true
+    }
 
     @Synchronized
-    fun has(name: String) = name in all
+    fun has(name: String) = ensureLoaded() && name in all
 
     /** These are the jobs of the app now, and there are no others. */
     @Synchronized
     fun know(words: List<Word>) {
+        if (!ensureLoaded()) return
         val names = words.mapTo(HashSet()) { it.name }
         for (name in all.keys - names) forget(name)
         for (word in words) {
@@ -64,6 +89,7 @@ internal class Plans private constructor(private val context: Context) {
             plan.every = (word.fields["every"] as? Long).takeIf { plan.at == null }
             plan.network = word.fields["network"] == true
             plan.charging = word.fields["charging"] == true
+            plan.directBoot = word.fields["direct_boot"] == true
             plan.ran = System.currentTimeMillis() - HALF_A_DAY
             // It begins again with its new time.
             jobs.cancel(plan.id)
@@ -74,6 +100,7 @@ internal class Plans private constructor(private val context: Context) {
     /** One moment for each job, or none. */
     @Synchronized
     fun plan(name: String, moment: Long?, exact: Boolean) {
+        if (!ensureLoaded()) return
         val plan = all[name]
         if (plan?.moment == moment && (moment == null || plan?.exact == exact)) return
         all.getOrPut(name, ::new).let {
@@ -87,6 +114,10 @@ internal class Plans private constructor(private val context: Context) {
     @Synchronized
     fun look() {
         val now = System.currentTimeMillis()
+        if (!ensureLoaded()) {
+            lookLocked(now)
+            return
+        }
         for ((name, plan) in all) {
             if (plan.every != null && jobs.getPendingJob(plan.id) == null) takes(repeating(name, plan))
             val moment = plan.moment
@@ -99,11 +130,28 @@ internal class Plans private constructor(private val context: Context) {
                 if (!taken && plan.moment == null) plan.moment = now + AGAIN
             }
         }
-        write()
+        file?.let { write(it, all, includeWord = true) }
+        writeDirect()
         val next = all.values.flatMap { listOfNotNull(it.daily(now), it.moment) }.minOrNull()
+        val exact = all.values.filter { it.exact && canBeExact }.mapNotNull { it.moment }.minOrNull()
+        armAlarms(now, next, exact)
+    }
+
+    /**
+     * Direct Boot path (`!isUserUnlocked`): reads only non-private schedule metadata of `direct_boot: true` jobs from device-protected storage
+     * and re-arms future alarms. Due moments stay pending until `USER_UNLOCKED` / `BOOT_COMPLETED` when CE storage and the engine are available.
+     */
+    private fun lookLocked(now: Long) {
+        val directPlans = read(directFile)
+        val next = directPlans.values.flatMap { listOfNotNull(it.daily(now)?.takeIf { t -> t > now }, it.moment?.takeIf { t -> t > now }) }.minOrNull()
+        val exact = directPlans.values.filter { it.exact && canBeExact }.mapNotNull { it.moment?.takeIf { t -> t > now } }.minOrNull()
+        armAlarms(now, next, exact)
+    }
+
+    private fun armAlarms(now: Long, next: Long?, exactMoment: Long?) {
         val free = Build.VERSION.SDK_INT < 31
         // Where nobody has to allow it, each is exact: another one could be late by three quarters of the time until then.
-        val exact = if (free) next else all.values.filter { it.exact && canBeExact }.mapNotNull { it.moment }.minOrNull()
+        val exact = if (free) next else exactMoment
         // Those too that are exact: when the user forbids it later, Android throws that alarm away and tells nobody.
         val about = if (free) null else next?.let { if (it == exact) it else step(it, now, direct) }
         val (one, other) = listOf(wake(1), wake(0))
@@ -119,7 +167,7 @@ internal class Plans private constructor(private val context: Context) {
      * How long before its moment a job gets its alarm without a step before it. Android counts the alarms of an app that is seldom used: two in an
      * hour, then one, then one in a day. A step that takes the last one would make the job an hour late.
      */
-    private val direct get() = (context.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket ?: 0).let {
+    private val direct get() = runCatching { context.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket ?: 0 }.getOrDefault(0).let {
         if (it >= UsageStatsManager.STANDBY_BUCKET_RARE) Long.MAX_VALUE else if (it >= UsageStatsManager.STANDBY_BUCKET_FREQUENT) TWO_AN_HOUR else 0
     }
 
@@ -176,40 +224,55 @@ internal class Plans private constructor(private val context: Context) {
         return takes(job.build())
     }
 
-    private fun read(): LinkedHashMap<String, Plan> {
+    private fun read(from: AtomicFile): LinkedHashMap<String, Plan> {
         val plans = LinkedHashMap<String, Plan>()
         // Without a file, or with one that is damaged, the app plans everything again when it starts.
-        val saved = runCatching { JSONObject(file.readFully().decodeToString()) }.getOrNull() ?: return plans
+        val saved = runCatching { JSONObject(from.readFully().decodeToString()) }.getOrNull() ?: return plans
         // One that is damaged is as none, too.
         for (name in saved.keys()) runCatching {
             val it = saved.getJSONObject(name)
             fun time(key: String) = if (it.has(key)) it.getLong(key) else null
             plans[name] = Plan(
                 it.getInt("id"), it.optString("word").ifEmpty { null }, time("every"), time("at"), it.getBoolean("network"),
-                it.getBoolean("charging"), it.getLong("ran"), time("moment"), it.getBoolean("exact"),
+                it.getBoolean("charging"), it.getLong("ran"), time("moment"), it.getBoolean("exact"), it.optBoolean("directBoot", false),
             )
         }
         return plans
     }
 
-    private fun write() {
+    private fun writeDirect() {
+        val mirrored = LinkedHashMap<String, Plan>()
+        for ((name, plan) in all) if (plan.directBoot) mirrored[name] = plan
+        if (mirrored.isEmpty()) {
+            runCatching { directFile.delete() }
+            return
+        }
+        write(directFile, mirrored, includeWord = false)
+    }
+
+    private fun write(to: AtomicFile, plans: Map<String, Plan>, includeWord: Boolean) {
         val saved = JSONObject()
-        for ((name, it) in all) {
-            val one = JSONObject().put("id", it.id).put("word", it.word).put("every", it.every).put("at", it.at)
-            one.put("network", it.network).put("charging", it.charging).put("ran", it.ran).put("moment", it.moment).put("exact", it.exact)
+        for ((name, it) in plans) {
+            val one = JSONObject().put("id", it.id).put("every", it.every).put("at", it.at)
+            if (includeWord) one.put("word", it.word)
+            one.put("network", it.network).put("charging", it.charging).put("ran", it.ran).put("moment", it.moment)
+            one.put("exact", it.exact).put("directBoot", it.directBoot)
             saved.put(name, one)
         }
         // On a full disk the old ones stay. The alarms are asked for anyway, and the next change writes it again.
-        val out = runCatching { file.startWrite() }.getOrNull() ?: return
+        val out = runCatching { to.startWrite() }.getOrNull() ?: return
         try {
             out.write(saved.toString().encodeToByteArray())
-            file.finishWrite(out)
+            to.finishWrite(out)
         } catch (_: IOException) {
-            file.failWrite(out)
+            to.failWrite(out)
         }
     }
 
     companion object {
+        const val FILE = "background"
+        const val DIRECT_FILE = "background_direct_boot"
+
         /** The first of our numbers, far from those that people pick. Each job has two: for `every`, and for a moment. */
         private const val FIRST = 0x44726970
 
@@ -227,8 +290,18 @@ internal class Plans private constructor(private val context: Context) {
 
         private var one: Plans? = null
 
+        fun isUnlocked(context: Context): Boolean =
+            context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+
         @Synchronized
-        fun of(context: Context) = one ?: Plans(context.applicationContext).also { one = it }
+        fun of(context: Context): Plans {
+            val app = context.applicationContext
+            return one ?: Plans(app) { isUnlocked(app) }.also { one = it }
+        }
+
+        /** Fresh instance for tests, allowing a custom locked-state check and isolated ContextWrapper. */
+        internal fun createForTest(context: Context, unlocked: () -> Boolean = { isUnlocked(context) }): Plans =
+            Plans(context, unlocked)
 
         /**
          * The next time that it's [at] after midnight, for a job that [ran] then. The phone can be off for days, the user can fly around the

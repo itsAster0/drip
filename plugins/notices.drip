@@ -52,6 +52,9 @@ pub type Notice {
   ongoing: bool = false
   /// Very short text for the chip in the status bar on Android 16. Older Androids ignore it. Nothing when it is left out.
   chip: text = ""
+  /// Keeps the non-private fields in device-protected storage so Android can restore this notice after a restart before first unlock. Never
+  /// stores `secret`.
+  direct_boot: bool = false
 }
 
 /// The one that is there now.
@@ -273,4 +276,12 @@ test "a taken or pressed notice stays away for the same news" {
   check(press("next", "I'm coming"))
   Notices.show(Notice { name: "next", news: "one", channel, title: "Next" }) else fail
   check(Notices.there().len == 0)
+}
+
+test "a notice can opt into direct boot restore" {
+  let channel = Channel { id: "news", title: "News" }
+  let one = Notice { name: "alarm", news: "1", channel, title: "Wake up", direct_boot: true }
+  Notices.show(one) else fail
+  let kept = on_phone.find("alarm") else { fail("no alarm") }
+  check(kept.direct_boot && Notices.there().map(.title) == ["Wake up"])
 }

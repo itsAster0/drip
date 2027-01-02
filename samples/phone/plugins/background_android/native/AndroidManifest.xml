@@ -6,9 +6,12 @@
   <application>
     <service android:name="plugin.background_android.JobsService" android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
-    <receiver android:name="plugin.background_android.Moments" android:exported="false">
+    <receiver android:name="plugin.background_android.Moments" android:exported="false"
+        android:directBootAware="true">
       <intent-filter>
+        <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
         <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.USER_UNLOCKED" />
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
         <action android:name="android.intent.action.TIME_SET" />
         <action android:name="android.intent.action.TIMEZONE_CHANGED" />
