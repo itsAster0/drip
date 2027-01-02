@@ -27,9 +27,9 @@ settings http { upload: 20 MB  send_wait: 2m  file_count: 10 }
 
 `Http(host: text)` adds two calls:
 
-- **`Http.upload(url, files, form = [:], cookies = "", connect = settings.connect, wait = settings.send_wait, redirects = settings.redirects, answer = settings.answer, headers = [:], limit = settings.upload, query = [:], file_count = settings.file_count) -> Page!`**
+- **`Http.upload(url, files, form = [:], cookies = "", connect = settings.connect, wait = settings.send_wait, redirects = settings.redirects, answer = settings.answer, headers = [:], limit = settings.upload, query = [:], file_count = settings.file_count, http_engine = settings.http_engine) -> Page!`**
   Sends `POST` with `multipart/form-data`: optional text fields (`form`) followed by 1 to 10 file parts by default (`http.file_count`, or `file_count:` on the call). Works for photos from `Pick.photo` / `Pick.photos` / `Camera` and for documents such as PDFs from `Pick.file`, as well as presigned `POST` endpoints that pair policy fields with a file.
-- **`Http.put(url, file, mime, cookies = "", connect = settings.connect, wait = settings.send_wait, redirects = settings.redirects, answer = settings.answer, headers = [:], limit = settings.upload, query = [:]) -> Page!`**
+- **`Http.put(url, file, mime, cookies = "", connect = settings.connect, wait = settings.send_wait, redirects = settings.redirects, answer = settings.answer, headers = [:], limit = settings.upload, query = [:], http_engine = settings.http_engine) -> Page!`**
   Sends `PUT` with the single file as the whole request body and `Content-Type: mime`, for presigned object-storage URLs (S3, R2, GCS) and REST resource endpoints.
 
 ## Independence from `pick`

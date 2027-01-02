@@ -974,7 +974,8 @@ effect Http(host: text) {
     redirects: int = settings.redirects,
     answer: int = settings.answer,
     headers: private [text: text] = [:],
-    query: private [text: text] = [:]
+    query: private [text: text] = [:],
+    http_engine: bool = settings.http_engine
   ) -> Page!
   post(
     url: text,
@@ -986,7 +987,8 @@ effect Http(host: text) {
     answer: int = settings.answer,
     headers: private [text: text] = [:],
     send: Send = .Plain,
-    query: private [text: text] = [:]
+    query: private [text: text] = [:],
+    http_engine: bool = settings.http_engine
   ) -> Page!
   /// Sends 1 to 10 files by default with optional text fields as `multipart/form-data`.
   upload(
@@ -1001,7 +1003,8 @@ effect Http(host: text) {
     headers: private [text: text] = [:],
     limit: int = settings.upload,
     query: private [text: text] = [:],
-    file_count: int = settings.file_count
+    file_count: int = settings.file_count,
+    http_engine: bool = settings.http_engine
   ) -> Page!
   /// Sends one file as the whole request body (`PUT`) with `Content-Type: mime`.
   put(
@@ -1015,7 +1018,8 @@ effect Http(host: text) {
     answer: int = settings.answer,
     headers: private [text: text] = [:],
     limit: int = settings.upload,
-    query: private [text: text] = [:]
+    query: private [text: text] = [:],
+    http_engine: bool = settings.http_engine
   ) -> Page!
 }  // each call may pause
 "#;

@@ -21,6 +21,8 @@ pub settings {
   notice: duration = 2m from 1s to 1h
   /// How often the open app checks downloads.
   poll: duration = 500ms from 1ms to 1m
+  /// Use Android's Chrome-based HTTP stack when the phone has it.
+  http_engine: bool = false
 }
 
 pub enum State {
@@ -65,6 +67,7 @@ pub type Limits {
   save: duration = settings.save
   progress: duration = settings.progress
   notice: duration = settings.notice
+  http_engine: bool = settings.http_engine
 }
 
 pub effect Downloads(host: text) {

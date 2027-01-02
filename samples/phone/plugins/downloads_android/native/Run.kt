@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.SystemClock
 import drip.plugin.Cookies
 import drip.plugin.isOn
+import drip.plugin.openHttp
 import drip.plugin.sameServer
 import drip.plugin.sentTo
 import drip.plugin.withQuery
@@ -117,7 +118,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
         var first = true
         repeat(load.limits.redirects.toInt() + 1) {
             val request = if (it == 0) at.withQuery(secrets.query) else at
-            val asks = request.openConnection() as HttpURLConnection
+            val asks = openHttp(context, request, load.limits.http_engine)
             connection = asks
             try {
                 if (stopped) throw IOException()
@@ -181,7 +182,11 @@ internal class Run(private val context: Context, private val loads: Loads, val l
         when {
             status == 206 && from > 0 && goesOn(asks, from) -> receive(asks, from)
             status in 200..203 -> {
-                val size = asks.contentLengthLong.takeIf { it >= 0 }
+                // HttpEngine ignores `Accept-Encoding: identity`, so a server may compress the wire bytes while
+                // `inputStream` yields decoded bytes; then `Content-Length` is the wire length and Range won't align.
+                val encoded = asks.getHeaderField("Content-Encoding")?.trim()?.lowercase()
+                    .let { !it.isNullOrEmpty() && it != "identity" }
+                val size = if (encoded) null else asks.contentLengthLong.takeIf { it >= 0 }
                 if (size != null && size > loads.places.space(load)) throw Refused(Why.NoSpace)
                 // The old half and the new file never meet.
                 val there = loads.change(load) {
@@ -190,7 +195,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                     shown = 0
                     this.size = size
                     // A weak one, `W/".."`, only says that the two look the same.
-                    tag = asks.getHeaderField("ETag")?.takeIf { it.startsWith("\"") }
+                    tag = if (encoded) null else asks.getHeaderField("ETag")?.takeIf { it.startsWith("\"") }
                 }
                 if (!there) throw IOException()
                 receive(asks, 0)
@@ -264,7 +269,9 @@ internal class Run(private val context: Context, private val loads: Loads, val l
             }
             orRefused { keep() }
         }
-        if (load.size.let { it != null && it != at }) throw IOException()
+        // Under HttpEngine, Cronet may transparently decompress gzip/brotli while still reporting the wire Content-Length
+        // (and stripping Content-Encoding), so a cleanly completed decoded body can be larger than `load.size`.
+        if (load.size.let { it != null && (if (load.limits.http_engine) at < it else it != at) }) throw IOException()
         loads.change(load) {
             loads.places.finish(this)
             loaded = at

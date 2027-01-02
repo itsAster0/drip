@@ -541,7 +541,7 @@ Both begin with three values, and take the rest by name:
 - **`start_public` needs a permission up to Android 9.** The app's manifest says so with `android:maxSdkVersion="28"`, and `drip release` shows the line. The user is asked at the first use, and a no is `.Denied`.
 - An event can take some minutes when the app is closed. Longer work belongs in a [job](#jobs-at-a-moment). It can come a second time when the phone goes off in the middle of it.
 
-Timeouts, redirects, retries and update rates have defaults in `plugins/downloads.drip` (15 s connect, 30 s wait, 5 redirects, 10 tries, 500 ms open-app poll). Change them in `app.drip`, or pass `limits: downloads.Limits { ... }` per download:
+Timeouts, redirects, retries, update rates and `http_engine` (Android's Chrome-based HTTP stack, off by default) have defaults in `plugins/downloads.drip` (15 s connect, 30 s wait, 5 redirects, 10 tries, 500 ms open-app poll). Change them in `app.drip`, or pass `limits: downloads.Limits { ... }` per download:
 
 ```
 settings downloads { tries: 20  wait: 1m  poll: 1s }

@@ -1394,3 +1394,64 @@ test "put sends a single picked PDF" {
     assert_ne!(code, 0, "{said}");
     assert!(said.contains("128 MB") || said.contains("upload"), "{said}");
 }
+
+#[test]
+fn http_and_downloads_accept_http_engine_setting_and_per_call_override() {
+    let dir = temp_dir("http-engine-settings");
+    fs::write(
+        dir.join("app.drip"),
+        "settings http { http_engine: true }\nsettings downloads { http_engine: true }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&dir, &["plugin", "add", "http", "downloads"]);
+
+    fs::write(
+        dir.join("main.drip"),
+        r#"use http
+use downloads
+needs Http("portal.example.com")
+needs Downloads("portal.example.com")
+
+fn fetch() -> http.Page! {
+  let a = Http.get("/page") else fail
+  let b = Http.get("/fallback", http_engine: false) else fail
+  return if b.status == 200 { b } else { a }
+}
+
+fn save() -> nil! {
+  Downloads.start("/file.pdf", "file", "File") else fail
+  Downloads.start("/plain.pdf", "plain", "Plain", limits: downloads.Limits { http_engine: false }) else fail
+}
+
+fn main() { }
+
+test "http and downloads run with http_engine enabled" {
+  answer(Http.get, http.Page { body: "ok", status: 200 })
+  let page = fetch() else fail
+  check(page.body == "ok")
+  save() else fail
+  check(downloads.becomes("file", .Done))
+}
+"#,
+    )
+    .unwrap();
+
+    good(&dir, &["check", "main.drip"]);
+    good(&dir, &["test", "main.drip"]);
+
+    let settings_out = good(&dir, &["settings", "main.drip"]);
+    assert!(
+        settings_out.contains("http_engine") && settings_out.contains("true"),
+        "{settings_out}"
+    );
+
+    good(&dir, &["native", "main.drip", "out"]);
+    let http_kt = fs::read_to_string(dir.join("out/kotlin/http.kt")).unwrap();
+    assert!(http_kt.contains("http_engine: Boolean"), "{http_kt}");
+    let downloads_kt = fs::read_to_string(dir.join("out/kotlin/downloads.kt")).unwrap();
+    assert!(
+        downloads_kt.contains("val http_engine: Boolean"),
+        "{downloads_kt}"
+    );
+}

@@ -1,8 +1,10 @@
 package plugin.http_android
 
+import android.content.Context
 import drip.plugin.Cookies
 import drip.plugin.Error
 import drip.plugin.Tries
+import drip.plugin.openHttp
 import drip.plugin.sameServer
 import drip.plugin.sentTo
 import drip.plugin.withQuery
@@ -11,10 +13,12 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -76,8 +80,21 @@ private class ProgressStream(private val inner: OutputStream, private val lastPr
 }
 
 /** Waits for the answer, on a thread for slow work, or throws [Broken]. With a [body] it sends [Body.method]. [most] is how many bytes may come. */
-internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: String = "", connect: Int, wait: Int, redirects: Int, headers: Map<String, String> = emptyMap(), query: Map<String, String> = emptyMap()): Answered =
-    fetch(call, url, body, cookies, connect, wait, redirects, headers, query) { connection, jar, status, at ->
+internal fun ask(
+    context: Context,
+    call: Tries<*>,
+    url: String,
+    body: Body?,
+    most: Int,
+    cookies: String = "",
+    connect: Int,
+    wait: Int,
+    redirects: Int,
+    headers: Map<String, String> = emptyMap(),
+    query: Map<String, String> = emptyMap(),
+    httpEngine: Boolean = false,
+): Answered =
+    fetch(context, call, url, body, cookies, connect, wait, redirects, headers, query, httpEngine) { connection, jar, status, at ->
         val bytes = ByteArrayOutputStream()
         if (!connection.copyBody(status, most, bytes)) throw Broken(Error.Failed("The answer is too long"))
         Answered(status, connection.contentType ?: "", bytes.toByteArray(), jar.text, "$at")
@@ -88,8 +105,18 @@ private fun Throwable.noSpace() = generateSequence(this) { it.cause }.any {
 }
 
 /** Streams a `GET` answer straight into [into] when its status is 200, and returns the status. */
-internal fun askInto(call: Tries<*>, url: String, most: Int, into: File, connect: Int, wait: Int, redirects: Int): Int =
-    fetch(call, url, null, "", connect, wait, redirects) { connection, _, status, _ ->
+internal fun askInto(
+    context: Context,
+    call: Tries<*>,
+    url: String,
+    most: Int,
+    into: File,
+    connect: Int,
+    wait: Int,
+    redirects: Int,
+    httpEngine: Boolean = false,
+): Int =
+    fetch(context, call, url, null, "", connect, wait, redirects, httpEngine = httpEngine) { connection, _, status, _ ->
         if (status == 200) {
             val ok = try {
                 into.outputStream().use { out -> connection.copyBody(status, most, out) }
@@ -108,6 +135,7 @@ internal fun askInto(call: Tries<*>, url: String, most: Int, into: File, connect
     }
 
 private fun <T> fetch(
+    context: Context,
     call: Tries<*>,
     url: String,
     initialBody: Body?,
@@ -117,6 +145,7 @@ private fun <T> fetch(
     redirects: Int,
     headers: Map<String, String> = emptyMap(),
     query: Map<String, String> = emptyMap(),
+    httpEngine: Boolean = false,
     read: (HttpURLConnection, Cookies, Int, URL) -> T,
 ): T {
     if (!headers.all { (name, value) -> isHeader(name, value) }) throw Broken(Error.Failed("The question has a header that can't be sent"))
@@ -140,7 +169,7 @@ private fun <T> fetch(
         } catch (wrong: IllegalArgumentException) {
             throw Broken(Error.Failed(wrong.message!!))
         }
-        val connection = request.openConnection() as HttpURLConnection
+        val connection = openHttp(context, request, httpEngine)
         open.set(connection)
         // Nobody hears this any more.
         if (gone.get()) throw Broken(Error.Offline)
@@ -176,6 +205,7 @@ private fun <T> fetch(
             connection.disconnect()
             throw Broken(Error.Offline)
         }
+        val alreadyReached = reached
         reached = true
         val (status, next) = try {
             var earlyStatus: Int? = null
@@ -208,6 +238,12 @@ private fun <T> fetch(
                     out.close()
                 } catch (error: SocketTimeoutException) {
                     throw error
+                } catch (error: SSLException) {
+                    throw error
+                } catch (error: UnknownHostException) {
+                    throw error
+                } catch (error: ConnectException) {
+                    throw error
                 } catch (error: IOException) {
                     if (gone.get()) throw error
                     if (writeTimedOut.get()) throw SocketTimeoutException("write timed out")
@@ -228,6 +264,17 @@ private fun <T> fetch(
         } catch (error: SocketTimeoutException) {
             connection.disconnect()
             throw Broken(Error.TimedOut)
+        } catch (error: SSLException) {
+            connection.disconnect()
+            throw Broken(Error.Failed("The connection to the server isn't safe"))
+        } catch (error: UnknownHostException) {
+            connection.disconnect()
+            if (!gone.get() && !alreadyReached) call.serverAnswered(false)
+            throw Broken(if (alreadyReached) Error.Failed("The connection broke off") else Error.Offline)
+        } catch (error: ConnectException) {
+            connection.disconnect()
+            if (!gone.get() && !alreadyReached) call.serverAnswered(false)
+            throw Broken(if (alreadyReached) Error.Failed("The connection broke off") else Error.Offline)
         } catch (error: IOException) {
             connection.disconnect()
             throw Broken(Error.Failed("The connection broke off"))

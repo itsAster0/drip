@@ -30,6 +30,8 @@ pub settings {
   answer: size = 8 MB from 1 KB to 128 MB at most app.memory
   /// Largest total size of files in one upload.
   upload: size = 20 MB from 1 KB to 128 MB
+  /// Use Android's Chrome-based HTTP stack when the phone has it.
+  http_engine: bool = false
 }
 
 // `headers` go with each question, also when the server sends it on. What belongs to the connection or has a place of its own, such as
@@ -43,7 +45,8 @@ pub effect Http(host: text) {
     redirects: int = settings.redirects,
     answer: int = settings.answer,
     headers: private [text: text] = [:],
-    query: private [text: text] = [:]
+    query: private [text: text] = [:],
+    http_engine: bool = settings.http_engine
   ) -> Page!
   post(
     url: text,
@@ -55,7 +58,8 @@ pub effect Http(host: text) {
     answer: int = settings.answer,
     headers: private [text: text] = [:],
     send: Send = .Plain,
-    query: private [text: text] = [:]
+    query: private [text: text] = [:],
+    http_engine: bool = settings.http_engine
   ) -> Page!
   /// Sends 1 to 10 files by default with optional text fields as `multipart/form-data`.
   upload(
@@ -70,7 +74,8 @@ pub effect Http(host: text) {
     headers: private [text: text] = [:],
     limit: int = settings.upload,
     query: private [text: text] = [:],
-    file_count: int = settings.file_count
+    file_count: int = settings.file_count,
+    http_engine: bool = settings.http_engine
   ) -> Page!
   /// Sends one file as the whole request body (`PUT`) with `Content-Type: mime`.
   put(
@@ -84,6 +89,7 @@ pub effect Http(host: text) {
     answer: int = settings.answer,
     headers: private [text: text] = [:],
     limit: int = settings.upload,
-    query: private [text: text] = [:]
+    query: private [text: text] = [:],
+    http_engine: bool = settings.http_engine
   ) -> Page!
 }

@@ -173,6 +173,7 @@ impl App {
                             // Sent as most forms are.
                             Value::Int(0),
                             Value::Map(query),
+                            Value::Bool(false),
                         ],
                     ) if name.starts_with("http.Http.post") && query.is_empty() => {
                         let named = |name: &str| {

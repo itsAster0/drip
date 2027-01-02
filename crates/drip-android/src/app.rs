@@ -1577,7 +1577,8 @@ pub mod tests {
                     Value::Int(10),
                     Value::Int(8 << 20),
                     Value::Map(vec![]),
-                    Value::Map(vec![])
+                    Value::Map(vec![]),
+                    Value::Bool(false)
                 ]
             );
         }
@@ -1770,7 +1771,8 @@ pub mod tests {
                 Value::Int(5),
                 Value::Int(8_388_608),
                 Value::Map(vec![]),
-                Value::Map(vec![])
+                Value::Map(vec![]),
+                Value::Bool(false)
             ]
         );
         assert_eq!(
