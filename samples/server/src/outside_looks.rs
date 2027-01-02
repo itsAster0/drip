@@ -42,7 +42,7 @@ pub fn outside_looks(builder: Builder, setup: &Setup) -> Result<Builder, String>
             Failed
         })?;
         let now = core.now();
-        let (status, answer) = signer.post(&address, &body, now, 1).map_err(|why| {
+        let (status, answer) = signer.post_for(&address, &body, now, 1.6).map_err(|why| {
             eprintln!("outside_looks: {why}");
             Failed
         })?;

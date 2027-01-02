@@ -311,7 +311,11 @@ fn the_secret_is_made_once_with_mode_0600_and_signed_requests_verify() {
         .collect();
     let shown = String::from_utf8(shown).unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains(&shown));
-    assert!(!String::from_utf8_lossy(&out.stderr).contains(&shown));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains(&shown));
+    assert!(said.contains("shows it each time"));
+    assert!(said.contains("delete outside.key"));
+    assert!(!said.contains("Nobody can see it again"));
     let header = signature(&first, NOW, b"{\"x\":1}");
     assert!(verify(&first, &header, b"{\"x\":1}", NOW));
     assert!(!verify(&first, &header, b"{\"x\":2}", NOW));
@@ -719,7 +723,9 @@ fn outside_logins_refuse_wrong_big_slow_and_redirected_answers_as_nobody() {
     assert!(target.requests().is_empty());
     let began = Instant::now();
     assert!(api(address, "GET", "/v1/state", "slow", "", "").starts_with("HTTP/1.1 401 "));
-    assert!(began.elapsed() < Duration::from_secs(2));
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_millis(1300), "{waited:?}");
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
     running.stop();
 }
 
@@ -843,13 +849,18 @@ fn outside_looks_wrong_answers_leave_the_core_rules_in_place() {
     let (status, body) = look_at(address, "slow", false);
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("pick unknown"), "{body}");
-    assert!(began.elapsed() < Duration::from_secs(2));
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_millis(1300), "{waited:?}");
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
     let began = Instant::now();
     let (status, _) = look_at(address, "slow", true);
     assert_eq!(status, 503);
-    assert!(began.elapsed() < Duration::from_secs(2));
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_millis(1300), "{waited:?}");
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
     running.stop();
 }
+
 
 #[test]
 fn webhooks_a_later_app_starts_at_its_first_event_also_after_a_restart() {
@@ -1026,6 +1037,7 @@ fn webhooks_keep_one_small_position_file_for_each_address_and_app() {
     let text = std::fs::read_to_string(positions.join(APP)).unwrap();
     assert!(!text.is_empty() && text.len() < 300);
 }
+
 
 #[test]
 fn outside_logins_limit_hanging_questions_and_keep_own_login_working() {
@@ -1207,4 +1219,69 @@ fn a_custom_part_can_still_set_auth_when_no_part_gave_a_check() {
     assert!(api(address, "GET", "/v1/state", "magic", "", "").starts_with("HTTP/1.1 200 "));
     assert!(api(address, "GET", "/v1/state", "other", "", "").starts_with("HTTP/1.1 401 "));
     running.stop();
+}
+
+fn readme_javascript() -> String {
+    let readme = include_str!("../../README.md");
+    let start = readme.find("```javascript\n").unwrap() + "```javascript\n".len();
+    let end = readme[start..].find("\n```").unwrap() + start;
+    readme[start..end].to_string()
+}
+
+#[test]
+fn the_readme_javascript_checks_a_rust_signature_and_refuses_bad_headers() {
+    let secret = [7u8; 32];
+    let body = br#"{"x":1}"#;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let header = signature(&secret, now, body);
+    let hex: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node wasn't found, so the README JavaScript wasn't run");
+        return;
+    }
+    let javascript = readme_javascript();
+    let script = format!(
+        "{javascript}\n(async () => {{ console.log(JSON.stringify(await check(process.env.SECRET, process.env.HEADER, process.env.BODY))); }})();"
+    );
+    let run = |header: &str| -> String {
+        let out = std::process::Command::new("node")
+            .arg("-e")
+            .arg(&script)
+            .env("SECRET", &hex)
+            .env("HEADER", header)
+            .env("BODY", std::str::from_utf8(body).unwrap())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{header}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(run(&header), "true");
+    let old = signature(&secret, now - 1000, body);
+    assert_eq!(run(&old), "false");
+    for header in [
+        "".to_string(),
+        "abc".into(),
+        "123".into(),
+        ".".into(),
+        "123.".into(),
+        ".abcdef".into(),
+        "123.xyz".into(),
+        format!("123.{}", "A".repeat(64)),
+        "0".repeat(64),
+        format!("123.{}", "0".repeat(63)),
+        format!("-1.{}", "a".repeat(64)),
+    ] {
+        assert_eq!(run(&header), "false", "{header}");
+    }
 }

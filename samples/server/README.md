@@ -119,6 +119,7 @@ serve(&[
 go first and never ask. Names from outside get the mark `outside:` before them. `outside_looks` asks `looks_at`
 which channels a phone may have. All three read only addresses from the settings file: `https://`, or `http://`
 to this computer. `outside-secret <folder>` shows the shared 32-byte secret (also in `outside.key`, mode 0600).
+To make a new secret, delete `outside.key`, start the server again (or run `outside-secret`), and put the new one into the backend.
 
 ```text
 webhook https://backend.example.com/drip/events
@@ -150,11 +151,12 @@ POST /drip/looks    {"app":"in.example","data":"hello","picked":"main","own":"ma
 
 ```javascript
 async function check(secretHex, header, body) {
+  if (!/^\d+\.[0-9a-f]{64}$/.test(header)) return false;
   const [seconds, hex] = header.split(".");
-  if (!seconds || Math.abs(Date.now() / 1000 - Number(seconds)) > 300) return false;
+  if (Math.abs(Date.now() / 1000 - Number(seconds)) > 300) return false;
   const raw = (s) => Uint8Array.from(s.match(/../g), (x) => parseInt(x, 16));
   const key = await crypto.subtle.importKey("raw", raw(secretHex), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  return crypto.subtle.verify("HMAC", key, raw(hex), new TextEncoder().encode(`${seconds}.${body}`));
+  return crypto.subtle.verify("HMAC", key, raw(hex), new TextEncoder().encode(seconds + "." + body));
 }
 ```
 
