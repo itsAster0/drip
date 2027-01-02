@@ -85,7 +85,8 @@ serve(&[
   `rule` is `off`, `on` or such as `2% 2x from 200`. It changes with an ordinary channel
   stop or take back, by `the counts`, with the numbers in the reason. A person who lets
   the release go on wins: it isn't stopped by itself again. Two servers on one store stop
-  it once.
+  it once. Sending `"try":true` on a `POST` answers with the state a change would leave,
+  like `GET` does, and writes nothing.
 - `switches` serves the complete switch file at `/ext/switches/<app>` without
   a login, from the one stored value of each app and the newest release lists.
   `/ext/switches/<app>/edit` lists names, types, defaults, releases, values and

@@ -202,12 +202,12 @@ impl Context<'_> {
                 _ => None,
             };
             let before_newest = match change {
-                Change::Share { channel, .. }
-                | Change::Stop(channel)
-                | Change::Step(channel) => state
-                    .as_ref()
-                    .and_then(|it| it.channels.get(channel))
-                    .and_then(|it| some(it.newest())),
+                Change::Share { channel, .. } | Change::Stop(channel) | Change::Step(channel) => {
+                    state
+                        .as_ref()
+                        .and_then(|it| it.channels.get(channel))
+                        .and_then(|it| some(it.newest()))
+                }
                 _ => None,
             };
             match change {

@@ -33,6 +33,10 @@ pub(super) fn get(part: &Part, caller: Option<&Context<'_>>, app: &str) -> Respo
         Ok(found) => found,
         Err(problem) => return problem_response(problem),
     };
+    ok(listing(&declarations, &switches, seen))
+}
+
+fn listing(declarations: &Declarations, switches: &Switches, seen: u64) -> Json {
     let names: BTreeSet<String> = declarations
         .names()
         .into_iter()
@@ -41,13 +45,12 @@ pub(super) fn get(part: &Part, caller: Option<&Context<'_>>, app: &str) -> Respo
         .collect();
     let entries: Vec<Json> = names
         .into_iter()
-        .map(|name| entry(&declarations, &switches, &name))
+        .map(|name| entry(declarations, switches, &name))
         .collect();
-    let body = object([
+    object([
         ("seen".into(), json::number(seen)),
         ("switches".into(), Json::Array(entries)),
-    ]);
-    ok(body)
+    ])
 }
 
 fn entry(declarations: &Declarations, switches: &Switches, name: &str) -> Json {
@@ -176,6 +179,7 @@ struct Asked {
     steps: Option<String>,
     at: Option<String>,
     reason: String,
+    try_it: bool,
 }
 
 fn bad_request(why: &str) -> Response {
@@ -196,7 +200,7 @@ fn parse_asked(body: &[u8]) -> Result<Asked, String> {
     };
     for key in fields.keys() {
         if ![
-            "seen", "name", "action", "value", "share", "for", "steps", "at", "reason",
+            "seen", "name", "action", "value", "share", "for", "steps", "at", "reason", "try",
         ]
         .contains(&key.as_str())
         {
@@ -207,6 +211,11 @@ fn parse_asked(body: &[u8]) -> Result<Asked, String> {
         .remove("seen")
         .and_then(|value| value.unsigned())
         .ok_or("Expected an unsigned integer for seen")?;
+    let try_it = match fields.remove("try") {
+        None => false,
+        Some(Json::Bool(value)) => value,
+        Some(_) => return Err("Expected a boolean for try".into()),
+    };
     let name = match fields.remove("name") {
         Some(Json::Text(text)) => text,
         _ => return Err("Expected text for name".into()),
@@ -244,6 +253,7 @@ fn parse_asked(body: &[u8]) -> Result<Asked, String> {
             steps: None,
             at: None,
             reason,
+            try_it,
         });
     }
     let value = match fields.remove("value") {
@@ -264,6 +274,7 @@ fn parse_asked(body: &[u8]) -> Result<Asked, String> {
         steps,
         at,
         reason,
+        try_it,
     })
 }
 
@@ -342,6 +353,7 @@ pub(crate) fn edit_action(
         steps: edit.steps.map(str::to_string),
         at: edit.at.map(str::to_string),
         reason: String::new(),
+        try_it: false,
     };
     set_action(declarations, switches, &asked)
 }
@@ -402,13 +414,36 @@ pub(super) fn post(part: &Part, caller: Option<&Context<'_>>, app: &str, body: &
             };
             (declarations, action, asked.reason.clone())
         }
-        "stop" => (Declarations::default(), Action::Stop, asked.reason.clone()),
-        _ => (
-            Declarations::default(),
-            Action::Cancel,
-            asked.reason.clone(),
-        ),
+        "stop" => {
+            let declarations = if asked.try_it {
+                match Declarations::load(&part.core, app) {
+                    Ok(found) => found,
+                    Err(why) => return problem_response(from_declarations(why)),
+                }
+            } else {
+                Declarations::default()
+            };
+            (declarations, Action::Stop, asked.reason.clone())
+        }
+        _ => {
+            let declarations = if asked.try_it {
+                match Declarations::load(&part.core, app) {
+                    Ok(found) => found,
+                    Err(why) => return problem_response(from_declarations(why)),
+                }
+            } else {
+                Declarations::default()
+            };
+            (declarations, Action::Cancel, asked.reason.clone())
+        }
     };
+    if asked.try_it {
+        return match super::next_state(&log, &declarations, &asked.name, asked.seen, &actions, now)
+        {
+            Ok((switches, _)) => ok(listing(&declarations, &switches, asked.seen)),
+            Err(problem) => problem_response(problem),
+        };
+    }
     match change(
         &log,
         &declarations,

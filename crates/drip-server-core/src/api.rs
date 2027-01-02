@@ -468,8 +468,24 @@ fn respond(context: &Context<'_>, head: &Head, connection: &mut Connection) -> R
             } else {
                 String::new()
             };
+            let try_it = match fields.0.remove("try") {
+                None => false,
+                Some(Bool(value)) => value,
+                Some(_) => return Err(bad("Expected a boolean for try")),
+            };
             let command = fields.command()?;
             fields.end()?;
+            if try_it {
+                let state = context.after(app, seen, &channel, command)?;
+                let now = (context.keeper.now)();
+                let published = context.keeper.published(app);
+                return json(view(View::App {
+                    seen,
+                    now,
+                    published,
+                    state: Box::new(state),
+                }));
+            }
             receipt(context.change(app, seen, &channel, command, &reason))
         }
         _ => Err(404.into()),

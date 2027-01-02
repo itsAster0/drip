@@ -72,7 +72,7 @@ numbers. Duplicate and extra fields are errors. JSON limits are 64 KiB in, 16 Mi
 | `PUT put/<app>/file/<hash>` or `paper/<hash>` | Bytes | `{}` |
 | `POST register/<app>` | `{"turn":0,"first":"<hex>","second":"<hex>"}` | `seen` and `late` |
 | `POST release/<app>/<seen>` | Signed slip bytes. Optional header `Drip-Delivery: {"rollout":"10"}` or `{"preview":3600}` | `seen` and `late` |
-| `POST change/<app>` | `{"seen":3,"channel":"beta","command":"stop","reason":"check reports"}` | `seen` and `late` |
+| `POST change/<app>` | `{"seen":3,"channel":"beta","command":"stop","reason":"check reports"}`; add `"try":true` to answer with the state a change would leave, like `GET state/<app>`, and write nothing | `seen` and `late`, or the state with `try` |
 
 `reason` is optional. Use `create`, `stop`, `cancel`, `expire` or `advance` alone. Give `preview` its
 `seconds`, `revert` a `release`, `share` and `defaults` a `rollout` string, and `give` both `release`
