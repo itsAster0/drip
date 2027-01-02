@@ -16,7 +16,7 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 - [x] `http`: support a `private` response body so OAuth replies, Gmail messages and one-time keys stay out of `Replay`
 - [x] Language: allow `private` offsets when slicing `private text`
 - [x] Tooling: catch Kotlin binding override mismatches (such as `call` → `call_`) during `drip check`
-- [ ] Views: let sideways `scroll` keep overhanging badges unclipped on the cross axis, and keep `scroll.show` clear of floating headers
+- [x] Views: let sideways `scroll` keep overhanging badges unclipped on the cross axis, and keep `scroll.show` clear of floating headers
 - [ ] Unconfirmed Mate bugs (waiting for a small repro): high-row `list` jumping when redrawn during upward scroll; `Clock.now()` staying on the old time after a manual phone clock change
 
 ### C. Android compatibility and toolchain
