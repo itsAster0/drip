@@ -9,6 +9,7 @@ use drip_server_core::{
 
 use super::json::{self, Json};
 use super::{Action, Declarations, Part, Problem, Switches, change, data, kind, read, shown};
+use crate::time::parse_moment;
 
 pub(super) fn get(part: &Part, caller: Option<&Context<'_>>, app: &str) -> Response {
     let Some(caller) = caller else {
@@ -582,90 +583,6 @@ fn describe(value: &Json) -> String {
         Json::Array(_) => "a list".into(),
         Json::Object(_) => "an object".into(),
     }
-}
-
-fn parse_moment(text: &str) -> Result<u64, String> {
-    let trimmed = text.trim();
-    let wrong = || {
-        format!(
-            "`{text}` isn't a date and time. Write it as `2026-12-28 09:00` or `2026-12-28 09:00 +05:30`"
-        )
-    };
-    let (date_time, explicit) = if let Some(rest) = trimmed
-        .strip_suffix('Z')
-        .or_else(|| trimmed.strip_suffix('z'))
-    {
-        (rest.trim_end(), Some(0))
-    } else if let Some((head, tail)) = trimmed.rsplit_once(' ')
-        && looks_like_offset(tail)
-    {
-        (head.trim_end(), Some(parse_offset(tail).ok_or_else(wrong)?))
-    } else {
-        (trimmed, None)
-    };
-    let (date, time) = date_time
-        .split_once(' ')
-        .or_else(|| date_time.split_once('T'))
-        .ok_or_else(wrong)?;
-    let mut d = date.split('-');
-    let (y, mo, da) = (
-        d.next().ok_or_else(wrong)?,
-        d.next().ok_or_else(wrong)?,
-        d.next().ok_or_else(wrong)?,
-    );
-    if d.next().is_some() || y.len() != 4 || mo.len() != 2 || da.len() != 2 {
-        return Err(wrong());
-    }
-    let mut t = time.trim().split(':');
-    let (hh, mm) = (t.next().ok_or_else(wrong)?, t.next().ok_or_else(wrong)?);
-    if t.next().is_some() || hh.len() != 2 || mm.len() != 2 {
-        return Err(wrong());
-    }
-    let year: i32 = y.parse().map_err(|_| wrong())?;
-    let month: u8 = mo.parse().map_err(|_| wrong())?;
-    let day: u8 = da.parse().map_err(|_| wrong())?;
-    let hour: u8 = hh.parse().map_err(|_| wrong())?;
-    let minute: u8 = mm.parse().map_err(|_| wrong())?;
-    let naive = crate::time::civil_to_unix(year, month, day, hour, minute).ok_or_else(wrong)?;
-    let offset = explicit.unwrap_or(0);
-    let utc = naive as i64 - i64::from(offset) * 60;
-    u64::try_from(utc).map_err(|_| wrong())
-}
-
-fn looks_like_offset(token: &str) -> bool {
-    token.eq_ignore_ascii_case("utc")
-        || token.eq_ignore_ascii_case("z")
-        || token.starts_with('+')
-        || token.starts_with('-')
-}
-
-fn parse_offset(text: &str) -> Option<i16> {
-    if text.eq_ignore_ascii_case("utc") || text.eq_ignore_ascii_case("z") {
-        return Some(0);
-    }
-    let (sign, rest) = match text.as_bytes().first()? {
-        b'+' => (1i16, &text[1..]),
-        b'-' => (-1i16, &text[1..]),
-        _ => return None,
-    };
-    let (hours, minutes) = match rest.split_once(':') {
-        Some((h, m)) => (h, m),
-        None => (rest, "00"),
-    };
-    if !(1..=2).contains(&hours.len())
-        || minutes.len() != 2
-        || !hours.bytes().all(|b| b.is_ascii_digit())
-        || !minutes.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let h: i16 = hours.parse().ok()?;
-    let m: i16 = minutes.parse().ok()?;
-    if m >= 60 {
-        return None;
-    }
-    let total = sign * (h * 60 + m);
-    (-720..=840).contains(&total).then_some(total)
 }
 
 #[cfg(test)]

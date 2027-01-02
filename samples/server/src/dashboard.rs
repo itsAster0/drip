@@ -31,6 +31,7 @@ const FEW: usize = 10;
 /// How long a session lasts.
 const SESSION_SECS: u64 = 7 * 86_400;
 
+pub(crate) const BAD_REQUEST: &str = "This isn't a request that this server reads";
 const STYLE: &str = include_str!("dashboard/style.css");
 const CSP: &str = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const COOKIE: &str = "__Host-drip";
@@ -209,12 +210,7 @@ impl Dashboard {
                 return self.error_page(None, None, 413, "It's too large");
             }
             let Some(form) = fields(&request.body) else {
-                return self.error_page(
-                    None,
-                    None,
-                    400,
-                    "This isn't a request that this server reads",
-                );
+                return self.error_page(None, None, 400, BAD_REQUEST);
             };
             return self.log_in(request, &form);
         }
@@ -237,7 +233,7 @@ impl Dashboard {
         let context = match core.context(&actor.name, &apps, &channels, &actor.actions) {
             Ok(context) => context,
             Err(why) => {
-                let (status, why) = trouble_pair(why);
+                let Stop(status, why) = Stop::from(why);
                 return self.error_page(Some(&here), app, status, &why);
             }
         };
@@ -246,12 +242,7 @@ impl Dashboard {
                 return self.error_page(Some(&here), app_of(&path), 413, "It's too large");
             }
             let Some(form) = fields(&request.body) else {
-                return self.error_page(
-                    Some(&here),
-                    app_of(&path),
-                    400,
-                    "This isn't a request that this server reads",
-                );
+                return self.error_page(Some(&here), app_of(&path), 400, BAD_REQUEST);
             };
             let given = form.get("token").and_then(|it| Name::read(it));
             let right = Name::read(&here.token());
@@ -263,26 +254,22 @@ impl Dashboard {
                     "The page that asked for this isn't from your login. Open it again",
                 );
             }
-            match path.as_slice() {
-                ["logout"] => {
-                    if let Err(why) = self.end_session(&here.secret) {
-                        return self.storage_error(Some(&here), None, why);
-                    }
-                    let gone = cookie_for("", 0);
-                    return go("/ext/dashboard", Some(&gone));
+            if path.as_slice() == ["logout"] {
+                if let Err(why) = self.end_session(&here.secret) {
+                    return self.storage_error(Some(&here), None, why);
                 }
-                [app, "ask"] => return self.before(&here, &context, app, &form),
-                [app, "do"] => return self.change(&here, &context, app, &form),
-                [app, "rule"] => return self.rule_change(&here, &context, app, &form),
-                _ => {
-                    return self.error_page(
-                        Some(&here),
-                        app_of(&path),
-                        404,
-                        "There is nothing here",
-                    );
-                }
+                let gone = cookie_for("", 0);
+                return go("/ext/dashboard", Some(&gone));
             }
+            let result = match path.as_slice() {
+                [app, "ask"] => pages::before(self, &here, &context, app, &form),
+                [app, "do"] => pages::change(self, &here, &context, app, &form),
+                _ => Err(Stop(404, "There is nothing here".into())),
+            };
+            return match result {
+                Ok(response) => response,
+                Err(Stop(status, why)) => self.error_page(Some(&here), app_of(&path), status, &why),
+            };
         }
         let up_to = |text: &str| {
             text.parse::<u64>()
@@ -291,7 +278,7 @@ impl Dashboard {
         let result = self.page(&here, &context, &path, up_to);
         match result {
             Ok(body) => page(200, body),
-            Err((status, why)) => self.error_page(Some(&here), app, status, &why),
+            Err(Stop(status, why)) => self.error_page(Some(&here), app, status, &why),
         }
     }
 
@@ -301,74 +288,51 @@ impl Dashboard {
         context: &Context<'_>,
         path: &[&str],
         up_to: impl Fn(&str) -> Result<u64, Trouble>,
-    ) -> Result<String, (u16, String)> {
+    ) -> Result<String, Stop> {
         if path.first().is_some_and(|first| !is_app(first)) {
-            return Err((404, "There is nothing here".into()));
+            return Err(Stop(404, "There is nothing here".into()));
         }
         match path {
-            [] => pages::apps(self, here, context),
+            [] => pages::apps(here, context),
             [app] => pages::app(self, here, context, app),
             [app, "releases"] => pages::releases(self, here, context, app, u64::MAX),
-            [app, "releases", last] => pages::releases(
-                self,
-                here,
-                context,
-                app,
-                up_to(last).map_err(trouble_pair)?,
-            ),
+            [app, "releases", last] => {
+                pages::releases(self, here, context, app, up_to(last).map_err(Stop::from)?)
+            }
             [app, "changes"] => pages::changes(self, here, context, app, u64::MAX),
-            [app, "changes", last] => pages::changes(
-                self,
-                here,
-                context,
-                app,
-                up_to(last).map_err(trouble_pair)?,
-            ),
+            [app, "changes", last] => {
+                pages::changes(self, here, context, app, up_to(last).map_err(Stop::from)?)
+            }
             [app, "counts"] => {
                 if !self.setup.marked("counts") {
-                    return Err((404, "There is nothing here".into()));
+                    return Err(Stop(404, "There is nothing here".into()));
                 }
                 pages::counts(self, here, context, app)
             }
             [app, "switches"] => {
                 if !self.setup.marked("switches") {
-                    return Err((404, "There is nothing here".into()));
+                    return Err(Stop(404, "There is nothing here".into()));
                 }
                 pages::switches(self, here, context, app, 0)
             }
             [app, "switches", skip] => {
                 if !self.setup.marked("switches") {
-                    return Err((404, "There is nothing here".into()));
+                    return Err(Stop(404, "There is nothing here".into()));
                 }
                 let skip = skip
                     .parse()
-                    .map_err(|_| (404, "There is nothing here".into()))?;
+                    .map_err(|_| Stop(404, "There is nothing here".into()))?;
                 pages::switches(self, here, context, app, skip)
             }
-            _ => Err((404, "There is nothing here".into())),
+            _ => Err(Stop(404, "There is nothing here".into())),
         }
     }
 
-    fn session(&self, request: &Request) -> Result<Option<(Here, Actor)>, io::Error> {
+    fn session(&self, request: &Request) -> io::Result<Option<(Here, Actor)>> {
         let Some(secret) = cookie_value(request) else {
             return Ok(None);
         };
-        if Name::read(&secret).is_none() {
-            return Ok(None);
-        }
-        let Some(bytes) = self.own.read(&session_path(&secret), 512)? else {
-            return Ok(None);
-        };
-        let Some((name, hash, until)) = read_session(&bytes) else {
-            return Ok(None);
-        };
-        if self.core.now() >= until {
-            return Ok(None);
-        }
-        let Some(actor) = self.logins.actor_by_hash(&name, &hash) else {
-            return Ok(None);
-        };
-        Ok(Some((Here { name, secret }, actor)))
+        session_for(&self.own, &self.logins, self.core.now(), &secret)
     }
 
     fn end_session(&self, secret: &str) -> io::Result<()> {
@@ -408,12 +372,7 @@ impl Dashboard {
 
     fn log_in(&self, request: &Request, form: &Form) -> Response {
         let Some(login) = form.get("login") else {
-            return self.error_page(
-                None,
-                None,
-                400,
-                "This isn't a request that this server reads",
-            );
+            return self.error_page(None, None, 400, BAD_REQUEST);
         };
         let app = form.get("to").filter(|it| is_app(it));
         let app = app.map_or("", String::as_str);
@@ -505,40 +464,6 @@ impl Dashboard {
         page(status, text)
     }
 
-    pub(crate) fn before(
-        &self,
-        here: &Here,
-        context: &Context<'_>,
-        app: &str,
-        form: &Form,
-    ) -> Response {
-        pages::before(self, here, context, app, form)
-    }
-
-    pub(crate) fn change(
-        &self,
-        here: &Here,
-        context: &Context<'_>,
-        app: &str,
-        form: &Form,
-    ) -> Response {
-        pages::change(self, here, context, app, form)
-    }
-
-    pub(crate) fn rule_change(
-        &self,
-        here: &Here,
-        context: &Context<'_>,
-        app: &str,
-        form: &Form,
-    ) -> Response {
-        pages::rule_change(self, here, context, app, form)
-    }
-
-    pub(crate) fn has_changes(&self) -> bool {
-        true
-    }
-
     /// Whether a part was installed, asked when a page is made.
     pub(crate) fn has(&self, part: &str) -> bool {
         self.setup.marked(part)
@@ -546,7 +471,9 @@ impl Dashboard {
 
     /// The counts of the running counts part, if it is installed.
     pub(crate) fn counts(&self) -> Option<Arc<Counts>> {
-        self.has("counts").then(|| self.setup.counts_with(None).ok()).flatten()
+        self.has("counts")
+            .then(|| self.setup.counts_with(None).ok())
+            .flatten()
     }
 }
 
@@ -554,27 +481,52 @@ fn app_of<'a>(path: &[&'a str]) -> Option<&'a str> {
     path.first().copied().filter(|it| is_app(it))
 }
 
-fn trouble_pair(why: Trouble) -> (u16, String) {
-    match why {
-        Trouble::Denied => (403, "Permission denied".into()),
-        Trouble::Missing(why) => (404, why),
-        Trouble::Changed(why) => (409, why),
-        Trouble::Refused(why) => (422, why),
-        Trouble::Signature => (401, "Permission denied".into()),
-        Trouble::Damaged(why) => (500, why),
-        Trouble::Disk(error) if error.kind() == crate::bucket::AWAY => (
-            503,
-            "The server can't reach its bucket, so nothing can be changed now".into(),
-        ),
-        Trouble::Disk(error) => (
-            500,
-            format!("The server can't read its files: {}", error.kind()),
-        ),
+#[derive(Debug)]
+pub(crate) struct Stop(pub u16, pub String);
+
+impl Stop {
+    pub(crate) fn new(status: u16, why: impl Into<String>) -> Self {
+        Self(status, why.into())
     }
 }
 
-pub(crate) fn io_trouble(why: io::Error) -> Trouble {
-    Trouble::Disk(why)
+impl From<Trouble> for Stop {
+    fn from(why: Trouble) -> Self {
+        match why {
+            Trouble::Denied => Stop(403, "Permission denied".into()),
+            Trouble::Missing(why) => Stop(404, why),
+            Trouble::Changed(why) => Stop(409, why),
+            Trouble::Refused(why) => Stop(422, why),
+            Trouble::Signature => Stop(401, "Permission denied".into()),
+            Trouble::Damaged(why) => Stop(500, why),
+            Trouble::Disk(error) if error.kind() == crate::bucket::AWAY => Stop(
+                503,
+                "The server can't reach its bucket, so nothing can be changed now".into(),
+            ),
+            Trouble::Disk(error) => Stop(
+                500,
+                format!("The server can't read its files: {}", error.kind()),
+            ),
+        }
+    }
+}
+
+impl From<io::Error> for Stop {
+    fn from(why: io::Error) -> Self {
+        Stop::from(Trouble::Disk(why))
+    }
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Self {
+        Stop(422, why)
+    }
+}
+
+impl From<crate::switches::Problem> for Stop {
+    fn from(problem: crate::switches::Problem) -> Self {
+        Stop(problem.status(), problem.message().to_string())
+    }
 }
 
 pub(crate) fn cookie_value(request: &Request) -> Option<String> {
@@ -618,6 +570,37 @@ fn local_origin(origin: &str) -> bool {
     !port.is_empty()
         && port.bytes().all(|byte| byte.is_ascii_digit())
         && port.parse::<u16>().is_ok()
+}
+
+/// Reads the one session file for a cookie secret and returns who it belongs to.
+fn session_for(
+    own: &Own,
+    logins: &Logins,
+    now: u64,
+    secret: &str,
+) -> io::Result<Option<(Here, Actor)>> {
+    if Name::read(secret).is_none() {
+        return Ok(None);
+    }
+    let Some(bytes) = own.read(&session_path(secret), 512)? else {
+        return Ok(None);
+    };
+    let Some((name, hash, until)) = read_session(&bytes) else {
+        return Ok(None);
+    };
+    if now >= until {
+        return Ok(None);
+    }
+    let Some(actor) = logins.actor_by_hash(&name, &hash) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        Here {
+            name,
+            secret: secret.to_string(),
+        },
+        actor,
+    )))
 }
 
 fn session_path(secret: &str) -> String {

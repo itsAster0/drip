@@ -21,9 +21,7 @@ mod json;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use data::{
-    Action, Switches, details, fits, kind, names, shown, status,
-};
+pub(crate) use data::{Action, Switches, details, fits, kind, names, shown, status};
 pub use decl::Declarations;
 pub(crate) use edit::{Edit, declarations, edit_action};
 

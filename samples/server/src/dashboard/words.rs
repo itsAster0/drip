@@ -80,10 +80,6 @@ pub(crate) fn audience(
 }
 
 pub(crate) fn has(state: &State, channel: &Channel) -> String {
-    has_in(state, channel, None)
-}
-
-pub(crate) fn has_in(state: &State, channel: &Channel, _zone: Option<&()>) -> String {
     let mut out = match channel.at() {
         0 => "has nothing for all phones".to_string(),
         at => format!("has {} for all phones", named(state, at)),

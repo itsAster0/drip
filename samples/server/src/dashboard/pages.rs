@@ -4,20 +4,16 @@ use drip_code::exports::Constant;
 use drip_engine::release::{List, Rule, preview_slug};
 use drip_release::{BackTo, Slip, Went, when};
 use drip_server_core::{
-    Batch, ChangeEntry, ChangeKind, Channel, Command, Hours, Item, MAIN, Rollout, Shares, State,
-    is_plain, shown_span, span,
+    Action, Batch, ChangeEntry, ChangeKind, Channel, Command, Hours, Item, MAIN, Rollout, Shares,
+    State, is_plain, shown_span, span,
 };
 
-pub(super) fn apps(
-    _dash: &Dashboard,
-    here: &Here,
-    context: &Context<'_>,
-) -> Result<String, (u16, String)> {
+pub(super) fn apps(here: &Here, context: &Context<'_>) -> Result<String, Stop> {
     let now = words::clock(context);
     let apps = match context.state(Query::Apps) {
         Ok(View::Apps(apps)) => apps,
-        Ok(_) => return Err((500, "The server can't read its files".into())),
-        Err(why) => return Err(trouble_pair(why)),
+        Ok(_) => return Err(Stop(500, "The server can't read its files".into())),
+        Err(why) => return Err(why.into()),
     };
     Ok(whole("All apps", Some(here), |out| {
         out.html("<h1>All apps</h1>\n");
@@ -48,7 +44,7 @@ pub(super) fn apps(
                         let end = if previews == 1 { "" } else { "s" };
                         put!(out; "<p class=\"soft small\">" (previews) " active preview" (end) "</p>\n");
                     }
-                    if may_all(context, &app, drip_server_core::Action::Events)
+                    if may_all(context, &app, Action::Events)
                         && let Ok(page) = context.changes(&app, None, 1)
                         && let Some(last) = page.items.first()
                     {
@@ -62,7 +58,7 @@ pub(super) fn apps(
                 Ok(_) => {}
                 Err(why) => {
                     out.html("<p class=\"bad lines\">");
-                    out.said(&trouble_pair(why).1);
+                    out.said(&Stop::from(why).1);
                     out.html("</p>\n");
                 }
             }
@@ -82,13 +78,13 @@ pub(super) fn first_steps(out: &mut Page) {
     );
 }
 
-fn state_of(context: &Context<'_>, app: &str) -> Result<(u64, u64, State), (u16, String)> {
+fn state_of(context: &Context<'_>, app: &str) -> Result<(u64, u64, State), Stop> {
     match context.state(Query::App(app)) {
         Ok(View::App {
             seen, now, state, ..
         }) => Ok((seen, now, *state)),
-        Ok(_) => Err((500, "The server can't read its files".into())),
-        Err(why) => Err(trouble_pair(why)),
+        Ok(_) => Err(Stop(500, "The server can't read its files".into())),
+        Err(why) => Err(why.into()),
     }
 }
 
@@ -165,10 +161,6 @@ fn bar(out: &mut Page, share: u8) {
         <rect class=\"all\" width=\"100\" height=\"8\"/><rect class=\"part\" width=\"" (share) "\" height=\"8\"/></svg>\n");
 }
 
-fn whole_app(context: &Context<'_>, app: &str, action: drip_server_core::Action) -> bool {
-    context.may(app, "*", action)
-}
-
 fn may_all(context: &Context<'_>, app: &str, action: drip_server_core::Action) -> bool {
     context.may(app, "*", action)
 }
@@ -187,7 +179,7 @@ pub(super) fn app(
     here: &Here,
     context: &Context<'_>,
     app: &str,
-) -> Result<String, (u16, String)> {
+) -> Result<String, Stop> {
     let (seen, now, state) = state_of(context, app)?;
     let cards = release_cards(context, &state, u64::MAX, FEW);
     let asks = Asks { here, app, seen };
@@ -210,7 +202,7 @@ pub(super) fn app(
         out.html("<section class=\"card\">\n<h3>New releases</h3>\n<p>");
         out.said(&words::new_ones(&state));
         out.html(". Going back always goes to all phones</p>\n");
-        if whole_app(context, app, drip_server_core::Action::Defaults) {
+        if may_all(context, app, Action::Defaults) {
             out.html("<details><summary>Let them go somewhere else</summary>\n");
             asks.form(out, "new", |out| {
                 out.html("<label>Channel<select name=\"channel\">");
@@ -234,7 +226,7 @@ pub(super) fn app(
             });
             out.html("</details>\n");
         }
-        if whole_app(context, app, drip_server_core::Action::Create) {
+        if may_all(context, app, Action::Create) {
             out.html("<details><summary>Make a new channel</summary>\n");
             asks.form(out, "channel", |out| {
                 out.html("<label>Its name, with a-z, 0-9 and -<input name=\"channel\" maxlength=\"30\" autocomplete=\"off\" autocapitalize=\"off\" \
@@ -264,7 +256,7 @@ pub(super) fn app(
         if count > FEW {
             put!(out; "<p><a href=\"/ext/dashboard/" (app) "/releases\">All " (count) " releases</a></p>\n");
         }
-        if may_all(context, app, drip_server_core::Action::Events) {
+        if may_all(context, app, Action::Events) {
             out.html("<h2>Changes</h2>\n");
             changes_list(out, context, app, None, FEW, now, &state);
             if seen > FEW as u64 {
@@ -285,12 +277,12 @@ fn channel_card(
     channel: &Channel,
     now: u64,
 ) {
-    let action = drip_server_core::Action::Share;
+    let action = Action::Share;
     let can_share = may_channel(context, asks.app, name, action);
-    let can_stop = may_channel(context, asks.app, name, drip_server_core::Action::Stop);
-    let can_cancel = may_channel(context, asks.app, name, drip_server_core::Action::Cancel);
-    let can_revert = whole_app(context, asks.app, drip_server_core::Action::Revert);
-    let can_give = may_channel(context, asks.app, name, drip_server_core::Action::Give);
+    let can_stop = may_channel(context, asks.app, name, Action::Stop);
+    let can_cancel = may_channel(context, asks.app, name, Action::Cancel);
+    let can_revert = may_all(context, asks.app, Action::Revert);
+    let can_give = may_channel(context, asks.app, name, Action::Give);
     put!(out; "<section class=\"card\" aria-label=\"" (name) "\">\n<h3>" (name) "</h3>\n<p class=\"lines\">");
     out.said(&format!("It {}", words::has(state, channel)));
     out.html("</p>\n");
@@ -332,10 +324,7 @@ fn channel_card(
                         now: next.share,
                         then: going.then[1..].to_vec(),
                     };
-                    let hours = going
-                        .hours
-                        .map(|it| it.to_string())
-                        .unwrap_or_default();
+                    let hours = going.hours.map(|it| it.to_string()).unwrap_or_default();
                     asks.form(out, "next", |out| {
                         in_channel(out, name);
                         put!(out; "<input type=\"hidden\" name=\"share\" value=\"" (next_shares.to_string()) "\">");
@@ -496,10 +485,9 @@ fn channel_rule(
                 }
                 out.html("</p>\n");
             }
-            let can_stop = may_channel(context, asks.app, name, drip_server_core::Action::Stop);
+            let can_stop = may_channel(context, asks.app, name, Action::Stop);
             if can_stop {
-                let can_revert =
-                    may_channel(context, asks.app, name, drip_server_core::Action::Revert);
+                let can_revert = may_channel(context, asks.app, name, Action::Revert);
                 asks.form(out, "rule", |out| {
                     in_channel(out, name);
                     put!(out; "<input type=\"hidden\" name=\"rule_seen\" value=\"" (view.seen) "\">");
@@ -543,7 +531,7 @@ fn preview_card(
     channel: &Channel,
     now: u64,
 ) {
-    let can_preview = may_channel(context, app, name, drip_server_core::Action::Preview);
+    let can_preview = may_channel(context, app, name, Action::Preview);
     put!(out; "<section class=\"card\" aria-label=\"" (name) "\">\n<div class=\"top\"><h3>" (name) "</h3>\
         <a href=\"/ext/preview/" (app) "/" (slug) "\">Landing page</a></div>\n<p class=\"lines\">");
     out.said(&format!("It {}", words::has(state, channel)));
@@ -632,7 +620,7 @@ pub(super) fn releases(
     context: &Context<'_>,
     app: &str,
     last: u64,
-) -> Result<String, (u16, String)> {
+) -> Result<String, Stop> {
     let (_, now, state) = state_of(context, app)?;
     let cards = release_cards(context, &state, last, MANY);
     let older = cards.last().and_then(|it| {
@@ -658,15 +646,13 @@ pub(super) fn changes(
     context: &Context<'_>,
     app: &str,
     before: u64,
-) -> Result<String, (u16, String)> {
+) -> Result<String, Stop> {
     let _ = dash;
     let (_, now, state) = state_of(context, app)?;
     let page = if before == u64::MAX {
-        context.changes(app, None, MANY).map_err(trouble_pair)?
+        context.changes(app, None, MANY)?
     } else {
-        context
-            .changes(app, Some(before), MANY)
-            .map_err(trouble_pair)?
+        context.changes(app, Some(before), MANY)?
     };
     Ok(whole(&format!("Changes of {app}"), Some(here), |out| {
         put!(out; "<h1>Changes of <a href=\"/ext/dashboard/" (app) "\">" (app) "</a></h1>\n");
@@ -765,25 +751,22 @@ pub(super) fn counts(
     here: &Here,
     context: &Context<'_>,
     app: &str,
-) -> Result<String, (u16, String)> {
+) -> Result<String, Stop> {
     let Some(counts) = dash.counts() else {
-        return Err((404, "There is nothing here".into()));
+        return Err(Stop(404, "There is nothing here".into()));
     };
-    if !context.may_app(app, drip_server_core::Action::State) {
-        return Err((403, "Permission denied".into()));
+    if !context.may_app(app, Action::State) {
+        return Err(Stop(403, "Permission denied".into()));
     }
     match context.state(Query::App(app)) {
         Ok(View::App { .. }) => {}
         Ok(_) => {}
         Err(Trouble::Denied) => {}
-        Err(why) => return Err(trouble_pair(why)),
+        Err(why) => return Err(why.into()),
     }
     let now = dash.core.now();
-    let report = counts
-        .report(app, now, crate::counts::oldest(now))
-        .map_err(|why| trouble_pair(io_trouble(why)))?;
-    let (mut rows, phones) =
-        report.view(|channel| context.may(app, channel, drip_server_core::Action::State));
+    let report = counts.report(app, now, crate::counts::oldest(now))?;
+    let (mut rows, phones) = report.view(|channel| context.may(app, channel, Action::State));
     rows.sort_by(|a, b| {
         (b.day.as_str(), b.release, b.channel.as_str()).cmp(&(
             a.day.as_str(),
@@ -896,17 +879,17 @@ pub(super) fn switches(
     context: &Context<'_>,
     app: &str,
     skip: usize,
-) -> Result<String, (u16, String)> {
-    let (seen, _now, _state) = state_of(context, app)?;
-    let declarations = crate::switches::declarations(&dash.core, app).map_err(problem_pair)?;
-    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
-    let (switch_seen, switches) = crate::switches::read(&log).map_err(problem_pair)?;
+) -> Result<String, Stop> {
+    let (seen, ..) = state_of(context, app)?;
+    let declarations = crate::switches::declarations(&dash.core, app)?;
+    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| Stop(500, why))?;
+    let (switch_seen, switches) = crate::switches::read(&log)?;
     let names = crate::switches::names(&declarations, &switches);
     if skip > names.len() {
-        return Err((404, "There is nothing here".into()));
+        return Err(Stop(404, "There is nothing here".into()));
     }
     let asks = Asks { here, app, seen };
-    let can_change = whole_app(context, app, drip_server_core::Action::Share);
+    let can_change = may_all(context, app, Action::Share);
     Ok(whole("Switches", Some(here), |out| {
         put!(out; "<p><a href=\"/ext/dashboard/" (app) "\">" (app) "</a></p><h1>Switches</h1>\n");
         if names.is_empty() {
@@ -1128,14 +1111,14 @@ fn show_cards(out: &mut Page, state: &State, cards: &[Card], now: u64) {
             out.html("</p>\n");
         }
         if newest != Some(number) && slip.preview.is_none() {
-            back_to(out, state, slip);
+            back_to(out, slip);
         }
         out.html("</li>\n");
     }
     out.html("</ul>\n");
 }
 
-fn back_to(out: &mut Page, _state: &State, slip: &Slip) {
+fn back_to(out: &mut Page, slip: &Slip) {
     if slip.back_to == Some(BackTo::App) {
         out.html("<details><summary>Go back to it</summary>\n<p>That makes a new release that runs what is inside each app, and needs the key of the app. \
             So it's done on the computer that has it:</p>\n<pre>drip rollback app.drip AndroidManifest.xml --to-app --send</pre></details>\n");
@@ -1225,73 +1208,33 @@ impl Wanted {
     }
 }
 
-fn parse_at(text: &str) -> Result<u64, String> {
-    let trimmed = text.trim();
-    let some = trimmed.strip_suffix(" UTC").unwrap_or(trimmed);
-    let mut words = some.split_whitespace();
-    let date = words.next().ok_or_else(|| bad_at(text))?;
-    let time = words.next().ok_or_else(|| bad_at(text))?;
-    if words.next().is_some() {
-        return Err(bad_at(text));
-    }
-    let mut date_parts = date.split('-');
-    let (y, m, d) = (
-        date_parts.next().ok_or_else(|| bad_at(text))?,
-        date_parts.next().ok_or_else(|| bad_at(text))?,
-        date_parts.next().ok_or_else(|| bad_at(text))?,
-    );
-    if date_parts.next().is_some() || y.len() != 4 || m.len() != 2 || d.len() != 2 {
-        return Err(bad_at(text));
-    }
-    let mut time_parts = time.split(':');
-    let (hh, mm) = (
-        time_parts.next().ok_or_else(|| bad_at(text))?,
-        time_parts.next().ok_or_else(|| bad_at(text))?,
-    );
-    if time_parts.next().is_some() || hh.len() != 2 || mm.len() != 2 {
-        return Err(bad_at(text));
-    }
-    let year: i32 = y.parse().map_err(|_| bad_at(text))?;
-    let month: u8 = m.parse().map_err(|_| bad_at(text))?;
-    let day: u8 = d.parse().map_err(|_| bad_at(text))?;
-    let hour: u8 = hh.parse().map_err(|_| bad_at(text))?;
-    let minute: u8 = mm.parse().map_err(|_| bad_at(text))?;
-    crate::time::civil_to_unix(year, month, day, hour, minute).ok_or_else(|| bad_at(text))
-}
-
-fn bad_at(text: &str) -> String {
-    format!(
-        "`{text}` isn't a date and time. Write it as `2026-12-28 09:00` or `2026-12-28 09:00 UTC`"
-    )
-}
-
-fn opt_rule(form: &Form, default: Rule) -> Result<Rule, (u16, String)> {
+fn opt_rule(form: &Form, default: Rule) -> Result<Rule, Stop> {
     match form.get("rule").map(|it| it.trim()) {
         None => Ok(default),
         Some("") | Some("all") => Ok(Rule::all()),
-        Some(raw) => Rule::read(raw).map_err(|why| (422, why)),
+        Some(raw) => Rule::read(raw).map_err(Stop::from),
     }
 }
 
-fn opt_steps(form: &Form, default: Option<Hours>) -> Result<Option<Hours>, (u16, String)> {
+fn opt_steps(form: &Form, default: Option<Hours>) -> Result<Option<Hours>, Stop> {
     match form.get("steps").map(|it| it.trim()) {
         None => Ok(default),
         Some("") => Ok(None),
-        Some(raw) => Hours::read(raw, 0).map_err(|why| (422, why)),
+        Some(raw) => Hours::read(raw, 0).map_err(Stop::from),
     }
 }
 
-fn opt_at(form: &Form) -> Result<Option<u64>, (u16, String)> {
+fn opt_at(form: &Form) -> Result<Option<u64>, Stop> {
     match form.get("at").map(|it| it.trim()) {
         None | Some("") => Ok(None),
-        Some(raw) => parse_at(raw).map(Some).map_err(|why| (422, why)),
+        Some(raw) => crate::time::parse_moment(raw).map(Some).map_err(Stop::from),
     }
 }
 
-fn field<'a>(form: &'a Form, name: &str) -> Result<&'a str, (u16, String)> {
+fn field<'a>(form: &'a Form, name: &str) -> Result<&'a str, Stop> {
     form.get(name)
         .map(|it| it.trim())
-        .ok_or_else(|| (400, "This isn't a request that this server reads".into()))
+        .ok_or_else(|| Stop::new(400, BAD_REQUEST))
 }
 
 fn wanted(
@@ -1300,25 +1243,25 @@ fn wanted(
     app: &str,
     state: &State,
     form: &Form,
-) -> Result<Wanted, (u16, String)> {
+) -> Result<Wanted, Stop> {
     let what = field(form, "what")?;
     if what.starts_with("switch-") {
         return wanted_switch(dash, context, app, what, form);
     }
     if what == "rule" {
         if !dash.has("stop_bad") {
-            return Err((404, "There is nothing here".into()));
+            return Err(Stop(404, "There is nothing here".into()));
         }
         let channel = field(form, "channel")?.to_string();
         if !state.channels.contains_key(&channel) {
-            return Err((422, format!("There is no channel `{channel}`")));
+            return Err(Stop(422, format!("There is no channel `{channel}`")));
         }
-        let guard = crate::stop_bad::read_guard(field(form, "rule")?).map_err(|why| (422, why))?;
+        let guard = crate::stop_bad::read_guard(field(form, "rule")?)?;
         let take_back = match form.get("take_back").map(String::as_str) {
             None => false,
             Some("yes") | Some("on") | Some("true") => true,
             Some("no") | Some("off") | Some("false") => false,
-            _ => return Err((400, "Expected yes or no for take_back".into())),
+            _ => return Err(Stop(400, "Expected yes or no for take_back".into())),
         };
         let rule_seen: u64 = form
             .get("rule_seen")
@@ -1331,13 +1274,13 @@ fn wanted(
             .unwrap_or("changed from the dashboard")
             .to_string();
         if reason.len() > 200 || reason.chars().any(char::is_control) {
-            return Err((422, "The reason must be one plain line".into()));
+            return Err(Stop(422, "The reason must be one plain line".into()));
         }
-        if !context.may(app, &channel, drip_server_core::Action::Stop) {
-            return Err((403, "Permission denied".into()));
+        if !context.may(app, &channel, Action::Stop) {
+            return Err(Stop(403, "Permission denied".into()));
         }
-        if take_back && !context.may(app, &channel, drip_server_core::Action::Revert) {
-            return Err((403, "Permission denied".into()));
+        if take_back && !context.may(app, &channel, Action::Revert) {
+            return Err(Stop(403, "Permission denied".into()));
         }
         return Ok(Wanted::Rule {
             channel,
@@ -1348,13 +1291,12 @@ fn wanted(
         });
     }
     let channel = field(form, "channel")?.to_string();
-    let shares = || -> Result<Shares, (u16, String)> {
-        Shares::read(field(form, "share")?).map_err(|why| (422, why))
-    };
-    let release = || -> Result<u64, (u16, String)> {
+    let shares =
+        || -> Result<Shares, Stop> { Shares::read(field(form, "share")?).map_err(Stop::from) };
+    let release = || -> Result<u64, Stop> {
         field(form, "release")?
             .parse()
-            .map_err(|_| (400, "This isn't a request that this server reads".into()))
+            .map_err(|_| Stop::new(400, BAD_REQUEST))
     };
     let item = match what {
         "channel" => Wanted::Create { channel },
@@ -1384,10 +1326,10 @@ fn wanted(
                     .get(&channel)
                     .and_then(|channel| channel.going.as_ref())
                 else {
-                    return Err((422, format!("`{channel}` has no plan")));
+                    return Err(Stop(422, format!("`{channel}` has no plan")));
                 };
                 let Some((next, then)) = going.then.split_first() else {
-                    return Err((422, format!("`{channel}` has no plan")));
+                    return Err(Stop(422, format!("`{channel}` has no plan")));
                 };
                 Wanted::Share {
                     channel,
@@ -1431,7 +1373,7 @@ fn wanted(
         "preview" => {
             let ttl_text = field(form, "ttl")?;
             let ttl = span(ttl_text).ok_or_else(|| {
-                (
+                Stop::new(
                     422,
                     format!(
                         "`{ttl_text}` isn't a preview lifetime. Write a time from `1h` to `90d`, such as `14d`"
@@ -1441,7 +1383,7 @@ fn wanted(
             Wanted::Preview { channel, ttl }
         }
         "expire" => Wanted::Expire { channel },
-        _ => return Err((400, "This isn't a request that this server reads".into())),
+        _ => return Err(Stop::new(400, BAD_REQUEST)),
     };
     Ok(item)
 }
@@ -1452,29 +1394,26 @@ fn wanted_switch(
     app: &str,
     what: &str,
     form: &Form,
-) -> Result<Wanted, (u16, String)> {
+) -> Result<Wanted, Stop> {
     if !dash.has("switches") {
-        return Err((404, "There is nothing here".into()));
+        return Err(Stop(404, "There is nothing here".into()));
     }
-    if !whole_app(context, app, drip_server_core::Action::Share) {
-        return Err((403, "Permission denied".into()));
+    if !may_all(context, app, Action::Share) {
+        return Err(Stop(403, "Permission denied".into()));
     }
     let name = field(form, "switch")?.to_string();
     let switch_seen: u64 = field(form, "switch_seen")?
         .parse()
-        .map_err(|_| (400, "This isn't a request that this server reads".into()))?;
-    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
-    let (_, switches) = crate::switches::read(&log).map_err(problem_pair)?;
-    let declarations = crate::switches::declarations(&dash.core, app).map_err(problem_pair)?;
-    use crate::switches::{Action, Edit};
+        .map_err(|_| Stop::new(400, BAD_REQUEST))?;
+    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| Stop(500, why))?;
+    let (_, switches) = crate::switches::read(&log)?;
+    let declarations = crate::switches::declarations(&dash.core, app)?;
+    use crate::switches::{Action as SwitchAction, Edit};
     let action = match what {
         "switch-set" => {
             let value = form
                 .get("value")
-                .ok_or((
-                    400,
-                    "This isn't a request that this server reads".to_string(),
-                ))?
+                .ok_or_else(|| Stop::new(400, BAD_REQUEST))?
                 .replace("\r\n", "\n");
             let share = field(form, "share")?;
             let rule = form.get("rule").map(|it| it.trim());
@@ -1494,8 +1433,7 @@ fn wanted_switch(
                     steps,
                     at,
                 },
-            )
-            .map_err(|why| (422, why))?
+            )?
         }
         "switch-next" => {
             if let Some(share) = form.get("share") {
@@ -1512,20 +1450,19 @@ fn wanted_switch(
                         steps,
                         ..Edit::default()
                     },
-                )
-                .map_err(|why| (422, why))?
+                )?
             } else {
                 let shares = &switches
                     .values
                     .get(&name)
                     .and_then(|setting| setting.live.as_ref())
-                    .ok_or((422, format!("`{name}` has no plan to go on with")))?
+                    .ok_or(Stop(422, format!("`{name}` has no plan to go on with")))?
                     .plan
                     .shares;
                 let (first, then) = shares
                     .then
                     .split_first()
-                    .ok_or((422, format!("`{name}` has no plan to go on with")))?;
+                    .ok_or(Stop(422, format!("`{name}` has no plan to go on with")))?;
                 let next = Shares {
                     now: first.share,
                     then: then.to_vec(),
@@ -1539,8 +1476,7 @@ fn wanted_switch(
                         share: Some(&next),
                         ..Edit::default()
                     },
-                )
-                .map_err(|why| (422, why))?
+                )?
             }
         }
         "switch-all" => crate::switches::edit_action(
@@ -1553,22 +1489,21 @@ fn wanted_switch(
                 steps: Some("any"),
                 ..Edit::default()
             },
-        )
-        .map_err(|why| (422, why))?,
-        "switch-stop" => Action::Stop,
-        "switch-cancel" => Action::Cancel,
-        _ => return Err((400, "This isn't a request that this server reads".into())),
+        )?,
+        "switch-stop" => SwitchAction::Stop,
+        "switch-cancel" => SwitchAction::Cancel,
+        _ => return Err(Stop::new(400, BAD_REQUEST)),
     };
     match action {
-        Action::Set(value, rollout) => Ok(Wanted::SwitchSet {
+        SwitchAction::Set(value, rollout) => Ok(Wanted::SwitchSet {
             name,
             switch_seen,
             value,
             rollout,
         }),
-        Action::Stop => Ok(Wanted::SwitchStop { name, switch_seen }),
-        Action::Cancel => Ok(Wanted::SwitchCancel { name, switch_seen }),
-        _ => Err((400, "This isn't a request that this server reads".into())),
+        SwitchAction::Stop => Ok(Wanted::SwitchStop { name, switch_seen }),
+        SwitchAction::Cancel => Ok(Wanted::SwitchCancel { name, switch_seen }),
+        _ => Err(Stop::new(400, BAD_REQUEST)),
     }
 }
 
@@ -1624,11 +1559,7 @@ fn switch_phones(action: &crate::switches::Action) -> (String, Option<u8>) {
     }
 }
 
-fn problem_pair(problem: crate::switches::Problem) -> (u16, String) {
-    (problem.status(), problem.message().to_string())
-}
-
-fn command(wanted: &Wanted) -> Result<Command, (u16, String)> {
+fn command(wanted: &Wanted) -> Result<Command, Stop> {
     Ok(match wanted {
         Wanted::Create { .. } => Command::Create,
         Wanted::Give {
@@ -1648,7 +1579,7 @@ fn command(wanted: &Wanted) -> Result<Command, (u16, String)> {
         | Wanted::SwitchSet { .. }
         | Wanted::SwitchStop { .. }
         | Wanted::SwitchCancel { .. } => {
-            return Err((400, "This is not a channel change".into()));
+            return Err(Stop(400, "This is not a channel change".into()));
         }
     })
 }
@@ -1659,6 +1590,7 @@ fn preview_of(
     now: u64,
     wanted: &Wanted,
 ) -> (String, String, Option<u8>) {
+    let no_phone = || "No phone gets anything else because of this".to_string();
     match wanted {
         Wanted::Defaults { channel, rollout } => {
             let mut out = format!(
@@ -1694,11 +1626,7 @@ fn preview_of(
                 "`{channel}` is a new channel, and begins with what `main` has. It {}\nIt can't be taken away again, because an app build may ask for it\n",
                 words::has(after_state, &after)
             );
-            (
-                out,
-                "No phone gets anything else because of this".into(),
-                None,
-            )
+            (out, no_phone(), None)
         }
         Wanted::Preview { channel, ttl } => {
             let end = now.saturating_add(*ttl);
@@ -1715,16 +1643,11 @@ fn preview_of(
                     shown_span(*ttl)
                 ),
             };
-            (
-                out,
-                "No phone gets anything else because of this".into(),
-                None,
-            )
+            (out, no_phone(), None)
         }
         Wanted::Expire { channel } => {
-            let was = state.channels.get(channel);
             let mut out = String::new();
-            if let Some(was) = was {
+            if let Some(was) = state.channels.get(channel) {
                 let end = was
                     .expires_at
                     .map(|t| format!(", ending on {}", when(t)))
@@ -1744,43 +1667,17 @@ fn preview_of(
             };
             (out, phones, None)
         }
-        Wanted::Rule {
-            channel,
-            guard,
-            take_back,
-            ..
-        } => {
-            let now_text = match guard {
-                None => format!("no release of `{channel}` stops by itself"),
-                Some(guard) => {
-                    let back = if *take_back {
-                        ". Phones that have it go back by themselves"
-                    } else {
-                        ""
-                    };
-                    format!(
-                        "a release of `{channel}` stops by itself {}% {}x from {}{back}",
-                        guard.percent, guard.times, guard.from
-                    )
-                }
-            };
-            let out = format!("After this {now_text}\n");
-            (
-                out,
-                "It only stops what goes to a part of the phones".into(),
-                None,
-            )
-        }
         _ => {
             let name = wanted.channel();
+            let before = state.channels.get(name);
             let Some(after) = after_state.channels.get(name) else {
                 return (String::new(), String::new(), None);
             };
             let mut out = String::new();
-            if let Some(was) = state.channels.get(name) {
+            if let Some(was) = before {
                 out += &format!("Now `{name}` {}\n", words::has(state, was));
             }
-            out += &format!("After this `{name}` {}\n", words::has(state, &after));
+            out += &format!("After this `{name}` {}\n", words::has(state, after));
             if let Wanted::Revert { release, .. } = wanted {
                 out += &format!(
                     "  Phones that have release {release} already go back to the code before it, the next time that they look and start. What people saved stays\n  Nobody gets release {release} any more. The next release ends this, so repair the app first\n"
@@ -1806,7 +1703,7 @@ fn preview_of(
                 out += &format!(
                     "  Phones that have release {stopped} already keep it, because they never take an older one. {repairs}\n"
                 );
-                if let Some(w) = state.channels.get(name).and_then(|it| it.waiting.as_ref()) {
+                if let Some(w) = before.and_then(|it| it.waiting.as_ref()) {
                     if after.waiting.is_none() {
                         out += &format!(
                             "  This also takes back the scheduled change for release {}\n",
@@ -1822,38 +1719,39 @@ fn preview_of(
                 }
             }
             if matches!(wanted, Wanted::Cancel { .. })
-                && let Some(was) = state.channels.get(name)
-                && let Some(w) = was.waiting.as_ref()
+                && let Some(w) = before.and_then(|it| it.waiting.as_ref())
             {
-                let already_going = was.going.as_ref().is_some_and(|g| g.release == w.release);
-                if already_going {
-                    out += &format!(
+                let already_going = before
+                    .and_then(|it| it.going.as_ref())
+                    .is_some_and(|g| g.release == w.release);
+                let line = if already_going {
+                    format!(
                         "  This takes back the scheduled change for release {}; phones that already have it keep it, and the current rollout goes on\n",
                         w.release
-                    );
+                    )
                 } else {
-                    out += &format!(
+                    format!(
                         "  Release {} hadn't begun yet, so no phone has it\n",
                         w.release
-                    );
-                }
+                    )
+                };
+                out += &line;
             }
             if let Wanted::Share { rollout, .. } = wanted
                 && rollout.at.is_none()
-                && let Some(had) = state.channels.get(name).and_then(|it| it.going.as_ref())
+                && let Some(had) = before.and_then(|it| it.going.as_ref())
             {
                 if !had.rule.is_empty() && rollout.rule.is_empty() {
                     out += &format!("  This removes the rule (`{}`)\n", had.rule);
                 }
-                if let Some(was_hours) = had.hours
+                if let Some(was) = had.hours
                     && rollout.hours.is_none()
                 {
-                    out += &format!("  This removes the step hours (`{was_hours}`)\n");
+                    out += &format!("  This removes the step hours (`{was}`)\n");
                 }
             }
             if let Wanted::Share { rollout, .. } | Wanted::Give { rollout, .. } = wanted
-                && let Some(was) = state.channels.get(name)
-                && let Some(w) = was.waiting.as_ref()
+                && let Some(w) = before.and_then(|it| it.waiting.as_ref())
             {
                 if rollout.at.is_some() {
                     out += &format!(
@@ -1873,15 +1771,11 @@ fn preview_of(
                 release, rollout, ..
             } = wanted
             {
-                if state
-                    .channels
-                    .get(name)
-                    .is_some_and(|it| it.stopped.contains(release))
-                {
+                if before.is_some_and(|it| it.stopped.contains(release)) {
                     out += &format!("  Release {release} was stopped here before\n");
                 }
                 if rollout.at.is_none()
-                    && let Some(was) = state.channels.get(name).and_then(|it| it.going.as_ref())
+                    && let Some(was) = before.and_then(|it| it.going.as_ref())
                     && was.release != *release
                     && !was.rule.is_empty()
                 {
@@ -1889,7 +1783,7 @@ fn preview_of(
                         "  Phones with {} that haven't looked yet won't get {} any more and stay on {}\n",
                         was.rule.words(),
                         words::named(state, was.release),
-                        words::named(state, state.channels[name].at())
+                        words::named(state, before.map_or(0, Channel::at))
                     );
                 }
             }
@@ -1919,8 +1813,9 @@ fn phones_of(state: &State, after: &Channel, wanted: &Wanted) -> String {
             out
         }
         Wanted::Cancel { .. } => {
-            let was = state.channels.get(name);
-            let rel = was
+            let rel = state
+                .channels
+                .get(name)
                 .and_then(|it| it.waiting.as_ref())
                 .map_or(0, |it| it.release);
             format!(
@@ -2009,52 +1904,39 @@ pub(super) fn before(
     context: &Context<'_>,
     app: &str,
     form: &Form,
-) -> Response {
-    match before_inner(dash, here, context, app, form) {
-        Ok(response) => response,
-        Err((status, why)) => dash.error_page(Some(here), Some(app), status, &why),
-    }
-}
-
-fn before_inner(
-    dash: &Dashboard,
-    here: &Here,
-    context: &Context<'_>,
-    app: &str,
-    form: &Form,
-) -> Result<Response, (u16, String)> {
-    let seen: u64 = form.get("seen").and_then(|it| it.parse().ok()).ok_or((
-        400,
-        "This isn't a request that this server reads".to_string(),
-    ))?;
+) -> Result<Response, Stop> {
+    let seen: u64 = form
+        .get("seen")
+        .and_then(|it| it.parse().ok())
+        .ok_or_else(|| Stop(400, BAD_REQUEST.into()))?;
     let (current, now, state) = state_of(context, app)?;
     if current != seen {
-        return Err((409, "The app has changed. Look again".into()));
+        return Err(Stop(409, "The app has changed. Look again".into()));
     }
-    let wanted = wanted(dash, &context, app, &state, form)?;
+    let wanted = wanted(dash, context, app, &state, form)?;
     if let Wanted::Rule {
         channel, rule_seen, ..
     } = &wanted
     {
-        let view = crate::stop_bad::rule_view(&dash.stop_own, app, channel)
-            .map_err(|why| trouble_pair(io_trouble(why)))?;
+        let view = crate::stop_bad::rule_view(&dash.stop_own, app, channel)?;
         if view.seen != *rule_seen {
-            return Err((409, "The stopping rule has changed. Look again".into()));
+            return Err(Stop(
+                409,
+                "The stopping rule has changed. Look again".into(),
+            ));
         }
     }
     let is_switch = switch_action(&wanted).is_some();
     let (preview, phones, share) = if let Some((name, switch_seen, action)) = switch_action(&wanted)
     {
-        let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
-        let (current_seen, switches) = crate::switches::read(&log).map_err(problem_pair)?;
+        let log = crate::switches::values(&dash.switch_own, app).map_err(|why| Stop(500, why))?;
+        let (current_seen, switches) = crate::switches::read(&log)?;
         if current_seen != switch_seen {
-            return Err((409, "The switches have changed. Look again".into()));
+            return Err(Stop(409, "The switches have changed. Look again".into()));
         }
-        let declarations = crate::switches::declarations(&dash.core, app).map_err(problem_pair)?;
+        let declarations = crate::switches::declarations(&dash.core, app)?;
         let mut after = switches.clone();
-        after
-            .apply(&declarations, &name, &action, now)
-            .map_err(|why| (422, why))?;
+        after.apply(&declarations, &name, &action, now)?;
         let preview = format!(
             "Now `{name}` uses {}\nAfter this `{name}` uses {}\n{}",
             crate::switches::status(&switches, &declarations, &name),
@@ -2070,8 +1952,7 @@ fn before_inner(
         ..
     } = &wanted
     {
-        let view = crate::stop_bad::rule_view(&dash.stop_own, app, channel)
-            .map_err(|why| trouble_pair(io_trouble(why)))?;
+        let view = crate::stop_bad::rule_view(&dash.stop_own, app, channel)?;
         let mut preview = format!("Now {}\n", guard_words(view.guard, channel, view.take_back));
         if !view.who.is_empty() {
             preview += &format!(
@@ -2089,9 +1970,7 @@ fn before_inner(
         )
     } else {
         let command = command(&wanted)?;
-        let after = context
-            .after(app, current, wanted.channel(), command)
-            .map_err(trouble_pair)?;
+        let after = context.after(app, current, wanted.channel(), command)?;
         preview_of(&state, &after, now, &wanted)
     };
     let back = if is_switch { "/switches" } else { "" };
@@ -2136,30 +2015,15 @@ pub(super) fn change(
     context: &Context<'_>,
     app: &str,
     form: &Form,
-) -> Response {
-    match change_inner(dash, here, context, app, form) {
-        Ok(response) => response,
-        Err((status, why)) => dash.error_page(Some(here), Some(app), status, &why),
-    }
-}
-
-fn change_inner(
-    dash: &Dashboard,
-    here: &Here,
-    context: &Context<'_>,
-    app: &str,
-    form: &Form,
-) -> Result<Response, (u16, String)> {
-    let seen: u64 = form.get("seen").and_then(|it| it.parse().ok()).ok_or((
-        400,
-        "This isn't a request that this server reads".to_string(),
-    ))?;
+) -> Result<Response, Stop> {
+    let seen: u64 = form
+        .get("seen")
+        .and_then(|it| it.parse().ok())
+        .ok_or_else(|| Stop(400, BAD_REQUEST.into()))?;
     let (_, _, state) = state_of(context, app)?;
-    let wanted = wanted(dash, &context, app, &state, form)?;
-    if let Some((name, switch_seen, action)) = switch_action(&wanted) {
-        return change_switch(
-            dash, here, context, app, seen, &name, switch_seen, &action,
-        );
+    let wanted = wanted(dash, context, app, &state, form)?;
+    if switch_action(&wanted).is_some() {
+        return change_switch(dash, here, context, app, seen, &wanted);
     }
     if let Wanted::Rule {
         channel,
@@ -2170,13 +2034,13 @@ fn change_inner(
     } = &wanted
     {
         if !state.channels.contains_key(channel) {
-            return Err((422, format!("There is no channel `{channel}`")));
+            return Err(Stop(422, format!("There is no channel `{channel}`")));
         }
-        if !may_channel(&context, app, channel, drip_server_core::Action::Stop) {
-            return Err((403, "Permission denied".into()));
+        if !may_channel(context, app, channel, Action::Stop) {
+            return Err(Stop(403, "Permission denied".into()));
         }
-        if *take_back && !may_channel(&context, app, channel, drip_server_core::Action::Revert) {
-            return Err((403, "Permission denied".into()));
+        if *take_back && !may_channel(context, app, channel, Action::Revert) {
+            return Err(Stop(403, "Permission denied".into()));
         }
         let rule_text = match guard {
             None => "off".into(),
@@ -2189,10 +2053,8 @@ fn change_inner(
         let values = dash
             .stop_own
             .values(app, channel)
-            .map_err(|why| (500, why))?;
-        let latest = values
-            .latest()
-            .map_err(|why| trouble_pair(io_trouble(why)))?;
+            .map_err(|why| Stop(500, why))?;
+        let latest = values.latest()?;
         let current = latest.as_ref().map_or(0, |it| it.seen);
         if current != *rule_seen {
             let same = latest.as_ref().is_some_and(|value| {
@@ -2203,9 +2065,14 @@ fn change_inner(
                     here,
                     app,
                     &format!("changed the stopping rule of `{channel}`"),
+                    false,
+                    false,
                 ));
             }
-            return Err((409, "The stopping rule has changed. Look again".into()));
+            return Err(Stop(
+                409,
+                "The stopping rule has changed. Look again".into(),
+            ));
         }
         crate::stop_bad::save_rule(
             &dash.stop_own,
@@ -2219,17 +2086,19 @@ fn change_inner(
         )
         .map_err(|why| match why.kind() {
             std::io::ErrorKind::AlreadyExists => {
-                (409, "The stopping rule has changed. Look again".into())
+                Stop(409, "The stopping rule has changed. Look again".into())
             }
             std::io::ErrorKind::InvalidInput => {
-                (422, "The stopping rule or its reason isn't valid".into())
+                Stop(422, "The stopping rule or its reason isn't valid".into())
             }
-            _ => trouble_pair(io_trouble(why)),
+            _ => Stop::from(why),
         })?;
         return Ok(done_page(
             here,
             app,
             &format!("changed the stopping rule of `{channel}`"),
+            false,
+            false,
         ));
     }
     let command = command(&wanted)?;
@@ -2243,16 +2112,7 @@ fn change_inner(
     match context.change(app, seen, &channel, command, reason) {
         Ok(receipt) => {
             let line = done_line(&wanted, &before);
-            let mut response = done_page(here, app, &line);
-            if receipt.late {
-                let text = String::from_utf8(response.body.clone()).unwrap_or_default();
-                let insert = "<p class=\"bad lines\">It's written down, and phones get it as soon as the server can</p>\n";
-                if let Some(at) = text.find("</div>") {
-                    let body = format!("{}{}{}", &text[..at], insert, &text[at..]);
-                    response = page(response.status, body);
-                }
-            }
-            Ok(response)
+            Ok(done_page(here, app, &line, false, receipt.late))
         }
         Err(Trouble::Changed(why)) => {
             let latest = context
@@ -2273,13 +2133,19 @@ fn change_inner(
                         }
                 });
             if let Some(entry) = latest {
-                let after = state_of(&context, app).map(|it| it.2).unwrap_or(before);
-                Ok(done_page(here, app, &change_text(&entry, &after)))
+                let after = state_of(context, app).map(|it| it.2).unwrap_or(before);
+                Ok(done_page(
+                    here,
+                    app,
+                    &change_text(&entry, &after),
+                    false,
+                    false,
+                ))
             } else {
-                Err((409, why))
+                Err(Stop(409, why))
             }
         }
-        Err(why) => Err(trouble_pair(why)),
+        Err(why) => Err(why.into()),
     }
 }
 
@@ -2383,29 +2249,30 @@ fn change_switch(
     context: &Context<'_>,
     app: &str,
     seen: u64,
-    name: &str,
-    switch_seen: u64,
-    action: &crate::switches::Action,
-) -> Result<Response, (u16, String)> {
+    wanted: &Wanted,
+) -> Result<Response, Stop> {
     if !dash.has("switches") {
-        return Err((404, "There is nothing here".into()));
+        return Err(Stop(404, "There is nothing here".into()));
     }
-    if !whole_app(context, app, drip_server_core::Action::Share) {
-        return Err((403, "Permission denied".into()));
+    if !may_all(context, app, Action::Share) {
+        return Err(Stop(403, "Permission denied".into()));
     }
+    let Some((name, switch_seen, action)) = switch_action(wanted) else {
+        return Err(Stop(400, BAD_REQUEST.into()));
+    };
     let (current, now, _) = state_of(context, app)?;
     if current != seen {
-        return Err((409, "The app has changed. Look again".into()));
+        return Err(Stop(409, "The app has changed. Look again".into()));
     }
     let declarations = if matches!(action, crate::switches::Action::Set(..)) {
-        crate::switches::declarations(&dash.core, app).map_err(problem_pair)?
+        crate::switches::declarations(&dash.core, app)?
     } else {
         crate::switches::Declarations::default()
     };
-    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
-    let (current_seen, _) = crate::switches::read(&log).map_err(problem_pair)?;
+    let log = crate::switches::values(&dash.switch_own, app).map_err(|why| Stop(500, why))?;
+    let (current_seen, _) = crate::switches::read(&log)?;
     let reason = "changed from the dashboard";
-    let line = match action {
+    let line = match &action {
         crate::switches::Action::Set(value, rollout) => format!(
             "set switch `{name}` to {} ({})",
             crate::switches::shown(value),
@@ -2415,13 +2282,13 @@ fn change_switch(
         crate::switches::Action::Cancel => {
             format!("took back the waiting change to switch `{name}`")
         }
-        _ => return Err((400, "This isn't a request that this server reads".into())),
+        _ => return Err(Stop::new(400, BAD_REQUEST)),
     };
     if current_seen == switch_seen {
         match crate::switches::change(
             &log,
             &declarations,
-            name,
+            &name,
             switch_seen,
             action.clone(),
             context.actor(),
@@ -2432,24 +2299,24 @@ fn change_switch(
                 if let Err(why) = dash.core.notify(app) {
                     eprintln!("dashboard, {app}: can't tell watches about the switch: {why}");
                 }
-                return Ok(done_switch_page(here, app, &line));
+                return Ok(done_page(here, app, &line, true, false));
             }
             Err(crate::switches::Problem::Stale(_)) => {}
-            Err(problem) => return Err(problem_pair(problem)),
+            Err(problem) => return Err(problem.into()),
         }
     }
-    let latest = log.latest().map_err(|why| trouble_pair(io_trouble(why)))?;
+    let latest = log.latest()?;
     let Some(latest) = latest else {
-        return Err((409, "The switches have changed. Look again".into()));
+        return Err(Stop(409, "The switches have changed. Look again".into()));
     };
     if latest.seen == switch_seen + 1
         && latest.who == context.actor()
         && latest.reason == reason
-        && switch_change_matches(&log, switch_seen, name, action, &declarations, &latest)
+        && switch_change_matches(&log, switch_seen, &name, &action, &declarations, &latest)
     {
-        return Ok(done_switch_page(here, app, &line));
+        return Ok(done_page(here, app, &line, true, false));
     }
-    Err((409, "The switches have changed. Look again".into()))
+    Err(Stop(409, "The switches have changed. Look again".into()))
 }
 
 fn switch_change_matches(
@@ -2494,40 +2361,20 @@ fn switch_change_matches(
     expected.apply(declarations, name, action, now).is_ok() && expected.encode() == latest.text
 }
 
-fn done_switch_page(here: &Here, app: &str, what: &str) -> Response {
+fn done_page(here: &Here, app: &str, what: &str, switches: bool, late: bool) -> Response {
     let text = whole("Done", Some(here), |out| {
         out.html("<h1>Done</h1>\n<div class=\"card\">\n<p><bdi>");
         out.text(&here.name);
         out.html("</bdi> ");
         out.said(what);
         out.html("</p>\n");
-        put!(out; "<p><a href=\"/ext/dashboard/" (app) "/switches\">Back to switches</a></p>\n");
+        if late {
+            out.html("<p class=\"bad lines\">It's written down, and phones get it as soon as the server can</p>\n");
+        }
+        if switches {
+            put!(out; "<p><a href=\"/ext/dashboard/" (app) "/switches\">Back to switches</a></p>\n");
+        }
         put!(out; "<p><a href=\"/ext/dashboard/" (app) "\">Back to " (app) "</a></p>\n</div>\n");
     });
     page(200, text)
-}
-
-fn done_page(here: &Here, app: &str, what: &str) -> Response {
-    let text = whole("Done", Some(here), |out| {
-        out.html("<h1>Done</h1>\n<div class=\"card\">\n<p><bdi>");
-        out.text(&here.name);
-        out.html("</bdi> ");
-        out.said(what);
-        out.html("</p>\n");
-        put!(out; "<p><a href=\"/ext/dashboard/" (app) "\">Back to " (app) "</a></p>\n</div>\n");
-    });
-    page(200, text)
-}
-
-pub(super) fn rule_change(
-    dash: &Dashboard,
-    here: &Here,
-    context: &Context<'_>,
-    app: &str,
-    form: &Form,
-) -> Response {
-    match before_inner(dash, here, context, app, form) {
-        Ok(response) => response,
-        Err((status, why)) => dash.error_page(Some(here), Some(app), status, &why),
-    }
 }

@@ -624,21 +624,15 @@ fn after_gives_the_same_channels_as_change_for_every_command() {
         after.0
     };
     seen = check(seen, "beta", &|| Command::Create);
-    seen = check(
-        seen,
-        "beta",
-        &|| Command::Give {
-            release: 2,
-            rollout: rollout(),
-        },
-    );
+    seen = check(seen, "beta", &|| Command::Give {
+        release: 2,
+        rollout: rollout(),
+    });
     let shared = Rollout::decode("20, 50 after 1h").unwrap();
     seen = check(seen, "beta", &|| Command::Share(shared.clone()));
-    seen = check(
-        seen,
-        "beta",
-        &|| Command::Defaults(Rollout::decode("10 | for android 12..").unwrap()),
-    );
+    seen = check(seen, "beta", &|| {
+        Command::Defaults(Rollout::decode("10 | for android 12..").unwrap())
+    });
     let scheduled = Rollout::decode(&format!("10, 50 after 1h | at {}", NOW + 3600)).unwrap();
     seen = check(seen, "main", &|| Command::Share(scheduled.clone()));
     seen = check(seen, "main", &|| Command::Cancel);
@@ -651,12 +645,7 @@ fn after_gives_the_same_channels_as_change_for_every_command() {
     assert_eq!(app(&context).0, seen);
 }
 
-fn both_refuse_alike(
-    context: &Context<'_>,
-    seen: u64,
-    channel: &str,
-    make: &dyn Fn() -> Command,
-) {
+fn both_refuse_alike(context: &Context<'_>, seen: u64, channel: &str, make: &dyn Fn() -> Command) {
     let before = match context.state(Query::App(APP)) {
         Ok(View::App { seen, .. }) => Some(seen),
         _ => None,
@@ -695,53 +684,28 @@ fn after_refuses_with_the_same_words_as_change() {
         .seen;
     both_refuse_alike(&context, seen - 1, "main", &|| Command::Create);
     both_refuse_alike(&context, seen, "../bad", &|| Command::Create);
-    both_refuse_alike(
-        &context,
-        seen,
-        "main",
-        &|| Command::Give {
-            release: 99,
-            rollout: rollout(),
-        },
-    );
-    both_refuse_alike(
-        &context,
-        seen,
-        "main",
-        &|| Command::Give {
-            release: 1,
-            rollout: rollout(),
-        },
-    );
+    both_refuse_alike(&context, seen, "main", &|| Command::Give {
+        release: 99,
+        rollout: rollout(),
+    });
+    both_refuse_alike(&context, seen, "main", &|| Command::Give {
+        release: 1,
+        rollout: rollout(),
+    });
     both_refuse_alike(&context, seen, "main", &|| Command::Preview(3600));
     both_refuse_alike(&context, seen, "main", &|| Command::Preview(10));
-    both_refuse_alike(
-        &context,
-        seen,
-        "main",
-        &|| Command::Defaults(Rollout::decode("10 | at 1800003600").unwrap()),
-    );
+    both_refuse_alike(&context, seen, "main", &|| {
+        Command::Defaults(Rollout::decode("10 | at 1800003600").unwrap())
+    });
     both_refuse_alike(&context, seen, "nope", &|| Command::Stop);
     both_refuse_alike(&context, seen, "main", &|| Command::Cancel);
     both_refuse_alike(&context, seen, "main", &|| Command::Revert(1));
     both_refuse_alike(&context, seen, "main", &|| Command::Advance);
     let limited = core
-        .context(
-            "Ben",
-            &[APP],
-            &[MAIN],
-            &[Action::Share, Action::Defaults],
-        )
+        .context("Ben", &[APP], &[MAIN], &[Action::Share, Action::Defaults])
         .unwrap();
-    both_refuse_alike(
-        &limited,
-        seen,
-        "main",
-        &|| Command::Defaults(rollout()),
-    );
-    let other = core
-        .context("Cy", &["in.other"], &["*"], ACTIONS)
-        .unwrap();
+    both_refuse_alike(&limited, seen, "main", &|| Command::Defaults(rollout()));
+    let other = core.context("Cy", &["in.other"], &["*"], ACTIONS).unwrap();
     both_refuse_alike(&other, seen, "main", &|| Command::Create);
     seen = context
         .change(APP, seen, "beta", Command::Create, "test")
