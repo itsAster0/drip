@@ -5,5 +5,10 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <application>
     <service android:name="plugin.audio_android.AudioService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+    <receiver android:name="plugin.audio_android.MediaButtonReceiver" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MEDIA_BUTTON" />
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>

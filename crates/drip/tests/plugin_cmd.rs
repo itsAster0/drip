@@ -935,11 +935,11 @@ screen Home() {
   button("Choose") {
     let chosen = Pick.file(["audio/*"]) else { return }
     if let it = chosen {
-      Audio.file(it.image, title: "Arrival", by: "Lee") else err {
+      Audio.file(it.image, title: "Arrival", by: "Lee", how: audio.Playback { duck: true, keep: true }, artwork: it.image) else err {
         problem = if err == .Denied { "denied" } else { "broken" }
         return
       }
-      Audio.append(it.image, title: "Next") else { return }
+      Audio.append(it.image, title: "Next", artwork: it.image) else { return }
     }
   }
   button("Pause") { Audio.pause() else { return } }
@@ -1003,10 +1003,16 @@ test "the phone says no, and tells how far it is" {
     fs::create_dir_all(dir.join("pictures")).unwrap();
     fs::write(dir.join("pictures/a.png"), "x").unwrap();
     let (files, manifest) = native(app);
-    assert!(files.contains("AudioAnswer.kt") && files.contains("AudioService.kt"));
+    assert!(
+        files.contains("AudioAnswer.kt")
+            && files.contains("AudioService.kt")
+            && files.contains("MediaButtonReceiver.kt")
+    );
     for what in [
         "plugin.audio_android.AudioService",
         "android:foregroundServiceType=\"mediaPlayback\"",
+        "plugin.audio_android.MediaButtonReceiver",
+        "android.intent.action.MEDIA_BUTTON",
         "android.permission.FOREGROUND_SERVICE\"",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.WAKE_LOCK",
@@ -1021,8 +1027,8 @@ test "the phone says no, and tells how far it is" {
 needs AudioWeb("talk.example")
 screen Home() {
   button("Listen") {
-    AudioWeb.play("/one.ogg", title: "One", by: "Lee") else { return }
-    AudioWeb.append("https://talk.example/two.ogg") else { return }
+    AudioWeb.play("/one.ogg", title: "One", by: "Lee", how: audio.Playback { duck: true }, artwork: picture("a.png")) else { return }
+    AudioWeb.append("https://talk.example/two.ogg", artwork: picture("a.png")) else { return }
   }
 }
 fn main() { open(Home()) }

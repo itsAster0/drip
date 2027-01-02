@@ -89,7 +89,7 @@ class Runner : Instrumentation() {
                 for (name in listOf("background", "notices", "sensors_boot")) File(targetContext.noBackupFilesDir, name).delete()
                 runOnMainSync { plugin.audio_android.Player.stop() }
                 targetContext.getSystemService(android.app.NotificationManager::class.java).cancelAll()
-                targetContext.getSharedPreferences("drip", 0).edit().clear().commit()
+                for (name in listOf("drip", "drip.audio")) targetContext.getSharedPreferences(name, 0).edit().clear().commit()
                 if (Build.VERSION.SDK_INT >= 33) targetContext.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.getEmptyLocaleList()
                 drip.demo.DemoActivity.troubles.clear()
                 drip.demo.DemoActivity.slows.clear()

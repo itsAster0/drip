@@ -65,10 +65,13 @@ What a script can count on:
   gone. So a script can start again and `seek` there. While it's paused, `patience` doesn't run.
 - One appended from the web is asked for at its turn, so a wrong address shows only then, as `.Failed`.
 - In a test, `audio.lasts(1m)` says how long each one is, and `Clock.move` goes on to the next.
+- Starts and appends take an optional `artwork: private Image? = nil`. It is decoded with encoded-byte, pixel and side bounds (512 units a side), and put on `MediaMetadata` as `METADATA_KEY_ALBUM_ART`, `METADATA_KEY_ART` and `METADATA_KEY_ART_URI`, and as the notification's large icon. An unreadable or oversized picture is left out without failing playback.
+- By default another app's transient ducking focus pauses playback, as a call does. With `duck: true` in `audio.Playback` (or `settings audio { duck: true }`), playback stays on at volume 0.2 while another app's short sound has focus and returns to 1.0 on `AUDIOFOCUS_GAIN`; a call or longer focus loss still pauses.
+- With `keep: true` in `audio.Playback` (or `settings audio { keep: true }`), the current local file, title, byline, artwork path and playback settings are saved privately so a headset or Bluetooth `MEDIA_BUTTON` receiver can restore playback after Android ends the process, when the file is still there. Web addresses are never saved, and `stop` or a failed track clears what was saved. The default is off, so nothing is kept unless asked.
 - Change the defaults in `plugins/audio.drip` with `settings audio { ... }` in `app.drip`, or override one start with `how: audio.Playback { ... }` and `stream: audio.Stream { ... }`:
 
 ```
-Audio.file(chosen.image, title: "Arrival", how: audio.Playback { queue: 5 })
+Audio.file(chosen.image, title: "Arrival", how: audio.Playback { queue: 5, duck: true, keep: true })
 AudioWeb.play("/one.ogg", stream: audio.Stream { patience: 1m })
 ```
 
@@ -94,8 +97,10 @@ playback alone. Cancel pending preparation if the initiating call is cancelled.
 - Start a non-exported Service from visible UI. Within five seconds call
   startForeground with NotificationChannel, Notification.MediaStyle and MediaSession.
   Publish title and by or the app name via MediaMetadata on notification and lock
-  screen. Artwork later. Share callbacks with Drip. Publish PlaybackState with
-  position and actual rate (zero paused). On 13+ [state drives buttons](https://developer.android.com/media/implement/surfaces/mobile).
+  screen. Bounded artwork goes into METADATA_KEY_ALBUM_ART, METADATA_KEY_ART and
+  METADATA_KEY_ART_URI, and the notification's large icon. Share callbacks with Drip.
+  Publish PlaybackState with position and actual rate (zero paused). On 13+
+  [state drives buttons](https://developer.android.com/media/implement/surfaces/mobile).
   Media session notifications are exempt from POST_NOTIFICATIONS.
 - Declare FOREGROUND_SERVICE from 9, mediaPlayback type from 10 and
   [FOREGROUND_SERVICE_MEDIA_PLAYBACK](https://developer.android.com/develop/background-work/services/fgs/service-types) from 14. Respect 12+ background start limits.
@@ -103,9 +108,14 @@ playback alone. Cancel pending preparation if the initiating call is cancelled.
 - Use MediaPlayer.prepareAsync, PlaybackParams (0.5–2× by default via `audio.slowest` and `audio.fastest` in percent, defer while paused)
   and one wake lock while it plays or loads, because setWakeMode lets go between two files. USAGE_MEDIA follows media volume
   even in silent mode. Request AudioFocusRequest gain before playing. Pause on
-  [focus loss](https://developer.android.com/media/optimize/audio-focus), even ducking or calls, and ACTION_AUDIO_BECOMING_NOISY.
-  Abandon focus on pause or stop. Explicit resume only. Release on stop, end,
-  failure or after `audio.paused` (five minutes by default). No automatic restart, saved history or logs.
+  [focus loss](https://developer.android.com/media/optimize/audio-focus) by default, or
+  lower the volume to 0.2 for transient ducking when `duck: true`, and on calls
+  and ACTION_AUDIO_BECOMING_NOISY. Abandon focus on pause or stop. Explicit resume
+  only. Release on stop, end, failure or after `audio.paused` (five minutes by
+  default). With `keep: true`, save only a local file, its public metadata and
+  playback settings, cleared by stop or failure, for a MEDIA_BUTTON receiver to
+  restore after process death when the file is there; never save web addresses,
+  cookies or logs.
 - Give the decoder a picked file descriptor or MediaDataSource. Allow [platform formats](https://developer.android.com/media/platform/supported-formats)
   including MP3, AAC, Ogg Vorbis/Opus, FLAC and PCM WAV across 8–16. xHE-AAC
   starts at 9. Other codecs and seek accuracy vary. Defer adaptive HLS/DASH

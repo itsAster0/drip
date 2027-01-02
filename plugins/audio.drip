@@ -33,6 +33,10 @@ pub settings {
   retry: duration = 500ms from 1ms to 1m
   /// Longest delay between retries while the decoder waits.
   max_retry: duration = 4s from 1ms to 5m
+  /// Lower the sound for a short sound from another app instead of pausing.
+  duck: bool = false
+  /// Keep the last file and its details, so a headset button can play it again after Android ends the app.
+  keep: bool = false
 }
 
 pub enum State {
@@ -59,6 +63,8 @@ pub type Playback {
   tick: duration = settings.tick
   slowest: int = settings.slowest
   fastest: int = settings.fastest
+  duck: bool = settings.duck
+  keep: bool = settings.keep
 }
 
 /// How sound from the web is loaded.
@@ -78,10 +84,16 @@ pub type Stream {
 /// Plays files of this phone, and steers whatever plays. The user has the same buttons in a notification and on the lock screen.
 pub effect Audio {
   /// Plays this in place of all that was there, once it's ready. It needs the open app, or fails with `.Denied`. So does a phone call.
-  /// `title` and `by` stand in the notification, up to 128 characters each by default.
-  file(file: private Image, title: text = "", by: text = "", how: Playback = Playback { }) -> nil!
+  /// `title` and `by` stand in the notification, up to 128 characters each by default. `artwork` is a small picture shown there and on the lock screen.
+  file(
+    file: private Image,
+    title: text = "",
+    by: text = "",
+    how: Playback = Playback { },
+    artwork: private Image? = nil
+  ) -> nil!
   /// Plays this after all others, also when the app is closed by then. Fails with `.Full` when the queue is full.
-  append(file: private Image, title: text = "", by: text = "") -> nil!
+  append(file: private Image, title: text = "", by: text = "", artwork: private Image? = nil) -> nil!
   pause() -> nil!
   resume() -> nil!
   /// Goes to this time of the one that plays.
@@ -102,9 +114,16 @@ pub effect AudioWeb(host: text) {
     title: text = "",
     by: text = "",
     how: Playback = Playback { },
-    stream: Stream = Stream { }
+    stream: Stream = Stream { },
+    artwork: private Image? = nil
   ) -> nil!
-  append(url: text, title: text = "", by: text = "", stream: Stream = Stream { }) -> nil!
+  append(
+    url: text,
+    title: text = "",
+    by: text = "",
+    stream: Stream = Stream { },
+    artwork: private Image? = nil
+  ) -> nil!
 }
 
 // Stand-in for `drip test` and `drip sim`: it moves with the clock of the test, and goes from one to the next.
@@ -169,10 +188,12 @@ fn there() -> nil! {
 }
 
 test answer Audio {
-  file(file: private Image, title: text, by: text, how: Playback) -> nil! {
+  file(file: private Image, title: text, by: text, how: Playback, artwork: private Image?) -> nil! {
     fake_start(title, by, how) else fail
   }
-  append(file: private Image, title: text, by: text) -> nil! { fake_append(title, by) else fail }
+  append(file: private Image, title: text, by: text, artwork: private Image?) -> nil! {
+    fake_append(title, by) else fail
+  }
   pause() -> nil! {
     there() else fail
     fake = .Paused
@@ -204,8 +225,10 @@ test answer Audio {
 }
 
 test answer AudioWeb {
-  play(url: text, title: text, by: text, how: Playback, stream: Stream) -> nil! {
+  play(url: text, title: text, by: text, how: Playback, stream: Stream, artwork: private Image?) -> nil! {
     fake_start(title, by, how) else fail
   }
-  append(url: text, title: text, by: text, stream: Stream) -> nil! { fake_append(title, by) else fail }
+  append(url: text, title: text, by: text, stream: Stream, artwork: private Image?) -> nil! {
+    fake_append(title, by) else fail
+  }
 }
