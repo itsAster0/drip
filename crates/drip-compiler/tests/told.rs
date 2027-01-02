@@ -789,6 +789,7 @@ screen Home() {
     exclusive("job") {
       Display.use(.Compact)
       scroller.show("m", at: .Start)
+      scroller.show("m", at: .Start, inset: 24)
       Ping.open() { pipe => log("opened") } else { return }
     }
   }
@@ -853,6 +854,7 @@ screen Home() {
               text(item)
             }
           }
+          scroll(across: true, clip_cross: false) { text("over") }
           list(["x", "y"], scroll: scroller) { item => text(item) }
           pager(["p1", "p2"], page_at, next => { page_at = next }) { item => text(item) }
           zoom(3.0) { text("z") }

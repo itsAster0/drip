@@ -37,10 +37,13 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     if let Some(content) = &node.content {
         show_content(content, f)?;
     }
-    if let Some((across, [width, height])) = node.scroll {
+    if let Some((across, clip_cross, [width, height])) = node.scroll {
         let way = if across { "across" } else { "down" };
         let [x, y] = node.scrolled;
         write!(f, " {way} inside={width}x{height} at={x},{y}")?;
+        if !clip_cross {
+            f.write_str(" !clip_cross")?;
+        }
     }
     show_look(&node.look, f)?;
     show_hears(node, f)?;

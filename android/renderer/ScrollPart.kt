@@ -23,6 +23,9 @@ import kotlin.math.sign
 /** A jump glides past so many pages at most. The engine makes as many, by the same number. */
 private const val MOST_PASSED = 7
 
+/** Cross-axis room when `clip_cross` is false: lets shadows and badges overhang without clipping. */
+internal const val CROSS_OVERHANG = 1 shl 20
+
 /**
  * Scrolls one way, with the physics and the edges of Android's own `ScrollView`. Scroll boxes inside each other, and views
  * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use. It has no scroll bar,
@@ -34,6 +37,8 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
     internal var across = false
         private set
     val sideways get() = across
+    private var clipCross = true
+    val clipsCross get() = clipCross
     private var insideWidth = 0
     private var insideHeight = 0
 
@@ -235,14 +240,21 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
         setWillNotDraw(false)
         isFocusable = false
         isNestedScrollingEnabled = true
+        isVerticalFadingEdgeEnabled = false
+        isHorizontalFadingEdgeEnabled = false
         access.weigh()
         overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
     }
 
-    fun show(across: Boolean, width: Int, height: Int) {
+    fun show(across: Boolean, clipCross: Boolean, width: Int, height: Int) {
+        val clipChanged = this.across != across || this.clipCross != clipCross
         this.across = across
+        this.clipCross = clipCross
         insideWidth = width
         insideHeight = height
+        isVerticalScrollBarEnabled = !across
+        isHorizontalScrollBarEnabled = false
+        if (clipChanged) invalidate()
     }
 
     // What the engine wants waits for the end of the block, because the sizes that limit it may come later.
@@ -824,7 +836,13 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
 
     override fun dispatchDraw(canvas: Canvas) {
         val saved = canvas.save()
-        canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+        if (clipCross) {
+            canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+        } else if (across) {
+            canvas.clipRect(scrollX, scrollY - CROSS_OVERHANG, scrollX + width, scrollY + height + CROSS_OVERHANG)
+        } else {
+            canvas.clipRect(scrollX - CROSS_OVERHANG, scrollY, scrollX + width + CROSS_OVERHANG, scrollY + height)
+        }
         super.dispatchDraw(canvas)
         canvas.restoreToCount(saved)
     }
@@ -951,6 +969,6 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
         settled = 0
         wishUnderKeyboard = false
         keyboardWish = null
-        show(false, 0, 0)
+        show(false, true, 0, 0)
     }
 }

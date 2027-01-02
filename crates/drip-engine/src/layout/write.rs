@@ -484,11 +484,13 @@ impl Tree {
         }
         let node = &self.nodes[n];
         if let Some(Kind::Scroll { across }) = node.kind {
+            let clip_cross = paint.clip_cross;
             let inside = node.inside.map(|size| size.clamp(0, FAR));
-            if paint.scroll != Some((across, inside)) {
-                paint.scroll = Some((across, inside));
+            if paint.scroll != Some((across, clip_cross, inside)) {
+                paint.scroll = Some((across, clip_cross, inside));
                 start(out, change::SCROLL, id);
                 across.put(out);
+                clip_cross.put(out);
                 inside.put(out);
             }
             let furthest = (node.inside[X] - node.size[X]).max(0);

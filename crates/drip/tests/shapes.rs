@@ -362,6 +362,7 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
             "draw.slip",
             "slip.show",
             "scroll.show",
+            "draw.scroll 4",
             "look width 0 4",
             "look height 0 4",
             "window.edges",
@@ -472,6 +473,16 @@ screen Home() {
     } else {
       text(\"fallback show\")
     }
+    if has scroll.clip_cross {
+      scroll(across: true, clip_cross: false) { text(\"overhang\") }
+    } else {
+      scroll(across: true) { text(\"fallback clip_cross\") }
+    }
+    if has scroll.inset {
+      button(\"Inset\") { scroller.show(\"top\", at: .Start, inset: 48) }
+    } else {
+      text(\"fallback inset\")
+    }
     if has Size.Least {
       text(\"narrow words\", width: .Least)
     } else {
@@ -538,6 +549,8 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback blur"));
     assert!(checked.texts.iter().any(|t| t == "fallback least_width"));
     assert!(checked.texts.iter().any(|t| t == "fallback show"));
+    assert!(checked.texts.iter().any(|t| t == "fallback clip_cross"));
+    assert!(checked.texts.iter().any(|t| t == "fallback inset"));
     assert!(checked.texts.iter().any(|t| t == "fallback hold"));
     assert!(checked.texts.iter().any(|t| t == "fallback back"));
     assert!(checked.texts.iter().any(|t| t == "fallback turned"));

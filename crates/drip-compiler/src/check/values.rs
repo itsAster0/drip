@@ -2545,6 +2545,8 @@ impl<'a> Checker<'a> {
             ["scroll", "turned"] => Some(Ok("scroll.turned".into())),
             ["scroll", "first"] => Some(Ok("scroll.first".into())),
             ["scroll", "show"] => Some(Ok("scroll.show".into())),
+            ["scroll", "clip_cross"] => Some(Ok("scroll.clip_cross".into())),
+            ["scroll", "inset"] => Some(Ok("scroll.inset".into())),
             ["input", "selection"] => Some(Ok("input.selection".into())),
             ["paragraph", "pictures"] => Some(Ok("paragraph.pictures".into())),
             ["selectable"] => Some(Ok("selectable".into())),

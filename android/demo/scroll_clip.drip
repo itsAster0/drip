@@ -1,0 +1,86 @@
+// Cross-axis clipping (`clip_cross: false`) and edge clearance (`inset`) on `scroll` and `list`.
+
+type RowItem { key id: text, title: text, tall: int }
+
+fn make_items() -> [RowItem] {
+  var out: [RowItem] = []
+  for i in 0..60 {
+    let tall = if i % 3 == 0 { 140 } else if i % 3 == 1 { 56 } else { 96 }
+    out.push(RowItem { id: "c{i}", title: "Item {i}", tall })
+  }
+  return out
+}
+
+state items = make_items()
+state mode = "clip"
+state clip_cross = false
+
+screen Main() {
+  let side = scrolled()
+  let v_scroll = scrolled()
+  let h_scroll = scrolled()
+  let l_scroll = scrolled()
+
+  column(width: .fill, height: .fill, fill: #FFFFFF, pad: .small, gap: .small) {
+    row(gap: .small) {
+      button("ToggleClip") { clip_cross = !clip_cross }
+      button("ScrollRight") { side.show("c1", at: .Start) }
+      button("Upright") { mode = "upright" }
+      button("Inset") { mode = "inset" }
+    }
+    if mode == "clip" {
+      box(width: .fill, pad_top: 48, pad_bottom: 48, align: .center) {
+        scroll(across: true, clip_cross: clip_cross, scroll: side, width: 200, height: 60) {
+          row {
+            box(width: 100, height: 60, fill: #0000FF, mark: "c0") { }
+            stack(width: 100, height: 60, mark: "c1") {
+              box(width: 40, height: 24, fill: #FF0000, move_y: -20) { }
+              box(width: 40, height: 24, fill: #00FF00, move_y: 56) { }
+            }
+            box(width: 100, height: 60, fill: #0000FF, mark: "c2") { }
+            box(width: 100, height: 60, fill: #0000FF, mark: "c3") { }
+          }
+        }
+      }
+    } else if mode == "upright" {
+      box(width: .fill, pad_top: 24, pad_bottom: 48, align: .center) {
+        scroll(across: false, clip_cross: false, width: 120, height: 140) {
+          column {
+            box(width: 120, height: 60, fill: #0000FF) { }
+            stack(width: 120, height: 60) {
+              box(width: 24, height: 40, fill: #FF0000, move_x: -20) { }
+            }
+            box(width: 120, height: 100, fill: #0000FF) { }
+          }
+        }
+      }
+    } else {
+      row(gap: .small) {
+        button("ScrollStart") { v_scroll.show("r8", at: .Start, inset: 50) }
+        button("ScrollEnd") { v_scroll.show("r8", at: .End, inset: 50) }
+        button("SideStart") { h_scroll.show("h5", at: .Start, inset: 40) }
+        button("ListStart") { l_scroll.show("c35", at: .Start, inset: 60) }
+        button("ListEnd") { l_scroll.show("c35", at: .End, inset: 60) }
+      }
+      scroll(width: .fill, height: 240, scroll: v_scroll) {
+        column(width: .fill) {
+          for i in 0..20 {
+            box(width: .fill, height: 60, mark: "r{i}") { text("Row {i}") }
+          }
+        }
+      }
+      scroll(across: true, width: .fill, height: 60, scroll: h_scroll) {
+        row {
+          for i in 0..12 {
+            box(width: 90, height: 50, mark: "h{i}") { text("H{i}") }
+          }
+        }
+      }
+      list(items, width: .fill, height: .fill, scroll: l_scroll) { item =>
+        box(width: .fill, height: item.tall) { text(item.title) }
+      }
+    }
+  }
+}
+
+fn main() { open(Main()) }

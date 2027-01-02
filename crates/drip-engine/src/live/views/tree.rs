@@ -496,6 +496,12 @@ impl Views {
                 let across = tale.is_true(line, told::scroll::ACROSS);
                 let kind = Kind::Scroll { across };
                 tree.set_kind(part.node, kind).expect("it's a scroll");
+                let clip_cross = !matches!(
+                    tale.input(line, told::scroll::CLIP_CROSS),
+                    Told::Bool(false)
+                );
+                tree.set_scroll_clip(part.node, clip_cross)
+                    .expect("it's a scroll");
             }
             _ => {}
         }

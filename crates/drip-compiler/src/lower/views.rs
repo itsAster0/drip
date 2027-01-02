@@ -671,6 +671,7 @@ impl<'t> Lower<'t> {
                 || matches!(
                     (name, &*input.name),
                     ("list" | "scroll" | "pages", "scroll")
+                        | ("scroll", "clip_cross")
                         | ("list", "stays")
                         | ("input", "selection")
                 )
@@ -828,6 +829,13 @@ impl<'t> Lower<'t> {
                 _ => told::scroll::NUMBER,
             };
             inputs.push((at, Say::Slot(number[0])));
+        }
+        if name == "scroll"
+            && let Some((Some(value), ty)) = named("clip_cross")
+            && !matches!(value.kind, ExprKind::Bool(true))
+        {
+            let slots = self.expr_as(value, ty);
+            inputs.push((told::scroll::CLIP_CROSS, Say::Slot(slots[0])));
         }
         if let ("input", Some((Some(value), ty))) = (name, named("selection")) {
             let slots = self.expr_as(value, ty);
@@ -1569,6 +1577,9 @@ impl<'t> Lower<'t> {
                 };
                 from.extend(at_slots);
                 from.push(self.bool(is_private(self.app, self.f.code.file, key_arg)));
+                if let Some(inset) = input(3).filter(|it| !is_zero_num(it)) {
+                    from.extend(self.expr_as(inset, &Type::Num));
+                }
                 self.tell("scroll.show", from, vec![]);
                 Some((vec![], Type::Nil))
             }
@@ -2027,5 +2038,14 @@ fn told_only(ty: &Type) -> Type {
     match ty {
         Type::Fn(inputs, _) => Type::Fn(inputs.clone(), Type::Nil.into()),
         _ => unreachable!("only a function is called"),
+    }
+}
+
+fn is_zero_num(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int(0) => true,
+        ExprKind::Num(n) => *n == 0.0,
+        ExprKind::As(inner) => is_zero_num(inner),
+        _ => false,
     }
 }

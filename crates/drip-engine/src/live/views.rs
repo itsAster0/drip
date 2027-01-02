@@ -656,13 +656,14 @@ pub struct Watch {
     pub canvas_shapes: std::time::Duration,
 }
 
-/// One pending `where.show(key, at:)` request from an event.
+/// One pending `where.show(key, at:, inset:)` request from an event.
 pub(super) struct ScrollShow {
     pub view: u32,
     pub screen: u64,
     pub scroll: u32,
     pub key: String,
     pub at: u8,
+    pub inset: f64,
     pub is_private: bool,
 }
 

@@ -225,7 +225,7 @@ impl Phone {
     fn scroll(&mut self, to: i32) -> usize {
         let mut nodes = self.window.screen.nodes.iter_mut();
         let (&id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
-        let (across, inside) = node.scroll.unwrap();
+        let (across, _, inside) = node.scroll.unwrap();
         let axis = usize::from(!across);
         let range = (inside[axis] - node.place[2 + axis]).max(0);
         let clamped = to.clamp(0, range);
@@ -262,7 +262,7 @@ impl Phone {
     fn settle_marks(&mut self) -> usize {
         let mut passed = Vec::new();
         for (&id, node) in &mut self.window.screen.nodes {
-            let Some((across, _)) = node.scroll else {
+            let Some((across, _, _)) = node.scroll else {
                 continue;
             };
             let pos = node.scrolled[usize::from(!across)];
@@ -7422,7 +7422,7 @@ fn scroll_show_sideways_week_opens_on_first_block_ltr_rtl_and_nested() {
             .screen
             .nodes
             .iter()
-            .find_map(|(&id, n)| matches!(n.scroll, Some((true, _))).then_some(id))
+            .find_map(|(&id, n)| matches!(n.scroll, Some((true, _, _))).then_some(id))
             .unwrap_or_else(|| panic!("{label}: sideways scroll missing"));
         let cmds: Vec<_> = phone
             .window
@@ -7894,7 +7894,7 @@ fn shared_flight_lands_in_sideways_scroll_opened_to_later_column() {
         .screen
         .nodes
         .iter()
-        .find_map(|(&id, n)| matches!(n.scroll, Some((true, _))).then_some(id))
+        .find_map(|(&id, n)| matches!(n.scroll, Some((true, _, _))).then_some(id))
         .unwrap();
     assert_eq!(
         phone.window.screen.scroll_to,
@@ -9043,4 +9043,243 @@ fn main() { go(Home()) }
             .collect();
         assert_eq!(names.len(), 2, "{names:?}");
     }
+}
+
+#[test]
+fn scroll_clip_cross_sets_and_toggles_flag_on_scroll_nodes() {
+    let mut phone = Phone::new(
+        r#"
+state clip = false
+screen Home() {
+  column(width: .fill, height: .fill) {
+    button("Toggle") { clip = !clip }
+    scroll(across: true, width: .fill, height: 60) {
+      box(width: 600, height: 40) { text("default") }
+    }
+    scroll(across: true, clip_cross: clip, width: .fill, height: 60) {
+      box(width: 600, height: 40) { text("dynamic") }
+    }
+    scroll(clip_cross: false, width: .fill, height: 100) {
+      box(width: 100, height: 400) { text("upright") }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    let scrolls = |phone: &Phone| -> Vec<(bool, bool)> {
+        phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .filter_map(|n| n.scroll.map(|(across, clip_cross, _)| (across, clip_cross)))
+            .collect()
+    };
+    assert_eq!(
+        scrolls(&phone),
+        vec![(true, true), (true, false), (false, false)]
+    );
+    phone.press("Toggle", "");
+    assert_eq!(
+        scrolls(&phone),
+        vec![(true, true), (true, true), (false, false)]
+    );
+}
+
+#[test]
+fn scroll_show_inset_applies_to_scroll_sideways_rtl_and_list() {
+    // 1. Plain vertical scroll: Start, End, Center, clamped at 0 and max_scroll.
+    let mut phone = Phone::new(
+        r#"
+screen Home() {
+  let where = scrolled()
+  column(width: .fill, height: .fill) {
+    row(height: 50) {
+      button("Start") { where.show("r10", at: .Start, inset: 40) }
+      button("End") { where.show("r10", at: .End, inset: 40) }
+      button("Zero") { where.show("r0", at: .Start, inset: 40) }
+      button("Last") { where.show("r19", at: .End, inset: 40) }
+    }
+    scroll(width: .fill, height: 400, scroll: where) {
+      column(width: .fill) {
+        for i in 0..20 {
+          box(width: .fill, height: 100, mark: "r{i}") { text("Row {i}") }
+        }
+      }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    let scroll_y = |phone: &Phone| {
+        phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .find(|n| n.scroll.is_some())
+            .unwrap()
+            .scrolled[1]
+    };
+    // unit = 2.0 -> each row is 200px, viewport 800px (wait: window is 400x800 at unit=1.0).
+    // At unit = 1.0: each row = 100px, viewport = 400px, inside = 2000px, max_scroll = 1600px.
+    // r10 starts at y = 1000, len = 100. inset = 40.
+    // Start: 1000 - 40 = 960.
+    phone.press("Start", "");
+    assert_eq!(scroll_y(&phone), 960);
+    // End: 1000 + 100 - (400 - 40) = 740.
+    phone.press("End", "");
+    assert_eq!(scroll_y(&phone), 740);
+    // Clamped at 0.
+    phone.press("Zero", "");
+    assert_eq!(scroll_y(&phone), 0);
+    // Clamped at max_scroll = 1600.
+    phone.press("Last", "");
+    assert_eq!(scroll_y(&phone), 1600);
+
+    // 2. Sideways scroll in LTR and RTL.
+    let side_src = r#"
+screen Home() {
+  let side = scrolled()
+  on open { side.show("c5", at: .Start, inset: 30) }
+  column(width: .fill, height: .fill) {
+    scroll(across: true, width: 300, height: 80, scroll: side) {
+      row {
+        for i in 0..12 {
+          box(width: 100, height: 60, mark: "c{i}") { text("C{i}") }
+        }
+      }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let open_rtl = |text: &str, rtl: bool| -> Phone {
+        let app = app(text);
+        let main = app.decls.iter().position(|decl| decl.name == "main");
+        let built = build_to_run(&app, &[main.unwrap()]).unwrap_or_else(|e| panic!("{e:?}"));
+        if let Err(errors) = &built.runs[0].func {
+            panic!("{errors:?}");
+        }
+        let mut said = Said::default();
+        let vm = Vm::empty(LIMITS);
+        let mut live = Live::new(vm, built.module.clone(), None, &mut said);
+        live.tick(&mut said, 1_000);
+        let mut ev = Window::event(false, false);
+        if rtl {
+            ev[39] = 1;
+        }
+        live.deliver(&mut said, &ev).unwrap();
+        let start = live.vm.name(&built.runs[0].start);
+        live.event(&mut said, APP, start, vec![]);
+        let call = said.0.iter().find_map(|out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        });
+        live.answer(&mut said, call.unwrap(), vec![]);
+        let mut phone = Phone {
+            live,
+            window: Window::default(),
+            said,
+        };
+        phone.draw();
+        phone
+    };
+    let ltr = open_rtl(side_src, false);
+    let side_ltr = ltr
+        .window
+        .screen
+        .nodes
+        .values()
+        .find(|n| matches!(n.scroll, Some((true, _, _))))
+        .unwrap();
+    // c5 starts at 500, inset = 30 -> logical x = 470.
+    assert_eq!(side_ltr.scrolled[0], 470);
+
+    let rtl = open_rtl(side_src, true);
+    let side_rtl = rtl
+        .window
+        .screen
+        .nodes
+        .values()
+        .find(|n| matches!(n.scroll, Some((true, _, _))))
+        .unwrap();
+    // inside = 1200, view = 300, furthest = 900. logical x = 470 -> physical x = 900 - 470 = 430.
+    assert_eq!(side_rtl.scrolled[0], 430);
+
+    // 3. List with unbuilt varying-height rows (first draw jump AND smooth refine).
+    let mut list_phone = Phone::new(
+        r#"
+type Item { key id: text, h: int }
+fn items() -> [Item] {
+  var out: [Item] = []
+  for i in 0..60 {
+    let h = if i % 2 == 0 { 80 } else { 120 }
+    out.push(Item { id: "i{i}", h })
+  }
+  return out
+}
+state rows = items()
+screen Home() {
+  let ls = scrolled()
+  on open { ls.show("i20", at: .Start, inset: 50) }
+  column(width: .fill, height: .fill) {
+    button("Go40") { ls.show("i40", at: .Start, inset: 50) }
+    list(rows, width: .fill, height: 500, scroll: ls) { item =>
+      box(width: .fill, height: item.h) { text(item.id) }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    let row_screen_y = |phone: &Phone, label: &str| -> i32 {
+        let sc_id = phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, n)| n.scroll.map(|_| id))
+            .unwrap();
+        let sc = &phone.window.screen.nodes[&sc_id];
+        let text_id = phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, n)| match &n.content {
+                Some(drip_engine::layout::Content::Text(p))
+                    if p.pieces
+                        .iter()
+                        .map(|it| it.text.as_str())
+                        .collect::<String>()
+                        == label =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("row {label} not built"));
+        let mut y = 0;
+        let mut cur = text_id;
+        while cur != sc_id {
+            let n = &phone.window.screen.nodes[&cur];
+            y += n.place[1];
+            cur = n.parent.unwrap();
+        }
+        y - sc.scrolled[1]
+    };
+    // First-draw jump: i20 lands 50px below the top of the list viewport!
+    assert_eq!(row_screen_y(&list_phone, "i20"), 50);
+
+    // Smooth glide to unbuilt row i40: simulate renderer stepping through scrolled events until refine settles.
+    list_phone.press("Go40", "");
+    for _ in 0..8 {
+        let to = list_phone.window.screen.scroll_to.last().map(|it| it.1[1]);
+        let Some(target_y) = to else { break };
+        list_phone.scroll(target_y);
+    }
+    assert_eq!(row_screen_y(&list_phone, "i40"), 50);
 }

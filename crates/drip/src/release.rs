@@ -942,7 +942,7 @@ fn refresh_inside(
 }
 
 /// What the engine has to do for `if has canvas` and the like, by the [name](Can::key) of that. Behind `has look.` is the name of a look.
-const GUARDS: [(&str, &[&str]); 32] = [
+const GUARDS: [(&str, &[&str]); 34] = [
     ("canvas", &["draw.canvas", "draw.shapes"]),
     ("joined", &["draw.joined"]),
     ("capture", &["screen.capture", "screen.captured"]),
@@ -972,6 +972,8 @@ const GUARDS: [(&str, &[&str]); 32] = [
     ("scroll.past", &["on.past"]),
     ("scroll.turned", &["on.turned"]),
     ("scroll.show", &["scroll.show"]),
+    ("scroll.clip_cross", &["draw.scroll 4"]),
+    ("scroll.inset", &["scroll.show 4"]),
     (
         "input.selection",
         &[
